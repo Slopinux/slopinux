@@ -67,6 +67,11 @@ int net_resolv_dir(const char *path, char *dir, size_t size);
 int net_write_resolv(const struct slop_addr *ns, int count);
 /* The one interface configured with method = dhcp: 1 found, 0 none, -1 error. */
 int net_config_dhcp_iface(char *name, size_t size);
+/* The nameservers in /etc/slop/slopnet: at most max copied to ns, their count
+ * returned (0 if none), or -1 on an error (configuration errors are printed). */
+int net_config_nameservers(struct slop_addr *ns, int max);
+/* The same reading directory `dir` (used by tests). */
+int net_config_nameservers_dir(const char *dir, struct slop_addr *ns, int max);
 
 int cmd_link(int argc, char **argv);
 int cmd_addr(int argc, char **argv);

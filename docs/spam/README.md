@@ -220,7 +220,21 @@ rollback and clean" below).
 `verify NAME` checks the original archive signature, database manifest, stored
 bytes/types/modes/links and that package's active paths. `check` additionally
 validates the complete active tree, including missing and unmanaged entries,
-and the complete runtime/selected-optional dependency graph.
+and the complete runtime/selected-optional dependency graph. It also audits every
+store object under `STATE/store/<sha>/`, including objects no profile uses (the
+store is shared by all profiles of the scope, so `--profile NAME` does not narrow
+this audit): the archive name must equal its directory SHA-256, and its structure,
+checksums and extracted `root/` must be intact. For the checked profile's records
+the signature and manifest are verified against the database too; for objects no
+checked record names, no publisher key is recorded, so the archive is checked
+without one (its signature was checked when staged). A damaged object is reported
+with its digest and path. Reusing a damaged object fails with its digest, package
+name/version and recovery: remove `STATE/store/<sha>/` so the next install fetches
+it again. `spam check` without an active profile (after all profiles are removed
+or with only build-dependency objects) still audits the store. Retained
+`stage-<32 hex>` directories of interrupted operations are ignored; another entry
+in `store/` is unmanaged. The directory walk is bounded to 32,768 entries and
+stops at the first damaged object in name order, like the rest of `check`.
 Every mutation first requires a clean state; modified/unmanaged user files cause
 refusal, never automatic deletion, overwriting or hiding. Remove deactivates files
 without deleting old store data/generations. By owner decision, user-profile regular
@@ -518,7 +532,8 @@ whose files are never changed after publication (generations are only added;
 before it). So a query while root mutates gives the
 state before or after root's commit, never a mixture, and is never `busy`. State
 must still be root-owned with the system modes. `check` by an ordinary user
-audits that generation but repairs nothing: its JSON has `"read_only": true` and
+audits that generation and every store object (including objects no profile
+uses) but repairs nothing: its JSON has `"read_only": true` and
 `"pending_pointer"` (true when root's operation is running or was interrupted);
 the human output says that nothing was repaired. Root's own queries keep taking
 the lock (`busy` while another root command runs).
@@ -817,7 +832,8 @@ most 4,096 bytes at a time only after `POLLOUT`. The result comes from the init'
 reports (`sandbox::conclude`): a setup failure wins, then an output failure, then the
 time limit, then the script's reported status, which counts even if waiting for the
 init failed. The caller must not reap children it did not create (`waitpid(-1)` from
-elsewhere) while `run` runs; sloplibc cannot install a SIGCHLD handler that would.
+elsewhere, or a SIGCHLD handler that reaps) while `run` runs; sloplibc supports signal
+handlers since D-165, so callers must avoid this.
 
 **Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
 directory (only the private namespace mounts over it); a root that `pivot_root` can
@@ -1115,10 +1131,10 @@ choice awaiting the owners (D-139 lists the alternatives).
   install permission rules, is kept in `STATE/cache/`, and is unpacked into
   `STATE/store/SHA-256/` exactly as an install stages it (an existing object is
   audited, and a modified one refuses the build with a message that names the object
-  and the package: if `spam check` passes, no profile uses it, and removing that
-  directory lets the next build unpack it again). At most 128 MiB of archives per
-  build. No profile, database or generation is written. The lock is released before
-  the build directory is created.
+  and the package, as an install does, and says to remove that directory so the next
+  build unpacks it again). At most 128 MiB of archives per build. No profile,
+  database or generation is written. The lock is released before the build
+  directory is created.
 - **What the script sees.** Each package's tree read-only (and `nosuid`, `nodev`) at
   `/deps/NAME`, e.g. `/deps/cc/bin/cc`. `PATH` stays `/bin`; there is no new
   environment variable. SPAM never runs, reads or follows anything of a
@@ -1131,11 +1147,13 @@ choice awaiting the owners (D-139 lists the alternatives).
   in no profile and are kept, like the objects `remove` leaves. `spam clean` (D-131)
   removes no store object, so a running build's objects stay; `spam cache clean`
   (D-138) removes the cached archives (fetched again by the next build) but not the
-  build cache; `spam doctor` reports none of them. No
-  command walks `STATE/store/`; `install`, `verify`, `autoremove` and `check` meet
-  such objects only when an install of the same archive reuses one (and audits it).
-  So a damaged object no profile uses is not reported by `spam check` and nothing
-  repairs it (D-139 C5, an open question).
+  build cache. `spam check` audits every store object under `STATE/store/`, including
+  those no profile uses, and reports damage with its digest and path (D-192);
+  `spam doctor` reports damaged objects no active profile covers once. An install or build
+  that reuses a damaged object names its digest, package name/version and recovery:
+  remove that `STATE/store/<sha>/` directory and the next install or build unpacks
+  the archive again. Removing store objects no generation uses is still #12 cleanup
+  work (D-139 C5, answered in D-192 for audit and reporting).
 - **Scope.** The scope the build runs in, which is always the user's (or `--root`'s):
   `spam build` refuses root and `--system` needs root. A user's build never uses the
   system scope's repositories.
@@ -1618,7 +1636,7 @@ commit. Records note their repository (database format 4).
 a regular file, of another owner or mode, of another SHA-256 than the list
 recorded, not a valid trusted state, or of another repository makes that
 repository *damaged*: `repo list` shows it with the file and the remedy (remove and
-add again, which starts fresh and so forgets its rollback protection; D-114
+add again, including `--ca FILE` for HTTPS, which starts fresh and so forgets its rollback protection; D-114
 answer C); like a
 never-updated repository it blocks every name after it (`unavailable`); `search`
 skips it; `repo update` updates the others and reports it (exit 1); `repo remove`
@@ -1988,6 +2006,8 @@ printed escaped like every other repository string.
   `version`, `repository` and `reason` (`null` when no removal record names it).
   Human output prints a `warning:` line each. The warning is given in the update in
   which the package disappears; `check` keeps reporting it afterwards.
+  If the scope's `profiles/` exists but cannot be opened or enumerated, the
+  update stops before fetching metadata rather than silently skipping this comparison.
 - `spam check` warns (JSON `unpublished` with the same fields, also in `warnings`)
   about each installed package whose repository, configured and readable, no longer
   offers its name and version for this machine. The package stays installed and
@@ -2132,8 +2152,10 @@ oracles and deliberate broken variants that the tests demonstrably reject.
 paths; record actual results in STATUS.md. Match KERNEL to the installed module
 version. The experimental Rust-rewrite branch is not accepted; only its build/audit
 pieces were taken in #75. The competing C sloppkg PR #78 is closed without merging;
-#4 did not reuse its implementation. Non-blocking follow-up #81 is recorded in
-STATUS.md; #79, #80 and #82 were fixed on `main`.
+#4 did not reuse its implementation. Follow-up #81 was resolved by the owners'
+decision of 2026-12-16: appending `-N` packaging revisions is not supported because
+SemVer reads them as pre-releases, no package revision field is added, and "Formats
+and versions" above documents this. #79, #80 and #82 were fixed on `main`.
 
 ### HTTP client (Stage 8 #10 part 1, D-092)
 
@@ -2750,10 +2772,11 @@ precedence order by their text, so `1.0.0+a` → `1.0.0+b` is an upgrade (choice
 (p)). Status
 per name: `current`; `outdated` (upgrade takes it); `pinned` (held); `other-source`
 (held: the installed version came from a local archive or another repository, and
-an upgrade takes a version only from the repository it came from); `not-offered`;
-`unavailable` (the deciding repository's last update failed, its metadata expired
-or its state is damaged; never skipped to a later repository); `unsupported`
-(listed only as a recipe).
+an upgrade takes a version only from the repository it came from); `not-offered`
+(no repository lists it, or its deciding repository removed every version of it;
+a full upgrade holds the latter, see below); `unavailable` (the deciding
+repository's last update failed, its metadata expired or its state is damaged;
+never skipped to a later repository); `unsupported` (listed only as a recipe).
 
 **`spam outdated`** (read-only; no operand, no `--dry-run`; an ordinary user may run
 it on the system scope): JSON `packages` (every installed name: `name`, `installed`,
@@ -2770,8 +2793,13 @@ it: …`; D-134, with D-130) and a count.
 every mutation; `NAME@VERSION` and install's options are usage errors). Without NAME
 every `outdated` name, with NAME that one (`not-found` when it is not installed or
 no repository lists it, `pinned`, `unsupported` for another source or a recipe,
-`unavailable`; `current` is no change). An unavailable repository that decides any
-installed name refuses `upgrade` entirely (`unavailable`, nothing changed). Each new
+`unavailable`; `current` is no change). A name whose deciding repository removed
+every version of it is not upgraded: a full `upgrade` lists it under `held` in
+JSON (the `outdated` row, `status` `not-offered`, with the repository and removal
+reason in `message`) and as `held NAME: …` in human output (owner decision,
+D-134); a name no repository lists is not held. An unavailable repository that
+decides any installed name refuses `upgrade` entirely (`unavailable`, nothing
+changed). Each new
 version is installed like `install NAME` installs it: its dependencies from the
 repositories (claimed names, D-114), the resolver (once per upgraded name, keeping
 everything selected so far), the archives from the cache or the repository, each
@@ -2795,7 +2823,8 @@ Output: the plan (printed before anything is staged; `install`, `remove`, `defau
 link entries and `{"action":"keep","name","version","reason"}` for every replaced
 version that stays), the usual transaction fields, `upgrades` (`name`, `from`, `to`,
 `repository`), `kept` (`reason` `protected` or `needed`, `message`), `held` (rows
-as in `outdated`), `repositories`, `recommendations`. Human: the ages, `upgrade NAME
+as in `outdated`, including a name whose repository removed every version of it),
+`repositories`, `recommendations`. Human: the ages, `upgrade NAME
 FROM -> TO (repository R)`, `keep …`, `held …`, the summary line. Checkpoints: those
 of `install NAME` (24 for hello and libgreet, two `cache-written`).
 
@@ -2814,12 +2843,14 @@ only the chosen version's entries and the dependencies. The replaced versions st
 in the plan until every new version is solved, and a plan may hold at most 256
 package versions: a full `upgrade` with more installed plus upgraded versions than
 that is refused (`invalid`, with the numbers; nothing changed) and `outdated`
-says so; `spam upgrade NAME` upgrades one name at a time. The repository archives
-of one upgrade may total at most 128 MiB (the same bound as `install NAME`):
-before any archive is read, `upgrade::plan` sums the signed target lengths and
-refuses an over-limit upgrade (`invalid`, with the total; nothing changed); a full
-`upgrade` suggests `spam upgrade NAME` only with multiple outdated names.
-`outdated` does not check the archive limit (issue #198). Planning time grows faster than linearly with the
+says so. Both this limit and the archive limit below suggest `spam upgrade NAME`
+(one name at a time) only for a full `upgrade` with multiple outdated names;
+`upgrade NAME` and a full upgrade with a single outdated name have no smaller step
+and give no hint (issue #301). The repository archives of one upgrade may total at
+most 128 MiB (the same bound as `install NAME`): before any archive is read,
+`upgrade::plan` sums the signed target lengths and refuses an over-limit upgrade
+(`invalid`, with the total; nothing changed). `outdated` does not check the
+archive limit (issue #198). Planning time grows faster than linearly with the
 number of upgraded names (D-134, known limit). `outdated` answers `busy` while an
 upgrade or install holds the scope lock.
 
@@ -2943,7 +2974,10 @@ repository, key or archive. Pins, default versions, protection and
 NAME` counts (that name's entries), and the chosen version's entries towards the
 plan's total. The listed packages and their dependencies together can be at most
 256 package versions, the limit of a profile; above that the import is refused
-(`invalid`, naming the limit and the number listed) and nothing changes. Measured
+(`invalid`, naming the limit and the number listed) and nothing changes.
+The signed lengths of the selected archives, dependencies included, must total
+at most 128 MiB. A larger import fails before fetching archives; use a smaller
+export or install packages individually. Measured
 under x86_64 emulation with 256 packages of the longest names: `import` of 255
 packages 68 s, `lock` 7.2 s (a 91,162-byte lockfile), `check` with it 7.7 s,
 `export` 2.3 s.
@@ -2978,8 +3012,10 @@ runs `spam check`'s own checks once per area: the state root; every entry of
 `profiles/` (an invalid name or an unknown `.` entry is a problem, an interrupted
 `profile create` a note); per profile a pending pointer `current.next` (an
 interrupted operation), its directory and `generations/`, its active database and
-the complete audit (records, store objects, `tree/`, `aliases/`); for the default
-profile of the default user state `~/.local/bin` and `links.json` (only when that
+the complete audit (records, store objects, `tree/`, `aliases/`); the scope's
+store objects no active profile covers (same audit as `spam check`, reported once
+under area `store`); for the default profile of the default user state
+`~/.local/bin` and `links.json` (only when that
 profile is clean, as for `check`: it passes the audit and its `current.next` is
 absent or a pointer SPAM writes; otherwise a note says `~/.local/bin` was not
 checked); every configured repository's availability
@@ -3006,9 +3042,9 @@ set-ca NAME FILE` or remove and add with `--ca FILE` for damaged CA certificates
 remove and add a damaged repository state, restore or move an unmanaged entry by
 hand).
 
-Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `links`,
-`repository`, `repositories` or `cache`; `name`; `code`: the error code `check`
-would give, `interrupted`, `links`, or a repository's reason code; `message`;
+Output: JSON `ok`, `fix`, `problems` (each `area`: `state`, `profile`, `store`,
+`links`, `repository`, `repositories` or `cache`; `name`; `code`: the error code
+`check` would give, `interrupted`, `links`, or a repository's reason code; `message`;
 `fix`: the repair `--fix` makes or null; `remedy` or null; `fixed`), `remaining`,
 `repairable`, `notes`, `profiles` (`name`, `packages`), `repositories`,
 `read_only`, `scope`, `state`. The human output has one `problem:` or `fixed:`
@@ -3381,6 +3417,12 @@ package's versions: across styles the single order above decides, where a SemVer
 pre-release identifier that is not a number sorts above generic text, so
 `>=2.0.0-rc.1` does not match `2.0.0~rc2`. A constraint has at most 16 comparators and
 128 characters.
+
+**Packaging revisions.** Appending a Debian/RPM-style `-N` packaging revision to a
+version is not supported, and SPAM has no package revision field: SemVer reads `-N`
+as a pre-release identifier. Thus `2.4.1-1` sorts before `2.4.1` and is not matched
+by `*`, `>=2.4` or `2.4.1` (owners' decision on #81, 2026-12-16). Do not append `-N`
+revisions to a version.
 
 ## Specification
 

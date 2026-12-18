@@ -159,6 +159,13 @@ fn codes(c: &mut Checks) {
         c.check(!repo_config::describe(*e).is_empty(), &format!("repo list: {} has a message", code));
         seen.push(code);
     }
+    let state = repo_config::describe(Error::State);
+    c.check(
+        state.contains("spam repo list")
+            && state.contains("--ca FILE for an https:// repository")
+            && state.contains("rollback protection"),
+        "repo list: state recovery advice names --ca FILE for an https:// repository",
+    );
     c.check(
         repo_config::parse_code(&repo_config::code(Error::Package(package::Error::Signature))).is_none(),
         "repo list: the detail-less package code is not a stored result",
@@ -678,13 +685,13 @@ fn files(c: &mut Checks) {
     c.check(repos.commit(list.clone(), fail_at_rename).is_err(), "repo files: an injected failure before the commit");
     c.check(Repos::open(&root, &path, policy, false).map(|r| r.list).ok() == Some(List::default()), "repo files: the old list survives a failed commit");
     let dir = root.dir("repositories").unwrap();
-    let leftovers = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    let leftovers = dir.children(".").unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(leftovers == 1, "repo files: the interrupted write leaves one .tmp- file");
     c.check(repos.check(false, no_fault).map(|r| r.len()).ok() == Some(1), "repo files: a read-only check finds the .tmp- file");
-    let still = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    let still = dir.children(".").unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(still == 1, "repo files: a read-only check removes nothing");
     c.check(repos.check(true, no_fault).map(|r| r.len()).ok() == Some(1), "repo files: a writer check removes the .tmp- file");
-    let gone = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
+    let gone = dir.children(".").unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(gone == 0, "repo files: the .tmp- file is gone after a writer check");
     repos.commit(list.clone(), no_fault).unwrap();
     let back = Repos::open(&root, &path, policy, false).unwrap();
@@ -715,6 +722,14 @@ fn files(c: &mut Checks) {
     c.check(
         matches!(back.state(&e), Err(FsError::Repo("invalid", ref m)) if m.contains("missing") && m.contains("rollback protection")),
         "repo files: a missing state is damaged, saying what re-adding costs",
+    );
+    let mut secure = e.clone();
+    secure.url = "https://example.org/repo".to_string();
+    secure.ca = Some(repo_config::Ca { file: format!("c-{:032x}", 1), sha256: [1; 32] });
+    c.check(
+        matches!(back.state(&secure), Err(FsError::Repo("invalid", ref m))
+            if m.contains("--ca FILE") && m.contains("rollback protection")),
+        "repo files: re-adding a damaged HTTPS state needs the CA and loses rollback protection",
     );
     let mut other = e.clone();
     other.state_sha256 = [0; 32];
@@ -752,7 +767,7 @@ fn files(c: &mut Checks) {
     dir.link(&foreign, "/etc/passwd").unwrap();
     let deleted = back.remove_unnamed(no_fault);
     c.check(deleted.as_ref().ok() == Some(&1), "repo files: the one unnamed state file is deleted");
-    let names = dir.children().unwrap();
+    let names = dir.children(".").unwrap();
     c.check(
         !names.contains(&format!("{}.json", spare)) && names.contains(&format!("{}.json", e.state)) && names.contains(&foreign),
         "repo files: a named or retained state and a foreign symbolic link are kept",
@@ -857,6 +872,7 @@ fn cleanup_after_commit(c: &mut Checks) {
         c.check(
             message.contains("the change is committed")
                 && message.contains("deleting superseded trusted-state or CA files failed")
+                && message.contains("the next successful update deletes them")
                 && !message.contains("may already be committed"),
             &format!("repo {}: the message says the change is committed, got {}", command, message),
         );
@@ -868,7 +884,7 @@ fn cleanup_after_commit(c: &mut Checks) {
             dir.write_new_mode(&file, b"old CA", 0o600).unwrap();
             let result = repo_cli::update(&target, None, no_fault);
             c.check(
-                matches!(result, Ok((_, None))) && !dir.children().unwrap().contains(&file),
+                matches!(result, Ok((_, None))) && !dir.children(".").unwrap().contains(&file),
                 "update retries cleanup even after the last repository was removed",
             );
             c.check(after.list.find("secure").is_none(), "repo remove: the removal is committed despite the cleanup failure");

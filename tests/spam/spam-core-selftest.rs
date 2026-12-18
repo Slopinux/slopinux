@@ -203,7 +203,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "foreign-owned key ancestor is refused",
     );
     c.check(
-        private.children()? == ["key.pub"],
+        private.children(".")? == ["key.pub"],
         "foreign workspace refusal creates no package state",
     );
     command(
@@ -583,7 +583,7 @@ fn mode_of(path: &str) -> Option<(u32, u32)> {
 /// A recursive listing of /var/lib/spam (path, mode, link text) as root, to
 /// prove an ordinary user's operations change nothing there.
 fn system_snapshot(dir: &fs::Fd, prefix: &str, out: &mut Vec<alloc::string::String>) -> Result<()> {
-    for name in dir.children()? {
+    for name in dir.children(".")? {
         let st = fs::lstat(dir, &name)?;
         let path = alloc::format!("{}/{}", prefix, name);
         let link = if st.st_mode & ffi::S_IFMT == ffi::S_IFLNK {
@@ -810,7 +810,7 @@ fn system_history(c: &mut Checks) -> Result<()> {
     spam_as(c, None, &["rollback"], 0, "root undoes the rollback (root without a flag: system scope)");
     spam_as(c, None, &["clean", "--system"], 1, "clean without --yes is refused");
     let generations = "/var/lib/spam/profiles/default/generations";
-    let count = || fs::absolute(generations, false).and_then(|d| d.children()).map(|n| n.len()).ok();
+    let count = || fs::absolute(generations, false).and_then(|d| d.children(".")).map(|n| n.len()).ok();
     let before_clean = count();
     spam_as(c, None, &["clean", "--system", "--yes"], 0, "root cleans the system scope's old states");
     let after_clean = count();

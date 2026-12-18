@@ -688,7 +688,7 @@ pub fn describe(e: Error) -> String {
         Error::TooManyRoots => "too many root metadata versions in one update".to_string(),
         Error::Transport(role, f) => format!("reading {} metadata failed: {}", r(role), fetch_text(f)),
         Error::State => {
-            "its saved trusted metadata state cannot be used (spam repo list names the file; remove the repository and add it again, which forgets its rollback protection)".to_string()
+            "its saved trusted metadata state cannot be used (spam repo list names the file; remove the repository and add it again (with --ca FILE for an https:// repository), which forgets its rollback protection)".to_string()
         }
         Error::NoMetadata => {
             "no complete verified metadata (run spam repo update)".to_string()
