@@ -498,9 +498,9 @@ Common conventions every component follows. Expanded as components appear.
   sends it). `slopctl` is the client.
 - **Packages:** defined in Stage 8.
 
-The D-102 hardening adds account-expiry and password-inactivity checks after
+The shared D-170 rule covers D-102 account-expiry and password-inactivity checks after
 password verification; forced password changes are not implemented. Interactive
-service startup explicitly hangs up and reopens its console as defense in depth
+service startup explicitly hangs up and reopens the same selected tty as defense in depth
 (D-188): on the reviewed kernel, session-leader exit already revokes surviving
 descendants' tty descriptors after logout and SIGKILL, so this is not a
 demonstrated pre-patch exploit fix. The journal client escapes control/non-ASCII

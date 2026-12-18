@@ -1511,6 +1511,10 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-103 — Restrict the runtime tmpfs from the owner's second security patch
 
+- **Integration (2026-12-18):** main already sets and tests mode 0755. This PR adds
+  the 10% capacity limit and the guest capacity and unprivileged-create checks.
+  The before/after comparison below is against the original patch base.
+
 - **Date:** 2026-12-07
 - **Problem:** the earlier guest penetration probe observed `/run` mounted mode
   1777, allowing uid 1000 to create an 8 MiB file and reserve names there. Creating
@@ -1905,6 +1909,11 @@ one and mark the old one `Superseded by D-NNN`.
   Thus the tested ordinary logout and fatal-signal paths already hang up the tty
   in the kernel before the next session's `vhangup`; the patch did not change
   their outcome. The failed reproduction is not proof that no other path exists.
+- **Integration with D-124 (2026-12-18):** both opens use the same selector.
+  A named tty is always reopened by that name, never redirected to the active
+  console. Unnamed units retain the active-console fallback. D-170 already
+  implements the account checks; keep the shared rule. Further aging policy
+  remains tracked in #116.
 - **Terminal open/reopen failure behaviour (source review and temporary
   instrumented QEMU images under `build/`, not committed):** in
   `child_exec_interactive`, a failed initial open, `sigaction`, `vhangup`, reopen

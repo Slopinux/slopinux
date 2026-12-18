@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
 
+**PR #120, integration with main (2026-12-18).** The supervisor opens the unit's
+selected tty both before and after vhangup (D-124, D-188). D-170 already covers
+account expiry/inactivity; #116 tracks the remaining policy. `/run` keeps main's
+root:root 0755 check and adds a 10% tmpfs capacity cap (D-103). Host `sloplog-test`,
+`decisions-check`, `object-deps-test` and QEMU `run-test-login` (91), `run-test-vga`
+(11) and `run-test-slopinit` PASS. The journal client escapes control bytes.
+
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
 #325, #326, #328, #329, #332, #335 and #337, each reviewed and approved, are merged here

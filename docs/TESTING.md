@@ -24,8 +24,7 @@ regression. `slopinit/supervise.c` documents the same qualification in the
 
 The D-103 QEMU regressions check `/run` ownership/mode, statfs capacity against
 10% of the guest's MemTotal, and an EACCES result from an unprivileged service's
-exclusive file creation attempt. All three fail before the second patch and pass
-afterwards. Capacity is checked without allocating enough data to fill the guest.
+exclusive file creation attempt. The mode test is already on main; the new cap is checked separately. Capacity is checked without allocating enough data to fill the guest.
 
 ## Test categories
 
@@ -1152,7 +1151,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   image; the first check is that they are the same file. Since D-188 it also
   checks surviving same-session and detached `setsid` descendants after normal
   logout and SIGKILL, refused unprivileged console reopens, the new session's
-  controlling terminal and PID 1 console logs after `vhangup` (89 checks).
+  controlling terminal and PID 1 console logs after `vhangup` (91 checks).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
@@ -1160,7 +1159,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 89 login/passwd/console-session checks must pass, including
+  (`RUN_TARGET`); all 91 login/passwd/console-session checks must pass, including
   that QEMU got the UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
