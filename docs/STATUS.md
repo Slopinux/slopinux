@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
 
+**#339 review fixes (2026-12-18).** The three GCC analyzer failures are fixed:
+closed descriptors and initialized pipes in the execvp/default-PATH tests, and
+`mapping_stats` closes `fd` even when `read` fails; `/proc` is mounted once per
+process. `ANALYZE_ROOTS=tests/sloplibc make analyze` passes 34 C sources. The TLS
+`memsz` overflow test now uses `align = 64`, intentionally exercising the overflow
+check rather than alignment rejection. The fork stress child wait is 20 s. The
+rust-package comment now matches the PT_NOTE retag. With the pinned rust-src
+archive, `run-test-rust-std` passed in QEMU (threads, fs, process, network, tls).
+PASS: `libc-test-run` four variants, `malloc-test-run`, `rust-linker-test`,
+`run-qemu-test` (36), `run-test-rust`, `run-test-rust-std`, `decisions-check`,
+`object-deps-test`.
+
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
 #325, #326, #328, #329, #332, #335 and #337, each reviewed and approved, are merged here
