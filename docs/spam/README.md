@@ -2122,8 +2122,10 @@ oracles and deliberate broken variants that the tests demonstrably reject.
 paths; record actual results in STATUS.md. Match KERNEL to the installed module
 version. The experimental Rust-rewrite branch is not accepted; only its build/audit
 pieces were taken in #75. The competing C sloppkg PR #78 is closed without merging;
-#4 did not reuse its implementation. Non-blocking follow-up #81 is recorded in
-STATUS.md; #79, #80 and #82 were fixed on `main`.
+#4 did not reuse its implementation. Follow-up #81 was resolved by the owners'
+decision of 2026-12-16: appending `-N` packaging revisions is not supported because
+SemVer reads them as pre-releases, no package revision field is added, and "Formats
+and versions" above documents this. #79, #80 and #82 were fixed on `main`.
 
 ### HTTP client (Stage 8 #10 part 1, D-092)
 
@@ -3373,6 +3375,12 @@ package's versions: across styles the single order above decides, where a SemVer
 pre-release identifier that is not a number sorts above generic text, so
 `>=2.0.0-rc.1` does not match `2.0.0~rc2`. A constraint has at most 16 comparators and
 128 characters.
+
+**Packaging revisions.** Appending a Debian/RPM-style `-N` packaging revision to a
+version is not supported, and SPAM has no package revision field: SemVer reads `-N`
+as a pre-release identifier. Thus `2.4.1-1` sorts before `2.4.1` and is not matched
+by `*`, `>=2.4` or `2.4.1` (owners' decision on #81, 2026-12-16). Do not append `-N`
+revisions to a version.
 
 ## Specification
 
