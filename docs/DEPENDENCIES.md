@@ -3,6 +3,9 @@
 Every tool or component Slopinux uses, at build, test or run time.
 "Verified" means its presence and version were checked on the build host and recorded here.
 
+The optional publisher upload example in `docs/spam/LIVE-REPO.md` uses host
+Bash, tar, cp and mv. These are publisher tools only.
+
 ## Build host (inspected 2026-12-01)
 
 | Item | Value |

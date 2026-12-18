@@ -268,11 +268,12 @@ impl Repos {
                 entry.name, damage.why, entry.name, READD_CA
             ),
             _ => format!(
-                "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
+                "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; remove the repository and add it again{} ({})",
                 entry.name,
                 self.path,
                 state_file(&entry.state),
                 damage.why,
+                if repo_config::is_https(&entry.url) { " with --ca FILE" } else { "" },
                 READD
             ),
         }
@@ -326,11 +327,11 @@ impl Repos {
     /// (checkpoint `repo-ca-removed`), so `repo remove` deletes the removed
     /// repository's CA file this way after its commit.
     pub fn remove_unnamed(&self, hook: Hook) -> Result<usize> {
-        let dir = self.dir()?;
+        let Some(dir) = &self.dir else { return Ok(0) };
         let named: Vec<String> = self.list.states().map(state_file).collect();
         let cas: Vec<String> = self.list.entries.iter().filter_map(|e| e.ca.as_ref()).map(|c| ca_file(&c.file)).collect();
         let mut removed = 0;
-        for name in dir.children()? {
+        for name in dir.children(&self.path)? {
             if let Some(stem) = name.strip_suffix(".pem") {
                 if !repo_config::valid_ca(stem) || cas.contains(&name) || check_owner(dir, &name, self.policy).is_err() {
                     continue;
@@ -383,7 +384,7 @@ impl Repos {
             }
         }
         let mut removed = Vec::new();
-        for name in dir.children()? {
+        for name in dir.children(&self.path)? {
             if name == LIST {
                 continue;
             }
@@ -433,7 +434,7 @@ pub fn ca_error(e: &sloptls::AnchorError) -> String {
 }
 
 /// What `remove and add again` costs (review of PR #124, item 2).
-pub const READD: &str = "remove the repository and add it again (it then starts fresh, because this state cannot be used: its rollback protection is forgotten, and adding it again trusts any unexpired release the repository directory then serves, even an older one)";
+const READD: &str = "it then starts fresh, because this state cannot be used: its rollback protection is forgotten, and adding it again trusts any unexpired release the repository directory then serves, even an older one";
 
 /// Why a repository file cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -535,10 +536,11 @@ fn check_owner(dir: &Fd, name: &str, policy: Policy) -> Result<()> {
 }
 
 
-/// A failure deleting superseded state files after a committed change: the
-/// change stands; the files stay until the next successful update.
+/// A failure deleting superseded state or CA files after a committed change:
+/// the change stands; the files stay until the next successful update.
 pub fn cleanup_failed(e: Error) -> Error {
     let why = match e {
+        Error::TooManyEntries(_) => crate::cli::message(&e),
         Error::Io(n) => fs::errno_text(n).to_string(),
         Error::Repo(_, m) => m,
         _ => "an internal step failed".to_string(),
@@ -546,7 +548,7 @@ pub fn cleanup_failed(e: Error) -> Error {
     error(
         "cleanup",
         format!(
-            "the change is committed, but deleting superseded trusted-state files failed ({}); the next successful update deletes them",
+            "the change is committed, but deleting superseded trusted-state or CA files failed ({}); the next successful update deletes them",
             why
         ),
     )

@@ -1223,8 +1223,7 @@ pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resul
         files: BTreeMap::new(),
     };
     for i in 0..count {
-        // Per-scenario caches: sloplibc's first-fit allocator slows down as a heap
-        // with many live blocks grows, so nothing is kept across scenarios.
+        // Bound the live cache to one scenario.
         b.signatures.clear();
         b.files.clear();
         let s = generate(rng);

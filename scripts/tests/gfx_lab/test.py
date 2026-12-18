@@ -76,16 +76,54 @@ def event(sock, obj, op, length):
     return read(sock, length)
 
 
+def bind_globals(sock):
+    send(sock, 1, 1, words(2))
+    for i, name in enumerate(("wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"), 1):
+        entry = words(i)+string(name)+words(1)
+        require(event(sock, 2, 0, len(entry)) == entry)
+        send(sock, 2, 0, entry+words(i+2))
+    require(event(sock, 4, 0, 4) == words(1))
+    require(event(sock, 6, 0, 4) == words(1))
+
+
+# Only an intentional protocol rejection is success here. EOF, timeout,
+# uncaught exceptions and normal completion must all fail the test.
+def invalid_wayland(native):
+    for packet in (words(1, 4 << 16), words(98, 8 << 16),
+                   words(1, 13 << 16, 2)+b"x", words(1, 1028 << 16)+bytes(1020)):
+        with adapter("wayland", native) as (sock, bridge):
+            sock.sendall(packet)
+            sock.shutdown(socket.SHUT_WR)
+            require(bridge.wait(5) == 66)
+    with adapter("wayland", native) as (sock, bridge):
+        sock.sendall(words(1, 12 << 16, 1))  # duplicate object ID
+        require(bridge.wait(5) == 65)
+    for case in ("oversize", "outside", "extra fd"):
+        with adapter("wayland", native) as (sock, bridge):
+            bind_globals(sock)
+            size = 4*1024*1024+4 if case == "oversize" else W*H*4
+            fd = os.memfd_create("invalid-pool")
+            try:
+                os.ftruncate(fd, size)
+                if case == "extra fd":
+                    packet = words(4, 16 << 16, 10, size)
+                    require(sock.sendmsg([packet], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+                                                     struct.pack("ii", fd, fd))]) == len(packet))
+                else:
+                    send(sock, 4, 0, words(10, size), fd)
+            finally:
+                os.close(fd)
+            if case == "outside":
+                send(sock, 10, 0, words(11, 4, W, H, W*4, 1))
+            sock.shutdown(socket.SHUT_WR)
+            require(bridge.wait(5) == 65)
+
+
 def wayland(native):
-    pixels = words(0x123456)*(W*H)
+    pixels = b"".join(words(0x123456+y)*W for y in range(H))
+    padded = b"".join(words(0x123456+y)*W + words(0xabcdef) for y in range(H))
     with adapter("wayland", native, [((0, 0, W, H), pixels)]) as (sock, bridge):
-        send(sock, 1, 1, words(2))
-        for i, name in enumerate(("wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"), 1):
-            entry = words(i)+string(name)+words(1)
-            require(event(sock, 2, 0, len(entry)) == entry)
-            send(sock, 2, 0, entry+words(i+2))
-        require(event(sock, 4, 0, 4) == words(1))
-        require(event(sock, 6, 0, 4) == words(1))
+        bind_globals(sock)
         send(sock, 3, 0, words(7))
         send(sock, 5, 2, words(8, 7))
         send(sock, 8, 1, words(9))
@@ -94,11 +132,11 @@ def wayland(native):
         send(sock, 8, 4, event(sock, 8, 0, 4))
         fd = os.memfd_create("test")
         try:
-            require(os.write(fd, pixels) == len(pixels))
-            send(sock, 4, 0, words(10, len(pixels)), fd)
+            require(os.write(fd, padded) == len(padded))
+            send(sock, 4, 0, words(10, len(padded)), fd)
         finally:
             os.close(fd)
-        send(sock, 10, 0, words(11, 0, W, H, W*4, 1))
+        send(sock, 10, 0, words(11, 0, W, H, W*4+4, 1))
         send(sock, 7, 1, words(11, 0, 0))
         send(sock, 7, 3, words(12))
         send(sock, 7, 6)
@@ -189,10 +227,7 @@ def main():
                     require(client.wait(6) == 0 and bridge.wait(5) == 0)
             print("gfx-lab: PASS Linux Wayland client, full frame then 36-byte click damage")
         else:
-            for packet in (words(1, 4 << 16), words(98, 8 << 16), words(1, 12 << 16, 1)):
-                with adapter("wayland", a) as (sock, bridge):
-                    sock.sendall(packet)
-                    require(bridge.wait(5) == 1)
+            invalid_wayland(a)
             wayland(a)
             print("gfx-lab: PASS Wayland configure, shm, frame, release and invalid records")
             for packet in (bytes(4), struct.pack("<BBHI", 8, 0, 2, 0x200001),

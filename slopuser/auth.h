@@ -2,6 +2,7 @@
 #define SLOPUSER_AUTH_H
 
 #include <stddef.h>
+#include <shadow.h>
 #include <sys/types.h>
 
 /*
@@ -32,6 +33,15 @@ int auth_hash_password(const char *password, char *out, size_t size);
 
 /* 1 for an empty hash or one starting with '!' or '*' (D-045 lock convention). */
 int auth_locked(const char *hash);
+
+/* The shared shadow aging rule (issue #142): returns "account expired" when
+ * sp_expire > 0 and today >= sp_expire, "password inactive" when the password has
+ * been expired for sp_inact days (sp_lstchg > 0, sp_max >= 0, sp_inact >= 0 and
+ * today >= sp_lstchg + sp_max + sp_inact), "cannot read the clock" when the day
+ * cannot be determined, or NULL when the account may be used. Callers must check
+ * only after authenticating the caller, and root may still reset a disabled
+ * account. */
+const char *auth_account_disabled(const struct spwd *sp);
 
 /* Read one line and a password from `fd` with read(2), never through stdio. The
  * prompt is written to stderr so a pipe on stdin still works. Lines longer than the

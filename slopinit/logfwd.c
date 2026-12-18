@@ -115,8 +115,8 @@ static void logfwd_drop(size_t len)
         dropped_bytes += (unsigned long)len;
 }
 
-void logfwd_record(const char *service, int pid, const char *stream,
-                   const char *data, size_t len)
+void logfwd_record_identity(const char *service, int pid, const char *stream,
+                            uid_t uid, gid_t gid, const char *data, size_t len)
 {
     char header[SLOPLOG_HEADER_MAX];
     struct log_record *record;
@@ -127,9 +127,16 @@ void logfwd_record(const char *service, int pid, const char *stream,
         return;
     if (len > SLOPLOG_ENTRY_MAX)
         len = SLOPLOG_ENTRY_MAX;
-    header_len = snprintf(header, sizeof header, "RECORD %llu %d %s %s %lu\n",
-                          slop_realtime_ns(), pid, service, stream,
-                          (unsigned long)len);
+    if (uid != 0 || gid != 0)
+        header_len = snprintf(header, sizeof header,
+                              "RECORD %llu %d %s %s %lu uid=%u gid=%u\n",
+                              slop_realtime_ns(), pid, service, stream,
+                              (unsigned long)len, (unsigned int)uid,
+                              (unsigned int)gid);
+    else
+        header_len = snprintf(header, sizeof header, "RECORD %llu %d %s %s %lu\n",
+                              slop_realtime_ns(), pid, service, stream,
+                              (unsigned long)len);
     if (header_len <= 0 || (size_t)header_len >= sizeof header)
         return;
     total = (size_t)header_len + len;
@@ -153,6 +160,12 @@ void logfwd_record(const char *service, int pid, const char *stream,
         tail->next = record;
     tail = record;
     queued_bytes += total;
+}
+
+void logfwd_record(const char *service, int pid, const char *stream,
+                   const char *data, size_t len)
+{
+    logfwd_record_identity(service, pid, stream, 0, 0, data, len);
 }
 
 static void pop_record(void)
