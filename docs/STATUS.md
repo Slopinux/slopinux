@@ -1178,6 +1178,14 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Display G7a (2026-12-17, D-182):** `slopgfx bench` measures
+600 synthetic drag reports over eight retained windows. Exposed-strip
+damage reduced copied pixels from 95,121,200 to 48,503,426. See the
+[benchmark table](slopgfx/README.md#frame-benchmark). Normal and UBSan
+host suites passed 145 checks each, ELF audits, graphics analysis and
+`decisions-check` passed and `run-test-gfx` passed 106 checks (KVM).
+Next: DRM flip probe and alternating-buffer correctness.
+
 **Display G6b launch cleanup (#310, 2026-12-17):** `make check` reported
 three GCC `-Wanalyzer-fd-leak` errors on `dup2` in `automation.c` and
 `peer.c`. Failed launches now explicitly close the remapped stdin, script
@@ -4333,6 +4341,12 @@ commands), clippy for the spam library and CLI, and `decisions-check` passed.
 before the fix. Both host suites now pass 145 checks with the real `slopui`
 client. Graphics analysis (21 sources), dependency and decision checks and
 `run-test-gfx` (103) passed. D-181 details overlapping calls and child lifetime.
+
+**#311 review (2026-12-18).** The timed workload uses retained images. Idle
+wakeups, repaints and stalled-client measurements remain open in G7. Esc/F2
+cancel the benchmark, and release of the VT no longer reports success. The new
+QEMU assertions failed before the change; 108 now pass. Host suites: 147 each;
+analysis (22 sources), decision and dependency checks passed.
 
 ## In progress
 

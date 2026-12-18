@@ -309,7 +309,7 @@ void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value)
     }
 }
 
-static void copy(struct desktop *d, struct region r)
+static size_t copy(struct desktop *d, struct region r)
 {
     struct plane src = d->scene.output, dst = d->display;
     int end = clamp(r.right, 0, dst.width);
@@ -317,18 +317,25 @@ static void copy(struct desktop *d, struct region r)
         memcpy(dst.pixels + (size_t)y*dst.stride + r.left,
                src.pixels + (size_t)y*src.stride + r.left,
                (end-r.left) * sizeof(uint32_t));
+    return (size_t)(end-r.left) * (clamp(r.bottom, 0, dst.height)-r.top);
 }
 
 void desktop_present(struct desktop *d)
 {
     unsigned n = d->scene.pending;
-    if (!n && d->x == d->old_x && d->y == d->old_y)
-        return;
     scene_render(&d->scene);
+    desktop_copy(d, n);
+}
+
+size_t desktop_copy(struct desktop *d, unsigned n)
+{
+    if (!n && d->x == d->old_x && d->y == d->old_y)
+        return 0;
+    size_t copied = 0;
     for (unsigned i = 0; i < n; i++)
-        copy(d, d->scene.dirty[i]);
+        copied += copy(d, d->scene.dirty[i]);
     if (d->old_x >= 0)
-        copy(d, (struct region){d->old_x, d->old_y, d->old_x+CURSOR, d->old_y+CURSOR});
+        copied += copy(d, (struct region){d->old_x, d->old_y, d->old_x+CURSOR, d->old_y+CURSOR});
     struct gfx_surface s = surface(d->display);
     for (int i = 0; i < CURSOR; i++) {
         int width = i < 14 ? i+1 : 20-i;
@@ -339,4 +346,5 @@ void desktop_present(struct desktop *d)
     }
     d->old_x = d->x;
     d->old_y = d->y;
+    return copied;
 }

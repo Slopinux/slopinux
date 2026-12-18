@@ -135,6 +135,18 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-182 — Frame measurements and exposed-strip damage
+
+- **Date:** 2026-12-17 · **Status:** implemented G7a.
+- **Problem:** a short diagonal drag repainted most of a window twice.
+  At 1280×800 a 600-sample fbdev run copied 95,121,200 pixels.
+- **Choice:** subtract the new rectangle from the old before invalidation.
+  At most four exposed strips plus the new footprint; retain the bounded
+  queue's full-screen fallback. No tile map or framebuffer reads. A dedicated
+  supervised benchmark uses eight retained images after initial client
+  setup. Interactive idle and stalled-client measurements remain open in G7. It measures the compositor
+  and fbdev copy, not monitor latency. No timer on the interactive path.
+
 ## D-181 — Scoped Slopsh control of one display client
 
 - **Date:** 2026-12-17 · **Status:** implemented G6b for Counter.

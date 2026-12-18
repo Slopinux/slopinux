@@ -16,6 +16,7 @@ slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 slopgfx desktop [--observe|--control N SCRIPT] [APP [APP]]
+slopgfx bench
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
@@ -127,6 +128,29 @@ Malformed packets, failure to queue a reply and requesting target closure also
 revoke access. Desktop teardown kills the script shell only; its descendants
 can keep running as uid 65534 with the serial console open. Avoid background jobs.
 
+## Frame benchmark
+
+Run `slopgfx bench` at the graphics image's serial prompt. It uses the
+supervised desktop and drives 600 synthetic mouse reports at 60 Hz over ten
+seconds. The drag uses eight retained images after two counters supply their
+initial frames. It does not measure the interactive event loop. Esc or F2
+cancels the run with nonzero status and restores text on tty1.
+
+`cpu_us` is renderer process CPU time during the drag. `copied_pixels`
+counts region copies including cursor restoration, excluding cursor drawing.
+`late` counts copies ending past their next software deadline, not hardware
+refresh misses. Nearest-rank percentiles measure composition alone and
+synthetic input through completed fbdev copy. There is no flip timestamp here.
+
+2026-12-17, QEMU/KVM bochs-drm 1280×800, Linux 7.3.7-zen1-1-zen,
+Intel i7-1185G7. One run each; timings vary with host load. Neither run
+had late frames.
+
+| Damage | Copied pixels | CPU µs | Compose p50/95/99 µs | Input to copy p50/95/99 µs |
+|---|---:|---:|---|---|
+| Old and new rectangles | 95,121,200 | 604,872 | 675 / 1063 / 1115 | 906 / 1433 / 1659 |
+| Exposed strips + new rectangle | 48,503,426 | 180,099 | 115 / 154 / 187 | 236 / 482 / 543 |
+
 ## Image
 
 `make gfx-initramfs` builds an initramfs with the journal, a oneshot that loads the
@@ -167,7 +191,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (142 checks, including script grants, app selection, 128 deterministic display lifetimes,
+  builds (144 checks, including script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
@@ -175,6 +199,6 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, VT restoration and a clean poweroff (103 checks).
+  revocation, frame benchmark, VT restoration and a clean poweroff (106 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.
