@@ -244,8 +244,17 @@ static void test_line_reader(void)
         int reaped = 0;
         int ok = 0;
 
-        if (pipe2(input, O_CLOEXEC) == 0 && pipe2(result, O_CLOEXEC) == 0 &&
-            write(input[1], "alice\r", 6) == 6) {
+        if (pipe2(input, O_CLOEXEC) != 0) {
+            check(0, "create the CR input pipe");
+            return;
+        }
+        if (pipe2(result, O_CLOEXEC) != 0) {
+            (void)close(input[0]);
+            (void)close(input[1]);
+            check(0, "create the CR result pipe");
+            return;
+        }
+        if (write(input[1], "alice\r", 6) == 6) {
             child = fork();
             if (child == 0) {
                 char cr_line[16];
@@ -273,9 +282,12 @@ static void test_line_reader(void)
                 if (waitpid(child, NULL, 0) == child)
                     reaped = 1;
             }
-            (void)close(input[1]);
-            (void)close(result[0]);
+        } else {
+            (void)close(input[0]);
+            (void)close(result[1]);
         }
+        (void)close(input[1]);
+        (void)close(result[0]);
         check(ok && reaped, "line reader ends at CR without waiting for LF");
     }
 

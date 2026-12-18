@@ -9,6 +9,9 @@ QEMU Ctrl-S case failed before the fixes. PASS: `slopuser-auth-test-run`,
 `passwd-test-run`, `console-image-test` (11), `decisions-check`, `object-deps-test`,
 `run-test-login-termios` (37) and `run-test-vga` (11). The termios console harness
 streams nested make output even with parallel output synchronization.
+Follow-up: `make analyze` caught descriptor leaks on failed pipe setup or a short
+fixture write in the bare-CR test. After closing all opened ends on those paths,
+`slopuser-auth-test-run` and `analyze` (260 C sources, 30 Rust crates) PASS.
 
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
