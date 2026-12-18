@@ -384,10 +384,11 @@ pub fn outdated(target: &Target) -> Result<Answer> {
     let count = rows.iter().filter(|r| r.status == Status::Outdated).count();
     if count > 0 && db.packages.len() + count > database::MAX_PACKAGES {
         lines.push(format!(
-            "a full spam upgrade of these {} is refused: with the {} installed package version(s) it would plan more than {} package versions at once; spam upgrade NAME upgrades one name at a time",
+            "a full spam upgrade of these {} is refused: with the {} installed package version(s) it would plan more than {} package versions at once{}",
             count,
             db.packages.len(),
-            database::MAX_PACKAGES
+            database::MAX_PACKAGES,
+            if count == 1 { "" } else { "; spam upgrade NAME upgrades one name at a time" }
         ));
     }
     lines.push(match (count, shown) {
@@ -437,8 +438,10 @@ pub struct Upgrade {
 /// `install::fetch_selected` and `repo_install::fetch_all` enforce the same
 /// bound, but their error names an install and gives no way out; this check
 /// runs first with the signed lengths, before any archive is read, and, for a
-/// full upgrade with multiple roots, points to `spam upgrade NAME`.
-pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
+/// full upgrade with multiple roots, points to `spam upgrade NAME`. `single` is
+/// true when the upgrade named a package or a full upgrade has one outdated
+/// root: `upgrade NAME` plans the same set, so there is no hint to give.
+pub fn archive_limit(lengths: &[u64], single: bool) -> Result<()> {
     let mut total: u64 = 0;
     for &length in lengths {
         total = total.checked_add(length).ok_or(Error::Invalid("candidate size overflow"))?;
@@ -452,7 +455,7 @@ pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
             "nothing was changed: an upgrade is refused, because its repository archives total {} bytes, more than the {} MiB limit of archives in one install{}",
             total,
             package::MAX_PACKAGE / (1024 * 1024),
-            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+            if single { "" } else { "; spam upgrade NAME upgrades one name at a time" }
         ),
     ))
 }
@@ -460,8 +463,8 @@ pub fn archive_limit(lengths: &[u64], named: bool) -> Result<()> {
 /// The refusal of an upgrade that would plan more package versions than a
 /// profile may hold (review of D-134, P2-1): the old versions stay in the plan
 /// until every new version is solved (choice (o)), so the installed versions
-/// and the new ones are counted together.
-fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
+/// and the new ones are counted together. `single` as in `archive_limit`.
+fn too_many(installed: usize, upgraded: usize, single: bool) -> Error {
     repos::error(
         "invalid",
         format!(
@@ -469,7 +472,7 @@ fn too_many(installed: usize, upgraded: usize, named: bool) -> Error {
             upgraded,
             installed,
             database::MAX_PACKAGES,
-            if named { "" } else { "; spam upgrade NAME upgrades one name at a time" }
+            if single { "" } else { "; spam upgrade NAME upgrades one name at a time" }
         ),
     )
 }
@@ -555,9 +558,10 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         }
     };
     let roots: Vec<&Row> = wanted.into_iter().filter(|r| r.status == Status::Outdated).collect();
-    let limit = |e: Error| if package_limit(&e) { too_many(s.db.packages.len(), roots.len(), name.is_some()) } else { e };
+    let single = name.is_some() || roots.len() == 1;
+    let limit = |e: Error| if package_limit(&e) { too_many(s.db.packages.len(), roots.len(), single) } else { e };
     if s.db.packages.len() + roots.len() > database::MAX_PACKAGES {
-        return Err(too_many(s.db.packages.len(), roots.len(), name.is_some()));
+        return Err(too_many(s.db.packages.len(), roots.len(), single));
     }
     let mut installed = Vec::new();
     for record in &s.db.packages {
@@ -680,7 +684,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         .iter()
         .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
         .collect();
-    archive_limit(&lengths, name.is_some() || roots.len() == 1)?;
+    archive_limit(&lengths, single)?;
     let cache = if roots_at.is_empty() {
         None
     } else {
