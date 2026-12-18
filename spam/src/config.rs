@@ -829,8 +829,8 @@ pub fn set(kind: Kind, home: Option<&str>, index: usize, value: u32, hook: Hook)
         });
     }
     hook("locked")?;
-    let removed = remove_leftovers(&dir, source)?;
-    let (_, leaf) = split(&path).ok_or(Error::Invalid("configuration path"))?;
+    let (dir_shown, leaf) = split(&path).ok_or(Error::Invalid("configuration path"))?;
+    let removed = remove_leftovers(&dir, dir_shown, source)?;
     let old = read_in(&dir, &path, leaf, source)
         .map_err(|m| config_error(format!("{}; spam config set changes only a file it can use", m)))?
         .unwrap_or_default();
@@ -868,9 +868,9 @@ pub fn set(kind: Kind, home: Option<&str>, index: usize, value: u32, hook: Hook)
 
 /// Remove the temporary files (`.tmp-<32 hex>`) interrupted writes left in the
 /// configuration directory: only plain single-link files of the owner.
-fn remove_leftovers(dir: &Fd, source: Source) -> Result<Vec<String>> {
+fn remove_leftovers(dir: &Fd, shown: &str, source: Source) -> Result<Vec<String>> {
     let mut removed = Vec::new();
-    for name in dir.children()? {
+    for name in dir.children(shown)? {
         if !crate::repos::leftover(&name) {
             continue;
         }

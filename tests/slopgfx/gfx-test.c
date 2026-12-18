@@ -9,6 +9,7 @@
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "font.h"
 #include "gfx.h"
@@ -762,6 +763,27 @@ static void test_channel(void)
     desktop_present(&d);
     check(screen[287*640+367] == 0x123456, "raise reveals retained damage");
     desktop_destroy(&d);
+    {
+        const struct application *pal = app_find("palette");
+        struct session ps = {.apps = {pal, pal}};
+        struct desktop pd;
+        struct peer pp = {.fd = pair[0], .pixels = {slot, other}};
+        if (!pal || desktop_init(&pd, (struct plane){screen,640*480,640,480,640}, &ps)) {
+            check(0, "palette channel desktop");
+        } else {
+            check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
+                  !peer_dispatch(&pp, &pd, 1) &&
+                  !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+                  !channel_send(pair[1], (struct message){COMMIT,1,0,1}) &&
+                  peer_dispatch(&pp, &pd, 1) < 0 && pp.waiting && !pp.front_serial &&
+                  !pp.snapshot && !pp.writable &&
+                  !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+                  !peer_dispatch(&pp, &pd, 1) && !pp.waiting &&
+                  pp.front_serial == 1 && !pp.snapshot,
+                  "palette rejects a nonzero snapshot and accepts zero");
+            desktop_destroy(&pd);
+        }
+    }
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
 }
@@ -947,6 +969,35 @@ static void test_grants(void)
           ui_step(&ui, POLLIN, 200) == 700 &&
           !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_DONE && m.serial == 19 &&
           m.x == 5 && m.y == 1, "wait observes a late commit without a second event");
+    /* Abandon a wait without reading its timeout. Run the real CLI twice
+     * on that same endpoint; a later press must be acknowledged exactly once. */
+    check(!channel_send(user[1], (struct message){UI_EQUALS,21,2,10}) &&
+          ui_step(&ui, POLLIN, 210) == 10 && ui_step(&ui, 0, 220) == 680,
+          "leave an abandoned wait reply queued");
+    pid_t child = fork();
+    if (!child) {
+        char *inspect[] = {"slopui", "inspect", NULL};
+        char *press[] = {"slopui", "press", "counter/main/increment", "--generation", "5", NULL};
+        int fd = dup2(user[1], UI_FD);
+        if (fd < 0)
+            _exit(2);
+        int failed = slopui_main(2, inspect) || slopui_main(5, press);
+        _exit(close(fd) || failed);
+    }
+    struct pollfd requests = {ui.fd, POLLIN, 0};
+    int status;
+    int ok = child > 0 && poll(&requests, 1, 1500) == 1 &&
+             ui_step(&ui, POLLIN, 230) == 670 && poll(&requests, 1, 1500) == 1 &&
+             ui_step(&ui, POLLIN, 240) > 0 && !channel_read(client[1], &m, MSG_DONTWAIT) &&
+             m.op == INVOKE && m.serial == 6;
+    if (ok) {
+        p.waiting = 0;
+        p.front_serial = 6;
+        p.snapshot = 2;
+        ok = ui_step(&ui, 0, 250) == 650;
+    }
+    check(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+          !WEXITSTATUS(status) && ok, "inspect and press recover after abandoned wait");
     struct pollfd read_end = {grant[0], POLLIN, 0};
     check(!poll(&read_end, 1, 0) && ui_step(&ui, 0, 900) < 0 &&
           poll(&read_end, 1, 0) == 1 && (read_end.revents & POLLHUP) &&

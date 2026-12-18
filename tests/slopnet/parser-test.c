@@ -11,6 +11,9 @@
  *                                   call net_write_resolv_file() on a scratch PATH,
  *                                   for tests/slopnet/test_slopnet.py (exit 0, or 1
  *                                   with the error text)
+ *   slopnet-parser-test config-nameservers DIR
+ *                                   print net_config_nameservers_dir() for DIR, one
+ *                                   address per line, for tests/slopnet/test_slopnet.py
  *
  * The fuzz mode is deterministic (fixed seed): each input is a valid message with
  * bytes flipped, cut, extended, or overwritten with compression pointers and length
@@ -780,8 +783,29 @@ static void test_resolv_dir(void)
     expect(dir[0] == 'x', "nothing is written for a name that does not fit");
 }
 
-#define USAGE "usage: %s unit | fuzz COUNT | write-resolv PATH [ADDR...]\n"
+#define USAGE "usage: %s unit | fuzz COUNT | write-resolv PATH [ADDR...] | " \
+    "config-nameservers DIR\n"
 #define WRITE_MAX_ADDRS 16
+
+/* Print the nameservers read from a configuration directory; tests/slopnet/test_slopnet.py
+ * checks the configured fallback that `slopnet dhcp` restores on lease end or stop. */
+static int config_nameservers(int argc, char **argv)
+{
+    struct slop_addr ns[DHCP_MAX_DNS];
+    char text[INET6_ADDRSTRLEN];
+    int count;
+
+    if (argc != 3) {
+        (void)fprintf(stderr, USAGE, argv[0]);
+        return 2;
+    }
+    count = net_config_nameservers_dir(argv[2], ns, DHCP_MAX_DNS);
+    if (count < 0)
+        return 1;
+    for (int i = 0; i < count; i++)
+        (void)printf("%s\n", net_addr_text(&ns[i], text));
+    return 0;
+}
 
 /* Replace PATH through slopnet's resolv.conf writer; more addresses than slopnet
  * ever has are allowed so the writer's own size limit can be reached. */
@@ -813,6 +837,8 @@ int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "write-resolv") == 0)
         return write_resolv(argc, argv);
+    if (argc >= 3 && strcmp(argv[1], "config-nameservers") == 0)
+        return config_nameservers(argc, argv);
     if (argc == 2 && strcmp(argv[1], "unit") == 0) {
         test_netlink();
         test_dhcp_messages();
