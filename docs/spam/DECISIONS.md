@@ -1481,8 +1481,9 @@ decision file; the rules and the index of all decisions are in
     `waitpid(-1)` elsewhere, or a SIGCHLD handler that reaps): the result then still
     comes from the init's report, but the time-limit kill could in theory reach a
     reused PID in the moment between the init's end and the report pipe's end of
-    file. sloplibc's `sigaction` installs no handlers, so a Slopinux caller cannot do
-    this by accident; only the robustness is tested (`conclude`, host suite).
+    file. Sloplibc supports signal handlers since D-165, so a Slopinux caller can
+    do this deliberately or by accident; callers must avoid it. Only the robustness
+    is tested (`conclude`, host suite).
 - **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
   the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
   generated specifications and 12,000 paths against an independent oracle, the uid-0

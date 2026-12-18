@@ -1600,9 +1600,10 @@ one and mark the old one `Superseded by D-NNN`.
   address lookup, startup arguments, environment, paths and time. The shim
   keeps `pthread_attr_t`, `stat`, `dirent`, `sockaddr` and `iovec` layouts
   identical to sloplibc; `std::process::exit` calls sloplibc `exit`. The path
-  adapter treats Slopinux root paths as POSIX absolute paths. Missing kernel
-  features return errors (for example no-follow chmod/timestamps, creation
-  time, multicast); they never report success.
+  adapter treats Slopinux root paths as POSIX absolute paths. Unimplemented
+  adapters return errors (for example no-follow chmod and timestamps, creation
+  time, multicast); these are adapter gaps, not missing kernel features, and
+  they never report success.
 - **Boundary:** this is a dedicated opt-in guest, not part of default images,
   `make check`, or `make run-tests`. Unsupported areas remain: dynamic loading,
   unwinding (`panic=abort`), `std::os::unix::*` extension APIs, asynchronous
@@ -1678,23 +1679,28 @@ one and mark the old one `Superseded by D-NNN`.
 - **Linker:** `rust-port/rust-slopld.rs` is an original static ELF64 x86_64
   linker implementing the Rust/Cranelift link subset: ELF64 REL objects and
   GNU ar/rlib archives with lazy extraction, `--wrap`, `-Map`, GOT/
-  GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of
-  Cranelift's 16-byte TLSGD sequence to local-exec when `__tls_get_addr` is
-  not available. It appends the package's `self-contained` `start.o`,
-  `platform.o` and `libsloplibc.a` from its install tree. Dynamic objects,
-  linker scripts, LTO and COMDAT group deduplication are outside its scope
-  and are rejected or ignored only where safe; it is not a general-purpose
-  linker.
+  GOTPCREL, static local-exec TLS (`TPOFF`/GOTTPOFF) and relaxation of a
+  recognized Cranelift TLSGD/`__tls_get_addr` call pair to local-exec.
+  Unpaired TLSGD or `__tls_get_addr` calls are refused. `rust-port/platform.c`
+  also defines `__tls_get_addr` for the one static TLS module using the same
+  rounded PT_TLS span as sloplibc (see Owner review), because GNU ld retains
+  the symbol in unstripped programs. It appends the package's `self-contained`
+  `start.o`, `platform.o` and `libsloplibc.a` from its install tree. Dynamic
+  objects, linker scripts, LTO and COMDAT group deduplication are outside its
+  scope and are rejected; it is not a general-purpose linker.
 - **Package:** the opt-in `rust-1.100.1-x86_64.slpkg` payload contains
   stripped `bin/rustc` and `bin/rust-slopld`, the 26 public target `std` rlibs,
   gzip-compressed standalone `.rmeta` files (the `rustc_metadata` loader
   decompresses gzip via the already-linked `flate2`), and
   `lib/rustlib/x86_64-unknown-slopinux/lib/self-contained/{start.o,
-  platform.o,libsloplibc.a}`. Compression keeps the unpacked payload under
-  SPAM's 256 MiB limit. `scripts/rust-package-audit.py` checks the static
-  executables (ELF64 ET_EXEC, no interpreter/dynamic sections/relocations/
-  undefined symbols), native objects, rlib archives and compressed metadata,
-  and the unpacked size. The package is built and installed only by opt-in
+  platform.o,libsloplibc.a}`, and the licence files
+  `share/licenses/rust/{LICENSE-MIT,LICENSE-APACHE,LICENSE-Cranelift,
+  LLVM-exception.txt}` (Rust and Cranelift texts plus the LLVM exception).
+  Compression keeps the unpacked payload under SPAM's 256 MiB limit.
+  `scripts/rust-package-audit.py` checks the static executables (ELF64 ET_EXEC,
+  no interpreter/dynamic sections/relocations/undefined symbols), native
+  objects, rlib archives, compressed metadata, licence files and the unpacked
+  size. The package is built and installed only by opt-in
   `make rust-native-package` / `make run-test-rust-native`, never by base
   `make`, `make check` or `make run-tests`.
 - **Acceptance and limits:** `tests/rust/native-init.c` boots as PID 1 in a

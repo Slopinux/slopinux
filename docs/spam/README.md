@@ -805,7 +805,8 @@ most 4,096 bytes at a time only after `POLLOUT`. The result comes from the init'
 reports (`sandbox::conclude`): a setup failure wins, then an output failure, then the
 time limit, then the script's reported status, which counts even if waiting for the
 init failed. The caller must not reap children it did not create (`waitpid(-1)` from
-elsewhere) while `run` runs; sloplibc cannot install a SIGCHLD handler that would.
+elsewhere, or a SIGCHLD handler that reaps) while `run` runs; sloplibc supports signal
+handlers since D-165, so callers must avoid this.
 
 **Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
 directory (only the private namespace mounts over it); a root that `pivot_root` can

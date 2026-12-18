@@ -483,7 +483,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   checks that Rust-only search errors and unreadable `.rs` files fail discovery
   with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
-  Rust cases and check 7 (ARCHITECTURE.md §4.1).
+  Rust cases, check 7 and rejection of inputs under `build/rust-port/` and
+  `build/r6/` (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
   case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
@@ -1189,7 +1190,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   builds the 13 target archives, compiles `tests/rust/optional-std.rs` with
   `rust-port/platform.c`, `tests/rust/optional-init.c`, sloplibc `start.o` and
   `libsloplibc.a`, and checks the exact 24-input link map plus the normal ELF
-  audit (7/7). `make run-test-rust-std` then boots a dedicated initramfs where
+  audit (7/7) with `--rust-std-guest`. The base audit rejects any input under
+  `build/rust-port/` and `build/r6/`; `--rust-std-guest` lifts that rejection
+  only for a binary resolving to `rust-port/guest`. `make run-test-rust-std`
+  then boots a dedicated initramfs where
   the wrapper creates `/dev/null`, brings up loopback, runs the Rust `std`
   guest in a child and compares its exact output. The guest checks `println!`,
   `thread::scope` with `Mutex`/`Barrier`, four worker TLS destructors,
@@ -1224,8 +1228,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   it runs `spam install` and `spam verify` for the signed package, checks
   `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
   packaged `rustc`/`rust-slopld`, runs it and checks `native rustc: hello`,
-  `threads ok` and `fs ok`, removes the package, checks that
-  `~/.local/bin/rustc` disappeared and runs the base `slophello`. Expected:
+  `threads ok` and `fs ok`, removes the package, checks that both
+  `~/.local/bin/rustc` and `~/.local/bin/rust-slopld` disappeared and runs the
+  base `slophello`. Expected:
   `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
