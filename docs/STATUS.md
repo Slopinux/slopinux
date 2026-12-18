@@ -1182,7 +1182,7 @@ or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 600 drag reports over eight windows with a stopped client. Exposed-strip
 damage reduced copied pixels from 95,121,200 to 48,503,426. See the
 [benchmark table](slopgfx/README.md#frame-benchmark). Normal and UBSan
-host suites passed 144 checks each, ELF audits, graphics analysis and
+host suites passed 145 checks each, ELF audits, graphics analysis and
 `decisions-check` passed and `run-test-gfx` passed 106 checks (KVM).
 Next: DRM flip probe and alternating-buffer correctness.
 
