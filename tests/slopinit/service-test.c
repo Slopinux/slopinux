@@ -994,6 +994,132 @@ static void test_identity_definition(void)
           "a changed group in a unit is a definition change");
 }
 
+struct kept_callback_log {
+    int calls;
+    char name[SLOP_NAME_MAX];
+    char reason[SLOP_PATH_MAX + 128];
+};
+
+static void record_kept_group_snapshot(void *context, const char *name,
+                                       const char *reason)
+{
+    struct kept_callback_log *log = context;
+
+    log->calls++;
+    (void)snprintf(log->name, sizeof log->name, "%s", name);
+    (void)snprintf(log->reason, sizeof log->reason, "%s", reason);
+}
+
+static void test_group_snapshot_reload(void)
+{
+    struct service_table old;
+    struct service_table fresh;
+    struct reload_plan plan;
+    struct kept_callback_log log;
+    char error[128];
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/id\n"
+               "user = root\n"
+               "group = root\n");
+    link_unit("same");
+    check(service_load(&old, AVAILABLE, ENABLED) == 1,
+          "the group snapshot unit loads");
+    old.services[0].state = SERVICE_RUNNING;
+    old.services[0].pid = 4242;
+    old.services[0].group_error = 0;
+    old.services[0].group_count = 3;
+    old.services[0].groups[0] = old.services[0].gid;
+    old.services[0].groups[1] = 1234;
+    old.services[0].groups[2] = 2345;
+    old.services[0].group_error_reason[0] = '\0';
+
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    (void)snprintf(fresh.services[0].group_error_reason,
+                   sizeof fresh.services[0].group_error_reason,
+                   "/etc/group:3: invalid gid");
+    memset(&log, 0, sizeof log);
+    check(reload_keep_running_groups(&fresh, &old, "other",
+                                     record_kept_group_snapshot, &log) == 0 &&
+              log.calls == 0,
+          "the group snapshot pass ignores units other than the named one");
+    check(reload_keep_running_groups(&fresh, &old, "same",
+                                     record_kept_group_snapshot, &log) == 1,
+          "a running unit keeps its valid group snapshot when the new lookup fails");
+    check(log.calls == 1 && strcmp(log.name, "same") == 0 &&
+              strstr(log.reason, "/etc/group:3: invalid gid") != NULL,
+          "the kept group snapshot reports the new lookup failure reason");
+    check(fresh.services[0].group_count == 3 &&
+              fresh.services[0].group_error == 0 &&
+              fresh.services[0].groups[0] == old.services[0].groups[0] &&
+              fresh.services[0].groups[1] == 1234 &&
+              fresh.services[0].groups[2] == 2345 &&
+              fresh.services[0].group_error_reason[0] == '\0',
+          "the fresh definition adopts the running group snapshot");
+    check(reload_plan_all(&old, &fresh, &plan) == 0,
+          "a plan builds after keeping the running group snapshot");
+    expect_action(&plan, "same", RELOAD_UNCHANGED,
+                  "a group lookup failure on a running unit plans unchanged");
+    check(reload_plan_one(&old, &fresh, "same", &plan, error,
+                          sizeof error) == 0,
+          "a named plan builds after keeping the running group snapshot");
+    expect_action(&plan, "same", RELOAD_UNCHANGED,
+                  "a named reload plans unchanged after keeping the group list");
+
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = E2BIG;
+    memset(&log, 0, sizeof log);
+    check(reload_keep_running_groups(&fresh, &old, NULL,
+                                     record_kept_group_snapshot, &log) == 0 &&
+              log.calls == 0 && fresh.services[0].group_count == -1 &&
+              fresh.services[0].group_error == E2BIG,
+          "an E2BIG group lookup failure is not hidden by the running snapshot");
+    check(reload_plan_one(&old, &fresh, "same", &plan, error,
+                          sizeof error) == 0,
+          "a plan builds with an E2BIG group lookup failure");
+    expect_action(&plan, "same", RELOAD_RESTART,
+                  "an E2BIG group lookup failure still changes the definition");
+
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    fresh.services[0].gid++;
+    check(reload_keep_running_groups(&fresh, &old, NULL, NULL, NULL) == 0 &&
+              fresh.services[0].group_count == -1,
+          "a failed lookup for another primary gid keeps the failure");
+    fresh = old;
+    fresh.services[0].state = SERVICE_STOPPED;
+    fresh.services[0].pid = 0;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    (void)snprintf(fresh.services[0].user, sizeof fresh.services[0].user,
+                   "slopinit-other-user");
+    check(reload_keep_running_groups(&fresh, &old, NULL, NULL, NULL) == 0 &&
+              fresh.services[0].group_count == -1,
+          "a failed lookup for another user keeps the failure");
+
+    old.services[0].state = SERVICE_STOPPED;
+    old.services[0].pid = 0;
+    fresh = old;
+    fresh.services[0].group_count = -1;
+    fresh.services[0].group_error = EINVAL;
+    check(reload_keep_running_groups(&fresh, &old, NULL, NULL, NULL) == 0 &&
+              fresh.services[0].group_count == -1,
+          "a stopped unit does not adopt the old group snapshot after a lookup failure");
+    clear_tree();
+}
+
 static void test_reload_planning(void)
 {
     struct service_table old;
@@ -1508,6 +1634,7 @@ int main(void)
     test_notify_units();
     test_definition_equality();
     test_identity_definition();
+    test_group_snapshot_reload();
     test_reload_planning();
     test_requires_depth();
     test_requires_depth_dependents();

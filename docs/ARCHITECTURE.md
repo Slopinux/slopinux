@@ -107,8 +107,59 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
-  BMP/PNG, Unicode text, a framebuffer terminal, DRM buffers and a GUI are later.
+  BMP/PNG, Unicode text, a framebuffer terminal and DRM buffers are later.
   `0xB8000` is still text memory, not a graphics framebuffer.
+- [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
+  G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
+  rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
+  The renderer reads evdev, raises and drags two windows. G5a (D-175) adds
+  client IPC below; control automation is planned.
+
+### G5 private display channel
+
+The renderer starts `/bin/slopgfx counter` twice with an empty environment,
+no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
+memfd on fd 4 with two 4092×2086-pixel XRGB8888 slots (D-178).
+Clients verify the size and seals before
+mapping writable. The compositor maps read-only. The title, focus square,
+border and X are outside the client image. No device or serial fds survive
+exec. The socket itself selects the window; a client cannot name its sibling.
+
+Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
+opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
+serial and two arguments. Truncated, oversized, ancillary or out-of-state
+packets disconnect that client. The internal profile is deliberately narrower
+than the proposed public v1.
+
+1. Client sends HELLO (1, arguments 2/2); server sends CONFIGURE (2, width
+   and height, initially 356×182), both at serial 1. Later CONFIGUREs use
+   the next serial and change packed stride to width × 4 bytes. Dimensions
+   must fit both the slot and the desktop work area. Each requires step 2;
+   superseded sizes are released without display and followed by the latest
+   target. A matching resize replaces the entire interior and decorations.
+   The title square and left Alt-F10 reuse this path to maximise below the
+   panel and restore. Saved bounds belong to the client ID, not stack order.
+   A drag or resize in flight inhibits toggling; maximised windows cannot drag.
+2. Client fully draws slot 0 first, then the free slot, and sends COMMIT
+   (4, slot/0). Server checks the outstanding serial and expected writable
+   slot before sampling. The first frame holds slot 0 without a RELEASE.
+   Replacement snapshots damage the bounding rectangle of changed pixels
+   and release the old slot with its original serial (5, slot/0). A discarded
+   resize instead releases the incoming slot and serial (5, slot/1), preserving
+   the visible frame. Never write a submitted slot until released.
+3. Each subsequent PRESS (3, local x/y) or ACTIVATE (6, 0/0, focused Enter)
+   advances the serial and requires step 2. Never wrap to zero. A title drag
+   uses the retained image and requires no round trip. Left Alt-Tab rotates
+   the stack outside a drag; the top window owns keyboard focus.
+4. The server uses nonblocking sends, reads at most one packet per peer per
+   poll turn and queues up to 16 inputs per busy peer. Overflow, transport
+   failure or client death removes just that window and cancels its grab.
+   The parent reaps its child and unmaps both slots. There is no global listener.
+5. X or left Alt-F4 starts a one-second close deadline (D-176). Drop queued
+   input and ignore new client input. After the outstanding frame, send CLOSE
+   (7, 0/0) with the next serial instead of another input. The client exits
+   without a COMMIT. Repeated requests do not extend the deadline. The server
+   watches for exit via signalfd and forces termination on timeout.
 
 ## 3. Kernel
 
@@ -148,7 +199,11 @@ link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 ### 4.1 ELF audit (required for every runtime binary)
 
 *Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
-The build fails unless every runtime binary passes all of these checks:
+The build fails unless every runtime binary passes all of these checks. The only exception
+is the opt-in Rust toolchain package permitted by D-167, which is never part of default
+images or base binaries and has a separate package audit
+(`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
+`build/rust-port/` and `build/r6/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -190,6 +245,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`,
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
+
+Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
+those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
+runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+resolved binary path ends in `rust-port/guest`; the base build never passes it.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
@@ -414,7 +474,8 @@ Common conventions every component follows. Expanded as components appear.
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database at unit load with `getpwnam`/`getgrnam`; `group` without `user` is invalid;
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  `setgroups` from the load-time group snapshot, `setgid`, `setuid` before `exec`,
+  D-050/D-052), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
   simple units only, D-025), `tty = ttyN|ttySN` (interactive only; `tty1`..`tty63`
   or `ttyS0`..`ttyS3` selects an explicit terminal instead of the active console,
@@ -607,7 +668,8 @@ network drivers are requested (D-100).
   (used by the reproducibility test); anything else is rejected.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
-  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. The disk images use a fixed UUID and
+  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0 unless `--owner` sets an entry's
+  owner explicitly. The disk images use a fixed UUID and
   directory hash seed, `E2FSPROGS_FAKE_TIME`, and fixed source mtimes. `make check` builds
   twice into different `BUILD=` directories and requires every compared binary, both
   Stage 6 disk images and all ten initramfs archives to be byte-identical.
@@ -623,9 +685,9 @@ network drivers are requested (D-100).
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
   PID 1 runs as root and stays minimal. Units without `user` run as root; a unit with
-  `user`/`group` (Stage 6 #4, D-050) resolves the names at load and drops
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`; a failed drop fails the
-  unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
+  `user`/`group` (Stage 6 #4, D-050) resolves the names and supplementary group
+  snapshot at load and drops `setgroups`, `setgid`, `setuid` before `exec`; a failed
+  drop fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
@@ -767,7 +829,8 @@ network drivers are requested (D-100).
   `KDSETMODE`/`KD_TEXT` on `/dev/tty0`, so it is root-only; P6 images go through the
   bounded parser and fuzz tests (G2), and text uses an original in-tree bitmap font
   with no font-file parser (G3). A future viewer of untrusted image files still needs
-  a security review and more format fuzzing.
+  a security review and more format fuzzing. G4b uses tty1 directly and drops
+  renderer credentials after device setup (D-174); only the supervisor retains root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
@@ -793,7 +856,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
-slopgfx/     framebuffer colour/fill/rectangle/image/text tool (display phases G1a–G3)
+slopgfx/     framebuffer drawing, desktop, private display channel and counters
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

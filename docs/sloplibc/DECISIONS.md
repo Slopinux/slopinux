@@ -607,7 +607,7 @@ D-162 adds stream synchronization and child handling at process copy.
 - **Why:** keying the check to the effective uid makes the safe path the default for every privileged program, including future ones and library code, with nothing to forget. The switch only exists so unprivileged test builds can run the same code.
 - **No image ships an accessible shadow file (asked for in the PR #90 review, 2026-12-06).** Refusing a group- or world-accessible `/etc/shadow` locks every login, so every shadow file the project produces was traced:
   - Sources: only `config/slop/login-overlay/etc/shadow` and `config/slop/stage6-overlay/etc/shadow` exist (git stores them 0644, so every builder sets the mode itself). `tests/slopinit/` supplies passwd and group, no shadow; the slopnet guest overlays have no `/etc/shadow`.
-  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
+  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry except home directories explicitly assigned through `--owner` (issue #140); the shadow file itself stays 0:0. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
   - `scripts/make-stage6-root-image.sh` sets 0600; `scripts/make-disk-image.sh --tree` sets 0600 again and chowns the whole tree to 0:0 inside fakeroot before `mke2fs -d`. This covers `build/stage6-root.img`, its UBSan build and the copies that `run-test-stage6-crash` and `run-test-userdb-recovery` boot. The probe image of `run-test-stage6-disk` has no `/etc`. Agent C saw mode 0600 in the built root image with `debugfs stat` on 2026-12-06.
   - Writers: `slopuser` and `passwd` write shadow only through `slopuser/db.c`, always with mode 0600: `stage_file()` creates the temporary file with `O_CREAT|O_EXCL` under `umask(0)` and mode 0600, then `fchown`s it to the old file's owner and `fchmod`s it to 0600 before any data is written, and renames it over the old file. A new file gets the effective uid (root in the installed tools).
   - Going forward: `make-disk-image.sh` now reads `/etc/shadow` back from every tree-mode image with `debugfs` and fails the build (removing the image) unless it is a regular file owned 0:0 with no group or other bit. Shown failing on 2026-12-06 in the dev container of D-070: a copy of the script without its `chmod 0600` built images with shadow 0640, 0604 and 0660, and each was refused (0600 and 0400 passed). Every console suite also covers it at run time, because each root login is a trusted read of the shadow file: an image with an accessible shadow could not pass any of them. `run-test-login` and `run-test-stage6-system` additionally assert root:root, 0600 and one link after `passwd` (D-083).
@@ -1049,6 +1049,10 @@ D-162 adds stream synchronization and child handling at process copy.
   `FUTEX_WAIT` (kernel wake on clear), rechecking after races and interrupts.
   A separate release/acquire flag publishes callback writes. Only after both
   events may the creator reclaim TLS and stack and reuse the handle.
+- **Failed launch (#281, 2026-12-17):** no worker exists to join. Attempt
+  both unmaps independently, clear the handle and return the launch error.
+  A mapping the kernel refuses to unmap can remain until process exit.
+  A failed join instead retains ownership so the caller can retry.
 - **Limits:** no public pthread interface, cancellation, detach, TLS destructors
   or general thread safety. Internal callbacks must return normally, not retain
   pointers into worker storage, and avoid the heap, stdio and other shared state.
@@ -1093,8 +1097,9 @@ D-162 adds stream synchronization and child handling at process copy.
   x86_64 when linked). This avoids allocation on lookup, a thread registry
   and scanning foreign TLS on deletion. Fork paths lock keys before the heap
   and release in reverse order.
-- **Lifetime:** on normal worker return, clear each non-null binding before
-  invoking its destructor outside the mutex. Revisit bindings for at most four
+- **Lifetime:** on normal worker return, clear a binding only when dispatching
+  its destructor, before invoking it outside the mutex. Keys without a destructor
+  remain readable throughout teardown (#281). Revisit bindings for at most four
   passes. Publish completion afterwards. Deletion or replacement never invokes
   cleanup; callers manage the displaced value and must coordinate deletion
   with any destructor already selected for dispatch. Process exit is not worker
@@ -1118,6 +1123,8 @@ D-162 adds stream synchronization and child handling at process copy.
 - **Synchronization:** hold a private mutex for `tzset`, `localtime_r` and
   the entire `mktime` search including its final conversion. Internal helpers
   never reacquire it. Both process-copy paths lock zone, keys, then heap.
+  Open zone paths nonblocking and check the opened descriptor for a regular
+  file before reading, so a FIFO cannot stall the lock waiting for a peer (#281).
 - **Limits:** copy names before thread exit or a conversion with different
   rules on that thread. Applications must still serialize environment writes
   with lookups and direct reads of `tzname`, `timezone` and `daylight` with
@@ -1159,13 +1166,18 @@ D-162 adds stream synchronization and child handling at process copy.
   record, strings, group members or diagnostic alive after the lock is released.
   Making the trust switch local would let workers miss a process requirement.
 - **Choice:** keep the three record types, group member arrays, failure record
-  and three heap buffer pointers in static TLS. Each lookup still reads the
+  and three heap buffer pointers plus the shadow byte count in static TLS. Each lookup still reads the
   whole file and invalidates only this thread's result for that database.
   The one MiB bound applies per database per thread; file contents are not
   preallocated in TLS. Free all three buffers after key destructors and before
   publishing worker completion, including after failed parsing. Keep the
   pointers and cleanup in a separate object so thread teardown alone does
   not link the parsers. Callers must copy results before worker return.
+- **Shadow lifetime (#281, 2026-12-17):** wipe the full input length with
+  volatile stores before freeing any shadow copy, including partial reads,
+  validation, replacement and teardown. Growth allocates and copies before
+  wiping the old block; `realloc` could free it internally. Parsing inserts
+  NULs, so string length cannot measure the data to erase.
 - **Trust:** publish the process-wide enabled bit and 32-bit owner in a single
   atomic word. Each file check reads one snapshot. Effective uid zero still
   requires root ownership regardless of the switch. Set policy before

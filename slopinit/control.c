@@ -359,6 +359,15 @@ static const char *reload_result_name(const struct reload_entry *entry)
     return "unknown";
 }
 
+static void log_kept_group_snapshot(void *context, const char *name,
+                                    const char *reason)
+{
+    (void)context;
+    slop_log("slopinit: reload: %s: group list lookup failed: %s; "
+             "keeping the running group list\n",
+             name, reason[0] != '\0' ? reason : "unknown error");
+}
+
 /*
  * RELOAD [NAME]: re-read available/ and enabled/ and reconcile the running table.
  * From the reloaded definitions a unit gets one of: started (new or newly enabled),
@@ -388,6 +397,8 @@ static void handle_reload(struct control_context *context, const char *name,
     if (fresh_table.errors != 0)
         slop_log("slopinit: reload: %d service configuration error(s); last: %s\n",
                  fresh_table.errors, fresh_table.last_error);
+    (void)reload_keep_running_groups(&fresh_table, context->table, name,
+                                     log_kept_group_snapshot, NULL);
     memset(&plan, 0, sizeof plan);
     if (name == NULL) {
         if (reload_plan_all(context->table, &fresh_table, &plan) != 0) {
