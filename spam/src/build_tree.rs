@@ -56,9 +56,14 @@ struct Walk {
 
 impl Walk {
     fn directory(&mut self, dir: &Fd, prefix: &str, depth: usize) -> core::result::Result<(), Refusal> {
-        let names = dir.children().map_err(|e| match e {
+        let shown = if prefix.is_empty() { "." } else { prefix };
+        let names = dir.children(shown).map_err(|e| match e {
             Error::Invalid("non-UTF8 state entry") => refuse(prefix, "holds a name that is not UTF-8"),
-            Error::Invalid(_) => refuse(prefix, "holds too many entries or an invalid name"),
+            Error::Invalid(_) => refuse(prefix, "holds an invalid name"),
+            Error::TooManyEntries(_) => refuse(
+                prefix,
+                "holds more than 32,768 entries, the most spam reads from one directory",
+            ),
             e => io(prefix, e),
         })?;
         for name in names {

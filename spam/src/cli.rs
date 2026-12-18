@@ -1130,7 +1130,10 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     };
     let (action, packages) = match o.sub.as_deref() {
         Some("list") => {
-            let rows = profile::list(target)?;
+            let rows = profile::list(target).map_err(|e| match e {
+                Error::TooManyEntries(_) => crate::repos::error("invalid", format!("{}; nothing was changed", message(&e))),
+                other => other,
+            })?;
             let human = rows
                 .iter()
                 .map(|r| {
@@ -2039,6 +2042,7 @@ pub fn code(e: &Error) -> &'static str {
         Error::LinksIncomplete(_) => "links-incomplete",
         Error::NoState(_) => "not-found",
         Error::History(_) => "invalid",
+        Error::TooManyEntries(_) => "invalid",
         Error::Links(_) | Error::LinkDirectory(_) => "invalid",
         Error::Build(_) => "build",
         Error::Repo(code, _) => code,
@@ -2140,6 +2144,10 @@ pub fn message(e: &Error) -> String {
         ),
         Error::Invalid(message) => (*message).to_string(),
         Error::Missing(name) => format!("not installed or not owned: {}", name),
+        Error::TooManyEntries(path) => format!(
+            "{} holds more than 32,768 entries, the most spam reads from one directory; move only entries spam did not create before retrying",
+            path
+        ),
         Error::Dependency(message)
         | Error::NoState(message)
         | Error::History(message)

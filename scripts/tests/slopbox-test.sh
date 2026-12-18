@@ -350,6 +350,9 @@ check_output "wc -l stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l
 check_output "wc -w stdin" "3" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -w"
 check_output "wc -c stdin" "14" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -c"
 check_output "wc -l explicit stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l -"
+check_output "wc -- FILE" "2 3 14" "$BOX" wc -- words
+cp words ./-words
+check_output "wc -l -- -words" "2" "$BOX" wc -l -- -words
 check_status "wc missing" 1 "$BOX" wc missing
 
 # touch/chmod/chown.

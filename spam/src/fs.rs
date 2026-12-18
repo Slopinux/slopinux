@@ -49,9 +49,14 @@ pub enum Error {
     Repo(&'static str, String),
     /// A state `spam history` does not list or cannot reach (Stage 8 #12, D-131).
     NoState(String),
-    /// A damaged history: a listed state or its record cannot be used (code
-    /// `invalid`; the message names the path, D-131).
+    /// A damaged history, or `clean`'s generations directory above the shared
+    /// reader's bound (code `invalid`; the message names the path, D-131).
     History(String),
+    /// A directory holds more entries than SPAM reads (32,768); the string is
+    /// the shown directory path. The CLI message names the directory and the
+    /// limit and advises moving only entries spam did not create; callers add
+    /// that nothing was changed only where that is true.
+    TooManyEntries(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
 /// unlinkat(2) flag: remove a directory instead of a file (Linux value).
@@ -368,7 +373,9 @@ impl Fd {
         // SAFETY: path is terminated; AT_REMOVEDIR removes only an empty directory.
         cvt(unsafe { ffi::unlinkat(self.0, path.as_ptr(), AT_REMOVEDIR) }).map(|_| ())
     }
-    pub fn children(&self) -> Result<Vec<String>> {
+    /// Read the entries of this directory in name order. `shown` is the path
+    /// the error names when the directory exceeds the 32,768-entry bound.
+    pub fn children(&self, shown: &str) -> Result<Vec<String>> {
         let copy = self.dir(".")?;
         // SAFETY: copy owns a readable directory fd. fdopendir takes ownership on success.
         let dir = unsafe { ffi::fdopendir(copy.0) };
@@ -416,8 +423,11 @@ impl Fd {
                 if text == "." || text == ".." {
                     continue;
                 }
-                if text.contains('/') || text.is_empty() || names.len() >= 32768 {
-                    return Err(Error::Invalid("invalid or oversized directory"));
+                if text.contains('/') || text.is_empty() {
+                    return Err(Error::Invalid("invalid directory entry name"));
+                }
+                if names.len() >= 32768 {
+                    return Err(Error::TooManyEntries(shown.to_string()));
                 }
                 names.push(text.to_string());
             }

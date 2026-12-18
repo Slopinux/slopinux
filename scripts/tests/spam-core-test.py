@@ -273,7 +273,7 @@ try:
     assert verify_error["code"] == "modified" and "mutation refused" not in verify_error["message"], verify_error
     remove_error = json.loads(run("remove", "alpha", status=1).stderr)["error"]
     assert remove_error["code"] == "modified" and remove_error["message"].endswith("; mutation refused"), remove_error
-    assert f"store/{db['packages'][0]['archive']}/root/bin/alpha" in verify_error["message"], verify_error
+    assert f"{state}/store/{db['packages'][0]['archive']}/root/bin/alpha" in verify_error["message"], verify_error
     assert stored.read_bytes() == b"user modification"
     restore()
     # Issue #177: a top-level mismatch in a store object names the object, its
@@ -289,12 +289,12 @@ try:
     (object_root / "stray").write_bytes(b"x")
     error = json.loads(run("check", status=1).stderr)["error"]
     assert error["code"] == "modified", error
-    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: unexpected entry stray" in error["message"], error
+    assert f"missing or unmanaged files in {object_root}/: unexpected entry stray" in error["message"], error
     restore()
     shutil.rmtree(object_root / "bin")
     error = json.loads(run("check", status=1).stderr)["error"]
     assert error["code"] == "modified", error
-    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: missing entry bin" in error["message"], error
+    assert f"missing or unmanaged files in {object_root}/: missing entry bin" in error["message"], error
     restore()
     extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")

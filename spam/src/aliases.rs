@@ -225,33 +225,34 @@ pub fn inside(alias: &str, e: Error) -> Error {
 
 /// Check one exact alias tree completely, as the active tree is checked: every
 /// entry present with the right type, link text, mode and owner, nothing extra.
-pub fn audit_tree(dir: &Fd, alias: &str, tree: &Alias, state: &str, policy: Policy) -> Result<()> {
+pub fn audit_tree(
+    dir: &Fd,
+    alias: &str,
+    tree: &Alias,
+    state: &str,
+    shown_aliases: &str,
+    policy: Policy,
+) -> Result<()> {
     let root = open_tree(dir, alias, policy)?;
-    store::audit_profile(
-        &root,
-        "",
-        &tree.files,
-        state,
-        policy.owner(),
-        &format!("aliases/{}", alias),
-    )
+    let shown = format!("{}/{}", shown_aliases, alias);
+    store::audit_profile(&root, "", &tree.files, state, policy.owner(), &shown)
 }
 
 /// The directory must hold exactly the expected entries: a missing, modified or
 /// unmanaged entry at any depth is reported like a dirty active tree.
-pub fn audit(dir: &Fd, layout: &Layout, state: &str, policy: Policy) -> Result<()> {
+pub fn audit(dir: &Fd, layout: &Layout, state: &str, shown: &str, policy: Policy) -> Result<()> {
     let st = dir.stat()?;
     if st.st_uid != policy.owner() || st.st_mode & 0o7777 != policy.dir_mode() {
-        return Err(Error::Dirty("aliases".to_string()));
+        return Err(Error::Dirty(shown.to_string()));
     }
     let mut expected: Vec<&str> = layout.trees.keys().chain(layout.links.keys()).map(String::as_str).collect();
     expected.sort();
-    let actual = dir.children()?;
+    let actual = dir.children(shown)?;
     if let Some(mismatch) = store::first_name_mismatch(&actual, &expected) {
-        return Err(Error::Dirty(format!("missing or unmanaged entries in aliases/: {}", mismatch)));
+        return Err(Error::Dirty(format!("missing or unmanaged entries in {}/: {}", shown, mismatch)));
     }
     for (alias, tree) in &layout.trees {
-        audit_tree(dir, alias, tree, state, policy)?;
+        audit_tree(dir, alias, tree, state, shown, policy)?;
     }
     for (alias, exact) in &layout.links {
         check_entry(dir, alias, exact, policy)?;

@@ -21,6 +21,7 @@ use crate::{
     store,
 };
 use alloc::{
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -337,7 +338,8 @@ fn profiles(target: &Target) -> fs::Result<Vec<String>> {
         Err(fs::Error::Io(sloplibc::ffi::ENOENT)) => return Ok(names),
         other => other?,
     };
-    names.extend(profiles.children()?.into_iter().filter(|n| scope::valid_profile(n)));
+    let shown = format!("{}/profiles", target.shown_state());
+    names.extend(profiles.children(&shown)?.into_iter().filter(|n| scope::valid_profile(n)));
     Ok(names)
 }
 

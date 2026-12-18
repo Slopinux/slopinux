@@ -60,13 +60,13 @@ fn stand_in(job: &Job) -> Result<Outcome, Error> {
         log(job.log, &format!("stand-in: dependency {} at {}\n", d.name, d.host));
     }
     let Some(recipe) = open_abs(job.recipe) else { return fail("recipe input") };
-    let names = recipe.children().unwrap_or_default();
+    let names = recipe.children(".").unwrap_or_default();
     log(job.log, &format!("stand-in: recipe input holds {}\n", names.join(" ")));
     let Some(area) = open_abs(job.area) else { return fail("build area") };
     // Opened per instruction, so a test may replace destdir before the run.
     let destdir = || area.dir("destdir").ok();
     let Ok(src) = area.dir("src") else { return fail("src") };
-    let trees = src.children().unwrap_or_default();
+    let trees = src.children(".").unwrap_or_default();
     log(job.log, &format!("stand-in: src holds {}\n", trees.join(" ")));
     for tree in trees {
         let Ok(t) = src.dir(&tree) else { continue };

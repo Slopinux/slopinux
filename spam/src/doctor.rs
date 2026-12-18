@@ -166,7 +166,7 @@ fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook)
             return Ok(());
         }
     };
-    let mut names = match profiles.children() {
+    let mut names = match profiles.children(&shown) {
         Ok(names) => names,
         Err(e) => {
             r.error("profile", "", &shown, &e);
@@ -390,8 +390,8 @@ fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Res
                             )
                         } else if damaged {
                             format!(
-                                "spam repo remove {} and spam repo add it again (see the message: it starts fresh)",
-                                h.name
+                                "spam repo remove {} and spam repo add it again{} (see the message: it starts fresh)",
+                                h.name, if h.https { " with --ca FILE" } else { "" }
                             )
                         } else {
                             format!("spam repo update {} (contacts the repository)", h.name)
