@@ -144,6 +144,22 @@ def basics(p, directory, digest, archives):
         "2.0.0 (bidi \u202e text); a later repository's package of that name is not used"), error
     planned = p.cval(state, "upgrade", "--dry-run")
     assert [u["name"] for u in planned["upgrades"]] == ["libgreet"], planned
+    # Issue #206 / D-134 (owner decision 2026-12-16): a full upgrade shows a
+    # package whose repository removed every version of it as held, with the
+    # removal reason, in JSON and human output, consistent with outdated and
+    # upgrade NAME. Names no repository lists are not held (spam-upgrade-test.py).
+    removal = ("repository main removed every version of it: 1.0.0 (broken build \u202e), "
+               "2.0.0 (bidi \u202e text); a later repository's package of that name is not used")
+    assert [h["name"] for h in planned["held"]] == ["app"], planned
+    assert planned["held"] == [{
+        "name": "app", "installed": "1.0.0", "default": "1.0.0", "pinned": False,
+        "from": "main", "repository": "main", "available": None, "status": "not-offered",
+        "message": removal,
+    }], planned
+    plain = p.c["invoke"](["upgrade", "--dry-run", "--root", state], add_root=False).stdout
+    assert b"upgrade libgreet 1.0.0 -> 2.0.0 (repository main)" in plain, plain
+    escaped = removal.replace("\u202e", "\\u{202e}")
+    assert f"held app: {escaped}".encode() in plain, plain
     # Never published again (owners' answer 154.a), also as a rebuilt twin.
     for archive in (archives["app1"], p.archive("app", "1.0.0+rebuild", path="bin/app1b"),
                     p.archive("app", "1.0.0", path="bin/app1c", architecture="aarch64")):

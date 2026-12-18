@@ -5306,9 +5306,9 @@ raised, its exit status and its class are unchanged. Host case
   `outdated` shows), P3-6 (the recommendation line); P2-1 made a clear refusal
   (choice (s)); P3-3, P3-2, P3-4, P3-5 listed as choices (g), (p), (q), (r);
   P3-7 test gaps closed; P3-8 recorded as a known limit; P3-9 corrected above.
-- **Combined with D-130 (`stage8-12-management`, 2026-12-12), the agent's choice,
-  awaiting the owners:** when the first repository that lists an installed name
-  removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
+- **Combined with D-130 (`stage8-12-management`, 2026-12-12), amended by the owner
+  on 2026-12-16 (issue #206):** when the first repository that lists an installed
+  name removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
   status `not-offered` (no new status value) and names the repository and the
   removal records in `repository` and `message`; its human output shows the row
   (`app 1.0.0 not offered: repository main removed every version of it: 1.0.0
@@ -5316,10 +5316,22 @@ raised, its exit status and its class are unchanged. Host case
   repository main removed every version of it: 1.0.0 (REASON), …; a later
   repository's package of that name is not used` (review of the joint PR: it first
   gave `install NAME`'s "not installed or not owned: app (…)", untrue for an
-  installed package); a full `upgrade` leaves the name alone; a later repository's package of
-  that name is never taken. Before, the row said only that no repository offers
-  the name, and `upgrade NAME` that no configured repository lists it. Host case:
-  `spam-unpublish-test.py` `basics()`.
+  installed package); a later repository's package of that name is never taken.
+  Before, the row said only that no repository offers the name, and `upgrade NAME`
+  that no configured repository lists it. Initially a full `upgrade` left the
+  name alone silently. **Owner decision (2026-12-16):** a full `spam upgrade` must
+  show a package whose repository removed every version of it as a `held`
+  entry/step in both human and JSON output, with the removal reason (consistent
+  with `outdated` and `upgrade NAME`). Implemented with a separate internal
+  `Status::Removed` (JSON status stays `not-offered`, with the same `message`,
+  `repository` and other row fields as `outdated`) so that only names whose
+  repository removed every version are held; names no repository lists (`Absent`)
+  are not. The human line is `held NAME: repository R removed every version of
+  it: …`; `upgrade NAME` still refuses `not-found` as above and the name is not
+  upgraded. Host case: `spam-unpublish-test.py` `basics()` pins the full
+  `upgrade --dry-run` JSON `held` row and human `held` line;
+  `spam-upgrade-test.py` `sources()` pins that an absent name is not held;
+  `upgrade-cases.rs` checks the status text and `Status::held`.
 - **Question for the owners (D-120 meets this decision and D-135):** `install
   --json` carries the TLS warnings (`tls_warnings`, answer 184.b); `upgrade` and
   `import` print them on standard error in human output, but their `--json`
