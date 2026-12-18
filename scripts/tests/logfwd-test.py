@@ -173,6 +173,10 @@ def main():
                 dropped = 0
     check("dropped tail is counted", dropped > 0, f"dropped={dropped}")
 
+    offline = subprocess.run([BIN, "offline"], capture_output=True, timeout=10,
+                             env={**env, "SLOPLOG_SOCKET_DIR": str(WORK / "absent")})
+    check("offline burst bounds reconnects and explicit flush retries",
+          offline.returncode == 0, offline.stdout.decode(errors="replace"))
     test_identity(BIN)
 
     REPORTS.mkdir(parents=True, exist_ok=True)

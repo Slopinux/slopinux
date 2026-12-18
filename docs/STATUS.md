@@ -4281,7 +4281,11 @@ single-service burst over 16 KiB was dropped while `sloplogd` was live
 note. Fixed: when a frame does not fit, one non-blocking `logfwd_flush()` runs
 and the budget is looked up again before dropping; loss notes now name the
 services whose records were lost (a bounded list plus `other` when the table is
-full); the selftest comment is updated. After merging the updated #277 base,
+full); the selftest comment is updated. Review fixes 2026-12-18: close both test
+pipe ends on late failures, which makes `make analyze` pass; offline bursts no
+longer reconnect once per dropped record (the new offline regression observed
+16,003 attempts before the fix and one after; an explicit flush still retries).
+The persistent-journal test now expects the named loss note. After merging the updated #277 base,
 host results: `make sloplog-test` and `make sloplog-test-ubsan` PASS 82 checks
 each (flood-first and quiet-first 80/80 quiet records with `noisy` in the drop
 note; `supervise_read` 200/200 and `supervise_close_output` 400/400 lines with
@@ -4301,7 +4305,15 @@ damaged-state message (`Error::State`) now also names
 `--ca FILE for an https:// repository`; SPAM unit (7448), core (11,603
 commands), clippy for the spam library and CLI, and `decisions-check` passed.
 
-## In progress
+**#294 review fixes (2026-12-18).** `logfwd-test.c` closes both pipe ends on every
+failure path; `make analyze` passes (259 C sources, 30 Rust crates). A burst while
+`sloplogd` is down now makes at most one connection attempt before dropping, with a
+new offline regression showing 16,003 attempts before and 1 afterward; an explicit
+flush still retries once. `test_persistent_journal` now matches the named loss note.
+PASS: `logfwd-test-run` (9), `sloplog-test` and `sloplog-test-ubsan` (82 each),
+`slopinit-test-run`, all six slopinit QEMU targets including reboot/SIGTERM/SIGINT/
+nolog/UBSan, `decisions-check`, `object-deps-test`.
+
 
 | Agent / model | Since | Task |
 |---|---|---|

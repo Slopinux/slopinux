@@ -15,6 +15,7 @@
 #include "supervise.h"
 #include "util.h"
 
+unsigned logfwd_test_connects(void);
 void logfwd_test_set_send_limit(size_t limit);
 void logfwd_test_set_single_send(int enabled);
 void logfwd_test_fail_next_send(void);
@@ -102,11 +103,11 @@ static int supervise_mode(int close_output)
         int n = snprintf(line, sizeof line, "line-%03lu ", (unsigned long)i);
 
         if (n != 9)
-            return 1;
+            goto fail;
         memset(line + n, 'x', sizeof line - (size_t)n - 1);
         line[sizeof line - 1] = '\n';
         if (slop_write_all(fds[1], line, sizeof line) != 0)
-            return 1;
+            goto fail;
     }
     (void)close(fds[1]);
     if (close_output)
@@ -118,6 +119,11 @@ static int supervise_mode(int close_output)
     if (logfwd_test_dropped() != 0)
         return 1;
     return wait_empty();
+
+fail:
+    (void)close(fds[0]);
+    (void)close(fds[1]);
+    return 1;
 }
 
 int main(int argc, char **argv)
@@ -125,6 +131,16 @@ int main(int argc, char **argv)
     static const char payload[] = "0123456789abcdef";
     size_t dropped;
 
+    if (argc > 1 && strcmp(argv[1], "offline") == 0) {
+        logfwd_init();
+        for (int i = 0; i < 16384; i++)
+            logfwd_record("noisy", 42, "out", "\n", 1);
+        unsigned tries = logfwd_test_connects();
+        logfwd_flush();
+        (void)printf("pressure attempts=%u, after explicit flush=%u\n",
+                     tries, logfwd_test_connects());
+        return !logfwd_test_dropped() || tries > 1 || logfwd_test_connects() != tries + 1;
+    }
     if (argc > 1 && strcmp(argv[1], "identity") == 0)
         return identity_mode();
     if (argc > 1 && strcmp(argv[1], "quiet-first") == 0)

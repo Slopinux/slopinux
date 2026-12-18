@@ -53,6 +53,12 @@ static unsigned long unattributed_dropped;
 static size_t test_send_limit;
 static int test_single_send;
 static int test_fail_next_send;
+static unsigned test_connects;
+
+unsigned logfwd_test_connects(void)
+{
+    return test_connects;
+}
 
 void logfwd_test_set_send_limit(size_t limit)
 {
@@ -111,6 +117,9 @@ static void logfwd_connect(void)
         dir = SLOPLOG_SOCKET_DIR;
     if (snprintf(path, sizeof path, "%s/log.sock", dir) >= (int)sizeof path)
         return;
+#ifdef SLOPLOG_TEST
+    test_connects++;
+#endif
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return;
@@ -196,8 +205,11 @@ void logfwd_record_identity(const char *service, int pid, const char *stream,
         total > LOG_QUEUE_MAX - queued_bytes) {
         /* One non-blocking flush can free this service's slot or the queue, so
          * a normal burst larger than its share still passes while the daemon
-         * is live. Look the budget up again: the flush may have replaced it. */
-        logfwd_flush();
+         * is live. After an offline drop, leave reconnection to the next
+         * supervisor flush rather than opening a socket for every line. */
+        if (log_fd >= 0 || dropped_bytes == 0)
+            logfwd_flush();
+        /* The flush may have freed or reassigned this slot. */
         budget = service_budget(service);
         if (budget == NULL || total > SERVICE_QUEUE_MAX - budget->bytes ||
             total > LOG_QUEUE_MAX - queued_bytes) {

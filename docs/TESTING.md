@@ -71,7 +71,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   forwarder, requiring all 80 in the journal and a loss note naming the noisy
   service in either order; it also sends a single service's >16 KiB burst
   through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
-  with a live daemon, requiring every line and no loss note. The no-logger
+  with a live daemon, requiring every line and no loss note. `logfwd-test` also
+  checks one bounded connection attempt for an offline burst and one retry on an
+  explicit flush; `run-test-slopinit` checks that the restarted daemon receives the
+  named loss note (`outage=`). The no-logger
   selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
   "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.

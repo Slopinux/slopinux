@@ -1502,7 +1502,7 @@ static void test_persistent_journal(void)
             if (!note &&
                 run_capture(note_argv[0], note_argv, output,
                             sizeof output) == 0 &&
-                contains(output, "bytes dropped while unavailable"))
+                contains(output, "bytes dropped by forwarder:") && contains(output, "outage="))
                 note = 1;
             if (!survived || !flushed || !note)
                 sleep_ms(50);
