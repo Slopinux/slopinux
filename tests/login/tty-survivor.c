@@ -154,6 +154,11 @@ int main(int argc, char **argv)
     }
     if (argc == first + 1 && strcmp(argv[first], "check-baseline") == 0)
         return baseline_match(&attributes) ? 0 : 1;
+    if (argc == 2 && strcmp(argv[1], "ctrl-s") == 0) {
+        char c;
+        return write(1, "ready for STOP", 14) == 14 && read(0, &c, 1) == 1 &&
+               c == '\n' ? 0 : 1;
+    }
     for (i = first; i < argc; i++) {
         if (strcmp(argv[i], "check-baseline") == 0 ||
             apply_mode(&attributes, argv[i], &flow_action) != 0) {

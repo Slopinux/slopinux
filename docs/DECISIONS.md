@@ -184,7 +184,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
-| D-182 | Console login resets the complete terminal baseline | project (this file) |
+| D-195 | Console login resets the complete terminal baseline | project (this file) |
 
 ---
 
@@ -221,7 +221,7 @@ one and mark the old one `Superseded by D-NNN`.
   D-070 measurements).
 
 
-## D-182 — Console login resets the complete terminal baseline
+## D-195 — Console login resets the complete terminal baseline
 
 - **Date:** 2026-12-17 · **Status:** implemented (issue #135).
 - **Problem:** terminal line-discipline state belongs to the tty, not the session, and
@@ -243,15 +243,16 @@ one and mark the old one `Superseded by D-NNN`.
     `c_cc` array (`VINTR` ^C, `VQUIT` ^\, `VERASE` DEL, `VKILL` ^U, `VEOF` ^D,
     `VSTART` ^Q, `VSTOP` ^S, `VSUSP` ^Z, `VEOL` 0, `VREPRINT` ^R, `VDISCARD` ^O,
     `VWERASE` ^W, `VLNEXT` ^V, `VMIN` 1, `VTIME` 0, unused entries 0). `tcflow(fd,
-    TCOON)` restarts output the previous session left suspended before `tcsetattr`
-    with `TCSAFLUSH`: `TCSETSF` waits for queued output, which a stopped tty can never
-    drain, and `TCSAFLUSH` also discards stale input. A failure is reported and
+    TCOON)` clears TCOOFF. Apply the baseline with IXON temporarily disabled
+    using TCSANOW to resume Ctrl-S and clear CRTSCTS. Only then restore N_TTY
+    if needed (TIOCSETD can itself wait for output). TCSAFLUSH drains output,
+    restores IXON and flushes stale input. A failure is reported and
     retried rather than prompting in an unknown state.
   - `sloplibc` gains the complete termios flag, `c_cc` and flow-control constants for
     the x86_64 ABI and `tcflow()` over the `TCXONC` ioctl (`TCOOFF`..`TCION`,
     `EINVAL` for an unknown action, `ENOTTY`/`EBADF` from the kernel).
   - `auth_read_line()` ends a line at either CR or LF, so it no longer depends on
-    ICRNL translating typed CR.
+    ICRNL translating typed CR. A following LF on the same stream is skipped.
   - The test-only helper `tests/login/tty-survivor.c` is packed into
     `build/login-survivor-initramfs.cpio`; `scripts/tests/login-termios-test.py`
     (`make run-test-login-termios`) drives each surviving-state case over the serial
@@ -277,7 +278,7 @@ one and mark the old one `Superseded by D-NNN`.
   `initramfs-deps-test` PASS 28; `decisions-check` and `decisions-check-test` PASS;
   `make analyze` PASS (258 C sources, 30 Rust crates;
   `analyze-20261217T180945Z-1825565.txt`). After merging `origin/main` 982035f8 the
-  decision was renumbered to D-182 and `slopuser-auth-test-run`, `libc-test-run`,
+  decision was renumbered (now D-195) and `slopuser-auth-test-run`, `libc-test-run`,
   `login-initramfs-test`, `decisions-check`, `decisions-check-test` and
   `run-test-login-termios` (34 checks) passed again.
 - **Consequences and residuals:** a Ctrl-S sent while a program still owns IXON and

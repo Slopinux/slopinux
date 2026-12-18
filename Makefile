@@ -3239,3 +3239,5 @@ clean:
 # make object-deps-test fails for a C or assembly object whose .d file is not read here.
 -include $(STAGE6_JOURNAL_RECORD_OBJ:.o=.d) $(STAGE6_CRASH_WRITER_OBJ:.o=.d) \
          $(SANDBOX_PROBE_OBJ:.o=.d) $(OBJ)/tests/rust/native-init.d
+
+-include $(LOGIN_SURVIVOR_OBJ:.o=.d)

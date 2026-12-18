@@ -44,7 +44,7 @@ int auth_locked(const char *hash);
 const char *auth_account_disabled(const struct spwd *sp);
 
 /* Read one line and a password from `fd` with read(2), never through stdio. A line
- * ends at either CR or LF, so login does not depend on ICRNL being set. The prompt is
+ * ends at CR, LF or CRLF (one input stream at a time), so login does not depend on ICRNL being set. The prompt is
  * written to stderr so a pipe on stdin still works. Lines longer than the buffer are
  * consumed and fail with E2BIG. Returns 0 or -1; on failure all `size` bytes of `out`
  * are wiped. On success `out` holds the line and the caller wipes it with slop_wipe()

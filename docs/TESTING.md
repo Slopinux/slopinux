@@ -1120,10 +1120,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   helper `tests/login/tty-survivor.c`, through `make run-login-survivor`
   (`scripts/tests/login-termios-test.py`). It checks that each session's terminal
   state is reset by the next getty: Ctrl-C at `Password:` (ECHO), `no-icrnl`,
-  `verase-a`, `iuclc` with an upper-case password, suspended output (`tcooff`),
+  `verase-a`, `iuclc` with an upper-case password, suspended output (`tcooff` and Ctrl-S),
   a hostile value in every termios field checked against the complete baseline,
   and `no-cread`; it also checks that a login succeeds after each case, logs in as
-  root and powers off cleanly (issue #135).
+  root and powers off cleanly (issue #135). The host authentication suite also
+  verifies Ctrl-S recovery on a private pty and two successive CRLF reads.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment

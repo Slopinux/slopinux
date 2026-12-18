@@ -20,6 +20,8 @@
 #include <unistd.h>
 
 #include "auth.h"
+#include "terminal.h"
+#include <poll.h>
 
 static int failures;
 static int checks;
@@ -213,8 +215,8 @@ static void test_line_reader(void)
         check(0, "create a pipe for the line reader");
         return;
     }
-    written = write(fds[1], "alice\r\n", 7);
-    if (written != 7) {
+    written = write(fds[1], "alice\r\nbob\r\n", 12);
+    if (written != 12) {
         (void)close(fds[0]);
         (void)close(fds[1]);
         check(0, "write the line fixture");
@@ -227,6 +229,8 @@ static void test_line_reader(void)
     }
     check(auth_read_line(fds[0], "", line, sizeof line) == 0 &&
           strcmp(line, "alice") == 0, "line reader ends a CRLF line without the CR");
+    check(auth_read_line(fds[0], "", line, sizeof line) == 0 &&
+          strcmp(line, "bob") == 0, "CRLF is a single delimiter across reads");
     (void)close(fds[0]);
 
     /* Without ICRNL a terminal delivers CR, and the writer stays open while a user
@@ -474,6 +478,35 @@ static void test_wipes(void)
     }
 }
 
+/* Stop a private pty exactly as the serial STOP character does. */
+static void test_output_restart(void)
+{
+    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    int tty = -1, zero = 0, ok = 0;
+    unsigned int number;
+    char path[64];
+
+    if (master >= 0 && ioctl(master, TIOCSPTLCK, &zero) == 0 &&
+        ioctl(master, TIOCGPTN, &number) == 0) {
+        (void)snprintf(path, sizeof path, "/dev/pts/%u", number);
+        tty = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    }
+    if (tty >= 0 && reset_terminal(tty) == 0 && write(master, "\023", 1) == 1) {
+        struct pollfd out = {.fd = tty, .events = POLLOUT};
+        struct timespec tick = {.tv_nsec = 1000000};
+
+        for (int i = 0; i < 100 && poll(&out, 1, 0) == 1; i++)
+            (void)nanosleep(&tick, NULL);
+        ok = poll(&out, 1, 0) == 0 && reset_terminal(tty) == 0 &&
+             write(tty, "login", 5) == 5;
+    }
+    if (tty >= 0)
+        (void)close(tty);
+    if (master >= 0)
+        (void)close(master);
+    check(ok, "getty reset restarts output stopped by Ctrl-S");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
@@ -494,6 +527,7 @@ int main(int argc, char **argv)
     test_account_disabled();
     test_roundtrip();
     test_line_reader();
+    test_output_restart();
     test_login_path();
     test_wipes();
     if (failures != 0) {

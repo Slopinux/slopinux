@@ -177,7 +177,7 @@ def run(make):
     started = time.monotonic()
     try:
         process = subprocess.Popen(
-            [make, "--no-print-directory", RUN_TARGET], cwd=ROOT,
+            [make, "--no-print-directory", "--output-sync=none", RUN_TARGET], cwd=ROOT,
             start_new_session=True, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as error:
@@ -274,6 +274,17 @@ def run(make):
                            "the lower-case password still logs in after IUCLC"):
                 check("the complete baseline clears IUCLC", check_baseline(console))
                 logout(console)
+
+        # The helper waits for a full line so ^S reaches N_TTY before exit.
+        if login_shell(console, b"alice", b"secret", "alice logs in to send Ctrl-S"):
+            console.type(b"exec /bin/login-tty-survivor ctrl-s\r")
+            check("the STOP fixture is ready", console.wait_for(b"ready for STOP", 10))
+            console.type(b"\x13\r")
+            prompt = console.wait_for(PROMPT, 8)
+            check("Ctrl-S does not hide the next prompt", prompt)
+            if not prompt:
+                console.type(b"\x11")
+                console.wait_for(PROMPT, 15)
 
         # Output suspended by TCOOFF must not block the next getty's prompt.
         if login_shell(console, b"alice", b"secret",

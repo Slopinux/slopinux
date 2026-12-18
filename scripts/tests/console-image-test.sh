@@ -101,11 +101,11 @@ parallel=$TMP/parallel.out
 env PATH="$TMP/bin:$PATH" FAKE_QEMU_ARGS="$TMP/parallel.args" FAKE_QEMU_HOLD=40 \
     CONSOLE_TEST_OUT="$TMP/out-parallel" QEMU_ACCEL=tcg TIMEOUT=15 \
     "$MAKE" --no-print-directory -k -j3 -Otarget \
-    run-test-login run-test-slopsh run-test-vga KERNEL="$kernel" \
+    run-test-login run-test-login-termios run-test-slopsh run-test-vga KERNEL="$kernel" \
     RUN_INITRAMFS="$BUILD/slopsh-initramfs.cpio" </dev/null >"$parallel" 2>&1
 echo "parallel: make exit $? (a failure is expected: no guest)" >>"$log"
 sed 's/^/    /' "$parallel" >>"$log"
-for target in run-login run run-vga-login; do
+for target in run-login run-login-survivor run run-vga-login; do
     cases=$((cases + 1))
     grep -q "PASS: make $target boots the requested image" "$parallel" ||
         fail "make -j -Otarget: the harness of make $target saw no console output while QEMU ran"

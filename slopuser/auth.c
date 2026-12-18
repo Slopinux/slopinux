@@ -246,6 +246,12 @@ static int write_all(int fd, const void *data, size_t length)
 
 int auth_read_line(int fd, const char *prompt, char *out, size_t size)
 {
+    /* The tools read one stream sequentially. Never block looking ahead
+     * after bare CR; consume an optional LF on the next call instead. */
+    static int cr_fd = -1;
+    static struct stat cr_source;
+    struct stat source;
+    int after_cr = 0;
     size_t used = 0;
     int overflow = 0;
     int result = -1;
@@ -260,6 +266,9 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
         saved = errno;
         goto done;
     }
+    if (cr_fd == fd && fstat(fd, &source) == 0)
+        after_cr = source.st_dev == cr_source.st_dev && source.st_ino == cr_source.st_ino;
+    cr_fd = -1;
     for (;;) {
         ssize_t got = read(fd, &c, 1);
 
@@ -276,7 +285,17 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
             }
             break;
         }
-        if (c == '\n' || c == '\r')
+        if (after_cr) {
+            after_cr = 0;
+            if (c == '\n')
+                continue;
+        }
+        if (c == '\r') {
+            if (fstat(fd, &cr_source) == 0)
+                cr_fd = fd;
+            break;
+        }
+        if (c == '\n')
             break;
         if (used + 1 >= size) {
             overflow = 1;
