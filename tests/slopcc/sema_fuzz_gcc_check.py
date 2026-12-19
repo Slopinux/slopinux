@@ -13,7 +13,9 @@ verdicts must agree:
     (GCC_STRICTER: C17 6.6p4 constrains evaluated values only);
   - a program slopcc rejects, GCC must reject, unless every slopcc diagnostic is one of
     the rules where slopcc is stricter than GCC by the owner's decision (STRICT,
-    docs/slopcc/README.md §9 "Stricter than GCC"); those are counted and printed by class.
+    docs/slopcc/README.md §9 "Stricter than GCC") or one of the refusals that are the
+    agent's choice and await the owners (AWAITING, D-200); both are counted and printed by
+    class, apart from each other.
 
 At least MIN_PROGRAMS must be there.
 
@@ -48,11 +50,40 @@ STRICT = [
      r"(?:old-style function\(|function\(\) ))",
      "a prototype against a function defined without one, checked by the definition's "
      "parameters (owner, 2026-12-07: C17 6.7.6.3p15 as the text reads)"),
-    (r"^not supported yet: .*(?:_Atomic|__ATOMIC_|__atomic_)",
-     "a form of _Atomic or of an __atomic_* builtin that no source uses (D-200)"),
-    (r"argument [1-6] of '__atomic_\w+'|^the failure memory order of ",
-     "an __atomic_* argument GCC takes with at most a warning: another object type, an "
-     "incompatible value or a memory order that is not valid there (D-200)"),
+]
+
+# Where slopcc rejects and GCC accepts by the agent's choice, not yet decided by the
+# owners: the refusals docs/slopcc/DECISIONS.md D-200 lists, and no others. A refused
+# plain integer object, arithmetic value or valid memory order is in none of them.
+AWAITING = [
+    (r"^not supported yet: (?:'(?:\+\+|--)' on an _Atomic object|a compound assignment to an "
+     r"_Atomic object|an _Atomic (?:parameter|object as an asm operand|object in a packed "
+     r"struct or member)|a function returning an _Atomic type|'va_arg' of an _Atomic type|"
+     r"the type '(?:const |volatile )*_Atomic (?:float|double|long double|(?:unsigned )?"
+     r"__int128|struct .*|union .*|pointer .*)')",
+     "a form of _Atomic that no source uses"),
+    (r"^not supported yet: (?:__ATOMIC_(?:CONSUME|SEQ_CST) in a call to '__atomic_\w+'$|"
+     r"a weak '__atomic_compare_exchange_n'$)",
+     "an __atomic_* memory order or a weak exchange that no source uses"),
+    (r"^argument 1 of '__atomic_\w+' is not a pointer to .*\(has 'pointer to (?:"
+     r"(?:const|volatile|_Atomic) .*|_Bool|enum .*|(?:unsigned )?__int128)'\)$|"
+     r"^argument 1 of '__atomic_(?:add|sub)_fetch' is .*\(has 'pointer to pointer to .*'\)$",
+     "an __atomic_* object that is qualified, a _Bool, an enum or an __int128, or a "
+     "pointer to add to"),
+    (r"^incompatible pointer types converting argument [23] of '__atomic_\w+' to ('[^']*') "
+     r"from (?!\1)|"
+     r"^incompatible types converting argument [23] of '__atomic_\w+' to (?:'pointer to [^']*' "
+     r"from '[^']*'|'[^']*' from 'pointer to [^']*') |"
+     r"^converting argument [23] of '__atomic_\w+' to 'pointer to [^']*' from 'pointer to [^']*' "
+     r"discards qualifiers ",
+     "an __atomic_* value converted between pointer types or between a pointer and an integer"),
+    (r"^argument (?:[2356] of '__atomic_\w+' is not (?:an integer constant expression|a memory "
+     r"order .*)|4 of '__atomic_compare_exchange_n' is not an integer constant expression)$|"
+     r"^memory order (?:__ATOMIC_(?:RELEASE|ACQ_REL) is not valid for argument (?:2 of "
+     r"'__atomic_load_n'|6 of '__atomic_compare_exchange_n')|__ATOMIC_(?:CONSUME|ACQUIRE|ACQ_REL) "
+     r"is not valid for argument 3 of '__atomic_store_n')$|"
+     r"^the failure memory order of '__atomic_compare_exchange_n' is stronger ",
+     "an __atomic_* memory order that is not constant or not valid there"),
 ]
 
 # Where slopcc accepts and GCC rejects by the owner's decision of 2026-12-07 (C17 is the
@@ -82,19 +113,18 @@ def gcc_ok(text):
     return p.returncode == 0, p.stderr.decode("utf-8", "replace")
 
 
-def strict_class(diags):
-    """The strict class of every diagnostic, or None if one is not strict."""
+def refusal_classes(diags):
+    """(list, class) of every diagnostic, or None if one is in neither list."""
     classes = set()
     for line in diags.splitlines():
         m = DIAG.match(line)
         if not m:
             continue
-        for pattern, cls in STRICT:
-            if re.search(pattern, m.group(1)):
-                classes.add(cls)
-                break
-        else:
+        cls = next(((rules is AWAITING, c) for rules in (STRICT, AWAITING)
+                    for pattern, c in rules if re.search(pattern, m.group(1))), None)
+        if cls is None:
             return None
+        classes.add(cls)
     return classes or None
 
 
@@ -106,7 +136,9 @@ def main():
     names = sorted(n for n in os.listdir(d) if n.endswith(".c"))
     failures = 0
     accepted = rejected = gcc_stricter = 0
-    strict = {}
+    strict = {}    # class -> programs; a program counts in each of its classes
+    awaiting = {}
+    nstrict = nawaiting = 0
     owner = {}
     for n in names:
         path = os.path.join(d, n)
@@ -140,14 +172,19 @@ def main():
         if ok:
             with open(path[:-2] + ".err", encoding="utf-8", errors="replace") as f:
                 diags = f.read()
-            classes = strict_class(diags)
+            classes = refusal_classes(diags)
             if classes is None:
                 failures += 1
                 print("slopcc-sema-fuzz: FAIL: slopcc rejected %s, %s accepts it:\n%s" %
                       (path, CC, diags[:2000]))
             else:
-                for c in classes:
-                    strict[c] = strict.get(c, 0) + 1
+                for waits, c in classes:
+                    counts = awaiting if waits else strict
+                    counts[c] = counts.get(c, 0) + 1
+                if any(waits for waits, _ in classes):
+                    nawaiting += 1
+                else:
+                    nstrict += 1
     if len(names) < MIN_PROGRAMS:
         print("slopcc-sema-fuzz: FAIL: only %d programs for the GCC check, expected at least "
               "%d" % (len(names), MIN_PROGRAMS))
@@ -155,6 +192,9 @@ def main():
     for c in sorted(strict):
         print("slopcc-sema-fuzz: rejected by slopcc only, strict by the owner's decision: "
               "%d %s" % (strict[c], c))
+    for c in sorted(awaiting):
+        print("slopcc-sema-fuzz: rejected by slopcc only, the agent's choice awaiting the "
+              "owners (D-200): %d %s" % (awaiting[c], c))
     for c in sorted(owner):
         print("slopcc-sema-fuzz: accepted by slopcc only, by the owner's decision (C17 is "
               "the reference): %d %s" % (owner[c], c))
@@ -163,11 +203,11 @@ def main():
         return 1
     print("slopcc-sema-fuzz: PASS (GCC check: %d saved programs: %d accepted by slopcc, %d "
           "of them also by %s, %d refused by %s only because of `(char)1e3` in an operand "
-          "not evaluated and %d only by the owner's decision; %d rejected by slopcc, of them %d also by %s and %d only by "
-          "slopcc's strict rules)" %
+          "not evaluated and %d only by the owner's decision; %d rejected by slopcc, of them %d also by %s, %d only by "
+          "slopcc's strict rules and %d by choices awaiting the owners)" %
           (len(names), accepted, accepted - gcc_stricter - sum(owner.values()), CC,
            gcc_stricter, CC, sum(owner.values()), rejected,
-           rejected - sum(strict.values()), CC, sum(strict.values())))
+           rejected - nstrict - nawaiting, CC, nstrict, nawaiting))
     return 0
 
 

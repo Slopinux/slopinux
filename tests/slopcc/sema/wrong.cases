@@ -743,6 +743,10 @@ double f(void) { return __atomic_load_n(&d, 0); }
 struct s { int a; } x;
 void f(void) { __atomic_load_n(&x, 0); }
 >>> 2
+### atomic-builtin-on-restrict-pointer
+int *restrict p;
+void f(void) { __atomic_load_n(&p, 0); }
+>>> 2
 ### atomic-builtin-on-void-pointer
 void f(void *p) { __atomic_load_n(p, 0); }
 >>> 1

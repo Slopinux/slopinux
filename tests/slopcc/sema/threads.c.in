@@ -60,3 +60,12 @@ int builtins(struct file *f, unsigned long *word, char *c, char **p)
         __builtin_trap();
     return __builtin_thread_pointer() != (void *)word;
 }
+
+int literals(int x)
+{
+    _Atomic int *p = &(_Atomic int){ x };
+
+    *p = (_Atomic short)x;
+    (_Atomic long){ 1 } = x;
+    return _Generic(0, int: guard) + (_Atomic unsigned char){ 2 } + *p;
+}
