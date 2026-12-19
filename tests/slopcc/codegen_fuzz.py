@@ -36,7 +36,7 @@ How undefined behaviour is avoided (C17 J.2), by construction:
 Floating code (14e, README §13): every program also has a floating section, generated
 from a random stream of its own (so the integer part of a program is the same as before
 it was added): floating objects of the three types (globals, an array, structure members,
-locals, parameters), functions with up to 12 parameters of floating and integer types
+a quarter of them thread-local; locals, parameters), functions with up to 12 parameters of floating and integer types
 (more than the eight vector registers; long double ones on the stack) returning a
 floating or integer type, statements (assignment, compound assignment, ++, --, if on
 floating conditions, loops, calls whose long double result is not used) and
@@ -384,9 +384,10 @@ def const(rng, t):
 
 
 class Prog:
-    def __init__(self, rng, n, frng=None):
+    def __init__(self, rng, n, frng=None, trng=None):
         self.rng = rng
         self.frng = frng        # the floating section's random stream (None: none)
+        self.trng = trng        # which floating objects are thread-local (None: none)
         self.fglobals = []      # (name, type)
         self.farrays = []       # (name, type, size)
         self.fmembers = []      # (name, type)
@@ -1019,15 +1020,19 @@ class Prog:
     def float_section(self, ipure, iprocs):
         rng = self.rng
         o = self.out
+        if self.trng is not None:
+            for name in ["fv%d" % i for i in range(5)] + ["fa", "fs"]:
+                if self.trng.random() < 0.25:
+                    self.tls.add(self.g(name))
         for i in range(rng.randint(2, 5)):
             t = rng.choice(FLOAT_TYPES)
             name = self.g("fv%d" % i)
             init = " = %s" % fconst(rng, t) if rng.random() < 0.7 else ""
-            o.append("static %s %s%s;" % (t, name, init))
+            o.append("%s %s %s%s;" % (self.storage(name), t, name, init))
             self.fglobals.append((name, t))
         t, n = rng.choice(FLOAT_TYPES), rng.choice([2, 4, 8])
         k = rng.randint(0, n)
-        o.append("static %s %sfa[%d]%s;" % (t, self.p, n, " = { %s }" % ", ".join(
+        o.append("%s %s %sfa[%d]%s;" % (self.storage(self.p + "fa"), t, self.p, n, " = { %s }" % ", ".join(
             fconst(rng, t) for _ in range(k)) if k else ""))
         self.farrays.append((self.p + "fa", t, n))
         o.append("struct %sfs {" % self.p)
@@ -1040,8 +1045,11 @@ class Prog:
             self.fmembers.append(("m%d" % i, t))
             vals.append(".m%d = %s" % (i, fconst(rng, t)))
         o.append("};")
-        o.append("static struct %sfs %sfs = { %s };" % (self.p, self.p, ", ".join(vals)))
-        o.append("static struct %sfs *%sfsp = &%sfs;" % (self.p, self.p, self.p))
+        tls = self.p + "fs" in self.tls
+        o.append("%s struct %sfs %sfs = { %s };" % (self.storage(self.p + "fs"), self.p, self.p,
+                                                    ", ".join(vals)))
+        o.append("static struct %sfs *%sfsp%s;" % (self.p, self.p,
+                                                   "" if tls else " = &%sfs" % self.p))
         fpure, fprocs, allf = [], [], []
         for i in range(rng.randint(1, 4)):
             f = self.ffunction(i, (list(fpure), list(fprocs), ipure, iprocs))
@@ -1051,6 +1059,8 @@ class Prog:
         o.append("{")
         o.append("    unsigned long long h = 0;")
         o.append("    struct %sfs copy;" % self.p)
+        if tls:
+            o.append("    %sfsp = &%sfs;" % (self.p, self.p))
         for name, rt, params, _ in allf[-3:]:
             args = ", ".join(fconst(rng, t) if t in FRANK else const(rng, t) for t in params)
             if rt in FRANK:
@@ -1085,7 +1095,8 @@ def unit(seed, first, count):
     for n in range(first, first + count):
         rng = random.Random(seed * 1000003 + n)
         frng = random.Random(seed * 1000003 + n + 0xf10a7)
-        parts.append(Prog(rng, n, frng).generate())
+        trng = random.Random(seed * 1000003 + n + 0x715)
+        parts.append(Prog(rng, n, frng, trng).generate())
     parts.append("int main(void)\n{")
     for n in range(first, first + count):
         parts.append("    p_x(\"p%d\", p%d_run());" % (n, n))
