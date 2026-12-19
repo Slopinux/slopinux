@@ -308,6 +308,24 @@ def generated(binary):
         expect("not assembly source " + base, ["-E", "-P", p], 1, out="",
                err="%s:2: error: '$' in an identifier is not supported\n" % p)
 
+    # The -E writer's spacing does not depend on the length of the tokens: what stands
+    # together in the source stays together, and what macro replacement puts together but
+    # would lex differently is kept apart.
+    for n in (1, 125, 126, 127, 128, 129, 130, 5000):
+        ident, num, string = "n" * n, "1" * n, '"%s"' % ("s" * n)
+        joined = ["$" + string, "." + ident, ".L" + ident + ":", "%" + ident, "(" + ident,
+                  "-" + num, "," + ident, "(" + string, ident + ",", num + ")", string + ",",
+                  ident + string, string + string, string + ident, num + "e+("]
+        apart = [(ident, ident), (ident, num), (num, ident), (num, num), (num + "e", "+"),
+                 (num, ".1"), (".", "." + num), ("L", string), ("u8", string), ("\\", "u" + ident)]
+        text = "#define G(x) x\n" + "\n".join(joined + ["G(%s)G(%s)" % p for p in apart]) + "\n"
+        want = "\n".join(joined + ["%s %s" % p for p in apart]) + "\n"
+        for ext in ("c", "S"):
+            p = os.path.join(d, "long." + ext)
+            write(p, text)
+            expect("spacing of %d-byte tokens in .%s" % (n, ext), ["-E", "-P", p], 0, out=want,
+                   err="")
+
     # Phases 1-2.
     p = os.path.join(d, "nul.c")
     write(p, b"int a;\n\0\n")
