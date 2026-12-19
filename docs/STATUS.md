@@ -25,6 +25,10 @@ root edit completes. Privileged stops still exercise timeout and recovery.
 PASS: `run-test-passwd-lock` (218 checks), `run-test-login` (53), `passwd-test-run`,
 `passwd-test-ubsan-run`, `slopuser-auth-test-run`, `decisions-check`, `object-deps-test`.
 
+**#338 lock probe (2026-12-19).** Forcing a missed staged stop reproduced
+#336's authentication failures. Restoring the original password via `passwd`
+before retrying passed all 218 QEMU checks with that forced miss.
+
 **#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
 with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
 state, and that a later snapshot 0 succeeds. Removing the snapshot check fails
