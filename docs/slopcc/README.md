@@ -472,7 +472,7 @@ None: on 2026-12-13 all 274 preprocessing runs of the build's compile commands (
 sources, 3,021,952 tokens; this branch after merging `main` at `4ab90c0`, with the D-121
 allocator, the SPAM sandbox code and sloptls) were identical to `gcc -E` (GCC 16.2.1);
 on 2026-12-12 there were 260 runs and on 2026-12-06 224; on 2026-12-19, with the `.S`
-files (D-214), 320 runs of 280 sources (3,247,374 tokens). The literals of
+files (D-214) and `main` merged, 323 runs of 282 sources (3,282,125 tokens). The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
