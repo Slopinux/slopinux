@@ -64,6 +64,9 @@ enum punct {
 #define TF_SPACE     1u /* white space, a comment or a new-line precedes the token */
 #define TF_BOL       2u /* first token of a source line */
 #define TF_DIRECTIVE 4u /* a '#' starting a directive, read while looking for '(' */
+#define TF_APART     8u /* no TF_SPACE, yet not joined to the token before it: a macro
+                         * replaced by nothing had white space before it, or lex.c has
+                         * already reported the pair (dollar_joined, ppout.c) */
 
 struct ident;
 struct hideset;
@@ -188,6 +191,7 @@ struct pp {
     int errors;
     int fatal;
     int unsupported;       /* "not supported yet" diagnostics (not in PP_MAX_ERRORS) */
+    int assembly;          /* the main file is assembly source (D-201); set before any push */
 
     struct ident **idtab;
     size_t idcap;
@@ -244,6 +248,7 @@ const char *src_dirname(struct pp *pp, const char *path);
 void lexer_start(struct lexer *lx, struct srcfile *src, unsigned cond_base);
 unsigned lexer_line(struct lexer *lx, size_t off);
 int pp_trigraph_char(char c);
+int pp_is_assembly(const char *path);
 
 /* lex.c */
 int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok);
