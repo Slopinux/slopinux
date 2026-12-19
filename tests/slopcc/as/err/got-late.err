@@ -1,0 +1,2 @@
+FILE:3: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:4: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator

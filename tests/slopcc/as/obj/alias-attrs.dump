@@ -1,0 +1,38 @@
+section .text PROGBITS AX align=1 entsize=0 size=2
+  0000: 90 c3
+section .data PROGBITS AW align=1 entsize=0 size=16
+  0000: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .tdata PROGBITS AWT align=1 entsize=0 size=16
+  0000: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: early LOCAL OBJECT .data value=0x0 size=8
+symbol 2: t LOCAL OBJECT .data value=0x0 size=8
+symbol 3: early4 LOCAL NOTYPE .data value=0x4 size=0
+symbol 4: chain LOCAL OBJECT .data value=0x0 size=8
+symbol 5: chain4 LOCAL NOTYPE .data value=0x4 size=0
+symbol 6: own LOCAL OBJECT .data value=0x0 size=3
+symbol 7: after LOCAL OBJECT .data value=0x0 size=8
+symbol 8: after4 LOCAL OBJECT .data value=0x4 size=8
+symbol 9: u LOCAL OBJECT .data value=0x8 size=8
+symbol 10: before LOCAL NOTYPE .data value=0x8 size=0
+symbol 11: before4 LOCAL NOTYPE .data value=0xc size=0
+symbol 12: last4 LOCAL OBJECT .data value=0xc size=8
+symbol 13: tearly LOCAL TLS .tdata value=0x0 size=8
+symbol 14: tt LOCAL TLS .tdata value=0x0 size=8
+symbol 15: tearly4 LOCAL TLS .tdata value=0x4 size=0
+symbol 16: tafter LOCAL TLS .tdata value=0x0 size=8
+symbol 17: tafter4 LOCAL TLS .tdata value=0x4 size=8
+symbol 18: tu LOCAL TLS .tdata value=0x8 size=8
+symbol 19: tbefore LOCAL TLS .tdata value=0x8 size=0
+symbol 20: tbefore4 LOCAL TLS .tdata value=0xc size=0
+symbol 21: fearly LOCAL FUNC .text value=0x0 size=2
+symbol 22: f LOCAL FUNC .text value=0x0 size=2
+symbol 23: fearly1 LOCAL NOTYPE .text value=0x1 size=0
+symbol 24: o LOCAL FUNC .text value=0x0 size=2
+symbol 25: fafter1 LOCAL FUNC .text value=0x1 size=2
+symbol 26: fg GLOBAL FUNC .text value=0x0 size=2
+first global: 26

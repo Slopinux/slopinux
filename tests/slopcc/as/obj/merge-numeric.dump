@@ -1,0 +1,58 @@
+section .text PROGBITS AX align=1 entsize=0 size=82
+  0000: 48 8d 35 00 00 00 00 48 8d 35 00 00 00 00 48 8d
+  0010: 35 00 00 00 00 48 c7 c0 00 00 00 00 48 c7 c0 00
+  0020: 00 00 00 e8 00 00 00 00 e8 00 00 00 00 e9 00 00
+  0030: 00 00 0f 85 00 00 00 00 f2 0f 10 05 00 00 00 00
+  0040: f2 0f 10 05 00 00 00 00 e8 00 00 00 00 e9 00 00
+  0050: 00 00
+section .data PROGBITS AW align=1 entsize=0 size=16
+  0000: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .rodata.str1.1 PROGBITS AMS align=1 entsize=1 size=11
+  0000: 68 65 6c 6c 6f 00 6d 6f 72 65 00
+section .rodata.cst8 PROGBITS AM align=1 entsize=8 size=152
+  0000: 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0020: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0030: 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0040: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0050: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0060: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0070: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0080: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0090: 00 00 00 00 00 00 00 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 09 00 00 00 00 00 00 00
+symbol 1: [section .rodata.cst8] LOCAL SECTION .rodata.cst8 value=0x0 size=0
+symbol 2: L0 LOCAL NOTYPE .rodata.cst8 value=0x30 size=0
+symbol 3: .L11 LOCAL NOTYPE .rodata.str1.1 value=0x0 size=0
+symbol 4: .L121 LOCAL NOTYPE .rodata.str1.1 value=0x6 size=0
+symbol 5: .L21 LOCAL NOTYPE .rodata.cst8 value=0x0 size=0
+symbol 6: .L13 LOCAL NOTYPE .rodata.cst8 value=0x38 size=0
+symbol 7: .L311 LOCAL NOTYPE .rodata.cst8 value=0x90 size=0
+symbol 8: .L12 LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+first global: 9
+.rela.data 0x0 R_X86_64_64 [section .rodata.cst8]+144
+.rela.data 0x8 R_X86_64_64 .L311+8
+.rela.rodata.cst8 0x8 R_X86_64_64 [section .rodata.cst8]+8
+.rela.rodata.cst8 0x10 R_X86_64_64 .L12+1
+.rela.rodata.cst8 0x18 R_X86_64_64 [section .rodata.cst8]+56
+.rela.rodata.cst8 0x20 R_X86_64_64 .L13+1
+.rela.rodata.cst8 0x28 R_X86_64_64 [section .rodata.cst8]+40
+.rela.rodata.cst8 0x30 R_X86_64_64 L0+1
+.rela.rodata.cst8 0x90 R_X86_64_64 .L311-8
+.rela.text 0x3 R_X86_64_PC32 .L11-4
+.rela.text 0xa R_X86_64_PC32 .L11-2
+.rela.text 0x11 R_X86_64_PC32 .L121+0
+.rela.text 0x18 R_X86_64_32S [section .rodata.cst8]+0
+.rela.text 0x1f R_X86_64_32S .L21+8
+.rela.text 0x24 R_X86_64_PLT32 .L21-4
+.rela.text 0x29 R_X86_64_PC32 .L21+0
+.rela.text 0x3c R_X86_64_PC32 .L13-4
+.rela.text 0x44 R_X86_64_PC32 .L311-4
+.rela.text 0x49 R_X86_64_PC32 .L21-4
+.rela.text 0x2e R_X86_64_PC32 .L21-4
+.rela.text 0x34 R_X86_64_PC32 .L21-4
+.rela.text 0x4e R_X86_64_PC32 .L21-4
