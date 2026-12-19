@@ -122,6 +122,11 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
 {
     struct as_value v;
 
+    if (sym->len == 1 && sym->name[0] == '.') {
+        /* GNU as moves the location counter */
+        as_error(as, "assignment to . (the location counter) is not supported");
+        return -1;
+    }
     /* GNU as: first this symbol, then those of the expression */
     if (as_sym_place(as, sym) < 0 || as_parse_expr(as, &p, &v) < 0)
         return -1;
