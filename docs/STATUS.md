@@ -11,7 +11,7 @@ checks; the new `floatthreads` uses them across both compilers and in real threa
 refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
 (400 programs of seed 99; of 10,000 of seed 14 one differed, program 5702: GCC folds
 `0.0 + -x` wrongly for `x` 0, README §13, so the generator no longer lets it, its unit of 100
-passes and the whole run is CI's), `slopcc-sema-test` (768),
+passes and the whole run is CI's), `slopcc-sema-test` (800),
 `decisions-check`, `object-deps-test`. Not run locally: the full `make check` and `make
 run-tests` (CI).
 
