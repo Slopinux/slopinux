@@ -3116,6 +3116,18 @@ inputs, 3,021 links and 2,992 archives accepted, 0 failures; 400 saved links, 7,
 relocations exact); `sloparc-test` PASS (133 checks); `decisions-check` and
 `object-deps-test` (708 files) PASS. Not run: `slopcc-run-test`, `slopcc-codegen-fuzz`,
 `slopcc-diff` and the other suites; CI runs them.
+*Merge of `main` with 14e (2026-12-20, `908c66be`; `main` at `69735db1`; Claude Opus
+5.5):* the same eight files conflicted and were resolved the same way (D-141, then D-143;
+README §12, then §13); no linker or code generator source changed. `MIN_RUNS` is 376,
+`MIN_LINKS` stays 76. Dev container, one suite at a time: `slopcc-test` PASS (422 checks);
+`slopcc-sema` PASS (376 runs of 335 sources, 8,691 items of the sources and 479 of the
+cases); `slopcc-float-consts` PASS (100 units, about 112,000 values); `slopcc-run-test` PASS (22
+programs, 352 checks); `slopcc-codegen-test` PASS (561 checks); `slopcc-codegen-sources`
+PASS (376 runs: 101 compiled, 275 refused, 0 failed); `slopld-test` PASS (848 checks, 3
+skipped); `slopld-diff` PASS (76 links, 26 runs identical; slopld 332,446 relocations
+exact, 19,439,700 bytes); `slopld-fuzz` PASS (12,000 inputs, 3,021 links and 2,992 archives
+accepted, 0 failures; 400 saved links, 7,960 relocations exact); `sloparc-test` PASS (133 checks); `decisions-check` and `object-deps-test` (712 files)
+PASS. Not run: `slopcc-codegen-fuzz`, `slopcc-diff` and the other suites; CI runs them.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
