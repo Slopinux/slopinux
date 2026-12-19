@@ -200,39 +200,11 @@ static int in_set(char c, const char *set)
     return 0;
 }
 
-/*
- * Splits str into tokens separated by bytes from delim, writing a NUL over the byte
- * that ends each token. The position is kept in one static pointer, so strtok is
- * neither thread-safe nor reentrant: a caller tokenising two strings at once must
- * finish one first.
- */
+/* One implicit token stream per thread; nested streams use strtok_r. */
 char *strtok(char *str, const char *delim)
 {
-    static char *next;
-    char *token;
-
-    if (str == NULL)
-        str = next;
-    if (str == NULL)
-        return NULL;
-
-    while (*str != '\0' && in_set(*str, delim))
-        str++;
-    if (*str == '\0') {
-        next = NULL;
-        return NULL;
-    }
-
-    token = str;
-    while (*str != '\0' && !in_set(*str, delim))
-        str++;
-    if (*str == '\0') {
-        next = NULL;
-    } else {
-        *str = '\0';
-        next = str + 1;
-    }
-    return token;
+    static _Thread_local char *next;
+    return strtok_r(str, delim, &next);
 }
 
 /*

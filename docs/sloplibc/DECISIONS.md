@@ -40,7 +40,7 @@ decision file; the rules and the index of all decisions are in
 
 ## D-014 — Strings and ctype: "C" locale only, defined out-of-range behaviour
 
-- **Date:** 2026-12-02 · **Status:** accepted
+- **Date:** 2026-12-02 · **Status:** accepted; `strtok` storage superseded by D-159.
 - **Problem:** Stage 2 #3 needs `<string.h>` string functions and `<ctype.h>`. The
   standard leaves several things to the implementation: locales, what the `is*` functions
   do with an argument that is neither `EOF` nor an `unsigned char` value (undefined
@@ -72,6 +72,8 @@ decision file; the rules and the index of all decisions are in
   future locale or wide-character support needs its own decision.
 
 ## D-015 — stdio: buffering rules, exact printf, close-on-exec streams
+
+D-162 adds stream synchronization and child handling at process copy.
 
 - **Date:** 2026-12-02 · **Status:** accepted. A first version left floating point out;
   the owner decided on PR #9 that printf must have it, exactly rounded, in the same PR.
@@ -163,8 +165,9 @@ decision file; the rules and the index of all decisions are in
 
 - **Date:** 2026-12-02 · **Status:** accepted. The owner set the scope of Stage 2 #5
   on 2026-12-02: "basic maths" means the functions with one exact result, and "time
-  interfaces" means the full set, with time zones.
-- **Environment.**
+  interfaces" means the full set, with time zones. D-159 supersedes the
+  single-threaded calendar and time-zone storage policy.
+- **Environment.** D-160 adds synchronization and managed result retention.
   - `getenv` matches whole names only.
   - The first `setenv` copies `environ`'s pointer array to the heap and records which
     strings it allocated; only those are ever freed.
@@ -173,7 +176,7 @@ decision file; the rules and the index of all decisions are in
     the debug-allocator run crash.
   - `unsetenv` removes every duplicate in place and never allocates.
   - An empty, NULL or `=`-containing name, or a NULL value, fails with `EINVAL`.
-- **Termination.**
+- **Termination.** D-163 adds concurrency and TLS destruction.
   - `exit` runs up to 32 `atexit` handlers (C17's minimum) in reverse order of
     registration, then the stdio flush hook (D-015), then `_exit`. A handler
     registered during `exit` is the newest, so it runs next (C17 7.22.4.4).
@@ -604,7 +607,7 @@ decision file; the rules and the index of all decisions are in
 - **Why:** keying the check to the effective uid makes the safe path the default for every privileged program, including future ones and library code, with nothing to forget. The switch only exists so unprivileged test builds can run the same code.
 - **No image ships an accessible shadow file (asked for in the PR #90 review, 2026-12-06).** Refusing a group- or world-accessible `/etc/shadow` locks every login, so every shadow file the project produces was traced:
   - Sources: only `config/slop/login-overlay/etc/shadow` and `config/slop/stage6-overlay/etc/shadow` exist (git stores them 0644, so every builder sets the mode itself). `tests/slopinit/` supplies passwd and group, no shadow; the slopnet guest overlays have no `/etc/shadow`.
-  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
+  - `scripts/make-slopinit-initramfs.sh` (the login image and its UBSan build, the only initramfs with an overlay that has a shadow file) copies overlay files as 0644 and then sets `/etc/shadow` to 0600; `scripts/mkcpio.py` stores `st_mode & 07777` and uid/gid 0 for every entry except home directories explicitly assigned through `--owner` (issue #140); the shadow file itself stays 0:0. `scripts/make-initramfs.sh` (slophello, libc-test, rust-test, spam-unit) packs one binary and no `/etc`.
   - `scripts/make-stage6-root-image.sh` sets 0600; `scripts/make-disk-image.sh --tree` sets 0600 again and chowns the whole tree to 0:0 inside fakeroot before `mke2fs -d`. This covers `build/stage6-root.img`, its UBSan build and the copies that `run-test-stage6-crash` and `run-test-userdb-recovery` boot. The probe image of `run-test-stage6-disk` has no `/etc`. Agent C saw mode 0600 in the built root image with `debugfs stat` on 2026-12-06.
   - Writers: `slopuser` and `passwd` write shadow only through `slopuser/db.c`, always with mode 0600: `stage_file()` creates the temporary file with `O_CREAT|O_EXCL` under `umask(0)` and mode 0600, then `fchown`s it to the old file's owner and `fchmod`s it to 0600 before any data is written, and renames it over the old file. A new file gets the effective uid (root in the installed tools).
   - Going forward: `make-disk-image.sh` now reads `/etc/shadow` back from every tree-mode image with `debugfs` and fails the build (removing the image) unless it is a regular file owned 0:0 with no group or other bit. Shown failing on 2026-12-06 in the dev container of D-070: a copy of the script without its `chmod 0600` built images with shadow 0640, 0604 and 0660, and each was refused (0600 and 0400 passed). Every console suite also covers it at run time, because each root login is a trusted read of the shadow file: an image with an accessible shadow could not pass any of them. `run-test-login` and `run-test-stage6-system` additionally assert root:root, 0600 and one link after `passwd` (D-083).
@@ -623,7 +626,7 @@ decision file; the rules and the index of all decisions are in
   recorded at the end (amended the same day after the PR #128 review). Amended
   2026-12-11: the free last block is used when it fits (the review finding of
   2026-12-07 on the bounded search), and the owners' answers on PID 1 (point 5 at the
-  end).
+  end). The single-thread restriction is superseded by D-157.
   Numbers D-110 to D-139 are reserved for the effort this belongs to; D-110 to D-120 are
   taken by open pull requests, hence the gap after D-101 on `main`.
 - **Problem:** D-013's allocator costs time proportional to the number of heap blocks
@@ -967,3 +970,339 @@ decision file; the rules and the index of all decisions are in
   `run-test-gfx` uses `KDSETMODE` successfully in the booted guest.
 - **Consequences:** there are two ioctl entry points, and a future caller must choose
   the one matching the request's argument type. Neither accepts variadic arguments.
+
+---
+
+## D-153 — Shared aligned allocation for C and Rust
+
+- **Date:** 2026-12-14 · **Status:** accepted; supersedes the over-aligned allocation
+  part of D-065.
+- **Problem:** Rust stored a private base pointer before each over-aligned object.
+  A POSIX caller must be able to pass the returned pointer directly to `free`.
+- **Choice:** implement `posix_memalign` in the D-121 heap. Above 16 bytes, reserve
+  space for a free prefix and alignment padding, split at the aligned user address
+  (including the debug guard offset), and return unused space to the bins. This
+  costs some extra space during placement but keeps ordinary headers, guard checks
+  and `free` instead of adding a second pointer format or mapping each object.
+  A valid zero-size request returns NULL successfully. Errors leave the output
+  and errno intact. Rust still grows over-aligned blocks by allocating, copying
+  and freeing because plain `realloc` need only preserve 16-byte alignment.
+
+---
+
+## D-154 — Initial-thread static TLS on x86_64
+
+- **Date:** 2026-12-14 · **Status:** accepted for Slopinux static ET_EXEC;
+  D-156 extends the initial-thread design to private workers.
+- **Problem:** local-exec thread-local variables require a thread pointer before
+  their first access. Linux supplies ELF metadata but no userspace TLS runtime.
+- **Choice:** use the kernel's `AT_PHDR`, `AT_PHENT` and `AT_PHNUM` at startup,
+  not linker-specific section symbols. With no `PT_TLS`, leave FS alone.
+  For one GNU ld aligned TLS segment, use an anonymous zero-filled mapping,
+  copy only the file-backed prefix from a readable load segment, and keep it
+  for process lifetime. No ordinary heap allocation or `errno` before FS setup.
+- **Layout:** x86_64 variant II. Place the template at the thread pointer minus
+  `p_memsz` rounded up to `p_align`; the thread pointer itself is aligned to
+  at least 16 and contains its own address at offset zero. Use `ARCH_SET_FS`.
+  This supports both a single `.tbss` byte and over-page alignment. No dynamic
+  modules, DTV, shared libraries, secondary threads or TLS destructors.
+- **Errors:** reject inconsistent metadata, unsupported alignment, length
+  overflow and syscall failures before `main`. Attempt a raw diagnostic and
+  `_exit(127)`; process exit also releases a mapping if setting FS failed.
+  The inputs are the running executable's kernel-provided headers, not ELF
+  files supplied by callers.
+
+---
+
+## D-155 — One thread-local errno slot for C and Rust
+
+- **Date:** 2026-12-14 · **Status:** accepted for the D-154 static runtime.
+- **Problem:** a process-global `errno` shares errors across TLS contexts.
+  Rust's `extern` data declaration cannot access a C TLS object as ordinary data.
+- **Choice:** C's `errno` is a writable macro dereferencing `__errno_location()`.
+  The function returns the address of a private `_Thread_local int`. Rust calls
+  the same accessor on every read and write instead of caching an address or
+  defining a second slot. Unknown-number `strerror` formatting also uses TLS.
+  The raw syscall convention is unchanged.
+- **Consequences:** rebuild objects referencing the old global symbol; even
+  `slophello` now needs a TLS image. No calls that use errno before FS setup.
+  A fork inherits the caller's error value; a newly initialized TLS image starts
+  at zero. This does not make the allocator or other shared libc state thread-safe.
+
+---
+
+## D-156 — Internal joinable workers with guarded stacks and static TLS
+
+- **Date:** 2026-12-14 · **Status:** accepted, internal only; extends D-154.
+  D-157 supersedes the restriction on heap use. D-158 adds key destructors.
+- **Problem:** a second thread must start with a fresh TLS image, a different
+  stack and a way to return without terminating the process. The ordinary
+  syscall wrapper returns through its caller's stack. The namespace `slop_clone`
+  deliberately creates processes and cannot serve this purpose.
+- **Choice:** separate TLS image preparation from setting FS. Map a 256 KiB
+  stack above an inaccessible page and pass the new thread pointer to
+  `clone` with `CLONE_SETTLS`. An x86_64 trampoline enters C on the new
+  stack and uses `exit`, not `exit_group`. No heap or global thread registry.
+- **Ownership:** one creator, one stable zeroed handle, one join. The kernel
+  sets the TID before the worker runs and clears it on exit. Never write the
+  returned ID back over a possible zero. Wait on this word with shared
+  `FUTEX_WAIT` (kernel wake on clear), rechecking after races and interrupts.
+  A separate release/acquire flag publishes callback writes. Only after both
+  events may the creator reclaim TLS and stack and reuse the handle.
+- **Failed launch (#281, 2026-12-17):** no worker exists to join. Attempt
+  both unmaps independently, clear the handle and return the launch error.
+  A mapping the kernel refuses to unmap can remain until process exit.
+  A failed join instead retains ownership so the caller can retry.
+- **Limits:** no public pthread interface, cancellation, detach, TLS destructors
+  or general thread safety. Internal callbacks must return normally, not retain
+  pointers into worker storage, and avoid the heap, stdio and other shared state.
+  The Rust callback bridge lives only in the test fixture. D-163 and D-164
+  supersede the lifecycle limits and remove that bridge.
+
+---
+
+## D-157 — Private futex mutex for the shared heap
+
+- **Date:** 2026-12-14 · **Status:** accepted; amends D-121 and D-156.
+- **Problem:** independent TLS does not isolate a shared `brk` arena. A worker
+  could observe a half-updated free list, and a process copy could inherit a
+  lock owned by a thread that does not exist in the child.
+- **Choice:** one non-recursive, process-private mutex per arena rather than
+  per-bin locks or thread-local caches. The fast path uses acquire CAS (0 to 1).
+  Slow contenders exchange 2, sleeping only if still contended. An unlock
+  releases to 0 and wakes one private futex waiter if it replaced 2. A woken
+  winner keeps state 2 so other sleepers get a turn. Retry interruptions and
+  value races; unexpected futex errors terminate rather than access unlocked
+  metadata. There is no fairness guarantee.
+- **Boundaries:** `malloc`, `free`, `realloc` and `posix_memalign` lock once;
+  internal release and allocation never reacquire. `calloc` zeroes its own
+  unpublished allocation after `malloc` returns. Both `fork` and namespace
+  `slop_clone` hold the lock over process copying and release on both sides.
+  This protects only the arena. No async-signal safety, general pthread API,
+  or synchronization of stdio, environment or other shared libc state.
+- **Cost:** one lock serializes heap metadata and moving realloc copies. D-121
+  bounds metadata visits, not elapsed time under contention. Test builds
+  record visits inside the critical section.
+
+---
+
+## D-158 — Thread-specific keys and worker exit destructors
+
+- **Date:** 2026-12-14 · **Status:** accepted for the key subset of `pthread.h`.
+- **Problem:** Rust and C callbacks need per-thread values with cleanup before
+  join. Deleting a key must invalidate associations even in other live threads.
+- **Choice:** 128 process-wide slots protected by a private mutex. An unsigned
+  key combines slot and generation; retire a slot before generation wrap.
+  Static TLS stores a key and pointer per slot (2048 bytes per thread on
+  x86_64 when linked). This avoids allocation on lookup, a thread registry
+  and scanning foreign TLS on deletion. Fork paths lock keys before the heap
+  and release in reverse order.
+- **Lifetime:** on normal worker return, clear a binding only when dispatching
+  its destructor, before invoking it outside the mutex. Keys without a destructor
+  remain readable throughout teardown (#281). Revisit bindings for at most four
+  passes. Publish completion afterwards. Deletion or replacement never invokes
+  cleanup; callers manage the displaced value and must coordinate deletion
+  with any destructor already selected for dispatch. Process exit is not worker
+  return. This does not implement native Rust TLS destructors, `pthread_exit`,
+  cancellation or public thread creation.
+
+---
+
+## D-159 — Per-thread token and calendar results with a locked zone cache
+
+- **Date:** 2026-12-14 · **Status:** accepted; supersedes the relevant storage
+  choices in D-014 and D-016.
+- **Problem:** a worker could redirect another thread's `strtok` cursor,
+  overwrite `gmtime` and `localtime` results, and change `tm_zone` even for
+  caller-owned `localtime_r` output when reloading the process zone.
+- **Choice:** delegate `strtok` to `strtok_r` with a TLS cursor. Use separate
+  TLS calendar results and copy names into the caller thread's storage. Keep
+  distinct slots for standard and daylight rules and preserve TZif string
+  offsets (including suffix sharing). UTC is a literal. Do not copy the large
+  transition arrays or 64 KiB file buffer into each thread.
+- **Synchronization:** hold a private mutex for `tzset`, `localtime_r` and
+  the entire `mktime` search including its final conversion. Internal helpers
+  never reacquire it. Both process-copy paths lock zone, keys, then heap.
+  Open zone paths nonblocking and check the opened descriptor for a regular
+  file before reading, so a FIFO cannot stall the lock waiting for a peer (#281).
+- **Limits:** copy names before thread exit or a conversion with different
+  rules on that thread. Applications must still serialize environment writes
+  with lookups and direct reads of `tzname`, `timezone` and `daylight` with
+  updates. `strtok_r` remains necessary for nested scans in a single thread.
+
+---
+
+## D-160 — Locked environment and one retained lookup per thread
+
+- **Date:** 2026-12-14 · **Status:** accepted; extends D-016 and D-159.
+- **Problem:** a lock around `getenv` alone cannot stop a writer from freeing
+  the returned string after unlock. Copying on lookup can fail under memory
+  pressure and breaks pointer comparisons in `slopsh`; keeping every obsolete
+  value forever makes memory use depend on the entire write history.
+- **Choice:** serialize lookups, updates and ownership metadata. A TLS record
+  per reader links its last managed entry into a list under the environment
+  mutex. On removal, transfer responsibility for freeing the string to one
+  reader; on release, pass it to another reader of that string or free it.
+  At most one obsolete string per reader is retained. Lookup and removal
+  need no allocation, at the cost of scanning readers. Release after key
+  destructors and before join. Fork and namespace clone lock zone, environment,
+  keys, heap in that order. The child drops absent readers after unlocking the
+  heap, retaining its own lookup.
+- **Contract:** the latest `getenv` result survives libc writers until this
+  thread calls `getenv` again (even a miss) or exits. Copy for longer use.
+  Internal queries do not consume that guarantee. Direct `environ` traversal
+  still requires excluding writers; caller-provided arrays and strings remain
+  caller-managed. Rust's pointer accessor locks the read, not dereferences.
+- **Time zones:** snapshot both `TZ` and the effective `TZDIR` under one
+  environment lock and release before any file I/O. Either can invalidate
+  the cache. An oversized directory fails relative lookup without truncation.
+
+---
+
+## D-161 — Thread-local account lookup results and process-wide trust policy
+
+- **Date:** 2026-12-14 · **Status:** accepted; amends D-047, D-076 and D-077.
+- **Problem:** a lock around the parser would not keep an earlier caller's
+  record, strings, group members or diagnostic alive after the lock is released.
+  Making the trust switch local would let workers miss a process requirement.
+- **Choice:** keep the three record types, group member arrays, failure record
+  and three heap buffer pointers plus the shadow byte count in static TLS. Each lookup still reads the
+  whole file and invalidates only this thread's result for that database.
+  The one MiB bound applies per database per thread; file contents are not
+  preallocated in TLS. Free all three buffers after key destructors and before
+  publishing worker completion, including after failed parsing. Keep the
+  pointers and cleanup in a separate object so thread teardown alone does
+  not link the parsers. Callers must copy results before worker return.
+- **Shadow lifetime (#281, 2026-12-17):** wipe the full input length with
+  volatile stores before freeing any shadow copy, including partial reads,
+  validation, replacement and teardown. Growth allocates and copies before
+  wiping the old block; `realloc` could free it internally. Parsing inserts
+  NULs, so string length cannot measure the data to erase.
+- **Trust:** publish the process-wide enabled bit and 32-bit owner in a single
+  atomic word. Each file check reads one snapshot. Effective uid zero still
+  requires root ownership regardless of the switch. Set policy before
+  dependent reads; changes do not retroactively invalidate returned results.
+
+---
+
+## D-162 — Per-stream stdio locking and fork handling
+
+- **Date:** 2026-12-14 · **Status:** accepted; extends D-015.
+- **Problem:** shared writes could mix the pieces of one formatted record,
+  while flush-all could walk a freed stream. One global I/O lock would let
+  an input wait block unrelated output, including a write that can unblock it.
+- **Choice:** one private mutex per stream. Hold it over a complete operation,
+  including all formatted fragments or the newline in `puts`. The prompt path
+  nests stdin then stdout. The registry mutex protects insertion, removal and
+  flush-all traversal. Under it, skip non-writing streams via atomic state,
+  then try each lock and recheck direction on contention and acquisition.
+  A blocked output flush holds the registry, so `fork`, `fopen` and `fclose`
+  in other threads can also wait for that output.
+  Complete direct uses before `fclose`; it flushes first, then takes registry
+  and stream locks before unlinking, and frees only after unlocking.
+- **Process copy:** take the registry before zone, environment, keys and heap.
+  Do not acquire every stream mutex. Before first use, stdio atomically
+  publishes a child hook. Only in the child, discard the buffers of busy
+  streams, set the error indicator and reset orphaned locks. Idle locks and
+  the parent are untouched. This does not synchronize shared descriptor
+  offsets or make stdio async-signal-safe. The exit flush hook also uses
+  atomic publication, retaining the optional link dependency of D-015.
+
+---
+
+## D-163 — Serialized process exit and static TLS destructors
+
+- **Date:** 2026-12-15 · **Status:** accepted; extends D-016 and D-158.
+- **Problem:** process handlers share a stack, but Rust TLS objects require
+  per-thread cleanup. Holding a registry lock across a callback deadlocks if
+  it registers another callback. A pthread key alone has a four-pass limit
+  and does not provide reverse registration order.
+- **Choice:** protect `atexit` push, pop and the final registration cutoff
+  with a mutex. One process exit owner runs callbacks outside it. A recursive
+  exit continues the remaining stack; other callers wait for `exit_group`.
+  A fork child forgets an absent owner. Preserve the 32-handler limit.
+- **Static ABI:** `__cxa_thread_atexit_impl` pushes a heap node on this
+  thread's TLS stack or fails with -1. No DSOs can unload. Pop and free
+  before calling, including registrations from a destructor. On thread exit
+  drain TLS, then pthread keys, then any newly registered TLS callbacks,
+  before releasing libc buffers. `exit` drains only the calling thread's TLS
+  before process handlers and stdio. `_exit` bypasses cleanup.
+
+---
+
+## D-164 — Public x86_64 pthread lifecycle, join ownership and detached teardown
+
+- **Date:** 2026-12-15 · **Status:** accepted for R3; extends D-156.
+- **Problem:** public handles cannot borrow the creator's stack. Both joining
+  and detaching must work after a fast return, without dereferencing stale
+  pointers or unmapping a stack that is still in use.
+- **Choice:** monotonically assigned unsigned-long IDs with a locked registry
+  of heap records. Fail closed on ID wrap. Reserve one joiner, unlock before
+  the kernel wait, then remove the record after successful reclamation.
+  The public default is a 2 MiB stack plus a 4 KiB guard. Check sizes and
+  round each up independently to pages; zero guard is an explicit opt-out.
+  The private fixture API retains its 256 KiB stack.
+- **Detach:** if teardown has already selected the join path, the detacher
+  collects the result itself. Otherwise the worker unlinks its record, blocks
+  signals and disables the kernel clear-TID address before freeing the record.
+  A register-only x86_64 tail unmaps TLS and stack then exits the thread.
+  Returning from a worker and `pthread_exit` share cleanup. The final live
+  thread calls `exit(0)` and stays counted while running callbacks, which
+  can create and join workers. Returning from `main` terminates the process.
+- **Credentials:** `setuid`, `setgid` and related setters affect only the
+  calling thread. Drop privileges before starting workers; existing peers
+  retain their credentials.
+- **Fork:** registry lock order is streams, exit callbacks, zone, environment,
+  thread handles, keys, heap. The child retains only the caller's identity;
+  other handles are invalid. It does not walk and free other threads' copied
+  stacks, TLS or heap allocations; those copies persist until exec or exit.
+- **Scope:** handle operations target threads created by `pthread_create`.
+  No cancellation, unwinding, custom stack addresses, scheduling attributes
+  or general POSIX thread compatibility. Return normally from Rust callbacks:
+  direct `pthread_exit` does not unwind Rust stack locals. Integration with
+  upstream `std` and its actual TLS registration path is R5.
+
+---
+
+## D-165 — Returning x86_64 signal handlers and alternate stacks
+
+- **Date:** 2026-12-15 · **Status:** accepted; supersedes the disposition-only
+  restriction of D-030. Existing event loops still use signalfd.
+- **Problem:** a synchronous stack fault cannot wait for an event loop.
+  Rust 1.96 `sys/pal/unix/stack_overflow.rs` needs a fault address, a working
+  signal stack and the usable stack boundary. Blocking I/O must expose EINTR.
+- **Choice:** retain the native eight-byte mask. Translate `sigaction` to the
+  kernel layout, install an internal `rt_sigreturn` assembly trampoline and
+  hide `SA_RESTORER` on readback. Accept `SA_SIGINFO`, `SA_ONSTACK` and
+  `SA_RESTART`; reject unknown bits. Expose the sender and synchronous fault
+  variants of x86_64 siginfo. `raise` targets this thread via tgkill.
+- **Ownership:** the caller installs a `sigaltstack` per thread, keeps it alive
+  until disabled and uses only async-signal-safe operations in handlers.
+  `pthread_getattr_np` reports the current worker's actual page-rounded usable
+  stack and guard separately. `pthread_attr_t` gains a query-only base pointer;
+  rebuild C and Rust together. Return EOPNOTSUPP for peers and the initial
+  stack: neither RLIMIT_STACK nor the current stack pointer gives its exact
+  low boundary. The port must handle an unknown main-thread guard.
+
+---
+
+## D-166 — Native Unix I/O, process, path and lookup contract for Rust
+
+- **Date:** 2026-12-15 · **Status:** accepted for R4.
+- **Problem:** Rust's Unix platform layer has multiple OS-specific branches.
+  A static Slopinux target needs one tested route, not every GNU alias.
+- **Choice:** one syscall per vector or positional operation, with native
+  signed 64-bit offsets, short counts and EINTR visible. Use the `fork` +
+  child setup + `execvp` path, not `posix_spawn`. Lock the environment across
+  PATH search and exec; default `/bin:/usr/bin`, empty entry means current
+  directory. Preserve EACCES across misses. ENOEXEC is returned directly:
+  no implicit shell. `execvp` is not async-signal-safe.
+- **Paths:** `realpath` walks components without requiring procfs. Resolve
+  symlinks before `..`, cap expansion at 40 links and 4096 bytes including
+  NUL. NULL output transfers a heap string. This is path formatting, not
+  protection against concurrent filesystem changes.
+- **Lookup:** adapt the existing D-074 hosts/DNS resolver, not a second
+  implementation. A list owns its socket addresses; `freeaddrinfo` frees it.
+  Limit 64 addresses, TCP/UDP, IPv4/IPv6, numeric service or NULL. No service
+  database, canonical names, scope IDs or address sorting. Return EAI codes,
+  with errno for EAI_SYSTEM. The default resolver trust limits still apply.

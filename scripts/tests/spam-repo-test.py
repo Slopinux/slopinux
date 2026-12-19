@@ -315,10 +315,52 @@ def user_scope(s, directory, digest):
     assert json.loads(r.stdout)["changed"]
     state = home / ".local/share/spam"
     assert (state / "profiles/work/current/tree/bin/hello").exists()
+    link.unlink()
+    temp = state / "repositories" / (".tmp-" + "a" * 32)
+    temp.touch(mode=0o600)
+    cache = state / "cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    for i in range(32769):
+        (cache / f"extra-{i}").touch()
+    error = run("check", status=1)
+    assert link.is_symlink() and not temp.exists()
+    assert str(cache) in error["message"] and "nothing was changed" not in error["message"], error
+    # Reuse the oversized directory to exercise profile discovery before update.
+    profiles = state / "profiles"
+    profiles.rename(state / "saved-profiles")
+    profiles.symlink_to("saved-profiles")
+    try:
+        error = run("repo", "update", status=1)
+        assert str(profiles) in error["message"], error
+    finally:
+        profiles.unlink()
+    cache.rename(profiles)
+    try:
+        error = run("repo", "update", status=1)
+        assert str(profiles) in error["message"] and "32,768" in error["message"], error
+    finally:
+        profiles.rename(cache)
+        (state / "saved-profiles").rename(profiles)
+    for entry in cache.glob("extra-*"):
+        entry.unlink()
     listed = lambda *extra: {(p["name"], p["version"]) for p in run("list", *extra)}
     assert listed("--profile", "work") == {("hello", "2.0.0"), ("libgreet", "1.0.0")}
     assert listed() == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
     assert run("check")["ok"]
+    repos = state / "repositories"
+    state_files = sorted(p for p in repos.iterdir() if p.name.startswith("s-") and p.name.endswith(".json"))
+    assert state_files, list(repos.iterdir())
+    for i in range(32769):
+        (repos / f"extra-{i}").touch()
+    error = run("repo", "remove", "main", "--forget", status=1)
+    assert error["code"] == "cleanup" and str(repos) in error["message"] and "32,768" in error["message"], error
+    assert "the next successful update deletes them" in error["message"], error
+    assert "nothing was changed" not in error["message"], error
+    assert all(p.exists() for p in state_files), state_files
+    for entry in repos.glob("extra-*"):
+        entry.unlink()
+    run("repo", "update")
+    assert not any(p.name.startswith("s-") for p in repos.iterdir()), list(repos.iterdir())
 
 
 def criterion9(s):
