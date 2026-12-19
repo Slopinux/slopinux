@@ -13,7 +13,8 @@
  *    the gABI layouts, with .text, .rodata (also mergeable and string sections), .data,
  *    .bss, .tdata, .tbss, .comment, the stack note and the property note; local, file and section
  *    symbols, global, weak, hidden, common (one in eight of size 0) and absolute ones
- *    (one section in eight empty, so labels also land in empty output sections),
+ *    (one section in eight empty, so labels also land in empty output sections), _start
+ *    anywhere in the first object's .text, also at its end;
  *    undefined references between the objects (and some to nothing); relocations of
  *    the seven supported types (R_X86_64_GOTTPOFF on a mov or add) against every kind of symbol with small, large and
  *    boundary addends, and sometimes other types, symbol indexes and offsets out of
@@ -378,8 +379,13 @@ static void gen_object(struct gobj *g, unsigned k, int wrap)
     g->nlocal = g->nsym;
 
     /* Globals. */
-    if (k == 0)
-        (void)add_sym(g, "_start", STB_GLOBAL, STT_FUNC, text, 0, g->sec[text].size);
+    if (k == 0) {
+        /* Now and then the end of .text, which may be the end of the segment: refused. */
+        size_t at = !clean && one_in(20) ? (size_t)g->sec[text].size
+                                         : one_in(2) ? 0 : pick((size_t)g->sec[text].size);
+
+        (void)add_sym(g, "_start", STB_GLOBAL, STT_FUNC, text, at, g->sec[text].size - at);
+    }
     for (j = 0; j < 1 + pick(4); j++) {
         unsigned s = alloc[pick(nalloc)];
         unsigned y;
