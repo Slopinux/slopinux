@@ -37,6 +37,7 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 NEST = 512
 

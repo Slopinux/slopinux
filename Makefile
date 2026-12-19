@@ -3399,13 +3399,14 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
 # slopcc code generation (14d, D-140; docs/slopcc/README.md §10 "Tests").
-# slopcc -S over every real C source: compiled and assembled, or refused by reason.
-slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+# slopcc -S over every real C source: compiled and assembled, or refused by reason; and
+# slopcc -c, whose object must be slopas's of that assembly.
+slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(BUILD)/.audit-slopas
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/codegen_sources.py
 
 # The IR dumps, every refusal of the border, the driver's output handling and the
 # limits, on slopcc and slopcc-ubsan.
-slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(BUILD)/.audit-slopas
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_codegen.py
 
 # Generated programs without undefined behaviour, built by slopcc and by GCC, the

@@ -12,9 +12,10 @@ On both builds (slopcc and slopcc-ubsan):
       yet: ...` with status 1, with -S and with --dump-ir; an existing output file is
       left as it was and none is created;
 
-and generated cases: %al before calls without a prototype, the driver (-S writes BASE.s in the current directory, -o, -c
-refused, -S with --dump-ir, the output file equal to the input, an output that cannot
-be written), a frame larger than the limit, and the same output on every run.
+and generated cases: %al before calls without a prototype, the driver (-S writes BASE.s in the current directory, -o,
+-S with --dump-ir, the output file equal to the input, an output that cannot
+be written), -c (objects(): the object slopas makes of the -S output, with the slopas of
+slopcc's own directory and no other; a missing, failing, killed or silent slopas), a frame larger than the limit, and the same output on every run.
 
 Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
 """
@@ -35,6 +36,8 @@ CASES = os.path.join("tests", "slopcc", "codegen")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen")
 AS = os.environ.get("AS", "as")
 TIMEOUT = 300
+UMASK = os.umask(0o022)
+os.umask(UMASK)
 
 checks = 0
 failures = 0
@@ -172,9 +175,6 @@ def generated(binary, d):
     ir = expect("--dump-ir to standard output", ["--dump-ir", src], 0, err="")
     check(ir.startswith("function f [global] params 1 "), "%s --dump-ir text" % b, ir[:200])
 
-    usage_err = "slopcc: -c needs the assembler slopas (sub-item 14g), which does not exist yet: " \
-                "compile with -S and assemble the output\n"
-    expect("-c refused", ["-c", src], 2, err_contains=usage_err)
     expect("-S with --dump-ir", ["-S", "--dump-ir", src], 2, err_contains="slopcc: ")
     # only -E reads assembly source, even where the file would also compile as C (D-201);
     # nothing is written, also not to the default output
@@ -763,6 +763,167 @@ def al_counts(binary, d):
           "%r\n%s" % (got, body))
 
 
+def objects(binary, d):
+    """slopcc -c (the owners' decision of 2026-12-19, D-145 choice 2)."""
+    b = os.path.basename(binary)
+    d = os.path.abspath(os.path.join(ROOT, d, "objects"))
+    bindir = os.path.abspath(os.path.join(ROOT, BUILD, "bin"))
+    slopas = os.path.join(bindir, "slopas")
+    src = os.path.join(d, "unit.c")
+    os.makedirs(d)
+    write(src, "#include \"v.h\"\nextern int other(int);\nstatic int n = V;\n"
+               "const char *s = NAME;\nint f(int a) { return other(a + n++); }\n")
+    os.makedirs(os.path.join(d, "inc"))
+    write(os.path.join(d, "inc", "v.h"), "#define V 5\n")
+    opts = ["-I" + os.path.join(d, "inc"), "-DNAME=\"x\"", "-UNOTHING"]
+
+    def data(path):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def go(what, args, rc, err=None, has=(), cwd=d, exe=os.path.join(bindir, b), **kw):
+        p = subprocess.run([exe] + args, cwd=cwd, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=TIMEOUT, **kw)
+        e = p.stderr.decode("utf-8", "replace")
+        check(p.returncode == rc and p.stdout == b"" and (err is None or e == err) and
+              all(h in e for h in has), "%s -c: %s" % (b, what),
+              "status %d, expected %d\n%s" % (p.returncode, rc, e[:1500]))
+
+    # the object is the one slopas makes of the -S output by hand
+    subprocess.run([os.path.join(bindir, b), "-S"] + opts + ["-o", "unit.s", src], cwd=d, check=True)
+    subprocess.run([slopas, "-o", "hand.o", "unit.s"], cwd=d, check=True)
+    want = data(os.path.join(d, "hand.o"))
+    cwd = os.path.join(d, "cwd")
+    os.makedirs(cwd)
+    go("default output", ["-c"] + opts + [src], 0, err="", cwd=cwd)
+    check(os.listdir(cwd) == ["unit.o"] and data(os.path.join(cwd, "unit.o")) == want,
+          "%s -c writes unit.o in the current directory, equal to slopas's, and no other file" % b,
+          " ".join(os.listdir(cwd)))
+    made = os.path.join(cwd, "unit.o")
+    check(os.path.exists(made) and os.stat(made).st_mode & 0o7777 == 0o644 & ~UMASK,
+          "%s -c: the object's mode is 0644 less the umask" % b)
+    out = os.path.join(d, "out.o")
+    write(out, "longer than the object " * 400)
+    go("-o over an existing file", opts + [src, "-o", out, "-c"], 0, err="")
+    check(data(out) == want, "%s -c -o writes the same object" % b)
+    os.symlink("target.o", os.path.join(d, "link.o"))
+    go("-o a symbolic link", ["-c"] + opts + ["-o", "link.o", src], 0, err="")
+    check(os.path.islink(os.path.join(d, "link.o")) and data(os.path.join(d, "target.o")) == want,
+          "%s -c -o a symbolic link writes its target" % b)
+    # a caller that ignores SIGCHLD: the kernel would then reap slopas unseen
+    go("with SIGCHLD ignored", ["-c"] + opts + ["-o", "chld.o", src], 0, err="",
+       preexec_fn=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+    check(data(os.path.join(d, "chld.o")) == want, "%s -c with SIGCHLD ignored writes the object" % b)
+
+    # which slopas: the one beside the slopcc binary itself, never PATH's, never one
+    # beside a symbolic link to slopcc or in the current directory
+    decoy = os.path.join(d, "decoy")
+    os.makedirs(decoy)
+    fake(decoy, "echo DECOY >&2; exit 7")
+    os.symlink(os.path.join(bindir, b), os.path.join(decoy, "slopcc"))
+    for what, exe, env in (("through a symbolic link", os.path.join(decoy, "slopcc"), None),
+                           ("found through PATH", "slopcc", {"PATH": decoy}),
+                           ("by a relative name", "./slopcc", {"PATH": decoy})):
+        dst = os.path.join(d, "which.o")
+        if os.path.exists(dst):
+            os.remove(dst)
+        go("%s runs the slopas of slopcc's directory" % what, ["-c"] + opts + ["-o", dst, src],
+           0, err="", cwd=decoy, exe=exe, env=env)
+        check(data(dst) == want, "%s -c %s writes the object" % (b, what))
+
+    # a copy of slopcc alone: its directory has no slopas, whatever PATH has
+    alone = os.path.join(d, "alone")
+    os.makedirs(alone)
+    copy = os.path.join(alone, "slopcc")
+    shutil.copy2(os.path.join(bindir, b), copy)
+    mine = os.path.join(alone, "slopas")
+
+    def broken(what, has, args=(), **kw):
+        """A failing run: status 1, the messages, an existing output as it was and no
+        new file anywhere."""
+        dst = os.path.join(d, "broken.o")
+        for before in (None, b"precious\n"):
+            if os.path.exists(dst):
+                os.remove(dst)
+            if before is not None:
+                write(dst, before.decode())
+            files = sorted(os.listdir(d)), sorted(os.listdir(alone))
+            go(what, ["-c"] + opts + list(args) + ["-o", dst, src], 1, has=has, exe=copy, **kw)
+            check(data(dst) == before and
+                  (sorted(os.listdir(d)), sorted(os.listdir(alone))) == files,
+                  "%s -c: %s leaves the output as it was and no other file" % (b, what))
+
+    broken("no slopas beside slopcc", ["slopcc: cannot run %s: No such file or directory\n" % mine],
+           env={"PATH": bindir})
+    fake(alone, "exit 0")
+    os.chmod(mine, 0o644)
+    broken("a slopas that is not executable", ["slopcc: cannot run %s: Permission denied\n" % mine])
+    fake(alone, 'echo partial > "$2"; echo "bad line" >&2; exit 3')
+    broken("a slopas that fails", ["bad line\n", "slopcc: %s failed (exit status 3) on the "
+                                   "assembly of %s\n" % (mine, src)])
+    fake(alone, 'echo partial > "$2"; kill -9 $$')
+    broken("a slopas that is killed", ["slopcc: %s failed (killed by signal 9) on the assembly "
+                                       "of %s\n" % (mine, src)])
+    fake(alone, "exit 0")
+    broken("a slopas that writes nothing", ["slopcc: %s wrote no object for %s\n" % (mine, src)])
+    os.remove(mine)
+    shutil.copy2(slopas, mine)
+    go("a copied pair", ["-c"] + opts + ["-o", "pair.o", src], 0, err="", exe=copy)
+    check(data(os.path.join(d, "pair.o")) == want, "%s -c: a copied pair writes the object" % b)
+
+    # an error of the C source: slopas does not run; one only slopas finds
+    fake(alone, "echo RAN >&2; exit 0")
+    write(os.path.join(d, "bad.c"), "int f(void) { return x; }\n")
+    go("an error of the source", ["-c", "bad.c"], 1, has=["bad.c:1: error: "], exe=copy)
+    p = subprocess.run([copy, "-c", "bad.c"], cwd=d, stderr=subprocess.PIPE, timeout=TIMEOUT)
+    check(b"RAN" not in p.stderr and data(os.path.join(d, "bad.o")) is None,
+          "%s -c: an error of the source runs no slopas and writes no object" % b)
+    write(os.path.join(d, "tmpl.c"), "void f(void) { __asm__ volatile(\"frobnicate\"); }\n")
+    go("an __asm__ template slopas refuses", ["-c", "tmpl.c"], 1,
+       has=["frobnicate", "slopcc: %s failed (exit status 1) on the assembly of tmpl.c\n" % slopas])
+    check(data(os.path.join(d, "tmpl.o")) is None, "%s -c: a refused template writes no object" % b)
+
+    # outputs that cannot be written, and the file size limit, which the assembly in
+    # memory meets too
+    if os.path.exists("/dev/full"):
+        go("an output that cannot be written", ["-c"] + opts + ["-o", "/dev/full", src], 1,
+           has=["slopcc: cannot write /dev/full: "])
+    go("an output in a missing directory", ["-c"] + opts + ["-o", "no/x.o", src], 1,
+       has=["slopcc: cannot create no/x.o: "])
+    write(os.path.join(d, "big.c"),
+          "".join("int f%d(int a) { return a * %d; }\n" % (k, k) for k in range(3000)))
+    go("the file size limit", ["-c", "big.c"], 1, has=["slopcc: cannot write "],
+       preexec_fn=lambda: (resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536)),
+                           signal.signal(signal.SIGXFSZ, signal.SIG_IGN)))
+    check(data(os.path.join(d, "big.o")) is None, "%s -c: the file size limit leaves no object" % b)
+
+    # refused: assembly sources, other modes, the input as the output
+    before = sorted(os.listdir(d))
+    write(os.path.join(d, "a.S"), "int v;\n")
+    write(os.path.join(d, "a.s"), "int v;\n")
+    write(os.path.join(d, "same.o"), "int v;\n")
+    go("a .S file", ["-c", "a.S"], 2, has=["slopcc: only -E reads assembly source (.S): a.S\n"])
+    go("a .s file", ["-c", "a.s"], 2, has=["slopcc: -c compiles C; assemble a .s file with slopas: a.s\n"])
+    go("with -S", ["-S", "-c", "unit.c"], 2, has=["slopcc: -S and -c cannot be combined\n"])
+    go("with -P", ["-c", "-P", "unit.c"], 2, has=["slopcc: -P is only valid with -E\n"])
+    go("the default output is the input", ["-c", "same.o"], 2,
+       has=["slopcc: the output file is the input file: same.o\n"])
+    check(sorted(os.listdir(d)) == sorted(before + ["a.S", "a.s", "same.o"]) and
+          read(os.path.join(d, "same.o")) == "int v;\n", "%s -c: a refusal writes nothing" % b)
+
+
+def fake(where, body):
+    """A shell script in slopas's place, called as slopas: -o OBJECT ASSEMBLY."""
+    path = os.path.join(where, "slopas")
+    if os.path.exists(path):
+        os.remove(path)
+    write(path, "#!/bin/sh\n%s\n" % body)
+    os.chmod(path, 0o755)
+
+
 def main():
     for b in BINARIES:
         if not os.access(b, os.X_OK):
@@ -787,6 +948,7 @@ def main():
         argument_copies(b, d)
         al_counts(b, d)
         atomic_stores(b, d)
+        objects(b, d)
     if failures:
         print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
