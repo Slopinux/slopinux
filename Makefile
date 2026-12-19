@@ -3740,7 +3740,9 @@ SLOPSH_SLOPCC_LEFT_OUT_REASON := moves to the -O1 build in 14l
 
 slopcc-components: slopcc-libc
 
-slopcc-components-test: $(SLOPCC_HOST_SUITES)
+# slopsh-test depends on timing and runs alone after the others, as in make check.
+slopcc-components-test: $(filter-out slopsh-test-slopcc,$(SLOPCC_HOST_SUITES)) \
+                        .WAIT slopsh-test-slopcc
 
 slophello-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
