@@ -391,6 +391,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  The check itself is tested on small crafted files: clean (status 0), with hooks (1),
+  missing or unreadable (2), names that start with `-` and contain a space, and a file
+  named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
+  it must fail closed with status 2, never printing "no test-only hooks", when `grep`,
+  `sort` or `tr` is missing from `PATH` or exits with status 2 (twelve cases). The
+  unreadable case is skipped, with a SKIP line counted in the report, only when
+  `chmod 000` leaves the file readable (root, or a filesystem that does not enforce
+  modes such as the Docker Desktop bind mount).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
@@ -1036,6 +1044,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
   state skips the case (D-084).
+- `make httpfixture-test` (part of `make check`) — unit tests of
+  `answered_status()` in `tests/spam/httpfixture.py`, which the SPAM HTTP suites use to
+  tell whether an error message reports an HTTP status ("server answered 404", "the
+  server answered HTTP status 404"). Messages also carry addresses, so a port or
+  another number that contains the code (`127.0.0.1:40487`, `.../404/...`) must not
+  count, nor must a longer code (4040). It also scans every Python test under
+  `scripts/tests/` and `tests/` and fails on a bare substring test of a registered
+  HTTP status code (`"404" in message`, `"404" not in message`); counts such as `"256"`
+  are not status codes and pass.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,

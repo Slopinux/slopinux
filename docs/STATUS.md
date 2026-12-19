@@ -1630,6 +1630,46 @@ worked; the corrected version was not rerun in QEMU in this round. Existing
 repaired; the administrator must fix those. D-147 in
 `docs/sloplog/DECISIONS.md`.
 
+**Three test defects (owners' approval 2026-12-13, branch `test-defects-main`).**
+(1) The HTTP repository suite's "no stale 404 detail" assertion looked for `404`
+anywhere in a message that carries the server's random port, and failed in CI on
+`127.0.0.1:40487`; `spam-build-test.py` had the same bare test the other way round (a
+port with 404 in it could pass it). Both now use `answered_status()` in
+`tests/spam/httpfixture.py`, which matches SPAM's two wordings ("server answered 404",
+"the server answered HTTP status 404"), unit-tested by the new `make httpfixture-test`
+(in `make check`), which also fails if any Python test under `scripts/tests/` or
+`tests/` looks for a bare registered HTTP status code as a substring (`"404" in`). (2) `out[below(n)] ^= (uint8_t)(1 + below(255))` in the slopnet and
+resolver fuzz tests, and the same shape in `gfx-test.c`'s PPM fuzz, left the order of
+the two draws to the compiler; each is now two statements, value first, which an
+experiment showed is GCC's order (index first gives netlink 6566, DHCP 3836, DNS 4398).
+The four rebuilt test binaries are byte-identical to the unchanged ones, so every
+stated count stays (netlink 6562, DHCP 3862, DNS 4367). No cheap automated check for
+this pattern exists: `-Wall` (with `-Wsequence-point`) and `-Werror` compiled the old
+lines without a warning. (3) `scripts/check-no-test-hooks.sh` reported "no test-only
+hooks" with status 0 when `grep`, `sort` or `tr` was missing or failed, and passed a
+hooked file whose name starts with `-` (grep read the name as options, or a name of
+exactly `-` as standard input); it now checks each stage and exits 2 naming the tool,
+passes `--` to grep, and passes a relative name starting with `-` as `./NAME`, so
+every such name, `-` included, is read as the file. Known limit: a broken `grep` that
+prints a match but exits 1 still gives "no test-only hooks" (only a missing or failing
+tool is caught). Review round (P3-1, P3-2, P3-3): the auth suite's unreadable-file
+case is skipped, with a counted SKIP line, only when `chmod 000` leaves the file
+readable (root, or the Docker Desktop bind mount); on a tmpfs it runs. Evidence (Docker
+`slopinux-dev`, x86_64 under emulation, uid 1000): `httpfixture-test` 25 checks FAIL
+before (no helper), PASS after; the servers module of `spam-http-repo-test.py` PASS
+287 commands and `spam-build-test.py` PASS 2,360 checks after the fix;
+`slopuser-auth-test.sh` FAIL with 25 problems before the fix, PASS after; after the
+review round, the two cases for a file named `-` FAIL (2 problems) before their fix
+and the suite PASS after: on a tmpfs 0 skipped, on the bind mount 1 skipped (it had
+failed there with 1 problem); `httpfixture-test` PASS 103 checks, FAIL 1 with one call
+site put back to `"404" not in`; PASS 109 checks after the 2026-12-19 merge of main
+(one check per scanned Python test, so the count grows with the tests);
+`slopnet-parser-test unit`/`fuzz 12000`, `resolv-test unit`/`fuzz 12000`,
+`slopgfx-test` and `slopgfx-test-ubsan` output byte-identical before and after;
+`-fanalyzer` PASS on the three C files. **Not run locally:** the full
+`spam-http-repo` suite (it runs installed programs), `make check`, `make run-tests`.
+CI runs them.
+
 **SPAM items 11 and 12 combined (Stage 8 #11 and #12, branch `stage8-11-12-spam`,
 2026-12-12; merged in #202, `4ab90c05`).** `stage8-12-management` (below) with `stage8-11-build`
 (item 11 merged with main, `f814bab7`) merged in, one merge commit. Where the two
