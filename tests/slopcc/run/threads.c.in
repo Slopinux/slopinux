@@ -194,6 +194,29 @@ static int by_pointer(_Atomic int *p, int v)
     return old;
 }
 
+/* An atomic lvalue that is no name, member, element or `*`: a generic selection, a
+ * compound literal and parentheses; and a cast to an atomic type, which is no lvalue. */
+static void atomic_lvalues(void)
+{
+    static _Atomic int chosen = 40;
+    _Atomic short *unnamed = &(_Atomic short){ -7 };
+    static int plain_int = 1;
+
+    p_i("generic read", _Generic(1, int: chosen, default: plain_int));
+    p_i("generic =", _Generic(1, int: chosen, default: plain_int) = same(41));
+    p_i("generic stored", chosen * 10 + plain_int);
+    p_i("generic by type", _Generic(chosen, int: 1, default: 2));
+    p_i("literal read", (_Atomic int){ 42 });
+    p_i("literal =", (_Atomic signed char){ 1 } = same(0x1ff80));
+    p_i("literal pointer", *unnamed);
+    *unnamed = same(70000);
+    p_i("literal stored", *unnamed);
+    p_i("literal argument", by_pointer(&(_Atomic int){ 43 }, 44));
+    ((chosen)) = same(45);
+    p_i("parentheses", (chosen));
+    p_i("cast", (_Atomic signed char)same(0x1ff81));
+}
+
 static void atomic_objects(void)
 {
     _Atomic int local = 17;
@@ -233,6 +256,7 @@ static void atomic_objects(void)
     x = 1;
     a_shorts[x] = a_shorts[x] - 10;
     p_i("array", a_shorts[0] * 10000 + a_shorts[1] * 100 + a_shorts[2]);
+    atomic_lvalues();
     /* only the member is written, not its neighbours */
     a_mixed.n = -1;
     a_mixed.c = same(0xfff);

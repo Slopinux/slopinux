@@ -85,6 +85,17 @@ stored=-2
 volatile=15
 thread-local=3205
 array=8803
+generic read=40
+generic ==41
+generic stored=411
+generic by type=1
+literal read=42
+literal ==-128
+literal pointer=-7
+literal stored=4464
+literal argument=43
+parentheses=45
+cast=-127
 member=254
 neighbours=120121
 copied=263
