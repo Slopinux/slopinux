@@ -636,7 +636,8 @@ reserved for the compiler; D-113 explains).*
   reading, with its alternatives; none blocks 14e or 14f):
   1. **The driver.** `-S` writes `BASE.s` in the current directory (GCC's convention);
      `-o -` writes a file named `-` (GCC writes standard output); `-c` and linking are
-     refused with a usage error naming `slopas`/`slopld` (14g, 14h). The output is
+     refused with a usage error naming `slopas`/`slopld` (14g, 14h) (`-c` until
+     2026-12-19: it runs `slopas` since the owners' decision in D-145 choice 2). The output is
      opened only when its first byte is written, after the first pass has found every
      refusal, error and limit, so a program that fails to compile neither creates,
      truncates nor removes anything. A failed write (a full disk, a closed pipe) leaves:
@@ -1894,7 +1895,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   command forms and a replay of the build instead of a word-by-word search of the
   record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
   2026-12-19 for sloplibc's thread library (D-200, D-201): choice 7, the
-  comparison of thread-local objects and the list `GCC_CALLS`.
+  comparison of thread-local objects and the list `GCC_CALLS`; and for the owners'
+  decision on `slopcc -c` of the same day: choice 2.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
   default and the debug-allocator build, and libc-test against them, with slopcc's tools
   only, show that no other compiler, assembler, linker or archiver took part, run
@@ -1913,13 +1915,49 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      build of sloplibc, so that every component links the slopcc-built library (only
      after 14j and 14k, which build the rest and the UBSan builds); (c) one set of
      rules switched by a make variable (`TOOLCHAIN=slop`).
-  2. **Two commands per C file: `slopcc -S`, then `slopas`.** `slopcc -c` stays refused
-     (D-140 choice 1) and does not run `slopas`, although D-095 item 13 calls slopcc the
-     driver that invokes the other tools: how the driver finds `slopas` (its own
-     directory, `PATH`, an option like GCC's `-B`) is a design question of its own and
-     no sub-item of the plan names it. A `.S` file is `slopcc -E -P`, then `slopas`
-     (README §11). Alternatives: (a) as now; (b) `slopcc -c` running `slopas` from
-     slopcc's own directory; (c) the same from `PATH`; (d) an option naming it.
+  2. **`slopcc -c` starts the `slopas` beside `slopcc`: decided by the owners**
+     (2026-12-19, question 327, answer b, relayed by the project member who forwards the
+     owners' decisions): "`slopcc -c` starts the `slopas` that lies in the same directory
+     as `slopcc`." The question's reason: the owners' answer 305.a refused `-c` until
+     `slopas` and `slopld` exist; they exist, but every build called two commands per
+     file; "you decided on 6 December that slopcc drives the other tools, and this way no
+     other `slopas` can be picked up".
+     *History:* until then this was the agent's choice: `-c` stayed refused (D-140 choice
+     1), because how the driver finds `slopas` was a design question of its own.
+     Alternatives listed then: (a) refuse; (b) slopcc's own directory, the one chosen; (c)
+     `PATH`; (d) an option naming it.
+     *The slopcc build still runs two commands per C file* (`slopcc -S`, then `slopas`;
+     for a `.S` file `slopcc -E -P`, then `slopas`): the six recorded forms of choice 4
+     are unchanged, and using `-c` there is a question for the owners.
+     **What the decision leaves open, the agent's choices, awaiting the owners**
+     (README §15 "`slopcc -c`"):
+     1. *slopcc's directory* is that of its own file as the kernel names it in
+        `/proc/self/exe`, so a symbolic link to slopcc leads to the `slopas` beside the
+        real file; without `/proc` `-c` fails. Alternatives: the directory of the name
+        slopcc was started by (`argv[0]`, `AT_EXECFN`), which the caller controls.
+     2. *The assembly and the object are files in memory* (`memfd_create`), handed to
+        slopas as `/proc/self/fd/N`; nothing has a name in a directory, so nothing is to
+        be removed, however slopcc or slopas ends. slopcc writes the output itself after
+        slopas has succeeded, so a failing slopas leaves an existing output as it was and
+        creates none. slopas's messages name `/proc/self/fd/N:LINE`; `-S` gives the text to
+        look the line up in. Alternatives: a temporary file with a random name beside the
+        output or in `/tmp` (left behind after a `SIGKILL`); slopas writing the output
+        (a partly written file can stay when it is killed).
+     3. *The output* follows `-S`: `BASE.o` in the current directory without `-o`, mode
+        0644 less the umask, a device or an existing file written in place, `-o -` a file
+        named `-`. Alternative: slopas's rules (0666 less the umask, regular files only).
+     4. *Options:* what `-S` accepts (`-I`, `-D`, `-U`, `-o`); no other mode beside it, no
+        `-P`, one input. Alternative: several inputs, as GCC takes.
+     5. *`.S` and `.s` inputs are refused* (status 2): `.S` as in every mode but `-E`
+        (D-201), `.s` with a pointer to slopas. `-S` still reads a `.s` file as C, as
+        before. Alternative: `-c` assembles both.
+     6. *Exit status:* 1 whenever slopas is missing, cannot run, ends with any status but
+        0, is killed by a signal, or writes nothing, with a message naming it and the
+        status or the signal; 2 stays for slopcc's own usage errors. Alternative: slopas's
+        status passed on.
+     7. *slopas gets an empty environment*, and slopcc sets `SIGCHLD` back to its default
+        first (a caller that ignores it would hide slopas's status). Alternative: the
+        caller's environment (slopas reads none).
   3. **The GCC build's `-I`, `-D` and `-U` options and nothing else** (`$(filter -I%
      -D% -U%,$(CFLAGS))`, plus each rule's own `-DSLOP_MALLOC_DEBUG=1` and
      `-Isloplibc/src`). GCC's other options are refused by slopcc ("unknown option")

@@ -660,16 +660,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
   `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
   creates no output file and leaves an existing one alone), the driver (default output
-  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
+  name and directory, `-o`, `-o -`, the output equal to the input by any
   name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
-  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
+  `RLIMIT_FSIZE`), `-c` (D-145 choice 2: the object equal to slopas's of the `-S` output,
+  the slopas of slopcc's own directory through a symbolic link, `PATH` and a relative name
+  with another slopas in reach, a missing, not executable, failing, killed and silent
+  slopas, each leaving an existing output as it was and no new file, `SIGCHLD` ignored, the
+  refusals), the frame limit (found before anything reaches a pipe), the agent's
   observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
   `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
   100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
   run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
   with `slopcc -S` and its real options: each must compile
-  (same text from both builds, accepted by GNU `as`) or be refused with "not supported
+  (same text from both builds, accepted by GNU `as`, and `slopcc -c` giving byte for byte
+  the object slopas makes of it) or be refused with "not supported
   yet" only; the refusals are counted by reason. Since 14e (D-143, docs/slopcc/README.md
   §13) the run tests include `float`, `floatabi` (with `floatabi.gcc.c.in`: floating
   arguments and results in both directions), `floatinit` and `libcfloat` (sloplibc's
