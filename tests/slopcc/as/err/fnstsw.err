@@ -1,0 +1,13 @@
+FILE:3: error: invalid or unsupported operands for fnstsw
+FILE:4: error: invalid or unsupported operands for fnstsw
+FILE:5: error: invalid or unsupported operands for fnstsw
+FILE:6: error: invalid or unsupported operands for fnstsw
+FILE:7: error: invalid or unsupported operands for fnstsw
+FILE:8: error: invalid or unsupported operands for fnstsw
+FILE:9: error: invalid or unsupported operands for fnstsw
+FILE:10: error: invalid or unsupported operands for fnstsw
+FILE:11: error: invalid or unsupported operands for fnstsw
+FILE:12: error: unknown or unsupported instruction fnstsws
+FILE:13: error: unknown or unsupported instruction fnstsww
+FILE:14: error: unknown or unsupported instruction fstsw
+FILE:15: error: address registers must be 64-bit general registers (32-bit addressing is not supported)

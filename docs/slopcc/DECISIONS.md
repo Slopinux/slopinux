@@ -757,6 +757,442 @@ reserved for the compiler; D-113 explains).*
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
   "What slopcc emits".
 
+## D-141 — slopld, the static linker, and sloparc, the archiver (Stage 8 #14h)
+
+*D-140 is 14d's (assigned by the managing agent); D-142 is the assembler's (14g).*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: an original static linker and a separate archiver command
+  named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
+  is listed under "the agent's choices, awaiting the owners". Updated in the fix round
+  after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
+  items 23 to 35 added.
+- **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
+  its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
+  The output must pass the ELF audit (ARCHITECTURE.md §4.1) and behave like the
+  GNU-linked binaries; the inputs (objects and archives) are untrusted.
+- **Options considered:** a general linker (linker scripts, the GNU options, dynamic
+  linking) against exactly what the build's links use, surveyed from the real link
+  commands, with everything else refused by name (chosen: AGENTS.md §8 "keep it simple",
+  and a feature nobody uses would be untested); C structs overlaid on the file bytes
+  against field-by-field little-endian access with every offset checked (chosen: no
+  misaligned or type-punned access, and every read can be bounds-checked first); a
+  fixed layout against a configurable one (chosen: fixed).
+- **Choice:** docs/slopcc/README.md §12 is the reference (survey, rules, layout,
+  relocations, map, limits, tests). In short: `slopld [-static] [--wrap=SYMBOL]...
+  [-Map=FILE] -o OUTPUT INPUT...` links ELF64 x86-64 `ET_REL` objects and archives
+  into a static `ET_EXEC` with three page-aligned LOAD segments (R: headers and
+  `.rodata`; RX: `.text`; RW: `.data` and `.bss`) and `PT_GNU_STACK` RW; the five
+  relocation types of the build with overflow checks; GNU ld's archive rule; the gABI's
+  symbol rules with weak and common symbols; a GNU-format link map for the audit.
+  `sloparc rcs ARCHIVE OBJECT...` writes the System V / GNU format with symbol index and
+  long-name table, deterministic. Both are plain C17 in `slopcc/` (they are commands of
+  the compiler component), share one capped arena and `slopcc/elf.h` (ELF definitions
+  written from the gABI and psABI; no system or kernel header).
+- **The agent's choices, awaiting the owners** (each implemented in its most
+  conservative reading; none blocks 14i):
+  1. **Two separate binaries** `slopld` and `sloparc` in `slopcc/`. Alternatives: one
+     multi-call binary (like slopbox) installed under several names; top-level
+     directories `slopld/` and `sloparc/`.
+  2. **Layout:** base address 0x400000 (GNU ld's for x86-64), three LOAD segments R
+     (headers and `.rodata`), RX (`.text`), RW (`.data`, `.bss`), each starting on a page
+     of its own in memory and in the file, so no page has two sets of permissions.
+     Alternatives: GNU ld's default (`-z separate-code`: R headers, RX `.text`, R
+     `.rodata`, RW), four segments; segments that share file pages (smaller files, as
+     GNU ld does for RW); one RX segment for headers, code and constants (rejected:
+     constants executable).
+  3. **A `.bss`-only RW segment** has file size 0 and `p_offset` = address − 0x400000,
+     which can lie past the end of the file (a segment with `p_filesz` 0 has no file
+     bytes to load; `slopld-test`'s `bss-only` case runs such a program).
+     Alternatives: pad the file up to that offset (larger files); place the segment
+     at the next page after the file's end with a matching address. GNU ld puts such a
+     segment at an address that is not page-aligned; Rosetta refuses to run those
+     binaries (`slophello`), slopld's run there.
+  4. **Mergeable sections are copied, not merged** (`.rodata.str1.*`, `.rodata.cst*`).
+     Alternative: merge identical strings and constants as GNU ld does (smaller
+     output, more code, and the relocation model must follow the merge).
+  5. **Nothing is garbage-collected** (the build does not use `--gc-sections`).
+  6. **`.comment` and `.note.gnu.property` are dropped**, listed in the map; no build ID,
+     no `PT_GNU_PROPERTY`. Alternatives: keep a merged `.comment` and the property note
+     as GNU ld does.
+  7. **Debug sections are refused** (the build compiles without `-g`). Alternatives:
+     drop them; copy them unallocated.
+  8. **Stack:** `PT_GNU_STACK` is always RW; an object whose `.note.GNU-stack` asks for an
+     executable stack is refused, one without the note is accepted. Alternatives: refuse
+     a missing note too; follow GNU ld (a missing note may mean an executable stack).
+     (A note with other flags is refused too: item 28.)
+  9. **An undefined weak reference is an error**, like a strong one (the ELF audit
+     allows no undefined symbol). Alternative: resolve it to 0, as the gABI allows for
+     executables.
+  10. **Archive rule:** GNU ld's without `--start-group`, as observed with GNU ld 2.47
+      (changed in the fix round after the review found that GNU ld links a member for a
+      common symbol): a member is linked when its archive's index names a symbol that at
+      that moment is undefined and strongly referenced, or common while the member
+      defines it strongly (in a section or absolute; a weak or common definition in the
+      member does not link it); the index is scanned until a pass links nothing; earlier
+      archives are not scanned again; weak references pull nothing. `slopld-test` runs
+      each observed case against GNU ld (strong in `.data`, absolute, smaller, in a later
+      archive, in a rescan, common, weak, weak then strong). The rescans examine only
+      entries that can link a member (README §12), with the same result as scanning the
+      whole index each pass. Alternatives: rescan every archive until nothing changes
+      (`--start-group` semantics, or lld's order-independent rule), which could link
+      members GNU ld would not; the earlier rule (commons pull nothing), simpler but
+      unlike GNU ld.
+  11. **An archive without a symbol index is refused.** Alternative: read every
+      member's symbol table instead.
+  12. **Options:** exactly `-static` (accepted, no effect), `-Map=FILE`/`-Map FILE`,
+      `--wrap=SYMBOL`/`--wrap SYMBOL` and `-o OUTPUT`, which is required; any other
+      option is a usage error. Alternatives: GNU ld's default output `a.out`; `-e` and
+      other GNU options.
+  13. **Entry point:** `_start`, which must be defined in a `.text` input section.
+      Alternative: GNU ld's fallback (a warning and the start of `.text`).
+  14. **No linker-defined symbols** (`__bss_start`, `_edata`, `_end`, `__ehdr_start`,
+      `_GLOBAL_OFFSET_TABLE_`): no source uses them. Alternative: define GNU ld's set.
+  15. **Visibility:** a hidden or internal reference or definition makes the global
+      local in the output; protected is kept and resolved like default.
+  16. **Output symbol table:** file symbols and local function, object and untyped
+      symbols of each object, the hidden globals made local, then the globals; no
+      section symbols. Alternatives: no symbol table (as `-s`); GNU ld's (with section
+      symbols and its own symbols).
+  17. **Section whitelist with exact flags:** `.text*` alloc+exec, `.rodata*` alloc
+      (+merge, +strings), `.data*` alloc+write, `.bss*` NOBITS alloc+write; anything
+      else refused by name. Alternative: place sections by flags, as GNU ld's default
+      script does by name patterns.
+  18. **Limits:** 4096 input files, 256 `--wrap` options, 65,536 objects, 1,000,000
+      symbols per object, section alignment 65,536, 64 MiB per input file, addresses
+      below 2 GiB, a 256 MiB arena, 20 errors (README §12 says why each is enough). An
+      archive index costs up to 49 bytes per entry in the arena (16 to read it, up to 33
+      for the bounded rescans), so an index of a few million entries reaches the arena
+      limit. Alternatives: larger limits; no limits but the arena.
+  19. **Relocation arithmetic modulo 2^64**, as GNU ld and lld compute it: a 32-bit
+      field takes the 64-bit result read as unsigned (`R_X86_64_32`) or signed (the
+      others). Alternative: exact (wider than 64-bit) arithmetic, which refuses for
+      example `R_X86_64_32S` of an absolute symbol 0xffffffff80000000 with addend 0
+      that GNU ld accepts (slopld's first version did this).
+  20. **Diagnostics escape control bytes** (`\xNN`), usage messages too since the fix
+      round; the link map writes names as they are (as GNU ld does). A diagnostic longer
+      than 1023 bytes is cut and ends in `... [cut at 1023 of N bytes]` (before the fix
+      round it was cut without a mark). Alternatives: escape in the map too; refuse
+      names with control bytes; a buffer sized to the message (allocated, which the
+      memory-limit diagnostic itself cannot rely on).
+  21. **Files:** the output and the map are written only after a link without errors;
+      an existing output is unlinked first (so a symlink is replaced, not followed); the
+      output is created with mode 0777 less the umask; if the map cannot be written the
+      output is removed. Writing is not atomic: the file is created under its final name
+      and written in place. A failed write (full disk, file-size limit) is reported and
+      the partial file removed; a failed removal is reported (since the fix round). If
+      the tool is killed while writing, a partial file is left under the final name with
+      the final mode (an executable that may be truncated). Alternatives: GNU ld's (it
+      also unlinks first and writes in place); write to a temporary name in the same
+      directory and rename it over the output, so the final name only ever holds a
+      complete file.
+  22. **`sloparc` does only `rcs` on a new archive:** an existing archive is an error
+      (the Makefile removes it first); no other operation or modifier; every input must
+      be an ELF64 x86-64 relocatable object with a distinct last path component; dates,
+      uid and gid 0 and mode 644 (GNU ar's `D` mode). Alternatives: replace members of
+      an existing archive as `ar r` does; accept any file as a member; real dates and
+      owners (as `ar U`).
+
+  Added in the fix round (the review listed items 23 to 31 and the changes to items 10
+  and 20 as choices the code made without recording them; 32 to 35 are choices of the
+  fix round itself):
+
+  23. **`--wrap=S` given twice is an error.** Alternative: accept it, as GNU ld 2.47 does.
+  24. **sloparc refuses to make an archive without members** ("no input files").
+      Alternative: write `!<arch>\n` alone, as `ar rcsD e.a` does.
+  25. **The output and the map may not be an input or each other** (new behaviour of the
+      fix round): an output or map that names an input, by name or as another name of
+      the same file (`./x.o`, `dir/../x.o`, a hard link, a symbolic link to it), and a map
+      that names the output are refused before anything is written or unlinked. GNU ld
+      refuses an output that is an input. Alternatives: compare names only; no check
+      (before the fix round the input or the output was overwritten).
+  26. **`STT_COMMON` (type 5) and weak common symbols are refused**; only `STT_OBJECT`
+      commons (what GNU `as` writes) are accepted. Alternative: accept `STT_COMMON` and
+      treat a weak common as GNU ld does.
+  27. **An empty `.text` is an error** ("no code"), besides the entry-point rule.
+      Alternative: rely on the entry point only.
+  28. **`.note.GNU-stack` must have no flags at all.** An executable note is refused as
+      "an executable stack is not supported"; since the fix round any other flag is
+      refused naming it ("flags 0x1 are not supported (only none: a non-executable
+      stack)"), no longer as an executable stack. Alternative: accept a note without the
+      executable flag whatever its other flags.
+  29. **A hidden global is written with its definition's `st_other`**, not the most
+      constraining visibility seen; a symbol made local by a hidden reference keeps
+      `STV_DEFAULT`. Alternative: write the most constraining visibility.
+  30. **sloparc refuses symbol bindings other than local, global and weak** (new
+      behaviour of the fix round; before, such symbols were left out of the index).
+      Alternatives: index binding 10 (GNU_UNIQUE) as GNU ar does and leave the others
+      out; index every non-local binding.
+  31. **Names that start with `-` are options**, for slopld's inputs and sloparc's
+      archive and inputs; there is no `--`. `./-x.o` works. Alternative: accept `--` to end
+      the options.
+  32. **A strong definition that replaces a common symbol gives the output symbol its
+      own size and type**, also size 0 and no type; GNU ld 2.47 then keeps the common
+      symbol's size and type (observed: a 1-byte definition without `.size` replacing
+      `.comm foo,4,4`: slopld size 0 NOTYPE, GNU ld size 4 OBJECT; with `.size foo,1`
+      both write 1). GNU ld also warns about the size and alignment change; slopld does
+      not. Alternative: GNU ld's rule.
+  33. **Empty output sections with a symbol get a section header** (since the fix round:
+      `.rodata`, `.text` or `.data` that holds only a symbol, and `.bss` when common
+      symbols exist, even of size 0); an empty `.data` placed past the end of the loaded
+      bytes gets the offset of that end. Alternatives: make such symbols absolute;
+      always write every output section header.
+  34. **The bounded rescans' memory** (item 18): up to 33 bytes per index entry.
+      Alternative: scan the whole index each pass (no memory, but passes × entries
+      work).
+  35. **No warnings**: slopld and sloparc print only errors (GNU ld warns, for example,
+      about a common symbol replaced by a smaller definition). Alternative: warnings
+      on standard error that do not change the exit status.
+- **Why:** the survey bounds the work to what the build needs and makes every refusal a
+  deliberate one; each layout and rule choice is the simplest one the ELF audit, the
+  kernel's loader and the differential test against GNU ld accept; the arena and the
+  checked readers bound memory and keep hostile input from reaching undefined
+  behaviour, which the UBSan fuzz run checks.
+- **Consequences:** `make check` gains `slopld-test`, `slopld-diff`, `sloparc-test` and
+  `slopld-fuzz`. The build still links with GNU ld and archives with GNU ar; 14i
+  switches to slopld and sloparc. The assembler (14g, D-142) must produce objects within
+  the survey (README §7 lists what slopld accepts) and can share `slopcc/elf.h`.
+## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
+
+*D-140 is 14d's (the code generator) and D-141 14h's (the linker and archiver), both on
+their branches; this entry is D-142, given by the managing agent, and is not renumbered.*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
+  §1 item 13; sloplibc's two `.S` files are accepted as they are, item 11; original C
+  that slopcc can compile itself, items 3-4 and 24; deterministic output for the
+  self-hosting fixed point, item 25). The numbered list at the end is the agent's
+  choices, awaiting the owners.
+- **Problem:** sub-item 14g needs an assembler for everything slopcc emits and for
+  sloplibc's `.S` files, whose objects GNU `ld` and `slopld` accept, that is byte-exact
+  enough to be checked against GNU `as` and safe on hostile input.
+- **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64
+  subset that (1) sloplibc's two `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1
+  emits for every C source of every audited binary with the build's real options (511
+  `gcc -S` runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22
+  directives) and (3) the 14d code generator emits (its contract "What slopcc emits"
+  and its run-test programs). The instruction table (`slopcc/astab.c`, 423 rows) was
+  written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the mnemonics of
+  that survey, plus the forms of the same instructions with other operand sizes and
+  addressing; no table or code of another assembler was copied. Anything else is
+  refused with `FILE:LINE: error:` naming the construct, never assembled differently:
+  other mnemonics and operand combinations, segment registers and overrides, 32-bit
+  addressing, prefixes other than `rep` with `movs`/`stos` and `bsf` (the `tzcnt` encoding GCC writes
+  for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
+  relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
+  other section flags and types, subsections, character constants, comparison and
+  logical operators, adding two symbols, a `.set` of a difference that is not known
+  when it is read, and a section's name used as a symbol or a label (choice 25).
+- **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
+  choices where the manuals allow several encodings: the shortest immediate and
+  displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
+  register-register forms in GNU's direction, `xchg %eax,%eax` as `87 c0` (90 is `nop`
+  in 64-bit mode) and `xchg %rax,%rax` as `90`, `R_X86_64_32` for the displacement of a
+  16- or 32-bit `lea`, `PLT32` for calls and jumps that name a symbol without an
+  addend, `PC32` with an addend and to sections. A `.set` alias of a label is resolved
+  as GNU resolves it: a local alias as the label's own position, a global or weak one
+  named in the relocation (review round of 2026-12-12).
+- **Relaxation:** GNU `as`'s algorithm, so that the sizes agree: every jump to a label of
+  the same section that is local starts short; passes go through the section in address
+  order keeping the growth so far ("stretch"); a backward target uses its address of
+  this pass; a forward target uses its address of the last pass plus the stretch,
+  except across an alignment while growing (then a target the jump does not reach yet is
+  left for the next pass); a displacement outside -128..127 makes the jump near for
+  good; alignment padding is recomputed in each pass; passes repeat until nothing
+  grows. Jumps never shrink, so the passes end (each grows at least one of finitely many
+  jumps). A pass evaluates only the items whose result can differ from their last
+  evaluation: every item in the first pass, then an alignment reached with a non-zero
+  stretch, a short jump across an item that changed (a backward one in the same pass, a
+  forward one in the next) and a forward jump held back by an alignment; addresses come
+  from a Fenwick tree of the sizes. The result is the same as evaluating every item in
+  every pass (3,000 random relaxation programs gave byte-identical objects with both and
+  with GNU `as`); a chain of n jumps that grow one per pass costs about n log n instead
+  of n². The work is bounded by `AS_MAX_RELAX_WORK` item evaluations (review round of
+  2026-12-12; before, every pass visited every item and a 21,000-jump chain of 2 MB
+  reached the bound). The result is a fixed point but
+  not always the smallest one (`tests/slopcc/as/obj/relax-order.s` keeps a near jump
+  whose displacement would fit in a byte, as GNU `as` does). Proven on the corpus: all
+  513 `slopas-diff` objects and 10,000 generated programs have GNU's sizes.
+- **Alignment fill:** in code GNU's NOP sequences (the SDM's recommended 1-9 byte NOPs,
+  then 10 and 11 bytes with `66`/`2e` prefixes; the remainder first, then 11-byte ones),
+  one `0x90` first when data came last in the section (also a data directive that
+  writes no byte, `.skip 0` or `.ascii ""`, as GNU), and from 88 bytes of padding a
+  `jmp` over the rest (rel8 up to 129 bytes, else rel32); zeros elsewhere; the maximum
+  skip as GNU.
+- **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
+  in order of creation, each `.rela` after its section, `.note.gnu.property` with the
+  x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
+  table when there are no symbols), symbols in GNU's order (file, locals by creation,
+  the section symbols that relocations use, the `.L` symbols that must be kept, then
+  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  `.weak` symbol that nothing refers to is not written, also with `.type` or a
+  visibility, while an undefined `.globl` one is written as a global undefined symbol,
+  as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
+  one as well). The header
+  definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
+  own additions are in `slopcc/aself.h`.
+- **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
+  ELF headers (except offsets), sections in order (name, type, flags, alignment, entry
+  size, size, link and info by name, contents), symbols in order (name, binding, type,
+  visibility, section by name, value, size) and relocations in order (offset, type,
+  symbol, addend) agree. Not compared: file offsets and the bytes and sizes of the
+  string tables (`.strtab`, `.shstrtab`): slopas stores each name once but does not
+  merge suffixes as GNU does.
+- **Input and limits:** one input file, read whole (at most 64 MiB; lines of any length
+  within it, decided by the owners on 2026-12-13, choice 22); every input-controlled size has a limit (README §11 "Limits": 4,000
+  sections, 256 MiB per section, 2,000,000 symbols, expressions 64 deep, `.set` chains
+  64 long, alignment 2^28, 400,000,000 relaxation item evaluations, 1 GiB of memory);
+  reaching one gives a located error, except the memory limit. Memory grows with what the
+  input holds (arrays and byte buffers start small and double; a section's bytes are
+  copied once for the layout and once into the object), so a section of 256 MiB
+  assembles; inputs that reach several limits at once can still reach the memory limit,
+  whose error names no line. The size limit for all sections is checked again after
+  relaxation, at the alignment or jump that ends beyond it. Assembly stops after 20
+  errors. The object is written only when there was no error.
+- **Program:** C17 freestanding against sloplibc, the source rules of slopcc
+  (README §3), static, audited; one arena for all memory; `slopas`, `slopas-ubsan`
+  (UBSan traps) and the fuzz driver `slopas-fuzz` are built and audited by `make`.
+- **Options considered:** copying GNU's behaviour only where Slopinux's sources need
+  it and differing elsewhere (smaller, but then the differential test could not cover
+  generated inputs, and objects would differ from the GNU-built ones in 14i and 14m);
+  the smallest-fixed-point relaxation (simpler to state, but different sizes from GNU
+  `as` for some inputs); a multi-call binary with `slopcc` (README §3 left it to 14g;
+  a separate small binary keeps slopcc's size and its tests apart).
+- **Why:** byte equality with GNU `as` makes every object of the build and every
+  generated input checkable against the reference without exceptions; refusing instead
+  of guessing keeps a mistake from becoming a wrong program.
+- **The agent's choices, awaiting the owners:**
+  1. `.cfi_*` directives are refused: the build compiles with
+     `-fno-asynchronous-unwind-tables` and no `.S` file uses them, so no `.eh_frame` is
+     written. Alternatives: generate `.eh_frame` as GNU `as` does; accept and ignore
+     them (objects would then differ from GNU's).
+  2. Debug information is refused (`.file N "name"`, `.loc`, sections `.debug*`,
+     `.zdebug*`; unwind sections `.eh_frame*` too); a plain `.file "name"` gives the
+     file symbol. Alternative: DWARF line tables.
+  3. Command line: `slopas [--64] -o out.o file.s`; `-o` is required (GNU writes
+     `a.out`), exactly one input file, standard input is not read (`-` is refused),
+     every other option is an error. GCC's driver also passes `-I DIR` (for
+     `.include`, which slopas does not have) and, for `.S` files, `--debug-prefix-map`
+     (debug information only); `slopcc`'s driver will not, so slopas refuses them.
+     Alternatives: GNU's default output name, reading standard input, accepting and
+     ignoring those and more GNU options.
+  4. Values that do not fit their field (`.byte 300`, `movb $256, %al`, `.long
+     0x100000000`, a `.fill` value that does not fit the at most 4 bytes `.fill` writes
+     of it) are errors; GNU `as` warns and truncates (for `.fill` it says nothing).
+  5. A symbol defined twice and a `.L` symbol used but never defined are errors.
+  6. Local labels: numeric labels `0:` to `99:` only.
+  7. `.byte sym` and `.value sym` give `R_X86_64_8` and `R_X86_64_16` as GNU `as` does;
+     `slopld` (14h) accepts only `R_X86_64_64`, `PC32`, `PLT32`, `32` and `32S`.
+     No Slopinux source and nothing slopcc emits uses them.
+  8. Alignments up to 2^28 are accepted (the 14d contract allows `.balign` up to that);
+     `slopld` accepts section alignments and `.comm` alignments only up to 65,536.
+  9. Sections with any name GNU `as` gives no attributes of its own and the flags `a`,
+     `w`, `x`, `M`, `S` and types `@progbits`, `@nobits`, `@note` are accepted, as GNU
+     `as` accepts them; `slopld` accepts only `.text*`, `.rodata*`, `.data*`, `.bss*`
+     and a few named ones with fixed flags. Alternative: refuse in slopas what slopld
+     refuses. Two more objects slopas writes as GNU does and slopld refuses: a symbol
+     whose value lies outside its section (`.set A, main2+1000`), and relocations in a
+     section slopld does not keep (`.section .comment,"MS",@progbits,1` with `.quad
+     main` gives `.rela.comment`).
+  10. `.note.gnu.property` is always written, as GNU `as` 2.47 does (slopld drops it).
+  11. The string tables are not suffix-merged (see the comparison rule).
+
+  Added in the review round of 2026-12-12 (the review listed choices the code made
+  without a record; those changed in that round are recorded with their new behaviour):
+
+  12. (new) `-o` naming the input, by name or through a hard or symbolic link, is refused
+      before anything is read or written (GNU `as` refuses it too; slopas used to
+      overwrite the input).
+  13. (new) What a failed run leaves: nothing is written, truncated or removed when an
+      error is found before writing starts, so an existing output file stays as it was
+      (stale); slopas removes only a regular file it created in this run when writing it
+      fails, and a failed write into an existing file leaves it partly written (said in
+      the message); a FIFO, device or directory as output is refused without opening it
+      for writing. Alternative: GNU `as`'s behaviour, which removes the output file,
+      even one that existed before, when the run fails.
+  14. (new) A new object is created with mode 0666 less the umask, as GNU `as` does
+      and as slopld creates its archives and link maps; an existing file keeps its mode.
+      Before the round slopas used 0644.
+  15. (new) `>>` is a logical shift, as in GNU `as`; `/` and `%` are signed (before the
+      round `>>` was arithmetic).
+  16. (new) Names without `$` (GNU accepts `foo$bar`); mnemonics, registers and
+      directives in lower case only (GNU accepts `MOVQ %RAX`).
+  17. (new) Diagnostics escape control bytes (below 0x20 and 0x7f) as `\xNN` and are
+      cut at 1,024 bytes with `... [cut at 1023 of N bytes]`, as slopld does; bytes from
+      0x80 are written as they are. Operands may be as long as a line (before the round
+      at most 511 bytes, which slopcc's long symbol names could exceed), and a line as
+      long as the input (choice 22).
+  18. (new) Section names GNU `as` treats specially (found by experiment with GNU `as`
+      2.47, README §11 "Section names"): names whose type or flags GNU changes or
+      completes (`.text`, `.data`, `.rodata`, `.bss` and their kin, `.note*`) are
+      accepted only with the attributes GNU gives them, or without flags; names GNU
+      gives other types or uses for itself (`.init_array`, `.tdata`, `.rel*`, `.symtab`,
+      `.dynamic`, `.stab*`, `.gnu.lto_*`, …) are refused. Alternatives: GNU's behaviour
+      (it completes the flags silently, warns about others, and changes the type).
+  19. (new) Shift and rotate counts of 16-, 32- and 64-bit operands, `shld`/`shrd`,
+      `bt*` and `psrl*`/`psll*`/`psra*` counts are 0..255 (GNU refuses negative ones
+      too); byte shifts and `shufps`/`shufpd`/`pshufd` take -128..255, where GNU also
+      takes -129 and 256 with a warning.
+  20. (new) Octal escapes with a digit 8 or 9 among their three digits (`"\18"`) are
+      refused; GNU `as` reads them as octal digits (`"\18"` is 0x10, `"\189"` 0x89).
+  21. (new) Refused where GNU `as` accepts (each a located error, kept in this round):
+      a second `.set`/`=` of a symbol, a second `.file`, a second `.size`, a conflicting
+      `.type`, `.local` after `.comm`, `.comm` without an alignment, `.p2align N,,0`,
+      `\x` with more than two digits and unknown escapes (GNU warns and keeps the
+      character), `rep; movsb` written as two statements, `cvtsi2sd (%rax), %xmm0`
+      without a suffix (GNU assumes `l`), `sete %eax`, shift counts of 64 or more in
+      expressions (GNU warns), juxtaposed strings in `.ascii`, label differences across
+      sections (`.quad g - .`, GNU writes `R_X86_64_PC64`). Alternative for each: GNU's
+      behaviour.
+  22. (new) The limit values of README §11 "Limits" (64 MiB input, 4,000 sections,
+      256 MiB of section bytes, 2,000,000 symbols, nesting 64, `.set`
+      chains 64, alignment 2^28, 400,000,000 relaxation evaluations, 1 GiB of memory, 20
+      errors). The relaxation bound can still be reached by valid input in one shape:
+      a long chain of jumps that grow one per pass followed by many alignments that pass
+      the growth on (each growth re-evaluates the alignments after it); GNU `as` is
+      quadratic on every growing chain.
+      **Decided for the line length (the owners, 2026-12-13, relayed by the project
+      member who forwards their decisions):** "slopas accepts lines of any length up to
+      its existing input size limit. There is no separate line limit." Until then a line
+      was at most 65,536 bytes ("line longer than 65536 bytes"), a size chosen to bound
+      the line and operand buffers; slopcc's own output went past it (a `.globl` line of
+      70,008 bytes in the `longnames` run test of the 14i branch). The two buffers now
+      take the longest line of the input, so memory stays proportional to the input
+      (a 64 MiB one-line input peaks at about 400 MiB, inside the 1 GiB arena). The other
+      values of this choice still await the owners. (With the same message the owners
+      settled 32-bit address registers on the compiler's side: slopcc refuses them in
+      `__asm__`, and slopas keeps refusing 32-bit addressing.)
+  23. (new) Errors found after the last line name the statement they concern (the value,
+      the jump, the alignment or jump that makes the sections too large, the item being
+      evaluated when the relaxation bound is reached); "string table too large" and "too
+      many sections for ELF", which the other limits make unreachable, name the last
+      line.
+  24. (new, 2026-12-13) `fnstsw` is accepted only with a memory operand or `%ax` (what the
+      compiler's `__asm__` uses); refused where GNU `as` accepts: `fnstsw` without an
+      operand (GNU assumes `%ax`), the `w` suffix (`fnstsww`, as `fnstcww` already was)
+      and the waiting forms `fstsw`/`fstcw`. Alternative: GNU's behaviour.
+  25. (new, 2026-12-13; follows the fix the maintainer requested in the review of
+      2026-12-13, which offered resolving the name to the section as GNU `as` does, or
+      refusing it) A section's name used as a symbol is refused: in every operand
+      (data directives, immediates, memory displacements, RIP-relative operands, branch
+      targets) and in `.set`, `.size`, `.type`, `.globl`, `.weak`, `.local`, the
+      visibility directives and `.comm`; so is a label named like a section. Before,
+      slopas made it an ordinary symbol of that name, where GNU `as` relocates against
+      the section (a label `.text:`, `.set .data, 1` and `.comm` of a section's name
+      GNU refuses too). The check runs after the last line, when every section is
+      known, so a name used before its `.section` line is refused as well; the error
+      names the line of the name's first use or definition ("section name .text used
+      as a symbol (not supported)", "… used as a label …"). A name that never names a
+      section of the file (`.quad .foo` with no `.section .foo`) stays an ordinary
+      undefined symbol, as before and as in GNU `as`. Sections slopas creates itself
+      count only when they exist: `.comment` is a section of the file only with
+      `.ident`, so `.quad .comment` without `.ident` is an undefined symbol (as in GNU),
+      and with it an error; `.note.gnu.property`, written after the last line, is never
+      one (an undefined symbol, as in GNU). No input of `slopas-diff`, no `.S` file of
+      the tree and none of the captured 14i/14k assembly uses a section name this way.
+- **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
+  14i can assemble sloplibc with `slopas`; the code generator must keep to the
+  accepted subset (README §11 handoff).
 ## D-143 — slopcc's floating point: constant expressions and code generation (Stage 8 #14e)
 
 *The number was given by the managing agent.*
@@ -1127,3 +1563,278 @@ reserved for the compiler; D-113 explains).*
   acceptance test runs (`slopcc-libc-math`). The code is large and slow — 128-bit
   division is a loop of 128 steps, every structure goes through memory — which 14l is
   to improve. Unsupported: the refusals of README §14 "The border after 14f".
+
+## D-145 — sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone (Stage 8 #14i)
+
+*The number was given by the managing agent.*
+
+- **Date:** 2026-12-13 · **Status:** agent decision inside the owners' decisions of
+  D-095 (criterion 12, §1 item 24 and batch 8 answer 292.a on how "built with slopcc
+  alone" is shown) and of D-140 to D-144 (inline structure copies, no `_Thread_local`,
+  function sizes unchanged, slopas as D-142 and slopld and sloparc as D-141 record);
+  the numbered choices below are the agent's and await the owners. The two design
+  questions found here (A and B, end of this entry) were decided by the owners on
+  2026-12-13 and implemented below this branch (14g and 14f). Revised the same day after
+  the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
+  command forms and a replay of the build instead of a word-by-word search of the
+  record), choices 5 and 7 revised, choices 8 to 12 and the observations added.
+- **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
+  default and the debug-allocator build, and libc-test against them, with slopcc's tools
+  only, show that no other compiler, assembler, linker or archiver took part, run
+  libc-test on the host and in QEMU, and compare the result with the GCC build.
+- **Owners' rule applied (answer 292.a, relayed 2026-12-13):** the build runs in the
+  normal build container with a tool list restricted to the slop tools and the
+  non-compiler build tools, plus a check of the recorded compile and link commands.
+- **Choice:** as README §15 describes, with these choices of the agent:
+  1. **A second, parallel build.** D-095 and README §1 do not say how the slopcc build
+     sits beside the GCC build. The conservative reading: its own tree `build/slop/`
+     (`make slopcc-libc`), wired into `make check` (`slopcc-libc`,
+     `slopcc-build-check-test`, `slopcc-libc-test`, `slopcc-libc-compare`,
+     `slopcc-libc-compare-test`) and `make run-tests` (`run-test-libc-slopcc`,
+     `run-test-libc-slopcc-debug`); the default GCC build, every existing target and
+     every image stay as they were. Alternatives: (a) as now; (b) replace the GCC
+     build of sloplibc, so that every component links the slopcc-built library (only
+     after 14j and 14k, which build the rest and the UBSan builds); (c) one set of
+     rules switched by a make variable (`TOOLCHAIN=slop`).
+  2. **Two commands per C file: `slopcc -S`, then `slopas`.** `slopcc -c` stays refused
+     (D-140 choice 1) and does not run `slopas`, although D-095 item 13 calls slopcc the
+     driver that invokes the other tools: how the driver finds `slopas` (its own
+     directory, `PATH`, an option like GCC's `-B`) is a design question of its own and
+     no sub-item of the plan names it. A `.S` file is `slopcc -E -P`, then `slopas`
+     (README §11). Alternatives: (a) as now; (b) `slopcc -c` running `slopas` from
+     slopcc's own directory; (c) the same from `PATH`; (d) an option naming it.
+  3. **The GCC build's `-I`, `-D` and `-U` options and nothing else** (`$(filter -I%
+     -D% -U%,$(CFLAGS))`, plus each rule's own `-DSLOP_MALLOC_DEBUG=1` and
+     `-Isloplibc/src`). GCC's other options are refused by slopcc ("unknown option")
+     and stand for what slopcc always does (C17, freestanding, no default include
+     directories, no stack protector, no PIE, no unwind tables) or for what it does not
+     have (`-O2`, warnings, `-MMD`, `-ffile-prefix-map`: slopcc writes no paths).
+     Without `-MMD` an object depends on every header of sloplibc, slopinit, sloplog
+     and libc-test and on `slopcc` and `slopas`. Alternatives: (a) as now; (b) slopcc
+     accepts GCC's options and ignores them; (c) slopcc writes make dependencies.
+  4. **How the restriction is made and shown** (`scripts/slopcc-build.py`,
+     `scripts/slopcc-libc.mk`, README §15 steps 1-9). The build has a makefile of its
+     own, run with make's built-in rules off, `env -i`, a `PATH` of symbolic links to
+     `mkdir` and the four tools only, in a process group of its own (killed when make
+     ends), with every command make hands to a shell recorded through
+     `SHELL=scripts/slopcc-record.sh`. The check then (a) hashes the source directories
+     (below) and the tools before and after; (b) requires `toolbin` unchanged and finds no forbidden
+     name through it; (c) holds every recorded command to six fixed forms (README §15;
+     since 14j asked for it, 2026-12-13, the `slopld` form takes zero or more
+     `--wrap=NAME`, `NAME` a C identifier, between `-Map=FILE.map` and `-o`, for links
+     such as `slopsh-fault-test` that the GCC build makes with `-Wl,--wrap=...`; this
+     does not widen the guarantee: `--wrap` changes only which symbol a reference
+     resolves to inside a slopld link of recorded inputs, and the replay runs the same
+     words, so the program is still exactly what slopld makes of them), read as
+     shell words over a character set without quoting, expansion, globs or operators,
+     with outputs below `build/slop/` and inputs from earlier commands; (d) replays the
+     recorded tool commands itself into a fresh directory and requires every file
+     below `build/slop/` to be byte-identical to the replay's, and nothing more or
+     less. (d) carries the guarantee (choice 8); (a)-(c) make the record mean what it
+     says. **Which files are hashed** (since the maintainer's review of `c71a9d34`,
+     2026-12-13, following the fix they asked for: hash only the repository's own files,
+     by "`git ls-files` plus untracked non-ignored files, or the source directories"):
+     the source directories, `SLOPB_SOURCE_DIRS` = `sloplibc slopinit sloplog
+     tests/sloplibc scripts` (the build's sources, headers, makefile and check; 296
+     files on 2026-12-13), passed as `--source-dirs`. Until then (a) hashed every file
+     of the tree but `build/` and `.git/`, ignored directories included, so a write
+     into another agent's worktree below `.claude/worktrees/` during the build failed
+     the check. To keep the check's purpose (nothing the build can read changes
+     unnoticed), the replay (d) now runs from `build/slop.src`, a copy of the files
+     below the source directories and nothing else: a file the build read anywhere
+     else, by a relative path, an `-I` path or an `#include` (a header with only
+     macros leaves no trace in `slopcc -E`'s line markers, so those cannot show it), is
+     missing there and the replayed command fails; the makefile, which make reads and
+     the replay does not, must be below a source directory; a symbolic link below one
+     fails the check. Why not `git ls-files`: it needs git and a `.git` (a source tarball
+     has none; in a worktree `.git` is a file naming the main checkout's, so in a
+     container that does not mount that one at its own path git fails), it leaves out ignored files the build may read (an
+     `-I` into `external/` passes the forms' path rule), and what it lists depends on
+     local excludes (`.claude/worktrees/` is ignored only through the main checkout's
+     `.git/info/exclude`). The source directories need nothing but the tree, and the
+     copy makes "read" and "hashed" the same set. Left outside (choice 8): a source
+     that names a file by an absolute path (`#include "/..."`), which the replay reads
+     as the build did. The ELF audit runs outside the restricted build (it compiles nothing; it
+     is Python and `readelf`). slopcc, slopas, slopld and sloparc themselves are built
+     by GCC before, outside it (self-hosting is 14m). Alternatives: (a) as now; (b) the
+     first version (the main Makefile under the restricted `PATH`, each word of each
+     recorded command matched against forbidden names, outputs checked by path): the
+     review beat it 15 ways; (c) the recorder hashes each output right after its slop
+     command (simpler, but a later write before the hash, or a command the record does
+     not show, goes unseen); (d) a container or test VM without GCC (D-095 item 24's
+     first wording; answer 292.a chose the container).
+  5. **What counts as a forbidden name.** The rule: every name under which GCC,
+     binutils or LLVM install a C compiler or preprocessor, an assembler, a linker, an
+     archiver or a program that writes object files, with any target prefix
+     (`x86_64-linux-gnu-`, `llvm-`) and any version suffix (`-16`): `gcc`, `cc`,
+     `c89`, `c99`, `cpp`, `as`, `gas`, `ld`, `ar`, `ranlib`, `ld.bfd`, `ld.gold`,
+     `ld.lld`, `lld`, `gold`, `gcc-ar`, `gcc-ranlib`, `clang`, `clang-cpp`, `tcc`, `g++`,
+     `c++`, `cc1`, `collect2`, `llvm-mc`, `llc`, `objcopy` (27; `llvm-objcopy`,
+     `llvm-ar` and `llvm-as` by the prefix). With the fixed forms of choice 4 these are
+     a second net only: no recorded command can name any program but the six forms'.
+     They are used where the forms do not reach: `toolbin` must hold none, and `command
+     -v` through the build's `PATH` must find none of them nor any program of this
+     host's `PATH` with such a name (43 probed in the dev container on 2026-12-13; the
+     number depends on the host). They are no longer matched against the words of
+     commands, which flagged paths such as `tests/slopcc/as/` and options such as
+     `-DMODE=as`. Alternatives: (a) as now; (b) the owners' six names only.
+  6. **The QEMU suites boot libc-test of both slopcc builds** (two initramfs images,
+     `build/slopcc-libc-test-initramfs.cpio` and `-debug-`), since the plan's row asks
+     for both builds in QEMU; the GCC build boots only the default one (and its UBSan
+     build). Alternatives: (a) as now; (b) the default build only, like the GCC suites.
+  7. **What the comparison with the GCC build compares** (`slopcc-libc-compare`,
+     README §15): per object the global symbols and their kinds, the undefined symbols,
+     the sizes of global and block-scope static objects, file-scope static objects by
+     name as their section's kind (data, read-only data, `.bss`) and size, the initial
+     contents of every named object in data, read-only data and `.bss` (a `.bss` object
+     as that many zero bytes without relocations, so `static int x = 0;` in `.bss`
+     equals `static int x = 0;` in `.data`; over the names of both sides, so an object
+     on one side only is a difference; since the maintainer's review of `c71a9d34`,
+     2026-12-13: until then `static int x = 7;` against `static int x;` compared equal,
+     the sizes being the same and `.bss` objects not compared) (bytes, and at each
+     relocation its type and its target read as the named object and offset it points
+     into or, for an unnamed constant such as a string, its bytes), GCC's local
+     functions; per archive the members in order and an index listing the members in
+     the same order with the same symbols each; per program the linked members and the
+     global symbols; slopas against GNU as on slopcc's own assembly (`as_elf.py`'s
+     comparison: sections, contents, symbols, relocations, not byte identity; an object
+     with a difference is not counted as equal). Not compared: function sizes (slopcc
+     writes none; the owners keep it so), code and unnamed read-only data (no
+     optimisation yet), the contents of block-scope statics (the names do not pair
+     GCC's `NAME.N` with slopcc's `.LsN`), the order of one member's symbols in an
+     archive index (each object's symbol table order), the totals of `.data` and
+     `.bss` (GCC `-O2` aligns arrays above 16 bytes to 32, slopcc to the ABI's 16).
+     Allowed differences, each counted or listed: GCC's switch tables and clones of
+     local functions; slopcc's read-only block-scope statics GCC folds away, only as
+     the list `FOLDED` names them (2 today); slopcc's local functions GCC lacks, as
+     either never referenced in slopcc's assembly (observation O1) or called there and
+     inlined by GCC (which the comparison cannot tell from a function the source lacks,
+     code not being compared). Alternatives: (a) as now; (b) compare code too (only
+     meaningful once slopcc optimises, 14l); (c) pair block-scope statics by their
+     order in the source and compare their contents.
+  8. **What the record sees and what the check guarantees.** The record holds what
+     make hands to a shell: every recipe line and every `$(shell ...)`. It does not
+     hold the programs those commands start (the six forms start none but the tools,
+     which start nothing) nor make's built-ins (`$(file ...)`, `$(info ...)`), nor
+     anything a command hides from it. The guarantee rests on the replay: when the check
+     passes, every file below `build/slop/` is exactly what the hashed slopcc, slopas,
+     sloparc and slopld make from the unchanged source tree with the recorded commands,
+     and every recorded command is one of the six forms. Where the line is: the check
+     runs in the same account as the build, so a build can still run a foreign tool
+     whose output does not reach `build/slop/` (undetected and without effect on what
+     is used), read a file outside the tree named by an absolute path in a source
+     (`#include "/..."`: the forms keep absolute paths out of commands, and the replay
+     from the copy of the source directories reads the same file), change and restore a source between the hashes so that no output shows
+     it, leave a process outside make's process group that changes files after the
+     check (`verify`, choice 10, catches that before use unless `.built` is rewritten
+     to match), and, with root's rights (CI's `make check (root)` job), change the
+     host's own programs or the check itself. A build that controls its own make
+     process cannot be proven honest from inside beyond its outputs. Alternatives: (a)
+     as now; (b) run the build as a separate, unprivileged user, or in a container
+     whose only programs are the tools (D-095 item 24's first wording), which moves
+     the line further.
+  9. **The inner build runs serially with none of the outer make's options**
+     (`env -i` drops `MAKEFLAGS`: no `-j`, `-k`, `-n`, no `V=1`), so the record is in
+     make's serial order; the replay compiles and assembles in parallel itself. On
+     2026-12-13 the build, replay and audits took 24 s in the dev container.
+     Alternatives: (a) as now; (b) pass the outer `-jN` on (the jobserver's descriptors
+     do not survive `env -i`; an explicit `-j` count would have to be chosen).
+  10. **No target trusts a stale stamp.** `build/slop/.built` holds the SHA-256 of
+      every checked file; `slopcc-libc-test`, `slopcc-libc-compare`, the two initramfs
+      images and the ELF audits first run `scripts/slopcc-build.py verify`, which fails
+      if any file below `build/slop/` changed, appeared or went away. Alternatives: (a)
+      as now; (b) rerun the whole check before each use (twice the time per target).
+  11. **Negative tests in `make check`.** `slopcc-build-check-test` (52 small builds of
+      `tests/slopcc/buildcheck/`, among them every attempt of the review, 12
+      `--wrap` cases and four of the source directories (a write below an ignored
+      directory passes; a source changed, a header read outside the source
+      directories, and that header changed by the build fail), each
+      required to fail with the message of the check meant for it and checked to have
+      really run) and `slopcc-libc-compare-test` (16 pairs of small builds of
+      `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
+      (and `s.S.in`), like the run-test corpus, so the analyzer and the every-source
+      suites (`slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`) do
+      not take them for project sources. With each check of
+      `slopcc-build.py` disabled in turn (15 mutants) the first test fails; it did not
+      notice two of them until two cases were added (a command substitution inside a
+      `-D` option, slopas on assembly no recorded slopcc wrote). Alternatives: (a) as
+      now; (b) only the matcher's self-test, as before the review.
+  12. **The new targets' place in `make check`:** beside the other slopcc build targets,
+      after `slopas-diff`, like `slopcc-libc-test` and `slopcc-libc-compare` (while
+      questions A and B were open CI did not reach them; since their decision
+      `slopas-diff` passes). Alternatives: (a) as now; (b) before `slopas-diff`.
+  13. **The slopcc build after every default-build target** (asked by the managing
+      agent from 14j, 2026-12-13): `make run-tests` and `make check` stop at the first
+      failure, so a failure of the slopcc build must not stand before a result of the
+      default (GCC) build. `make run-tests`: `run-test-libc-slopcc` and
+      `run-test-libc-slopcc-debug` were 4th and 5th of 33 suites, before 28 suites of
+      the default build; they are now 32nd and 33rd, after the last UBSan suite. `make
+      check`: of its 115 targets the slopcc build's are the last six, 110th to 115th (`slopcc-libc`,
+      `slopcc-libc-test`, `slopcc-libc-compare`, `slopcc-build-check-test`,
+      `slopcc-libc-compare-test`, `slopcc-libc-repro`), after `slopas-diff`,
+      `slopas-fuzz`, `slopld-diff`, `slopld-test`, `sloparc-test` and `slopld-fuzz`,
+      which test the tools rather than the slopcc build; but `repro-check`, 54th, also
+      built and compared the slopcc build (since the first round), so a failure there
+      would have stopped `make check` before the 55 targets between it and the slopcc
+      build's own. Its slopcc
+      part is now `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`: two clean
+      slopcc builds of sloplibc, byte-identical), last in `make check`; `repro-check` is
+      again the default build's alone. Alternatives: (a) as now; (b) the slopcc part
+      kept in `repro-check` (one pair of builds instead of two, about five minutes less
+      in the emulated container, but a slopcc failure stops `make check` early).
+- **Observations about slopcc's code (14d, 14f), not changed here:**
+  - O1. slopcc emits every static function of the headers a file includes, called or
+    not: 188 such functions in the 104 objects, 138 of them `slop_syscall0` to
+    `slop_syscall5` (`sloplibc/arch/x86_64/slop_syscall.h`). The cost is object size;
+    the comparison counts them apart from the functions GCC inlined.
+  - O2. Until 14f's review round a copy of a small constant size (a structure copy, a
+    `__builtin_memcpy`) was a `rep movsb`. In the debug allocator's
+    `debug_poison_check` (`sloplibc/src/malloc-debug.h`), which reads every word of
+    every freed block on every allocator call, each 8-byte word cost about 43
+    instructions and a `rep movsb` of 8: one default run of the debug-allocator
+    libc-test took 71.9 s under `qemu-x86_64` against 14.5 s for GCC `-O0` and 6.7 s
+    for GCC `-O2` (the default builds: 4.5 s, 2.6 s, 2.0 s). D-144 choice 15 made such
+    copies up to 16 bytes plain loads and stores; after the merge of that round the
+    slopcc debug run takes 33.2 s (GCC `-O0` 14.4 s, GCC `-O2` 6.6 s). **Open point:**
+    CI booted the debug build in QEMU in 34 s of its 60 s limit before that change; it
+    has not been measured on CI since, and the host runs of `libc-test.sh` (60 s per
+    run) have never run on CI.
+  - O3. An intermittent failure of the local environment, not of slopcc: in 2 of 9
+    debug-allocator runs under `qemu-x86_64` in the dev container (one slopcc, one GCC
+    `-O0`) and in 1 of the reviewer's 5, three `getcwd` checks of libc-test failed;
+    reruns of the same binary in the same directory passed. `getcwd` is a direct
+    system call.
+- **Design questions A and B, decided by the owners (relayed 2026-12-13):** both came
+  up when the run-test corpus of 14d and 14f met slopas on this branch: `slopas-diff`
+  refused two of its 626 inputs; no real source reaches either.
+  A. **Line length** (`tests/slopcc/run/longnames.c.in`, a 70,008-byte `.globl` line;
+     slopas refused lines over 65,536 bytes, D-142 choice 22, while slopcc writes names
+     of any length, D-140). Decision: "slopas accepts lines of any length up to its
+     existing input size limit; there is no separate line limit." Implemented on
+     `stage8-14g-slopas` (`064f9307` tests, `f5bca6d2` fix: `AS_MAX_LINE` removed,
+     buffers sized from the longest line; D-142), merged here in `b0c3c971`.
+  B. **32-bit address registers** (`tests/slopcc/run/asm.c.in`: `leal 1(%1), %0` with
+     an `int` operand made slopcc write `leal 1(%ecx), %eax`, which slopas refused).
+     Decision: "in `__asm__`, slopcc refuses a register narrower than 64 bits used as
+     an address register, with a clear error; the run test uses a 64-bit operand;
+     slopas gets no 32-bit addressing." Implemented on `stage8-14f-slopcc-abi`
+     (`5a8a9e06` tests, `3fa50a55` fix in `slopcc/lasm.c`; `run/asm` passes
+     `"r"((long)i)` and gets `leal 1(%rcx), %eax`; D-144), merged here in `8bf65b36`.
+  With both merged `slopas-diff` passes on all 626 inputs (2026-12-13, dev container:
+  "626 inputs (596 from gcc -S, 2 .S files, 28 code generator programs): 626 objects
+  the same"), so the targets after it in `make check` (choice 12) are reachable.
+- **Why:** the parallel build proves criterion 12.4 for sloplibc without touching the
+  build every image depends on; an empty environment with an explicit list of tools is
+  what the owners chose. The review showed that a record can be trusted only as far as
+  each command in it is understood, and that a build can always hide a command from
+  its own record; so the record is held to forms whose effect is known, and the
+  guarantee rests on the outputs: every file must be what slopcc's tools make of the
+  sources when the check runs them itself.
+- **Consequences:** `make check` builds sloplibc and libc-test a second time with
+  slopcc's tools and replays that build (24 s in the emulated container), runs the two
+  negative tests, runs libc-test on the slopcc build and compares it with the GCC
+  build; `make run-tests` boots two more images. 14i counts as accepted only once a CI
+  run has run `slopcc-libc-test` and `slopcc-libc-compare` and they passed; the first
+  CI run on the head that merges the decisions of A and B is the one that can show it.
+  The UBSan builds stay on GCC (14k), and so does every other
+  component (14j).
