@@ -49,6 +49,9 @@ QEMU_NET=${QEMU_NET:-}
 QEMU_DISPLAY=${QEMU_DISPLAY:-}
 QEMU_QMP=${QEMU_QMP:-}
 QEMU_MEM=${QEMU_MEM:-256}
+# QEMU_SMP: optional CPU count passed as -smp N (positive decimal). Empty keeps
+# QEMU's default. The libc and Rust suites set QEMU_SMP=2 for their thread tests.
+QEMU_SMP=${QEMU_SMP:-}
 APPEND_EXTRA=${APPEND_EXTRA:-}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -65,6 +68,15 @@ is_uint() {
         *) return 0 ;;
     esac
 }
+
+smp_args=
+if [ -n "$QEMU_SMP" ]; then
+    if ! is_uint "$QEMU_SMP" || [ "$QEMU_SMP" -lt 1 ]; then
+        echo "qemu: QEMU_SMP must be a positive decimal integer (got '$QEMU_SMP')" >&2
+        exit 2
+    fi
+    smp_args="-smp $QEMU_SMP"
+fi
 
 if [ "$mode" = run ]; then
     if [ -z "$KERNEL" ]; then
@@ -123,8 +135,8 @@ if [ "$mode" = run ]; then
     if [ "${QEMU_PS2_ONLY:-}" = 1 ]; then
         mouse_args="-machine vmport=off"
     fi
-    # display_args and qmp_args are built above from validated values; QEMU_NET is
-    # intentionally split into words by its caller (Makefile).
+    # display_args, qmp_args and smp_args are built above from validated values;
+    # QEMU_NET is intentionally split into words by its caller (Makefile).
     # shellcheck disable=SC2086
     { qemu-system-x86_64 \
         -accel "$accel" \
@@ -133,6 +145,7 @@ if [ "$mode" = run ]; then
         $display_args \
         $mouse_args \
         $qmp_args \
+        $smp_args \
         -no-reboot \
         -m "$QEMU_MEM" \
         $QEMU_NET \
@@ -195,6 +208,7 @@ else
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
         -nographic \
+        $smp_args \
         -no-reboot \
         -m "$QEMU_MEM" \
         $QEMU_NET \
@@ -268,6 +282,7 @@ fi
     echo "kernel: $KERNEL"
     echo "kernel version: $kernel_version"
     echo "initramfs: $INITRAMFS"
+    [ -n "$QEMU_SMP" ] && echo "smp: $QEMU_SMP"
     [ -n "$QEMU_NET" ] && echo "network: $QEMU_NET"
     [ -n "$APPEND_EXTRA" ] && echo "extra kernel arguments: $APPEND_EXTRA"
     echo "expected banner: ${BANNER_PREFIX}${BANNER}"
