@@ -516,7 +516,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
        rewritten to avoid them (owner); struct layouts equal GCC's; a run-test corpus and
        an ABI matrix (every argument class, variadic calls, structures by value) give
        the same results as GCC in calls in both directions.
-    4. *Building Slopinux.* sloplibc's C library `libsloplibc.a` and `start.o` (its two
+    4. *Building Slopinux.* sloplibc's C library `libsloplibc.a` and `start.o` (its four
        `.S` files assembled by `slopas` as they are; sloplibc's Rust crate
        `sloplibc/rust/` stays with rustc — owner), slopbox, slopsh, slopinit, sloplog,
        slopcrypto, slopuser, slopnet, slophello and the C test programs, built with

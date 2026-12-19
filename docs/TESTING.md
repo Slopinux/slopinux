@@ -494,11 +494,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
-  `tests/slopcc/cases/*.c.in` through `slopcc -E` and its UBSan trap build
+  `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-201) through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case
-  back (its `-E` output preprocessed again must give the same tokens), checks that the
+  back (its `-E` output preprocessed again must give the same tokens), compares the lines
+  of every accepted `*.S` case with `$(CC) -E -P`, checks that the
   `-E` output of the `trigraph-splice` and `trigraph-file-name` cases (the latter has every
   trigraph a line splice can leave in a `#line` file name and `__FILE__`) preprocessed again
   by slopcc and by `$(CC) -E` with the build's `CFLAGS` keeps every literal's value and the
@@ -511,16 +512,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   replacement-list overflow guard cannot be reached, docs/slopcc/README.md §4) and a FIFO and a
   directory as include files. docs/slopcc/README.md §6 maps every paragraph of C17 6.10 to its
   cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
-  every ELF-audit stamp gives the compile command of every C object of every audited
+  every ELF-audit stamp gives the compile command of every C and `.S` object of every audited
   binary; each source is preprocessed by `$(CC) -E` with that command's options and
   by `slopcc -E` with its `-I`/`-D`/`-U` options, and the token sequences must be
-  equal (white space and line markers ignored). It fails if a C source of a component
-  is compiled by no audited binary (four listed exceptions), or if there are fewer
+  equal (white space and line markers ignored); a `.S` file must also give the same object,
+  byte for byte, after `slopcc -E -P` as without it. It fails if a C or `.S` source of a
+  component is compiled by no audited binary (five listed exceptions), or if there are fewer
   runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
   in-process): interface checks (nesting limit of the push functions, the expansion
   limit with a 1 GiB arena), the sources unchanged without error, then 12,000
   generated inputs (token soup, splices that leave a trigraph in a literal, runaway
-  expansions, deep nesting, mutated sources)
+  expansions, deep nesting, mutated sources; half of the token soup is assembly source)
   under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
   when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
   their number equals the error count, a 30 s per-input budget, that the `-E` output
@@ -540,7 +542,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
   diagnostics (`.err`, status 1), every malformed translation unit of
   `tests/slopcc/parse/malformed.cases` against its exact diagnostics (status 1, no
-  output), and generated cases: the parse mode's command line, `-o`, and every parser
+  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-201), `-o`, and every parser
   limit (nesting of expressions, statements, declarators, parameter lists,
   initializers and struct definitions; expression and type tree depth; parameters,
   arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
@@ -552,18 +554,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   a cycle of calls does not pass through a counted nesting level (docs/slopcc/README.md §5,
   Limits).
   `slopcc-parse` parses every C source of every component and test program with the
-  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff`, plus
-  the four sources no audited binary compiles, with their own options); every run must
-  exit 0 without diagnostics, no "not supported yet" diagnostic is allowed, and the
-  run count has the floor `MIN_RUNS` + 4. GCC is the oracle for the declarations: the
-  type slopcc read for every file-scope declaration and typedef and every member of a
-  file-scope tagged struct or union is written back as C and checked with
-  `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))` on the
-  preprocessed source, so qualifiers and array element types are compared too;
+  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff` without the
+  assembly sources, plus the four C sources no audited binary compiles, with their own
+  options); every run must exit 0 without diagnostics, no "not supported yet" diagnostic is
+  allowed, and the run count has the floor `MIN_RUNS` + 4, less the assembly runs left out.
+  GCC is the oracle for the declarations: the type slopcc read for every file-scope
+  declaration and typedef and every member of a file-scope tagged struct or union is written
+  back as C and checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME)
+  *, CTYPE *))` on the preprocessed source, so qualifiers and array element types are
+  compared too;
   anonymous structs are reached through their typedef or parent (at least
   `MIN_ORACLE` checks; every declaration the oracle cannot check is counted by class
   and printed). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
-  preprocessor and parser in-process): the sources unchanged without error, then
+  preprocessor and parser in-process): the C sources unchanged without error, then
   12,000 generated inputs (grammar-directed random programs, a quarter of them damaged;
   C token soup with deep nesting; mutated sources) under a 64 MiB arena, checking that
   `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every
