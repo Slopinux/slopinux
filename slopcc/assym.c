@@ -179,6 +179,11 @@ int as_is_label(const struct as *as, const struct as_sym *sym)
     return sym->kind == SK_LABEL;
 }
 
+int as_is_got(const struct as_sym *sym)
+{
+    return sym->len == 21 && memcmp(sym->name, "_GLOBAL_OFFSET_TABLE_", 21) == 0;
+}
+
 static int name_is(const char *name, size_t len, const char *what)
 {
     return strlen(what) == len && memcmp(name, what, len) == 0;
