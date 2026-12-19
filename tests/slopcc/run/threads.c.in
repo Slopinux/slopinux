@@ -201,6 +201,7 @@ static void atomic_lvalues(void)
     static _Atomic int chosen = 40;
     _Atomic short *unnamed = &(_Atomic short){ -7 };
     static int plain_int = 1;
+    struct mixed one = { 'x', 46, 47, 'y' }, two;
 
     p_i("generic read", _Generic(1, int: chosen, default: plain_int));
     p_i("generic =", _Generic(1, int: chosen, default: plain_int) = same(41));
@@ -215,6 +216,8 @@ static void atomic_lvalues(void)
     ((chosen)) = same(45);
     p_i("parentheses", (chosen));
     p_i("cast", (_Atomic signed char)same(0x1ff81));
+    p_i("member of a value", (two = one).n);
+    p_i("member of a value", (two = one).c);
 }
 
 static void atomic_objects(void)
