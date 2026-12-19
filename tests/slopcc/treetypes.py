@@ -19,7 +19,7 @@ BASES = sorted([
     "int", "unsigned int", "long", "unsigned long", "long long", "unsigned long long",
     "__int128", "unsigned __int128", "float", "double", "long double",
 ], key=len, reverse=True)
-QUALS = ("const ", "volatile ", "restrict ")
+QUALS = ("const ", "volatile ", "restrict ", "_Atomic ")
 NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 REF = re.compile(r"@[^\s()\[\],;]+")
 INT_TYPE = re.compile(r"(\d+):(?:unsigned |signed )?(?:long long|long|int|char|short)")

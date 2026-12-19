@@ -335,13 +335,18 @@ int proto_fits_definition(const struct type *p, const struct type *def)
     return 1;
 }
 
-/* Compatibility ignoring the top-level qualifiers (C17 6.2.7, 6.7.6). */
+/*
+ * Compatibility ignoring the top-level qualifiers (C17 6.2.7, 6.7.6), but not _Atomic:
+ * an atomic type is no qualified version of the other type (6.2.5p27).
+ */
 int compatible_unqual(const struct type *a, const struct type *b)
 {
     const struct decl *pa, *pb;
 
     if (is_error(a) || is_error(b))
         return 1;
+    if ((a->quals ^ b->quals) & Q_ATOMIC)
+        return 0;
     if (a->kind == TY_ENUM && b->kind != TY_ENUM)
         return a->tag->under != 0 && a->tag->under == b->kind;
     if (b->kind == TY_ENUM && a->kind != TY_ENUM)
@@ -672,6 +677,12 @@ static int check_params(struct sema *s, struct type *t, const char *file, unsign
             ok = -1;
             continue;
         }
+        if (d->type->quals & Q_ATOMIC) {
+            sunsupported(s, d->file, d->line, "an _Atomic parameter");
+            d->type = s->err;
+            ok = -1;
+            continue;
+        }
         d->type = param_adjust(s, d->type);
         d->duration = SD_AUTO;
         if (d->align != NULL) {
@@ -726,6 +737,30 @@ static int array_length(struct sema *s, struct type *t, const char *file, unsign
 }
 
 /*
+ * Where _Atomic may qualify t: no array or function type (C17 6.7.3p3), and only the
+ * integer types that one x86-64 load or store handles atomically (D-200: what the
+ * sources use). 0, or -1 after an error.
+ */
+static int check_atomic(struct sema *s, const struct type *t, const char *file,
+                        unsigned line)
+{
+    uint64_t size;
+    char what[300];
+
+    if (t->kind == TY_ARRAY || t->kind == TY_FUNC) {
+        serr_at(s, file, line, "_Atomic applied to %s type (C17 6.7.3p3)",
+                t->kind == TY_ARRAY ? "an array" : "a function");
+        return -1;
+    }
+    if (is_integer(t) && type_size(t, &size) == 0 && size <= 8)
+        return 0;
+    (void)snprintf(what, sizeof what, "the type '%s' (only integers of at most 8 bytes may "
+                   "be _Atomic)", type_str(s, t));
+    sunsupported(s, file, line, what);
+    return -1;
+}
+
+/*
  * Checks a declared type and completes it: array element types, array sizes
  * (integer constant expressions greater than zero, the size within
  * SEMA_MAX_OBJECT), function return types (not array or function; unqualified,
@@ -737,6 +772,8 @@ int check_type(struct sema *s, struct type *t, const char *file, unsigned line)
         return t == NULL ? -1 : 0;
     if (t->checked)
         return 0;
+    if ((t->quals & Q_ATOMIC) && check_atomic(s, t, file, line) < 0)
+        return -1;
     switch (t->kind) {
     case TY_POINTER:
         if (check_type(s, t->base, file, line) < 0)
@@ -771,6 +808,10 @@ int check_type(struct sema *s, struct type *t, const char *file, unsigned line)
         if (t->base->kind == TY_ARRAY || t->base->kind == TY_FUNC) {
             serr_at(s, file, line, "function returning %s (C17 6.7.6.3p1)",
                     t->base->kind == TY_ARRAY ? "an array" : "a function");
+            return -1;
+        }
+        if (t->base->quals & Q_ATOMIC) {
+            sunsupported(s, file, line, "a function returning an _Atomic type");
             return -1;
         }
         if (t->base->quals != 0)
