@@ -66,11 +66,16 @@ struct as_bytes {
 
 struct as_sym;
 
-/* An expression value: add - sub + c. Either symbol may be NULL. */
+/* Relocation operators ("ELF Handling For Thread-Local Storage"). */
+enum { OP_NONE, OP_TPOFF, OP_GOTTPOFF, OP_DTPOFF, OP_COUNT };
+
+/* An expression value: add - sub + c. Either symbol may be NULL. With a relocation
+ * operator (`add@tpoff + c`) there is no `sub`. */
 struct as_value {
     struct as_sym *add;
     struct as_sym *sub;
     int64_t c;
+    unsigned char op; /* OP_* */
 };
 
 /* A position in a section: `fixed` bytes of fixed content and `nvar` variable items
@@ -98,6 +103,7 @@ struct as_sym {
     unsigned char is_section;
     unsigned char has_size;
     unsigned char referenced; /* used in an expression */
+    unsigned char tls;  /* undefined and used with a TLS operator: STT_TLS */
     unsigned line;      /* line of the definition, or of the first use */
     struct as_pos pos;  /* SK_LABEL */
     struct as_value equ; /* SK_EQU: the value it stands for */
@@ -135,7 +141,10 @@ enum {
     FK_DATA,   /* absolute field of 1, 2, 4 or 8 bytes, R_X86_64_8/16/32/64 */
     FK_S32,    /* absolute sign-extended 32-bit field, R_X86_64_32S */
     FK_PC32,   /* PC-relative 32-bit field, R_X86_64_PC32 */
-    FK_BRANCH  /* call/jmp/jcc target: PC32 against a section, PLT32 against a symbol */
+    FK_BRANCH, /* call/jmp/jcc target: PC32 against a section, PLT32 against a symbol */
+    FK_TPOFF,  /* sign-extended 32-bit offset from the thread pointer, R_X86_64_TPOFF32 */
+    FK_GOTTPOFF, /* PC-relative 32-bit field: the GOT slot with it, R_X86_64_GOTTPOFF */
+    FK_DTPOFF  /* .quad: offset in the module's TLS block, R_X86_64_DTPOFF64 */
 };
 
 struct as_fix {
@@ -254,6 +263,8 @@ int as_resolve_sym(struct as *as, struct as_sym *sym, struct as_value *out, unsi
 /* asexpr.c: expressions. `p` is advanced past the expression. */
 int as_parse_expr(struct as *as, const char **p, struct as_value *out);
 int as_value_const(const struct as_value *v);
+const char *as_op_name(int op);
+int as_no_op(struct as *as, const struct as_value *v, const char *where);
 int as_is_symchar(int c);
 int as_is_symstart(int c);
 const char *as_skip_space(const char *p);

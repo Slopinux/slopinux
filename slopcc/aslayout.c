@@ -26,7 +26,9 @@
  * its own section), else into a relocation, against the section symbol plus offset
  * for a local label -- except in a mergeable section when the addend is not 0, where
  * the label itself is kept -- and against the symbol for anything global, weak,
- * common or undefined.
+ * common or undefined. A thread-local symbol (a label in a SHF_TLS section, or an
+ * undefined symbol used with a TLS operator) is always named by its relocation, and is
+ * only reached through a TLS operator.
  */
 
 #include <string.h>
@@ -439,7 +441,7 @@ static int field_fits(int64_t v, int size, int kind, int signed_only)
 {
     if (size == 8)
         return 1;
-    if (kind == FK_S32 || kind == FK_PC32 || kind == FK_BRANCH || signed_only)
+    if (kind != FK_DATA || signed_only)
         return v >= -((int64_t)1 << (size * 8 - 1)) && v < ((int64_t)1 << (size * 8 - 1));
     return v >= -((int64_t)1 << (size * 8 - 1)) && v < ((int64_t)1 << (size * 8));
 }
@@ -465,6 +467,9 @@ static uint32_t reloc_type(int kind, int size, int plt)
     switch (kind) {
     case FK_S32: return R_X86_64_32S;
     case FK_PC32: return R_X86_64_PC32;
+    case FK_TPOFF: return R_X86_64_TPOFF32;
+    case FK_GOTTPOFF: return R_X86_64_GOTTPOFF;
+    case FK_DTPOFF: return R_X86_64_DTPOFF64;
     case FK_BRANCH: return plt ? R_X86_64_PLT32 : R_X86_64_PC32;
     default:
         return size == 8 ? R_X86_64_64 : size == 4 ? R_X86_64_32 : size == 2 ? R_X86_64_16
@@ -472,11 +477,43 @@ static uint32_t reloc_type(int kind, int size, int plt)
     }
 }
 
+/* Checks that a symbol and the operator it is used with agree: the TLS operators need
+ * a thread-local symbol, which nothing else may refer to (D-142 choice 30). `w` is the
+ * symbol the input names, `t` the one it stands for (NULL: a constant). */
+static int check_tls(struct as *as, const struct as_fix *f, const struct as_sym *w,
+                     struct as_sym *t)
+{
+    int op = f->val.op, in_tls;
+
+    if (t == NULL) {
+        if (op == OP_NONE)
+            return 0;
+        as_error_at(as, f->line, "%s%s: the symbol is a constant", w->name, as_op_name(op));
+        return -1;
+    }
+    in_tls = t->kind == SK_LABEL && (as_sec(as, t->pos.sec)->flags & SHF_TLS) != 0;
+    if (op == OP_NONE) {
+        if (!in_tls)
+            return 0;
+        as_error_at(as, f->line, "thread-local symbol %s used without a TLS operator "
+                    "such as @tpoff (not supported)",
+                    w->name[0] ? w->name : "(numeric label or .)");
+        return -1;
+    }
+    if (t->type == STT_FUNC || w->type == STT_FUNC || (t->kind != SK_UNDEF && !in_tls)) {
+        as_error_at(as, f->line, "%s%s: the symbol is not thread-local", w->name,
+                    as_op_name(op));
+        return -1;
+    }
+    t->tls = 1;
+    return 0;
+}
+
 /* Resolves one fixup of section `sec` (its bytes in `out`). */
 static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const struct as_fix *f)
 {
     uint64_t p = as_pos_addr(as, &f->pos);
-    int pcrel = f->kind == FK_PC32 || f->kind == FK_BRANCH;
+    int pcrel = f->kind == FK_PC32 || f->kind == FK_BRANCH || f->kind == FK_GOTTPOFF;
     struct as_value a, b;
     struct as_sym *w, *named = NULL;
     int local = 0;
@@ -500,6 +537,8 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         a.add = NULL;
     } else {
         v = (int64_t)((uint64_t)a.c + (uint64_t)f->val.c);
+        if (f->val.add != NULL && check_tls(as, f, f->val.add, a.add) < 0)
+            return -1;
     }
     if (a.add == NULL) {
         if (pcrel) {
@@ -539,6 +578,12 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         if (local && a.add->pos.sec == f->pos.sec) {
             int64_t d = (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v - p);
 
+            if (f->kind == FK_GOTTPOFF) {
+                /* GNU as writes the distance to the variable, not to its GOT slot */
+                as_error_at(as, f->line, "%s@gottpoff in the section of the symbol itself "
+                            "(not supported)", f->val.add->name);
+                return -1;
+            }
             if (!field_fits(d, f->size, f->kind, 1)) {
                 as_error_at(as, f->line, "PC-relative displacement out of range");
                 return -1;
@@ -550,7 +595,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     if (local) {
         struct as_sec *ts = as_sec(as, a.add->pos.sec);
 
-        if ((ts->flags & SHF_MERGE) && v != 0) {
+        if ((ts->flags & SHF_TLS) || ((ts->flags & SHF_MERGE) && v != 0)) {
             /* The relocation names the symbol the input names (which may be set to
              * the label by .set); it is kept in the symbol table, followed by the
              * symbols it is set to, in the order GNU as gives them. */

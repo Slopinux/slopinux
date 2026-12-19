@@ -2,7 +2,9 @@
  * slopas: operands of instructions. Register names (the 8-, 16-, 32- and 64-bit
  * general registers including %r8-%r15 and the REX-only and high-byte ones, %xmm0-15,
  * %st and %st(i), %rip), $immediates, memory references `disp(base,index,scale)` with
- * 64-bit address registers, and expressions; asinsn.c matches them against the rows.
+ * 64-bit address registers, the %fs segment override before a memory reference (the
+ * thread pointer; `%fs:0`, `%fs:x@tpoff`, `%fs:8(%rax)`), and expressions; asinsn.c
+ * matches them against the rows.
  */
 
 #include <string.h>
@@ -153,9 +155,43 @@ static int sub_expr(struct as *as, const char *s, const char *e, struct as_value
     return 0;
 }
 
+/* The text after `%fs:` (spaces around the colon allowed, as GNU as), or NULL when the
+ * operand does not start with that override. */
+static const char *after_fs(const char *s)
+{
+    const char *p = s + 3;
+
+    if (strncmp(s, "%fs", 3) != 0 || as_is_symchar((unsigned char)*p))
+        return NULL;
+    p = as_skip_space(p);
+    return *p == ':' ? as_skip_space(p + 1) : NULL;
+}
+
+static int parse_operand(struct as *as, const char *s, const char *e, struct opnd *op);
+
 int as_parse_operand(struct as *as, const char *s, const char *e, struct opnd *op)
 {
     memset(op, 0, sizeof *op);
+    if (parse_operand(as, s, e, op) < 0)
+        return -1;
+    if (!op->fs)
+        return 0;
+    /* What thread-local accesses need (D-142 choice 27); GNU as takes more. */
+    if (op->has_base && op->base.cls == RC_RIP) {
+        as_error(as, "%%fs with a %%rip-relative address is not supported");
+        return -1;
+    }
+    if (op->v.add != NULL && op->v.op != OP_TPOFF) {
+        as_error(as, "an address in %%fs can only use a symbol with @tpoff");
+        return -1;
+    }
+    return 0;
+}
+
+static int parse_operand(struct as *as, const char *s, const char *e, struct opnd *op)
+{
+    const char *fs;
+
     while (s < e && *s == ' ')
         s++;
     while (e > s && e[-1] == ' ')
@@ -170,6 +206,15 @@ int as_parse_operand(struct as *as, const char *s, const char *e, struct opnd *o
         while (s < e && *s == ' ')
             s++;
     }
+    fs = after_fs(s);
+    if (fs != NULL) {
+        op->fs = 1;
+        s = fs;
+        if (s >= e || *s == '%' || *s == '$' || *s == '*') {
+            as_error(as, "expected a memory operand after %%fs:");
+            return -1;
+        }
+    }
     if (*s == '%') {
         const char *p = s;
 
@@ -177,7 +222,7 @@ int as_parse_operand(struct as *as, const char *s, const char *e, struct opnd *o
             return -1;
         p = as_skip_space(p);
         if (p < e && *p == ':') {
-            as_error(as, "segment override prefixes are not supported");
+            as_error(as, "only %%fs can be a segment override");
             return -1;
         }
         if (p != e) {

@@ -280,13 +280,20 @@ static int data(struct as *as, const char *p, int size)
             }
         } else {
             struct as_sec *sec = as_sec(as, as->cur);
+            int kind = v.op == OP_DTPOFF && size == 8 ? FK_DTPOFF : FK_DATA;
 
+            if (kind == FK_DATA && v.op == OP_DTPOFF) {
+                as_error(as, "@dtpoff is only supported in .quad");
+                return -1;
+            }
+            if (kind == FK_DATA && as_no_op(as, &v, "data") < 0)
+                return -1;
             if (sec->type == SHT_NOBITS) {
                 as_error(as, "symbol value in section %s, which has no contents",
                          sec->name);
                 return -1;
             }
-            if (as_add_fix(as, (size_t)sec->fixed, size, FK_DATA, 0, &v) < 0)
+            if (as_add_fix(as, (size_t)sec->fixed, size, kind, 0, &v) < 0)
                 return -1;
             v.c = 0;
         }
@@ -552,7 +559,10 @@ static int section_name(struct as *as, const char **pp, const char **name, size_
  * name or the name followed by '.', N_ANY every name that starts with it.
  */
 enum { N_EXACT, N_DOT, N_ANY };
-enum { SC_REFUSE, SC_DEBUG, SC_UNWIND, SC_TEXT, SC_DATA, SC_RODATA, SC_BSS, SC_NOTE };
+enum {
+    SC_REFUSE, SC_DEBUG, SC_UNWIND, SC_TEXT, SC_DATA, SC_RODATA, SC_BSS, SC_NOTE, SC_TDATA,
+    SC_TBSS
+};
 
 static const struct {
     const char *name;
@@ -571,8 +581,8 @@ static const struct {
     { ".debug", N_ANY, SC_DEBUG }, { ".zdebug", N_ANY, SC_DEBUG },
     { ".eh_frame", N_ANY, SC_UNWIND },
     { ".init_array", N_DOT, SC_REFUSE }, { ".fini_array", N_DOT, SC_REFUSE },
-    { ".preinit_array", N_DOT, SC_REFUSE }, { ".tdata", N_DOT, SC_REFUSE },
-    { ".tbss", N_DOT, SC_REFUSE }, { ".ldata", N_DOT, SC_REFUSE }, { ".lbss", N_DOT, SC_REFUSE },
+    { ".preinit_array", N_DOT, SC_REFUSE }, { ".tdata", N_DOT, SC_TDATA },
+    { ".tbss", N_DOT, SC_TBSS }, { ".ldata", N_DOT, SC_REFUSE }, { ".lbss", N_DOT, SC_REFUSE },
     { ".lrodata", N_DOT, SC_REFUSE }, { ".rel", N_ANY, SC_REFUSE },
     { ".gnu.lto_", N_ANY, SC_REFUSE }, { ".stab", N_ANY, SC_REFUSE },
     { ".dynamic", N_EXACT, SC_REFUSE }, { ".dynstr", N_EXACT, SC_REFUSE },
@@ -614,10 +624,18 @@ static int check_special_section(struct as *as, const char *name, size_t len, in
         [SC_RODATA] = "\"a\" with @progbits or no type",
         [SC_BSS] = "\"aw\",@nobits",
         [SC_NOTE] = "\"\", \"a\" or \"x\" with a type",
+        [SC_TDATA] = "\"awT\" with @progbits or no type",
+        [SC_TBSS] = "\"awT\",@nobits",
     };
     uint64_t want = 0, base = flags & ~(uint64_t)(SHF_MERGE | SHF_STRINGS);
     int suffixed = 0, k = special_section(name, len, &suffixed), ok;
 
+    if ((flags & SHF_TLS) &&
+        (k < 0 || (special_sections[k].cls != SC_TDATA && special_sections[k].cls != SC_TBSS))) {
+        as_error(as, "section %.*s: the T flag is only supported for .tdata and .tbss",
+                 (int)len, name);
+        return -1;
+    }
     if (k < 0)
         return 0;
     switch (special_sections[k].cls) {
@@ -641,12 +659,16 @@ static int check_special_section(struct as *as, const char *name, size_t len, in
     case SC_DATA: want = SHF_ALLOC | SHF_WRITE; break;
     case SC_RODATA: want = SHF_ALLOC; break;
     case SC_BSS: want = SHF_ALLOC | SHF_WRITE; break;
+    case SC_TDATA:
+    case SC_TBSS: want = SHF_ALLOC | SHF_WRITE | SHF_TLS; break;
     default: break;
     }
     if (special_sections[k].cls == SC_NOTE)
         ok = typed && (flags == 0 || flags == SHF_ALLOC || flags == SHF_EXECINSTR);
-    else if (special_sections[k].cls == SC_BSS)
+    else if (special_sections[k].cls == SC_BSS || special_sections[k].cls == SC_TBSS)
         ok = typed && type == SHT_NOBITS && flags == want;
+    else if (special_sections[k].cls == SC_TDATA)
+        ok = (!typed || type == SHT_PROGBITS) && flags == want;
     else
         ok = (!typed || type == SHT_PROGBITS) && base == want &&
              (base == flags || (suffixed && special_sections[k].match == N_DOT));
@@ -690,6 +712,7 @@ static int section(struct as *as, const char *p)
         case 'x': flags |= SHF_EXECINSTR; break;
         case 'M': flags |= SHF_MERGE; break;
         case 'S': flags |= SHF_STRINGS; break;
+        case 'T': flags |= SHF_TLS; break;
         default:
             as_error(as, "section flag '%c' is not supported", c);
             return -1;
@@ -860,7 +883,8 @@ static int size_directive(struct as *as, const char *p)
         as_error(as, "symbol %s: second .size (not supported)", sym->name);
         return -1;
     }
-    if (as_parse_expr(as, &p, &sym->size) < 0 || end_of_args(as, p) < 0)
+    if (as_parse_expr(as, &p, &sym->size) < 0 || end_of_args(as, p) < 0 ||
+        as_no_op(as, &sym->size, "a .size") < 0)
         return -1;
     sym->has_size = 1;
     sym->size_line = as->line;

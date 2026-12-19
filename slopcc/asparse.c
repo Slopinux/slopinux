@@ -118,6 +118,8 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
         as_error(as, "symbol %s is already defined", sym->name);
         return -1;
     }
+    if (as_no_op(as, &v, "a symbol definition") < 0)
+        return -1;
     if (v.sub != NULL) {
         as_error(as, "symbol %s: a difference of symbols cannot be equated (not supported)",
                  sym->name);

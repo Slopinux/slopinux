@@ -5,7 +5,10 @@
  * subtracted, at most one each, and only constants take part in the other operators.
  * A symbol defined by .set as a constant counts as that constant. Operands are
  * numbers (decimal, 0x hex, 0b binary, 0 octal), symbols, `.` (the current position),
- * numeric local label references (1b, 1f) and parenthesised expressions.
+ * numeric local label references (1b, 1f) and parenthesised expressions. A symbol may
+ * carry a TLS relocation operator (`x@tpoff`, `x@gottpoff`, `x@dtpoff`); then only
+ * constants may be added to it or subtracted from it, and only instructions and .quad
+ * accept the value.
  */
 
 #include <string.h>
@@ -34,6 +37,22 @@ int as_value_const(const struct as_value *v)
     return v->add == NULL && v->sub == NULL;
 }
 
+static const char *const op_names[] = { "", "@tpoff", "@gottpoff", "@dtpoff" };
+
+const char *as_op_name(int op)
+{
+    return op_names[op];
+}
+
+/* Refuses a value with a relocation operator where none is supported. */
+int as_no_op(struct as *as, const struct as_value *v, const char *where)
+{
+    if (v->op == OP_NONE)
+        return 0;
+    as_error(as, "relocation operator %s is not supported in %s", as_op_name(v->op), where);
+    return -1;
+}
+
 static int expr(struct as *as, const char **p, struct as_value *out, int depth);
 
 /* Combines a + sign*b into out; at most one added and one subtracted symbol remain. */
@@ -42,6 +61,13 @@ static int add_values(struct as *as, struct as_value *a, const struct as_value *
     struct as_sym *adds[2], *subs[2];
     int na = 0, ns = 0, i, j;
 
+    if ((a->op != OP_NONE && !as_value_const(b)) ||
+        (b->op != OP_NONE && (!as_value_const(a) || sign < 0))) {
+        as_error(as, "only constants can be added to %s%s", a->op ? a->add->name : b->add->name,
+                 as_op_name(a->op ? a->op : b->op));
+        return -1;
+    }
+    a->op |= b->op; /* one of them is OP_NONE */
     if (a->add)
         adds[na++] = a->add;
     if (a->sub)
@@ -160,6 +186,7 @@ static int number(struct as *as, const char **p, struct as_value *out)
         return -1;
     }
     out->add = out->sub = NULL;
+    out->op = OP_NONE;
     out->c = (int64_t)v;
     *p = s;
     return 0;
@@ -210,6 +237,7 @@ static int symbol_value(struct as *as, struct as_sym *sym, struct as_value *out)
     }
     out->add = sym;
     out->sub = NULL;
+    out->op = OP_NONE;
     out->c = 0;
     return 0;
 }
@@ -255,28 +283,42 @@ static int primary(struct as *as, const char **p, struct as_value *out, int dept
         *p = s + 1;
         out->add = dot;
         out->sub = NULL;
+        out->op = OP_NONE;
         out->c = 0;
         return 0;
     }
     if (as_is_symstart((unsigned char)*s)) {
         const char *e = s;
+        const char *r;
         struct as_sym *sym;
+        int op = OP_NONE;
 
         while (as_is_symchar((unsigned char)*e))
             e++;
+        r = e;
         if (*e == '@') {
-            const char *r = e + 1;
-
-            while (as_is_symchar((unsigned char)*r))
-                r++;
-            as_error(as, "relocation operator %.*s is not supported", (int)(r - e), e);
-            return -1;
+            for (r = e + 1; as_is_symchar((unsigned char)*r); r++)
+                ;
+            for (op = OP_TPOFF; op < OP_COUNT; op++) {
+                if (strlen(op_names[op]) == (size_t)(r - e) &&
+                    memcmp(op_names[op], e, (size_t)(r - e)) == 0)
+                    break;
+            }
+            if (op == OP_COUNT) {
+                as_error(as, "relocation operator %.*s is not supported", (int)(r - e), e);
+                return -1;
+            }
         }
         sym = as_sym_get(as, s, (size_t)(e - s));
-        if (sym == NULL)
+        if (sym == NULL || symbol_value(as, sym, out) < 0)
             return -1;
-        *p = e;
-        return symbol_value(as, sym, out);
+        if (op != OP_NONE && out->add == NULL) {
+            as_error(as, "%s%s: the symbol is a constant", sym->name, as_op_name(op));
+            return -1;
+        }
+        out->op = (unsigned char)op;
+        *p = r;
+        return 0;
     }
     if (*s == '\'') {
         as_error(as, "character constants are not supported");
@@ -307,6 +349,8 @@ static int unary(struct as *as, const char **p, struct as_value *out, int depth)
         if (op == '-') {
             struct as_sym *t = out->add;
 
+            if (as_no_op(as, out, "a negated expression") < 0)
+                return -1;
             out->add = out->sub;
             out->sub = t;
             out->c = (int64_t)(0u - (uint64_t)out->c);
@@ -451,7 +495,16 @@ static int expr(struct as *as, const char **p, struct as_value *out, int depth)
 
 int as_parse_expr(struct as *as, const char **p, struct as_value *out)
 {
+    const char *s = *p;
+
+    /* GNU as makes the symbol _GLOBAL_OFFSET_TABLE_ when it meets a relocation operator,
+     * before the symbols of the expression, and writes it as an undefined one. */
+    while (*s != '\0' && *s != ',' && *s != '@')
+        s++;
+    if (*s == '@' && as_sym_get(as, "_GLOBAL_OFFSET_TABLE_", 21) == NULL)
+        return -1;
     out->add = out->sub = NULL;
+    out->op = OP_NONE;
     out->c = 0;
     return expr(as, p, out, 0);
 }

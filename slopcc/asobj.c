@@ -207,6 +207,18 @@ static struct as_sym *attr_source(struct as_sym *s, int want_size)
     return s;
 }
 
+/* Thread-local: a label in a SHF_TLS section (GNU as gives it STT_TLS whatever .type says;
+ * .set symbols take it from their label), or an undefined symbol used with a TLS operator. */
+static int is_tls(struct as *as, struct as_sym *s)
+{
+    struct as_value r;
+
+    if (s->tls)
+        return 1;
+    return as_resolve_sym(as, s, &r, s->line) == 0 && r.add != NULL && r.add->kind == SK_LABEL &&
+           (as_sec(as, r.add->pos.sec)->flags & SHF_TLS) != 0;
+}
+
 /* Builds the symbol list; returns the number of local entries (with the null one). */
 static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nlocal)
 {
@@ -281,6 +293,8 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
             type = attr_source(s, 0)->type;
             if (type == 0xff)
                 type = s->kind == SK_COMMON ? STT_OBJECT : STT_NOTYPE;
+            if (is_tls(as, s))
+                type = STT_TLS;
             es[k].sym = s;
             es[k].info = (unsigned char)(bind << 4 | type);
             es[k].other = s->vis;

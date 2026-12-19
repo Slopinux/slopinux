@@ -2,8 +2,8 @@
  * slopas: instructions. The operands are parsed (asopnd.c: registers, $immediates,
  * memory references `disp(base,index,scale)`, branch targets, `*` indirect operands), the
  * rows of the mnemonic in the instruction table (astab.c) are tried in order and the
- * first that matches is encoded: prefixes (66 for 16-bit operands or as a mandatory
- * prefix, f0 for lock, f2/f3, rep -- in this order, GNU as's), REX (W for
+ * first that matches is encoded: prefixes (64 for %fs, 66 for 16-bit operands or as a
+ * mandatory prefix, f0 for lock, f2/f3, rep -- in this order, GNU as's), REX (W for
  * 64-bit operands, R/X/B for registers 8-15, and an empty REX for %spl %bpl %sil %dil),
  * the opcode, ModRM, SIB, displacement and immediate, as the Intel manual (Vol. 2, ch. 2)
  * defines them. Fields whose value is not a constant become fixups; jmp and jcc to a
@@ -317,7 +317,7 @@ static int match_op(unsigned char cls, const struct opnd *op, unsigned size)
     case K_XM: return (!op->star && op->kind == O_REG && op->reg.cls == RC_XMM) || is_mem(op);
     case K_ST0: return !op->star && op->kind == O_REG && op->reg.cls == RC_ST && op->reg.num == 0;
     case K_STI: return !op->star && op->kind == O_REG && op->reg.cls == RC_ST;
-    case K_REL: return !op->star && op->kind == O_EXPR;
+    case K_REL: return !op->star && !op->fs && op->kind == O_EXPR;
     case K_IND: return op->star && ((op->kind == O_REG && op->reg.cls == RC_GPR &&
                                      op->reg.size == 8) || op->kind == O_MEM ||
                                     op->kind == O_EXPR);
@@ -430,6 +430,27 @@ static void note_reg8(struct enc *e, const struct reg *r)
     }
 }
 
+/* The fixup kind of a field that would take `kind`, for a value with a relocation operator
+ * (psABI: TPOFF32 is a sign-extended 32-bit field, GOTTPOFF a PC-relative one); -1 when the
+ * operator does not fit the field. */
+static int op_kind(struct as *as, int kind, const struct as_value *v)
+{
+    if (v->op == OP_NONE)
+        return kind;
+    if (v->op == OP_TPOFF && kind == FK_S32)
+        return FK_TPOFF;
+    if (v->op == OP_GOTTPOFF && kind == FK_PC32)
+        return FK_GOTTPOFF;
+    if (v->op == OP_DTPOFF)
+        as_error(as, "@dtpoff is only supported in .quad");
+    else if (v->op == OP_TPOFF)
+        as_error(as, "@tpoff needs a sign-extended 32-bit displacement or immediate "
+                 "(not %%rip-relative)");
+    else
+        as_error(as, "@gottpoff needs a %%rip-relative displacement");
+    return -1;
+}
+
 /* ModRM, SIB and displacement for operand `op` as r/m, with reg field `regf`. */
 static int modrm_bytes(struct as *as, struct enc *e, const struct opnd *op, unsigned regf)
 {
@@ -519,6 +540,9 @@ static int modrm_bytes(struct as *as, struct enc *e, const struct opnd *op, unsi
             put_le(e, (uint64_t)d, 4);
             return 0;
         }
+        disp_kind = op_kind(as, disp_kind, &op->v);
+        if (disp_kind < 0)
+            return -1;
         add_fix(e, 4, disp_kind, &op->v);
         return 0;
     }
@@ -589,6 +613,8 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
         note_reg8(&e, &ops[plus_op].reg);
     }
     /* prefixes */
+    if (rm >= 0 && ops[rm].fs)
+        put(&e, 0x64);
     if (c->p66 || (c->sizes && size == 2))
         put(&e, 0x66);
     if (prefix)
@@ -627,10 +653,15 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
 
                 if (as_value_const(&ops[i].v))
                     put_le(&body, (uint64_t)ops[i].v.c, isz);
+                else if ((kind = op_kind(as, kind, &ops[i].v)) < 0)
+                    return -1;
                 else
                     add_fix(&body, isz, kind, &ops[i].v);
             }
         }
+        if (c->ops[0] == K_REL && c->nops == 1 &&
+            as_no_op(as, &ops[0].v, "a branch target") < 0)
+            return -1;
         if (c->ops[0] == K_REL && c->nops == 1)
             add_fix(&body, 4, FK_BRANCH, &ops[0].v);
         e.rex |= body.rex;
@@ -661,7 +692,8 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
     for (i = 0; i < e.nfix; i++) {
         int64_t pcadj = e.n - e.fix_off[i];
 
-        if (e.fix_kind[i] != FK_PC32 && e.fix_kind[i] != FK_BRANCH)
+        if (e.fix_kind[i] != FK_PC32 && e.fix_kind[i] != FK_BRANCH &&
+            e.fix_kind[i] != FK_GOTTPOFF)
             pcadj = 0;
         if (as_add_fix(as, start + (size_t)e.fix_off[i], e.fix_size[i], e.fix_kind[i], pcadj,
                        &e.fix_val[i]) < 0)
@@ -677,6 +709,8 @@ static int jump(struct as *as, const struct opnd *target, int cc)
     struct as_sec *sec = as_sec(as, as->cur);
     struct as_item *it;
 
+    if (as_no_op(as, &target->v, "a branch target") < 0)
+        return -1;
     if (target->v.add == NULL || target->v.sub != NULL) {
         as_error(as, "jump target must be a symbol plus a constant (not supported otherwise)");
         return -1;
@@ -733,6 +767,29 @@ static int lockable(const struct crow *c, const struct opnd *ops)
     return 0;
 }
 
+/* Operand combinations a row allows and slopas refuses: %fs with lea, which ignores it
+ * (GNU as warns), and @gottpoff outside the two instructions the psABI's initial-exec
+ * model has (a linker may rewrite them, so GNU as refuses the others too). */
+static int check_operands(struct as *as, const struct crow *c, const struct opnd *ops)
+{
+    unsigned i;
+
+    for (i = 0; i < c->nops; i++) {
+        if (ops[i].fs && as_name_eq(c->name, c->nlen, "lea")) {
+            as_error(as, "%%fs has no effect on lea");
+            return -1;
+        }
+        if (ops[i].kind != O_REG && ops[i].v.op == OP_GOTTPOFF &&
+            !((as_name_eq(c->name, c->nlen, "mov") || as_name_eq(c->name, c->nlen, "add")) &&
+              i == 0 && is_mem(&ops[0]) && is_gpr(&ops[1], 8))) {
+            as_error(as, "@gottpoff is only supported in movq and addq from memory to a "
+                     "register");
+            return -1;
+        }
+    }
+    return 0;
+}
+
 /* Tries the rows named [name, name+nlen) with the given suffix/condition. Returns 1
  * when one was encoded, 0 when none matched, -1 on error. */
 static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, int cc,
@@ -766,6 +823,8 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
                      "sub xadd xchg xor)");
             return -1;
         }
+        if (check_operands(as, c, ops) < 0)
+            return -1;
         if (c->ops[0] == K_REL && nops == 1 && c->opc[0] != 0xe8)
             return jump(as, &ops[0], c->cc ? cc : -1) < 0 ? -1 : 1;
         if (c->x87)

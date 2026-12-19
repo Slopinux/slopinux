@@ -389,6 +389,36 @@ xchgw %cx, (%rdx)            | 66 87 0a
 xchgl (%r12), %eax           | 41 87 04 24
 xchgq %rdi, 8(%rbx)          | 48 87 7b 08
 
+# the %fs segment override (64): the first prefix; every addressing form without %rip
+movq %fs:0, %rax             | 64 48 8b 04 25 00 00 00 00
+movq %fs:0, %r13             | 64 4c 8b 2c 25 00 00 00 00
+movl %fs:0, %ecx             | 64 8b 0c 25 00 00 00 00
+movw %fs:0, %ax              | 64 66 8b 04 25 00 00 00 00
+movb %fs:0, %al              | 64 8a 04 25 00 00 00 00
+movq %fs:-8, %r9             | 64 4c 8b 0c 25 f8 ff ff ff
+movq %fs:(%rax), %rbx        | 64 48 8b 18
+movq %rdx, %fs:8(%rax)       | 64 48 89 50 08
+movw %fs:8(%rbx,%r9,2), %r10w | 64 66 46 8b 54 4b 08
+movl $1, %fs:0x10(,%rcx,4)   | 64 c7 04 8d 10 00 00 00 01 00 00 00
+movq %fs: 0, %rax            | 64 48 8b 04 25 00 00 00 00
+movq %fs :0, %rax            | 64 48 8b 04 25 00 00 00 00
+movzbl %fs:-4, %eax          | 64 0f b6 04 25 fc ff ff ff
+xorw $0x1234, %fs:0x10(%r8)  | 64 66 41 81 70 10 34 12
+cmpb $0, %fs:(%rsp)          | 64 80 3c 24 00
+pushq %fs:0x28               | 64 ff 34 25 28 00 00 00
+popq %fs:(%r13)              | 64 41 8f 45 00
+sete %fs:(%rax)              | 64 0f 94 00
+call *%fs:(%rax)             | 64 ff 10
+jmp *%fs:8(%r9)              | 64 41 ff 61 08
+movdqu %fs:16(%rax), %xmm0   | 64 f3 0f 6f 40 10
+movups %xmm9, %fs:(%rax)     | 64 44 0f 11 08
+movsd %fs:0, %xmm0           | 64 f2 0f 10 04 25 00 00 00 00
+fldt %fs:(%rax)              | 64 db 28
+lock negw %fs:(%rax)         | 64 66 f0 f7 18
+lock addw $1, %fs:8          | 64 66 f0 83 04 25 08 00 00 00 01
+lock cmpxchgq %rcx, %fs:(%r8) | 64 f0 49 0f b1 08
+rep bsfw %fs:(%rax), %cx     | 64 66 f3 0f bc 08
+
 # the integer suffix L, which the system call numbers of slop_syscall.h have
 mov $11L, %eax               | b8 0b 00 00 00
 movl $0x1fL, %ecx            | b9 1f 00 00 00

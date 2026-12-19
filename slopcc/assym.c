@@ -393,6 +393,7 @@ int as_resolve_sym(struct as *as, struct as_sym *sym, struct as_value *out, unsi
     int depth = 0;
     int64_t c = 0;
 
+    out->op = OP_NONE;
     while (sym->kind == SK_EQU) {
         if (++depth > AS_MAX_EQU_DEPTH) {
             as_error_at(as, line, "symbol %s is defined in terms of itself or through more "
