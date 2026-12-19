@@ -949,13 +949,13 @@ def run(make):
         top = (screen_height-fit_h)//2
         check("fit reports the centred 2:1 image",
               console.wait_for(f"slopgfx: image {screen_width}x{fit_h} at 0,{top}".encode(), 5))
-        qmp.screendump(FIT_SCREENSHOT)
         check("fit preserves black bars, colour boundaries and the second row",
-              ppm_pixel(FIT_SCREENSHOT, 0, top-1) == (0, 0, 0) and
-              ppm_pixel(FIT_SCREENSHOT, screen_width//4-1, top) == (255, 0, 0) and
-              ppm_pixel(FIT_SCREENSHOT, screen_width//4, top) == (0, 255, 0) and
-              ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h-1) == (255, 255, 0) and
-              ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h) == (0, 0, 0))
+              capture_frame(qmp, FIT_SCREENSHOT, [
+                  (0, top-1, (0, 0, 0)),
+                  (screen_width//4-1, top, (255, 0, 0)),
+                  (screen_width//4, top, (0, 255, 0)),
+                  (0, top+fit_h-1, (255, 255, 0)),
+                  (0, top+fit_h, (0, 0, 0))], min(console.deadline, time.monotonic()+2)))
         console.type(b"slopgfx mode\n")
         check("fit releases the VT", console.wait_for(b"slopgfx: mode text", 10))
         console.type(b"slopgfx image /etc/slop/alpha.bmp --background abc; echo bad-bg=$?\n")
