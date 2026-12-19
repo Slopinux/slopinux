@@ -1932,7 +1932,7 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   fixes, after the merge of 14c at `8f817d1e`: 619 inputs, all the same, 601,053
   instructions, 8,698,203 bytes (270 s); with those of the second round: 619 inputs, all
   the same, 601,446 instructions, 8,701,211 bytes. After the merge of 14c at
-  `1ff66870`, which brought assembly input for `slopcc -E` (D-201): 619 inputs, all the
+  `1ff66870`, which brought assembly input for `slopcc -E` (D-214): 619 inputs, all the
   same, 602,125 instructions, 8,704,557 bytes, the four `.S` files all preprocessed by
   slopcc (until then `sigreturn.S` and `thread-start.S`, which write `$SLOP_SYS_clone`,
   went through GCC's preprocessor).
