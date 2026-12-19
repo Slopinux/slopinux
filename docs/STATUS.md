@@ -30,10 +30,16 @@ replayed), `slopcc-libc-compare` (123 objects, no new allowance),
 `slopcc-libc-compare-test` (23), `slopcc-build-check-test` (52), `slopcc-diff` (393 runs, 352
 sources; `MIN_RUNS` is 393), `slopas-diff` (718 of 718), `slopld-diff` (79 links, 26 runs
 identical; `MIN_LINKS` is 79), `slopcc-test` (422), `slopas-test` (6,612),
-`object-deps-test` (745 files), `decisions-check`. **FAIL: `slopcc-codegen-sources` and
-`slopcc-sema`, one of 393 runs each:** slopcc refuses `__atomic_load_n` and
-`__atomic_store_n` on the `volatile int` of `main`'s new `tests/rust/optional-init.c`
-(D-200, 14c's rule; docs/slopcc/README.md §15). Not fixed here; `make check` fails on it.
+`object-deps-test` (745 files), `decisions-check`. `slopcc-codegen-sources` and
+`slopcc-sema` failed on one of 393 runs each: slopcc refused `__atomic_load_n` and
+`__atomic_store_n` on the `volatile int` of `main`'s new `tests/rust/optional-init.c`.
+*Then 14f `e92b60c6`, 14g `81878b52` and 14h `ecdf1d24` (2026-12-19):* with 14c's fix
+(`1fd09fcb`), 14d's alignment of redeclared objects and 14h's check of the entry address.
+Every file of `build/slop/` stayed byte-identical, and no link is refused. All the suites
+above PASS again with the same counts, and now `slopcc-codegen-sources` (393 runs, all
+compiled), `slopcc-sema` (393 runs), `slopcc-sema-test` (852), `slopcc-codegen-test` (683)
+and `slopld-test` (848, 3 skipped). Not run locally: `slopcc-libc-math`, the fuzz suites,
+`slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six

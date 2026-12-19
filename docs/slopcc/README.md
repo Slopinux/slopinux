@@ -909,7 +909,7 @@ on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
 318 (3,646,072 tokens) on 14d's, 361 of 320 (3,673,490 tokens) on 14e's,
 365 of 324 (3,738,400 tokens) on 14f's, 362 of 321
 (3,617,768 tokens) on 14g's, 365 of 324 (3,609,530 tokens) on 14h's and 393 of 352
-(3,893,801 tokens) on 14i's. The literals of
+(3,894,164 tokens) on 14i's. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
@@ -2347,7 +2347,7 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register. Children run through `tests/slopcc/childrun.py`: no core dumps, and a time-out is reported as one (`test_run_selftest.py`, run after the programs) |
 | `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, a `.S` file refused by `-S` and `--dump-ir` without output (D-214), unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the section alignment and symbol offset, after assembling, of objects whose alignment one of several declarations asks for (22 shapes: `extern`, tentative, initialized, `const`, `static`, thread-local, block-scope `extern` and `static`), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
-| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 362 runs on 2026-12-19 on the 14f branch, 393 on 14i's with `main` merged again, one of them refused, §15) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`; `slopcc -c` writes the object slopas makes of it, §15) or is refused with "not supported yet" only, counted by reason; anything else fails |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 362 runs on 2026-12-19 on the 14f branch, 393 on 14i's with `main` merged again) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`; `slopcc -c` writes the object slopas makes of it, §15) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
@@ -4573,8 +4573,8 @@ functions GCC inlined, 233 unused header static functions. Relocations in the ob
 
 ### Results with `main` merged again (2026-12-19)
 
-With `main` at `76f6967a` and the final heads of 14f (`252240a2`), 14g (`c44a94b5`, which
-refuses assignments to `.`) and 14h (`d1a6d298`) merged; dev container, Rosetta unless said
+With `main` at `76f6967a`, 14f at `e92b60c6`, 14g at `81878b52` (which refuses assignments
+to `.`) and 14h at `ecdf1d24` merged; dev container, Rosetta unless said
 otherwise:
 
 | Target | Result |
@@ -4582,18 +4582,18 @@ otherwise:
 | `slopcc-libc` | PASS: 377 commands, 334 files hashed, 252 files replayed |
 | `slopcc-libc-compare` | PASS, no new allowance: 123 objects equal to GNU `as`'s; 549 defined and 2,020 undefined global symbols, 46 global objects, 206 named objects, 142 block-scope statics; 142 archive members, 946 index entries, 140 linked members, 1,014 global symbols of the programs; 853 functions GCC inlined, the other expected differences as above |
 | `slopcc-libc-compare-test`, `slopcc-build-check-test` | PASS: 23 and 52 cases |
-| `slopcc-test`, `slopas-test` | PASS: 422 and 6,612 checks |
-| `slopcc-diff` | PASS: 393 runs of 352 sources, 3,893,801 tokens, 4 `.S` objects |
+| `slopcc-test`, `slopcc-sema-test`, `slopcc-codegen-test` | PASS: 422, 852 and 683 checks |
+| `slopas-test`, `slopld-test` | PASS: 6,612 and 848 checks (3 of `slopld-test` skipped under Rosetta) |
+| `slopcc-diff` | PASS: 393 runs of 352 sources, 3,894,164 tokens, 4 `.S` objects |
 | `slopas-diff` | PASS: 718 of 718 objects the same (679 from `gcc -S`, 4 `.S` files, 35 code generator programs); nothing assembled assigns to `.` |
 | `slopld-diff` | PASS: 79 links, 78 with a `PT_TLS`, 26 runs identical |
-| `slopcc-codegen-sources`, `slopcc-sema` | **FAIL on one of 393 runs each**: `tests/rust/optional-init.c`, see below; the other 392 compile, and `slopcc -c` gives slopas's object for each |
-| libc-test under `qemu-x86_64`, default and debug | the slopcc and GCC builds fail the same checks (as above); one more, "joining workers releases their TLS and stack mappings", fails now and then in both (default build, four runs each: 1 slopcc, 2 GCC) |
+| `slopcc-codegen-sources` | PASS: 393 runs, all compiled; `slopcc -c` gives slopas's object for each |
+| `slopcc-sema` | PASS: 393 runs, 9,432 items of the sources and 479 of the cases equal to GCC's |
+| libc-test under `qemu-x86_64`, default and debug (run before the second merge of the day, which left every file of `build/slop/` byte-identical) | the slopcc and GCC builds fail the same checks (as above); one more, "joining workers releases their TLS and stack mappings", fails now and then in both (default build, four runs each: 1 slopcc, 2 GCC) |
 
-**Open, below this branch:** `main`'s new `tests/rust/optional-init.c` calls
-`__atomic_load_n` and `__atomic_store_n` on a `static volatile int`. slopcc refuses that: by
-D-200 (14c, `slopcc/sbuiltin.c`) the object of an `__atomic_*` builtin must be unqualified.
-The file is part of the optional Rust package's test only, not of sloplibc or libc-test.
-Not changed here.
+At first the last two suites failed on `main`'s new `tests/rust/optional-init.c`, which uses
+`__atomic_load_n` and `__atomic_store_n` on a `volatile int`; since 14c's `1fd09fcb` the
+`__atomic_*` builtins accept `volatile` objects (D-200).
 
 ### Results (2026-12-13)
 
