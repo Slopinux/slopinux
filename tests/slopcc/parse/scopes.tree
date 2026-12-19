@@ -1,0 +1,42 @@
+define 3: struct s@3 (scope: parameters 3)
+  member 3 x: int
+definition 3 def: function(p: struct s@3) returning void
+  block 4
+    implicit 4 __func__: static array[4] of const char
+      = "def"
+    var 5 q: struct s@3
+      = p@3
+var 7 r: struct s@7
+define 8: struct t@8 (scope: parameters 8)
+  member 8 y: int
+function 8 proto: function(p: pointer to struct t@8) returning void
+var 9 u: pointer to struct t@9
+definition 10 stmts: function(n: int) returning int
+  block 11
+    implicit 11 __func__: static array[6] of const char
+      = "stmts"
+    define 12: enum @12 (scope: statement 12)
+      enumerator 12 E1 = 1
+    if 12: sizeof(enum @12)
+      then:
+        expr 13: (n@10 = E1@12)
+    define 14: struct w@14 (scope: statement 14)
+      member 14 z: int
+    for 14
+      init:
+        var 14 v: struct w@14
+          = {1}
+      cond: v@14.z
+      step: (v@14.z = 0)
+      body:
+        expr 15: (n@10 = v@14.z)
+    define 17: struct x@17 (scope: statement 17)
+      member 17 c: char
+    while 16: n@10
+      expr 17: (n@10 = sizeof(struct x@17))
+    block 18
+      define 19: struct y@19
+        member 19 b: int
+      var 19 k: struct y@19
+      expr 20: (k@19.b = n@10)
+    return 22: n@10

@@ -1,0 +1,372 @@
+struct in@7: size 12, align 4
+  member 7 x: int @0
+  member 7 y: int @4
+  member 7 z: int @8
+declaration 7: struct in@7
+struct out@8: size 16, align 4
+  member 8 in: struct in@7 @0
+  member 8 w: int @12
+declaration 8: struct out@8
+struct (anonymous)@9: size 8, align 4
+  member 9 a: int @0
+  member 9 b: int @4
+struct (anonymous)@9: size 8, align 4
+  member 9 x: int @0
+  member 9 y: int @4
+union u2@9: size 8, align 8
+  member 9 s: struct @9 @0
+  member 9 t: struct @9 @0
+  member 9 l: long @0
+  member 9 c: array[8] of char @0
+declaration 9: union u2@9
+struct bf@10: size 8, align 4
+  member 10 a: int @0.0:3
+  member 10 b: int @0.3:5
+  member 10 c: int @4
+declaration 10: struct bf@10
+struct hasu@11: size 16, align 8
+  member 11 k: int @0
+  member 11 u: union u2@9 @8
+declaration 11: struct hasu@11
+struct str@12: size 12, align 4
+  member 12 s: array[6] of char @0
+  member 12 n: int @8
+declaration 12: struct str@12
+struct a@13: size 16, align 4
+  member 13 in: struct in@7 @0
+  member 13 k: int @12
+declaration 13: struct a@13
+struct b@14: size 20, align 4
+  member 14 a: struct a@13 @0
+  member 14 m: int @16
+declaration 14: struct b@14
+union (anonymous)@15: size 8, align 8
+  member 15 p: int @0
+  member 15 q: long @0
+union nest@15: size 8, align 8
+  member 15 i: int @0
+  member 15 v: union @15 @0
+declaration 15: union nest@15
+struct a2@16: size 16, align 4
+  member 16 k: int @0
+  member 16 in: struct in@7 @4
+declaration 16: struct a2@16
+struct c2@17: size 20, align 4
+  member 17 a: struct a2@16 @0
+  member 17 m: int @16
+declaration 17: struct c2@17
+struct (anonymous)@18: size 16, align 4
+  member 18 a: int @0
+  member 18 in: struct in@7 @4
+union u3@18: size 16, align 8
+  member 18 s: struct @18 @0
+  member 18 l: long @0
+declaration 18: union u3@18
+union ow@19: size 8, align 8
+  member 19 u: union u2@9 @0
+  member 19 d: array[8] of char @0
+declaration 19: union ow@19
+struct sw@20: size 16, align 4
+  member 20 a: struct str@12 @0
+  member 20 m: int @12
+declaration 20: struct sw@20
+struct a8@21: size 44, align 4
+  member 21 k: array[8] of int @0
+  member 21 in: struct in@7 @32
+declaration 21: struct a8@21
+struct c8@22: size 52, align 4
+  member 22 p: int @0
+  member 22 q: int @4
+  member 22 a: struct a8@21 @8
+declaration 22: struct c8@22
+var 25 s1: struct out@8 [external, static, definition]
+  init @0: int
+    int 7: int = 7
+var 26 s2: struct out@8 [external, static, definition]
+  init @8: int
+    int 5: int = 5
+var 27 s3: array[2] of array[2] of int [external, static, definition]
+  init @0: int
+    int 1: int = 1
+var 28 s26: array[2] of array[3] of int [external, static, definition]
+  init @12: int
+    int 1: int = 1
+  init @16: int
+    int 5: int = 5
+var 29 s20: struct out@8 [external, static, definition]
+  init @12: int
+    int 4: int = 4
+  init @4: int
+    int 2: int = 2
+  init @8: int
+    int 3: int = 3
+var 31 s4: struct out@8 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @8: int
+    int 3: int = 3
+  init @4: int
+    int 5: int = 5
+var 32 twice: array[2] of int [external, static, definition]
+  init @4: int
+    int 2: int = 2
+  init @0: int
+    int 3: int = 3
+var 34 s5: union u2@9 [external, static, definition]
+  init @4: int
+    int 2: int = 2
+var 35 s6: union u2@9 [external, static, definition]
+  init @4: int
+    int 2: int = 2
+var 36 s7: union u2@9 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+var 37 s8: union u2@9 [external, static, definition]
+  init @4: int
+    int 2: int = 2
+var 38 s10: union u2@9 [external, static, definition]
+  init @1: char
+    convert assign: char = 2
+      int 2: int = 2
+var 39 s11: union u2@9 [external, static, definition]
+  init @0: int
+    int 9: int = 9
+var 40 s12: union u2@9 [external, static, definition]
+  init @0: array[8] of char
+    string "ab": array[3] of char lvalue
+var 41 s24: union u2@9 [external, static, definition]
+  init @0: array[8] of char
+    string "ab": array[3] of char lvalue
+var 42 s25: union u2@9 [external, static, definition]
+  init @4: int
+    int 2: int = 2
+  init @0: int
+    int 7: int = 7
+var 43 u4: union u2@9 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+var 44 s14: struct hasu@11 [external, static, definition]
+  init @8: int
+    int 5: int = 5
+var 45 s15: struct hasu@11 [external, static, definition]
+  init @8: int
+    int 5: int = 5
+var 46 n2: union nest@15 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+var 47 n3: union nest@15 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+var 49 z1: union u3@18 [external, static, definition]
+  init @4: int
+    int 7: int = 7
+var 51 ow1: union ow@19 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+var 52 ow2: union ow@19 [external, static, definition]
+  init @4: int
+    int 2: int = 2
+var 54 s13: struct bf@10 [external, static, definition]
+  init @0.0:3: int
+    int 2: int = 2
+  init @4: int
+    int 3: int = 3
+  init @0.3:5: int
+    int 3: int = 3
+var 56 s16: struct str@12 [external, static, definition]
+  init @0: array[6] of char
+    string "ab": array[3] of char lvalue
+var 57 s17: struct str@12 [external, static, definition]
+  init @0: array[6] of char
+    string "abcde": array[6] of char lvalue
+  init @1: char
+    convert assign: char = 120
+      char: int = 120
+var 58 s18: array[2] of struct str@12 [external, static, definition]
+  init @0: array[6] of char
+    string "ab": array[3] of char lvalue
+  init @8: int
+    int 1: int = 1
+var 60 s19: array[4] of int [external, static, definition]
+  init @12: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+struct (anonymous)@62: size 8, align 4
+  member 62 a: int @0
+  member 62 b: int @4
+union (anonymous)@62: size 8, align 8
+  member 62 (anonymous): struct @62 @0
+  member 62 l: long @0
+var 62 an1: union @62 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+struct (anonymous)@63: size 8, align 4
+  member 63 n: int @0
+  member 63 o: int @4
+struct (anonymous)@63: size 12, align 4
+  member 63 m: int @0
+  member 63 (anonymous): struct @63 @4
+var 63 an2: struct @63 [external, static, definition]
+  init @8: int
+    int 3: int = 3
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 4: int = 4
+var 65 e1: struct out@8 [external, static, definition]
+  init @4: int
+    int 2: int = 2
+  init @0: int
+    int 7: int = 7
+var 66 e2: array[2] of array[2] of int [external, static, definition]
+  init @4: int
+    int 4: int = 4
+  init @0: int
+    int 1: int = 1
+var 67 e3: union u2@9 [external, static, definition]
+  init @0: int
+    int 5: int = 5
+var 68 e4: struct out@8 [external, static, definition]
+  init @8: int
+    int 3: int = 3
+  init @0: int
+    int 7: int = 7
+  init @4: int
+    int 8: int = 8
+function 70 f: function(int) returning int [external]
+definition 72 autos: function(t: struct in@7, av: struct a@13, v: union u2@9, av2: struct a2@16, sv: struct str@12, av8: struct a8@21) returning void [external]
+  param 72 t: struct in@7
+  param 72 av: struct a@13
+  param 72 v: union u2@9
+  param 72 av2: struct a2@16
+  param 72 sv: struct str@12
+  param 73 av8: struct a8@21
+  block 74
+    implicit 74 __func__: array[6] of const char [none, static, definition]
+      init @0: array[6] of const char
+        string "autos": array[6] of char lvalue
+    var 76 a2: array[1] of int [none, automatic, definition]
+      init @0: int
+        int 2: int = 2
+    var 77 a3: struct out@8 [none, automatic, definition]
+      init @0: int
+        int 7: int = 7
+    var 78 a4: struct out@8 [none, automatic, definition]
+      init @0: int
+        call: int
+          convert function: pointer to function(int) returning int
+            name f@70: function(int) returning int
+          int 4: int = 4
+      init @4: int
+        int 5: int = 5
+    var 79 a5: union u2@9 [none, automatic, definition]
+      init @4: int
+        int 2: int = 2
+    var 81 o1: struct out@8 [none, automatic, definition]
+      init @0: struct in@7
+        name t@72: struct in@7 lvalue
+      init @4: int
+        int 9: int = 9
+    var 82 o2: struct out@8 [none, automatic, definition]
+      init @0: struct in@7
+        name t@72: struct in@7 lvalue
+    var 84 b1: struct b@14 [none, automatic, definition]
+      init @0: struct a@13
+        name av@72: struct a@13 lvalue
+      init @0: struct in@7 zero-fill
+      init @0: int
+        int 7: int = 7
+    var 85 b2: struct b@14 [none, automatic, definition]
+      init @0: struct a@13
+        name av@72: struct a@13 lvalue
+      init @0: struct in@7 zero-fill
+      init @4: int
+        int 8: int = 8
+    var 87 x1: struct c2@17 [none, automatic, definition]
+      init @0: struct a2@16
+        name av2@72: struct a2@16 lvalue
+      init @0: int
+        int 5: int = 5
+      init @16: int
+        int 9: int = 9
+      init @4: struct in@7 zero-fill
+      init @4: int
+        int 7: int = 7
+    var 90 x8: struct c8@22 [none, automatic, definition]
+      init @8: struct a8@21
+        name av8@73: struct a8@21 lvalue
+      init @8: int
+        int 0: int = 0
+      init @12: int
+        int 1: int = 1
+      init @16: int
+        int 2: int = 2
+      init @20: int
+        int 3: int = 3
+      init @24: int
+        int 4: int = 4
+      init @28: int
+        int 5: int = 5
+      init @32: int
+        int 6: int = 6
+      init @36: int
+        int 7: int = 7
+      init @40: struct in@7 zero-fill
+      init @40: int
+        int 8: int = 8
+    var 94 x2: struct sw@20 [none, automatic, definition]
+      init @0: struct str@12
+        name sv@72: struct str@12 lvalue
+      init @0: array[6] of char zero-fill
+      init @0: array[6] of char
+        string "ab": array[3] of char lvalue
+    var 95 b3: struct b@14 [none, automatic, definition]
+      init @0: struct a@13
+        name av@72: struct a@13 lvalue
+      init @0: struct in@7
+        name t@72: struct in@7 lvalue
+    struct (anonymous)@97: size 8, align 8
+      member 97 u: union u2@9 @0
+    var 97 w1: struct @97 [none, automatic, definition]
+      init @0: array[8] of char
+        string "ab": array[3] of char lvalue
+    struct (anonymous)@98: size 8, align 8
+      member 98 u: union u2@9 @0
+    var 98 w2: struct @98 [none, automatic, definition]
+      init @0: int
+        int 1: int = 1
+    var 100 h1: struct hasu@11 [none, automatic, definition]
+      init @8: union u2@9
+        name v@72: union u2@9 lvalue
+      init @12: int
+        int 2: int = 2
+    var 101 h2: struct hasu@11 [none, automatic, definition]
+      init @8: long
+        convert assign: long = 5
+          int 5: int = 5
+    var 103 h3: struct hasu@11 [none, automatic, definition]
+      init @8: union u2@9
+        name v@72: union u2@9 lvalue
+      init @12: int
+        int 2: int = 2
+    var 105 c1: struct out@8 [none, automatic, definition]
+      init @0: struct out@8
+        compound-literal: struct out@8 lvalue
+          init @0: int
+            int 7: int = 7
+    var 107 c2: array[2] of struct hasu@11 [none, automatic, definition]
+      init @0: struct hasu@11
+        compound-literal: struct hasu@11 lvalue
+          init @8: union u2@9
+            name v@72: union u2@9 lvalue
+          init @12: int
+            int 2: int = 2
+      init @16: struct hasu@11
+        compound-literal: struct hasu@11 lvalue
+          init @12: int
+            int 2: int = 2

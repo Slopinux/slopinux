@@ -1,0 +1,128 @@
+var 7 ip: pointer to int [external, static, definition]
+var 8 fp: pointer to function(void) returning int [external, static, definition]
+function 9 f: function(void) returning int [external]
+var 10 p0: pointer to int [external, static, definition]
+  init @0: pointer to int
+    convert null: pointer to int
+      int 0: int = 0
+var 11 p1: pointer to int [external, static, definition]
+  init @0: pointer to int
+    convert null: pointer to int
+      cast: pointer to void
+        int 0: int = 0
+var 12 p2: pointer to int [external, static, definition]
+  init @0: pointer to int
+    convert null: pointer to int
+      cast: pointer to void
+        binary -: int = 0
+          int 1: int = 1
+          int 1: int = 1
+var 13 p3: pointer to int [external, static, definition]
+  init @0: pointer to int
+    convert assign: pointer to int
+      cast: pointer to void
+        cast: pointer to void
+          int 0: int = 0
+var 14 p4: pointer to int [external, static, definition]
+  init @0: pointer to int
+    convert assign: pointer to int
+      cast: pointer to void
+        cast: pointer to char
+          int 0: int = 0
+var 15 q1: pointer to function(void) returning int [external, static, definition]
+  init @0: pointer to function(void) returning int
+    convert null: pointer to function(void) returning int
+      cast: pointer to void
+        int 0: int = 0
+var 16 q2: pointer to function(void) returning int [external, static, definition]
+  init @0: pointer to function(void) returning int
+    convert null: pointer to function(void) returning int
+      cast: pointer to void
+        int 0: int = 0
+definition 18 use: function(c: int) returning void [external]
+  param 18 c: int
+  block 19
+    implicit 19 __func__: array[4] of const char [none, static, definition]
+      init @0: array[4] of const char
+        string "use": array[4] of char lvalue
+    expr 20
+      assign =: int
+        name c@18: int lvalue
+        binary ==: int
+          name ip@7: pointer to int lvalue
+          convert null: pointer to int
+            cast: pointer to void
+              int 0: int = 0
+    expr 21
+      assign =: int
+        name c@18: int lvalue
+        binary ==: int
+          convert pointer: pointer to void
+            name ip@7: pointer to int lvalue
+          cast: pointer to void
+            cast: pointer to void
+              int 0: int = 0
+    expr 22
+      assign =: int
+        name c@18: int lvalue
+        binary ==: int
+          convert function: pointer to function(void) returning int
+            name f@9: function(void) returning int
+          convert null: pointer to function(void) returning int
+            cast: pointer to void
+              int 0: int = 0
+    expr 23
+      assign =: int
+        name c@18: int lvalue
+        binary !=: int
+          convert function: pointer to function(void) returning int
+            name f@9: function(void) returning int
+          convert null: pointer to function(void) returning int
+            int 0: long = 0
+    expr 24
+      assign =: int
+        name c@18: int lvalue
+        generic: int = 1
+          cond: pointer to int
+            name c@18: int lvalue
+            name ip@7: pointer to int lvalue
+            convert null: pointer to int
+              cast: pointer to void
+                int 0: int = 0
+          selected:
+            int 1: int = 1
+    expr 25
+      assign =: int
+        name c@18: int lvalue
+        generic: int = 2
+          cond: pointer to void
+            name c@18: int lvalue
+            convert pointer: pointer to void
+              name ip@7: pointer to int lvalue
+            cast: pointer to void
+              cast: pointer to void
+                int 0: int = 0
+          selected:
+            int 2: int = 2
+    expr 26
+      assign =: pointer to function(void) returning int
+        name fp@8: pointer to function(void) returning int lvalue
+        cond: pointer to function(void) returning int
+          name c@18: int lvalue
+          name fp@8: pointer to function(void) returning int lvalue
+          convert null: pointer to function(void) returning int
+            cast: pointer to void
+              binary -: int = 0
+                int 1: int = 1
+                int 1: int = 1
+    expr 27
+      assign =: pointer to int
+        name ip@7: pointer to int lvalue
+        convert assign: pointer to int
+          cond: pointer to void
+            name c@18: int lvalue
+            cast: pointer to void
+              cast: pointer to void
+                int 0: int = 0
+            convert pointer: pointer to void
+              name ip@7: pointer to int lvalue

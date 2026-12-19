@@ -1,0 +1,4 @@
+tests/slopcc/cases/inc/dollar.h:1: error: '$' in an identifier is not supported
+tests/slopcc/cases/inc/dollar.S:1: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-not-c-dollar.c.in:5: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-not-c-dollar.c.in:6: error: '$' in an identifier is not supported

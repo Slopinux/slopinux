@@ -377,7 +377,9 @@ pub fn fetch_all(
                         let line = format!("{}: {}", entry.name, w);
                         if !shown.contains(&line) {
                             if warnings {
-                                progress::write_stderr(format!("warning: {}\n", line).as_bytes());
+                                progress::write_stderr(
+                                    format!("warning: {}\n", crate::display::line(&line)).as_bytes(),
+                                );
                             }
                             shown.push(line);
                         }
