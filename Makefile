@@ -3168,13 +3168,13 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 # archived and linked by slopcc, slopas, sloparc and slopld; default and debug allocator.
 run-test-libc-slopcc: $(SLOPCC_LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 run-test-libc-slopcc-debug: $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test-debug, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
