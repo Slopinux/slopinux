@@ -53,7 +53,8 @@ purpose and is not renumbered.*
       variadic macro called with no variable arguments, signed overflow and too-large
       constants in `#if`, directives inside macro arguments, backslash-space-new-line),
       slopcc reports an error. A source that needs one of these is a finding to report,
-      not a reason to relax slopcc silently.
+      not a reason to relax slopcc silently. (Narrowed by D-201: `$` before a name in
+      assembly input.)
   15. `__DATE__` and `__TIME__` stay fixed to the epoch values; `SOURCE_DATE_EPOCH` is
       not followed.
   16. No default include directories; recipes pass the paths explicitly.
@@ -142,3 +143,61 @@ purpose and is not renumbered.*
   what they use). `make check` gains `slopcc-test`, `slopcc-diff` and `slopcc-fuzz`;
   `repro-check` and `make analyze` cover slopcc. The 14a differential test uses the
   build compiler (`$(CC) -E`) with the real build's options as the reference.
+
+---
+
+## D-201 — slopcc preprocesses assembly sources (`.S`)
+
+- **Date:** 2026-12-19 · **Status:** the three owner decisions below are
+  **owner-approved**; the rest is the agent's choice, awaiting the owners.
+- **Problem:** since the thread library on `main`, sloplibc's `sigreturn.S` and
+  `thread-start.S` write `$SLOP_SYS_clone`: the immediate sign directly before a macro.
+  `slopcc -E`, which prepares `.S` files for `slopas`, read every input as C and refused
+  that `$` (D-095 item 14). It also did not define `__ASSEMBLER__`, so `slop_syscall.h`,
+  which both files include, gave its C functions to the assembler. D-200, recorded in the
+  parser's pull request, is the general decision that the toolchain gains the
+  thread-related features Slopinux's sources use.
+- **Owner decisions** (relayed by the project member who forwards the owners' decisions,
+  2026-12-19):
+  1. slopcc recognises assembly input by the `.S` suffix of the main file, and the mode
+     applies to the files it includes too, as in GCC. There is no `-x` option, and no
+     build rule or command form changes.
+  2. slopcc predefines `__ASSEMBLER__` as 1 in that mode, and only in that mode.
+  3. In assembly input only, a `$` directly before an identifier is a token of its own
+     and the identifier is an ordinary identifier subject to macro expansion, with no
+     space inserted between `$` and the expansion in the `-E` output. `a$b`, `a$`, `1$`,
+     `x$N` and an invalid `$ ## x` paste stay refused there; in C input nothing changes.
+- **Relation to D-095 item 14:** this narrows "`$` in identifiers is an error" for
+  assembly input only. For C the item stays in force as it is.
+- **The agent's choices, awaiting the owners** (GCC is 16.2.1):
+  1. *Suffix:* exactly `.S`, compared with case. `.s`, `.sx` and everything else is C.
+     Alternative: also `.sx`, which GCC treats like `.S`.
+  2. *Includes:* the main file decides for the whole translation unit. A `.h` included
+     from a `.S` is read in assembly mode; a `.S` included from a `.c` is read as C.
+     Alternative: decide for each file by its own name (GCC does not).
+  3. *`$` before a number* (`$134`) is accepted in assembly input, because
+     `thread-start.S` has `mov $134, %edi`. It was refused like `$NAME`. There is no
+     alternative that leaves the source as it is.
+  4. *`$$N` and `$$1`* are accepted: the second `$` is directly before a name or number,
+     and `$$` alone was never refused. Alternative: refuse a `$` after a `$`.
+  5. *`$N$N` and `1$N`* are refused, because the second `$` follows an identifier or
+     number (decision 3's `x$N`). Alternative: accept them, as GCC does.
+  6. *`$` before a literal with a prefix* (`$L"x"`) stays refused: what follows is not an
+     identifier. Alternative: accept it, as GCC does.
+  7. *`$` in `#if`, `#elif`, `#define`, `#undef` and `#ifdef` names* stays an error, as in
+     GCC; only the text differs from C input (`invalid token in #if expression`, `macro
+     names must be identifiers`). There was no reason to build anything else.
+  8. *Other predefined macros* are the same as for C. Alternative: follow GCC, which for a
+     `.S` file does not define `__STDC_VERSION__` and does define `linux` and `unix`.
+  9. *Not built*, because no Slopinux source needs them; GCC accepts all three in a `.S`
+     file: lines such as `# comment` that are not directives, a lone `'`, and `#y` in a
+     function-like macro where `y` is not a parameter. They are the same errors as in C.
+     Alternative: accept them in assembly input.
+- **Why:** `$` is AT&T syntax for an immediate operand and never part of a name in
+  Slopinux's assembly, so the reason for item 14 (no silent split of one identifier into
+  several tokens) does not apply there. The file name already says which language it is.
+- **Consequences:** `pp->assembly` (`slopcc/pp.h`) is set from the main file's name and
+  reaches the lexer, the `##` check, the `-E` writer and the predefined macros. The `-E`
+  output of a `.S` file reads back as the same tokens only as assembly, so under a `.S`
+  name. `slopcc-diff` covers the `.S` files of the build, tokens and objects
+  (docs/slopcc/README.md §5).

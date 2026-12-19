@@ -494,11 +494,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/slopcc/README.md §5) — the slopcc preprocessor. `slopcc-test` runs every
-  `tests/slopcc/cases/*.c.in` through `slopcc -E` and its UBSan trap build
+  `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-201) through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case
-  back (its `-E` output preprocessed again must give the same tokens), checks that the
+  back (its `-E` output preprocessed again must give the same tokens), compares the lines
+  of every accepted `*.S` case with `$(CC) -E -P`, checks that the
   `-E` output of the `trigraph-splice` and `trigraph-file-name` cases (the latter has every
   trigraph a line splice can leave in a `#line` file name and `__FILE__`) preprocessed again
   by slopcc and by `$(CC) -E` with the build's `CFLAGS` keeps every literal's value and the
@@ -511,16 +512,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   replacement-list overflow guard cannot be reached, docs/slopcc/README.md §4) and a FIFO and a
   directory as include files. docs/slopcc/README.md §5 maps every paragraph of C17 6.10 to its
   cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
-  every ELF-audit stamp gives the compile command of every C object of every audited
+  every ELF-audit stamp gives the compile command of every C and `.S` object of every audited
   binary; each source is preprocessed by `$(CC) -E` with that command's options and
   by `slopcc -E` with its `-I`/`-D`/`-U` options, and the token sequences must be
-  equal (white space and line markers ignored). It fails if a C source of a component
-  is compiled by no audited binary (four listed exceptions), or if there are fewer
+  equal (white space and line markers ignored); a `.S` file must also give the same object,
+  byte for byte, after `slopcc -E -P` as without it. It fails if a C or `.S` source of a
+  component is compiled by no audited binary (five listed exceptions), or if there are fewer
   runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
   in-process): interface checks (nesting limit of the push functions, the expansion
   limit with a 1 GiB arena), the sources unchanged without error, then 12,000
   generated inputs (token soup, splices that leave a trigraph in a literal, runaway
-  expansions, deep nesting, mutated sources)
+  expansions, deep nesting, mutated sources; half of the token soup is assembly source)
   under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
   when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
   their number equals the error count, a 30 s per-input budget, that the `-E` output
