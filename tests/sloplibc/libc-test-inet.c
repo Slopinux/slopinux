@@ -8,6 +8,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <net/if.h>
+#include <netdb.h>
+#include <sys/stat.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <stddef.h>
@@ -563,8 +565,47 @@ static void test_getrandom(void)
            "getrandom into a NULL buffer fails with EFAULT");
 }
 
+static void test_lookup(void)
+{
+    struct addrinfo hints = {.ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST};
+    struct addrinfo *list = NULL;
+    expect(getaddrinfo("::1", "443", &hints, &list) == 0 && list &&
+           list->ai_family == AF_INET6 && list->ai_protocol == IPPROTO_TCP &&
+           list->ai_addrlen == sizeof(struct sockaddr_in6) && !list->ai_next &&
+           ((struct sockaddr_in6 *)list->ai_addr)->sin6_port == htons(443) &&
+           ((struct sockaddr_in6 *)list->ai_addr)->sin6_addr.s6_addr[15] == 1,
+           "numeric IPv6 stream lookup");
+    freeaddrinfo(list);
+    expect(getaddrinfo("example.invalid", NULL, &hints, &list) == EAI_NONAME && !list &&
+           getaddrinfo("127.0.0.1", "65536", &hints, &list) == EAI_SERVICE && !list &&
+           *gai_strerror(EAI_SERVICE), "numeric-only lookup rejects names and invalid ports");
+    hints.ai_flags = AI_PASSIVE;
+    expect(getaddrinfo(NULL, "0", &hints, &list) == 0 && list && list->ai_next &&
+           ((struct sockaddr_in *)list->ai_addr)->sin_addr.s_addr == 0 &&
+           list->ai_next->ai_family == AF_INET6, "passive wildcard addresses");
+    freeaddrinfo(list);
+    if (!libc_test_is_init)
+        return;
+    list = NULL;
+    int made = mkdir("/etc", 0755) == 0;
+    const char hosts[] = "192.0.2.1 r4.test\n2001:db8::1 r4.test\n";
+    int fd = open("/etc/hosts", O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) {
+        expect(0, "create guest hosts fixture");
+        return;
+    }
+    hints.ai_flags = 0;
+    expect(write(fd, hosts, sizeof hosts - 1) == sizeof hosts - 1 && close(fd) == 0 &&
+           getaddrinfo("r4.test", NULL, &hints, &list) == 0 && list &&
+           list->ai_family == AF_INET && list->ai_next && list->ai_next->ai_family == AF_INET6 &&
+           !list->ai_next->ai_next, "Rust-style stream hints resolve guest hosts in order");
+    freeaddrinfo(list);
+    expect(unlink("/etc/hosts") == 0 && (!made || rmdir("/etc") == 0), "remove guest hosts");
+}
+
 void test_inet(void)
 {
+    test_lookup();
     test_getrandom();
     test_byte_order();
     test_pton4();

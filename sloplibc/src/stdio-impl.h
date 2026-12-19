@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include "mutex.h"
 
 /* Stream flags. */
 #define SLOP_F_READ    0x01u /* opened for reading */
@@ -22,15 +23,19 @@ enum slop_file_state {
 struct slop_file {
     int fd;
     unsigned int flags;
-    enum slop_file_state state;
+    _Atomic enum slop_file_state state; /* flush-all can skip a blocked reader */
     unsigned char *buf; /* NULL with cap 0: unbuffered */
     size_t cap;
     size_t pos;
     size_t len;
     struct slop_file *next; /* list of open streams, for fflush(NULL) and exit */
+    struct slop_mutex lock;
 };
 
-/* Writes n bytes through the stream's buffer; returns how many were accepted. */
+void slop_stream_lock(FILE *stream);
+
+/* Caller holds the stream lock for the entire operation, including all
+ * fragments of a formatted conversion. Returns the bytes accepted. */
 size_t slop_stdio_write(FILE *f, const void *data, size_t n);
 
 #endif

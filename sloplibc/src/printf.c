@@ -519,7 +519,10 @@ int vfprintf(FILE *stream, const char *fmt, va_list ap)
 {
     struct sink s = {stream, NULL, 0, 0, 0, 0};
 
-    return format(&s, fmt, ap);
+    slop_stream_lock(stream);
+    int ret = format(&s, fmt, ap);
+    slop_mutex_unlock(&stream->lock);
+    return ret;
 }
 
 int vprintf(const char *fmt, va_list ap)

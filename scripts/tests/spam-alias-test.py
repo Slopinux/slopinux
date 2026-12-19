@@ -179,6 +179,11 @@ def test(c, name="default"):
         ("changed directory mode", lambda: (tree / "lib").chmod(0o700)),
         ("changed nested mode", lambda: (aliases / "engine@1.0.0/lib").chmod(0o750)),
     ]
+    root_mismatch = {
+        "missing directory": f"missing or unmanaged active paths in {aliases}/launch@1.0.0/: missing entry lib",
+        "extra top entry": f"missing or unmanaged active paths in {aliases}/launch@1.0.0/: unexpected entry extra",
+        "extra nested entry": f"missing or unmanaged active paths in {aliases}/launch@1.0.0/lib/: unexpected entry extra",
+    }
     for label, change in tampering:
         restore()
         change()
@@ -187,6 +192,8 @@ def test(c, name="default"):
                      ("remove", "launch@2.0.0"), ("install", engine2, "--key", key)]:
             error = json.loads(run(*args, status=1).stderr)["error"]
             assert error["code"] == "modified", (label, args, error)
+            if args == ("check",) and label in root_mismatch:
+                assert root_mismatch[label] in error["message"], (label, error)
         assert snapshot(state) == after, label
         if label != "extra alias":  # verify checks the entries of one version
             spec = "engine@1.0.0" if "nested mode" in label else "launch@1.0.0"

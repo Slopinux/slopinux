@@ -42,7 +42,8 @@ static void emit(struct service *svc, const char *stream, const char *data,
 {
     if (len == 0)
         return;
-    logfwd_record(svc->name, (int)svc->pid, stream, data, len);
+    logfwd_record_identity(svc->name, (int)svc->pid, stream, svc->uid, svc->gid,
+                           data, len);
     if (svc->console) {
         char prefix[SLOP_NAME_MAX + 4];
         int n = snprintf(prefix, sizeof prefix, "[%s] ", svc->name);
@@ -431,7 +432,7 @@ static void child_fail(struct service *svc, const char *what, int error)
 /*
  * Child side of a unit with user = NAME. HOME/USER/LOGNAME/SHELL replace PID 1's
  * root environment with the resolved passwd entry, then the identity is dropped in
- * the order initgroups (which calls setgroups), setgid, setuid. Any failure exits the
+ * the order setgroups (load-time snapshot), setgid, setuid. Any failure exits the
  * child; it never falls back to running as root (D-050).
  */
 static void child_set_identity_environment(struct service *svc)
@@ -452,7 +453,9 @@ static void child_drop_identity(struct service *svc)
 {
     if (!svc->has_user)
         return;
-    if (initgroups(svc->user, svc->gid) != 0)
+    if (svc->group_count <= 0)
+        child_fail(svc, "initgroups", svc->group_error);
+    if (setgroups((size_t)svc->group_count, svc->groups) != 0)
         child_fail(svc, "initgroups", errno);
     if (setgid(svc->gid) != 0)
         child_fail(svc, "setgid", errno);
