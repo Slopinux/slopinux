@@ -3151,6 +3151,12 @@ The maintainer's review of 2026-12-19 found that an assignment to `.` (`. = .+8`
 (D-142 choice 41); reading `.` is unchanged. `slopas-test` PASS (6,612 checks, 7,158 with
 GNU `as`), `slopas-diff` PASS (622 inputs, 611,945 instructions, 8,769,595 bytes, all the
 same), `slopas-fuzz` PASS (10,000 programs the same as GNU `as`; 12,000 UBSan inputs).
+After the merge of 14c at `1fd09fcb` (`volatile` objects in the atomic builtins):
+`slopcc-sema` (362 runs of 321 sources without diagnostics, 8,297 items of the sources and
+479 of the cases equal to GCC's, 235 wrong programs rejected by both), `slopcc-sema-test`
+(836 checks), `slopcc-test` (422), `slopas-test` (6,612), `slopas-diff` (622 inputs,
+611,964 instructions, 8,769,758 bytes, all the same), `object-deps-test` and
+`decisions-check` PASS.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #14 part 8 (slopcc 14h, D-141, [docs/slopcc/README.md](slopcc/README.md) §12):** the

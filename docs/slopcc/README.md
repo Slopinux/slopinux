@@ -2816,7 +2816,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   slopcc (until then `sigreturn.S` and `thread-start.S`, which write `$SLOP_SYS_clone`,
   went through GCC's preprocessor). After the merge of 14c at `ac94fe12` and with
   assignments to `.` refused: 622 inputs, all the same, 611,945 instructions, 8,769,595
-  bytes.
+  bytes. After the merge of 14c at `1fd09fcb`: 622 inputs, all the same, 611,964
+  instructions, 8,769,758 bytes.
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
