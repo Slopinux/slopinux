@@ -9,11 +9,17 @@ the 14c branch merged in: `_Thread_local` objects with the local-exec model (`.t
 `__atomic_*` builtins, `__builtin_trap`, `__builtin_thread_pointer` and `__asm__` outside
 a function are refused for 14f. PASS in the `slopinux-dev:latest` container:
 `slopcc-run-test` (17 programs, 267 checks; the new `threads` runs four real threads),
-`slopcc-codegen-test` (549 checks), `slopcc-codegen-sources` (356 runs: 100 compiled, 256
+`slopcc-codegen-test` (557 checks), `slopcc-codegen-sources` (356 runs: 100 compiled, 256
 refused, 0 failed), `slopcc-codegen-fuzz` (4,000 of the 10,000 programs, the rest in CI),
-`decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. With `xchg`
-replaced by `mov` in the assembly, `threads` fails (8 to 25 of 20,000 rounds). Not run
-locally: the full `make check` and `make run-tests` (CI).
+`decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. After 14a's
+assembly input (D-201) came in through 14c: `-S` and `--dump-ir` refuse a `.S` file, and
+these suites again (400 fuzz programs), `slopcc-test` (422), `slopcc-diff` (356 runs, 316
+sources, 4 objects), `slopcc-sema-test` (812) and `slopcc-sema-fuzz` (12,000 inputs). By
+the owner's decision of 2026-12-19, `slopcc-run-test` runs its programs without core dumps
+and reports a time-out as a time-out (before: a `core` file could stay behind, and a
+program that hung looked like one killed by signal 1); the code generation fuzzer does the
+same. With `xchg` replaced by `mov` in the assembly, `threads` fails (8 to 25 of 20,000
+rounds). Not run locally: the full `make check` and `make run-tests` (CI).
 
 **slopcc's semantic analysis types the thread features (branch
 `stage8-14c-slopcc-sema`, D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the

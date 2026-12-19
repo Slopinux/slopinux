@@ -643,7 +643,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-run-test` builds every program of `tests/slopcc/run/` twice, by `slopcc -S`
   (slopcc-ubsan must give the same text) with GNU `as`, and by GCC with the project's
   CFLAGS, links both against sloplibc and passes both through the ELF audit; both must
-  print exactly `NAME.out` and exit with the status its first line states. `abi.c.in`
+  print exactly `NAME.out` and exit with the status its first line states. Every child runs
+  with core-size limit 0, and a program that does not end in 120 s is reported as timed out,
+  not with a status (`tests/slopcc/childrun.py`; a self-test, `test_run_selftest.py`, checks
+  both). `abi.c.in`
   calls and is called by `abi.gcc.c.in`, always compiled by GCC: 1 to 12 arguments of
   every integer and pointer type, extension of narrow arguments and return values,
   callee-saved registers, and the stack alignment at calls, read directly by functions
@@ -655,13 +658,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
   creates no output file and leaves an existing one alone), the driver (default output
   name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
-  name, unwritable output, a symbolic link, a write error part way through under
+  name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
   `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
   observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
   `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
   100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
-  run of the `slopcc-diff` set with `slopcc -S` and its real options: each must compile
+  run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
+  with `slopcc -S` and its real options: each must compile
   (same text from both builds, accepted by GNU `as`) or be refused with "not supported
   yet" only; the refusals are counted by reason.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
