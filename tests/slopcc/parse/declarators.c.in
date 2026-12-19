@@ -1,0 +1,13 @@
+/* Declarators are read inside out (C17 6.7.6). */
+int a, *b, **c, d[3], *e[3], (*f)[3], g[2][3];
+int h(void), *i(int), (*j)(int), (*k[4])(char *, ...);
+int *(*l(int))(char);
+int (*(*m)(int))[5];
+void (*signal(int sig, void (*handler)(int)))(int);
+char *const n = 0, *volatile *o, *restrict p;
+const int *const *q;
+int (r);
+int ((*s))[2];
+long t = sizeof(int (*)[3]) + sizeof(int *[3]) + sizeof(int (*)(void)) + sizeof(char (*(*)(int))[2]);
+void u(int [], int [static 3], int [const 4], int *const [restrict 5]);
+void v(int (*)(int), int (int), int (*[2])(void));

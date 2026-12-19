@@ -1,0 +1,38 @@
+/* The second translation unit of misc.c.in. */
+#include "runtest.h"
+
+int shared;                        /* tentative definition, completed to 0 */
+int table[] = { 10, 20, 30, 40 };
+const char greeting[] = "hello from misc.2";
+extern int counter;
+extern int set_by_other;
+
+static int same_name(void) { return 2; }
+static int same_static = 20;
+
+static int times(int x) { return x * same_name() * 100; }
+
+int other_sum(int n)
+{
+    int i, s = 0;
+
+    for (i = 0; i < n; i++)
+        s += table[i];
+    return s + shared;
+}
+
+int other_static_value(void)
+{
+    set_by_other *= 10;
+    return same_static + same_name();
+}
+
+int (*other_fnptr(void))(int)
+{
+    return times;
+}
+
+long other_counter_bump(void)
+{
+    return ++counter;
+}

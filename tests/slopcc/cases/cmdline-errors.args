@@ -1,0 +1,1 @@
+-U __STDC__ -D __LINE__=1 -D X=1 -D X=2
