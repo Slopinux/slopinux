@@ -471,6 +471,8 @@ def misbehaviour(url, directory, digest):
     # Slow servers with short per-attempt limits (spam-fault only).
     limited = dict(env, SPAM_TEST_HTTP_LIMITS=LIMITS)
     bump()
+    # With one server the drip is cut by the attempt's total limit, not by an
+    # overall limit over servers (issue #182); silence is cut by the idle limit.
     for kind, arg in [("drip", 0.5), ("silent", 30)]:
         server.clear()
         server.rule(ts, kind, arg)
@@ -479,6 +481,8 @@ def misbehaviour(url, directory, digest):
         took = time.monotonic() - started
         assert s.value(st, "repo", "list")[0]["last_update"] == "transport:timestamp:net-timeout", (kind, error)
         assert took < 30, (kind, took)
+        expected = "download took too long" if kind == "drip" else "no data received in time"
+        assert expected in error["message"] and "overall limit" not in error["message"], (kind, error)
     server.clear()
     assert [r["last_update"] for r in s.value(st, "update")] == ["ok"]
     # Archives: truncated, reset, longer than signed, endless, ignored range, wrong
