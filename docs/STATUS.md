@@ -8,10 +8,10 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 `lock cmpxchg`), `__builtin_thread_pointer`, `__builtin_trap` (`ud2`) and `__asm__` outside
 a function; every C source of Slopinux compiles again (docs/slopcc/README.md §14 "Atomic
 builtins"; six choices await the owners, D-144 items 23-28). PASS in the
-`slopinux-dev:latest` container: `slopcc-codegen-sources` (362 runs, all compiled),
+`slopinux-dev:latest` container: `slopcc-codegen-sources` (365 runs, all compiled),
 `slopcc-run-test` (31 programs, 490 checks; new `atomics`, `trap`, `threadabi`,
-`argvalue`), `slopcc-codegen-test` (487 checks), `slopcc-abi-matrix` (795 signatures),
-`slopcc-sema-test` (828 checks), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
+`argvalue`), `slopcc-codegen-test` (583 checks), `slopcc-abi-matrix` (795 signatures),
+`slopcc-sema-test` (852 checks), `slopcc-sema` (365 runs of 324 sources), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
 10,000 of seed 14 one differed, program 643's atomic section: GCC `-O2` reads the operand of
 `__atomic_add_fetch(&c, c, ...)` again after the `lock xadd`, at every width, README §14, so
 the generator reads that operand as `volatile`; the whole run then passed in CI, and 800
@@ -29,8 +29,11 @@ assignment). The ABI matrix and
 `slopcc-libc-math` now run their programs without core dumps and report a time-out as one.
 After the merge of the 14e branch with assembly input (D-214) all the suites above again (800
 fuzz programs of seed 35), `slopcc-diff` (365 runs, 324 sources, with `main` merged), `slopcc-test` (422),
-`slopcc-sema-fuzz` (12,000 inputs) and `slopcc-float-consts`. Not run
-locally: `slopcc-libc-math` (fails under Rosetta, also with GCC), the full `make check` and
+`slopcc-sema-fuzz` (12,000 inputs) and `slopcc-float-consts`. The `__atomic_*` builtins take
+`volatile` objects (`tests/rust/optional-init.c`): the IR marks the access, the instructions
+are those for a plain object. `slopcc-libc-math` links libc-test with `--wrap=free`, which it
+needs since `main` came in; locally it links and passes the ELF audit, but the programs crash
+under Rosetta, GCC's own build too. Not run locally: the full `make check` and
 `make run-tests` (CI).
 
 **slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,

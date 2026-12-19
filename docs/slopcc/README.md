@@ -2716,12 +2716,17 @@ object does. `lock` and the instruction are one line.
   becomes its code in order, and no value stays in a register from one to the next.
 
 The IR keeps the order that was asked for: `load` and `store` marked `relaxed`, `acquire` or
-`release` beside `seq_cst`, and `xchg.N`, `xadd.N` and `cmpxchg.N` with their orders.
+`release` beside `seq_cst`, and `xchg.N`, `xadd.N` and `cmpxchg.N` with their orders. The
+object may be `volatile` (2026-12-19; for a load also `const`): each of the five is then
+marked `volatile` too, the read and the write of `*expected` are not, and the instructions
+are the same, one access each, as GCC's are (`codegen/ir-atomicvol`).
 
 **For the later sub-items.** 14k: an atomic access may get an address check before it, but
 the access itself stays one instruction, made once. 14l: no access with an order may be
-removed, duplicated, split, widened or merged, even when its result is unused. A later
-memory access may not move above an `acquire` (a load or read-modify-write), an earlier one
+removed, duplicated, split, widened or merged, even when its result is unused; one marked
+`volatile` also keeps its place among the other `volatile` accesses (5.1.2.3p6), `relaxed`
+ones included. A later memory access may not move above an `acquire` (a load or
+read-modify-write), an earlier one
 not below a `release`, neither across `acq_rel` or `seq_cst`; `relaxed` ones may not swap
 when they may name the same object. A `lock` line is one instruction with its operands. The
 store to `*expected` happens only after a failed exchange.
@@ -2803,7 +2808,8 @@ and objects. A `param`, an
 argument and a `ret` can be an aggregate (`[slotN] agg SIZE CLASSES`, `memory`,
 `x87`), a call to a variadic or unprototyped function is marked `(%al set)`, and a
 variadic function has the slot `(register save area)`. The hand-checked cases are
-`tests/slopcc/codegen/ir-abi.c.in` and `ir-atomic.c.in` with their `.ir` files.
+`tests/slopcc/codegen/ir-abi.c.in`, `ir-atomic.c.in` and `ir-atomicvol.c.in` with their
+`.ir` files.
 
 ### What slopcc emits: the additions of 14f
 
@@ -2872,7 +2878,7 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, since the review round `asm-x87-clobbers`, and for the owners' decision of 2026-12-13 `asm-narrow-address-register`: 32-, 16- and 8-bit operands as base, as index, named, `+`, a fixed register and a matching input); the choice checks pin the accepted neighbours (64-bit and pointer operands in the same templates, narrow operands outside parentheses, an `m` operand, literal `(%%ecx)`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
 | `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
 | structure arguments (2026-12-19, the owners' decision in D-144 choice 7) | `slopcc-run-test` gains `argvalue` (153 cases: an argument that is an assignment, plain, in a comma, in `?:`, nested, through a pointer or variadic, with another argument that changes the object, before and after it; eight types: passed in memory for their size, a `long double` member and a `packed` member, on the x87, in one and two general registers and in a vector and a general one; the expected value is the standard's, and where C allows two values slopcc's left-to-right one). `slopcc-codegen-test` counts the copies of nine calls: one where a later argument may change the object, none otherwise. With the old late copy planted back, `argvalue` and 4 of these checks fail. No Slopinux source passes an assignment to such a parameter; 9 sources (10 runs) name an object before a call in the argument list and gain its copy, 402 lines of assembly in all. The generator of `slopcc-codegen-fuzz` is unchanged: it would have to avoid every call where GCC's late copy gives the other value |
-| the thread features (2026-12-19, D-200) | `slopcc-run-test` gains `atomics` with `atomics.gcc.c.in` (every builtin on every integer type of 1 to 8 bytes and on object and function pointers, with every accepted order, against the same operation on plain integers: results, stored values, wrap-around, the bytes around the object, both outcomes of a compare-exchange; then four threads, two of them running GCC's code, on the same objects: counters of each width whose results must all differ, a spin lock, a compare-exchange loop, a reference count, a release and acquire handover), `trap` (SIGILL) and `threadabi` with `threadabi.gcc.c.in` (thread-local objects and structures with atomic members by value, variadic, as `__int128`, in builtins and `__asm__` operands, across both compilers and in a second thread; `__builtin_thread_pointer`; functions, data and a thread-local object defined by `__asm__` outside functions). `slopcc-codegen-test` gains `ir-atomic`, the exact instruction of every builtin, width and order, the text and place of file-scope `__asm__`, and the refusals above. `slopcc-codegen-fuzz` gains an atomic section per program (below) |
+| the thread features (2026-12-19, D-200) | `slopcc-run-test` gains `atomics` with `atomics.gcc.c.in` (every builtin on every integer type of 1 to 8 bytes and on object and function pointers, with every accepted order, against the same operation on plain integers: results, stored values, wrap-around, the bytes around the object, both outcomes of a compare-exchange; then four threads, two of them running GCC's code, on the same objects: counters of each width whose results must all differ, a spin lock, a compare-exchange loop, a reference count, a release and acquire handover), `trap` (SIGILL) and `threadabi` with `threadabi.gcc.c.in` (thread-local objects and structures with atomic members by value, variadic, as `__int128`, in builtins and `__asm__` operands, across both compilers and in a second thread; `__builtin_thread_pointer`; functions, data and a thread-local object defined by `__asm__` outside functions). `slopcc-codegen-test` gains `ir-atomic`, `ir-atomicvol`, the exact instruction of every builtin, width and order on a plain and a `volatile` object, the text and place of file-scope `__asm__`, and the refusals above. `slopcc-codegen-fuzz` gains an atomic section per program (below) |
 | `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch; the review round adds `switch-duplicates-int128` (duplicate labels found on all 128 bits, labels equal in the low half accepted; 14c's analysis already did this, no change to it) |
 
 **The fuzzer's ABI section** (`tests/slopcc/codegen_fuzz.py`, class `AbiSection`, its
@@ -2913,8 +2919,8 @@ relaxed one: both are the same `mov`.
 
 ### Real sources
 
-On 2026-12-19, with `main`'s thread library merged: **362 runs, 362 compiled and assembled
-(2,185,846 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
+On 2026-12-19, with `main` merged: **365 runs, 365 compiled and assembled
+(2,211,462 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
 
 `slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
 `main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the
