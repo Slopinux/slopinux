@@ -28,7 +28,7 @@ copy more where a structure is named before a call in the argument list; none pa
 assignment). The ABI matrix and
 `slopcc-libc-math` now run their programs without core dumps and report a time-out as one.
 After the merge of the 14e branch with assembly input (D-214) all the suites above again (800
-fuzz programs of seed 35), `slopcc-diff` (362 runs, 322 sources), `slopcc-test` (422),
+fuzz programs of seed 35), `slopcc-diff` (365 runs, 324 sources, with `main` merged), `slopcc-test` (422),
 `slopcc-sema-fuzz` (12,000 inputs) and `slopcc-float-consts`. Not run
 locally: `slopcc-libc-math` (fails under Rosetta, also with GCC), the full `make check` and
 `make run-tests` (CI).
