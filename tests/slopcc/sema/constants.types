@@ -1,0 +1,75 @@
+enum (anonymous)@4: int
+  enumerator 5 E_MAX = 2147483647
+  enumerator 6 E_MIN = -2147483648
+  enumerator 7 E_NEXT_TO_MAX = 2147483646
+  enumerator 8 E_UWRAP = -1
+  enumerator 9 E_DIV = -3
+  enumerator 10 E_MOD = -1
+  enumerator 11 E_SHR = -4
+  enumerator 12 E_SHL = 1073741824
+  enumerator 13 E_CHAR = -1
+  enumerator 14 E_UCHAR = 255
+  enumerator 15 E_SCHAR = -56
+  enumerator 16 E_COND = 10
+  enumerator 17 E_AND = 0
+  enumerator 18 E_OR = 1
+  enumerator 19 E_NOT = 0
+  enumerator 20 E_TILDE = -1
+  enumerator 21 E_XOR = 240
+  enumerator 22 E_SIZE = 32
+  enumerator 23 E_FLOAT = 2
+  enumerator 24 E_FLOAT_HALF = 0
+  enumerator 25 E_FLOAT_BIG = 1000000000
+  enumerator 26 E_FLOAT_ROUND = 1
+  enumerator 27 E_FLOAT_HEX = 12
+  enumerator 28 E_BOOL = 1
+  enumerator 29 E_ULL = 15
+  enumerator 30 E_I128 = 3
+  enumerator 31 E_U128 = 7
+  enumerator 32 E_LONG_CMP = 0
+  enumerator 33 E_INT_CMP = 0
+declaration 4: enum @4
+static_assert 36
+  binary <: int = 1
+    negate: int = -1
+      int 1: int = 1
+    int 0: int = 0
+static_assert 37
+  binary ==: int = 1
+    convert arith: int = 0
+      cast: unsigned char = 0
+        int 256: int = 256
+    int 0: int = 0
+static_assert 38
+  binary ==: int = 1
+    binary >>: __int128 = -1
+      cast: __int128 = -1
+        negate: int = -1
+          int 1: int = 1
+      int 127: int = 127
+    convert arith: __int128 = -1
+      negate: int = -1
+        int 1: int = 1
+static_assert 39
+  binary ==: int = 1
+    binary +: long = 9223372036854775807
+      int 9223372036854775807: long = 9223372036854775807
+      convert arith: long = 0
+        int 0: int = 0
+    int 9223372036854775807: long = 9223372036854775807
+static_assert 40
+  binary ==: int = 1
+    sizeof array[3] of array[5] of int: unsigned long = 60
+    convert arith: unsigned long = 60
+      int 60: int = 60
+static_assert 41
+  binary ==: int = 1
+    binary *: unsigned long long = 18446744073709551613
+      int 18446744073709551615: unsigned long long = 18446744073709551615
+      convert arith: unsigned long long = 3
+        int 3: int = 3
+    int 18446744073709551613: unsigned long long = 18446744073709551613
+var 43 buf: array[10] of char [external, static, definition]
+var 44 bits: int [external, static, definition]
+  init @0: int
+    name E_SHL@12: int = 1073741824

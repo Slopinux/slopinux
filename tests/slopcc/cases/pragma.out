@@ -1,0 +1,7 @@
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-malloc-leak"
+a
+#pragma GCC diagnostic pop
+b
+#pragma GCC diagnostic push
+after

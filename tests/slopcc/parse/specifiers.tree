@@ -1,0 +1,54 @@
+var 3 v0: pointer to void
+var 4 c0: char
+var 4 c1: signed char
+var 4 c2: unsigned char
+var 5 s0: short
+var 5 s1: short
+var 5 s2: short
+var 5 s3: short
+var 6 u0: unsigned short
+var 6 u1: unsigned short
+var 7 i0: int
+var 7 i1: int
+var 7 i2: int
+var 8 u2: unsigned int
+var 8 u3: unsigned int
+var 9 l0: long
+var 9 l1: long
+var 9 l2: long
+var 9 l3: long
+var 10 ul0: unsigned long
+var 10 ul1: unsigned long
+var 11 ll0: long long
+var 11 ll1: long long
+var 11 ll2: long long
+var 11 ll3: long long
+var 12 ull0: unsigned long long
+var 12 ull1: unsigned long long
+var 13 f0: float
+var 13 d0: double
+var 13 ld0: long double
+var 14 b0: _Bool
+var 15 unsigned_order_does_not_matter: long
+var 16 ll4: long long
+var 17 w0: __int128
+var 17 w1: __int128
+var 17 w2: unsigned __int128
+var 18 e0: extern int
+var 19 st0: static int
+var 20 tl0: _Thread_local int
+var 21 tl1: static _Thread_local int
+var 22 tl2: extern _Thread_local int
+var 23 cv0: const volatile int
+var 24 ci0: const int
+var 25 al0: _Alignas(16) array[3] of char
+var 26 al1: _Alignas(long) char
+function 27 in0: inline function(void) returning int
+function 28 nr0: _Noreturn function(void) returning void
+function 29 in1: static inline function(void) returning int
+definition 30 auto_and_register: function(void) returning void
+  block 31
+    implicit 31 __func__: static array[18] of const char
+      = "auto_and_register"
+    var 32 a: auto int
+    var 33 r: register int
