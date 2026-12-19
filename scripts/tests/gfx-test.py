@@ -679,11 +679,21 @@ def desktop_test(console, qmp, width, height):
     key("down")
     check("SlopFiles Down moves the selection",
           snapshot(COUNTER, [(x-172, y-10, (8,127,133)), (x-172, y-32, (11,22,43))]))
-    key("backspace")
+    # send-key holds keys for 20 ms. Emit both edges explicitly so the
+    # second press is distinct even when the first frame arrives sooner.
+    def parent_key():
+        qmp.command("input-send-event", {"events": [
+            {"type": "key", "data": {"down": down,
+                                     "key": {"type": "qcode", "data": "backspace"}}}
+            for down in (True, False)]})
+
+    parent_key()
     check("SlopFiles first Backspace returns to /etc with Up still enabled",
           snapshot(COUNTER, [(x-172, y-32, (8,127,133)), (x-170, y-67, (52,73,104))]))
-    key("backspace")
-    check("SlopFiles disables Up at root", snapshot(COUNTER, [(x-170, y-67, (100,116,139))]))
+    parent_key()
+    check("SlopFiles disables Up at root",
+          snapshot(OUT / "logs" / f"gfx-files-root-{STAMP}.ppm",
+                   [(x-170, y-67, (100,116,139))]))
     key("esc")
     finish(0)
     start_clients(b" --observe 1 'slopui inspect; slopui set files/main/path /etc; "
