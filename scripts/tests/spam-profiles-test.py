@@ -556,6 +556,60 @@ def executable_link_budget(c):
     assert h.record() is None or "tool" not in h.record()["links"]
 
 
+def line_breaks(c):
+    """Issue #178: a line break in a state/profile name or a HOME/state path stays
+    inside one escaped line of human output or standard error, while --json keeps
+    the exact text."""
+    dir_mode = 0o755 if c["ROOT"] else 0o700
+    h = Home(c, "line\ncheck: PASS")
+    installed = h.install(c["package"]("linebreak"))
+    state_text = str(h.state)
+    assert installed["path"] == f"{state_text}/profiles/default/current/tree", installed
+    escaped = state_text.replace("\n", "\\u{a}")
+    listing = h.home / "packages"
+    for args, expected in [
+        (("doctor",), escaped),
+        (("search", "absent\ncheck: PASS"), "no package matches absent\\u{a}check: PASS"),
+        (("cache", "clean", "--yes"), f"{escaped}/cache"),
+        (("export", listing), str(listing).replace("\n", "\\u{a}")),
+        (("lock", "--dry-run"), f"{escaped}/profiles/default/lock.json"),
+        (("lock",), f"{escaped}/profiles/default/lock.json"),
+    ]:
+        result = h.run(*args, json_output=False)
+        out = result.stdout.decode()
+        assert expected in out, (args, out)
+        for stream in (out, result.stderr.decode()):
+            assert not any(line.startswith("check: PASS") for line in stream.splitlines()), (args, stream)
+    # An unmanaged profile entry with a line break in its name is escaped on
+    # standard error; --json decodes to the exact name.
+    unmanaged = h.state / "profiles" / "x\ncheck: PASS"
+    unmanaged.mkdir(mode=dir_mode)
+    r = h.run("profile", "list", status=1, json_output=False)
+    err = r.stderr.decode()
+    assert "unmanaged entry in profiles: x\\u{a}check: PASS" in err, err
+    assert not any(line.startswith("check: PASS") for line in err.splitlines()), err
+    r = h.run("profile", "list", status=1)
+    error = json.loads(r.stderr)["error"]
+    assert error["code"] == "modified", error
+    assert error["message"] == (
+        "modified, missing or unmanaged files: unmanaged entry in profiles: x\ncheck: PASS"
+    ), error
+    unmanaged.rmdir()
+    # A state path with a line break in an error is escaped in the human line;
+    # --json keeps the exact path.
+    old = c["scratch"] / "old\ncheck: PASS"
+    old.mkdir(mode=dir_mode)
+    (old / "current").symlink_to("generations/g-" + "0" * 32)
+    r = c["invoke"](["check", "--root", old], status=1, add_root=False)
+    err = r.stderr.decode()
+    assert "\\u{a}" in err and "unsupported state layout" in err, err
+    assert not any(line.startswith("check: PASS") for line in err.splitlines()), err
+    r = c["invoke"](["check", "--json", "--root", old], status=1, add_root=False)
+    error = json.loads(r.stderr)["error"]
+    assert error["code"] == "unsupported-layout", error
+    assert f"{old}/current" in error["message"] and "\n" in error["message"], error
+    assert "\\u{a}" not in error["message"], error
+    shutil.rmtree(old)
 def oversized_profiles(c):
     """Issue #176: more than 32,768 entries in profiles/ refuses profile list
     and names the directory, the 32,768 limit and that nothing was changed."""
@@ -1076,4 +1130,5 @@ def test(c):
     pending_name_matrix(c)
     linked_bin_shapes(c)
     executable_link_budget(c)
+    line_breaks(c)
     oversized_profiles(c)

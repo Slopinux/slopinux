@@ -18,6 +18,9 @@ struct winsize {
 _Static_assert(sizeof(struct winsize) == 8, "struct winsize is 8 bytes");
 
 /* x86_64 Linux tty ioctl requests (ioctl_tty(2)). */
+#define TIOCGETD   0x5424UL
+#define TIOCSETD   0x5423UL
+#define N_TTY      0
 #define TIOCSCTTY  0x540EUL
 #define TIOCGWINSZ 0x5413UL
 #define TIOCSWINSZ 0x5414UL

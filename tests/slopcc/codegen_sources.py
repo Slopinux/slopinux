@@ -3,7 +3,7 @@
 
 Every C source of every component and C test program is compiled by `slopcc -S` with
 the -I, -D and -U options of its real compile command (the runs of `make slopcc-diff`,
-tests/slopcc/diff_gcc.py, without those of assembly sources, which -S refuses (D-201),
+tests/slopcc/diff_gcc.py, without those of assembly sources, which -S refuses (D-214),
 plus the C sources no audited binary compiles), by slopcc and by slopcc-ubsan. Each run is one of:
 
   compiled   status 0, nothing on standard error; the assembly is the same from both

@@ -126,6 +126,11 @@ def main():
     server.listen(1)
     env = os.environ.copy()
     env["SLOPLOG_SOCKET_DIR"] = str(WORK)
+    recovered = subprocess.run([BIN, "recover", WORK], timeout=5,
+                               env={**env, "SLOPLOG_SOCKET_DIR": str(WORK / "absent")})
+    check("first burst after recovery drains without further drops", recovered.returncode == 0)
+    if recovered.returncode == 0:
+        server.accept()[0].close()
     process = subprocess.Popen([str(BIN)], cwd=ROOT, env=env,
                                stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
@@ -148,8 +153,8 @@ def main():
                 break
             note_data += chunk
         note_conn.close()
-        check("dropped-bytes note is emitted", b"bytes dropped" in note_data,
-              repr(note_data))
+        check("dropped-bytes note names the service", b"bytes dropped" in note_data and
+              b"partial=" in note_data, repr(note_data))
     except Exception as exc:
         print(f"logfwd-test: FAIL: server: {exc}", file=sys.stderr)
         failures += 1
@@ -173,6 +178,10 @@ def main():
                 dropped = 0
     check("dropped tail is counted", dropped > 0, f"dropped={dropped}")
 
+    offline = subprocess.run([BIN, "offline"], capture_output=True, timeout=10,
+                             env={**env, "SLOPLOG_SOCKET_DIR": str(WORK / "absent")})
+    check("offline burst bounds reconnects and explicit flush retries",
+          offline.returncode == 0, offline.stdout.decode(errors="replace"))
     test_identity(BIN)
 
     REPORTS.mkdir(parents=True, exist_ok=True)

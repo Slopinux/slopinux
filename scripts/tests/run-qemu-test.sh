@@ -20,7 +20,7 @@
 # The runner's own reports go to a scratch BUILD so they do not mix with real QEMU runs.
 set -u
 # The caller's accelerator settings must not change the cases below.
-unset QEMU_ACCEL QEMU_KVM_DEVICE
+unset QEMU_ACCEL QEMU_KVM_DEVICE QEMU_SMP
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
@@ -408,6 +408,58 @@ else
     fail "the KVM/TCG argument comparison has no argument files"
 fi
 
+# QEMU_SMP: a positive count is passed as -smp N and recorded; invalid values are
+# refused before QEMU starts.
+cases=$((cases + 1))
+smp_args=$TMP/smp-test.args
+smp_out=$TMP/smp-test.out
+rm -f "$smp_args"
+env PATH="$fake_bin:$PATH" FAKE_QEMU_LOG="$fake_pass" FAKE_QEMU_ARGS="$smp_args" \
+    QEMU_ACCEL=tcg QEMU_SMP=2 \
+    BUILD="$TMP/smp-build" KERNEL="$fake_kernel" INITRAMFS="$initramfs" \
+    TIMEOUT=5 PYTHON="$PYTHON" BANNER="slopinit-selftest: PASS" \
+    BANNER_PREFIX="[selftest] " BANNER_WHOLE=1 EXPECT=poweroff \
+    scripts/run-qemu.sh test >"$smp_out" 2>&1
+status=$?
+echo "smp test: exit $status" >>"$log"
+sed 's/^/    /' "$smp_out" >>"$log"
+if [ "$status" -ne 0 ] || [ ! -f "$smp_args" ]; then
+    fail "smp test: exit $status or no QEMU arguments"
+else
+    smp_count=$(awk 'prev == "-smp" { print; exit } { prev = $0 }' "$smp_args")
+    [ "$smp_count" = "2" ] || fail "smp test: QEMU got -smp '$smp_count', expected 2"
+fi
+r=$(ls "$TMP/smp-build"/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
+if [ -z "$r" ]; then
+    fail "smp test: no report"
+else
+    grep -qx 'smp: 2' "$r" || fail "smp test: report does not record smp: 2"
+fi
+for bad in 0 x -1 1.5; do
+    cases=$((cases + 1))
+    smp_args=$TMP/smp-bad-$bad.args
+    smp_out=$TMP/smp-bad-$bad.out
+    rm -f "$smp_args"
+    env PATH="$fake_bin:$PATH" FAKE_QEMU_LOG="$fake_pass" FAKE_QEMU_ARGS="$smp_args" \
+        QEMU_ACCEL=tcg QEMU_SMP="$bad" \
+        BUILD="$TMP/smp-bad-$bad-build" KERNEL="$fake_kernel" INITRAMFS="$initramfs" \
+        TIMEOUT=5 PYTHON="$PYTHON" BANNER="slopinit-selftest: PASS" \
+        BANNER_PREFIX="[selftest] " BANNER_WHOLE=1 EXPECT=poweroff \
+        scripts/run-qemu.sh test >"$smp_out" 2>&1
+    status=$?
+    echo "smp bad '$bad': exit $status" >>"$log"
+    sed 's/^/    /' "$smp_out" >>"$log"
+    if [ "$status" -ne 2 ]; then
+        fail "smp bad '$bad': exit $status, expected 2"
+    fi
+    if [ -e "$smp_args" ]; then
+        fail "smp bad '$bad': QEMU was started"
+    fi
+    if ! grep -q 'QEMU_SMP' "$smp_out"; then
+        fail "smp bad '$bad': refusal does not name QEMU_SMP"
+    fi
+done
+
 # The default kernel is host-specific (D-010). make check must not need it: a missing,
 # unreadable or non-bzImage kernel is skipped; a malformed bzImage fails.
 if [ -n "$KERNEL_DEFAULT" ] && [ -f "$KERNEL_DEFAULT" ]; then
@@ -437,7 +489,7 @@ fi
 {
     echo "test: QEMU runner kernel handling (no boot)"
     echo "when: $stamp"
-    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL, accept a final PASS, and reject an UNEXPECTED_PATTERN line while recording zero unexpected lines otherwise; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, the qemu-timing line in the report and on the console, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
+    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL, accept a final PASS, and reject an UNEXPECTED_PATTERN line while recording zero unexpected lines otherwise; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, the qemu-timing line in the report and on the console, no -cpu and otherwise identical QEMU arguments; QEMU_SMP=2 passed as -smp 2 and recorded, invalid QEMU_SMP refused before QEMU starts; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

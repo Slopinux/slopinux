@@ -225,7 +225,7 @@ def generated(binary):
            err="slopcc: --dump-types and --dump-tree cannot be combined\n" + USAGE)
     expect("-P with --dump-types", ["--dump-types", "-P", ok_c], 2,
            err="slopcc: -P is only valid with -E\n" + USAGE)
-    # only -E reads assembly source, even where the file would also pass as C (D-201)
+    # only -E reads assembly source, even where the file would also pass as C (D-214)
     ok_s = os.path.join(d, "ok.S")
     write(ok_s, "int v;\n")
     for mode in ("-fsyntax-only", "--dump-types"):

@@ -4,7 +4,7 @@
 Every C source of every component and every C test program is preprocessed and
 parsed by `slopcc --dump-tree` with the -I, -D and -U options of its real compile
 command. The runs are the ones of `make slopcc-diff` (tests/slopcc/diff_gcc.py) without
-those of assembly sources (`.S`), which `--dump-tree` refuses (D-201): they
+those of assembly sources (`.S`), which `--dump-tree` refuses (D-214): they
 are derived from `make -n -B` of every ELF-audit stamp, so a new source or a changed
 option is covered without editing a list. The sources no audited binary compiles
 (diff_gcc.NOT_BUILT) are parsed too, with the options their own build uses.
