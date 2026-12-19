@@ -1,0 +1,54 @@
+var 2 a: int
+var 2 b: int
+var 2 c: int
+var 2 d: int
+var 2 p: pointer to int
+var 2 pp: pointer to pointer to int
+var 2 arr: array[4] of int
+var 2 fp: pointer to function(int, int) returning int
+define 3: struct M@3
+  member 3 m: int
+  member 3 next: pointer to struct M@3
+var 3 s: struct M@3
+var 3 sp: pointer to struct M@3
+definition 4 f: function(void) returning void
+  block 5
+    implicit 5 __func__: static array[2] of const char
+      = "f"
+    expr 6: (a@2 = (b@2 + (c@2 * d@2)))
+    expr 7: (a@2 = ((b@2 + c@2) * d@2))
+    expr 8: (a@2 = ((b@2 - c@2) - d@2))
+    expr 9: (a@2 = ((b@2 / c@2) % d@2))
+    expr 10: (a@2 = (b@2 << (c@2 + d@2)))
+    expr 11: (a@2 = ((b@2 < c@2) == (c@2 > d@2)))
+    expr 12: (a@2 = (((b@2 & c@2) ^ d@2) | a@2))
+    expr 13: (a@2 = ((b@2 && c@2) || (d@2 && a@2)))
+    expr 14: (a@2 = (b@2 || (c@2 && d@2)))
+    expr 15: (a@2 = (b@2 ? c@2 : (d@2 ? a@2 : b@2)))
+    expr 16: (a@2 = (b@2 = (c@2 += d@2)))
+    expr 17: (a@2 -= (b@2 *= (c@2 /= (d@2 %= 2))))
+    expr 18: (a@2 <<= (b@2 >>= (c@2 &= (d@2 ^= (a@2 |= 1)))))
+    expr 19: ((a@2 = (b@2, c@2)), d@2)
+    expr 20: (a@2 = (((-b@2) + (!c@2)) - (~d@2)))
+    expr 21: (a@2 = (-(-b@2)))
+    expr 22: (a@2 = (!(!c@2)))
+    expr 23: (a@2 = ((*p@2) + (*(*pp@2))))
+    expr 24: (p@2 = (&arr@2[1]))
+    expr 25: (a@2 = ((*(p@2++)) + (*(--p@2))))
+    expr 26: (a@2 = (++(*p@2)))
+    expr 27: (a@2 = (p@2[1] + 2[p@2]))
+    expr 28: (a@2 = arr@2[(b@2 ? c@2 : d@2)])
+    expr 29: (a@2 = (fp@2(b@2, c@2)(1, 2) ? 1 : 0))
+    expr 30: (a@2 = fp@2((b@2, c@2), d@2))
+    expr 31: (a@2 = (((s@3.m + sp@3->m) + sp@3->next->next->m) + (&s@3)->m))
+    expr 32: (a@2++)
+    expr 33: (a@2--)
+    expr 34: (++a@2)
+    expr 35: (--a@2)
+    expr 36: (a@2 = ((b@2++) + (++c@2)))
+    expr 37: (a@2 = ((b@2++) + c@2))
+    expr 38: (a@2 = (((int) b@2) + ((char) ((long) c@2))))
+    expr 39: (a@2 = ((sizeof a@2) * b@2))
+    expr 40: (a@2 = ((b@2 < c@2) < d@2))
+    expr 41: (a@2 = ((b@2 > c@2) ? b@2 : c@2))
+    expr 42: (a@2 = ((a@2 = b@2) ? (c@2 = d@2) : (d@2 = c@2)))

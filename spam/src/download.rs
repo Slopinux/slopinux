@@ -15,10 +15,10 @@
 //! caller's job.
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
-//! connect limit, the looking job's own deadline and the earliest deadline of
-//! every job still running (owners' answer 192.b, 2026-12-11: no lookup holds
-//! another file past its limit); numeric addresses and /etc/hosts names do not
-//! wait. Hashing a finished file also blocks the loop; the other jobs'
+//! connect limit, the looking job's own deadline and the next future deadline
+//! across running jobs (D-118, 192.b). Each mirror refreshes this cap;
+//! expired jobs are handled when the loop resumes. Numeric addresses and
+//! /etc/hosts names do not wait. Hashing a finished file also blocks the loop; the other jobs'
 //! deadlines are then enforced only afterwards (owners' answer 191.a: hashing
 //! is not counted, D-118).
 //!
@@ -328,7 +328,6 @@ impl Runner<'_, '_> {
                 self.job_deadlines[job] = Some(now.saturating_add(limit));
             }
         }
-        self.cap_lookups();
         while let Some(url) = spec.urls.get(mirror) {
             if self.job_deadlines[job].is_some_and(|d| net::now_ms().is_ok_and(|now| now >= d)) {
                 attempts.push((mirror, Error::JobTimeout));
@@ -348,6 +347,7 @@ impl Runner<'_, '_> {
             }
             (self.observer)(Event::Attempt { job, mirror, url });
             let started = net::now_ms().map_err(Error::Local).and_then(|now| {
+                self.cap_lookups(now);
                 let fetch = Fetch {
                     url: url.clone(),
                     sink: spec.sink,
@@ -378,16 +378,20 @@ impl Runner<'_, '_> {
         None
     }
 
-    /// Cuts lookups short at the earliest overall limit of the running jobs
+    /// Cuts each lookup short at the next future overall limit of the running jobs
     /// (started, not finished), the starting one included (owners' answer 192.b,
-    /// D-118): a lookup blocks every download, so none may run over because of it.
-    fn cap_lookups(&mut self) {
+    /// D-118). Recompute for each mirror because the previous one may have blocked.
+    /// Deadlines at or before now are left out: that job has reached its limit and
+    /// ends at the next loop step, and a cap in the past would fail the lookup at
+    /// once (issue #191).
+    fn cap_lookups(&mut self, now: u64) {
         let earliest = self
             .job_deadlines
             .iter()
             .zip(&self.results)
             .filter(|(_, result)| result.is_none())
             .filter_map(|(deadline, _)| *deadline)
+            .filter(|deadline| *deadline > now)
             .min();
         self.resolver.cap_at(earliest);
     }
@@ -555,9 +559,13 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
             let step = if a.revents != 0 {
                 let revents = a.revents;
                 a.revents = 0;
-                runner.cap_lookups();
+                runner.cap_lookups(now);
                 let step = a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver);
                 match step {
+                    // A synchronous fallback lookup can hold the loop past
+                    // both limits. Prefer the whole-job timeout in that case.
+                    Err(Error::ConnectTimeout | Error::HandshakeTimeout | Error::TotalTimeout)
+                        if expired => Err(Error::JobTimeout),
                     Ok(progress) if expired && !progress.complete => Err(Error::JobTimeout),
                     other => other,
                 }

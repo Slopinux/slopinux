@@ -1,0 +1,236 @@
+/* status: 0 */
+/* Every binary and unary operator on every integer type at its boundaries (C17 6.5):
+ * the operands come from tables of boundary values (through volatile objects, so both
+ * compilers compute at run time), and every pair is tried. Signed operations whose
+ * result would overflow, divisions by zero, INT_MIN / -1 and shifts out of range are
+ * undefined: the guards below skip them and print "ub" instead (the guards themselves
+ * use only defined operations). char and short operands are promoted to int, so the
+ * small types are covered by their own tables through the int and unsigned paths. */
+#include "runtest.h"
+
+/* sloplibc has no <limits.h>; the x86-64 values */
+#define INT_MAX 2147483647
+#define INT_MIN (-INT_MAX - 1)
+#define UINT_MAX 4294967295u
+#define LLONG_MAX 9223372036854775807LL
+#define LLONG_MIN (-LLONG_MAX - 1)
+#define LONG_MAX 9223372036854775807L
+#define LONG_MIN (-LONG_MAX - 1)
+
+static const long long sv[] = {
+    0, 1, -1, 2, -2, 3, 7, -7, 100, 127, -128, 255, 32767, -32768, 65535, INT_MAX, INT_MIN,
+    INT_MAX - 1, INT_MIN + 1, (long long)UINT_MAX, LLONG_MAX, LLONG_MIN, LLONG_MAX - 1,
+    LLONG_MIN + 1, 0x123456789abcdefLL, -0x123456789abcdefLL
+};
+#define NV (sizeof sv / sizeof sv[0])
+
+/* signed 64-bit guards */
+static int add_ok(long long a, long long b, long long lo, long long hi)
+{
+    return b > 0 ? a <= hi - b : a >= lo - b;
+}
+static int sub_ok(long long a, long long b, long long lo, long long hi)
+{
+    return b > 0 ? a >= lo + b : a <= hi + b;
+}
+static int mul_ok(long long a, long long b, long long lo, long long hi)
+{
+    if (a == 0 || b == 0)
+        return 1;
+    if (a > 0)
+        return b > 0 ? a <= hi / b : b >= lo / a;
+    return b > 0 ? a >= lo / b : a >= hi / b;
+}
+
+/* The results of one type are folded into a hash per operator (an FNV-1a step over
+ * the 8 result bytes): the full table would be 4,000 lines. */
+#define NOPS 16
+static unsigned long long acc[NOPS];
+static unsigned nub[NOPS], rows;
+static const char *names[NOPS];
+static unsigned pos;
+
+static void start(void)
+{
+    pos = 0;
+    rows++;
+}
+static void line(const char *op, unsigned long long r)
+{
+    unsigned k;
+
+    names[pos] = op;
+    for (k = 0; k < 8; k++) {
+        acc[pos] ^= (r >> (8 * k)) & 0xff;
+        acc[pos] *= 0x100000001b3ull;
+    }
+    pos++;
+}
+static void ub(const char *op)
+{
+    names[pos] = op;
+    nub[pos]++;
+    pos++;
+}
+static void report(const char *type)
+{
+    unsigned k;
+
+    put_s(type);
+    put_s(": ");
+    put_udec(rows);
+    put_s(" pairs\n");
+    for (k = 0; k < NOPS; k++) {
+        if (names[k] == 0)
+            continue;
+        put_s("  ");
+        put_s(names[k]);
+        put_s(" ");
+        put_hex(acc[k]);
+        put_s(" ub ");
+        put_udec(nub[k]);
+        put_s("\n");
+        acc[k] = 0xcbf29ce484222325ull;
+        nub[k] = 0;
+        names[k] = 0;
+    }
+    rows = 0;
+}
+
+#define SIGNED_OPS(T, LO, HI, BITS) do { \
+        volatile T va = (T)sv[i], vb = (T)sv[j]; \
+        T a = va, b = vb; \
+        if ((long long)a != sv[i] || (long long)b != sv[j]) \
+            break; \
+        start(); \
+        if (add_ok(a, b, LO, HI)) line("+", (unsigned long long)(a + b)); else ub("+"); \
+        if (sub_ok(a, b, LO, HI)) line("-", (unsigned long long)(a - b)); else ub("-"); \
+        if (mul_ok(a, b, LO, HI)) line("*", (unsigned long long)(a * b)); else ub("*"); \
+        if (b != 0 && !(a == LO && b == -1)) { \
+            line("/", (unsigned long long)(a / b)); line("%", (unsigned long long)(a % b)); \
+        } else { ub("/"); ub("%"); } \
+        line("&", (unsigned long long)(a & b)); line("|", (unsigned long long)(a | b)); \
+        line("^", (unsigned long long)(a ^ b)); \
+        if (b >= 0 && b < BITS && a >= 0 && a <= (HI >> b)) line("<<", (unsigned long long)(a << b)); else ub("<<"); \
+        if (b >= 0 && b < BITS) line(">>", (unsigned long long)(a >> b)); else ub(">>"); \
+        line("cmp", (unsigned long long)((a < b) | (a <= b) << 1 | (a > b) << 2 | (a >= b) << 3 | (a == b) << 4 | (a != b) << 5 \
+                     | (a && b) << 6 | (a || b) << 7 | (!a) << 8)); \
+        if (a != LO) line("neg", (unsigned long long)(-a)); else ub("neg"); \
+        line("~", (unsigned long long)(~a)); \
+    } while (0)
+
+#define UNSIGNED_OPS(T, BITS) do { \
+        volatile T va = (T)sv[i], vb = (T)sv[j]; \
+        T a = va, b = vb; \
+        start(); \
+        line("+", a + b); line("-", a - b); line("*", a * b); \
+        if (b != 0) { line("/", a / b); line("%", a % b); } else { ub("/"); ub("%"); } \
+        line("&", a & b); line("|", a | b); line("^", a ^ b); \
+        if (b < BITS) { line("<<", a << b); line(">>", a >> b); } else { ub("<<"); ub(">>"); } \
+        line("cmp", (unsigned long long)((a < b) | (a <= b) << 1 | (a > b) << 2 | (a >= b) << 3 | (a == b) << 4 | (a != b) << 5 \
+                     | (a && b) << 6 | (a || b) << 7 | (!a) << 8)); \
+        line("neg", -a); line("~", ~a); \
+    } while (0)
+
+/* small types: operands promoted to int (so unsigned short * unsigned short can
+ * overflow int); results converted back by assignment (the conversion is
+ * implementation-defined for signed types: modulo 2^N in GCC and slopcc) */
+#define SMALL_OPS(T) do { \
+        volatile T va = (T)sv[i], vb = (T)sv[j]; \
+        T a = va, b = vb, r; \
+        if ((long long)a != sv[i] || (long long)b != sv[j]) \
+            break; \
+        start(); \
+        r = a + b; line("+", (unsigned long long)(long long)r); \
+        r = a - b; line("-", (unsigned long long)(long long)r); \
+        if (mul_ok(a, b, INT_MIN, INT_MAX)) { r = a * b; line("*", (unsigned long long)(long long)r); } \
+        else ub("*"); \
+        if (b != 0) { r = a / b; line("/", (unsigned long long)(long long)r); r = a % b; line("%", (unsigned long long)(long long)r); } \
+        else { ub("/"); ub("%"); } \
+        line("int+", (unsigned long long)(long long)(a + b)); \
+        if (mul_ok(a, b, INT_MIN, INT_MAX)) line("int*", (unsigned long long)(long long)(a * b)); \
+        else ub("int*"); \
+        line("cmp", (unsigned long long)((a < b) | (a == b) << 1 | (a > b) << 2)); \
+        r = ~a; line("~", (unsigned long long)(long long)r); \
+        r = -a; line("neg", (unsigned long long)(long long)r); \
+    } while (0)
+
+int main(void)
+{
+    unsigned i, j, k;
+    volatile int imax = INT_MAX, imin = INT_MIN, m7 = -7, two = 2;
+    volatile unsigned umax = UINT_MAX;
+    volatile long long llmin = LLONG_MIN;
+    volatile unsigned char uc = 200;
+    volatile signed char sc = -128;
+
+    for (k = 0; k < NOPS; k++)
+        acc[k] = 0xcbf29ce484222325ull;
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SIGNED_OPS(int, INT_MIN, INT_MAX, 32);
+    report("int");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SIGNED_OPS(long, LONG_MIN, LONG_MAX, 64);
+    report("long");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SIGNED_OPS(long long, LLONG_MIN, LLONG_MAX, 64);
+    report("long long");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            UNSIGNED_OPS(unsigned, 32);
+    report("unsigned");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            UNSIGNED_OPS(unsigned long, 64);
+    report("unsigned long");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            UNSIGNED_OPS(unsigned long long, 64);
+    report("unsigned long long");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SMALL_OPS(signed char);
+    report("signed char");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SMALL_OPS(unsigned char);
+    report("unsigned char");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SMALL_OPS(short);
+    report("short");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SMALL_OPS(unsigned short);
+    report("unsigned short");
+    for (i = 0; i < NV; i++)
+        for (j = 0; j < NV; j++)
+            SMALL_OPS(char);
+    report("char");
+
+    /* a few results checked by hand */
+    p_i("INT_MAX - 1", imax - 1);
+    p_i("INT_MIN + 1", imin + 1);
+    p_i("-7 / 2", m7 / two);
+    p_i("-7 % 2", m7 % two);
+    p_i("7 % -2", -m7 % -two);
+    p_i("-7 >> 1", m7 >> 1);
+    p_x("UINT_MAX + 1", umax + 1);
+    p_x("UINT_MAX * UINT_MAX", umax * umax);
+    p_x("0u - 1", (unsigned)two - 3u);
+    p_x("UINT_MAX >> 31", umax >> 31);
+    p_x("1u << 31", 1u << (two * 15 + 1));
+    p_i("LLONG_MIN / 2", llmin / two);
+    p_i("LLONG_MIN % 3", llmin % 3);
+    p_i("uc * uc", uc * uc);
+    p_i("sc * sc", sc * sc);
+    p_i("-sc", -sc);
+    p_i("~uc", ~uc);
+    p_i("uc << 23 > 0", (uc << 23) > 0);
+    p_i("!imin", !imin);
+    p_i("imin < umax", imin < (long long)umax);
+    return 0;
+}

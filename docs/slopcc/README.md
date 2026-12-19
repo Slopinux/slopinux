@@ -1,0 +1,2507 @@
+# slopcc — the Slopinux C compiler
+
+Stage 8 work item #14 (D-064, D-095). `slopcc` is an original C compiler, so that
+packages can be built from source on Slopinux itself. It is written from the C17
+standard (ISO/IEC 9899:2018), the x86-64 System V ABI and the ELF specification. No
+code from GCC, Clang, TCC, chibicc, lcc, 8cc, cproc, QBE or any other compiler,
+assembler or linker is pasted, ported or transliterated (AGENTS.md §3).
+
+**State (2026-12-12):** sub-items 14a — the lexer and the preprocessor (`slopcc -E`) —,
+14b — the parser and syntax tree (`slopcc --dump-tree`, §5) —, 14c — semantic
+analysis, types and layout (`slopcc -fsyntax-only`, `slopcc --dump-types`, §9) — and
+14d — code generation for integer and pointer code (`slopcc -S`, `slopcc --dump-ir`,
+§10) and 14e — floating point (§13): integer, pointer and floating programs compile to
+x86-64 assembly for GNU `as`; variadic functions, structures by value, `__int128`, the
+builtins other than the floating ones and `__asm__` are refused as "not supported yet"
+until 14f; `-c` and linking wait for `slopas` and `slopld` (14g, 14h). The owner
+answered the compiler questions on 2026-12-06 and 2026-12-07 (§1). ROADMAP.md Stage 8
+criterion 12 and the plan below follow those answers; the wording the agents added to
+make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-29).
+**The compiler work was paused after 14c at the user's request (2026-12-07) and resumed
+on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of literals in
+which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
+D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
+(§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143); **14f is next (§7).**
+
+## 1. Owner decisions (2026-12-06, D-095)
+
+The first seven answers:
+
+1. Language: a C subset large enough for Slopinux's own C code, not a new language.
+2. Stage 8 counts the compiler as done when it builds sloplibc, slopbox and slopsh,
+   the results pass their existing test suites, and it builds itself (self-hosting).
+3. Written in C, so that it can compile itself.
+4. Parts: preprocessor, compiler, assembler and static linker, all original.
+5. Basic optimisation is required.
+6. Delivered as a SPAM package (a build dependency that recipes declare), not part of
+   the base image.
+7. Work starts now, in parallel with the remaining SPAM work.
+
+The answers to the follow-up questions of the 14a pull request (same day):
+
+8. **Basic optimisation** is the fixed list — constant folding and propagation,
+   dead-code elimination, register allocation — each with tests, **plus a measured
+   gain**: the self-compiled compiler at least 2x faster and at least 25% smaller than
+   when built without optimisation.
+9. **Scope: all of Slopinux's C components**, not only sloplibc, slopbox and slopsh:
+   slopinit, sloplog, slopcrypto, slopuser, slopnet, slophello and the C test programs
+   build with slopcc and pass their suites too.
+10. **GCC constructs:** slopcc supports all those the sources use — `__attribute__`, the
+    `__builtin_*` functions, `__int128` and `__asm__` (a subset sufficient for the
+    existing uses). No source is rewritten to avoid them.
+11. **sloplibc's `.S` files** (two then, four since the thread library) are accepted by
+    slopcc's assembler as they are.
+12. **UBSan:** slopcc implements trap-on-undefined-behaviour instrumentation itself, so
+    the UBSan trap builds are built with slopcc too (sub-item 14k).
+13. **Commands:** separate `slopas` (assembler) and `slopld` (static linker) commands
+    exist as well as `slopcc`; `slopcc` is the compiler and driver that invokes them.
+    The archiver is its own command too, named **`sloparc`** (owner, 2026-12-07, item 23).
+14. **Strictness:** where GCC accepts something the C standard does not require (extra
+    tokens after `#else`/`#endif`/`#ifdef`, `$` in identifiers, `#pragma once`, a
+    variadic macro called with no variable arguments, signed overflow and too-large
+    constants in `#if`, directives inside macro arguments, backslash-space-new-line),
+    slopcc reports an error. If a Slopinux source needs one of these, that is a finding
+    to report, not a reason to relax slopcc silently.
+15. **`__DATE__` and `__TIME__`** stay fixed to the epoch values; `SOURCE_DATE_EPOCH` is
+    not followed.
+16. **No default include directories**; build recipes pass the paths explicitly.
+17. **"slopcc builds sloplibc"** means the C library `libsloplibc.a`; sloplibc's Rust
+    interface crate (`sloplibc/rust/`) stays with rustc.
+
+The answers to the two questions of the 14b review (same day, relayed the same way;
+D-095 items 18–19):
+
+18. **Empty parameter lists and old-style (K&R) definitions are accepted fully**, as
+    C17 defines them: `int f();` declares a function without a prototype (distinct from
+    `int f(void);`), and `int f(a, b) int a; char b; { ... }` is a definition with an
+    identifier list and a declaration list. The tree distinguishes the three forms
+    (§5); 14c implements their semantics (§7). The constraint violations of C17 6.7.6.3
+    and 6.9.1 are errors.
+19. **Every `#pragma` the sources do not use is an error**, from `#pragma` and from
+    `_Pragma` alike, in `-E` and in the parser. Accepted are only the forms the sources
+    use: `GCC diagnostic push`, `GCC diagnostic pop` and `GCC diagnostic ignored
+    "STRING"` (§4). Pragmas in skipped groups are not looked at (C17 6.10.1p6).
+
+The answers to the three questions of the 14c review and to the agents' proposals
+(2026-12-07, relayed by the project member who forwards the owner's decisions; D-095
+items 20-29):
+
+20. **A function defined without a prototype, against a prototype type, follows the C17
+    text** (6.7.6.3p15, third sentence), not GCC: with `int f(a) short a; {...}`,
+    `int (*p)(double) = f;` is refused (`double` is not compatible with the promoted
+    `short`, `int`), `int (*p)(int) = f;` is accepted; `int f() {...}` counts as an
+    empty identifier list (no parameters). Implemented in 14c (§9).
+21. **A prototype with `...` and an old-style definition with the same named parameters
+    are compatible in both orders**, as the text gives (its rule for a definition asks
+    only for as many parameters, and `...` is none; GCC refuses the prototype after the
+    definition). Implemented in 14c (§9).
+22. **What GCC `-pedantic-errors` refuses although C17 makes it no constraint is
+    accepted; C17 is the reference:** casts between function pointers and `void *`, a
+    qualified function type through a typedef (`const F f;`), `void main(void)`, a
+    `_Noreturn` function that can return.
+23. **The archiver is named `sloparc`.**
+24. **"Built with slopcc alone" (criterion 12.4)** is shown by running the slopcc builds
+    with a `PATH` that holds only the slop tools and the non-compiler build tools (in
+    the test VM or a Slopinux image), so that any call of `gcc`, `cc`, `cpp`, `as`, `ld`
+    or `ar` fails, and by checking that the recorded compile and link commands name only
+    `slopcc`, `slopas`, `slopld` and `sloparc`.
+25. **Self-hosting (criterion 12.5):** each stage links the `libsloplibc.a` (and
+    `start.o`) compiled by the stage before it (stage 2 the one stage 1 built, stage 3
+    the one stage 2 built), and the two archives must be byte-identical as well.
+26. **The optimisation gain (criterion 12.6)** is measured on the workload "the stage-2
+    `slopcc` compiles every C source of `libsloplibc.a` to objects": speed as the
+    executed user-space instruction count (QEMU's instruction-counting plugin,
+    deterministic, one run each) against the same compiler source built with
+    optimisation off; size as the `.text` size of the `slopcc` binary; the thresholds
+    (2x, 25%) are the owner's.
+27. **Diagnostics without a location (criterion 12.1)** are only usage errors, an input
+    that cannot be opened or read, a failure before any file is open, the "too many
+    errors" line (§4) and the memory-limit message
+    (`slopcc: error: memory limit of N bytes exceeded`).
+28. **The C17 6.10.8.3 feature macros:** `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and
+    `__STDC_NO_THREADS__` are defined (done in 14c), `__STDC_NO_COMPLEX__` since 14e;
+    those features are not supported and no Slopinux source uses them.
+    *Since then (D-200, not part of what the owners approved here):* sources use
+    `_Atomic`, slopcc supports it in part, and `__STDC_NO_ATOMICS__` stays defined by the
+    agent's choice, awaiting the owners.
+29. **The order and the acceptance tests of the sub-items** are as in §2, with 14k
+    (trap-on-undefined-behaviour instrumentation) after the component builds.
+
+## 2. Plan
+
+One pull request per sub-item, each with its own acceptance test. The criteria they
+add up to are ROADMAP.md Stage 8 criterion 12. The order and the acceptance tests are
+the agents' plan, approved by the owner on 2026-12-07 (§1 item 29); the scope they
+implement is the owner's (§1).
+
+| # | Sub-item | Acceptance test |
+|---|---|---|
+| 14a | Criteria and plan; component; lexer and preprocessor (`slopcc -E`) | `slopcc-test` (a case for every rule of C17 6.10, table in §6; every C17 6.10.3.5 example), `slopcc-diff` (token-identical to `gcc -E` with the real build's options on every C source an audited binary compiles), `slopcc-fuzz` (12,000 generated inputs, UBSan build, -E output read back, a sample through the binary) |
+| 14b | Parser: declarations, declarators, types, statements, expressions, initializers, the GCC syntax the sources use (`__attribute__`, `__asm__`, `__int128`, `__builtin_*` calls) → syntax tree | every C source of every component (the `slopcc-diff` set) parses; a syntax-tree dump of hand-written cases matches exactly; malformed cases give FILE:LINE diagnostics; ≥ 10,000 generated inputs without crash or hang |
+| 14c | Semantic analysis: scopes, types, conversions, integer constant expressions, `sizeof`/`_Alignof`/`offsetof`, struct and union layout of the x86-64 SysV ABI, `_Static_assert`, `__int128`, the attributes the sources use | `slopcc -fsyntax-only` accepts every C source above; size, alignment and member offsets of every struct and union in Slopinux's headers equal GCC's (generated probes); every constraint violation of a case list is diagnosed. From 14c `slopcc` defines `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and `__STDC_NO_THREADS__` (C17 6.10.8.3): variable length arrays and `<threads.h>` are not supported and no Slopinux source uses them; `_Atomic` is supported only as far as the sources use it and there is no `<stdatomic.h>` (D-200) |
+| 14d | Code generation for integer and pointer code (x86-64, AT&T assembly text) and the SysV calling convention for scalars | a run-test corpus (`tests/slopcc/run/`) compiled by slopcc, assembled and linked by the GNU tools against sloplibc, gives the same output and exit status as the GCC build; calls between slopcc- and GCC-compiled functions in both directions |
+| 14e | `float`, `double`, `long double` (x87), conversions, the floating-point builtins sloplibc uses | the run-test corpus with floating point; libc-test's float, math and printf-float parts pass with sloplibc's maths compiled by slopcc. Complex types are not supported (no source uses them) and `__STDC_NO_COMPLEX__` is defined from 14e |
+| 14f | Variadic functions, structures passed and returned by value, the rest of the ABI, `__int128` arithmetic, every `__builtin_*` function and the `__asm__` subset the sources use | an ABI matrix (every argument class, by value and variadic) against GCC in both directions; each builtin and each `__asm__` use of the sources in a run test |
+| 14g | Assembler **`slopas`** (its own command; ELF64 relocatable objects) for everything slopcc emits and for sloplibc's four `.S` files as they are (preprocessed by `slopcc -E` first) | for the run-test corpus and sloplibc's sources, objects from `slopas` and from GNU `as` have the same section contents, symbols and relocations; ≥ 10,000 generated assembler inputs |
+| 14h | Static linker **`slopld`** (static `ET_EXEC`, no `PT_INTERP`) and the archiver **`sloparc`** (its own command; `.a` archives) | programs linked by `slopld` pass the ELF audit (ARCHITECTURE.md §4.1) and run like the GNU-linked ones; archives from the archiver are read by GNU `ld` and by `slopld`; ≥ 10,000 generated object/archive inputs |
+| 14i | Building sloplibc's C library `libsloplibc.a` (and `start.o`) with slopcc, slopas and the archiver only | libc-test passes (normal and debug-allocator builds) with sloplibc and the test built, assembled and linked by slopcc's tools, on the host and in QEMU |
+| 14j | Building every other C component and the C test programs with slopcc only: slopbox, slopsh, slopinit, sloplog, slopcrypto, slopuser, slopnet, slophello | each component's suite passes with the slopcc-built binaries (`slopbox-test`, `slopsh-test`, the slopinit, sloplog, slopcrypto, slopuser and slopnet suites, `slophello-test`), and the QEMU suites that boot them |
+| 14k | Trap-on-undefined-behaviour instrumentation in slopcc (the checks the project's `UBSAN_FLAGS` ask GCC for: `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`), so that the UBSan trap builds are built with slopcc | a case program per check (signed overflow, shifts, division, conversions, out-of-bounds indexes of arrays of known size, null and misaligned pointers, `__builtin_unreachable`, return from a value-returning function without a value, float-to-integer overflow, …) traps with the instrumentation and runs without it; `ubsan-trap-run` and every UBSan suite of `make check` (libc-test, slopbox, slopsh, sloplog, slopuser, slopcrypto, slopnet, slopinit UBSan builds) and the UBSan QEMU suites pass with the slopcc-built UBSan binaries |
+| 14l | Basic optimisation: constant folding and propagation, dead-code elimination, register allocation, and the measured gain (§1 item 8) | a test per transformation showing it on IR and on emitted code; the gain measured as in ROADMAP criterion 12.6 |
+| 14m | Self-hosting | stage 1 = slopcc built by GCC; stage 2 = built by stage 1; stage 3 = built by stage 2; stage 2 and stage 3 (and the `libsloplibc.a` each links) are byte-identical and stage 2 passes every slopcc test |
+| 14n | SPAM package | a `slopcc` package (`slopcc`, `slopas`, `slopld`, the archiver, sloplibc's headers, `libsloplibc.a`, `start.o`) built by `spam build`; a test recipe that declares it as a build dependency builds and runs a C program in QEMU (needs SPAM work item 11) |
+
+Instrumentation (14k) comes after the components build (14i, 14j) because it needs the
+whole code generator and is tested on their suites; optimisation (14l) comes after it so
+that the instrumented builds are also tested with the optimiser, and before
+self-hosting so that the fixed point of 14m includes the optimiser.
+
+**State of the sub-items (2026-12-12):** 14a, 14b and 14c are done (merged in their
+stack); 14d is done on its branch (`stage8-14d-slopcc-codegen`, §10), its acceptance
+test passing locally: the run-test corpus (13 programs) gives the GCC build's output
+and status, and calls cross between slopcc- and GCC-compiled code in both directions
+(`tests/slopcc/run/abi.c.in`). 14e is done on its branch (`stage8-14e-slopcc-float`,
+§13) for its first acceptance test: the run-test corpus with floating point (`float`,
+`floatabi`) gives the GCC build's output, with calls in both directions. Its second test,
+libc-test's float, math and printf-float parts with sloplibc's maths compiled by slopcc,
+cannot run before 14f: every `sloplibc/src/math*.c` file is still refused for an
+`__asm__` statement or structures returned by value, and the libc-test programs call
+`printf` (§13 "The border after 14e"). 14f to 14n have not started.
+
+## 3. Design
+
+### Pipeline
+
+```
+file.c ─► preprocessor ─► parser ─► semantic analysis ─► IR ─► optimiser ─► x86-64 code
+          (14a, done)      (14b)        (14c)           (14d)    (14l)       (14d-14f, 14k)
+                                                                               │ AT&T text
+                                  static linker ◄── ELF64 .o ◄── assembler ◄┘
+                                  slopld (14h)                   slopas (14g)
+```
+
+- **Commands (owner, 2026-12-06):** `slopcc` is the compiler and driver with the usual
+  options (`-E`, `-S`, `-c`, `-o`, linking when none is given); `slopas` is the
+  assembler and `slopld` the static linker, each a user-visible command; the archiver
+  is a command too, `sloparc`. When asked to assemble (`-c`) or link,
+  `slopcc` does what users of other C compilers expect: it writes the assembly text
+  and invokes `slopas`, then `slopld` with sloplibc's `start.o` and `libsloplibc.a`.
+  Whether these are separate binaries or one multi-call binary installed under several
+  names (like slopbox) is an implementation choice of 14g/14h, not decided now. The
+  preprocessor keeps the whole translation unit in one arena and hands the parser a
+  stream of tokens (`pp_next()`), so the compiler does not re-lex text.
+- **Syntax tree, then IR.** The parser builds a typed syntax tree; semantic analysis
+  annotates it. Code generation lowers each function to a small three-address IR on
+  virtual registers, grouped in basic blocks (a control-flow graph). The optimiser works
+  on that IR; the back end allocates registers (linear scan over the SysV registers is
+  the planned allocator) and writes AT&T assembly text.
+- **Assembly text between compiler and assembler.** It keeps 14d-14f testable with GNU
+  `as` before `slopas` exists, lets `slopas` be tested against GNU `as` on identical
+  input, and matches the syntax of sloplibc's `.S` files, which `slopas` accepts as
+  they are (owner, 2026-12-06).
+- **Object format:** ELF64 relocatable objects with the x86-64 relocation types the
+  back end needs (`R_X86_64_64`, `PC32`, `PLT32`, `32S`, …); the linker produces static
+  `ET_EXEC` binaries like the GNU link line in the Makefile (no PIE, no interpreter).
+
+### Source rules
+
+slopcc is written in the C it must compile: **plain C17, no GCC extensions** (no
+statement expressions, `__attribute__`, `__builtin_*`, `typeof`, case ranges, binary
+literals, zero-length arrays or inline assembly), no VLAs, no bit-fields, no floating
+point, no `long double`, no `_Generic`, no compound literals. It does use `stdarg.h`
+(for diagnostics), `_Static_assert`, designated-initializer-free static tables, struct
+assignment, function-local static data and `snprintf`/`vsnprintf`. sloplibc's headers
+it includes contain `__attribute__((format, noreturn))`, which slopcc supports
+anyway (§1 item 10). It is compiled like every C component (Makefile
+CFLAGS, static, ELF-audited, `-fanalyzer` clean, part of `repro-check`).
+
+### Files
+
+| File | Contents |
+|---|---|
+| `slopcc/main.c` | command line, output |
+| `slopcc/arena.c`, `arena.h` | the capped arena every allocation comes from |
+| `slopcc/pp.h` | preprocessor data structures and interfaces |
+| `slopcc/source.c` | phases 1-2: reading files, trigraphs, line splices, line numbers |
+| `slopcc/lex.c` | phase 3: preprocessing tokens, identifier table |
+| `slopcc/directive.c` | phase 4: directives, conditional inclusion, `#include`, token source, public entry points |
+| `slopcc/macro.c` | macro definitions and replacement |
+| `slopcc/ppexpr.c` | `#if` expressions |
+| `slopcc/ppout.c` | the `-E` text writer |
+| `slopcc/diag.c` | diagnostics, allocation helpers |
+| `slopcc/cc.h` | parser data structures (types, declarations, tree nodes) and interfaces |
+| `slopcc/parse.c` | phase 7 token source (keywords, pragmas, lookahead), diagnostics, recursion limit, scopes, translation unit |
+| `slopcc/literal.c` | integer, floating and character constants, string-literal concatenation (phases 5-7) |
+| `slopcc/type.c` | type construction, the type a specifier list denotes |
+| `slopcc/decl.c`, `decl.h` | declaration specifiers, declarators, type names, declarations, function definitions |
+| `slopcc/tag.c` | struct, union and enum specifiers, tag scopes |
+| `slopcc/init.c` | initializers with designators, `_Static_assert`, `_Alignas` |
+| `slopcc/expr.c` | expressions |
+| `slopcc/stmt.c` | statements and blocks |
+| `slopcc/gnu.c` | `__attribute__` and `__asm__` |
+| `slopcc/builtin.c` | the `__builtin_*` table and `__builtin_va_list` |
+| `slopcc/dump.c` | the `--dump-tree` text |
+| `slopcc/sema.h`, `sema.c` | semantic analysis (14c, §9): interfaces, entry point, diagnostics, attribute placement |
+| `slopcc/stype.c` | type predicates, sizes, promotions, usual arithmetic conversions, compatible and composite types, `check_type()` |
+| `slopcc/layout.c` | struct, union and enum layout, member index, enumerator values |
+| `slopcc/cint.c`, `sfloat.c`, `sconst.c` | 128-bit constant arithmetic; floating constants converted to integers exactly; constant classes, folding, address constants |
+| `slopcc/sexpr.c`, `sconv.c`, `sbinary.c`, `sbuiltin.c` | expressions: primary, postfix and unary operators and the dispatcher; conversions and the assignment rules; binary, conditional and assignment operators; the `__builtin_*` calls |
+| `slopcc/sinit.c`, `sdecl.c`, `sstmt.c` | initializers; declarations, linkage, tentative definitions; statements and function definitions |
+| `slopcc/tdump.c` | the `--dump-types` text |
+| `tests/slopcc/` | case runners and cases (`cases/` preprocessor, `parse/` parser, `sema/` semantic analysis), differential tests, whole-source tests, the GCC oracle (`oracle.py`), fuzz drivers |
+
+## 4. The preprocessor (14a)
+
+```
+slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S
+```
+
+`-E` is required. `-P` drops the `#line` markers. `-I` adds search directories in
+order; there are **no default include directories** (owner, §1 item 16). `-D name`,
+`-D name=value` and `-D 'name(params)=value'` define and `-U name` undefines, in
+command-line order after the predefined macros. Each option is one line of the source
+`<command line>`, read through phase 3 only, as GCC treats its `-D` values: no
+trigraph replacement and no line splicing, so a value cannot run into the next
+option. `-DA=x\` defines `A` as `x` followed by a stray `\` token (as GCC); a
+new-line or carriage return in a value is a usage error. An input file whose name ends
+in exactly `.S` is assembly source (below); no option selects this. Any other option, a second
+input, standard input (`-`) and a missing option value end with exit status 2.
+
+Errors in the input give one line per diagnostic, `FILE:LINE: error: MESSAGE` (the
+presumed location after `#line`; `<command line>` and its line number for a `-D`/`-U`
+option), exit status 1 and **no output at all** (nothing on standard output, no `-o`
+file). The only diagnostics without a location are those that have none: usage
+errors (`slopcc: ...`, exit status 2), an input file that cannot be opened or read
+(`slopcc: error: cannot open FILE: REASON`, also too large or not a regular file), a
+failure before any file is open (the arena cannot hold the initial tables; the input
+nesting limit of the library interface) and the `slopcc: error: too many errors (20),
+stopping` line after the 20th located error. `slopcc-test` checks the exact text of
+every diagnostic of its `.err` cases, and `slopcc-fuzz` checks that every diagnostic
+of every generated input is located and that their number equals the error count.
+
+### Supported language (C17 5.1.1.2 phases 1-4, 6.4, 6.10)
+
+- **Phase 1-2:** trigraphs are replaced (C17 still has them; `gcc -std=c17` does the
+  same). Backslash-new-line is deleted anywhere; backslash-space-new-line is not a
+  splice (GCC splices it with a warning; slopcc stays strict, §1 item 14). CR LF is
+  read as a new-line. A non-empty file without a final new-line gets one. Refused:
+  NUL bytes, a CR not followed by LF, a file ending in backslash-new-line and a file
+  ending in a backslash without a new-line (the added new-line would make the same
+  splice; GCC keeps the backslash as a token).
+- **Phase 3:** all preprocessing tokens of 6.4: header names (in `#include` only),
+  identifiers (ASCII letters, digits, `_`), pp-numbers, character
+  constants and string literals with every prefix (`L`, `u`, `U`, `u8`), all
+  punctuators including digraphs, and the single printable "other" characters
+  (`@ $ \` \`). Comments are white space. Non-ASCII bytes are accepted only inside
+  comments and literals. Refused with a located error, never split silently into
+  several tokens: a universal character name outside a literal (`\u` or `\U` after
+  an identifier or pp-number or starting a token; C17 allows them in identifiers,
+  GCC accepts them) and `$` next to an identifier character (GCC accepts `$` in
+  identifiers; slopcc stays strict, §1 item 14; for `.S` files see "Assembly source"
+  below). In skipped groups and in `#error`
+  both are tolerated, like other text there. An unterminated comment is fatal; an
+  unterminated literal is an error (in a skipped group or `#error` it is tolerated).
+- **Directives:** `#if #ifdef #ifndef #elif #else #endif #include #define #undef #line
+  #error #pragma`, the null directive, and digraph `%:` spelling. Anything else
+  (`#warning`, `#include_next`, `#ident`, `# 12 "f"` line markers, …) is an error in
+  a processed group and ignored in a skipped one. Extra tokens after `#else`,
+  `#endif`, `#ifdef`, `#ifndef`, `#undef`, `#include` and `#line` are errors.
+- **Macros:** object-like and function-like, `#`, `##`, placemarkers, variadic
+  macros with `__VA_ARGS__`, rescanning, the no-recursion rule, redefinition only
+  when identical (6.10.3p2). C17 constraints are errors: missing white space after an
+  object-like macro name, `#` not followed by a parameter, `##` at either end,
+  `__VA_ARGS__` anywhere but the replacement list of a variadic macro (6.10.3p5: also
+  as the name of `#define` or `#undef`, a parameter name, in `#ifdef`, `#ifndef`,
+  `defined`, an evaluated `#if` or `#elif`, `#include`, `#line`, `#pragma` or
+  `_Pragma`, a macro argument, ordinary text, a `-D` or `-U` option and the result of
+  `##`; not in skipped groups; not in `#error` text either, which is tolerated like
+  other text there — *the agent's choice, awaiting the owners*: GCC diagnoses it there
+  and C17 can be read as forbidding it, D-095; table in §6), a variadic macro invoked
+  without an
+  argument for `...` (C17 6.10.3p4; GCC accepts that without `-pedantic`), an
+  invalid paste result, a `#` result that is not a valid string literal.
+- **`#if`:** full integer constant expressions in `intmax_t`/`uintmax_t` with C's
+  conversions; `defined X` and `defined(X)` (also when produced by a macro, like
+  GCC); identifiers are 0. Signed overflow, division by zero, out-of-range shifts, a
+  left shift of a negative value, an evaluated comma operator, floating constants and
+  integer constants without a type are errors; unevaluated operands are not checked.
+  Plain character constants are supported (char is signed); wide, UTF and
+  multi-character constants are refused.
+- **`#include`:** `"..."` searches the including file's directory, then the `-I`
+  directories; `<...>` searches the `-I` directories; absolute names are used as
+  given; the computed form (6.10.2p4) is supported. A file whose whole content is one
+  `#ifndef NAME … #endif` group is recorded as guarded by NAME and not read again
+  while NAME is defined. **`#pragma once` is refused** with a diagnostic: Slopinux's
+  sources do not use it, and silently ignoring it would change the meaning.
+- **`#pragma` and `_Pragma`:** only the forms Slopinux's sources use are accepted —
+  `GCC diagnostic push`, `GCC diagnostic pop` and `GCC diagnostic ignored "STRING"`
+  (§1 item 19) — and passed on unchanged as `#pragma` lines; every other pragma
+  (`STDC`, `pack`, `message`, an empty one, another `GCC` form, extra tokens) is an
+  error naming its text, from `#pragma` and from `_Pragma` alike, so `-E` and the
+  parser refuse the same inputs. A pragma in a skipped group is not looked at. Pragma
+  tokens are not macro-replaced. The operand of `_Pragma` is, however: `_Pragma(STR)` with `#define STR "x"` gives
+  `#pragma x`, because the operator is recognised after macro replacement of its
+  operand (C17 6.10.9 does not say; GCC 16.2.1 gives the same result with `-E` and
+  when compiling — checked 2026-12-06, contrary to the review's expectation that it
+  refuses it). Destringizing turns `\\` into `\` and `\"` into `"` and drops an `L`
+  prefix (case `pragma-destringize`). Cases: `pragma`, `pragma-refused`, and
+  `std-6.10.9-pragma`, whose pragma from the standard's example is refused.
+- **`#line`** (6.10.4): a decimal line number from 1 to 2147483647 and an optional
+  string literal. The file name may contain the escapes the `-E` writer produces — `\\`,
+  `\"` and octal escapes (`\101`); other escapes (`\n`, `\x41`), an octal escape of 0
+  or above 255, a prefixed literal and extra tokens are errors.
+- **Predefined macros:** `__FILE__`, `__LINE__` (the line of the macro name for a
+  multi-line invocation), `__STDC__` 1, `__STDC_VERSION__` 201710L,
+  `__STDC_HOSTED__` 0, `__DATE__` "Jan  1 1970" and `__TIME__` "00:00:00" (fixed so
+  that output is reproducible; C17 6.10.8.1 allows a fixed date when the date is not
+  available), the target identity `__x86_64__`, `__x86_64`, `__LP64__`, `_LP64`,
+  `__CHAR_BIT__`, and the macros sloplibc's `stdint.h`, `stddef.h` and `math.h` use
+  (`__INTn_TYPE__`, `__UINTn_TYPE__`, `__INTn_MAX__`, `__UINTn_MAX__`, `__INTn_C`,
+  `__UINTn_C`, the `INTPTR`, `UINTPTR`, `INTMAX`, `UINTMAX`, `SIZE` and `PTRDIFF`
+  variants, `__SIZE_MAX__`, `__LONG_MAX__`) with GCC's values for x86-64 Linux.
+  `__GNUC__`, `__linux__` and the other GCC macros are **not** defined. None of the
+  environment macros of C17 6.10.8.2 (`__STDC_ISO_10646__`, `__STDC_UTF_16__`, …) and
+  of the conditional feature macros of 6.10.8.3 only those of the features slopcc
+  refuses are defined, by the sub-item that decides the feature (owner, §1 item 28;
+  that `__STDC_NO_ATOMICS__` stays defined while `_Atomic` is supported in part is the
+  agent's choice, awaiting the owners, D-200):
+  `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and `__STDC_NO_THREADS__` are 1 since 14c,
+  `__STDC_NO_COMPLEX__` is 1 since 14e; `__STDC_IEC_559__` stays undefined, as with GCC
+  for this target (GCC defines none of the `__STDC_NO_*` macros; no source uses them). `__DATE__`
+  and `__TIME__` stay fixed (owner, §1 item 15). Only the
+  standard macros (`defined`, `__FILE__`, `__LINE__`, `__DATE__`, `__TIME__`,
+  `__STDC__`, `__STDC_VERSION__`, `__STDC_HOSTED__`) are protected from `#define`
+  and `#undef`.
+
+### Assembly source (`.S`, D-214)
+
+When the main file's name ends in `.S`, the whole translation unit, its includes too, is
+preprocessed as assembly source. A `.S` file that a C source includes is read as C.
+Two things differ from C:
+
+- `__ASSEMBLER__` is predefined as 1, so that a header can hide its C declarations.
+- A `$` directly before an identifier or a number is a token of its own. The identifier
+  is an ordinary one and is macro-replaced, and the `-E` output keeps the `$` next to
+  what replaces it.
+
+| Input, with `N` defined as 56 | `.S` | C |
+|---|---|---|
+| `$N`; `N` replaced by several tokens, or by none | `$56`; `$1 + 2`; `$` | error |
+| `$name` (not a macro), `$134`, `$$N` | unchanged; `$$56` | error |
+| `$`, `$$`, `$ N`, `$-16`, `$(N)` | accepted | accepted |
+| `#x` of `$N` | `"$N"` | error |
+| `a$b`, `a$`, `1$`, `x$N`, `1$N`, `$N$N`, `$L"x"` | error | error |
+| the same, joined by macro replacement: `G(a)$N`, `G(1)$` with `#define G(x) x`; `$LS` with `#define LS L"x"` | error at the `$` or the literal | `$N` and `$LS`: error; `G(1)$`: `1 $` |
+| `$ ## x` | error: not a valid token | error: not a valid token |
+| `$` in `#if`, or as a macro name | error | error |
+
+White space between the two keeps them apart (`G(a) $N`), except around an empty argument or
+macro inside another macro, which slopcc does not see: with `#define PAIR(x, y) x y`,
+`PAIR(a,)$N` is an error too. GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
+in a `.S` file. It also accepts lines like
+`# comment`, a lone `'`, and `#y` where `y` is not a parameter; slopcc refuses those as in
+C, because no Slopinux source uses them. The `-E` output of a `.S` file reads back as the
+same tokens when it is again preprocessed under a `.S` name.
+
+### Macro replacement algorithm
+
+Original design, from C17 6.10.3. Expansion works on token streams: an invocation is
+replaced by its substituted replacement list, pushed back in front of the input, so
+rescanning sees the replacement followed by the rest of the source (6.10.3.4). The
+no-recursion rule uses **hide sets**: every token carries the set of macro names it
+must not expand. Replacing an object-like macro X adds X to the hide set of the X
+token; replacing a function-like macro F uses the intersection of the hide sets of
+the F token and the closing parenthesis, plus F. A name in its own hide set is never
+replaced again, wherever it goes later. Arguments are collected unexpanded; those not
+next to `#` or `##` are fully replaced on their own before substitution (6.10.3.1).
+While looking for the `(` after a function-like macro name the preprocessor reads
+through new-lines but stops at a directive, which then runs normally; a directive
+inside macro arguments is a fatal error (6.10.3p11 makes it undefined). The `-E`
+writer inserts a space wherever two tokens would otherwise lex as one token (for
+example `+` `+`, `.` `.` `.`, `L` `"s"`, `/` `/`). Only the kinds of the two tokens and the
+characters where they meet decide that, never their length.
+
+### `-E` output
+
+Tokens keep the line they came from (the macro name's line for a replacement). With
+markers, a jump of up to 8 lines is written as empty lines, anything else as
+`#line N "FILE"`; with `-P` each source line that produced tokens is one output line.
+Tokens are separated by one space where the source had white space or where they
+would otherwise paste together; `#pragma` lines are written as such.
+
+The output reads back — through `slopcc -E` again — as the same tokens: a space
+separates tokens that would form a trigraph across their boundary (`?` `?` `=`), a
+backslash before `u`/`U` and a `$` next to an identifier character; inside a string
+literal or character constant, a `?` that follows a `?` and precedes a trigraph
+character is written as the escape sequence `\?` (C17 6.4.4.4), which has the same
+value — trigraphs are replaced in phase 1 and lines spliced in phase 2, so
+`"?\`+new-line+`?="` is the literal `"??="`, which written as such would read back as
+`"#"` (also in an accepted `#pragma GCC diagnostic ignored "..."`, case
+`trigraph-splice`; a `#pragma` body outside a literal: below);
+file names in markers and in `__FILE__` write that `?` as `\077`; a stray `\`
+token at the end of a line is followed by `/**/`, so the new-line does not become a
+line splice; file names in markers are escaped (`\\`, `\"`, octal for control bytes)
+as `#line` reads them back; and a `#` (or `%:`) that macro replacement puts first on a
+source line stays on the current output line instead of starting one, where it would
+read back as a directive (C17 6.10.3.4p3 says it is none; GCC writes it at the start
+of a line). The one case that cannot be written readably is such a `#` when no output
+line is open — at the very start of the output or right after a `#pragma` line —
+because nothing may precede it on its line; `pp_write_text()` then returns 1 instead
+of 0 (the text is still written; `slopcc -E` exits 0). `slopcc-test` reads back the
+output of every accepted case and `slopcc-fuzz` that of the generated inputs.
+
+The writer (`put_text` in `slopcc/ppout.c`) also separates two such `?` with a space
+when they are in a `#pragma` body outside a literal. That output exists only on the 14a
+branch. From 14b on, every pragma but the three `GCC diagnostic` forms is refused before
+anything is written (§1 item 19, D-111), and an accepted form has only identifiers
+outside its one string literal, so no accepted input reaches that code here: ordinary
+tokens cannot contain `??` outside a literal (`?` tokens next to each other are
+separated by the boundary check instead), and no other directive body goes through
+`put_text`. A trap put into that code on 2026-12-12 was not reached by `slopcc-test`,
+`slopcc-fuzz` or `slopcc-diff`, and it fired as soon as the pragma check was switched
+off. The code stays (14a owns it; its case there covers it).
+
+GCC 16.2.1 writes such literals unchanged (`"??="`); its output is not re-readable
+(preprocessed again it gives `"#"`, and the build's `-Werror` rejects the trigraph). For
+these inputs slopcc's `-E` output keeps the value and is therefore not spelled like
+`gcc -E` (criterion 12.2 asks for token-identical output); no Slopinux source contains
+one, so `slopcc-diff` is unaffected. This is the agent's choice, awaiting the owners
+(D-095, review round of 2026-12-12, with the alternatives).
+
+### Memory and limits
+
+Everything of a translation unit is allocated from one arena with a **256 MiB cap**;
+reaching it is a fatal error, never a crash. Further limits (each a fatal error with
+FILE:LINE): source file 16 MiB, `#include` depth 64, 4096 `#include`s executed,
+`#if` nesting 256, 256 macro parameters, argument pre-expansion nesting 256 (this
+bounds the C stack), `#if` expression nesting 256, 4,000,000 macro expansions, and 20
+errors. `#include` refuses anything that is not a regular file (a FIFO or device can
+neither hang nor flood it); files are opened with `O_NONBLOCK|O_NOCTTY|O_CLOEXEC`.
+
+Each limit has a test (§6), with two that the `slopcc` binary cannot reach:
+- **4,000,000 macro expansions:** every expansion allocates at least a token (64
+  bytes) and a hide-set node (16 bytes), so the 256 MiB arena stops any input after
+  about 3.3 million expansions. The limit guards the library interface (a larger
+  arena); `slopcc-fuzz` reaches it in-process with a 1 GiB arena.
+- **"macro replacement list too long"** (more than 2^28 tokens in one `#define`) is an
+  overflow guard for the size computation: a 16 MiB file holds at most about 16.7
+  million tokens, so no input reaches it, and it has no test.
+
+## 5. The parser (14b)
+
+```
+slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+```
+
+Preprocesses like `-E` (same options, no `-P`), parses the translation unit and writes
+the syntax tree as text. Errors give `FILE:LINE: error: MESSAGE` lines, exit status 1
+and no output. A `.S` input file is refused with exit status 2: only `-E` reads assembly
+source (D-214). Design decisions: D-111.
+
+### What the parser does and what 14c does
+
+The parser implements the grammar of C17 6.4.4-6.4.5 (constants and string literals,
+phases 5-7), 6.5 (expressions), 6.7 (declarations), 6.8 (statements) and 6.9 (external
+definitions), plus the GCC syntax the sources use (below). It builds:
+
+- **types for every declaration** (`struct type`): the specifier list's type with the
+  declarator's derivations applied inside out; struct, union and enum types point to
+  one `struct tag` each, so the tag is the identity;
+- **scopes** (C17 6.2.1): ordinary identifiers and tags are bound while parsing, in file,
+  block, function-prototype and function scope (selection and iteration statements
+  and their substatements are blocks). A C parser needs this to tell a typedef name
+  from another identifier, so every identifier in an expression points to its
+  declaration (`decl`), every typedef name and tag to its declaration;
+- **the tree** (`struct node`): expressions, initializers, statements, declarations,
+  function definitions; every node has its file and line, and expression nodes keep
+  their operands as written (no conversions are applied), which the trap-on-undefined-
+  behaviour instrumentation of 14k needs.
+
+The parser reports the errors it finds while doing that: the grammar (syntax errors),
+an undeclared identifier, an invalid constant, an invalid combination of type
+specifiers, two storage classes, a tag redefined in the same scope or used as the
+wrong kind, `enum E` before its definition, an empty member, enumerator or initializer
+list. Everything else is semantic analysis (14c): the types of expressions,
+conversions, lvalues, integer constant expressions and their values (array sizes,
+bit-field widths, enumerator values, case labels, `_Static_assert`), `sizeof`,
+`_Alignof`, `offsetof`, layout, compatibility of redeclarations, labels and `goto`
+targets, where an attribute may apply, `case` outside `switch` and the other
+constraints of C17 6.5-6.9. Among them is C17 6.8.5p3: the declaration of a `for`
+statement declares only objects with storage class `auto` or `register` (the parser
+accepts `for (static int i = 0; ...)` and `for (typedef int T; ...)`, which GCC
+refuses). A static assertion as that declaration is exempt from 6.8.5p3, because it
+declares no identifier; the parser accepts it (below), and 14c evaluates it.
+
+### Supported language
+
+- **Declarations:** every specifier combination of C17 6.7.2p2 (order free); storage
+  classes, `_Thread_local`, `inline`, `_Noreturn`, `_Alignas` (type or expression),
+  `const`/`volatile`/`restrict`, `_Atomic` as a qualifier (D-200: `_Atomic T x`, in any
+  order with the other specifiers); struct and union with bit-fields (also unnamed and
+  zero-width), anonymous struct/union members, flexible array members;
+  `_Static_assert` at file scope, in a block, in a member list and as the declaration
+  of a `for` statement (a static assertion declares no identifier, so the constraint of
+  C17 6.8.5p3 does not apply to it); enum with values and a trailing comma; declarators
+  of any shape (pointers with qualifiers, arrays with `static` and qualifiers in
+  parameters, functions with prototypes and `...`), abstract declarators; typedef
+  names; initializers with nested lists, designators (`.m`, `[i]`, chains) and a
+  trailing comma; function definitions; `__func__` (C17 6.4.2.2: every function body
+  declares it as `static const char __func__[N]` initialized with the function's
+  name, so it has a type and a declaration like any other identifier).
+- **Function declarators, three forms** (§1 item 18): a prototype `f(int a)` or
+  `f(void)`; an empty list `f()`, a declaration without a prototype; and an identifier
+  list `f(a, b)`, allowed only in a function definition and followed by a declaration
+  list (an old-style definition). The tree keeps them apart. An identifier list is
+  recognised when its first identifier is not a typedef name in scope and is followed
+  by `,` or `)`; otherwise the list is a parameter type list (so `f(T)` with `T` a
+  typedef is a prototype). Errors (C17 6.7.6.3p3, 6.9.1p5-6): an identifier list
+  outside a definition, a typedef name or a repeated name in the list, a declaration
+  of a name not in the list, a parameter declared twice, a storage class other than
+  `register`, an initializer, a declaration without a declarator, a listed parameter
+  without a declaration (there is no implicit `int`), and declarations after a
+  prototyped definition's declarator.
+- **Scopes of statements:** a selection or iteration statement is a block, and so is
+  each of its substatements (C17 6.8.4p3, 6.8.5p5): a tag or an enumeration constant
+  declared in a controlling expression or a `for` clause ends with the statement, and
+  one declared in a substatement ends with that substatement. A tag defined in a
+  parameter list or a statement's expression is dumped with the scope it belongs to.
+- **Tags:** a struct or union definition inside its own member list (`struct S {
+  struct S { int a; } m; }`) is an error (C17 6.7.2.3p1: a type's content is defined
+  at most once); the same tag defined again in an inner scope is a new
+  type.
+- **Typedef names:** an identifier is a type specifier when it names a typedef in the
+  current scope and no type specifier came before it (so `unsigned T` declares `T`);
+  every declared identifier is in scope from the end of its declarator, so
+  `T T = sizeof(T);` takes the size of the new variable; an enumeration constant is
+  in scope after its enumerator and can hide a typedef; in a parameter declaration
+  `int (T)` with `T` a typedef is a function taking `T` (6.7.6.3p11); a statement
+  that starts with an identifier followed by `:` is a label even when the identifier
+  names a typedef.
+- **Expressions:** all of C17 6.5 including compound literals, `_Generic`, casts,
+  `sizeof` of expressions, types and compound literals, `_Alignof`. The left operand
+  of an assignment must be a unary expression (`a + b = c` and `c ? a : b = d` are
+  syntax errors); `(a + b) = c` parses (not an lvalue: 14c).
+- **Statements:** all of C17 6.8; `else` binds to the nearest `if`. An `else if`
+  chain and a run of labels (`case 1: case 2: L:`) are parsed in a loop and stored
+  flat (the arms of one `N_IF`, the labels of one statement), so their length does not
+  count towards the nesting limit.
+- **Constants:** integer constants get their type from the C17 6.4.4.1 table (no
+  extended integer types: a constant that fits no listed type is an error); floating
+  constants are checked (decimal and hexadecimal, suffixes) and keep their spelling
+  (14e computes their values, §13); character constants (plain one char, signed; `L`, `u`, `U`); string
+  literals with every prefix, concatenated (u8 with plain is u8; different wide
+  prefixes, or u8 with a wide one, are an error), escapes and universal character
+  names decoded, UTF-8 for wide literals.
+- **Pragmas:** the preprocessor accepts only the three `GCC diagnostic` forms (§4,
+  §1 item 19); the parser drops them, as they only concern GCC's warnings.
+- **`__asm__` outside a function** (D-200): `__asm__ ( string-literal ) ;` only, an
+  `N_ASM` item of the translation unit with just its template. As GCC's documentation
+  says for a basic asm, the template goes to the assembler as it is, without `%`
+  substitution. Qualifiers and operands there are errors.
+- **Attributes:** written where GCC accepts them and kept in source order: in the
+  specifiers of a declaration (`d->attrs`), after a declarator (`d->attrs_after`,
+  dumped as `[after: ...]`), after `struct`/`union`/`enum` in a definition, after a
+  member or an enumerator, on a null statement. An attribute after the declarator of
+  a function definition is an error, as in GCC ("attributes should be specified before
+  the declarator in a function definition"); an attribute on a `struct`, `union` or
+  `enum` that is not defined there (`struct __attribute__((packed)) S *p;`) is an
+  error, because GCC silently ignores it there (GCC 16.2.1, also with `-Wall
+  -Wextra`); an attribute inside a declarator (after `*`) and `asm inline` are "not
+  supported yet" (no source uses them).
+- **Function specifiers and parameters:** `inline` and `_Noreturn` (C17 6.7.4p1:
+  only in the declaration of a function identifier) and `_Thread_local` (6.7.6.3p2:
+  `register` is the only storage class) in a parameter declaration are errors.
+- **Refused** (each a located error): implicit `int`, an empty translation unit,
+  `;` at file scope, `[*]` (variable length arrays; whether an array size is a
+  constant is checked in 14c), `_Complex` and `_Imaginary` (optional in C17), the
+  `_Atomic ( type-name )` specifier and `_Atomic` inside a declarator (D-200: no source
+  uses them), multi-character character constants (as in `#if`),
+  empty initializer braces, empty structs and enums, nested function definitions,
+  binary constants and every other GCC extension the sources do not use.
+
+### GCC constructs in the sources
+
+The owner decided that slopcc supports the GCC constructs the sources use (§1 item 10).
+The parser reads all of them; this list is every use (all components and test
+programs), first taken on 2026-12-06 and re-derived for the 14b review, on
+2026-12-13 after `main`'s allocator came in, and on 2026-12-19 after its thread library
+(D-200), by searching every tracked `*.c` and `*.h` outside `slopcc/` and
+`tests/slopcc/` for `__attribute__`, `__builtin_`, `__int128`, `__asm__`/`asm`,
+`__atomic_`, `__sync_`, `_Atomic`, `_Thread_local`, `#pragma`, `_Pragma` and GCC's other
+keywords (`__thread`, `__typeof__`, `__extension__`, `__inline__`, `__restrict__`,
+`__label__`, …; none used), with the sub-item that gives it meaning in code:
+
+| Construct | Where | Parsed as | Code (sub-item) |
+|---|---|---|---|
+| `__attribute__((noreturn))` | `sloplibc/include/stdlib.h` (`exit`, `abort`), `unistd.h` (`_exit`), `sloplibc/src/startup.h`, `slopsh/shell.h` | attribute on the declaration | 14c (checks), 14d (no return path) |
+| `__attribute__((format(printf, N, M)))` | `sloplibc/include/stdio.h` (8), `slopbox/common.h`, `slopinit/logfwd.h`, `slopnet/slopnet.h` | attribute with archetype and indexes | none (14c may check format strings) |
+| `__attribute__((noinline))` before a function definition | `slopsh/pipeline.c`, `slopsh/word.c` (2) | attribute on the definition | 14l (the optimiser must not inline it) |
+| `__attribute__((fallthrough));` | `slopnet/dhcp.c` | attribute on a null statement | none |
+| `__builtin_va_list`, `__builtin_va_start`, `va_arg`, `va_end`, `va_copy` | `sloplibc/include/stdarg.h` | predefined typedef `struct __va_list_tag [1]` (SysV ABI); builtin calls, `va_arg` with a type name | 14f |
+| `__builtin_offsetof` | `sloplibc/include/stddef.h` (`offsetof`) | builtin with a type name and a member designator | 14c (constant) |
+| `__builtin_huge_val`, `huge_vall`, `inff`, `nan`, `nanf`, `nanl` | `sloplibc/include/math.h`, `sloplibc/src/math*.c` | builtin calls | 14e |
+| `__builtin_isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`, `fpclassify` | `sloplibc/include/math.h` macros | type-generic builtin calls | 14e |
+| `__builtin_clzl`, `bswap16`, `bswap32` | `sloplibc/src/math-trig.c`, `math-scale.c`, `inet.c`, `malloc.c` | builtin calls | 14f |
+| `__builtin_ctzl`, `__builtin_memcpy` | `sloplibc/src/malloc.c`, `malloc-debug.h` (`memcpy` only) | builtin calls | 14f |
+| `__builtin_add_overflow`, `sub_overflow`, `mul_overflow` | `slopsh/arith.c` | type-generic builtin calls | 14f |
+| `__builtin_unreachable` | `tests/sloplibc/ubsan-trap.c` | builtin call | 14f, 14k (trap) |
+| `__int128`, `unsigned __int128` | `slopcrypto/src/fe25519.c`, `tests/toolchain/audit/static-libgcc.c` | integer types `TY_INT128`, `TY_UINT128` | 14c (rank above `long long`), 14f (arithmetic) |
+| `__asm__("..." : outputs : inputs)` | `sloplibc/src/math.c` (`sqrtsd`, `"=x"`/`"x"`), `sloplibc/src/xpair.h` (`fsqrt`, `"=t"`/`"0"`) | `N_ASM` with template, operands, clobbers | 14f |
+| `__asm__ volatile(...)` | `tests/sloplibc/libc-test-mtrans.c` (`fnstcw`, `"=m"`), `tests/toolchain/probe.c` (`syscall`, register constraints, clobbers) | `N_ASM`, volatile | 14f |
+| `__asm__("...");` outside a function | `tests/rust/optional-init.c` (a table with `tls_probe@dtpoff`) | `N_ASM` item of the translation unit, template only | 14f, 14g |
+| `__builtin_trap` | `rust-port/platform.c` | builtin call | 14f |
+| `__builtin_thread_pointer` | `rust-port/platform.c` | builtin call, `void *` | 14f |
+| `__atomic_load_n` (`RELAXED`, `ACQUIRE`), `__atomic_store_n` (`RELEASE`) | `sloplibc/src/exit.c`, `mutex.c`, `pthread.c`, `stdio.c`, `thread.c`, `userdb.c`, `tests/sloplibc/libc-test-pthread.c`, `libc-test-stdio.c`, `libc-test-thread.c` (on `int`, `unsigned long` and function pointers), `tests/rust/optional-init.c` (on a `volatile int`) | type-generic builtin calls | 14c (types), 14f |
+| `__atomic_exchange_n` (`ACQUIRE`, `RELEASE`), `__atomic_compare_exchange_n` (strong, `ACQUIRE`/`RELAXED`) | `sloplibc/src/mutex.c` | type-generic builtin calls | 14c, 14f |
+| `__atomic_add_fetch`, `__atomic_sub_fetch` (`RELAXED`, `RELEASE`, `ACQ_REL`) | `sloplibc/src/pthread.c`, `thread.c`, the three test files above | type-generic builtin calls | 14c, 14f |
+| `_Atomic` (C17, optional) on an `enum` member and a `uintptr_t` object, read and assigned | `sloplibc/src/stdio-impl.h`, `tests/sloplibc/libc-test-thread.c` | qualifier `Q_ATOMIC` | 14c, 14d |
+| `_Thread_local` (C17), static and external, also block-scope `static` and with `_Alignas` | 14 files of `sloplibc/src`, `tests/sloplibc`, `tests/rust/optional-init.c` | `decl->thread_local` | 14c, 14d |
+| `#pragma GCC diagnostic push`, `pop`, `ignored "-W..."` (28 lines) | `slopbox/fs.c`, `slopbox/sort.c`, `slopinit/main.c`, `slopinit/rescue.c`, `slopinit/supervise.c`, `slopsh/functions.c`, `tests/sloplibc/libc-test-process.c`, `tests/sloplibc/malloc-test-probe.c` | accepted by the preprocessor (the only pragmas it accepts, §4), dropped by the parser | none |
+| `_Pragma("GCC diagnostic ...")` (5 uses, in macros) | `tests/sloplibc/libc-test-file.c` | as `#pragma` | none |
+
+The `__builtin_*` table (`slopcc/builtin.c`) also has the members of these families
+that the sources do not use yet (`huge_valf`, `inf`, `infl`, `clz`, `clzll`,
+`ctz`, `ctzll`, `bswap64`), each with its signature for 14c. Other attributes (`packed`, `aligned`)
+are read and kept because later stages honour them; any other attribute is an error.
+Not supported yet (diagnosed `error: not supported yet: ...`, used by no source):
+`asm goto`, an asm label on a declaration.
+
+### Limits
+
+Each is a fatal `FILE:LINE` error with a test (§6); together with the 256 MiB arena of
+§4 they bound time, memory and the C stack on any input:
+
+- **nesting: 512 levels**, counted by `enter()`/`leave()` (`slopcc/parse.c`) in twelve
+  functions: `parse_statement`, `parse_assign`, `parse_const_expr`, `parse_cond`,
+  `parse_cast`, `parse_unary`, `parse_type_name`, `parse_alignas`, `declarator`,
+  `function_suffix` (a parameter list), `init_list` and `struct_body`. Every cycle of
+  the parser's call graph goes through one of them while it counts — between its
+  `enter()` and its last `leave()` — except two bounded ones: `parse_binary` calls
+  itself once per precedence level (at most 10 times between two `parse_cast` calls),
+  and `parse_declaration` calls `function_definition` only at file scope.
+  `slopcc-parse-test` checks this on the source (it reads the call graph of the
+  parser's files and fails on any other cycle of uncounted calls) and feeds each of
+  38 recursive constructs 200,000 levels deep to both builds. The cycles, each with
+  the function that counts it:
+  - expressions: `parse_unary` → `sizeof`/`++`/`--` → `parse_unary`, and
+    `parse_unary` → `&`/`*`/`+`/`-`/`~`/`!` → `parse_cast` → cast → `parse_cast`
+    (counted by themselves); `parse_cast` → `parse_unary` → `postfix_tail` (no cycle
+    of its own);
+    `parse_primary` → `(` → `parse_expr` → `parse_assign`; `parse_cond` →
+    `parse_cond`; `postfix_tail` → subscript or call arguments → `parse_expr` /
+    `parse_assign`; `_Generic`, the builtins and `asm` operands → `parse_assign`;
+    `_Alignof`/`sizeof`/a cast/a compound literal → `parse_type_name`; a compound
+    literal → `init_list`;
+  - declarations: `declarator` → `(` → `declarator`; `declarator` → `function_suffix`
+    → parameter declaration → `parse_specifiers` → `declarator`; array size →
+    `parse_assign`; `parse_specifiers` → `_Alignas` → `parse_alignas` →
+    `parse_type_name` → `parse_specifiers`; `parse_specifiers` → struct → `struct_body`
+    → member → `parse_specifiers`; enum, bit-field width, `_Static_assert` and
+    attribute arguments → `parse_const_expr`;
+  - initializers: `parse_initializer` → `init_list` → `parse_initializer`; designator
+    → `parse_const_expr`;
+  - statements: `parse_statement` → compound, `if`, `switch`, `while`, `do`, `for`,
+    labelled statement → `parse_statement`; a declaration in a block → `parse_declaration`
+    → initializer/declarator (counted as above). `else if` chains and label runs are
+    loops (above), so they do not nest;
+
+  C17 5.2.4.1 asks for 127 blocks and 63 parentheses;
+- **tree depth: 1024**, exactly: the depth of a leaf (an identifier, a constant, a
+  string, a type without derivations) is 1, and every other expression node, type,
+  designator, initializer item and list is one more than the deepest thing it points
+  to that a walk visits — operands, type operands (a cast's or `sizeof`'s type),
+  designator expressions, initializer values, a type's base, array size and parameter
+  types (a named struct or a typedef name is a leaf; a typedef's copy keeps its depth).
+  So every later recursive walk over expressions and types is bounded by 1024 frames.
+  `slopcc-parse-test` tests the boundary for every kind of tree (accepted at 1024,
+  refused at 1025): binary chains, designators, `offsetof` designators, `_Generic`
+  associations, pointer types, array sizes, casts and `_Alignas` types. Left-
+  associative chains (`a + b + c ...`) are built in a loop but make deep trees, so a
+  sum of more than 1023 operands is refused;
+- 1024 parameters, 1024 arguments of a call, 16384 members, 16384 enumerators,
+  8,000,000 tokens (the arena usually stops first), 16 MiB code units of one string.
+  After the flattening of `else if` chains and label runs, these and the arena bound
+  every remaining list the parser builds: the number of statements in a block, of
+  declarators in a declaration, of items in an initializer list and of strings in a
+  concatenation are bounded only by the token limit and the arena, each built in
+  linear time (`_Alignas` and attribute lists are appended at their tail; tested with
+  200,000 items);
+- 20 errors (as in §4), 200 "not supported yet" diagnostics.
+
+Error recovery: a syntax error is fatal (no cascades, and every parsing loop ends
+because the token source returns end of input from then on); the other errors above
+let parsing continue.
+
+### Tree dump
+
+`--dump-tree` writes one construct per line, children indented by two spaces;
+expressions fully parenthesized on one line with every identifier written as
+`NAME@LINE` of the declaration it refers to (so scoping is visible), types in words
+read inside out (`array[3] of pointer to function(int) returning char`), struct,
+union and enum types as `struct NAME@LINE` (where the tag was first declared), typedef
+names as `NAME@LINE`, locations as `LINE` or `FILE:LINE` outside the main file. The
+format is the test oracle of `tests/slopcc/parse/*.tree`; `slopcc/dump.c` documents it.
+Function types are written in their form: `function(a: int) returning int` (a
+prototype), `function(void) returning int`, `function() returning int` (no
+prototype), `old-style function(a: int, b: char) returning int` (an old-style
+definition: the parameters in identifier-list order with their declared, unpromoted
+types). Attributes are listed in source order, `[after: ...]` for those after a
+declarator. String literals write every code unit outside printable ASCII as a
+hexadecimal escape of the unit's width (`\x41`, `\x0041`, `\x00000041`) and close and
+reopen the literal (`"\x00" "bc"`) when a hex digit follows, so the text reads back as
+the same units; a character constant of type `int` (plain, `L`) prints its value
+signed (`'-1'`), a `u` or `U` one unsigned. A function body starts with `implicit LINE
+__func__: array[N] of const char` and its initializer; an `if` with `else if` arms
+prints each arm as `else if LINE: COND` with its `then:`; a statement with several
+labels prints one label line each, then the statement once; a static assertion prints
+`static_assert LINE: EXPR, "MESSAGE"`, under `init:` when it is a `for` statement's
+declaration; a tag defined in a parameter list or a statement's scope prints `(scope:
+parameters LINE)` or `(scope: statement LINE)`.
+
+## 6. Tests
+
+| Target | What |
+|---|---|
+| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` and `*.S` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); the lines of every accepted `*.S` case must be those of `$(CC) -E -P` (indentation, repeated spaces and empty lines ignored), which shows a space after `$`; the `-E` output of `trigraph-splice` and of `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name and `__FILE__`) preprocessed again by `slopcc -E` and by `$(CC) -E` with the build's `CFLAGS` (minus `-MMD -MP`) must keep the value of every literal and the `#line` file names (escape sequences decoded); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, the file names that are and are not assembly source, the spacing of tokens of 1 to 5,000 bytes, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
+| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C and assembly (`.S`) source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. For a `.S` file, the `slopcc -E -P` text and the file itself, both assembled by `$(CC) -c`, must also give byte-identical objects. It fails if a C or `.S` source under a component directory is compiled by no audited binary (except the five listed in `NOT_BUILT` with their reasons: the two files of the toolchain probe and three deliberately non-conforming ELF-audit fixtures; and the case inputs of `slopcc-test`), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b; 332 on 2026-12-19, after `main` came in and with the 4 runs of `.S` files; 347 with 14c's sources; 356 with 14d's; 358 with 14e's) |
+| `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, splices that leave a trigraph in a literal, stray bytes, universal character names, `$`, exponential expansions, deep nesting, half of it as assembly source; and real sources, sloplibc's `.S` files among them, with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (a `\?` the writer puts into a literal counts as `?`; every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
+| `slopcc-parse-test` | `tests/slopcc/test_parse.py` (14b): first a check on the source: the call graph of the parser's files must have no cycle of calls outside a counted nesting level except the two bounded ones (§5, Limits). Then every `tests/slopcc/parse/*.c.in` with its exact tree (`.tree`, status 0; 20 cases) — declarators read inside out, every specifier combination, typedef names and their scopes (hiding in inner blocks, `T T = sizeof(T)`, enumeration constants, `int (T)` parameters), statement scopes (`scopes`), `sizeof`/cast/compound-literal ambiguity, the dangling `else`, flat `else if` chains and label runs (`chains`), labels named like typedefs, struct/union/enum and tag scopes, initializers and designators, every operator's precedence and associativity, constants and their types, statements, functions, `__func__` (`func`), the three function forms and old-style definitions (`oldstyle`), static assertions at file and block scope and as a `for` statement's declaration (`for-static-assert`), `_Generic`, the GCC constructs with attribute positions and the thread features of D-200 (`threads`); every malformed translation unit of `parse/malformed.cases` (118: old-style constraint violations, malformed static assertions in a `for` statement, implicit `int`, bad specifier combinations, nested tag redefinitions, attributes GCC ignores or refuses, function specifiers on parameters, assignment to a non-unary expression, undeclared names, invalid constants and literals, unknown attributes, refused pragmas, the not-yet-supported asm forms, the refused forms of `_Atomic` and file-scope `__asm__`, the atomic builtins' argument counts, …) with exact diagnostics and status 1; generated cases for the command line (a `.S` file is refused), `-o`, every limit of §5, 38 recursive constructs 200,000 levels deep, 100,000-long `else if` chains, `case` runs and label runs, the tree-depth boundary for 8 kinds of tree, and 200,000-item `_Alignas` and attribute lists (linear time). All on `slopcc` and `slopcc-ubsan` (450 checks) |
+| `slopcc-parse` | `tests/slopcc/parse_sources.py` (14b): every run of `slopcc-diff` except those of `.S` files (every C source of every component and test program with its build's `-I`/`-D`/`-U` options) plus the four C sources of `NOT_BUILT` with their own options, through `slopcc --dump-tree`: each must exit 0 without diagnostics, and no "not supported yet" diagnostic is allowed. GCC is the oracle for the declarations (`tests/slopcc/oracle.py`): every file-scope declaration and typedef and every member of a file-scope struct or union that a name reaches (a named tag, a typedef of an anonymous tag, the parent of an anonymous member) is checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))`, pointer types so that qualifiers and array element types count, against the type slopcc read (written back as C by `tests/slopcc/treetypes.py`), at least `MIN_ORACLE` (43,000) checks; every declaration and type name it cannot check is counted by class and printed (block-scope declarations, bit-fields, members of unreachable anonymous tags, types not expressible from the dump, old-style parameters, type names in casts, `sizeof`, `_Alignof`, compound literals, `_Generic`, `va_arg`, `offsetof`) |
+| `slopcc-parse-fuzz` | `build/bin/slopcc-parse-fuzz` (UBSan traps; preprocessor, parser and dump in-process): the C sources of `slopcc-fuzz` unchanged without error, then 12,000 generated inputs — a quarter each: grammar-directed random programs (thread-local and atomic objects, atomic builtins, file-scope `__asm__`, static assertions among the declarations and as a `for` statement's declaration; a quarter of them damaged by deleted, repeated or inserted tokens); C token soup, some of it deep nesting of one of 29 recursive constructs up to the input size; mutated sources; well-formed standard C programs that the parser and, from 14c, semantic analysis must accept — under a 64 MiB arena; checked: `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every diagnostic is located and their number equals the error count, under 30 s per input, every 97th input gives the same tree and diagnostics again. Every fourth standard C program is saved and `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors -fsyntax-only` to accept it (at least 500). A hang fails by `timeout 900` |
+| `slopcc-sema-test` | `tests/slopcc/test_sema.py` (14c, §9): every `tests/slopcc/sema/*.c.in` with its exact analysed tree (`.types`, status 0, and `-fsyntax-only` silent) — conversions, pointers, constants, layout, initializers, declarations, statements, builtins and `_Generic`; the thread features of D-200 (`threads`; each object type and kind of value the `__atomic_*` builtins take is in `valid.cases`, with the result types); the function declarator forms and qualified array types (`functions`), constant-expression errors in every constant class (`const-errors`), null pointer constants and null pointer values (`null-pointers`), a static assertion as a `for` statement's declaration (`for-static-assert`), overriding initializers (`init-override`: braced lists, strings and scalars over earlier designators and the reverse, union members, bit-fields, brace elision, unknown sizes, anonymous members, compound literals, struct values and zero-fill elements, dropped side effects), array designators whose expressions grow the initializer frame stack from 16 to 32, 64 and 128 frames (`init-frames`); every case of `sema/constraints.cases` (119: one or more constraint violations each, every diagnostic of §9 at least once) with exact diagnostics and status 1, through `-fsyntax-only` and `--dump-types`; generated cases for the command line, `-o`, the aggregate nesting limit (1024 levels accepted with brace elision through all of them, the next rejected), array and struct sizes that overflow, and every input-controlled sequence with 200,000 items: a switch of 200,000 cases (and one duplicate), one run of 200,000 `case` labels and one of 200,000 labels, an `else if` chain of 200,000 arms, 200,000 labels and gotos, a chain of 200,000 typedefs, 200,000 redeclarations of an object and of a function, 200,000 statements, 200,000 tentative definitions, a 200,000-element initializer, 50,000 overriding initializers into 16,384 unions in scattered order; at the parser's lower limits: 16,384 enumerators each defined by the previous one, a struct of 16,384 members each accessed and one initialized with designators, 1024 parameters compared and passed; 150,000 designated elements in reverse order (200,000 exceed the preprocessor's token memory). the 46 programs of `sema/valid.cases` accepted (`-fsyntax-only` silent, `--dump-types` without error) and the 16 of `sema/gcc-differences.cases` given their stated verdicts; also the frame stack oscillating at depth 16 over 200,000 elided elements, 100,000 designators into 16,384 members, 16,384 enumerators each sized by a struct definition using the previous one, and `_Generic` at its limit (1024 associations accepted, 1025 refused). All on `slopcc` and `slopcc-ubsan` (836 checks) |
+| `slopcc-sema` | `tests/slopcc/sema_sources.py` (14c): the runs of `slopcc-diff` except those of `.S` files, plus the C sources of `NOT_BUILT`, through `slopcc --dump-types` and `-fsyntax-only`: each must exit 0 without diagnostics and with no node typed `<error>` or `<none>` in its dump (`MIN_RUNS` + 4 at least); a source in `EXCEPTIONS` would have to give exactly its listed diagnostics (there is none). GCC is the oracle (`tests/slopcc/oracle.py`, the parser's, extended) on the preprocessed source of every run: `sizeof`, `_Alignof` and `offsetof` of every member of every file-scope struct and union (named by tag, by a typedef, by `__typeof__` of an object or member of the type), the first bit and width of every bit-field (an object with the bit-field set to all ones is put in a section of an object file, its bytes read with `objcopy`/`readelf`; nothing runs), every enumerator's value and enum's compatible type, the completed type of every file-scope object, function and typedef, and the value of every `sizeof`, `_Alignof` and `__builtin_offsetof` of a type name anywhere in the source whose types file scope can name (at least `MIN_ORACLE`, 5,400 checks); the same oracle on the `sema/*.c.in` cases; and every program of `sema/wrong.cases` (235, one violation each) must be rejected by `$(CC) -std=c17 -pedantic-errors` and by slopcc on the given line, every program of `sema/valid.cases` (46, regression cases of wrong rejections and pinned acceptances) accepted by both, and every program of `sema/gcc-differences.cases` (16) given slopcc's stated verdict and the opposite one by GCC. What cannot be named at file scope is counted and listed |
+| `slopcc-sema-diff` | `tests/slopcc/sema_diff.py` (14c): fixed-seed generated probe programs. 3,000 expressions over variables of every arithmetic and pointer type (bit-fields, enums, qualified, atomic and thread-local objects, arrays, calls, `__atomic_*` builtins) and 3,000 integer constant expressions: the lines slopcc rejects must be those `$(CC) -std=c17 -pedantic-errors` rejects; each type slopcc gives must satisfy `__builtin_types_compatible_p(__typeof__(E), T)`, each integer constant value `(unsigned __int128)(E) == V` (compiled with `-Werror=overflow`, so a value slopcc computes as defined must not overflow in GCC either); each evaluation slopcc calls undefined must be rejected by GCC with `-Werror -Woverflow -Wshift-overflow=2 …` (every one, one compile each). Expressions whose value GCC types as a bit-field (its own narrow types, §9) are counted, not compared. 600 generated structs and unions (every member type, arrays, nested and anonymous members, bit-fields of every width, unnamed and zero-width, flexible array members, `_Alignas`, `packed`, `aligned`) checked with `oracle.py`. 1,500 generated cases of the function declarator forms (two declarations of one function, each a prototype, also with `...`, a `()` declaration, an old-style, prototype or `()` definition, with parameters of every promotable and non-promotable type, then a call with any number and types of arguments or an initialization of a function pointer of another form), one per line: the lines slopcc rejects must be the lines GCC rejects (slopcc runs on 4 lines at a time, below its 20-error limit), except the two classes the owner decided against GCC (§9), counted by name. 1,200 generated static objects of nested struct, union, array and bit-field types whose initializers override one another (designator chains into what braced lists, strings or scalars initialized, braced lists and strings over designated members, other union members, brace elision, positional items, also right after array designators whose index expressions analyse compound literals nested up to 100 levels or of struct types with initializers of their own): the bytes computed from slopcc's elements (applied in order on zeroed memory) must equal the bytes GCC puts in the object (section `.slopprobe`, read with `objcopy` and `readelf`) |
+| `slopcc-sema-fuzz` | `build/bin/slopcc-sema-fuzz` (`tests/slopcc/sema-fuzz.c`; UBSan traps; preprocessor, parser, analysis and `--dump-types` in-process): the C sources unchanged without error, then 12,000 generated inputs — type-directed random programs (structs with bit-fields and attributes, enums, initializers with designators, constant expressions with overflow, functions with switch, goto, loops and typed expressions, builtins, thread-local and atomic objects, `__atomic_*` calls on every integer type they take, `_Generic`, compound literals; half of them with a deliberately ill-typed choice in about one in twelve places) and mutated sources — under a 64 MiB arena; checked: parsing and analysis fail exactly when errors were reported, an accepted input dumps, every diagnostic is located and their number equals the error count, under 30 s per input, every 97th input gives the same dump and diagnostics again. A hang fails by `timeout 900`. Every fourth type-directed program is saved with slopcc's verdict and `tests/slopcc/sema_fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors` (not `-w`, which silences its pedantic errors) to agree, except for counted classes where slopcc is strict by the owner's decision (bit-fields of other integer types, an evaluated out-of-range floating conversion in a constant expression, static initializers that 6.6 does not make constant but GCC folds), separately counted classes of the refusals D-200 lists as the agent's choices awaiting the owners (forms of `_Atomic`, objects, values and memory orders of `__atomic_*`; a refusal D-200 does not list, such as an arithmetic value or a plain integer object, fails the check) and of two D-113 lists (an evaluated shift by the width or more, an evaluated integer overflow, each only on a line where GCC warns about that operation), where the owner decided against GCC on 2026-12-07 (a prototype against a function defined without one; casts between function pointers and `void *`, qualified function types, `void main`; the generator produces none of these today, but they would be counted, not silent) or GCC is stricter than C17 (`(char)1e3`, or an undefined shift under unary `+`, `-` or `~`, in an operand of an integer constant expression that is not evaluated, only if GCC accepts the program with an equivalent there, §9) |
+
+**Naming rule for test inputs.** A C file that is test data (a case, a parser or
+code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
+`make analyze` (`scripts/analyze.sh`) compiles every `*.c` in the tree with the project's
+warnings as a program source. Headers included by cases keep `.h` (nothing discovers
+`*.h`, and C17 6.10.3.5 example 4 builds the name `vers2.h`), and assembly cases are
+`NAME.S`, because the name selects the mode; real programs such as
+`tests/slopcc/pp-fuzz.c` keep `.c` and are analysed. `slopcc-test` fails on a `*.c` under
+`tests/slopcc/cases/`.
+
+The C17 examples typed in from the standard: 6.10.3.3 (`hash_hash`), 6.10.3.4 (`f(2)(9)`),
+6.10.3.5 examples 1-7 (example 4 with its `#include`), and 6.10.9 (`_Pragma` from a
+macro).
+
+On the arm64 Mac of D-070, `slopcc`, its UBSan build, its fuzz drivers and every
+slopcc suite run in the x86-64 `slopinux-dev:latest` container (emulated by Docker
+Desktop); on 2026-12-12 all of them ran there directly. Earlier sessions used the
+x86-64 test VM with the same results (see the handoff below); it is needed only for
+suites of other components whose binaries the emulation cannot run. CI runs everything
+on real x86-64.
+
+### C17 6.10 rules and their cases
+
+Criterion 12.2 asks for a case for every directive and macro rule of C17 6.10. Each row
+is a subclause or paragraph of the standard (5.1.1.2 and 6.4 for the phases before it);
+the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
+`test_slopcc.py` (marked *gen*).
+
+| C17 | Rule | Cases |
+|---|---|---|
+| 5.1.1.2 p1 (1) | trigraphs, CR LF, NUL and lone CR refused | `trigraph`, `utf8`; *gen* NUL byte, lone CR, CR LF |
+| 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file; a splice that leaves a trigraph in a literal (after phase 1, so not replaced) | `splice`, `comments`, `trigraph-splice`, `trigraph-file-name`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF, two passes of `trigraph-splice` and `trigraph-file-name` |
+| 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs refused, and `$` next to a name or number (in C input) | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
+| (D-214) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
+| 6.10 p1-p4 | directive syntax, `%:`, directive names, non-directives and invalid directives | `invalid-directive`, `digraph`, `if-basic` (`#` with a comment), `cond-errors` |
+| 6.10 p5 | only space and tab inside directives (form feed and vertical tab are errors there) | `directive-space`, `if-basic` (`# if` with spaces) |
+| 6.10.1 p1 | `#if` integer constant expression, `defined X` and `defined(X)` | `if-expr`, `if-errors` |
+| 6.10.1 p2-p3 | `#ifdef`, `#ifndef`, `#elif`, `#else` | `if-basic`, `define-undef`, `cond-errors` |
+| 6.10.1 p4 | macro replacement in `#if`, identifiers are 0, `intmax_t`/`uintmax_t`, `defined` from a macro | `if-expr`, `if-errors`, `defined-macro` |
+| 6.10.1 p5-p6 | skipped groups: only directive names processed, unterminated text tolerated, `#elif` not evaluated | `if-basic`, `elif-outer`, `unterminated-if` |
+| 6.10.2 p2-p3 | `<...>` and `"..."` search, fall-back from `"..."` to `<...>`, search order | `include`, `include-order`, `include-angle-local`, `include-missing` |
+| 6.10.2 p4 | computed `#include` | `include`, `include-bad` |
+| 6.10.2 p6 | nesting limit | `include-self`; *gen* `#include` depth, `#include` count, FIFO, directory |
+| (guard detection) | the include-guard shortcut never changes the output | `include`, `guard` |
+| 6.10.3 p1-p2 | identical redefinition only | `define-undef`, `define-errors` |
+| 6.10.3 p3 | white space after an object-like macro name | `define-errors` |
+| 6.10.3 p4 | argument count; variadic macros need an argument for `...` | `args-errors`, `variadic` |
+| 6.10.3 p5-p6 | `__VA_ARGS__` only in the replacement list of a variadic macro (table below); unique parameters | `define-errors`, `va-args-reserved`, `va-args-pragma`, `va-args-cmdline`, `va-args-line`, `va-args-error`, `va-args-skipped` |
+| 6.10.3 p7-p9 | object-like replacement | `object`, `predefined` |
+| 6.10.3 p10 | function-like macros, `(` after new-lines and directives | `function`, `peek-directive`, `name-include-end` |
+| 6.10.3 p11 | argument collection; directives in arguments refused; arguments end with the file | `function`, `args-directive`, `args-unterminated`, `args-include-end` |
+| 6.10.3 p12 | variadic arguments | `variadic`, `va-paste-empty` |
+| 6.10.3.1 | argument pre-expansion | `function`, `rescan`, `std-6.10.3.5-ex3` |
+| 6.10.3.2 | `#` operator | `stringize`, `define-errors`, `std-6.10.3.5-ex4`, `std-6.10.3.5-ex7` |
+| 6.10.3.3 | `##` operator, placemarkers | `paste`, `paste-invalid`, `va-paste-empty`, `std-6.10.3.3-hash-hash`, `std-6.10.3.5-ex5` |
+| 6.10.3.4 | rescanning, no recursion (hide sets), result not a directive | `rescan`, `object`, `norec-rparen`, `hash-bol`, `std-6.10.3.4-rescan`, `std-6.10.3.5-ex3` |
+| 6.10.3.5 | scope, `#undef`, the examples 1-7 | `define-undef`, `std-6.10.3.5-ex1-2` … `ex7`, `std-6.10.3.5-ex6-valid`/`-invalid` |
+| 6.10.4 | `#line` | `line`, `line-errors`, `line-name` |
+| 6.10.5 | `#error` | `error`, `ucn` |
+| 6.10.6 | `#pragma`: the three accepted forms, every other pragma refused, skipped groups not looked at (and `#pragma once` refused) | `pragma`, `pragma-refused`, `pragma-bad`, `pragma-once` |
+| 6.10.7 | null directive | `if-basic` |
+| 6.10.8.1 | mandatory predefined macros, `__LINE__` across lines | `builtin`, `line-multiline`, `predefined` |
+| 6.10.8 p2 | predefined macros cannot be defined or undefined | `define-errors` |
+| 6.10.8.2, 6.10.8.3 | environment and feature macros: none defined in 14a (§4) | `predefined` (`__STDC_IEC_559__` stays an identifier) |
+| 6.10.9 | `_Pragma`, destringizing, the same refusal as `#pragma` | `pragma`, `pragma-bad`, `pragma-destringize`, `pragma-refused`, `std-6.10.9-pragma` |
+| (`-E` output) | separation of tokens, re-readable output, literal values and file names kept | *gen* spacing of long tokens; `paste-avoid`, `bs-eol`, `hash-bol`, `line-name`, `trigraph-splice`, `trigraph-file-name`, every case read back |
+| (command line) | `-D`, `-U`, each option its own line | `cmdline`, `cmdline-errors`, `cmdline-backslash`; *gen* usage errors |
+
+No rule of 6.10 is without a case. 6.10.2 p5 (the mapping of header names to files) is
+implementation-defined; slopcc uses the name as a path (`include`, `include-bad`).
+
+**`__VA_ARGS__` (C17 6.10.3p5, 2026-12-12).** slopcc has no warnings: like every other
+constraint violation of the preprocessor (§4), these are errors, and where GCC accepts
+what C17 forbids slopcc reports an error (owners, §1 item 14). GCC 16.2.1 reports
+`'__VA_ARGS__' can only appear in the expansion of a C99 variadic macro` as a pedantic
+warning: a warning by default, an error with the build's `-Werror` or with
+`-pedantic-errors`; the macro is still defined or used.
+
+| Use of `__VA_ARGS__` | slopcc | GCC 16.2.1 | Case |
+|---|---|---|---|
+| `#define __VA_ARGS__ 1`, `#define __VA_ARGS__(x) x` | error; not defined | warning; defined | `va-args-reserved` |
+| `#undef __VA_ARGS__` | error | warning | `va-args-reserved` |
+| `-D __VA_ARGS__=1`, `-U __VA_ARGS__` | error at `<command line>` | warning | `va-args-cmdline` |
+| a parameter name: `f(__VA_ARGS__)`, `g(x, __VA_ARGS__)` | error ("expected a parameter name", as before) | warning | `define-errors`, `va-args-reserved` |
+| `defined __VA_ARGS__`, `defined(__VA_ARGS__)`, `#ifdef`, `#ifndef`, `#if __VA_ARGS__` | error | warning | `va-args-reserved` |
+| `#elif __VA_ARGS__` that is evaluated (after `#if 0`) | error | **not diagnosed** (yet the line is evaluated: `#elif 1/0` is an error) | `va-args-reserved` |
+| the replacement list of a macro that is not variadic | error (as before) | warning | `define-errors`, `va-args-reserved` |
+| ordinary text; a macro argument | error | warning | `va-args-reserved` |
+| `#pragma` and `_Pragma` operands, `#include`, `#line` | error (a `#pragma` or `_Pragma` is also refused as a pragma, §1 item 19) | warning | `va-args-pragma`, `va-args-reserved`, `va-args-line` |
+| the result of `##` (`__VA_ ## ARGS__`) | error (*the agent's choice, awaiting the owners*: the identifier does not occur in the source text; GCC warns too) | warning | `va-args-reserved` |
+| `#error` text | not diagnosed (*the agent's choice, awaiting the owners*: tolerated like other text in `#error`, and the `#error` is an error anyway; the alternative is to refuse it, as C17 6.10.3p5 can be read) | warning (an error with `-Werror` or `-pedantic-errors`) | `va-args-error` |
+| skipped groups, an `#elif` that is not evaluated | not diagnosed | not diagnosed | `va-args-skipped` |
+| the replacement list of a variadic macro | allowed | allowed | `va-args-skipped`, `variadic` |
+
+### Differential test exceptions
+
+None: on 2026-12-13 all 286 preprocessing runs of the build's compile commands (249
+sources, 3,118,027 tokens; this branch after merging `main` at `4ab90c0` through the
+14a branch, with the D-121 allocator, the SPAM sandbox code and sloptls) were identical
+to `gcc -E` (GCC 16.2.1); the 14a branch alone had 274 runs that day, on 2026-12-12
+there were 272 runs here and on 2026-12-06 224; on 2026-12-19, with the thread library
+and the `.S` files (D-214) and `main` merged, 335 runs of 294 sources (3,379,627 tokens)
+on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
+318 (3,646,072 tokens) on 14d's and 361 of 320 (3,673,490 tokens) here. The literals of
+§4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
+`gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
+`tests/slopcc/diff_gcc.py` with its reason and be listed here.
+
+### Mutation check
+
+Deliberate bugs in isolated copies outside the repository made `slopcc-test` fail
+(2026-12-06, test VM): letting a macro expand inside its own replacement (hide-set
+check removed in `expand_next`: 10 of 172 checks fail) and breaking `##` (the pasted
+token keeps only the left operand: 16 of 172 fail). `slopcc-diff` passed with both
+mutants: Slopinux's sources do not exercise those rules, so the case suite, not the
+differential test, is what guards them.
+
+For the parser (14b, 2026-12-06, test VM), three mutants made `slopcc-parse-test` fail:
+a typedef name hidden by an inner declaration still taken as a type (`typedef_name`
+looking past the innermost binding: 4 of 216 checks fail, the typedef-scope tree and
+the malformed case `typedef-hidden-by-variable`, on both builds); `else` bound to the
+outer `if` (2 of 216, `dangling-else`); declarator suffixes applied left to right (4 of
+216, `declarators` and `initializers`). `slopcc-parse` passed with the first two (no
+source hides a typedef or relies on the dangling `else`) and failed with the third: GCC
+disagreed with the type slopcc read in 5 sources.
+
+For assembly source (2026-12-19, copies under `build/`, about 420 checks each): without the
+`$` rule 16 checks fail, without `__ASSEMBLER__` 8, without the check of joined tokens 8,
+with a writer that separates every pair over 128 bytes 32, and with every file treated as
+assembly source 18.
+
+For the code generator (14d, 2026-12-12, x86-64 container), eight mutants each in an
+isolated copy in the container's `/tmp` (never committed), with `slopcc-run-test`,
+`slopcc-codegen-test` and 1,000 fuzz programs (seed 14, 10 units). Failing checks or
+units:
+
+| Mutant | run-test | codegen-test | fuzz |
+|---|---|---|---|
+| outgoing stack argument area not rounded to 16 (`x86.c`) | 1 | 0 | 0 |
+| the case search of a `switch` on an unsigned value compared signed (`lstmt.c`) | 0 | 0 | 1 |
+| a call's narrow result not re-extended (`lexpr.c`) | 2 | 0 | 0 |
+| an old-style definition's parameter not converted from its promoted type (`cgen.c`) | 2 | 0 | 0 |
+| a bit-field store mask one bit short (`lmem.c`) | 2 | 2 | 10 |
+| `.quad sym+N` written without its addend (`asmout.c`) | 1 | 0 | 0 |
+| `>>` of a signed value emitted as `shr` (`x86.c`) | 3 | 0 | 10 |
+| the 7th parameter read 8 bytes off (`x86.c`) | 4 | 0 | 10 |
+
+Each mutant fails at least one suite. The first one at first failed none: Rosetta 2 does
+not fault on a misaligned `movaps`, so `abi.c.in` now reads the alignment at five calls
+directly (`g_misalign_at*`, written in assembly in `abi.gcc.c.in`). The check also showed
+that `slopcc-codegen-test` skipped its IR dump cases (its `check` returned nothing, so
+every case looked missing); with that fixed it catches the bit-field mutant through
+`ir-memory.ir`.
+
+The independent review of 14d ran 27 more mutants of 14d's files (`slopcc-codegen-test`,
+`slopcc-run-test`, the fuzzer and the sources). Two survived every suite and now fail:
+`scaled_index` scaling odd element sizes by `size & ~1` (killed by `pointers.c.in`'s
+run-time indexes on elements of 3, 5, 6 and 7 bytes) and `main` reaching its end
+without returning 0 (killed by `mainend.c.in`, whose `main` ends after a call that
+left 7 in `%eax`).
+
+The review's fix round checked its own changes with 14 mutants (2026-12-12, x86-64
+container, `slopcc-codegen-test` then `slopcc-run-test`):
+
+| Mutant | Killed by |
+|---|---|
+| automatic objects: members not looked into (`holds`, `cgen.c`) | codegen-test, refusal `float-automatic-structure-member` |
+| automatic objects: arrays not looked into | codegen-test, `float-automatic-array` |
+| compound literals not checked (`lmem.c`) | codegen-test, `float-automatic-compound-literal` |
+| declared automatic objects not checked (`lstmt.c`) | codegen-test, `float-automatic-object-unused` |
+| long lines cut at 511 bytes (`out_vfmt`) | run-test, `longnames` (GNU `as`) |
+| memory operands cut at 64 bytes (`mem_text`) | run-test, `longnames` (link) |
+| the frame limit only in the writing pass | codegen-test, frame cases |
+| the output opened before code generation (`main.c`) | codegen-test, "a refusal leaves an existing output file as it was" |
+| an existing file keeps partial output after a write error | codegen-test, write error (`RLIMIT_FSIZE`) |
+| an existing file removed after a write error | codegen-test, write error |
+| `_Bool` from an address without offset is 0 (`ldata.c`) | codegen-test, `_Bool` address constants |
+| no memory check between the passes (`cc_codegen`) | codegen-test, "near the memory limit a run succeeds or writes nothing" (added afterwards: the mutant wrote 2 MiB to a pipe and then failed) |
+| the longest name not recorded (`ir_sym`) | **survives** |
+| long diagnostics cut at 399 bytes (`cg_error`) | **survives** |
+
+The memory check between the passes first survived: the search for a translation unit
+whose first pass fits below the 256 MiB limit and whose second would not had rebuilt
+the wrong target, so the mutant was never run. Redone after the merge with `main`, it
+found the window (51,000 functions with a block-scope static each: the mutant wrote
+2 MiB to a pipe and then failed), and `slopcc-codegen-test` now checks there that a
+run either succeeds or writes nothing (slopcc only; it takes about 40 s). The two
+survivors are not reached by any test: without the recorded longest name the writing pass grows its buffers as it goes (`out_room`), which only
+moves where a memory limit would be reported; and the only code generator diagnostics
+that carry a name are internal errors no program reaches.
+
+## 7. Handoff (for 14f and the assembler agent)
+
+**14e is done** (2026-12-12, branch `stage8-14e-slopcc-float`, stacked on 14d; §13,
+D-143): `float`, `double` and `long double` compile everywhere integers do, floating
+constant expressions have GCC's exact values, and floating code links and runs with
+GCC-compiled code in both directions. **14d** (integer and pointer code, §10, D-140) is
+the layer below. What is still refused, and by which sub-item it is to be added, is §10
+"The border" with §13 "The border after 14e". The next sub-item is **14f** (variadic
+functions, structures by value, `__int128`, the remaining builtins, `__asm__`); **14g**
+(the assembler) can work from §10 "What slopcc emits" plus §13's additions. 14e's second
+acceptance test (libc-test's float, math and printf-float parts with sloplibc's maths
+compiled by slopcc, §2) waits for 14f.
+
+- **For 14f.** Refusals: `cg_check_func_type()` (`cgen.c`: variadic definitions,
+  structures returned or passed by value in a definition), `call()` (`lexpr.c`: calls
+  to variadic functions, structure arguments), `lower_struct_value()` (`lmem.c`: a call
+  returning a structure), `builtin()` (`lexpr.c`; the floating builtins are 14e's and
+  done), the `N_ASM` case of `lower_stmt()` (`lstmt.c`), `cg_ir_type()`,
+  `cg_auto_object()` and `make_piece()` (`__int128`). What the sources use
+  (`slopcc-codegen-sources`, §10 "Real sources", after 14e): calls to variadic functions
+  in 192 of 316 runs (`printf` and the like; the largest group by far), variadic
+  definitions in 21, structures returned by value in 24 and passed by value in 14
+  (sloplibc's maths returns and passes `double` pairs, `sloplibc/src/xpair.h`), `__int128` arithmetic
+  in 3 (one of them, `tests/toolchain/audit/static-libgcc.c`, also has the run counted
+  for `__int128` static objects; one refusal per function hides the others, so
+  these are lower bounds),
+  `__asm__` in 12 (`sloplibc/src/math.c` and every maths file through `xpair.h`'s
+  `fsqrt`; `tests/sloplibc/libc-test-mtrans.c`), and the builtins `__builtin_bswap16`,
+  `__builtin_bswap32`, `__builtin_clzl` (5 runs), `__builtin_ctzl` and `__builtin_memcpy`
+  (4 runs each since `main`'s allocator came in, `sloplibc/src/malloc.c` and
+  `malloc-debug.h`), `__builtin_add_overflow`,
+  `__builtin_sub_overflow`, `__builtin_mul_overflow`, `__builtin_unreachable` and the
+  `__builtin_va_*` family. The thread features added on 2026-12-19 (D-200) leave the six
+  `__atomic_*` builtins, `__builtin_trap`, `__builtin_thread_pointer` (`builtin()`) and
+  `__asm__` outside a function (`pass()` in `cgen.c`); `enum ir_order` has no weaker order
+  than `MO_SEQ_CST` yet. The floating parts of 14f:
+  - Variadic calls: `%al` already holds the number of vector registers used for a call
+    without a prototype (`call()` in `x86.c`; `classify()` counts them); set it the same
+    way for a call to a variadic function. Arguments after `...` are already promoted
+    (`float` to `double`); a `long double` variadic argument goes on the stack like a
+    named one.
+  - Variadic definitions: the register save area needs `%xmm0-7` stored besides
+    `%rdi`-`%r9` (guarded by `testb %al, %al` as GCC does, or always); `va_arg` of
+    `double` reads `fp_offset` (48 to 176), of `long double` the overflow area aligned
+    to 16. Every new instruction goes into the contract (§10, §13).
+  - Structures by value: the System V classification per eightbyte (INTEGER, SSE,
+    X87/X87UP, MEMORY); a structure of two `double`s is SSE+SSE (`%xmm0`, `%xmm1`), one
+    with a `long double` is MEMORY (a MEMORY result is returned through a hidden
+    pointer in `%rdi`, returned again in `%rax`). `classify()` in `x86.c` does the scalar part; the IR's
+    `call` carries vregs only, so structures by value need a memory-argument form. Keep
+    the rule that slopcc never calls `memcpy` by itself (D-140 choice 3) or record a new
+    decision.
+  - `__asm__` with `"=x"`/`"x"` (an SSE register: `sloplibc/src/math.c`'s `sqrtsd`) and
+    `"=t"`/`"0"` (the top of the x87 stack: `xpair.h`'s `fsqrt`) constraints, and the
+    `"=m"` of `libc-test-mtrans.c`'s `fnstcw`.
+- **For the assembler agent (14g).** §10 "What slopcc emits" and §13 "What slopcc emits:
+  the additions of 14e" are together the exact contract, kept up to date by every code
+  generation change (§13 gives the encodings of the x87 register forms, whose AT&T
+  operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
+  `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
+  `fnstsw`. The run-test corpus (22 programs, `float`, `floatabi`, `floatinit`, `floatthreads` and
+  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (103 real source runs compiled, 154,618
+  lines of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating code
+  since 14e) and
+  `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
+  with GNU `as` on. Relocations
+  GNU `as` makes from slopcc's text (§10 "What slopcc emits" has the exact rules):
+  none for a `%rip` operand or a `call` naming a local symbol of the same section (a
+  `static` function referenced from `.text`) and none for a jump; otherwise
+  `R_X86_64_PC32` for a `%rip` operand (addend `±N - 4`; against the symbol when it is
+  global or undefined, against its section symbol with its offset added when it is
+  local), `R_X86_64_PLT32` for `call` of a global or undefined function, and
+  `R_X86_64_64` for `.quad` (against the symbol, or the section symbol plus offset for a
+  local one). Branches are
+  relaxed by GNU `as` (§10 "Branches"). 14e added no directive and no relocation.
+- **For 14k, 14l and 14m.** 14k: the IR has no trap instruction yet; the conversions
+  of the tree (`N_CONV`) are lowered in `lower_convert()` (`lexpr.c`), the arithmetic in
+  `arith()`, so the checks belong there. 14l: the IR is not SSA (vregs are assigned in
+  two blocks by `&&`, `||` and `?:`), every vreg has a frame home (`x86.c`), and
+  `--dump-ir` is the form to show a transformation on; the `ir-*.ir` cases change
+  when the IR does. 14m: the output depends only on the input (no addresses, times or
+  hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
+  byte-identical text in every suite.
+- **Bugs found in earlier sub-items during 14d:** one, in the analysis (14c), found by
+  the independent review of 14d: a brace-enclosed initializer for a subobject did not
+  override earlier initializers of its members (C17 6.7.9p19), so 14d wrote the wrong
+  bytes for such static and automatic objects. It was fixed on the 14c branch
+  (`sinit.c`, fourth and fifth 14c rounds), not in 14d's consumers, and merged here
+  (`2d3998bf`); `lower_auto_init` now handles the new zero-fill element (`b81fae6c`,
+  test first: slopcc crashed on it), `data_object` refuses one as an internal error,
+  and `tests/slopcc/run/overrides.c.in` checks nested structures, array rows, union
+  member switches, strings into character-array subobjects, bit-fields, brace elision
+  and dropped side effects in static and automatic objects against GCC (the slopcc
+  build before the merge printed 15 of its lines wrong). Where D-113 keeps the rest of
+  an earlier struct value and GCC drops it, the case checks each compiler against its
+  own rule (`RUNTEST_SLOPCC`). None
+  in the preprocessor or parser. Two behaviours of earlier sub-items met here are by decision, not bugs:
+  bit-fields only of `_Bool`, `int`, `signed int` and `unsigned int` (§9), and
+  multi-character constants refused (§4).
+- **Gaps of earlier sub-items closed in 14e:** 14c gave a cast of a negated floating
+  constant to `_Bool` (`static int i = (_Bool)-1e40;`) no value, as it left floating
+  values to 14e, so 14d stopped with "internal error: initializer is not a constant the
+  code generator knows"; 14e computes it (1; `tests/slopcc/run/float.c.in`, `si`). The
+  three limits of §9 "Not done in 14c" that waited for floating values are gone (§13).
+- **GCC faults and a Rosetta effect found in 14e** (neither slopcc's bugs; §13 "Tests"):
+  GCC 16.2.1 rewrites `0.0 - x` into `-x` even at `-O0` when `x` comes from an integer,
+  giving `-0.0` for `x == +0.0` against C17 F.9.2 (confirmed from the assembly), and does
+  the same to `0.0 + -x` and its like; the fuzzer runs GCC with `-frounding-math`, which
+  stops it; and its `-O2` computes generated floating programs
+  unlike its own `-O0`: seed 7 program 303 is a confirmed GCC bug with a 12-line
+  reproducer, while seed 14 programs 629 and 4570 differ under Rosetta only and agree
+  on native x86_64 with the same GCC 16.2.1, so they are an emulator effect, not a
+  confirmed GCC fault. With `-frounding-math` none of the three differs any more, the
+  fuzzer's table of known disagreements is empty (D-143 choice 12), and any
+  disagreement fails it.
+- **A bug of 14e found and fixed in 14e:** a hexadecimal `long double` constant at the
+  top of the range whose first hex digit has fewer than four significant bits
+  (`0x1.fffffffffffffffep16383L`, the largest value, or `0x1p16383L`) was taken as
+  infinite before it was rounded; found by the class-boundary checks added to
+  `run/float.c.in` after the mutation check, and covered by `slopcc-float-consts`'s
+  extremes since.
+
+- **Where things are:** sections 3-5, 9 and 10; `slopcc/pp.h` (preprocessor),
+  `slopcc/cc.h` (parser: types, declarations, tree nodes, builtins, scopes),
+  `slopcc/sema.h` (semantic analysis) and `slopcc/ir.h` (IR and code generation, with
+  the list of its files) document the interfaces; `cc_parse()` fills `struct parser`'s
+  `top` list, `cc_sema()` annotates it; `slopcc/tdump.c` shows how to walk the analysed
+  tree (every node kind, `else if` arms in an `N_IF`'s `d` list, a run of labels in the
+  first label's `d` chain), `slopcc/dump.c` the plain one, `slopcc/cgen.c` how 14d
+  walks it. Decisions: D-095 (scope), D-111 (parser), D-113 (analysis), D-140 (code
+  generation).
+- **Thread features for 14d to 14h** (D-200, §9): a thread-local object has
+  `decl->duration == SD_THREAD`; `_Atomic` is `Q_ATOMIC` in `quals` of the lvalue's type
+  (`node->ety` with `node->lv` set: a name, member, subscript, `*`, compound literal or a
+  `_Generic` selection of one of them), also when it is read: test it there, because the
+  value's type has lost it. (A member of a struct value, `f().m`, has the atomic type
+  without `lv`: it is no lvalue.) By C17 6.2.6.1p9 a plain read or `=` of an atomic object
+  is sequentially consistent. The `__atomic_*` calls are `N_BUILTIN` nodes with the
+  operands in order in `node->a`; the object's type is the first operand's pointee, which
+  may be `volatile` (the access is then a volatile one too) or, for a load, `const`; every
+  value operand and the result have its unqualified type, and each order (and `weak`, always 0) is a constant,
+  `node_value()`. A file-scope `__asm__` is an `N_ASM` item of `top` with only its
+  template in `node->b`, to be copied without `%` substitution.
+- **What the analysed tree gives the code generator** (`cc_sema()`'s result; never
+  run on a tree with errors):
+  every expression has its type (`node->ety`, qualified for an lvalue; use the
+  unqualified type of a value) and `node->lv`. Implicit conversions are `N_CONV` nodes
+  with their reason above the operand, at most one per conversion step: array and
+  function decay (`decay`, `function`) is its own node; an operand of a binary operator
+  has one `arith` node to the common type, which includes its integer promotion (`c +
+  ul` with `char c`: `convert arith: unsigned long` directly above `c`); `promote` is the
+  integer promotion alone (unary `-`, `~`, `+`, shift operands, the controlling
+  expression of `switch`); `assign` the conversion as if by assignment (assignment,
+  initializer, argument through a prototype, `return`); `default-arg` the default
+  argument promotions; `null` and `pointer` pointer conversions. The lvalue conversion
+  is no node: an lvalue used as a value is loaded. Compound assignments carry their
+  computation type in `node->cty`. Integer constant expressions carry their value
+  (`node_value()`, 128-bit two's complement) and `cst == CK_INT`; arithmetic constant
+  expressions that are not integer ones have `cst == CK_ARITH` (their floating value is
+  14e's). Every constant expression of either class carries in `cerr` the first reason
+  it is not valid where it is evaluated, passed on by every conversion and operator from
+  the operands that are evaluated (§9): `CE_COMMA` (a comma operator, whose value is
+  still the one shown), an undefined evaluation (`CE_OVERFLOW`, `CE_DIVZERO`,
+  `CE_SHIFT`, `CE_NEGSHIFT`, `CE_FLOAT_RANGE`), or `CE_UNDECIDED` (an operand with one of
+  these is evaluated or not depending on a floating condition). `CE_FLOAT_RANGE` marks a
+  conversion, by a cast or implicitly (`convert assign`), of a floating constant under
+  unary `+` and `-` to an integer type other than `_Bool` whose range does not hold its
+  integral part (6.3.1.4p1), and the `convert assign` of such a constant in an
+  initializer of a bit-field whose width and signedness do not hold it (6.7.2.1p10:
+  `{ 7.0 }` for an `int b : 3`, range -4 to 3; a `_Bool` bit-field has no range). A
+  cast of a floating constant itself is an integer constant with its exact value (to
+  `_Bool`: 0 for zero, else 1, of any size); every other conversion of a floating
+  value to an integer type is `CK_ARITH` with no value, and one of another floating
+  expression (`1e300 + 0`) is not range-checked before 14e (§9). Where C17 requires a
+  constant expression the analysis has already reported every `cerr` it evaluates. In
+  a tree without errors a `cerr` therefore remains in two places: in an expression
+  evaluated at run time (an automatic initializer, any expression that is not a
+  required constant), and in an operand that is never evaluated, below a node that has
+  none: the unselected operand of a `?:` and the skipped operand of `&&` or `||` whose
+  condition is an integer constant, and the operands of `sizeof`, `_Alignof` and of
+  `_Generic` that are not evaluated (`int g = 1 ? 2 : 1 / 0;` dumps `cond: int = 2`
+  with `binary /: int = <undefined>` below it). So: a node with `cst != CK_NONE` and
+  no `cerr` has its final value (`node_value()` for `CK_INT`), and every `cerr` below
+  it is in an operand that is not evaluated; compile a node with a `cerr` only where it
+  is actually evaluated, as ordinary code, never folded (the comma is evaluated; 14k
+  traps on the undefined evaluation). `convert null` stands only above a null pointer
+  constant converted to a pointer type (6.3.2.3p3: an integer constant expression of
+  value 0, or one such cast once to `void *`); one converted to `_Bool` (`_Bool b =
+  (void *)0;`) has `convert assign: _Bool` above the cast, as an address constant
+  converted to `_Bool` has (value 0 for a null pointer, shown without a value), and a null pointer value such as
+  `(void *)(void *)0` is converted by `pointer` or `assign` and is a null pointer all
+  the same. Member accesses carry
+  `node->off` (offset in the operand's type, anonymous members included) and the member
+  `decl` with `bitfield`, `bit` and `bwidth`. Objects carry `linkage`, `duration`,
+  `oalign` and `elems`, the flattened initializer. Each element has an offset, a type,
+  and either a converted expression or a string for a character array. A `_Bool`
+  initialized from an address constant, `_Bool b = &x;`, has an `assign` conversion of
+  the address there, value 1, or 0 for a null pointer. **The contract for `elems`
+  (changed in the fourth 14c review round, D-113):**
+  start from an all-zero object and apply the elements in list order. Each element
+  initializes all of its subobject: a scalar, a bit-field (`width` bits at `bit`), a
+  struct or union value, or a string. A string element also zeroes the array past its
+  terminating NUL; the zero-filled object already holds those zeros unless an
+  enclosing value was written first, and then a zero-fill element comes before the
+  string. An element with **`expr == NULL`** is a *zero-fill*: it sets the bytes of its
+  subobject (`offset`, size of `type`, never a bit-field) to zero. Overridden
+  initializers are no longer in the list, so no element is evaluated in vain, and two
+  elements overlap only when the earlier one is a struct or union value or a zero-fill
+  enclosing the later one, which then overwrites part of it. Zero-fill elements and
+  struct or union values occur only in objects of automatic storage duration (and
+  compound literals in a function); a static object's elements never overlap. So 14d's
+  `lower_auto_init` must handle `expr == NULL` (zero `cg_size(e->type)` bytes at the
+  offset; today it would dereference NULL), and `data_object` keeps working as it is.
+  The entity
+  (`decl->entity`, the first declaration) knows whether it was defined (`has_def`,
+  `def`), and `etype` is the type of the object or function: the composite type of all
+  its declarations, also of hidden ones. A declaration's own `type` has only what was
+  visible where it was declared (6.2.7p4: after `void f(void) { extern int a[3]; }`, a
+  file-scope `extern int a[];` has type `int[]`), so emit objects and functions with
+  `etype`. Tentative definitions are completed at the end (`etype`). An `extern void v;`
+  declaration is valid; `v` is not an lvalue. Compound literals have a `decl` of their own (static at file scope). Each
+  function body's `N_BLOCK` has `decl` = `static const char __func__[N]` with its string
+  initializer. Struct sizes, alignments and member offsets are `tag->size`,
+  `tag->align`, `decl->offset`. Floating constants keep their spelling (`node->text`);
+  since 14e a floating constant expression carries its exact value and a `CK_ARITH`
+  conversion of one to an integer type its integer value (`node->known`, `slopcc/cc.h`;
+  `struct fval`, `slopcc/sema.h`; §13).
+- **The three function forms** (`type->proto`: `FN_PROTOTYPE`, `FN_EMPTY` for `()`,
+  `FN_OLDSTYLE` for an identifier list; §5, §9): a call through a type without a
+  prototype has its arguments already promoted (`convert default-arg`), their number not
+  checked; a call through a prototype converts as by assignment (`convert assign`), and
+  arguments after `...` are promoted. A function defined without a prototype has its
+  parameters in `decl->deftype->params` with their declared types (adjusted: arrays and
+  functions to pointers), and its type is marked `type->fndef` (also for `int f()
+  {...}`, no parameters); callers pass the promoted types, so the callee converts on
+  entry (a `char` parameter arrives as `int`, a `float` one as `double`; `lower_params()` in
+  `cgen.c` converts them). `decl->type` of a definition is the composite type (a
+  prototype if one was declared, which then checks later calls); use `deftype` for the
+  parameters. Compatibility follows C17 6.7.6.3p15 as the text reads (owner): a
+  prototype must fit a definition without one (as many parameters, each compatible with
+  the promoted parameter; `...` allowed) in redeclarations, conversions, comparisons and
+  arguments alike, so a pointer that 14d sees always has a compatible function type.
+  Calls to variadic functions and structures by value are 14f.
+- **A static assertion as a `for` statement's declaration** (14b review round,
+  2026-12-12): the `for`'s `a` operand can be an `N_STATIC_ASSERT`, besides `N_DECL`,
+  `N_EXPR` and NULL; it generates no code. It declares no identifier itself, but a tag
+  or an enumeration constant inside its expression (`sizeof(struct T { int x; })`)
+  would be declared in the `for`'s scope; 14c refuses that under 6.8.5p3, as inside
+  every expression of a `for` declaration (the parser records the declaration's
+  bindings as the scope's `for_decl`; tags in the other clauses are allowed). 14c
+  checks the assertion like any other (`for_stmt` in `slopcc/sstmt.c`, which calls
+  `static_assertion()`; its expression is the `N_STATIC_ASSERT`'s `a`), and both dumps
+  print it under `init:` (`slopcc/dump.c`, `slopcc/tdump.c`), so a tree without errors
+  has only true ones there. Every walker of `N_FOR` must take all four forms (14d's
+  `for_stmt()` in `slopcc/lstmt.c` does).
+- **Locations are lines only.** Every diagnostic and every node has a file and a line, no
+  column; the trap messages of 14k will therefore name lines only unless columns are
+  added to the token (a change to the lexer and `struct tok`, then to every node).
+- **Open questions and known limits:** the choices awaiting the owners are in §8,
+  D-140 (14d's) and D-143 (14e's), none blocks 14f; the answers of
+  2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
+  defined without a prototype, C17 rather than GCC where GCC refuses more, the archiver
+  `sloparc`, the approved criteria wording). Limits: §5 and §9 (the parser's nesting and
+  counts, 1024 `_Generic` associations, about 200 bytes per token in the 256 MiB
+  arena). Decision numbers: the block D-110 to D-139 is no longer reserved for this
+  effort; the compiler has D-095, D-111 (the parser) and D-113 (this analysis), and the
+  rest went to other work (among them D-122 to D-128 on `main` and D-129 to D-139 for
+  SPAM). 14d has D-140, 14e D-143; later sub-items take their numbers from the managing agent.
+- **Test inputs:** name C test data `NAME.c.in` (section 6, naming rule); only real
+  test programs are `*.c`. Parser cases are in `tests/slopcc/parse/`, analysis cases in
+  `tests/slopcc/sema/`; their expected trees were produced by slopcc and then checked by
+  hand line by line (the review that matters: a wrong expected tree hides a bug), so
+  check a new `.tree` or `.types` the same way. GCC is the one oracle module
+  (`tests/slopcc/oracle.py`); extend it rather than adding another.
+- **Build and test on the owner's Mac:** build and run in the x86-64
+  `slopinux-dev:latest` container (the `:issues` tag no longer exists): `docker run --rm
+  --platform linux/amd64 --user 1000:1000 -v "$PWD":"$PWD" -w "$PWD" slopinux-dev:latest
+  sh -c 'make -j6 slopcc && make slopcc-sema-test'` (a worktree also needs the main
+  repository's `.git` mounted at its own path; name a single file target by its absolute
+  path, as the Makefile's `BUILD` is absolute). Run the slopcc suites there one at a
+  time (14d's and 14e's: `slopcc-run-test`, `slopcc-codegen-test`, `slopcc-codegen-fuzz`,
+  `slopcc-codegen-sources`, `slopcc-float-consts`; after any change to the analysis also
+  `slopcc-sema-test`, `slopcc-sema-diff` and `slopcc-sema-fuzz`, whose GCC check matches
+  diagnostics by their text; the run tests' programs are ordinary x86-64 programs that
+  print and exit, which the container runs; Rosetta refuses to load one whose writable
+  segment has no bytes in the file, "bss_size overflow", so `tests/slopcc/run/runtest.h`
+  keeps an initialized `volatile` object that every program uses): the container's x86-64 emulation runs `slopcc`, `slopcc-ubsan` and the fuzz
+  drivers, and has `gcc`, `make`, `objcopy` and `readelf`, which `slopcc-diff`,
+  `slopcc-parse`, `slopcc-sema` and `slopcc-sema-diff` need. Earlier sessions used the
+  x86-64 test VM (QEMU TCG in the container, the repository over 9p;
+  docs/DEPENDENCIES.md D-070 and the `experiments/rust-rewrite` branch's
+  `scripts/dev-container/vm-run.sh`), which gave the same results and stays the fallback
+  if a binary stops with SIGTRAP (exit 133) under Rosetta; the guest copies the tree
+  without `build/obj` and `build/lib`, so restore them (tar, mtimes kept) if the command
+  runs `make`. The fuzz drivers need their work directories (see the Makefile targets).
+  Times of every slopcc suite are in STATUS.md. Do not run `make check` or `make
+  run-tests` locally; CI runs them on every pull request.
+
+## 8. Open questions
+
+**Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
+most conservative reading and recorded with its alternatives; none blocks 14f:
+
+- 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
+  trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
+  `__VA_ARGS__` is an error; `__VA_ARGS__` in `#error` text is not diagnosed (GCC
+  does).
+- 14b (D-111): a static assertion as a `for` statement's declaration is kept as the
+  `for`'s `N_STATIC_ASSERT` operand.
+- 14c (D-113): two of its choices were overtaken by 14e, which computes floating values
+  (§13): a required constant expression whose erroneous operand a floating condition
+  may skip is decided by the condition (`static int u = 0.0 && 1 / 0;` is valid, as in
+  GCC), and a floating expression converted to an integer type is range-checked (`static
+  int i = 1e300 + 0;` is an error, as in GCC). Still open: a conditional
+  operator in an address constant is refused (`static int *p = 1 ? a : 0;`, 6.6p9 does
+  not list `?:`; GCC accepts it); and the question whether a generic selection whose
+  result is a null pointer constant is one (`f == _Generic(1, int: (void *)0)` with a
+  function `f`: slopcc refuses, GCC accepts).
+- 14d (D-140): twenty-five choices of the code generator — the driver options (`-o -`
+  a file, the output opened at its first byte, what a write error leaves), the output
+  equal to the input refused, structure copy without `memcpy`, `%al` set to 0 for
+  calls without a prototype, small arguments and return values extended to 32 bits,
+  inline definitions not emitted, alignment above 16 refused, no
+  `.size` and no alignment directive for functions, string literals not merged, the
+  limits, a partial overwrite of an address constant refused; and, found by the
+  independent review (items 13-22): the order of evaluation, tentative definitions
+  without COMMON, every `static` function emitted, bit-field access widths, volatile
+  accesses, sections, `.L` names, zeroing before initializers, `__func__` only where
+  used, and automatic floating and `__int128` objects refused while pointers to those
+  types are compiled. D-140 lists each with its alternatives. Four more came with the
+  thread features on 2026-12-19 (items 24-27; the local-exec model of item 23 is the
+  owners' decision): sections and names of thread-local objects, `xchg` for a store to an atomic
+  object, no atomic store for an initializer, and structures with atomic members copied
+  as bytes.
+- 14e (D-143): thirteen choices — floating constants and constant expressions out of range
+  accepted as infinities (`1e400`, `1e39f`; the owners' open point: C17 6.4.4p2 asks
+  for a representable value, GCC only warns), NaNs folded as GCC folds them, a NaN
+  payload refused, quiet comparisons, `signbit` giving 0 or 1, the x87 rounding mode
+  switched around a `long double` to integer conversion, only the 64-bit conversion
+  forms, `%al` = the number of SSE registers for calls without a prototype, floating
+  constants as immediates, `long double` loads and stores through the x87, an evaluated
+  out-of-range floating conversion an error in every required constant expression, and
+  the code generation fuzzer passing a GCC `-O2` disagreement only for a program in its
+  table of known ones (now empty), and only when GCC `-O0` with the undefined-behaviour sanitizer
+  agrees with slopcc, and that fuzzer's GCC running with `-frounding-math`.
+
+**No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
+review (§1 items 20-22) and approved every proposal the agents had made to make the
+criteria testable (§1 items 23-29: the archiver's name `sloparc`, criteria 12.1, 12.4,
+12.5 and 12.6, the feature macros, the order and tests of the sub-items). The
+differences from GCC 16 that these answers make are listed in §9 ("Where slopcc and
+GCC differ by the owner's decision") and pinned by `tests/slopcc/sema/gcc-differences.cases`.
+
+**The question 14c asked earlier is withdrawn.** It said that `slopinit/service.c` lines
+752-753 pass `char (*)[64]` for a `const char (*)[64]` parameter, which C17 forbids and
+C23 (N2607) allows. That was a slopcc bug: the argument is `a->after` with `a` a
+`const struct service *`, so the member's elements are `const char` (C17 6.5.2.3p3 and
+6.7.3p10) and the call is valid C17 (GCC accepts it with `-std=c17 -pedantic-errors`).
+slopcc now gives a member of array type of a qualified struct qualified elements, the
+source is analysed without diagnostics, `sema/functions` covers it and `sema/wrong.cases`
+keeps the real C17 violation (`char x[3][64]` passed for the same parameter).
+
+Behaviour of 14a compared with GCC on the two questions of the review (`__LINE__` in a
+macro invocation spanning several lines; macro arguments continuing past the end of an
+included file): slopcc and GCC 16.2.1 agree on every input tried (cases
+`line-multiline`, `args-include-end`, `name-include-end`), so nothing is open there.
+Where slopcc is stricter than GCC (§4: `$`, universal character names, a backslash
+at the end of a file, a form feed in a directive, …), the owner's strictness answer
+(§1 item 14) applies.
+
+## 9. Semantic analysis (14c)
+
+```
+slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c
+slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+```
+
+Preprocesses, parses and analyses the translation unit. `-fsyntax-only` writes nothing
+(exit status 0, or 1 with diagnostics); `--dump-types` writes the analysed tree as text
+(`slopcc/tdump.c` documents the format: every expression a line with its type, lvalue
+flag and constant value, implicit conversions as `convert REASON` lines, struct layouts,
+flattened initializers, linkage and storage duration of every object). `-o` with
+`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-214).
+Errors are `FILE:LINE: error: MESSAGE` lines and exit
+status 1, with no output; analysis continues after an error (an erroneous expression has
+the error type, so it causes no further reports) up to the 20-error limit. A parse error
+stops before analysis. Design: D-113.
+
+### What is analysed
+
+- **Expressions (C17 6.3, 6.5):** the type of every expression; lvalues and modifiable
+  lvalues; integer promotions (bit-fields by their width), the usual arithmetic
+  conversions (`__int128` ranks above `long long`), array and function decay, pointer
+  arithmetic and differences (`ptrdiff_t` is `long`), comparisons, null pointer
+  constants (6.3.2.3p3: an integer constant expression with the value 0, or such an
+  expression cast once to `void *`; `(void *const)0` is one, as a cast's type is
+  unqualified, 6.5.4p5; `(void *)(void *)0`, `(char *)0`, `(void *)(char *)0` and
+  `(const void *)0` are null pointers but no null pointer constants, so they are no
+  operand for a function pointer in `==`, `!=`, `?:`, assignment, initialization, an
+  argument or `return`, and `c ? ip : (void *)(void *)0` has type `void *`, 6.5.15p6;
+  a generic selection is a null pointer constant only as an integer constant
+  expression of value 0, `_Generic(1, int: 0)`, not when its result is a cast to `void
+  *`: `void (*fp)(void) = _Generic(1, int: (void *)0);` is refused, which GCC accepts;
+  6.5.1.1p3 gives a generic selection the type and value of its result, not this
+  property; an open owners' question, D-113),
+  the conditional operator's type (composite pointer types, qualifiers of
+  both operands), conversions as if by assignment for assignment, initialization,
+  arguments and `return` (6.5.16.1 constraints: incompatible pointers and discarded
+  qualifiers are errors), default argument promotions after `...` and for every
+  argument of a call without a prototype, casts (6.5.4
+  constraints), `sizeof` and `_Alignof` (`size_t` is `unsigned long`), compound literals,
+  `_Generic` (the controlling expression after lvalue conversion; unique compatible
+  associations), compound assignments with their computation type. The operand of each
+  conversion keeps its own type (`N_CONV` above it).
+- **Constant expressions (6.6):** integer constant expressions with their exact values
+  in their type, from 8 to 128 bits (`slopcc/cint.c`); arithmetic constant expressions;
+  address constants in static initializers. Required where C requires them (array sizes,
+  bit-field widths, enumerators, case labels, `_Static_assert`, `_Alignas`, `aligned`,
+  `format` indexes, array designators, `offsetof` indexes, initializers of objects with
+  static or thread storage duration). Where a constant expression is required, an
+  evaluated signed overflow, division by zero, shift by a negative count or by the
+  width or more, left shift of a negative value, floating constant converted out of the
+  integer type's range (6.6p4, 6.5p5, 6.3.1.4p1: by a cast or implicitly, also under
+  unary `+` and `-`; `static int i = 1e300;`, `static unsigned u = -1.0;`, `static long l
+  = 0x1p63;`, `{ 1, 1e300 }` for an `int[2]`) or comma operator (6.6p3) is an error, whatever the
+  constant class of the whole expression: the error of an evaluated operand is passed on
+  by every conversion, cast and operator (`static double x = 1 / 0;`, `static double y =
+  1.0 + 1 / 0;`, `static int c = 1.0 < 1 / 0;`, `static int *p = &a[1 / 0];`, the
+  middle element of an aggregate initializer, an enumerator `-(1 / 0)` are all errors).
+  An operand that is not evaluated passes on nothing: the unselected operand of `?:`
+  and the right operand of `&&` and `||` when the left one decides (6.5.15p4, 6.5.13p4,
+  6.5.14p4; `int a[1 ? 2 : (3, 4)];`, `static double d = 1 ? 1.0 : 1 / 0;` and `static
+  double e = 1 ? 2.0 : (0, 3.0);` are valid, `int b[(3, 4)];` is not). A floating deciding
+  condition decides the same way since 14e computes it (§13: `static int u = 0.0 && 1 /
+  0;` is valid; 14c refused it as not supported yet). Where no constant expression is required (an
+  automatic initializer, every other expression) none of this is an error: the
+  expression is evaluated at run time (an undefined evaluation traps under 14k), and
+  `--dump-types` shows it as `= <undefined>`, `constant <undefined>`, `constant (comma:
+  ...)` or `constant <maybe undefined>`. A floating constant may be the operand of a cast to an
+  integer type (6.6p6); it is converted exactly (`slopcc/sfloat.c`, D-113). Converted
+  implicitly, it is an arithmetic constant whose range is checked the same way (exact
+  boundaries: `2147483647.9` and `-2147483648.9` fit `int`, `0x1p63` does not fit `long`
+  but `-0x1p63` does, `-0.9` fits `unsigned`), and in an initializer of a bit-field
+  against the bit-field's width and signedness (6.7.2.1p10: `static struct { int b :
+  3; } s = { 7.0 };` and `{ 2.0 }` for an `unsigned b : 1` are errors, `3.9` and
+  `-4.9` fit `int b : 3`; a plain `int` bit-field is signed). A conversion to `_Bool`
+  has no range (6.3.1.2): implicitly it is an arithmetic constant (`static _Bool b =
+  1e300;` and a `_Bool` bit-field initialized with `1e300` are valid), and a cast of a
+  floating constant to `_Bool` is the integer constant 0 for zero and 1 for any other
+  value, however large (`(_Bool)1e300`, `(_Bool)0x1p200`) or small (`(_Bool)0x1p-1074`
+  is 1; `(_Bool)1e-400`, a constant that rounds to zero in its type, is 0 since 14e). Any
+  other floating expression converted to an integer type (`1e300 + 0`, `(double)1e300`,
+  `1 ? 1e300 : 0`) is range-checked the same way since 14e computes its value (§13; 14c
+  accepted them unchecked, D-113; GCC rejects them too). An address
+  constant converted as if by assignment to `_Bool` (`_Bool b = &x;`) is a valid static
+  initializer; a cast of one (`(_Bool)&x`) is not a constant expression (6.6p8).
+- **Layout (x86-64 System V ABI 3.1.2, GCC for what the ABI leaves open):** sizes and
+  alignments of every type (`long double` and `__int128` 16 and 16, `_Bool` 1, pointers
+  8, enums 4), struct and union member offsets, bit-fields (next free bit unless that
+  crosses a boundary of the type's alignment; unnamed ones do not raise the struct's
+  alignment; zero-width ones move to the next boundary), flexible array members,
+  anonymous structs and unions, `_Alignas`, `__attribute__((packed))` on a struct or
+  union (members at alignment 1, bit-fields packed at bit granularity) or a member,
+  `__attribute__((aligned(N)))` on a struct, union, member or object. Enums are
+  `unsigned int` unless an enumerator is negative, then `int` (GCC's choice; enumeration
+  constants are `int`). Objects are at most 2^63 - 1 bytes.
+- **Declarations (6.2.2, 6.2.7, 6.7, 6.9):** storage classes and their placement,
+  linkage, storage duration, redeclarations (every declaration of an object or function
+  compatible with all earlier ones, also hidden ones, 6.2.7p2; a declaration's own type
+  is the composite only with a visible earlier declaration, 6.2.7p4, so `void f(void) {
+  extern int a[3]; } extern int a[];` leaves the second `a` incomplete; internal and
+  external linkage not mixed; `_Thread_local` on every declaration or none, 6.7.1p3;
+  one definition; typedef redefinition only with the same type, 6.7p3, not an enum for
+  its integer type or `int (int)` for `int ()`; `enum E` not inside its own enumerator
+  list, where the type is still incomplete, 6.7.2.3p3), tentative definitions (an array of
+  unknown size gets one element at the end of the translation unit, with the type as of
+  the latest file-scope declaration, as GCC; completed incompatibly with a hidden
+  declaration is an error), an internal-linkage identifier used but never defined,
+  `inline` definitions with external linkage (6.7.4p3: a modifiable static object or a
+  reference to an internal identifier, also in `sizeof`, is reported at the end of the
+  translation unit, only if no later file-scope declaration without `inline` or with
+  `extern` made the definition external, 6.7.4p7), `_Noreturn` and `inline` only on
+  functions and not on `main` (6.7.4p4), `_Thread_local`, `_Alignas` (never weaker than
+  the type's alignment, equal on every declaration that has one), completeness, `void`
+  objects (`extern void v;` is a valid declaration; `v` is not an lvalue), parameters of
+  a definition (named, complete), return types, empty declarations.
+- **Function declarator forms (6.5.2.2, 6.7.6.3p15, 6.9.1; owner, 2026-12-06: `()`
+  declarations and old-style definitions are accepted fully; D-113):** a call through a
+  type without a prototype promotes every argument and does not check their number; a
+  prototype and a `()` type are compatible when the prototype has no `...` and its
+  parameter types are unchanged by the default argument promotions; a prototype that
+  redeclares a function defined without one must have as many parameters, each
+  compatible with the promoted type of the definition's (`int f(); int f(int a) {...}`
+  and `int f(int); int f(c) char c; {...}` are valid, `int f(char); int f(c) char c;
+  {...}` and `int f(int); int f() {...}` are not); the composite type of a prototype
+  and a type without one is the prototype, so calls after it are checked against it.
+  An old-style definition's parameters have their declared types, adjusted (arrays and
+  functions to pointers); the body sees them (`decl->deftype`).
+- **Qualified array types (6.7.3p10):** the qualifiers of an array type are its
+  element type's: `const A x` for `typedef int A[2]` is an array of `const int` (shown as
+  written, `const A`), and a member of array type of a const struct has const elements.
+- **Initializers (6.7.9):** designators (`.member` also into anonymous members, `[i]`
+  within bounds), brace elision, braces around a scalar (one level), excess elements,
+  strings for character arrays (plain and `u8` for `char` types, `L` for `wchar_t` =
+  `int`, `u` for `char16_t` = `unsigned short`, `U` for `char32_t` = `unsigned int`; too
+  long is an error, exactly the length without the NUL is allowed), unions (first named
+  member), arrays of unknown size, struct initialization from an expression, constant
+  initializers for static and thread objects. A flexible array member takes no
+  initializer. Overriding (6.7.9p19-21): an initializer for a subobject drops every
+  earlier element inside it (a braced list or string zeroes what it does not list:
+  `{ .in.y = 2, .in = { 7 } }` gives `in` 7, 0, 0); selecting another member of a union
+  drops what the old member initialized, also bytes the new member does not cover
+  (`{ .s.a = 1, .t.y = 2 }` leaves only `t.y`); a later scalar keeps its siblings; brace
+  elision initializes members one by one (`{ .in.y = 2, .in = 7 }` keeps `y`);
+  bit-fields in one byte are separate subobjects. An overridden initializer is dropped
+  and never evaluated (D-113, the agent's choice; GCC does not evaluate it either). An
+  earlier struct or union value stays under a later designator into it (see "Where
+  slopcc and GCC give different values"). A braced list or string inside such a value
+  zeroes its subobject with a zero-fill element.
+- **Statements (6.8):** scalar conditions, integer `switch` with promoted controlling
+  expression and case values converted to it (duplicates found by sorting), one
+  `default`, `case`/`default`/`break`/`continue` placement, labels unique per function
+  and every `goto` target defined, `return` with and without a value, `for` declarations
+  only of `auto`/`register` objects and of no tag or enumeration constant (6.8.5p3:
+  `for (struct S *p = 0; ...)` declares the tag `S` there, a tag or enumeration constant
+  being an identifier, 6.2.1p1; a struct without a tag or a tag declared before
+  declares none; so does a tag or enumeration constant inside an expression of the
+  declaration, `for (int i = sizeof(struct U { int a; }); ;)` and `sizeof(enum { Q
+  })`; tags in an expression as the first clause, in the other two clauses or in a
+  prototype's parameters are allowed, 6.8.5p3 covers only the declaration), a static
+  assertion as a `for` statement's declaration checked like any other (`for
+  (_Static_assert(0, "false"); ;)` is an error) and under the same rule (`for
+  (_Static_assert(sizeof(struct T { int x; }) == 4, ""); ;)` is an error), `__asm__` outputs (modifiable lvalues, `=`/`+`
+  constraints) and memory inputs.
+- **Thread features (D-200):** *`_Thread_local`*: on objects only (not in a typedef, on a
+  function or parameter; 6.7.1p2-4), at block scope with `static` or `extern`, on every
+  declaration of the object or none; `decl->duration` is `SD_THREAD`. Its initializer must
+  be constant, and its address is no address constant (6.6p9: static storage duration
+  only), so `static int *p = &t;` is an error. *`_Atomic`*: not on an array or function
+  type (6.7.3p3) nor on a bit-field (6.7.2.1p5 leaves that to the implementation; GCC
+  refuses it too); an atomic type is no qualified version of the plain one (6.2.5p27), so
+  `_Atomic int *` and `int *` are incompatible in assignment, comparison, `?:` and
+  redeclaration, while both convert to and from `void *` without losing a qualifier; a
+  string literal does not initialize an array of atomic characters (6.7.9p14). The value
+  of an atomic lvalue has the plain type (6.3.2.1p2): the node keeps the atomic type, no
+  `N_CONV` marks the read. Accepted are objects, members, array elements, pointees and
+  compound literals of integer and enum types of at most 8 bytes, read, assigned with `=`,
+  initialized and addressed, and casts to such a type, whose value has the plain type.
+  *`__atomic_*`*: typed by the first argument, a pointer to an object of an integer type of at
+  most 8 bytes other than `_Bool` and enum or, except for `__atomic_add_fetch` and
+  `__atomic_sub_fetch`, of pointer type; the object may be `volatile` and, for
+  `__atomic_load_n`, `const`, but not `_Atomic` or `restrict`. Values are converted to the
+  object's unqualified type as if by assignment, the expected value is a pointer to that
+  unqualified type, also for a `volatile` object, `weak` is the constant 0; the result has
+  the object's unqualified type (`__atomic_store_n`: `void`,
+  `__atomic_compare_exchange_n`: `_Bool`). Memory orders are integer constant expressions:
+  `RELAXED` and `ACQUIRE` for a load and for the failure order, which is not stronger than
+  the success order, `RELAXED` and `RELEASE` for a store, these and `ACQ_REL` for the
+  others. `CONSUME` and `SEQ_CST` are "not supported yet" where GCC's documentation allows
+  them (`SEQ_CST` everywhere, `CONSUME` except for a store) and an invalid order
+  elsewhere. *`__builtin_thread_pointer`* is `void *`, *`__builtin_trap`* `void`; a
+  file-scope `__asm__` template is a plain string literal.
+- **GCC constructs (owner, §1 item 10):** where each attribute applies (`noreturn`,
+  `noinline` and `format` on functions; `format(printf|scanf|strftime|strfmon, N, M)`
+  with a character-pointer format parameter and `M` 0 or the position of `...`;
+  `packed` on structs, unions and members; `aligned` on structs, unions, members and
+  objects; `fallthrough` only on a null statement); the builtins' types and constraints
+  (`va_start` only in a variadic function with its last named parameter, `va_arg` not
+  of a type the default argument promotions change, `offsetof` of a complete struct or
+  union and no bit-field, the classification builtins only for real floating arguments,
+  the `*_overflow` builtins with a pointer to a non-const integer other than `_Bool` and
+  enum, the `clz`, `ctz` and `bswap` families with an integer argument converted to
+  their parameter type, `__builtin_memcpy` with its arguments converted as for
+  `memcpy`'s prototype `void *(void *, const void *, size_t)`; `__builtin_huge_val*`,
+  `__builtin_inf*` and `__builtin_nan*("")` are arithmetic constants, C17 7.12 needs
+  `INFINITY` and `NAN` to be; every other builtin call is no constant expression).
+  A builtin without semantics in `slopcc/sbuiltin.c` is an internal error, never an
+  error type without a diagnostic.
+
+### Stricter than GCC
+
+Where GCC (16.2.1, `-std=c17`) accepts something C17 does not require and no source
+needs it, slopcc reports an error (owner, §1 item 14). The cases in
+`tests/slopcc/sema/constraints.cases` show each; among them: `1 << 31` and other signed
+shifts into or past the sign bit in a constant expression (6.5.7p4), also inside an
+arithmetic constant expression (`static double w = 1.0 + (1 << 31);`); `(int)-1.5`,
+`(int)(double)1` and a `const int` object as integer constant expressions (6.6p6, only
+a floating constant may be a cast's immediate operand); bit-fields of a type other than
+`_Bool`, `int`, `signed int` and `unsigned int` (6.7.2.1p5; GCC allows any integer
+type); a struct with a flexible array member inside a struct or array (6.7.2.1p3); a
+struct with no named members; ordered comparison of a pointer with 0 and pointer
+arithmetic on `void *` or function pointers; `sizeof(void)` and `_Alignof` of an
+incomplete array; braces around a braced scalar initializer (`{{1}}`);
+`__builtin_clz*` and `__builtin_ctz*` of a constant in a constant expression
+(`_Static_assert(__builtin_ctz(8) == 3, "")`, `static int a = __builtin_ctzl(16);`;
+GCC folds them); `va_arg` of a
+promoted type and `va_start` with another argument than the last parameter (undefined
+behaviour, GCC warns); a static initializer like `(long)&x`; an enumerator value outside
+`int`; a declaration that declares nothing; an evaluated shift by the
+width or more (6.5.7p3) under a unary `+`, `-` or `~` in a static initializer (`int v =
+(+((int)-1 << 127));`, which GCC folds with a warning, though it refuses `int v = 1 << 127;`;
+the agent's choice, awaiting the owners, D-113); an evaluated integer overflow in the
+condition of `?:` (6.5p5; `enum { A = (2147483647 + 1) ? 1 : 2 };`, which GCC folds with a
+warning, though it refuses `(2147483647 + 1) != 0`; the agent's choice, awaiting the
+owners, D-113); static initializers that are no constant
+expression by 6.6p6-8 although GCC folds them (`(_Bool)&x`, `1 || x` with an object
+`x`; 6.6p10 lets an implementation accept more, slopcc does not); a floating constant
+converted out of the integer type's range where a constant expression is evaluated
+(6.6p4) in the places GCC accepts it: where the converted value is only compared or
+tested (`static int i = (char)1e3 ? 1 : 2;`, `!(char)1e3`, `(char)1e3 == 0`, `(_Bool)(char)1e3`;
+GCC folds them with no diagnostic) and in an array size at block scope (`int
+a[(char)1e3 + 200];` in a function, a variable length array for GCC). GCC rejects it,
+as slopcc does, where the value is used (`static int i = 1e300;`, `(char)1e3 + 1`) and
+in the integer constant expressions at file scope; a conditional operator in an
+address constant (`int a[2]; static int *p = 1 ? a : 0;`, also `0 ? &x : &y`): 6.6p9 lists
+`&`, `*`, `[]`, `.`, `->`, casts and adding or subtracting an integer constant, not `?:`,
+so slopcc refuses it, while GCC folds it (the agent's choice, awaiting the owners, D-113;
+pinned by the constraint case `conditional-of-address-constants-in-static-initializer`).
+By the agent's choice, awaiting the owners (D-200): the arguments of the `__atomic_*`
+builtins, where GCC 16.2.1 also takes `_Atomic`, `_Bool`, enum and `__int128` objects, an
+`_Atomic` expected value, pointers to add to or subtract from, and a value or
+expected pointer converted between pointer types or between a pointer and an integer, and
+at most warns about a memory order that is not constant or not valid for the operation;
+and a string literal for an array of atomic characters inside another array or a struct
+(`_Atomic char s[2][4] = { "abc", "def" };`), which GCC takes although it refuses `_Atomic
+char s[4] = "abc";` (6.7.9p14 covers neither). `sema/wrong.cases` holds 235
+single-violation programs that `gcc -std=c17 -pedantic-errors` rejects, and slopcc rejects
+them all.
+
+### Where slopcc and GCC differ by the owner's decision
+
+C17 is the reference (owner, 2026-12-07, §1 items 20-22); where GCC 16
+(`-std=c17 -pedantic-errors`) differs, slopcc follows the text. Every case is pinned by
+`tests/slopcc/sema/gcc-differences.cases` (slopcc's verdict checked by
+`slopcc-sema-test`, GCC's opposite one by `slopcc-sema`):
+
+- *A function defined without a prototype against a prototype type* (6.7.6.3p15, third
+  sentence: as many parameters, each prototype parameter compatible with the promoted
+  type of the definition's; `int f() {...}` is an empty identifier list): with `int f(a)
+  short a; {...}`, `int (*p)(double) = f;`, `p = f`, `p == f` and passing `f` for an
+  `int (*)(double)` parameter are refused, and with `int f() {...}`, `int (*p)(int) =
+  f;`; GCC treats such a type as `()` and accepts them. Before the definition a `()`
+  declaration still follows the second sentence.
+- *A prototype with `...` and an old-style definition with the same named parameters*
+  (`int f(int, ...);` with `int f(a) int a; {...}`) are compatible in both orders (the
+  third sentence asks only for as many parameters, and `...` is none); GCC refuses the
+  prototype after the definition (and a `int (*)(int, ...)` pointer to it).
+- *What GCC `-pedantic-errors` refuses although C17 makes it no constraint* is accepted:
+  casts between function pointers and `void *`, `const F f;` for a function type `F`,
+  `void main(void)` (GCC refuses the last only for `main`, a hosted-environment rule
+  that is no constraint); a `_Noreturn` function that can return is accepted by both.
+
+`slopcc-sema-diff`'s 1,500 function-form cases count the first two as named
+differences: in its own run 20 and 1 (of 1,500: before the answers 620 were accepted and
+880 rejected by both, now 600 and 879). The function-form generator run alone over 12
+seeds (18,000 cases) gives 263 and 20 cases that changed side, and no other difference.
+Where GCC is stricter than C17, slopcc follows C17 too: an integer constant
+expression (or null pointer constant) whose operand that is not evaluated converts a
+floating constant out of range, such as `1 ? 0 : (char)1e3` or the size in `char b[1 ? 32
+: (char)1e3];`, is one for slopcc and not for GCC, which takes the array for a variable
+length one (6.6p4 constrains the value; an operand that is not evaluated has none, 6.6p11
+and footnote 118: `2 || 1 / 0` "is a valid integer constant expression with value one";
+GCC accepts that integer form). The same rule covers an undefined shift under unary `+`,
+`-` or `~` in such an operand, as in `1 ? 7 : (+(64 >> 64))`: slopcc gives 7, and GCC
+refuses it with `-pedantic-errors` only, but not `1 ? 7 : (0 + (64 >> 64))`.
+`slopcc-sema-fuzz`'s GCC check counts both forms, each only if GCC's errors are the ones
+for "not a constant" and GCC accepts the program with `(char)(1 / 0)` in place of the
+floating constant, or with the unary operator written as the equal binary operation on the
+refused line. One case of each is in `gcc-differences.cases`.
+
+### Where slopcc and GCC give different values (both accept)
+
+An automatic struct or union initialized from a value and then, by a later designator,
+in part: `struct out o = { .in = t, .in.y = 9 };` keeps `t.x` and `t.z` in slopcc:
+what the value initialized explicitly is not overridden by the implicit zero. The only
+justification is the agent's unverified memory of the committee's answer to DR 413 (its
+text was not checked). GCC drops the whole value and gives
+0, 9, 0. The same holds for a union value and a later member
+(`{ .u = v, .u.t.y = 2 }`) and for a braced list inside a value
+(`{ .a = av, .a.in = { 7 } }`: slopcc keeps `av.k`, GCC gives 0). This is the agent's
+choice, awaiting the owners (D-113). Static objects take no struct or union values, so
+`slopcc-sema-diff`'s byte-for-byte comparison of static initializers never meets it.
+
+### Where slopcc and GCC give different types (both accept)
+
+GCC types an expression whose value comes straight from a bit-field — the bit-field
+itself, an assignment to it, `++`/`--` of it, a comma or conditional with it as an
+operand — with its own narrow integer types (`unsigned char:3`). C17 gives the declared
+type (`unsigned int`; 6.5.16p3: the type of the left operand after lvalue conversion),
+and slopcc follows C17 (as Clang does). So `(s.u3 += 1) << 31` has type `unsigned int` in
+slopcc and `int` in GCC, and `sizeof(s.u3 = 1)` is 4 in slopcc and 1 in GCC. No Slopinux
+source uses bit-fields; `slopcc-sema-diff` counts these expressions instead of comparing
+them.
+
+### Not done in 14c
+
+- Format-string checking at call sites (`format` attributes are only checked where they
+  are written; §5 lists it as optional).
+- Values of floating constant expressions, and with them three limits: a required
+  constant expression whose operand with an evaluation error a floating condition skips
+  (`static int u = 0.0 && 1 / 0;`), a cast to `_Bool` of a floating constant that may
+  round to zero in its type (`(_Bool)1e-400`), and the range of a floating expression
+  other than a floating constant converted to an integer type (`static int i = 1e300 +
+  0;`). 14c refused the first two as not supported yet and accepted the third
+  unchecked; **14e does all three** (§13).
+- A clearer message for an address constant whose index has an evaluation error:
+  `static int *p = &a[1 / 0];` is rejected with the generic "initializer element is not
+  a constant expression (C17 6.7.9p4)", not with "division by zero"; the same for `(int
+  *)0 + (long)1e300`.
+- Thread features no source uses, "not supported yet" (D-200): `_Atomic` on a pointer,
+  floating, struct, union, `__int128` or `void` type, on a parameter or return type, in a
+  packed struct or as a packed member; `++`, `--` and compound assignment of an atomic
+  object, one as an asm operand, `va_arg` of an atomic type; `__ATOMIC_CONSUME`,
+  `__ATOMIC_SEQ_CST` and a weak compare-exchange.
+- `__attribute__((aligned))` on typedefs, functions and parameters, and `packed` or
+  `aligned` on enums or on bit-fields: "not supported yet" (no source uses them).
+
+### Limits
+
+Besides the parser's (§5), which bound every recursion of the analysis (statement
+nesting 512, tree and type depth 1024, 16,384 members or enumerators, 1024 parameters):
+aggregate nesting (struct, union and array levels) 1024 when a tag is laid out; objects
+and alignments as above (2^63 - 1 bytes, alignment 2^28); at most 1024 associations in
+one `_Generic` selection (`SEMA_MAX_GENERIC`: their types are compared pairwise, and no
+key makes that check sub-quadratic in general, since compatible types such as `int
+(*)[]` and `int (*)[3]` must meet). `else if` chains and runs of labels are walked in
+loops; case labels and member names are sorted (designators and member accesses use the
+member index, by binary search), enumerators resume where evaluation stopped, labels use
+a slot of the identifier, lists are appended at a kept tail and growable arrays double
+their capacity, so a switch of 200,000 cases, an `else if` chain of 200,000 arms or
+200,000 redeclarations are analysed in linear-logarithmic time (`slopcc-sema-test` runs
+every input-controlled sequence with 200,000 items, or the parser's lower limit);
+`--dump-types` writes its text in 1 MiB pieces, so its size is not limited by the arena.
+
+**Memory per token (a limit of 14a/14b, for whoever resumes).** The preprocessor and the
+parser keep about 200 bytes per token in the 256 MiB arena (tokens, the syntax tree, the
+types), so about 1.2 million tokens fit: 200,000 lines of `int aN = 1;` or 200,000
+designated elements `[N]=1,` exceed the limit even with `--dump-tree`, and the
+memory-limit message has no location (one of the diagnostics criterion 12.1 allows
+without one, owner, §1 item 27). The Slopinux sources are far below it (`slopcc-diff`'s 264
+preprocessing runs of every source total 3,080,620 tokens, about 11,700 per run).
+
+## 10. Code generation for integer and pointer code (14d)
+
+`slopcc -S file.c` compiles a translation unit to x86-64 assembly text (AT&T syntax)
+for the GNU assembler now and for `slopas` (14g) later; `slopcc --dump-ir file.c`
+writes the intermediate representation instead. Everything that is not integer or
+pointer code is refused with `FILE:LINE: error: not supported yet: ...` naming the
+sub-item that adds it ("The border" below). Design decision: D-140
+(docs/slopcc/DECISIONS.md), which also lists the agent's choices awaiting the owners.
+
+### Pipeline and driver
+
+The analysed tree (§9) → IR, one function at a time → x86-64 AT&T text → the output
+file. `cgen.c` walks the translation unit in source order: each function definition is
+lowered to IR (`lexpr.c`, `lmem.c`, `lstmt.c`), checked (`ir_check`), written by the
+back end (`x86.c`, `asmout.c`) or as IR text (`irdump.c`) together with the static data
+found in it (string literals, block-scope statics, `__func__` where it is used), and
+its IR released. File-scope objects with an initializer are written where they are
+defined (`ldata.c`); objects only tentatively defined are written at the end (C17
+6.9.2p2). There are two passes over the tree: the first lowers everything and writes
+nothing, so that every refusal, error and limit (the frame size; the memory the second
+pass needs) is found before any output; the second writes, and only a failed write can
+stop it.
+
+The driver (`main.c`):
+
+- `-S` writes `BASE.s` in the current directory (`BASE` is the input's file name
+  without its directory and its last suffix: `dir/x.c` → `x.s`, `t.c.in` → `t.c.s`), or
+  the `-o` file; `--dump-ir` writes to standard output or the `-o` file. `-I`, `-D`
+  and `-U` work as with `-E`.
+- An output file that is the input file, by name or as another name of the same file
+  (device and inode), is refused (status 2).
+- The output file is opened only when its first byte is written, which is after the
+  first pass has found every refusal, error and limit: a program that fails to compile
+  (status 1) neither creates, truncates nor removes anything, whatever the output is (a
+  file, a symbolic link, a device). A write error (a full disk, a closed pipe; "cannot
+  write NAME: REASON", status 1) leaves a regular file this run created removed (only
+  while its name is still that file), an existing regular file empty (it was truncated
+  when opened) and a device or pipe with what was written before the error. A
+  successful run that writes nothing still creates the file.
+- `-o -` names a file called `-` (GCC writes to standard output; D-140 item 1).
+- `-c` is refused with a usage error (status 2) that names `slopas` (14g); so is
+  linking: there is no mode without one of `-E`, `--dump-tree`, `-fsyntax-only`,
+  `--dump-types`, `-S` and `--dump-ir`. Options GCC has and slopcc does not (`-O`,
+  `-g`, `-f...`, `-m...`, `-W...`, `-std=`) are "unknown option" errors, as before.
+- Exit status: 0 success, 1 errors in the program or a write error, 2 a usage error.
+
+### IR and its dump
+
+Defined in `slopcc/ir.h`. Three-address code on virtual registers (vregs, numbered
+from 1), one IR function per C function, basic blocks in layout order each ending in one
+terminator. A vreg has one IR type for its whole life, `i32` or `i64` (14e added
+the floating types `f32`, `f64` and `f80`, §13; 14f is to add a 128-bit one), and may be assigned more than once (the IR is not
+SSA: `&&`, `||` and `?:` assign their result in two blocks). Memory operands are a
+frame slot (an automatic object), a symbol (static storage, or a thread-local object,
+shown as `[x@tpoff+0]`) or a vreg holding an
+address, each plus a constant offset.
+
+**Canonical values.** A value of a type narrower than 32 bits is held in an `i32` vreg
+sign- or zero-extended from its width as the type's signedness says; `_Bool` is 0 or
+1; `int`/`unsigned` are `i32`; `long`, `long long`, their unsigned forms and pointers
+are `i64`. Every C conversion is then an explicit `ext`, `trunc` or `set ne` (to
+`_Bool`). Values from outside — a parameter, a call's result — are made canonical first
+(`ext` of the declared width), because the ABI leaves the upper bits of narrow values
+unspecified.
+
+Instructions: `const`, `addr`, `param`, `copy`, `load.N[s|z]` and `store.N` (N = 1, 2,
+4, 8 bytes; `volatile` marked, and `seq_cst` for a read or `=` of an atomic object), `add sub mul sdiv udiv srem urem and or xor shl sar shr
+neg not`, `set CC` (CC = `eq ne lt le gt ge ult ule ugt uge`), `ext.N[s|z]`, `trunc`,
+`call` (direct or through a vreg; `noproto` marks a call through a type without a
+prototype), `zero` and `copymem` (blocks of bytes); terminators `jmp`, `br` (non-zero),
+`brcmp CC`, `ret`. `ir_check` verifies every function before it is written: each block
+ends in one terminator, every operand is a vreg number in range with the right IR type
+(not that it was assigned before), every branch target is set (not that the block is
+placed in the function). A failure is an internal error, never wrong code.
+
+`--dump-ir` writes one line per instruction (format in `slopcc/irdump.c`):
+
+```
+function f [global] params 2 vregs 16
+  slot 1 c: size 1, align 1
+  B0:
+    v1:i32 = param 0
+    v3:i32 = ext.1s v1
+    store.1 [slot1+0], v3
+    brcmp gt.i64 v5, v6 ? B2 : B3
+    v14:i32 = call g(v13)
+    ret.i32 v16
+data ptr [global] .data size 8 align 8
+  addr zeros+8
+```
+
+Block numbers are the assembly's labels (`B3` is `.LB3`). Static objects are listed as
+`data NAME [global] SECTION size N align N` with `bytes`, `zero N` and `addr SYM+N`
+lines. The five hand-checked cases are `tests/slopcc/codegen/ir-*.c.in` with their
+`.ir` files.
+
+### Code generation scheme
+
+Deliberately uniform (register allocation and optimisation are 14l): every vreg has an
+8-byte home in the frame; each IR instruction loads its operands into scratch registers
+(`%rax`, `%rcx`; `%rdx` for division; `%rdi`, `%rsi`, `%rcx` for block operations;
+`%r11` for an indirect call's target), computes, and stores the result to its home. No
+value lives in a register between two IR instructions, so it works at any expression
+depth and frame size; no callee-saved register other than `%rbp` is touched.
+
+- **Frame.** `pushq %rbp; movq %rsp, %rbp; subq $N, %rsp`. Below `%rbp` come the
+  frame slots (automatic objects at their alignment, at most 16), then the vreg homes;
+  `N` is a multiple of 16, so `%rsp` is 16-byte aligned after the prologue. `leave; ret`
+  returns. A frame is limited to 2^30 bytes ("Limits"), so every displacement fits in
+  32 bits.
+- **Operations.** Integer arithmetic in 32 or 64 bits by the IR type; `sdiv`/`srem`
+  with `cltd`/`cqto` and `idiv`, `udiv`/`urem` with a zeroed `%edx` and `div`; shifts by
+  `%cl`; comparisons with `cmp` and `setCC`/`jCC`; `_Bool` conversion is `set ne`.
+- **Memory.** Loads extend (`movsbl`, `movzbl`, `movswl`, `movzwl`); stores write the
+  low bytes. Bit-fields are read and written through their storage unit (1 to 5 bytes:
+  with `packed`, a field can span five bytes), with shifts and masks in 64 bits; a
+  compound assignment or `++` of a bit-field reads, computes in the promoted type and
+  writes back once; the value of an assignment to a bit-field is the truncated value
+  (C17 6.5.16p3).
+- **Branches.** `&&`, `||`, `!` and comparisons in a condition become branches
+  (`br`/`brcmp`), not values; a `switch` is dispatched by a binary search over the
+  sorted case values (runs of four or fewer compared one by one), so its cost is
+  logarithmic in the number of cases.
+- **Addresses.** Small, non-PIC code model, matching the project's static non-PIE
+  `ET_EXEC` link: symbols are addressed `%rip`-relative (`sym+N(%rip)`), direct calls
+  are `call sym`, indirect ones `call *%r11`. An offset into a symbol of 2^24 or more is
+  computed with `leaq` and an `add` instead.
+- **Static data.** Initializers become `.byte`/`.zero`/`.quad SYM±N` ("What slopcc
+  emits"; `ldata.c`): pieces sorted by offset, overlapping ones applied in source order
+  (later initializers override earlier ones, C17 6.7.9p19), gaps zero-filled, so time
+  and memory follow the number of initializer elements, not the object's size. Sections:
+  `const` and not `volatile` → `.rodata`; nonzero contents → `.data`; else `.bss`. An
+  array of 16 bytes or more is aligned to at least 16 (System V ABI 3.1.2, which
+  GCC-compiled code relies on). An object declared several times gets the strictest
+  alignment that any of the declarations asks for with `_Alignas` or `aligned`, wherever it
+  stands: before or after the definition, or a block-scope `extern` (C17 6.7.5p7 wants the
+  definition itself to ask; where only another declaration does, this is what GCC does).
+  Every string literal is its own `.Lstr` object in
+  `.rodata` (not merged).
+- **Thread features.** Below, "Thread-local and atomic objects".
+- **`main`.** Reaching the `}` that ends `main` returns 0 (C17 5.1.2.2.3); any other
+  function returns whatever `%eax` holds (undefined if the value is used, 6.9.1p12).
+- **Inline definitions** (external linkage, every file-scope declaration `inline`, none
+  `extern`, C17 6.7.4p7) are not emitted: another translation unit provides the external
+  definition.
+
+### Thread-local and atomic objects
+
+Added 2026-12-19 for D-200 (the choices left open: D-140 items 24-27).
+
+**`_Thread_local`.** Objects defined in the unit or declared `extern`, at file or block
+scope, are compiled with the **local-exec** model of "ELF Handling For Thread-Local
+Storage" (x86-64, variant II), which a static executable allows for every object: the
+linker knows its offset from the thread pointer.
+
+| Use | Code |
+|---|---|
+| read, write | the ordinary instruction with the operand `%fs:x@tpoff` or `%fs:x@tpoff+N` |
+| address (`&x`, an array, a structure copied with `rep movsb`) | `movq %fs:0, %rax` and `addq $x@tpoff+N, %rax` (or both with `%rdi`) |
+
+The linker replaces `x@tpoff` (`R_X86_64_TPOFF32`) with the object's offset in the
+`PT_TLS` segment minus the segment's size rounded up to its alignment, a negative number:
+the thread's block ends at the thread pointer. `sloplibc/src/static-tls.c` lays each
+block out exactly so (`tp - span`, `span` the rounded size), copies `.tdata` there, leaves
+`.tbss` zero, aligns the thread pointer to the segment's alignment, and stores the thread
+pointer at `%fs:0`, which the psABI requires and the address computation reads. An object
+with a nonzero byte goes to `.tdata`, every other one to `.tbss`, `const` or not. The
+address of a thread-local object is no address constant (the analysis refuses it, §9).
+
+**`_Atomic`** (integers and enumerations of 1, 2, 4 and 8 bytes; §9). A read and an `=`
+are sequentially consistent (C17 6.2.6.1p9) and go through the IR as `load … seq_cst`
+and `store … seq_cst`:
+
+| Access | Code | Why it is enough |
+|---|---|---|
+| read | `mov`, `movzbl`, `movsbl`, `movzwl`, `movswl` from memory | an aligned load of up to 8 bytes is atomic, and a load is ordered before every later load and store (Intel SDM Vol. 3, "Memory Ordering") |
+| `=` | `xchgb`, `xchgw`, `xchgl`, `xchgq` with memory | a store alone may be overtaken by a later load from another address. `xchg` with memory locks without a prefix, and locked instructions have one total order that loads and stores do not cross |
+
+The layout keeps every atomic object at its natural alignment (atomic members of packed
+structures are refused in §9). The value of the assignment is the converted right operand;
+the object is not read again. The lvalue's type decides, not its form: a generic selection
+and a compound literal of atomic type are accessed the same way. An atomic object's
+initializer is an ordinary store, and a
+structure with atomic members is copied like any other. An atomic object as a whole
+expression statement is read, as a `volatile` one is.
+
+**For the later sub-items.** 14k: nothing here needs a check of its own; a
+`store … seq_cst` must stay one instruction. 14l: an access with a memory order must not
+be removed, duplicated, split or merged, and no other memory access may move across it;
+the thread pointer does not change within a function, so `%fs:0` may be read once.
+
+### Calling convention (System V ABI 3.2.3, scalars)
+
+- Arguments 1-6 in `%rdi %rsi %rdx %rcx %r8 %r9` (32-bit values in the 32-bit
+  registers), the rest in 8-byte stack slots, the seventh at `0(%rsp)` at the call: the
+  caller reserves a multiple of 16 bytes (`subq`), stores with `movq`, and frees them
+  after the call (`addq`); `%rsp` is 16-byte aligned at every `call`.
+- A `char`, `short` or `_Bool` argument is passed as its canonical value: extended to 32
+  bits by its type's signedness, `_Bool` as 0 or 1. The ABI requires only the low 8 or 16
+  bits; GCC and Clang extend to 32 bits and Clang relies on it, so slopcc does both
+  sides: it extends what it passes and does not rely on it when receiving (each
+  parameter and each call result is extended again from its declared width).
+- Results in `%eax`/`%rax`; a narrow result is extended by the caller.
+- A call through a function type without a prototype sets `%al` to 0 (the number of
+  vector registers used, which a variadic callee would read; slopcc passes none) and
+  passes the promoted arguments (6.5.2.2p6). An old-style definition receives promoted
+  arguments and converts each to its declared parameter type (6.9.1p10).
+- Callee-saved registers (`%rbx %rbp %r12-%r15`): only `%rbp` is used, and restored by
+  `leave`. The red zone is not used.
+- `tests/slopcc/run/abi.c.in` and `abi.gcc.c.in` check all of this against GCC in both
+  directions, including GCC code that keeps values in every callee-saved register across
+  calls into slopcc code and GCC code that stores SSE values with aligned stores.
+
+### What slopcc emits
+
+This is the contract with the assembler (14g): `slopas` must accept exactly this and
+produce the same section contents, symbols and relocations as GNU `as`; slopcc emits
+nothing else. Every line is one of the forms below. An instruction line is a tab, the
+mnemonic, and, if it has operands, a tab and the operands separated by `, ` (comma,
+space). A directive line is a tab, the directive, and a tab and its arguments if it has
+any. A label line is the name and `:` at the start of the line. There are no comments,
+no blank lines, no macros, no `.if`, no `.set`/`.equ`, no CFI directives, no `.file`
+or `.loc`, no `.ident`, no string directives and no expressions other than
+`symbol+N`/`symbol-N`. The file ends with a newline.
+
+**Names.**
+
+- C identifiers, unchanged (`[A-Za-z_][A-Za-z0-9_]*`; slopcc refuses `$` and
+  universal character names in identifiers): functions and objects with linkage.
+- `.LB<n>`: code labels, one per basic block, `<n>` decimal from 0, unique in the file.
+- `.Lstr<n>`: string literals; `.Ls<n>`: static and thread-local objects at block scope; `.Lcl<n>`:
+  compound literals at file scope. `<n>` is decimal, one counter for the three, unique in
+  the file. Like every `.L` name they are local labels that do not go into the symbol
+  table (GNU `as` turns a relocation against one into one against its section symbol),
+  except a thread-local `.Ls<n>` that is used: its relocation names the symbol itself,
+  so GNU `as` writes it to the symbol table.
+
+**Numbers** are decimal: `-?[0-9]+`. No hexadecimal, octal or character constants.
+
+**Directives.**
+
+| Directive | Forms | Use |
+|---|---|---|
+| `.text` | no argument | before a function |
+| `.data` | no argument | before a writable object with a nonzero byte |
+| `.section` | `.section\t.rodata` | before a `const` (not `volatile`) object, a string literal |
+| `.bss` | no argument | before a writable object that is all zero |
+| `.section` | `.section\t.tdata,"awT",@progbits` | before a thread-local object with a nonzero byte, always with the flags |
+| `.section` | `.section\t.tbss,"awT",@nobits` | before a thread-local object that is all zero |
+| `.section` | `.section\t.note.GNU-stack,"",@progbits` | the last line of every file |
+| `.globl` | `.globl\tNAME` | before the label of a function or object with external linkage |
+| `.type` | `.type\tNAME, @function` and `.type\tNAME, @object` | before the label of every function and object not named `.L…`; a thread-local object is `@object` too, and the section's flag `T` makes the symbol `STT_TLS` |
+| `.size` | `.size\tNAME, N` | after the label of every object not named `.L…` (never for functions) |
+| `.balign` | `.balign\tN`, `N` a power of two from 2 to 2^28 | before the label of an object whose alignment is more than 1 |
+| `.byte` | `.byte\tB,B,…`, 1 to 16 values 0-255, separated by `,` without a space | object bytes |
+| `.zero` | `.zero\tN`, `N` ≥ 1 | `N` zero bytes; the only content of a `.bss` or `.tbss` object |
+| `.quad` | `.quad\tNAME`, `.quad\tNAME+N`, `.quad\tNAME-N` | an 8-byte address constant: `R_X86_64_64` with addend `±N` against `NAME` when it is global or undefined, against its section symbol with `NAME`'s offset added when it is local (`.quad sf` for a `static` function at offset 20 of `.text` gives `.text + 20`) |
+
+A section directive is written only when the section changes. Functions are never
+aligned by a directive (the assembler would have to fill with NOPs) and objects in
+`.text` do not occur. Data of an object is a sequence of `.byte`, `.zero` and `.quad`
+lines whose sizes add up to the object's size; an object of size 0 has only its label.
+
+**Registers.** 64-bit: `%rax %rcx %rdx %rsi %rdi %r8 %r9 %r11 %rbp %rsp`; 32-bit: `%eax
+%ecx %edx %esi %edi %r8d %r9d`; 16-bit: `%ax`; 8-bit: `%al %cl`. No other register.
+
+**Memory operands** (`M` below):
+
+- `D(%rbp)`: `D` a signed decimal in 32 bits (it may be 0 or positive).
+- `(%rcx)`, `(%rdi)`, `D(%rcx)`, `D(%rdi)`: `D` a nonzero signed decimal in 32 bits.
+- `NAME(%rip)`, `NAME+N(%rip)`, `NAME-N(%rip)`: `N` from 1 to 2^24 - 1. The operand is
+  the last part of every instruction that uses it (no immediate follows a `%rip`
+  operand), so the displacement field ends the instruction. Relocations, as GNU `as`
+  makes them: none when `NAME` is a local symbol (a `static` function or object, or a
+  `.L` name) defined in the same section as the instruction, which GNU `as` resolves
+  itself (in slopcc's output that is a `static` function referenced from `.text`:
+  `leaq sf(%rip), %rax`); otherwise `R_X86_64_PC32` with addend `±N - 4`, against
+  `NAME` when it is global or undefined, and against the section symbol of `NAME`'s
+  section, with `NAME`'s offset in it added to the addend, when it is local (`sv(%rip)`
+  for a `static int sv[4]` at offset 12 of `.bss` gives `.bss + 8`).
+- `%fs:NAME@tpoff`, `%fs:NAME@tpoff+N`, `%fs:NAME@tpoff-N`: a thread-local object, `N` as
+  above: an absolute address with the segment prefix, `R_X86_64_TPOFF32` against `NAME`
+  with addend `±N`, always against the symbol, local or not. `NAME` may be undefined; GNU
+  `as` then makes it `STT_TLS`. It stands wherever `NAME(%rip)` may, except in `leaq`.
+- `%fs:0`: only as `movq %fs:0, %rax` and `movq %fs:0, %rdi`.
+- `N(%rsp)`: `N` a non-negative multiple of 8 (written also when 0, as `0(%rsp)`), only
+  as `movq %rax, N(%rsp)`.
+
+No index register and no scale is ever used. `I` below is an immediate `$D`.
+
+**Instructions.** Every mnemonic carries its size suffix, except where the operand
+size is fixed (`cltd`, `cqto`, `leave`, `ret`, `call`, jumps, `setCC`, `rep movsb`,
+`rep stosb`).
+
+| Mnemonic | Operand forms |
+|---|---|
+| `pushq` | `%rbp` |
+| `movq` | `%rsp, %rbp`; `M, R64` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9 %r11`; `R64, M` with `R64` one of `%rax %rcx %rdx %rsi %rdi %r8 %r9`; `I, D(%rbp)` (never another memory operand) and `I, %rax`, `I, %rcx` with `I` in signed 32 bits (sign-extended); `%rax, N(%rsp)` |
+| `movabsq` | `I, %rax` and `I, %rcx` with `I` a signed 64-bit value outside the 32-bit range |
+| `movl` | `M, R32` and `R32, M` with `R32` one of `%eax %ecx %edx %esi %edi %r8d %r9d`; `I, D(%rbp)` (never another memory operand) with `I` in signed 32 bits; `$0, %eax`; `%eax, %eax` (zero-extends) |
+| `movw` | `%ax, M` |
+| `movb` | `%al, M` |
+| `movsbl`, `movzbl` | `M, %eax`; `%al, %eax` |
+| `movswl`, `movzwl` | `M, %eax`; `%ax, %eax` |
+| `movslq` | `%eax, %rax` |
+| `xchgb xchgw xchgl xchgq` | `%al, M`; `%ax, M`; `%eax, M`; `%rax, M` (a store to an atomic object; no `lock` prefix) |
+| `leaq` | `M, %rax`; `M, %rdi` (`M` never a `%fs:` operand) |
+| `addl subl imull andl orl xorl` | `%ecx, %eax` |
+| `addq subq imulq andq orq xorq` | `%rcx, %rax` |
+| `xorl` | also `%edx, %edx` and `%eax, %eax` |
+| `shll sarl shrl` | `%cl, %eax` |
+| `shlq sarq shrq` | `%cl, %rax` |
+| `negl notl` | `%eax` |
+| `negq notq` | `%rax` |
+| `cltd`, `cqto` | none |
+| `idivl divl` | `%ecx` |
+| `idivq divq` | `%rcx` |
+| `cmpl` | `%ecx, %eax` |
+| `cmpq` | `%rcx, %rax` |
+| `testl` | `%eax, %eax` |
+| `testq` | `%rax, %rax` |
+| `sete setne setl setle setg setge setb setbe seta setae` | `%al` |
+| `je jne jl jle jg jge jb jbe ja jae` | `.LB<n>` |
+| `jmp` | `.LB<n>` |
+| `call` | `NAME` (a function: `R_X86_64_PLT32` with addend -4 for a global or undefined symbol, as GNU `as` does; none for a `static` function, which is in `.text` like the call and which GNU `as` resolves itself); `*%r11` |
+| `subq`, `addq` | `I, %rsp` with `I` a positive multiple of 16 below 2^31 |
+| `addq` | also `$NAME@tpoff, R64`, `$NAME@tpoff+N, R64` and `$NAME@tpoff-N, R64` with `R64` `%rax` or `%rdi`, directly after `movq %fs:0, R64`: `R_X86_64_TPOFF32` in the 32-bit immediate |
+| `leave`, `ret` | none |
+| `rep movsb`, `rep stosb` | none (the mnemonic is written as `rep movsb`, with one space) |
+
+**Branches.** Conditional and unconditional jumps go only to `.LB<n>` labels of the
+same function. slopcc does not choose their size: GNU `as` relaxes them to the short
+form (rel8) when the target is in range and uses rel32 otherwise. `slopas` may relax the
+same way or always use rel32; acceptance (14g) then compares section contents with GNU
+`as` only if it relaxes identically, which is the assembler agent's choice to record.
+
+### The border: what 14d refuses
+
+Each is a `FILE:LINE: error: not supported yet: WHAT` (status 1) at the construct, one
+per function or object (the first in it; the other functions and objects are still
+checked, so one run lists every function that needs a later sub-item). The cases are
+in `tests/slopcc/codegen/refused.cases`. 14d also refused floating-point code and
+floating initializers; 14e compiles them (§13, which lists its one new refusal).
+
+| WHAT | Refused where | Sub-item |
+|---|---|---|
+| `variadic function definitions` | a definition with `...` | 14f |
+| `calls to variadic functions` | any call through a type with `...` (`printf` and the like) | 14f |
+| `structure or union passed by value` | a parameter (in a definition) or an argument of structure or union type | 14f |
+| `structure or union returned by value` | a definition returning one, or a call whose result is one | 14f |
+| `__int128 arithmetic` | any value of type `__int128` or `unsigned __int128` in a function; any automatic object holding one (as for floating objects) | 14f |
+| `__int128 objects` | a static object of such a type with an initializer | 14f |
+| `__builtin_NAME`, `__atomic_NAME` | every other builtin call (`__builtin_clz`, `__builtin_bswap32`, `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_trap`, `__builtin_thread_pointer`, `__builtin_va_*`, `__atomic_load_n` and the other five, ...) | 14f |
+| `__asm__ statements` | any `__asm__` statement | 14f |
+| `__asm__ outside a function` | a file-scope `__asm__` | 14f |
+| `automatic objects aligned to more than 16 bytes` | an automatic object, declared or a compound literal, with `_Alignas` or `aligned` above 16 (the frame is aligned to 16 only; no source asks for more) | none planned |
+| `an initializer that overwrites part of an address constant` | a static initializer where a later element overwrites some but not all bytes of an address (ELF has no relocation for part of an address); no program reaches it since 14c drops overridden elements (a static object's elements never overlap), so it has no refusal case any more and stays as a guard (D-140 item 12) | none planned |
+
+Where no floating or 128-bit value is computed, those types are compiled (D-140 item
+22): pointers to them (arithmetic and differences included), copies of structures that
+hold them made through pointers, `sizeof` and `_Alignof`, and static objects of them
+that are zero (a floating or `__int128` static initializer is refused, rows above).
+
+Everything else in C17 integer and pointer code is compiled: every integer type and
+`_Bool`, enumerations, pointers, arrays, structures and unions (members, bit-fields,
+whole-structure assignment, compound literals), every operator, every statement,
+functions with and without prototypes (old-style definitions included), direct and
+indirect calls, objects with every storage duration (thread storage included) and linkage,
+reads and assignments of `_Atomic` integers, every initializer
+form, string literals of every encoding, `__func__`, `_Static_assert`, `_Alignas` (up to
+16 for automatic objects), `_Noreturn`, and the attributes the sources use (`format`,
+`noreturn`, `noinline`, `fallthrough` need no code; `packed` and `aligned` act through
+the layout of §9).
+
+**Whole-structure assignment** (also initialization from a structure value and
+compound literals) copies the bytes with `rep movsb` and zeroes with `rep stosb`, so
+slopcc never emits a call to `memcpy` or `memset` (sloplibc provides them, but a call
+the source does not contain would be a hidden dependency; D-140, choice 3).
+
+**Undefined behaviour in the source.** slopcc compiles every program the analysis
+accepts, without crashing and with no output cut short (names and lines of any length),
+whatever it does at run time: the operations are emitted as
+written and the processor's result follows (division by zero and `INT_MIN / -1`
+raise SIGFPE, shift counts are masked to 5 or 6 bits, signed overflow wraps, no bounds
+are checked). A constant subexpression whose evaluation is undefined (`1 / 0` in a
+function body) is not folded but evaluated at run time (§9, `cerr`). Trapping on
+undefined behaviour is 14k.
+
+### Limits
+
+Each is an error, never a crash and never partial output: every one is found by the
+first pass, before anything is written. The frame limit and names far longer than any
+buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
+
+- Names and output lines: no limit of their own. A symbol name of any length is written
+  whole (the run test uses names of 153 to 100,000 characters); the bound is the
+  translation unit's memory (256 MiB, shared with the preprocessor and the analysis).
+- Memory of the writing pass: the first pass checks that the translation unit's arena
+  can hold what the second pass needs (as much as the first took, and an output buffer
+  of 1 MiB plus the longest line); otherwise "memory limit of 268435456 bytes exceeded"
+  before anything is written.
+- IR of one function: 256 MiB (the arena; "function too large").
+- Virtual registers of one function: 2^24.
+- Frame of one function: 2^30 bytes ("function frame too large", found by the first
+  pass, also with `--dump-ir`), so displacements fit in 32 bits.
+- Code labels and generated data labels of one translation unit: 2,000,000,000 each.
+- One run of overlapping initializer pieces, and one string literal: 2^31 bytes
+  (larger zero-filled objects are fine: gaps are `.zero`).
+- Offsets of a symbol operand: below 2^24 in magnitude; larger ones are computed in a
+  register instead (not an error).
+- Recursion of the code generator follows the parser's limits (expression and statement
+  nesting, §5), which `tests/slopcc/run/deep.c.in` reaches; `else if` chains, case and
+  label runs are walked in loops.
+
+### Tests
+
+| Suite | What it checks |
+|---|---|
+| `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register. Children run through `tests/slopcc/childrun.py`: no core dumps, and a time-out is reported as one (`test_run_selftest.py`, run after the programs) |
+| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, a `.S` file refused by `-S` and `--dump-ir` without output (D-214), unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the section alignment and symbol offset, after assembling, of objects whose alignment one of several declarations asks for (22 shapes: `extern`, tentative, initialized, `const`, `static`, thread-local, block-scope `extern` and `static`), the same output on every run; on slopcc and slopcc-ubsan |
+| `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 358 runs on 2026-12-19) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
+
+### Real sources
+
+`make slopcc-codegen-sources` (2026-12-19, after 14e and `main`'s thread library,
+x86-64 container): of the 358 runs of C sources, 103 compile and assemble
+(154,618 lines of assembly), 255 are refused, none fails, and none is refused for
+floating point (2026-12-13, before the thread library, 316 runs: 92 / 224 / 0; 14d
+refused 25 of those for floating-point code and 2 for floating initializers). Of the 92,
+only the runs of `sloplibc/src/printf-float.c` and `sloplibc/src/time.c` contained
+floating instructions; `run/libcfloat` runs both. A refused run reports every construct
+it meets, one per function; the reasons (runs, then constructs):
+
+| Runs | Constructs | Reason (sub-item) |
+|---|---|---|
+| 208 | 1004 | call of a variadic function (14f) |
+| 29 | 112 | structure or union passed by value (14f) |
+| 26 | 234 | structure or union returned by value (14f) |
+| 22 | 38 | definition of a variadic function (14f) |
+| 12 | 14 | `__asm__` statement (14f) |
+| 11 | 15 | `__atomic_load_n` (14f) |
+| 8 | 12 | `__atomic_add_fetch` (14f) |
+| 6 | 12 | `__atomic_store_n` (14f) |
+| 5 | 5 | `__builtin_clzl` (14f) |
+| 4 | 4 | `__builtin_ctzl` (14f) |
+| 4 | 10 | `__builtin_memcpy` (14f) |
+| 3 | 6 | `__int128` arithmetic (14f) |
+| 1 | 2 | `__int128` object (14f) |
+| 1 | 1 | `__asm__` outside a function (14f) |
+| 1 | 1 | `__atomic_compare_exchange_n` (14f) |
+| 1 | 2 | `__atomic_exchange_n` (14f) |
+| 1 | 1 | `__atomic_sub_fetch` (14f) |
+| 1 | 2 | `__builtin_bswap16` (14f) |
+| 1 | 2 | `__builtin_bswap32` (14f) |
+| 1 | 1 | `__builtin_mul_overflow` (14f) |
+| 1 | 1 | `__builtin_thread_pointer` (14f) |
+| 1 | 1 | `__builtin_trap` (14f) |
+| 1 | 1 | `__builtin_unreachable` (14f) |
+| 1 | 1 | `__builtin_va_arg` (14f) |
+| 1 | 1 | `__builtin_va_copy` (14f) |
+
+The floating functions that 14d refused now reach their other constructs, which is why
+the `__asm__` and structure counts grew: sloplibc's maths (`sloplibc/src/math*.c`) uses
+`__asm__` (`math.c`, `xpair.h`) and returns pair structures by value.
+So `printf`-style calls alone keep most programs out until 14f.
+
+
+*§11 (the assembler `slopas`, 14g) and §12 (the linker, 14h) arrive with their
+branches.*
+
+## 13. Floating point (14e)
+
+`float`, `double` and `long double` are compiled everywhere the integer types are:
+objects of every storage duration (thread storage included, below), structure and union
+members, arrays, pointers to them, every arithmetic, comparison, logical, conditional, assignment and compound
+assignment operator, `++` and `--`, every conversion to and from every integer type and
+`_Bool`, parameters and results (also of old-style definitions and of calls without a
+prototype), static initializers, and the floating builtins of §5's table. Floating
+constant expressions have their exact values. Design decision: D-143
+(docs/slopcc/DECISIONS.md), with the agent's choices awaiting the owners.
+
+### Formats and evaluation
+
+`float` is IEEE 754 binary32, `double` binary64, `long double` the x87 80-bit extended
+format (64-bit significand with an explicit integer bit, 10 bytes of value in 16 bytes
+of storage, alignment 16). `float` and `double` are computed in SSE2 registers in their
+own type (`FLT_EVAL_METHOD` 0, as GCC on x86-64); `long double` on the x87. The
+x87 control word is left as the System V ABI sets it (64-bit precision, round to
+nearest) except around a conversion to an integer (below).
+
+### Constant expressions (`slopcc/sbig.c`, `slopcc/sfval.c`)
+
+slopcc's own code uses no floating point (D-095), so floating values are computed with
+integer arithmetic: a finite value is an exact `sig * 2^exp`, and each operation forms
+its exact result as a ratio of big integers and rounds it once, to nearest with ties to
+even (C17 F.8.4, as GCC folds). Decimal constants are converted exactly (long digit
+strings included: at most 12,000 significant digits are kept, with a sticky digit for
+the rest, which cannot change the rounding), and so are hexadecimal ones; `+ - * /`,
+unary `-`, comparisons, `!`, `&&`, `||`, `?:`, casts and implicit conversions between
+the floating types and from and to every integer type are folded. Subnormal results,
+infinities and NaNs follow IEEE 754; NaNs follow GCC's folding (D-143 choice 2), so
+static data is byte-identical to GCC's (`slopcc-float-consts`).
+
+- A floating constant outside its type's range is an infinity (`1e400`, `1e39f`), and
+  so is a constant expression that overflows; both are accepted as GCC accepts them
+  (D-143 choice 1, the owners' open point).
+- A conversion of a floating value to an integer type in a required constant expression
+  is checked exactly against the type's range (6.3.1.4p1, 6.6p4): "floating value out of
+  the range of the integer type in a constant expression" (`static int i = 1e300 + 0;`,
+  `static char c = (char)1e3;`, `static int j = 1 ? 1e300 : 0;`). `2147483647.9` and
+  `-2147483648.9` still fit `int`; a conversion to `_Bool` has no range
+  (`(_Bool)-1e40` is 1, `(_Bool)1e-400` is 0).
+- A floating condition decides which operand of `?:`, `&&` and `||` is evaluated, as an
+  integer one does (`static int u = 0.0 && 1 / 0;` is valid, 0).
+- The value is shown by `--dump-types` as `= 0x1.8p+1` (exact, hexadecimal), `inf`,
+  `nan`, with a sign.
+- `__builtin_huge_val`, `huge_valf`, `huge_vall`, `inf`, `inff`, `infl` are constant
+  infinities, `__builtin_nan("")`, `nanf`, `nanl` constant quiet NaNs; a nonempty
+  string (a payload) is refused as not supported yet (D-143 choice 3).
+
+These remove three limits 14c left to 14e (§9 "Not done in 14c"; D-113).
+
+### IR
+
+The IR types `f32`, `f64` and `f80` join `i32` and `i64`; a floating vreg holds a value
+of its type. In a function with an `f80` vreg every home is 16 bytes (integer vregs and
+the scratch home included), elsewhere 8 bytes; a function that only copies `long double`
+objects in memory has no `f80` vreg and keeps 8-byte homes. New instructions: `fdiv` (division; `add`,
+`sub`, `mul`, `neg` take floating types too), `itof` (a signed `i64` to a floating type,
+rounded to nearest), `ftoi` (a floating value to a signed `i64`, truncated toward zero),
+`fconv` (between the floating types). A floating constant is `const` with its exact value
+in hexadecimal, as `--dump-types` writes it (`v20:f80 = const 0x1p+1`). Comparisons on floating operands use `eq ne lt le gt ge` and
+are false for unordered operands, except `ne`, which is true. Every other conversion is
+built from these (`lexpr.c`):
+
+- integer → floating: a narrower or 32-bit value is extended to 64 bits (signed or not by
+  its type) and converted with `itof`; an `unsigned long` with the top bit set is
+  converted as half its value with the lowest bit kept (so that the rounding of the half
+  rounds the value) and doubled, or, for `long double`, converted as a negative value
+  and 2^64 added (exact).
+- floating → integer: `ftoi`, then `trunc` and `ext` to a narrower type; to `unsigned
+  long`, a value from 2^63 on is reduced by 2^63 first and the top bit set again. A value
+  out of the type's range is undefined (6.3.1.4p1); the processor's result follows (14k
+  is to trap).
+- floating → `_Bool`: `set ne` against 0.0 (a NaN is 1).
+- A floating condition (`if (x)`, `!x`, `x && y`) is a `brcmp ne` against 0.0.
+- `__builtin_isnan(x)` is `x != x`; `isinf`, `isfinite` and `isnormal` compare with the
+  type's infinity, largest finite and smallest normal value; `signbit` stores the value
+  in a frame slot and loads its top bit; each gives 0 or 1 (D-143 choice 5).
+  `__builtin_fpclassify` evaluates its six arguments in order and picks one by a chain
+  of these tests.
+
+The hand-checked case is `tests/slopcc/codegen/ir-float.c.in` with its `.ir` file.
+
+### Code generation
+
+As in §10 every vreg lives in its home; floating values never stay in a register
+between two IR instructions.
+
+- **`float` and `double`:** `movss`/`movsd` from the first operand's home into `%xmm0`,
+  the operation with the second operand's home as the source, `movss`/`movsd` back.
+  Conversions: `cvtsi2ssq`/`cvtsi2sdq` from a home, `cvttss2siq`/`cvttsd2siq` into
+  `%rax`, `cvtss2sd`/`cvtsd2ss`. Negation flips the sign bit with an integer `xor`
+  (`-0.0`, infinities and NaNs included).
+- **`long double`:** `fldt` the operands (the second first), the operation as `fOP
+  %st(1), %st` (`%st(0) = a OP b`), `fstpt` to the result's home, `fstp %st(0)` to empty
+  the stack. Loads and stores of a `long double` object between memory and a home go
+  through the x87 too (`fldt M`, `fstpt M`, which move the 10 bytes unchanged; D-143
+  choice 10); a copy from one vreg's home to another's moves its 16 bytes with two
+  `movq` through `%rax`. Conversions:
+  `fildq`, `flds`, `fldl`, `fstps`, `fstpl`. To an integer: the control word is saved
+  with `fnstcw` in a scratch home, a copy with rounding toward zero loaded with `fldcw`,
+  the value stored with `fistpq`, and the saved word loaded again (D-143 choice 6).
+  Negation flips bit 15 of the sign and exponent word.
+- **Comparisons:** `ucomiss`, `ucomisd` or `fucomip %st(1), %st` (quiet, D-143 choice
+  4), with the operands of `<` and `<=` swapped so that every relation reads the carry
+  and zero flags (`seta`, `setae`, `ja`, `jae`: false when unordered). `==` is `sete`
+  and `setnp`, `!=` is `setne` or `setp`, combined with `andl`/`orl`; a branch on them
+  tests the result.
+- **Constants** are written into their home with integer moves of their bits
+  (`movl`, `movq`, `movabsq`, and `movw` for a `long double`'s sign and exponent; D-143
+  choice 9); there is no constant pool.
+
+**Thread-local floating objects** (D-200) need no code of their own: every load and store
+of a floating object takes the memory operand of §10, so a thread-local one is read and
+written with `movl`/`movq` (`float`, `double`) or `fldt`/`fstpt` (`long double`) and the
+operand `%fs:x@tpoff+N`, and its address is the same two instructions. Arithmetic reads
+homes, never `%fs:` memory. A zero object, `-0.0` excepted, goes to `.tbss`. `_Atomic`
+floating types are refused by the analysis (§9), so no floating access has a memory
+order.
+
+### Calling convention (System V ABI 3.2.3, floating scalars)
+
+- `float` and `double` arguments go in `%xmm0`-`%xmm7` in order, independently of the
+  integer registers; the ninth and later in 8-byte stack slots, in order with the integer
+  arguments that do not fit in registers. `long double` arguments go on the stack in
+  16 bytes aligned to 16 (class X87, passed in memory), copied there with two `movq`.
+- Results: `float` and `double` in `%xmm0`, `long double` in `%st(0)` (the caller stores
+  it with `fstpt`, so the x87 stack is empty again).
+- A call through a type without a prototype sets `%al` to the number of vector
+  registers used (0 to 8; D-143 choice 8) and passes `float` as `double`; an old-style
+  definition with a `float` parameter receives a `double` and converts it (6.9.1p10).
+- `tests/slopcc/run/floatabi.c.in` and `floatabi.gcc.c.in` check all of this with GCC
+  in both directions: up to 20 mixed arguments, all eight vector registers and the
+  stack, `long double` arguments around integer ones, results of each type, calls without
+  a prototype and through pointers.
+
+### What slopcc emits: the additions of 14e
+
+These are added to §10 "What slopcc emits", which stays the contract with the
+assembler; nothing else is new. `M` is any memory operand of §10.
+
+**Registers.** `%xmm0`-`%xmm7`; the x87 stack registers `%st` (only as `%st`) and
+`%st(0)`, `%st(1)`. `%cl` gains the uses below.
+
+| Mnemonic | Operand forms |
+|---|---|
+| `movss`, `movsd` | `M, %xmmN` and `%xmmN, M`, `N` from 0 to 7 |
+| `addss subss mulss divss addsd subsd mulsd divsd` | `M, %xmm0` |
+| `ucomiss`, `ucomisd` | `M, %xmm0` |
+| `cvtsi2ssq`, `cvtsi2sdq` | `M, %xmm0` (a 64-bit integer in memory) |
+| `cvttss2siq`, `cvttsd2siq` | `M, %rax` |
+| `cvtss2sd`, `cvtsd2ss` | `M, %xmm0` |
+| `fldt flds fldl fildq` | `M` (load: 80-bit, 32-bit and 64-bit floating, 64-bit integer) |
+| `fstpt fstps fstpl fistpq` | `M` (store and pop) |
+| `fnstcw`, `fldcw` | `M` (a 16-bit control word) |
+| `fadd fsub fmul fdiv` | `%st(1), %st` (`%st(0) = %st(0) OP %st(1)`: opcode `D8 C1`, `D8 E1`, `D8 C9`, `D8 F1`) |
+| `fucomip` | `%st(1), %st` (`DF E9`) |
+| `fstp` | `%st(0)` (`DD D8`) |
+| `setp`, `setnp` | `%cl` |
+| `movzbl` | also `%cl, %ecx` |
+| `movl` | also `$N, %eax` with `N` from 0 to 8 (was `$0` only) |
+
+The AT&T operand order of the non-commutative x87 forms is a known trap: GNU `as`
+reverses `fsub`/`fsubr` and `fdiv`/`fdivr` when the destination is `%st(N)` with `N`
+not 0, a form slopcc never emits; with destination `%st` the encoding is the plain one
+given above. `fucomip` is spelled with the `p` (pop) suffix; the `fstp` that follows
+empties the stack. Static data stays `.byte`, `.zero` and `.quad` (a floating
+initializer is its bytes in `.byte`), so no directive is new.
+
+### The border after 14e
+
+The two 14e rows of §10 "The border" are gone; everything else there stands (14f's
+rows now also cover floating values: a `double` passed to `printf` is a call to a
+variadic function, a structure with `double` members passed by value is 14f's). New
+refusals:
+
+| WHAT | Refused where | Sub-item |
+|---|---|---|
+| `a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)` | `__builtin_nan("1")` and the like | none planned (D-143 choice 3) |
+
+`_Complex` and `_Imaginary` stay refused by the parser ("not supported (an optional
+feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
+
+### Tests
+
+| Suite | What it checks |
+|---|---|
+| `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
+| `slopcc-run-test` | gains `float` (242 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg, and since 2026-12-19 the sign of 57 zero results of a constant and a converted 0, 19 for each type, stated in the test and not taken from GCC), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
+| `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
+| `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
+| `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
+
+**The fuzzer's floating code** (`tests/slopcc/codegen_fuzz.py`, its docstring): each
+program gets floating globals and a structure with floating members (a quarter of both
+thread-local since 2026-12-19, from a random stream of their own), and functions taking
+and returning `float`, `double` and `long double` (up to 12 parameters, so the stack is
+used), with every operator, compound assignment, the builtins and conversions between
+all types. It keeps the oracle sound under Annex F: a floating value reaches the output
+only through a hash of its bits in which every NaN counts as one value (zeros keep their
+sign); a division goes through a helper that skips a zero divisor; a conversion to an
+integer type is guarded by a range test so that it is always defined; `signbit` is only
+asked of a value that is not a NaN. **GCC 16.2.1 rewrites `0.0 - x` into `-x` even at
+`-O0`** when `x` is converted from an integer, which gives `-0.0` for `x == +0.0` where
+C17 F.9.2 and IEEE 754 require `+0.0` (slopcc gives `+0.0`; found by seed 7, program 1630;
+confirmed from GCC's `-O0` assembly, an `xorpd` sign flip, for `float`, `double` and
+`long double`, while `0.0 - x` with a `double` parameter is right). It does so also when
+the zero is a constant expression (`-(double)-0.0L - k`, seen in the same program), and
+it folds `0.0 + -x`, `-x - -0.0` and `0.0 + x * -1.0` with such an `x` the same way, at `-O0`
+and `-O2` (found 2026-12-19 by seed 14, program 5702, `(0xfa.4e801fp9 < 2.0f) +
+(-((double)x6))` with `x6` 0: GCC `-0.0`, slopcc `+0.0`, right for rounding to nearest; the
+fold is in GCC's `-fdump-tree-original`). **The fuzzer gives GCC `-frounding-math`**, with
+which it folds none of them (D-143 choice 13), and generates the forms like any other.
+Measured on 57,371 expressions (a constant zero added to or subtracted from every
+expression of up to two operators over a zero converted from an integer, in both orders,
+and the expressions alone; the right sign computed outside GCC): GCC is wrong in 1,669 of
+them at `-O0` and at `-O2`, and in none with the option. The forms are pinned for slopcc by
+`run/float` ("zeros checked"), with the sign written in the test; it is the guard, as
+random programs rarely meet them (a mutant making `0.0 + -x` into `-x` for a literal zero
+fails `run/float` and passes 600 programs of seed 14). Until 2026-12-19 the
+generator instead read such constants from volatile objects through helpers, which kept
+slopcc from ever seeing them. Until the
+second review round zeros were
+hashed as one value and `signbit` was not asked of a zero, which hid every zero-sign
+error: a mutant whose `double` negation of ±0 gives +0 passes 1,000 programs (seed 14)
+with the old rules and fails 9 of their 10 units with the new ones. The NaN rule is
+needed because IEEE 754 leaves the sign and payload of a NaN result open, and GCC's
+`-O2` folds differently from the processor.
+
+**GCC `-O2` disagreements.** When slopcc and GCC `-O2` differ, the fuzzer builds the
+unit again with GCC `-O0 -fsanitize=undefined,float-cast-overflow
+-fsanitize-undefined-trap-on-error` (only that build; plain `-O0` and `-O1` are not
+built by the fuzzer). If that build traps or differs from slopcc, the unit fails. If it
+agrees with slopcc in every line, each differing program must be in `KNOWN_GCC_O2`, a
+table of (seed, program) pairs with what is known of each; any other program fails the
+unit (D-143 choice 12). A sanitizer misses some undefined behaviour (unsequenced side
+effects, uninitialised reads, aliasing), which `-O2` can expose while slopcc and `-O0`
+agree, so a new disagreement has to be looked into before it is listed. What is known,
+from this session's runs (GCC 16.2.1, the dev container: x86-64 code under Rosetta on an
+arm64 Mac), from the independent review of the first round, and from a native x86_64
+Linux run with the same GCC 16.2.1 (issue #225: 10,000 programs of seed 14 agree; neither
+listed program differs):
+
+| Program | Flags that remove it under Rosetta (others do not) | Verdict |
+|---|---|---|
+| seed 14 program 629 | `-O1`, `-O2 -fno-inline`; not `-fno-tree-vrp`, `-fno-thread-jumps` or both together, in its unit or alone | Rosetta-only x86 emulation effect, not a confirmed GCC fault: differs under Rosetta and agrees on native x86_64 with the same GCC 16.2.1. Under Rosetta the correct value is a NaN, derived by hand (review) and given by slopcc and GCC `-O0`; `-O2` gives a finite value. Listed as a Rosetta allowance until 2026-12-19 |
+| seed 14 program 4570 | `-fno-thread-jumps`, `-fno-inline`; not `-fno-tree-vrp`. Differs only inside its unit of 100 programs | Rosetta-only x86 emulation effect, not a confirmed GCC fault: differs under Rosetta and agrees on native x86_64 with the same GCC 16.2.1; the value was not derived by hand. Listed as a Rosetta allowance until 2026-12-19 |
+| seed 7 program 303 | `-fno-tree-vrp`, `-fno-thread-jumps`, `-fno-inline`; `-O1` | GCC bug, confirmed (review, and the reproducer below, from GCC's assembly, so not a Rosetta effect). It does not disagree with `-frounding-math` (above) and is not listed |
+
+The first round's account was partly wrong and is corrected here: `-fno-thread-jumps`
+does not remove program 629's disagreement under Rosetta (so GCC `-O2 -fno-tree-vrp
+-fno-thread-jumps` as the oracle would not make seed 14 pass); program 303's wrong code
+is on the path that runs, not on a branch never taken (its output differs, so the wrong
+code ran); a small reproducer exists; and the statement that CI's seed 14 run fails
+without the check build was never seen in CI (the only CI run of this branch so far
+stopped earlier, at `slopcc-sema-fuzz`): it is an expectation from local runs under
+Rosetta, where 10,000 programs of seed 14 give the two listed disagreements, while a
+native x86_64 run with the same GCC gives none (issue #225). The reproducer, written in
+this session from the review's description of program 303:
+
+```c
+long double a = 3.0L;
+int sink;
+__attribute__((noipa)) double f(unsigned n)
+{
+    long double v = (a + __builtin_huge_vall()) * n;   /* n == 0: inf * 0 is a NaN */
+    if (v > -1.0L) sink = 1;
+    double r = a;
+    if (r != r)
+        return 1;
+    return r;
+}
+int main(void) { return f(0) > 0.0; }
+```
+
+`gcc -std=c17` exits with 1 at `-O0`, `-O1` and `-O2 -fno-tree-vrp` (or
+`-fno-thread-jumps`), and with 0 at `-O2` (`-O2 -fno-inline` too). In the `-O2` assembly
+the edge on which `v > -1.0L` is false, the one taken since `v` is a NaN, returns the
+constant `0xfff0000000000000` (minus infinity) whenever `r` is not a NaN: GCC treats the
+false edge as `v <= -1`, forgetting the unordered case. A failing unit is reproduced with
+`python3 tests/slopcc/codegen_fuzz.py PROGRAMS SEED`, which writes it to
+`build/test/slopcc/codegen-fuzz/`. All of this was seen without `-frounding-math`. With it
+(2026-12-19, under Rosetta) all 10,000 programs of seed 14 agree, 629 and 4570 among them,
+and so does program 303's unit. So the two entries were taken out of `KNOWN_GCC_O2` and
+the table is empty: any disagreement with GCC fails its unit. The check build and the
+table stay, because the next disagreement has to be told apart the same way (slopcc's
+fault, the generator's, GCC's or the emulator's), and one that is shown not to be slopcc's
+needs an entry that names the program, not a weaker comparison for all of them.
+
+**Mutation check** (2026-12-12): eighteen deliberate bugs, each built and run against
+`slopcc-float-consts`, `slopcc-run-test` and `slopcc-codegen-test` (then
+`slopcc-sema-test` and 300 fuzz programs if none caught it). Every bug that builds is
+caught:
+
+| Mutation | Caught by |
+|---|---|
+| exact rounding ties away from zero instead of to even (`sfval.c`) | float-consts |
+| half the smallest subnormal flushed to zero | float-consts, run-test |
+| the NaN of `0 * inf` always positive | float-consts |
+| the negative range boundary of a floating to integer conversion off by one | sema-test |
+| `<` and `<=` not swapped, so an unordered compare reads as true | run-test |
+| `==` ignoring the parity flag (`NaN == NaN` true) | run-test |
+| `unsigned long` to `float`/`double` halved without keeping the low bit | run-test, codegen-test |
+| floating to `unsigned long` above 2^63 losing the top bit | run-test |
+| `long double` to integer rounding down instead of truncating | run-test |
+| a `long double` stack argument not aligned to 16 | run-test (`floatabi`) |
+| `long double` negation flipping the wrong bit | run-test |
+| an old-style `float` parameter read as a `float` | run-test (`floatabi`) |
+| `long double` operands of `fsub`/`fdiv` reversed | run-test |
+| a `long double` static initializer losing its sign and exponent | float-consts, run-test, codegen-test |
+| `isnormal` excluding the smallest normal value | run-test (after the boundary checks were added; it survived every suite before) |
+| only seven SSE argument registers | run-test (`floatabi`) |
+| decimal constants rounded from 20 digits | float-consts |
+| `==`/`!=` parity handling removed entirely | did not build (`-Werror`: an unused parameter); replaced by the `==` row above |
+
+The surviving `isnormal` mutation led to the class-boundary checks in `run/float.c.in`,
+which then found the hexadecimal `long double` bug of §7.
+
+**The review's surviving mutants** (second round, 2026-12-13), each applied to a copy of
+the tree with slopcc rebuilt from scratch, now caught:
+
+| Mutation | Caught by |
+|---|---|
+| G9: the 16-byte home stride skips the last vreg, so a lone `long double` vreg gets an 8-byte home and `fstpt -8(%rbp)` overwrites the saved `%rbp` | run-test (`float`: the slopcc build dies with SIGSEGV) |
+| C4: the sticky digit of a constant longer than 12,000 digits is 0 | float-consts (6 values, one per new constant) |
+| G10: `%al` one less than the vector registers used | codegen-test (the `%al` check) |
+| G1: `unsigned long` 0 to `long double` takes the "add 2^64" path | run-test (`float`, `ull2l0`; before, only the fuzzer) |
+| Z1: the `double` negation of ±0 gives +0 | codegen-fuzz (9 of 10 units of 1,000 programs, seed 14; with the old zero rules all 10 passed) |

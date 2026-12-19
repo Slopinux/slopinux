@@ -1,0 +1,16 @@
+/* Initializers and designators (C17 6.7.9). */
+struct P { int x, y; int a[3]; struct { int z; } in; };
+int a[] = { 1, 2, 3, };
+int b[5] = { [2] = 1, [4] = 2, 3 };
+struct P p = { .y = 1, .a = { 1, 2 }, .a[2] = 3, .in.z = 4, 5 };
+struct P q[2] = { [1].x = 1, [0] = { .y = 2 } };
+char s[] = "abc";
+char t[2][3] = { "ab", { 'c' } };
+int n = { 7 };
+void f(void)
+{
+    int x = 1, y = x + 1, *z = &y;
+    struct P r = { x, y };
+    struct P *pp = &(struct P){ .x = x };
+    int *ip = (int[]){ [0] = 1, [1] = 2 };
+}

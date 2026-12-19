@@ -1,0 +1,44 @@
+/* status: 3 */
+/* Globals, loops, recursion, string literals, the exit status from main. */
+#include "runtest.h"
+
+int g = 5;
+int arr[10] = { 1, 2, 3 };
+const char *msg = "hello\n";
+static int counter;
+
+static int fact(int n)
+{
+    return n <= 1 ? 1 : n * fact(n - 1);
+}
+
+static long fib(long n)
+{
+    return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+
+static void bump(void)
+{
+    counter++;
+}
+
+int main(void)
+{
+    int i, s = 0;
+
+    for (i = 0; i < 10; i++)
+        s += arr[i] + i;
+    put_s(msg);
+    p_i("sum", s);
+    p_i("fact10", fact(10));
+    p_i("fib20", fib(20));
+    p_i("big", -12345678901L);
+    p_i("g", g);
+    for (i = 0; i < 7; i++)
+        bump();
+    p_i("counter", counter);
+    p_s_check:
+    if (counter != 7)
+        goto p_s_check;
+    return 3;
+}

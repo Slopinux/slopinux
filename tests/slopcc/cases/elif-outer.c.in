@@ -1,0 +1,8 @@
+/* #elif in a group whose enclosing group is skipped is not evaluated. */
+#if 0
+#if 1
+#elif 1/0
+#elif (
+#endif
+#endif
+ok
