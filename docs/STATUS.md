@@ -3114,12 +3114,15 @@ programs the same as GNU `as`; 12,000 UBSan inputs), `decisions-check` and
 `object-deps-test` PASS, the analyzer clean on the changed sources; 7,466 files and
 15,800 directive programs of the reviewer's generators (and wider copies of them): no
 object different from GNU `as`'s and none accepted that GNU `as` refuses.
-After the merge of 14c at `1ff66870` (assembly input for `slopcc -E`, D-201) `slopas-diff`
+After the merge of 14c at `1ff66870` (assembly input for `slopcc -E`, D-214) `slopas-diff`
 takes all four `.S` files of sloplibc from `slopcc -E`: PASS (619 inputs, 602,125
 instructions, 8,704,557 bytes, all the same).
 Also PASS there: `slopas-test` (6,600 checks), `slopas-fuzz` (2,000 programs), `slopcc-test`
 (422), `slopcc-diff` (359 runs of 319 sources), `slopcc-sema-test` (812),
 `slopcc-sema-fuzz`, `object-deps-test` and `decisions-check`.
+After the merge of 14c at `ac94fe12`, which brought `main` at `76f6967a`: `slopcc-diff`
+(362 runs of 321 sources, 3,617,768 tokens), `slopcc-test` (422 checks), `slopas-test`
+(6,600), `object-deps-test` and `decisions-check` PASS.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #14 part 8 (slopcc 14h, D-141, [docs/slopcc/README.md](slopcc/README.md) §12):** the

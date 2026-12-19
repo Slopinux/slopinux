@@ -907,8 +907,8 @@ there were 272 runs here and on 2026-12-06 224; on 2026-12-19, with the thread l
 and the `.S` files (D-214) and `main` merged, 335 runs of 294 sources (3,379,627 tokens)
 on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
 318 (3,646,072 tokens) on 14d's, 361 of 320 (3,673,490 tokens) on 14e's,
-365 of 324 (3,738,400 tokens) on 14f's, 359 of 319
-(3,583,017 tokens) on 14g's, 362 of 322 (3,574,779 tokens) on 14h's and 390 of 350
+365 of 324 (3,738,400 tokens) on 14f's, 362 of 321
+(3,617,768 tokens) on 14g's, 362 of 322 (3,574,779 tokens) on 14h's and 390 of 350
 (3,859,020 tokens) on 14i's. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
@@ -2798,7 +2798,7 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   fixes, after the merge of 14c at `8f817d1e`: 619 inputs, all the same, 601,053
   instructions, 8,698,203 bytes (270 s); with those of the second round: 619 inputs, all
   the same, 601,446 instructions, 8,701,211 bytes. After the merge of 14c at
-  `1ff66870`, which brought assembly input for `slopcc -E` (D-201): 619 inputs, all the
+  `1ff66870`, which brought assembly input for `slopcc -E` (D-214): 619 inputs, all the
   same, 602,125 instructions, 8,704,557 bytes, the four `.S` files all preprocessed by
   slopcc (until then `sigreturn.S` and `thread-start.S`, which write `$SLOP_SYS_clone`,
   went through GCC's preprocessor).
