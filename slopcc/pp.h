@@ -177,6 +177,7 @@ struct pp {
     FILE *diag;            /* diagnostics go here; NULL discards them */
     int errors;
     int fatal;
+    int assembly;          /* the main file is assembly source (D-201); set before any push */
 
     struct ident **idtab;
     size_t idcap;
@@ -232,6 +233,7 @@ const char *src_dirname(struct pp *pp, const char *path);
 void lexer_start(struct lexer *lx, struct srcfile *src, unsigned cond_base);
 unsigned lexer_line(struct lexer *lx, size_t off);
 int pp_trigraph_char(char c);
+int pp_is_assembly(const char *path);
 
 /* lex.c */
 int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok);

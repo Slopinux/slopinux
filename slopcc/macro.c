@@ -886,6 +886,10 @@ int would_paste(struct pp *pp, const struct tok *a, const struct tok *b)
     char buf[128];
     struct tok t;
 
+    /* Assembly source: "$NAME" and "$56" read back as they are, of any length (lex.c). */
+    if (pp->assembly && a->len == 1 && a->text[0] == '$' &&
+        (b->kind == TK_IDENT || b->kind == TK_NUMBER))
+        return 0;
     if (a->len + b->len > sizeof buf || a->len == 0 || b->len == 0)
         return 1;
     /* "." "." "." would become "...", which no pair of tokens shows. */
