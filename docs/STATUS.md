@@ -51,6 +51,11 @@ and reset. Normal and UBSan binaries and tests passed the ELF audits.
 QMP verified both image formats, controls, zoom, panning, recentring,
 actual size, fit and VT recovery on Esc and SIGTERM.
 
+**BMP screenshot (2026-12-19).** Two #357 QEMU runs captured only console
+colours after the serial image message. The BMP test now waits for all six
+pixel samples in one scanout within the two-second hold. The delayed-frame
+regression failed with the original single capture.
+
 **Display G2c (2026-12-19, D-205).** `slopgfx image` detects Windows BMP
 and P6 PPM by signature. BMP supports 24/32-bit RGB and standard 32-bit
 bitfields. Explicit V4/V5 alpha blends against `--background RRGGBB`
