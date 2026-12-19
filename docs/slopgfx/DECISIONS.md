@@ -6,7 +6,7 @@ file; the rules and the index of all decisions are in
 
 ---
 
-## D-214 — Shared launcher and taskbar icons
+## D-218 — Shared launcher and taskbar icons
 
 - **Date:** 2026-12-19 · **Status:** implemented.
 - The panel draws original 8×8 masks at double size for the seven
