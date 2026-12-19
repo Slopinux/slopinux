@@ -768,6 +768,58 @@ int f(int x) { return __atomic_load_n(x, 0); }
 _Bool b;
 void f(void) { __atomic_add_fetch(&b, 1, 0); }
 >>> 2
+### atomic-store-on-const
+const int x = 1;
+void f(void) { __atomic_store_n(&x, 1, 0); }
+>>> 2
+### atomic-add-on-const
+const int x = 1;
+void f(void) { __atomic_add_fetch(&x, 1, 0); }
+>>> 2
+### atomic-sub-on-const
+const int x = 1;
+void f(void) { __atomic_sub_fetch(&x, 1, 0); }
+>>> 2
+### atomic-exchange-on-const
+const int x = 1;
+void f(void) { __atomic_exchange_n(&x, 1, 0); }
+>>> 2
+### atomic-compare-exchange-on-const
+const int x = 1;
+void f(int *e) { __atomic_compare_exchange_n(&x, e, 1, 0, 0, 0); }
+>>> 2
+### atomic-store-on-const-volatile
+const volatile int x = 1;
+void f(void) { __atomic_store_n(&x, 1, 0); }
+>>> 2
+### atomic-store-on-const-pointer
+int *const p;
+void f(void) { __atomic_store_n(&p, 0, 0); }
+>>> 2
+### atomic-load-on-volatile-restrict-pointer
+int *volatile restrict p;
+void f(void) { __atomic_load_n(&p, 0); }
+>>> 2
+### atomic-load-on-volatile-double
+volatile double d;
+void f(void) { __atomic_load_n(&d, 0); }
+>>> 2
+### atomic-load-on-pointer-to-volatile-void
+volatile void *p;
+void f(void) { __atomic_load_n(p, 0); }
+>>> 2
+### atomic-expected-volatile
+volatile int x;
+void f(volatile int *e) { __atomic_compare_exchange_n(&x, e, 1, 0, 0, 0); }
+>>> 2
+### atomic-expected-const
+volatile int x;
+void f(const int *e) { __atomic_compare_exchange_n(&x, e, 1, 0, 0, 0); }
+>>> 2
+### atomic-expected-restrict
+int *p;
+void f(int *restrict *e) { __atomic_compare_exchange_n(&p, e, 0, 0, 0, 0); }
+>>> 2
 ### thread-pointer-as-integer
 int f(void) { int i = __builtin_thread_pointer(); return i; }
 >>> 1

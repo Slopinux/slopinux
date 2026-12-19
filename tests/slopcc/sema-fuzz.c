@@ -178,10 +178,11 @@ static const char *const assignops[] = {
 static const struct { const char *object, *expected; } atomic_objects[] = {
     { "&gi", "&li" }, { "pi", "&gi" }, { "arr", "pi" }, { "&st.a", "arr" }, { "&gt", "&gi" },
     { "&li", "&gi" }, { "&gu", "&gu" }, { "&gc", "pc" }, { "&guc", "&guc" }, { "&gs", "&gs" },
-    { "&gl", "&gl" }, { "&gul", "&gul" }, { "&gll", "&gll" }
+    { "&gl", "&gl" }, { "&gul", "&gul" }, { "&gll", "&gll" }, { "&gv", "&gi" }, { "&sv.a", "&gi" }
 };
 static const char *const atomic_bad_objects[] = {
-    "&gb", "&ge", "&ga", "&gd", "&gi128", "cs", "pv", "ps", "gi", "&gts", "&pi"
+    "&gb", "&ge", "&ga", "&gd", "&gi128", "cs", "pv", "ps", "gi", "&gts", "&pi",
+    "&gk"
 };
 static const char *const orders[] = {
     "0", "2", "3", "4", "5", "1", "6", "gi", "K1", "__ATOMIC_ACQUIRE"
@@ -565,7 +566,8 @@ static void gen_prelude(void)
          "int li, pa; long double ld; /* hidden in f() by its own */\n"
          "_Atomic int ga; static _Atomic unsigned long gal = 1; _Atomic enum E gae;\n"
          "_Atomic int *pga; struct SA { int n; _Atomic short s; } sa = { .s = 2 };\n"
-         "_Thread_local int gt; static _Thread_local _Atomic int gts = 3;\n");
+         "_Thread_local int gt; static _Thread_local _Atomic int gts = 3;\n"
+         "volatile int gv; const int gk = 1; volatile struct S sv;\n");
 }
 
 static void gen_initializer(unsigned depth, int braced_ok)

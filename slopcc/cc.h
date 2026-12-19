@@ -223,7 +223,9 @@ struct decl {
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */
     unsigned bwidth;          /* bit-field: width */
     uint64_t offset;          /* member: byte offset in its struct or union */
-    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural) */
+    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural);
+                                 in an entity, from cc_codegen() on, the strictest of
+                                 all its declarations */
     int64_t evalue;           /* enumerator value */
     unsigned char used;       /* entity: used in an evaluated expression (6.9p3) */
     unsigned char has_def;    /* entity: a definition has been seen */
