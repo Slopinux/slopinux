@@ -176,7 +176,7 @@ def generated(binary, d):
                 "compile with -S and assemble the output\n"
     expect("-c refused", ["-c", src], 2, err_contains=usage_err)
     expect("-S with --dump-ir", ["-S", "--dump-ir", src], 2, err_contains="slopcc: ")
-    # only -E reads assembly source, even where the file would also compile as C (D-201);
+    # only -E reads assembly source, even where the file would also compile as C (D-214);
     # nothing is written, also not to the default output
     write(os.path.join(cwd, "ok.S"), "int v;\n")
     before = os.listdir(cwd)

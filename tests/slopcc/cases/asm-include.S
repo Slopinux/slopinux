@@ -1,4 +1,4 @@
-/* The mode of the main file holds for every file it includes (D-201). */
+/* The mode of the main file holds for every file it includes (D-214). */
 #define N 56
 #include "inc/mode.h"
 #include "inc/dollar.h"

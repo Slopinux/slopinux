@@ -191,7 +191,7 @@ struct pp {
     int errors;
     int fatal;
     int unsupported;       /* "not supported yet" diagnostics (not in PP_MAX_ERRORS) */
-    int assembly;          /* the main file is assembly source (D-201); set before any push */
+    int assembly;          /* the main file is assembly source (D-214); set before any push */
 
     struct ident **idtab;
     size_t idcap;
