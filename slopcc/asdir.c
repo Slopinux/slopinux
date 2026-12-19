@@ -858,11 +858,12 @@ static int type_directive(struct as *as, const char *p)
     }
     if (end_of_args(as, e) < 0)
         return -1;
-    if (sym->type != 0xff && sym->type != type) {
+    if (sym->own_type && sym->type != type) {
         as_error(as, "symbol %s: conflicting .type", sym->name);
         return -1;
     }
     sym->type = (unsigned char)type;
+    sym->own_type = 1;
     return 0;
 }
 
@@ -879,14 +880,14 @@ static int size_directive(struct as *as, const char *p)
         return -1;
     }
     p = q;
-    if (sym->has_size) {
+    if (sym->own_size) {
         as_error(as, "symbol %s: second .size (not supported)", sym->name);
         return -1;
     }
     if (as_parse_expr(as, &p, &sym->size) < 0 || end_of_args(as, p) < 0 ||
         as_no_op(as, &sym->size, "a .size") < 0)
         return -1;
-    sym->has_size = 1;
+    sym->has_size = sym->own_size = 1;
     sym->size_line = as->line;
     return 0;
 }
@@ -945,7 +946,7 @@ static int comm(struct as *as, const char *p)
         if (sym->type == 0xff)
             sym->type = STT_OBJECT;
         if (!sym->has_size) {
-            sym->has_size = 1;
+            sym->has_size = sym->own_size = 1;
             sym->size.c = size;
         }
         return 0;

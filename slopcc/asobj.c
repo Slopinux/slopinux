@@ -196,16 +196,16 @@ static int sym_size(struct as *as, struct as_sym *s, uint64_t *out)
     return 0;
 }
 
-/* A symbol set to another one (.set, =) takes that one's type and size unless it has
- * its own, as GNU as does; `depth` bounds the chain (as_resolve_sym checked it). */
-static struct as_sym *attr_source(struct as_sym *s, int want_size)
+/* The symbols set to an undefined symbol (.set, =) take type and size from it once the
+ * input is read, unless the .set adds an offset; the others took what it had at the .set
+ * (as_copy_attrs). As GNU as does; as_resolve_sym bounded the chains. */
+static void late_attrs(struct as_sym *s)
 {
-    int depth = 0;
-
-    while (s->kind == SK_EQU && s->equ.add != NULL && depth++ < AS_MAX_EQU_DEPTH &&
-           (want_size ? !s->has_size : s->type == 0xff))
-        s = s->equ.add;
-    return s;
+    if (s->kind != SK_EQU || !s->late)
+        return;
+    late_attrs(s->equ.add);
+    as_copy_attrs(s, s->equ.add);
+    s->late = 0;
 }
 
 /* Thread-local: a label in a SHF_TLS section (GNU as gives it STT_TLS whatever .type says;
@@ -236,6 +236,8 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
         es[k].shndx = SHN_ABS;
         k++;
     }
+    for (i = 0; i < n; i++)
+        late_attrs(*(struct as_sym **)as_vec_at(&as->chain, i));
     /* pass 0: locals; pass 1: globals */
     for (pass = 0; pass < 2; pass++) {
         for (i = 0; i < n; i++) {
@@ -277,7 +279,7 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                 return -1;
             }
             bind = s->bind == BIND_WEAK ? STB_WEAK : global ? STB_GLOBAL : STB_LOCAL;
-            type = attr_source(s, 0)->type;
+            type = s->type;
             if (type == 0xff)
                 type = s->kind == SK_COMMON ? STT_OBJECT : STT_NOTYPE;
             if (is_tls(as, s))
@@ -287,7 +289,7 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
             es[k].other = s->vis;
             if (sym_value(as, s, &es[k]) < 0)
                 return -1;
-            if (attr_source(s, 1)->has_size && sym_size(as, attr_source(s, 1), &es[k].size) < 0)
+            if (s->has_size && sym_size(as, s, &es[k].size) < 0)
                 return -1;
             s->elf_index = (uint32_t)k;
             k++;

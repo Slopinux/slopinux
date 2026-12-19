@@ -95,7 +95,9 @@ struct as_sym {
     struct as_sym *hnext;
     unsigned char kind; /* SK_* */
     unsigned char bind; /* BIND_* given by .globl, .weak, .local */
-    unsigned char type; /* STT_* from .type, or 0xff for none */
+    unsigned char type; /* STT_* from .type or copied by .set, or 0xff for none */
+    unsigned char own_type; /* .type named it */
+    unsigned char own_size; /* .size named it */
     unsigned char vis;  /* STV_* */
     unsigned char temp; /* .L name, numeric label or `.`: not written unless kept */
     unsigned char kept; /* a relocation refers to it by name */
@@ -105,6 +107,7 @@ struct as_sym {
     unsigned char tls;  /* undefined and used with a TLS operator: STT_TLS */
     unsigned char placed; /* it has its place in the symbol table (as_sym_place) */
     unsigned char on_label; /* SK_EQU: set to a label defined before */
+    unsigned char late;  /* SK_EQU: takes type and size from its target at the end too */
     unsigned line;      /* line of the definition, or of the first use */
     struct as_pos pos;  /* SK_LABEL */
     struct as_value equ; /* SK_EQU: the value it stands for */
@@ -286,6 +289,7 @@ int as_instruction(struct as *as, const char *mnem, size_t len, const char *args
 
 /* asparse.c */
 int as_assemble(struct as *as, const char *file, const char *text, size_t len);
+void as_copy_attrs(struct as_sym *to, const struct as_sym *from);
 int as_set_symbol(struct as *as, struct as_sym *sym, const char *p);
 
 /* aslayout.c */

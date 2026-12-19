@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "as.h"
+#include "aself.h"
 
 static int define_numeric(struct as *as, const char *s, size_t len)
 {
@@ -102,6 +103,20 @@ static int statement(struct as *as, const char *s)
     return -1;
 }
 
+/* A symbol set to another one gets that one's type and size, as GNU as does: a function
+ * type before any other, and a size only if it has none or 0. */
+void as_copy_attrs(struct as_sym *to, const struct as_sym *from)
+{
+    if (from->type != 0xff && (to->type == 0xff || to->type == STT_NOTYPE ||
+                               from->type == STT_FUNC))
+        to->type = from->type;
+    if (from->has_size && (!to->has_size || (to->size.add == NULL && to->size.c == 0))) {
+        to->has_size = 1;
+        to->size = from->size;
+        to->size_line = from->size_line;
+    }
+}
+
 /* `name = expr` and `.set name, expr`. */
 static int assignment(struct as *as, struct as_sym *sym, const char *p)
 {
@@ -139,7 +154,10 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
     } else {
         sym->kind = SK_EQU;
         sym->equ = v;
+        as_copy_attrs(sym, v.add);
         sym->on_label = v.add->on_label || as_is_label(as, v.add);
+        sym->late = v.c == 0 && (v.add->kind == SK_UNDEF ||
+                                 (v.add->kind == SK_EQU && v.add->late));
     }
     return 0;
 }
