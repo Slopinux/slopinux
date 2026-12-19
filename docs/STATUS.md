@@ -15,7 +15,7 @@ refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codege
 `-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (824),
 `decisions-check`, `object-deps-test`. After the merge of the 14d branch with assembly input
 (D-214) all of these again (400 fuzz programs, seed 34) and `slopcc-test` (422),
-`slopcc-diff` (358 runs, 318 sources) and `slopcc-sema-fuzz` (12,000 inputs). The fuzzer's
+`slopcc-diff` (361 runs, 320 sources, with `main` merged) and `slopcc-sema-fuzz` (12,000 inputs). The fuzzer's
 table of known GCC disagreements is empty since then: with `-frounding-math` no program
 needs an entry (D-143 choice 12). Not run locally: the full `make check` and `make
 run-tests` (CI).
