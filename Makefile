@@ -3804,97 +3804,99 @@ SLOPSH_SLOPCC_LEFT_OUT_REASON := moves to the -O1 build in 14l
 
 slopcc-components: slopcc-libc
 
-# slopsh-test depends on timing and runs alone after the others, as in make check.
+# slopsh-test depends on timing and runs alone after the others, as in make check. Each
+# suite runs under scripts/tests/suite-time.sh, which prints its run time and result.
 slopcc-components-test: $(filter-out slopsh-test-slopcc,$(SLOPCC_HOST_SUITES)) \
                         .WAIT slopsh-test-slopcc
 
 slophello-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/slophello-test.sh
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slophello-test.sh
 
 slopfetch-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" $(PYTHON) scripts/tests/slopfetch-test.py
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/slopfetch-test.py
 
 thread-fault-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@mkdir -p $(SLOPB_RUN)/test && cd "$$(mktemp -d $(SLOPB_RUN)/test/thread-fault.XXXXXX)" && \
-	    timeout 10 $(SLOPB_RUN)/bin/thread-fault && echo "thread-fault: PASS (slopcc build)"
+	    $(CURDIR)/scripts/tests/suite-time.sh $@ timeout 10 $(SLOPB_RUN)/bin/thread-fault && \
+	    echo "thread-fault: PASS (slopcc build)"
 
 slopbox-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" scripts/tests/slopbox-test.sh
+	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" scripts/tests/suite-time.sh $@ scripts/tests/slopbox-test.sh
 
 slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
-	    $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/test_slopsh.py
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" $(PYTHON) scripts/tests/sloplog-test.py
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/slopinit-test.sh
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slopinit-test.sh
 
 logfwd-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" $(PYTHON) scripts/tests/logfwd-test.py
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/logfwd-test.py
 
 journal-fuzz-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" JOURNAL_FUZZ_BINS="journal-fuzz-debug journal-fuzz" \
-	    scripts/tests/journal-fuzz-test.sh
+	    scripts/tests/suite-time.sh $@ scripts/tests/journal-fuzz-test.sh
 
 slopcrypto-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPCRYPTO_TEST_BINS=slopcrypto-test \
 	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto.a \
 	    SLOPCRYPTO_BRANCH_LIST=scripts/tests/slopcrypto-branches-slopcc.txt \
-	    scripts/tests/slopcrypto-test.sh
+	    scripts/tests/suite-time.sh $@ scripts/tests/slopcrypto-test.sh
 
 slopuser-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/slopuser-test.sh
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
 
 slopuser-auth-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" SLOPUSER_AUTH_TEST_BUILDS=regular scripts/tests/slopuser-auth-test.sh
+	@BUILD="$(SLOPB_RUN)" SLOPUSER_AUTH_TEST_BUILDS=regular scripts/tests/suite-time.sh $@ scripts/tests/slopuser-auth-test.sh
 
 passwd-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/passwd-test.sh
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
 
 slopnet-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" $(PYTHON) tests/slopnet/test_slopnet.py
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopnet/test_slopnet.py
 
 slopnet-unit-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@$(SLOPB_RUN)/bin/slopnet-parser-test unit
+	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopnet-parser-test unit
 
 slopnet-fuzz-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@timeout 600 $(SLOPB_RUN)/bin/slopnet-parser-test fuzz $(SLOPNET_FUZZ_CASES)
+	@scripts/tests/suite-time.sh $@ timeout 600 $(SLOPB_RUN)/bin/slopnet-parser-test fuzz $(SLOPNET_FUZZ_CASES)
 
 resolv-unit-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@$(SLOPB_RUN)/bin/resolv-test unit
+	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/resolv-test unit
 
 resolv-fuzz-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@timeout 600 $(SLOPB_RUN)/bin/resolv-test fuzz $(SLOPNET_FUZZ_CASES)
+	@scripts/tests/suite-time.sh $@ timeout 600 $(SLOPB_RUN)/bin/resolv-test fuzz $(SLOPNET_FUZZ_CASES)
 
 resolv-host-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" $(PYTHON) tests/sloplibc/resolv_test.py
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) tests/sloplibc/resolv_test.py
 
 slopgfx-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@$(SLOPB_RUN)/bin/slopgfx-test
+	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test
 
 # The images the QEMU suites of the components boot (run-test-*-slopcc), made from
 # build/slop/bin by the GCC build's image scripts (D-149 choice 5); their variables are
