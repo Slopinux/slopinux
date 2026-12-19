@@ -3,9 +3,9 @@
 
 The preprocessing runs are taken from the real build, not from a hand-kept list:
 `make -n -B` (a dry run that executes nothing) of every ELF-audit stamp of the
-Makefile prints the compile command of every C object of every audited binary --
-sloplibc in all its variants, every component, every test program, the UBSan builds.
-For each command, the source is preprocessed twice:
+Makefile prints the compile command of every C and assembly (.S) object of every audited
+binary -- sloplibc in all its variants, every component, every test program, the UBSan
+builds. For each command, the source is preprocessed twice:
 
   - by `$CC -E` with all the options of that compile command except the ones that
     write files (-c, -o FILE, -MMD, -MP), so that -O2, -fno-pie, -fno-stack-protector
@@ -18,10 +18,14 @@ line markers are ignored (tests/slopcc/pptokens.py). Commands that differ only i
 options that leave GCC's predefined macros unchanged (compared with `$CC -dM -E`) are
 run once. The first difference of each run is printed and the test fails.
 
-What it does not cover: C sources that no audited binary compiles (NOT_BUILT below,
-each with its reason; the test fails on any other such file), and assembler sources
-(.S, compiled by GCC; slopcc's assembler is sub-item 14g). Files that cannot match are
-listed in EXCEPTIONS with the reason; that list is also in docs/slopcc/README.md and is empty.
+An assembly source (.S, D-201) is also checked as an object, because the tokens do not
+show white space: the text of `slopcc -E -P` and the source itself, each assembled by
+`$CC -c` with the command's options, must give byte-identical objects.
+
+What it does not cover: sources that no audited binary compiles (NOT_BUILT below, each
+with its reason; the test fails on any other such file) and the case inputs of
+slopcc-test (CASES). Files that cannot match are listed in EXCEPTIONS with the reason;
+that list is also in docs/slopcc/README.md and is empty.
 
 The number of runs must be at least MIN_RUNS, so the test cannot shrink silently:
 raise MIN_RUNS when sources are added, and lower it only deliberately, with the
@@ -55,8 +59,11 @@ NOT_BUILT = {
     "tests/toolchain/audit/dynamic.c": "a deliberately non-conforming ELF-audit fixture",
     "tests/toolchain/audit/large-symbol.c": "a deliberately non-conforming ELF-audit fixture",
     "tests/toolchain/audit/static-libgcc.c": "a deliberately non-conforming ELF-audit fixture",
+    "tests/toolchain/start.S": "the startup code of toolchain-check's probe",
 }
-MIN_RUNS = 236
+CASES = os.path.join("tests", "slopcc", "cases", "")
+SCRATCH = os.path.join(BUILD, "test", "slopcc", "diff")
+MIN_RUNS = 347
 
 # file -> reason; a listed file is compiled but its comparison is skipped.
 EXCEPTIONS = {}
@@ -148,7 +155,7 @@ def predefined(other):
 def jobs():
     """(label, source, gcc options, slopcc options) for every distinct run."""
     out, seen = [], set()
-    for src, opts in compile_commands():
+    for src, opts in compile_commands((".c", ".S")):
         pp, other = preprocessor_options(opts)
         key = (src, tuple(pp), predefined(other))
         if key in seen:
@@ -168,8 +175,9 @@ def coverage(runs):
         found = []
         for dirpath, _, names in os.walk(os.path.join(ROOT, comp)):
             for n in names:
-                if n.endswith(".c"):
+                if n.endswith((".c", ".S")):
                     found.append(os.path.relpath(os.path.join(dirpath, n), ROOT))
+        found = [f for f in found if not f.startswith(CASES)]
         if not found:
             problems.append("no C sources under %s/" % comp)
         for f in sorted(found):
@@ -192,6 +200,24 @@ def preprocess(cmd):
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 
+def object_difference(src, gcc_opts, pp_opts):
+    """Why the object of the assembly source `src` after `slopcc -E -P` is not the one
+    `$CC -c` makes of `src`, or None if they are byte-identical."""
+    os.makedirs(SCRATCH, exist_ok=True)
+    text, ours, theirs = (os.path.join(SCRATCH, n) for n in ("asm.s", "slopcc.o", "cc.o"))
+    data = []
+    for cmd, out in (([SLOPCC, "-E", "-P"] + pp_opts + ["-o", text, src], None),
+                     ([CC] + gcc_opts + ["-c", "-o", ours, text], ours),
+                     ([CC] + gcc_opts + ["-c", "-o", theirs, src], theirs)):
+        rc, _, err = preprocess(cmd)
+        if rc != 0:
+            return "%s failed (%d):\n%s" % (" ".join(cmd), rc, err)
+        if out is not None:
+            with open(out, "rb") as f:
+                data.append(f.read())
+    return None if data[0] == data[1] else "%s and %s differ" % (ours, theirs)
+
+
 def main():
     if not os.access(SLOPCC, os.X_OK):
         print("slopcc-diff: FAIL: %s is missing; run make slopcc" % SLOPCC)
@@ -203,6 +229,7 @@ def main():
         failures += 1
     compared = 0
     tokens = 0
+    objects = 0
     for label, src, gcc_opts, pp_opts in runs:
         if src in EXCEPTIONS:
             print("slopcc-diff: SKIP %s: %s" % (label, EXCEPTIONS[src]))
@@ -224,14 +251,22 @@ def main():
         if i is not None:
             print("slopcc-diff: FAIL %s: %s" % (label, pptokens.describe(s, g, i, "slopcc", CC)))
             failures += 1
-        else:
-            tokens += len(g)
+            continue
+        tokens += len(g)
+        if src.endswith(".S"):
+            why = object_difference(src, gcc_opts, pp_opts)
+            if why is not None:
+                print("slopcc-diff: FAIL %s: %s" % (label, why))
+                failures += 1
+                continue
+            objects += 1
     if failures:
         print("slopcc-diff: FAIL (%d problems; %d preprocessing runs)" % (failures, len(runs)))
         return 1
     print("slopcc-diff: PASS (%d preprocessing runs from the build's compile commands, %d "
-          "sources, %d tokens, identical to %s -E; %d exceptions)" %
-          (compared, len({r[1] for r in runs}), tokens, CC, len(EXCEPTIONS)))
+          "sources, %d tokens, identical to %s -E; %d runs of .S files also give %s's "
+          "object; %d exceptions)" %
+          (compared, len({r[1] for r in runs}), tokens, CC, objects, CC, len(EXCEPTIONS)))
     return 0
 
 

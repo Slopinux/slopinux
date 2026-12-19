@@ -669,7 +669,8 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
                 list = copy_list(pp, expanded_arg(pp, &args[b->param - 1]));
             }
             if (list != NULL) {
-                list->flags = (unsigned char)((list->flags & ~TF_SPACE) | (b->flags & TF_SPACE));
+                list->flags = (unsigned char)((list->flags & ~(TF_SPACE | TF_APART)) |
+                                              (b->flags & TF_SPACE));
                 append(&head, &tail, list);
             }
         } else {
@@ -693,8 +694,8 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
         link = &t->next;
     }
     if (head != NULL)
-        head->flags = (unsigned char)((head->flags & ~(TF_SPACE | TF_BOL)) |
-                                      (name->flags & (TF_SPACE | TF_BOL)));
+        head->flags = (unsigned char)((head->flags & ~(TF_SPACE | TF_BOL | TF_APART)) |
+                                      (name->flags & (TF_SPACE | TF_BOL | TF_APART)));
     return head;
 }
 
@@ -845,7 +846,8 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
         if (pp->fatal)
             return &pp->eof;
         if (list == NULL)
-            ts->carry |= (unsigned char)(t->flags & TF_BOL);
+            ts->carry |= (unsigned char)((t->flags & (TF_BOL | TF_APART)) |
+                                         ((t->flags & TF_SPACE) != 0 ? TF_APART : 0u));
         push_front(ts, list);
     }
 }
@@ -880,20 +882,68 @@ struct tok *expand_list(struct pp *pp, struct tok *list)
     return pp->fatal ? NULL : head;
 }
 
+/*
+ * A token of at most PASTE_MAX bytes that meets what is written directly after it
+ * (`left`) or before it (!`left`) like `t` does, into buf; returns its length, or 0 if
+ * there is none. Only the characters next to the boundary and the kind matter, so the
+ * answer of would_paste() does not depend on how long the tokens are.
+ */
+#define PASTE_MAX 4u
+static size_t paste_stub(const struct tok *t, int left, char *buf)
+{
+    size_t n = 0;
+
+    switch (t->kind) {
+    case TK_STRING:
+    case TK_CHAR:
+        /* After a closing quote nothing joins; before, the prefix and the quote count. */
+        while (!left && t->text[n] != '"' && t->text[n] != '\'') {
+            buf[n] = t->text[n];
+            n++;
+        }
+        buf[n] = buf[n + 1] = t->text[t->len - 1];
+        return n + 2;
+    case TK_IDENT:
+        if (left && t->len > 2) {
+            memcpy(buf, "xxx", 3); /* longer than every literal prefix */
+            return 3;
+        }
+        n = t->len < 2 ? t->len : 2;
+        break;
+    case TK_NUMBER:
+        if (left) {
+            /* The end decides: "1e" takes a sign, "1e+" and "1" do not. */
+            n = t->text[t->len - 1] == '+' || t->text[t->len - 1] == '-' ? 2 : 1;
+            buf[0] = '0';
+            memcpy(buf + 1, t->text + t->len - n, n);
+            return n + 1;
+        }
+        n = t->len < 2 ? t->len : 2;
+        break;
+    default:
+        if (t->len > PASTE_MAX)
+            return 0;
+        n = t->len;
+        break;
+    }
+    memcpy(buf, t->text, n);
+    return n;
+}
+
 /* 1 if writing `b` right after `a` would make them lex differently (-E output). */
 int would_paste(struct pp *pp, const struct tok *a, const struct tok *b)
 {
-    char buf[128];
+    char buf[2 * PASTE_MAX];
+    size_t alen = paste_stub(a, 1, buf);
+    size_t blen = alen == 0 ? 0 : paste_stub(b, 0, buf + alen);
     struct tok t;
 
-    if (a->len + b->len > sizeof buf || a->len == 0 || b->len == 0)
+    if (blen == 0)
         return 1;
     /* "." "." "." would become "...", which no pair of tokens shows. */
     if (a->len == 1 && a->text[0] == '.' && b->text[0] == '.')
         return 1;
-    memcpy(buf, a->text, a->len);
-    memcpy(buf + a->len, b->text, b->len);
-    if (!lex_first(pp, buf, a->len + b->len, &t))
+    if (!lex_first(pp, buf, alen + blen, &t))
         return 1;
-    return t.len != a->len;
+    return t.len != alen;
 }

@@ -419,7 +419,8 @@ static void layout_record(struct sema *s, struct tag *tag)
                 ok = 0;
                 continue;
             }
-            if (!flexible || tag->kind == TY_UNION || !named) {
+            /* ok: a refused member is not counted in named, but it may have a name */
+            if (!flexible || tag->kind == TY_UNION || (!named && ok)) {
                 if (flexible)
                     serr_decl(s, m, tag->kind == TY_UNION
                               ? "flexible array member in a union (C17 6.7.2.1p18)"

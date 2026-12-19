@@ -472,8 +472,10 @@ SLOPAS_FUZZ_GAS_CASES := 10000
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
 SLOPCC_SEMA_FUZZ_CASES := 12000
-# Real sources the fuzz test mutates, and the include path they need.
-SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c slopbox/*.c slopsh/*.c slopcc/*.c))
+# Real sources the fuzz test mutates, and the include path they need. The fuzz
+# tests of the parser and the semantic analysis take the C sources only.
+SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S \
+                                 slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
 # component object is compiled with UBSAN_FLAGS and linked against the UBSan sloplibc and
 # the original _start. The production binaries are exercised by the host suites where
@@ -3241,8 +3243,8 @@ slopsh-fuzz: slopsh-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
 # slopcc: directive and macro cases with exact expected output or diagnostics, run on
-# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C
-# source of sloplibc, slopbox, slopsh and slopcc; generated inputs (docs/slopcc/README.md).
+# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C and
+# assembly source the audited binaries compile; generated inputs (docs/slopcc/README.md).
 slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" $(PYTHON) tests/slopcc/test_slopcc.py
 
@@ -3284,7 +3286,7 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz/gcc
 	@timeout 900 $(SLOPCC_SEMA_FUZZ) $(SLOPCC_SEMA_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
@@ -3292,7 +3294,7 @@ slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/parse-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/fuzz_gcc_check.py $(BUILD)/test/slopcc/parse-fuzz/gcc
 
 # slopas (14g, D-142): hand-written cases with exact expected bytes, objects,
