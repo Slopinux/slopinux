@@ -34,7 +34,7 @@ static void usage(void)
                 "       slopgfx bench [--kms]\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
-                "       slopgfx image FILE.ppm [--hold SECONDS]\n"
+                "       slopgfx image FILE.ppm [--fit | --scale 1..16] [--hold SECONDS]\n"
                 "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
                 "[--hold SECONDS]\n"
                 "       slopgfx demo [--hold SECONDS]\n",
@@ -304,18 +304,31 @@ static int command_image(int argc, char **argv)
     struct fbdev fb;
     char error[160];
     unsigned int hold = 0;
-    unsigned int x;
-    unsigned int y;
+    unsigned int scale = 1;
+    int sized = 0, held = 0;
     int tty = -1;
     int interrupted;
 
-    if (argc != 3 && !(argc == 5 && strcmp(argv[3], "--hold") == 0)) {
+    if (argc < 3 || !strncmp(argv[2], "--", 2)) {
         usage();
         return 2;
     }
-    if (argc == 5 && parse_seconds(argv[4], &hold) != 0) {
-        usage();
-        return 2;
+    for (int i = 3; i < argc; i++) {
+        if (!sized && !strcmp(argv[i], "--fit")) {
+            sized = 1;
+            scale = 0;
+        } else if (!sized && !strcmp(argv[i], "--scale") && i+1 < argc &&
+                   !parse_seconds(argv[i+1], &scale) && scale && scale <= 16) {
+            i++;
+            sized = 1;
+        } else if (!held && !strcmp(argv[i], "--hold") && i+1 < argc &&
+                   !parse_seconds(argv[i+1], &hold)) {
+            i++;
+            held = 1;
+        } else {
+            usage();
+            return 2;
+        }
     }
     if (gfx_image_load_ppm(argv[2], &image, error, sizeof error) != 0) {
         (void)fprintf(stderr, "slopgfx: %s\n", error);
@@ -333,18 +346,20 @@ static int command_image(int argc, char **argv)
         unblock_hold_signals();
         return 1;
     }
-    x = fb.surface.width > image.width ? (fb.surface.width - image.width) / 2 : 0;
-    y = fb.surface.height > image.height ? (fb.surface.height - image.height) / 2 : 0;
-    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
-    gfx_blit_rgb(&fb.surface, &image, x, y);
-    (void)printf("slopgfx: image %ux%u at %u,%u\n", image.width, image.height, x, y);
-    (void)fflush(stdout);
-    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    struct image_rect dest = gfx_draw_image(&fb.surface, &image, scale);
+    if (!dest.width) {
+        (void)fprintf(stderr, "slopgfx: invalid image or framebuffer\n");
+        interrupted = 0;
+    } else {
+        (void)printf("slopgfx: image %ux%u at %u,%u\n", dest.width, dest.height, dest.x, dest.y);
+        (void)fflush(stdout);
+        interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    }
     vt_release(tty);
     fbdev_close(&fb);
     gfx_image_free(&image);
     unblock_hold_signals();
-    return interrupted > 0 ? 128 + interrupted : 0;
+    return interrupted > 0 ? 128 + interrupted : !dest.width;
 }
 
 static int command_demo(int argc, char **argv)

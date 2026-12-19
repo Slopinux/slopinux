@@ -103,10 +103,12 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   `KDSETMODE KD_GRAPHICS` so `fbcon` does not repaint, and restores `KD_TEXT` on exit.
   `make run-test-gfx` proves the path with QMP `screendump`. G2a adds a bounded P6 PPM
   decoder (16M pixels/64 MiB, comments, `maxval` scaling), centered RGB blits,
-  Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G3 adds an original
+  Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G2b adds
+  `--fit` and `--scale 1..16` with direct nearest-neighbour sampling into
+  the framebuffer (D-204). G3 adds an original
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
-  [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
+  [--scale 1..16] [--hold N]`, centered on black (D-128). Image alpha,
   BMP/PNG and Unicode text are later. A PTY-backed terminal is available (D-186).
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):

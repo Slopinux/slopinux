@@ -31,4 +31,11 @@ void gfx_image_free(struct gfx_image *image);
 void gfx_blit_rgb(struct gfx_surface *surface, const struct gfx_image *image,
                   unsigned int x, unsigned int y);
 
+struct image_rect { unsigned x, y, width, height; };
+
+/* Clear to black and draw a decoded image. Zero means fit, 1..16 integer
+ * zoom. Return the destination before clipping, or an empty rect on error. */
+struct image_rect gfx_draw_image(struct gfx_surface *surface,
+                                 const struct gfx_image *image, unsigned scale);
+
 #endif

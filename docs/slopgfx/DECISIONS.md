@@ -6,6 +6,22 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-204 — PPM image fitting and integer zoom
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-127.
+- **Problem:** a large image was clipped and a small one could be too small
+  to inspect. Scaling the decoded image into another allocation would make
+  memory use depend on the zoom factor.
+- **Choice:** keep 1:1 as the default. `--fit` compares the two aspect ratios
+  by 64-bit cross products, fills the limiting axis, rounds the other down
+  and clamps it to one pixel. `--scale 1..16` replicates pixels at integer
+  zoom. Centre each axis that fits; clip from the right and bottom otherwise.
+  Clear unused space to black. Sample the source at destination pixel centres
+  relative to the unclipped rectangle, with ties going right/down.
+- **Why:** nearest-neighbour keeps pixel art sharp. Sampling directly into
+  the framebuffer needs no scaled buffer and visits only visible pixels.
+  The D-127 cap bounds each dimension at 2²⁴; even 16× fits a 32-bit extent.
+
 ## D-203 — Compose supported Latin accents in terminal output
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-202.

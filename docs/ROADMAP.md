@@ -578,7 +578,8 @@ Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
    fills and clipped rectangles, and `KD_GRAPHICS`/`KD_TEXT` on the active VT (D-126).
 3. **G2 images and drawing (G2a done, D-127):** bounded P6 PPM parsing, centered RGB
    blits, Bresenham lines, a 10,000-input host corpus and a QMP fixture screenshot.
-   Scaling/alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
+   **G2b (D-204)** adds aspect-preserving fit and integer zoom.
+   Alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
    and a separate decision (likely Rust).
 4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
    `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered

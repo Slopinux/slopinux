@@ -241,6 +241,49 @@ static void make_surface(struct gfx_surface *surface, unsigned int *pixels,
     surface->blue.length = 8;
 }
 
+static void test_image_scaling(void)
+{
+    unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
+    struct gfx_image image = {2, 2, rgb, sizeof rgb};
+    unsigned pixels[6][8];
+    struct gfx_surface s = {(unsigned char *)pixels, 7, 6, sizeof pixels[0], 32,
+                            {16,8}, {8,8}, {0,8}};
+    for (unsigned y = 0; y < 6; y++)
+        pixels[y][7] = 0xdeadbeef;
+    struct image_rect r = gfx_draw_image(&s, &image, 0);
+    check(r.width == 6 && r.height == 6 && !r.x && !r.y &&
+          pixels[2][2] == 0xff0000 && pixels[2][3] == 0xff00 &&
+          pixels[3][2] == 0xff && pixels[5][5] == 0xffff00 &&
+          !pixels[5][6] && pixels[5][7] == 0xdeadbeef,
+          "fit keeps a square on a wide surface and respects row padding");
+    r = gfx_draw_image(&s, &image, 2);
+    check(r.x == 1 && r.y == 1 && r.width == 4 && r.height == 4 &&
+          !pixels[0][1] && pixels[2][2] == 0xff0000 && pixels[3][3] == 0xffff00 &&
+          !pixels[5][3], "integer zoom centres replicated pixels on black");
+    r = gfx_draw_image(&s, &image, 16);
+    check(r.width == 32 && r.height == 32 && !r.x && !r.y &&
+          pixels[5][6] == 0xff0000 && pixels[5][7] == 0xdeadbeef,
+          "clipped zoom samples the original rectangle without squeezing it");
+    s.width = 2;
+    image.width = 4;
+    image.height = 1;
+    r = gfx_draw_image(&s, &image, 0);
+    check(r.width == 2 && r.height == 1 && !r.x && r.y == 2 &&
+          pixels[2][0] == 0xff00 && pixels[2][1] == 0xffff00 && !pixels[3][0],
+          "fit samples pixel centres and keeps a thin row visible");
+    image.width = 1;
+    image.height = 4;
+    s.height = 1;
+    r = gfx_draw_image(&s, &image, 0);
+    check(r.width == 1 && r.height == 1 && pixels[0][0] == 0xff && !pixels[0][1],
+          "portrait reduction preserves a minimum one-pixel column");
+    check(!gfx_draw_image(&s, &image, 17).width && pixels[0][0] == 0xff,
+          "out-of-range zoom leaves the destination intact");
+    image.length--;
+    check(!gfx_draw_image(&s, &image, 0).width && pixels[0][0] == 0xff,
+          "a short RGB buffer is rejected before clearing the screen");
+}
+
 static void test_font(void)
 {
     const struct gfx_font *font = &gfx_font_5x7;
@@ -1498,6 +1541,7 @@ int main(int argc, char **argv)
     test_colors_and_fill();
     test_ppm();
     test_blit();
+    test_image_scaling();
     test_font();
     test_hold();
     test_fuzz();

@@ -12,7 +12,7 @@ QEMU sets the mode and scans the memory out; `fbcon` is put into `KD_GRAPHICS` w
 slopgfx info
 slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
-slopgfx image FILE.ppm [--hold SECONDS]
+slopgfx image FILE.ppm [--fit | --scale 1..16] [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]
@@ -27,10 +27,14 @@ slopgfx bench [--kms]
   A SIGINT or SIGTERM ends the hold early. If the monotonic clock cannot be read when
   the hold starts, it sleeps for the given seconds instead; if the clock fails during
   the hold, the hold ends (#151).
-- `image` reads a binary P6 PPM (comments and `maxval` 1..255 are accepted), centers
-  it on a black screen, clips at the edges and holds it for `--hold` seconds. There is
-  no scaling in this version. The parser is bounded to 16,777,216 pixels / 64 MiB and
-  rejects truncated, trailing or malformed data (D-127).
+- `image` reads a binary P6 PPM (comments and `maxval` 1..255 are accepted).
+  By default one image pixel occupies one screen pixel. Use `--fit` to shrink
+  or enlarge the whole image to fit the screen while keeping its proportions,
+  or `--scale N` for integer zoom. Both use nearest-neighbour sampling.
+  The image is centred on black along each axis that fits; larger dimensions
+  clip on the right or bottom. Try `slopgfx image /etc/slop/test.ppm --fit --hold 5`.
+  The parser is bounded to 16,777,216 pixels / 64 MiB and rejects truncated,
+  trailing or malformed data (D-127, D-204).
 - `text` clears the screen to black, centers a printable-ASCII string and holds it for
   `--hold` seconds. `--color` sets the 24-bit colour (white by default), `--scale`
   multiplies the 5x7 glyphs by 1..16, and literal newlines start a new line. Bytes
@@ -321,7 +325,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 - Each client alternates two shared drawing buffers. Default fbdev has no
   vsync. `--kms` uses a separate pair of scanout buffers.
-- Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
+- Fills, rectangles, lines, scaled P6 PPM images, RGB blits and 5x7 text; no
   alpha, BMP or PNG yet. The standalone `text` command supports only
   printable ASCII, is centered and does not wrap.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
@@ -333,10 +337,10 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (188 checks, including the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (221 checks, including image fitting and zoom, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
-  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
+  1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries, a centred
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,

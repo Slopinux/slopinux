@@ -37,6 +37,7 @@ QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-gfx-qmp-"))
 QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
 IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
+FIT_SCREENSHOT = OUT / "logs" / f"gfx-fit-{STAMP}.ppm"
 TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
 DESKTOP = OUT / "logs" / f"gfx-desktop-{STAMP}.ppm"
 DRAG = OUT / "logs" / f"gfx-drag-{STAMP}.ppm"
@@ -832,6 +833,28 @@ def run(make):
         check("the VT is back in text mode after slopgfx image",
               console.wait_for(b"slopgfx: mode text", 10))
 
+        for options in (b"--fit --scale 2", b"--scale 0", b"--scale 17", b"--scale --hold 0"):
+            console.type(b"slopgfx image /etc/slop/test.ppm " + options + b"; echo invalid=$?\n")
+            check(f"image rejects {options.decode()}", console.wait_for(b"invalid=2", 5))
+        console.type(b"slopgfx image /etc/slop/test.ppm --scale 3\n")
+        check("integer image zoom centres a 12x6 rectangle",
+              console.wait_for(f"slopgfx: image 12x6 at {(screen_width-12)//2},"
+                               f"{(screen_height-6)//2}".encode(), 5))
+        console.type(b"slopgfx image /etc/slop/test.ppm --hold 2 --fit\n")
+        fit_h = screen_width // 2
+        top = (screen_height-fit_h)//2
+        check("fit reports the centred 2:1 image",
+              console.wait_for(f"slopgfx: image {screen_width}x{fit_h} at 0,{top}".encode(), 5))
+        qmp.screendump(FIT_SCREENSHOT)
+        check("fit preserves black bars, colour boundaries and the second row",
+              ppm_pixel(FIT_SCREENSHOT, 0, top-1) == (0, 0, 0) and
+              ppm_pixel(FIT_SCREENSHOT, screen_width//4-1, top) == (255, 0, 0) and
+              ppm_pixel(FIT_SCREENSHOT, screen_width//4, top) == (0, 255, 0) and
+              ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h-1) == (255, 255, 0) and
+              ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h) == (0, 0, 0))
+        console.type(b"slopgfx mode\n")
+        check("fit releases the VT", console.wait_for(b"slopgfx: mode text", 10))
+
         # PR #154 review: an option in TEXT's place was drawn as the text.
         console.type(b"slopgfx text --hold 2\n")
         check("slopgfx text refuses an option where TEXT belongs",
@@ -1001,6 +1024,7 @@ def main():
         f"log: {LOG}\n"
         f"screenshot: {SCREENSHOT}\n"
         f"image screenshot: {IMAGE_SCREENSHOT}\n"
+        f"fitted image screenshot: {FIT_SCREENSHOT}\n"
         f"text screenshot: {TEXT_SCREENSHOT}\n")
     print(timing, end="")
     if result == 0:

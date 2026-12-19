@@ -226,36 +226,69 @@ void gfx_image_free(struct gfx_image *image)
     memset(image, 0, sizeof *image);
 }
 
+static int drawable(const struct gfx_surface *s, const struct gfx_image *image)
+{
+    return s && s->pixels && !((uintptr_t)s->pixels % 4) && s->width && s->height &&
+           s->bits_per_pixel == 32 && !(s->stride % 4) && s->width <= s->stride/4 &&
+           image && image->rgb && image->width && image->height &&
+           image->width <= GFX_IMAGE_MAX_PIXELS/image->height &&
+           image->length >= (size_t)image->width * image->height * 3;
+}
+
+static void blit(struct gfx_surface *surface, const struct gfx_image *image,
+                 struct image_rect dest)
+{
+    unsigned width = dest.width, height = dest.height;
+    if (dest.x >= surface->width || dest.y >= surface->height)
+        return;
+    if (width > surface->width - dest.x)
+        width = surface->width - dest.x;
+    if (height > surface->height - dest.y)
+        height = surface->height - dest.y;
+    /* Sample pixel centres relative to the original, unclipped rectangle.
+     * The decoder caps each source dimension at 2^24, so products fit u64. */
+    for (unsigned row = 0; row < height; row++) {
+        size_t sy = ((uint64_t)row * image->height + image->height/2) / dest.height;
+        const unsigned char *source = image->rgb + sy * image->width * 3;
+        unsigned *target = (unsigned *)(surface->pixels +
+                            (size_t)(dest.y + row) * surface->stride) + dest.x;
+        for (unsigned col = 0; col < width; col++) {
+            size_t sx = ((uint64_t)col * image->width + image->width/2) / dest.width;
+            const unsigned char *p = source + sx*3;
+            target[col] = gfx_pack(surface, (p[0] << 16) | (p[1] << 8) | p[2]);
+        }
+    }
+}
+
 void gfx_blit_rgb(struct gfx_surface *surface, const struct gfx_image *image,
                   unsigned int x, unsigned int y)
 {
-    unsigned int width;
-    unsigned int height;
-    unsigned int row;
+    if (drawable(surface, image))
+        blit(surface, image, (struct image_rect){x, y, image->width, image->height});
+}
 
-    if (surface == NULL || image == NULL || image->rgb == NULL ||
-        surface->bits_per_pixel != 32 || x >= surface->width ||
-        y >= surface->height)
-        return;
-    width = image->width;
-    height = image->height;
-    if (width > surface->width - x)
-        width = surface->width - x;
-    if (height > surface->height - y)
-        height = surface->height - y;
-    for (row = 0; row < height; row++) {
-        const unsigned char *source = image->rgb + (size_t)row * image->width * 3;
-        unsigned int *target = (unsigned int *)(surface->pixels +
-                                                (size_t)(y + row) * surface->stride +
-                                                (size_t)x * 4);
-        unsigned int column;
-
-        for (column = 0; column < width; column++) {
-            unsigned int color = ((unsigned int)source[column * 3] << 16) |
-                                 ((unsigned int)source[column * 3 + 1] << 8) |
-                                 source[column * 3 + 2];
-
-            target[column] = gfx_pack(surface, color);
+struct image_rect gfx_draw_image(struct gfx_surface *s, const struct gfx_image *image,
+                                 unsigned scale)
+{
+    if (!drawable(s, image) || scale > 16)
+        return (struct image_rect){0};
+    unsigned w = image->width * scale, h = image->height * scale;
+    if (!scale) {
+        uint64_t by_width = (uint64_t)s->width * image->height;
+        uint64_t by_height = (uint64_t)s->height * image->width;
+        if (by_width <= by_height) {
+            w = s->width;
+            h = by_width / image->width;
+        } else {
+            h = s->height;
+            w = by_height / image->height;
         }
+        if (!w) w = 1;
+        if (!h) h = 1;
     }
+    struct image_rect dest = {w < s->width ? (s->width-w)/2 : 0,
+                              h < s->height ? (s->height-h)/2 : 0, w, h};
+    gfx_fill(s, 0);
+    blit(s, image, dest);
+    return dest;
 }
