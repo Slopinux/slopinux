@@ -192,8 +192,69 @@ one and mark the old one `Superseded by D-NNN`.
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-193 | `make run-full`: one interactive image with the shell, network, graphics and SPAM | project (this file) |
 
 ---
+
+## D-193 — `make run-full`: one interactive image with the shell, network, graphics and SPAM
+
+- **Date:** 2026-12-18 · **Status:** implemented (owner request 2026-12-18).
+- **Problem:** every feature had its own image. `make run` has the network but no
+  graphics or `spam`; `make run-gfx` has `slopgfx` but no network; no interactive image
+  had `spam`, so the owner could not install slopfetch from the live repository
+  (docs/spam/LIVE-REPO.md) and use the desktop in one boot. The live-repository QEMU
+  install was an ad hoc image that is not in the tree.
+- **Options:** document the separate images only; add `spam` to `make run`; or add one
+  more image that combines them.
+- **Choice:** a new `full-initramfs` image and `make run-full` target, leaving the other
+  images unchanged. It packs the `make run` set plus `slopnet`, `slopgfx` and `spam`, one
+  kernel-module set with the network and display drivers (`kmods-full`: `NET_MODULES`
+  plus `GPU_MODULES`, D-071), the units in `config/slop/services-full` (logger, modules,
+  network, shell) and the overlays `config/slop/run` (eth0 address) and
+  `config/slop/full`. QEMU gets virtio networking, `vmport=off` (relative PS/2, D-174),
+  512 MiB (`FULL_QEMU_MEM`) and the GTK window by default (`QEMU_DISPLAY`).
+  1. **PATH:** units have no environment key and slopinit gives services `PATH=/bin`.
+     The shell unit runs `/bin/full-shell`, which exports
+     `/var/lib/spam/profiles/default/current/tree/bin:/bin`, the PATH `login` gives
+     root here (D-093 decision 11 without the user part, since the image has no
+     `/root`), and `exec`s the interactive Slopsh. Root without a flag uses the system
+     scope, so `spam install NAME` followed by `NAME` works.
+  2. **CA file:** `https://` repositories need `--ca FILE` (D-120). The build copies GTS
+     Root R4, the live repository's TLS anchor, from the host (`FULL_CA_SOURCE`, default
+     `/etc/ssl/certs/GTS_Root_R4.pem`) with `scripts/ca-anchor.py`. The script keeps only
+     the certificate whose DER SHA-256 equals the pin `FULL_CA_SHA256`
+     (`349dfa40...031b3c7d`) and writes it as a plain PEM block to `/etc/ssl/gts-root-r4.pem`
+     (0644, root). The result is byte-identical to the file LIVE-REPO.md records
+     (SHA-256 `7e8b80d0...91776a2`), whatever the host's comments or line layout. A
+     missing or different certificate stops the build. No certificate is committed to the
+     tree, and the host file decides nothing beyond carrying the pinned bytes.
+  3. **`add-live-repo`:** a short Slopsh script that runs `spam repo add main
+     https://spam.piwo.ovh` with LIVE-REPO.md's root metadata SHA-256 and the CA file,
+     then `spam update`. Nothing contacts the Internet unless the user runs it.
+- **Why:** one boot then shows the whole system (shell, network, desktop, signed package
+  installation) without changing what the existing suites test. Pinning the certificate's
+  fingerprint keeps the image's trust decision in the tree, while committing a third-party
+  certificate would put external data in the repository.
+- **Consequences:** building `full-initramfs` (and so `make run-tests`) needs a host PEM
+  file that contains GTS Root R4. The Arch CI container and the development host have it
+  through `ca-certificates`. `make run-test-full` (in `run-tests`, offline) checks
+  PATH, the slopnet address, route and resolv.conf, the framebuffer devices, `slopgfx info`
+  and a red screendump, the desktop windows and Esc, `spam list`, and the CA file's mode and
+  fingerprint as read back from the guest. `make run-test-full-online` (opt-in, needs the
+  Internet) also runs `add-live-repo`, `spam install slopfetch` and `slopfetch`.
+  `initramfs-deps-test` now also reads a quoted `SLOPINIT_EXTRA_BINS` list and
+  recognises rustc's `--emit=link=` output, so it covers this image's `spam`. When the live
+  repository's certificate chain changes, update `FULL_CA_SHA256` and LIVE-REPO.md together.
+- **Evidence (2026-12-18):** host kernel 7.3.8-zen1-1-zen under KVM. `make run-test-full`
+  PASS, 20 checks in 7.5 s. `make run-test-full-online` PASS, 24 checks in 10.1 s:
+  `repository added: main https://spam.piwo.ovh/ ... ok (targets version 5, 4 package
+  entries)`, `install slopfetch complete`, and `slopfetch` showing `OS: Slopinux (Linux)`
+  and `Packages: 1`. `make initramfs-deps-test` PASS (28 checks); with `.audit-spam` removed
+  from the image rule it FAILs with `full-initramfs does not depend on spam`.
+  `scripts/ca-anchor.py` extracts the same bytes from the single-certificate file and from
+  the system bundle, and exits 1 for a missing source or an unknown pin and 2 for bad usage.
+  The GTK window itself was not opened in this session; `run-full` uses the same QEMU
+  display path as `run-gfx`.
 
 ## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 

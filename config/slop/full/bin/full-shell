@@ -1,0 +1,6 @@
+#!/bin/slopsh
+# slopsh-version: 1
+# The make run-full console shell: programs installed with `spam install` (the
+# system scope, as root) run by name, then the image's own /bin.
+export PATH=/var/lib/spam/profiles/default/current/tree/bin:/bin
+exec /bin/slopsh
