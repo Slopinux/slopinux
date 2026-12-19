@@ -803,6 +803,12 @@ static int popsection(struct as *as, const char *p)
     return 0;
 }
 
+/* A common symbol, or a .local one, which becomes a label after the last line. */
+static int is_common(const struct as *as, const struct as_sym *sym)
+{
+    return sym->kind == SK_COMMON || (sym->kind == SK_LABEL && !as_is_label(as, sym));
+}
+
 static int symbol_list(struct as *as, const char *p, int bind, int vis)
 {
     for (;;) {
@@ -817,6 +823,10 @@ static int symbol_list(struct as *as, const char *p, int bind, int vis)
             }
             if (bind == BIND_LOCAL && sym->kind == SK_COMMON) {
                 as_error(as, "symbol %s: .local after .comm is not supported", sym->name);
+                return -1;
+            }
+            if (bind == BIND_WEAK && sym->kind == SK_COMMON) {
+                as_error(as, "symbol %s: a common symbol cannot be weak", sym->name);
                 return -1;
             }
             if (bind == BIND_LOCAL && as_is_got(sym)) {
@@ -866,6 +876,10 @@ static int type_directive(struct as *as, const char *p)
         as_error(as, "symbol %s: conflicting .type", sym->name);
         return -1;
     }
+    if (is_common(as, sym) && type != STT_OBJECT) {
+        as_error(as, "symbol %s: a common symbol can only have the type @object", sym->name);
+        return -1;
+    }
     sym->type = (unsigned char)type;
     sym->own_type = 1;
     return 0;
@@ -895,6 +909,10 @@ static int size_directive(struct as *as, const char *p)
     if (symbol_name(as, &p, &sym) < 0 || end_of_args(as, q) < 0 ||
         as_no_op(as, &size, "a .size") < 0)
         return -1;
+    if (is_common(as, sym)) {
+        as_error(as, "symbol %s: .size of a common symbol (not supported)", sym->name);
+        return -1;
+    }
     if (sym->own_size) {
         as_error(as, "symbol %s: second .size (not supported)", sym->name);
         return -1;
@@ -940,6 +958,18 @@ static int comm(struct as *as, const char *p)
     }
     if (as_check_defined(as, sym) < 0)
         return -1;
+    if (sym->own_size) {
+        as_error(as, "symbol %s: .size of a common symbol (not supported)", sym->name);
+        return -1;
+    }
+    if (sym->own_type && sym->type != STT_OBJECT) {
+        as_error(as, "symbol %s: a common symbol can only have the type @object", sym->name);
+        return -1;
+    }
+    if (sym->bind == BIND_WEAK) {
+        as_error(as, "symbol %s: a common symbol cannot be weak", sym->name);
+        return -1;
+    }
     if (sym->bind == BIND_LOCAL) {
         /* A local common symbol is a label in .bss; GNU as allocates these after the
          * rest of .bss, in the order of their .comm (as_lcomm_finish). */
