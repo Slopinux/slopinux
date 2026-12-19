@@ -260,3 +260,51 @@ decision.*
   agent's choice, awaiting the owners: it follows how the parser already represents a
   static assertion). Whether its value is nonzero is checked by 14c, as for every
   other static assertion.
+
+## D-200 — slopcc supports the thread features Slopinux's sources use
+
+- **Date:** 2026-12-19 · **Status:** the two owner decisions below are
+  **owner-approved**; how far each feature goes is the agents' choice where marked.
+- **Problem:** `main` gained a thread library (PRs #228 to #243). sloplibc, its tests and
+  the Rust port use `_Thread_local`, `_Atomic`, the `__atomic_*` builtins,
+  `__builtin_thread_pointer`, `__builtin_trap` and an `__asm__` outside a function. slopcc
+  refused all of them except the syntax of `_Thread_local`.
+- **Owner decisions:**
+  1. (2026-12-16, GitHub issue #283) The thread and Rust stack merges first; slopcc gains
+     `_Thread_local` support (static and external objects, local-exec model, enough for
+     static executables) before its own stack merges. This replaces the earlier decision
+     that `_Thread_local` stays unsupported.
+  2. (relayed by the project member who forwards the owners' decisions, 2026-12-19)
+     slopcc, slopas and slopld also gain support for the other thread features Slopinux's
+     sources now use: `_Atomic`, the `__atomic_*` builtins, `__asm__` outside a function,
+     `__builtin_thread_pointer`, and in the assembler and linker the `%fs` register, the
+     `lock` prefix, `@tpoff`/`@gottpoff` and thread-local sections. sloplibc keeps using
+     them. Each feature is added in the pull request of the layer it belongs to and merged
+     upward, so that every pull request of the stack passes on its own.
+- **Parser (14b):**
+  - `_Atomic` is a qualifier in declaration specifiers: one more bit, `Q_ATOMIC`, in
+    `type->quals`, dumped as `_Atomic`. C17 6.2.5p27 and 6.7.3 keep atomic types apart
+    from the qualified ones; that difference is for semantic analysis.
+  - `__asm__ ( string-literal ) ;` at file scope is an `N_ASM` item of the translation
+    unit with only its template (GCC's "Basic Asm": no `%` substitution).
+  - `__builtin_trap`, `__builtin_thread_pointer`, `__atomic_load_n`, `__atomic_store_n`,
+    `__atomic_exchange_n`, `__atomic_compare_exchange_n`, `__atomic_add_fetch` and
+    `__atomic_sub_fetch` are entries of the builtin table (`slopcc/builtin.c`), parsed like
+    every other builtin with a fixed number of operands.
+  - `_Thread_local` already parsed; nothing changed.
+- **The agent's choices in the parser, awaiting the owners** (each the most conservative
+  reading: what the sources use is accepted, the rest is refused with a diagnostic):
+  - the `_Atomic ( type-name )` specifier (6.7.2.4) is refused; the alternative is to
+    accept it as the same atomic type;
+  - `_Atomic` after `*` or inside an array parameter's `[ ]` is refused; the alternative
+    is to accept atomic pointers;
+  - operands on an `__asm__` outside a function are refused; the alternative is to accept
+    them (GCC 16.2.1 does). Qualifiers there (`volatile`, `inline`, `goto`) are refused,
+    as in GCC;
+  - every other `__atomic_*` and `__sync_*` name stays undeclared; the alternative is the
+    whole family of GCC's documentation.
+- **Why:** refusing what no source uses keeps code out of slopcc that nothing would test,
+  and each refusal names the construct, so a source that starts to need one shows up as
+  an exact error.
+- **Consequences:** `slopcc-parse` reads every source again. Code generation for these
+  constructs belongs to the sub-items above (14d to 14h), which the second decision covers.
