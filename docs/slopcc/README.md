@@ -1079,8 +1079,8 @@ build). Nothing of 14d exists yet: no IR, no code generator, no `tests/slopcc/ru
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
 most conservative reading and recorded with its alternatives; none blocks 14d:
 
-- 14g (D-142, 40 numbered choices with alternatives; 12-23 added by the review round
-  of 2026-12-12, 24 and 25 on 2026-12-13, 26-34, the thread features, and 35-40, the review
+- 14g (D-142, 41 numbered choices with alternatives; 12-23 added by the review round
+  of 2026-12-12, 24 and 25 on 2026-12-13, 26-34, the thread features, and 35-41, the reviews
   of these, on 2026-12-19): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
   no DWARF); `-o` required, one input file, standard input not read; values that do
   not fit their field are errors, `.fill` values included (GNU `as` warns and
@@ -1103,7 +1103,8 @@ most conservative reading and recorded with its alternatives; none blocks 14d:
   (its review) `_GLOBAL_OFFSET_TABLE_` not defined by the file and not named where GNU `as`
   writes `GOTPC` relocations; constants used before their value, where GNU `as` writes
   relocations; `.size`, `.weak` and other types on common symbols; a second, different
-  visibility; `#NO_APP` as the first line.
+  visibility; `#NO_APP` as the first line; (the maintainer's review of 2026-12-19) an
+  assignment to `.`.
   Decided by the owners on 2026-12-13: no line limit (lines of any length within the
   64 MiB input, choice 22); 32-bit address registers stay refused by slopas, and slopcc
   refuses them in `__asm__`.
@@ -1608,6 +1609,10 @@ and `xadd` (`0f c0`, `0f c1`), in every operand size.
   A statement is labels (`name:`, numeric `0:` to `99:` referred to as `Nb`/`Nf`),
   then a directive, an instruction, `name = expression`, or nothing. A line may be as
   long as the input (the owners' decision of 2026-12-13, D-142 choice 22).
+- The location counter `.` can be read in every expression (`obj/dot-read.s`) but not
+  assigned: `. = .+8`, `.set ., 8` and `.equ ., 8` are refused with "assignment to . (the
+  location counter) is not supported" (D-142 choice 41, `err/dot-assign.s`), and so is
+  `.org`. Padding is written with `.zero`, `.skip` or an alignment directive.
 - Names: letters, digits, `_` and `.` (not `$`, which GNU `as` allows; D-142 choice
   16); mnemonics, registers and directives in lower case only. `.L` names are local
   labels that go into the
@@ -1691,7 +1696,7 @@ operand class or marked `XMM`, whatever the operands (`cvttsd2si (%rax), %eax` s
 | `.type` | `NAME, @function`, `@object`, `@notype`; only `@object` for a common symbol |
 | `.size` | `NAME, EXPRESSION` (once per symbol; checked also for a symbol that is not written; not for a common symbol, D-142 choice 38) |
 | `.comm` | `NAME, SIZE, ALIGNMENT`; after `.local` the symbol is allocated at the end of `.bss` |
-| `.set`, `.equ`, `NAME = EXPRESSION` | a constant or `symbol ± constant` (the symbol takes its target's type and size, as in GNU `as`); a difference only if it folds; constants used before their value is known are refused where D-142 choices 36 and 37 say |
+| `.set`, `.equ`, `NAME = EXPRESSION` | a constant or `symbol ± constant` (the symbol takes its target's type and size, as in GNU `as`); a difference only if it folds; constants used before their value is known are refused where D-142 choices 36 and 37 say; `.` cannot be assigned (choice 41) |
 | `.byte`, `.value`/`.short`/`.word`, `.long`/`.int`, `.quad` | expressions; values must fit (signed or unsigned); `x@dtpoff` in `.quad` only |
 | `.zero`, `.skip`/`.space` (`SIZE[, FILL]`), `.fill` (`REPEAT[, SIZE[, VALUE]]`) | constants; `.fill` writes at most 4 bytes of the value, then zeros, as GNU `as`, and the value must fit those bytes |
 | `.string`/`.asciz`, `.ascii`, `.base64` | string literals |
@@ -1923,7 +1928,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   With the thread features (2026-12-19): 6,862 checks, 0 failures with
   `SLOPAS_TEST_GAS=1` (40 s); with the fixes of their review, after the merge of 14c at
   `8f817d1e`: 6,468 checks, 6,962 with `SLOPAS_TEST_GAS=1`, 0 failures (34 s); with the
-  fixes of the second round: 6,600 checks, 7,142 with `SLOPAS_TEST_GAS=1`, 0 failures.
+  fixes of the second round: 6,600 checks, 7,142 with `SLOPAS_TEST_GAS=1`, 0 failures;
+  with assignments to `.` refused: 6,612 checks, 7,158 with `SLOPAS_TEST_GAS=1`, 0 failures.
 - `slopas-diff` after the merge with `main` that brought threads (2026-12-19): before the
   thread features 616 inputs (614 `gcc -S` runs, 2 `.S` files), 37 of them refused; with
   them PASS, 618 inputs (614 `gcc -S` runs, the 4 `.S` files), all the same, 595,644
@@ -1935,7 +1941,9 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   `1ff66870`, which brought assembly input for `slopcc -E` (D-214): 619 inputs, all the
   same, 602,125 instructions, 8,704,557 bytes, the four `.S` files all preprocessed by
   slopcc (until then `sigreturn.S` and `thread-start.S`, which write `$SLOP_SYS_clone`,
-  went through GCC's preprocessor).
+  went through GCC's preprocessor). After the merge of 14c at `ac94fe12` and with
+  assignments to `.` refused: 622 inputs, all the same, 611,945 instructions, 8,769,595
+  bytes.
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
