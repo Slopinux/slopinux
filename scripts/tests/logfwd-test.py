@@ -126,6 +126,11 @@ def main():
     server.listen(1)
     env = os.environ.copy()
     env["SLOPLOG_SOCKET_DIR"] = str(WORK)
+    recovered = subprocess.run([BIN, "recover", WORK], timeout=5,
+                               env={**env, "SLOPLOG_SOCKET_DIR": str(WORK / "absent")})
+    check("first burst after recovery drains without further drops", recovered.returncode == 0)
+    if recovered.returncode == 0:
+        server.accept()[0].close()
     process = subprocess.Popen([str(BIN)], cwd=ROOT, env=env,
                                stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)

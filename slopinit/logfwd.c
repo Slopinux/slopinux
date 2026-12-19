@@ -43,6 +43,8 @@ struct log_record {
 };
 
 static int log_fd = -1;
+static int pressure_connect_tried;
+static void flush_queue(void);
 static struct log_record *head;
 static struct log_record *tail;
 static size_t queued_bytes;
@@ -100,6 +102,7 @@ void logfwd_init(void)
     dropped_bytes = 0;
     unattributed_dropped = 0;
     log_fd = -1;
+    pressure_connect_tried = 0;
 }
 
 static void logfwd_connect(void)
@@ -205,10 +208,12 @@ void logfwd_record_identity(const char *service, int pid, const char *stream,
         total > LOG_QUEUE_MAX - queued_bytes) {
         /* One non-blocking flush can free this service's slot or the queue, so
          * a normal burst larger than its share still passes while the daemon
-         * is live. After an offline drop, leave reconnection to the next
-         * supervisor flush rather than opening a socket for every line. */
-        if (log_fd >= 0 || dropped_bytes == 0)
-            logfwd_flush();
+         * is live. Retry once per supervisor pass, not once per line. */
+        if (log_fd >= 0 || !pressure_connect_tried) {
+            if (log_fd < 0)
+                pressure_connect_tried = 1;
+            flush_queue();
+        }
         /* The flush may have freed or reassigned this slot. */
         budget = service_budget(service);
         if (budget == NULL || total > SERVICE_QUEUE_MAX - budget->bytes ||
@@ -331,6 +336,12 @@ static size_t build_drop_note(char *note, size_t cap)
 }
 
 void logfwd_flush(void)
+{
+    pressure_connect_tried = 0;
+    flush_queue();
+}
+
+static void flush_queue(void)
 {
     logfwd_connect();
     while (log_fd >= 0 && head != NULL) {

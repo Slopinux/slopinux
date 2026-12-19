@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -131,6 +132,18 @@ int main(int argc, char **argv)
     static const char payload[] = "0123456789abcdef";
     size_t dropped;
 
+    if (argc == 3 && strcmp(argv[1], "recover") == 0) {
+        static const char block[1024] = "burst";
+        logfwd_init();
+        for (int i = 0; i < 20; i++)
+            logfwd_record("svc", 42, "out", block, sizeof block);
+        logfwd_flush(); /* End the offline pass. */
+        if (!logfwd_test_dropped() || setenv("SLOPLOG_SOCKET_DIR", argv[2], 1))
+            return 1;
+        for (int i = 0; i < 20; i++)
+            logfwd_record("svc", 42, "out", block, sizeof block);
+        return logfwd_test_dropped() != 0 || wait_empty() != 0;
+    }
     if (argc > 1 && strcmp(argv[1], "offline") == 0) {
         logfwd_init();
         for (int i = 0; i < 16384; i++)

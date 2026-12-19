@@ -1462,8 +1462,8 @@ static void test_persistent_journal(void)
     /* Once PID 1 has reaped the daemon it waits two seconds (the logger unit's
      * restart_delay) before restarting it. Starting the outage unit now
      * (synchronously, so PID 1 stays inside the control handler and its restart
-     * timer cannot run) queues a service record and overflows the 64 KiB forwarding
-     * queue while the daemon is down (#163). */
+     * timer cannot run) queues a service record and exceeds the unit's 16 KiB
+     * share of the 64 KiB forwarding queue while the daemon is down (#163). */
     {
         int gone = 0;
 
