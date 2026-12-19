@@ -1017,39 +1017,53 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
-  §1 item 13; sloplibc's two `.S` files are accepted as they are, item 11; original C
+  §1 item 13; sloplibc's four `.S` files are accepted as they are, item 11; original C
   that slopcc can compile itself, items 3-4 and 24; deterministic output for the
   self-hosting fixed point, item 25). The numbered list at the end is the agent's
   choices, awaiting the owners.
 - **Problem:** sub-item 14g needs an assembler for everything slopcc emits and for
   sloplibc's `.S` files, whose objects GNU `ld` and `slopld` accept, that is byte-exact
   enough to be checked against GNU `as` and safe on hostile input.
-- **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64
-  subset that (1) sloplibc's two `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1
-  emits for every C source of every audited binary with the build's real options (511
-  `gcc -S` runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22
-  directives) and (3) the 14d code generator emits (its contract "What slopcc emits"
-  and its run-test programs). The instruction table (`slopcc/astab.c`, 423 rows) was
-  written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the mnemonics of
-  that survey, plus the forms of the same instructions with other operand sizes and
-  addressing; no table or code of another assembler was copied. Anything else is
-  refused with `FILE:LINE: error:` naming the construct, never assembled differently:
-  other mnemonics and operand combinations, segment registers and overrides, 32-bit
-  addressing, prefixes other than `rep` with `movs`/`stos` and `bsf` (the `tzcnt` encoding GCC writes
-  for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
-  relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
-  other section flags and types, subsections, character constants, comparison and
-  logical operators, adding two symbols, a `.set` of a difference that is not known
-  when it is read, and a section's name used as a symbol or a label (choice 25).
+- **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64 subset
+  that (1) sloplibc's four `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1 emits for
+  every C source of every audited binary with the build's real options (511 `gcc -S`
+  runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22 directives;
+  surveyed again on 2026-12-19 for the thread features of D-200) and (3) the 14d code
+  generator emits (its contract "What slopcc emits" and its run-test programs). The
+  instruction table (`slopcc/astab.c`, 427 rows) was written from the Intel SDM Vol. 2
+  and the AMD APM Vol. 3 for exactly the mnemonics of that survey, plus the forms of the
+  same instructions with other operand sizes and addressing; no table or code of another
+  assembler was copied. Anything else is refused with `FILE:LINE: error:` naming the
+  construct, never assembled differently: other mnemonics and operand combinations,
+  segment registers and overrides other than `%fs:` (choice 27), 32-bit addressing,
+  prefixes other than `lock` (choice 28) and `rep` with `movs`/`stos` and `bsf` (the
+  `tzcnt` encoding GCC writes for `__builtin_ctz`, added when the merge with `main`
+  brought the allocator), `.cfi_*`, `.loc`, `.file N`, relocation operators other than
+  the three of choice 29 (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), other
+  section flags and types, subsections, character constants, comparison and logical
+  operators, adding two symbols, a `.set` of a difference that is not known when it is
+  read, and a section's name used as a symbol or a label (choice 25).
 - **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
   choices where the manuals allow several encodings: the shortest immediate and
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
   register-register forms in GNU's direction, `xchg %eax,%eax` as `87 c0` (90 is `nop`
   in 64-bit mode) and `xchg %rax,%rax` as `90`, `R_X86_64_32` for the displacement of a
-  16- or 32-bit `lea`, `PLT32` for calls and jumps that name a symbol without an
-  addend, `PC32` with an addend and to sections. A `.set` alias of a label is resolved
+  16- or 32-bit `lea`, `PLT32` for a jump that names a symbol without an addend (`PC32`
+  if the symbol is a label of a mergeable section), `PLT32` for a call without an
+  addend unless its target was, at the call, a label or set to one and not yet global or
+  weak, `PC32` in every other case. A `.set` alias of a label is resolved
   as GNU resolves it: a local alias as the label's own position, a global or weak one
-  named in the relocation (review round of 2026-12-12).
+  named in the relocation (review round of 2026-12-12). A local alias of an undefined
+  symbol gives a relocation to that symbol with the alias's offset added; an alias of a
+  common symbol is an error, as in GNU `as` (review of 2026-12-19; before, the
+  relocation had no symbol).
+- **Relocations to labels:** against the section symbol plus offset, except where GNU
+  `as` names the symbol written in the operand: in thread-local sections always, in
+  mergeable ones for a PC-relative reference or one with a written addend (the offset of
+  a `.set` is none). A numeric label then has GNU's name, `.LN^BK` (the K-th label N),
+  and `.` has `L0^A`. A relocation to a symbol that is not written is an internal error
+  and gives no object (review of 2026-12-19; before, a numeric label and `.` lost their
+  symbol there, and a wrong object was written).
 - **Relaxation:** GNU `as`'s algorithm, so that the sizes agree: every jump to a label of
   the same section that is local starts short; passes go through the section in address
   order keeping the growth so far ("stretch"); a backward target uses its address of
@@ -1076,17 +1090,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   one `0x90` first when data came last in the section (also a data directive that
   writes no byte, `.skip 0` or `.ascii ""`, as GNU), and from 88 bytes of padding a
   `jmp` over the rest (rel8 up to 129 bytes, else rel32); zeros elsewhere; the maximum
-  skip as GNU.
+  skip as GNU. After the last line a mergeable section is filled in the same way up to
+  a multiple of the largest power of 2 that divides its entry size; its alignment does
+  not change, and an empty section stays empty.
 - **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
   in order of creation, each `.rela` after its section, `.note.gnu.property` with the
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
-  table when there are no symbols), symbols in GNU's order (file, locals by creation,
-  the section symbols that relocations use, the `.L` symbols that must be kept, then
-  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  table when there are no symbols), symbols in GNU's order (file, locals, then
+  globals; each by creation, the section symbols that relocations use with their section,
+  and a `.L` symbol or numeric label that a relocation names at the first directive that
+  names it, at the first `.set` or `=` with it on either side, the new symbol before its
+  target, or else at the first such relocation; in `.size f, .-g` the symbols of the
+  expression come before `f`), type and size of a `.set` alias copied from its
+  target as it is at the `.set`, and once more at the end of the input only for an alias
+  without an offset of a symbol that was undefined there, local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
   `.weak` symbol that nothing refers to is not written, also with `.type` or a
   visibility, while an undefined `.globl` one is written as a global undefined symbol,
   as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
-  one as well). The header
+  one as well). An undefined `.L` symbol that nothing relocates to is written only if
+  `.globl` or `.weak` names it. The header
   definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
@@ -1184,7 +1206,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       2.47, README §11 "Section names"): names whose type or flags GNU changes or
       completes (`.text`, `.data`, `.rodata`, `.bss` and their kin, `.note*`) are
       accepted only with the attributes GNU gives them, or without flags; names GNU
-      gives other types or uses for itself (`.init_array`, `.tdata`, `.rel*`, `.symtab`,
+      gives other types or uses for itself (`.init_array`, `.rel*`, `.symtab`,
       `.dynamic`, `.stab*`, `.gnu.lto_*`, …) are refused. Alternatives: GNU's behaviour
       (it completes the flags silently, warns about others, and changes the type).
   19. (new) Shift and rotate counts of 16-, 32- and 64-bit operands, `shld`/`shrd`,
@@ -1248,9 +1270,97 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       and with it an error; `.note.gnu.property`, written after the last line, is never
       one (an undefined symbol, as in GNU). No input of `slopas-diff`, no `.S` file of
       the tree and none of the captured 14i/14k assembly uses a section name this way.
+
+  Added on 2026-12-19 for the thread features (`_Thread_local` and the atomics, D-200).
+  Each takes what GCC's output for the build's own sources and sloplibc's `.S` files use
+  and refuses the rest; where a form is accepted, its bytes are GNU `as`'s:
+
+  26. (new) New instructions: `cmpxchg` and `xadd`, in the sizes `b w l q`. Refused:
+      `cmpxchg8b`, `cmpxchg16b`, `mfence` and the other fences, which no source
+      produces. Alternative: add their rows now.
+  27. (new) `%fs:` is the only segment override, and segment registers are no operands.
+      It is refused with a `%rip`-relative operand, with a symbol that has no `@tpoff`
+      (both would reach an address that is no thread-local variable), and with `lea`,
+      which ignores it (GNU `as` warns). Alternatives: `%gs:` and the other four
+      overrides; GNU's behaviour for the three refused uses.
+  28. (new) `lock` is accepted in the same statement before `adc`, `add`, `and`, `btc`,
+      `btr`, `bts`, `cmpxchg`, `dec`, `inc`, `neg`, `not`, `or`, `sbb`, `sub`, `xadd`,
+      `xchg` and `xor` with a memory destination (for `xchg` either operand), the
+      Intel SDM's list without `cmpxchg8b`/`cmpxchg16b`. `lock` alone in a statement
+      (`lock; xaddl …`) is refused. Alternative: GNU's behaviour, which accepts `lock`
+      as a statement of its own, before any instruction.
+  29. (new) Relocation operators, in lower case and directly after a symbol: `@tpoff` in
+      a sign-extended 32-bit field of an instruction (`R_X86_64_TPOFF32`); `@gottpoff`
+      in `movq` and `addq` from `x@gottpoff(%rip)` to a register (`R_X86_64_GOTTPOFF`,
+      the two forms of the psABI's initial-exec model); `@dtpoff` in `.quad` only
+      (`R_X86_64_DTPOFF64`), because the file-scope `__asm__` of
+      `tests/rust/optional-init.c` has it. Refused: `@dtpoff` everywhere else (also in
+      `.long`, which no source needs), `@tlsgd`, `@tlsld`, `@tpoff` in `.long`, `.quad`
+      and `movabsq`, `@PLT` and the rest, `x+4@tpoff`, upper case, and an operator on a
+      numeric label. Alternatives: the general-dynamic and local-dynamic models, which
+      a static executable never needs; GNU's other spellings.
+  30. (new) Symbol and operator must agree: a label of a TLS section used without an
+      operator is refused (GNU `as` writes an ordinary relocation to it), except as the
+      target of a `jmp` or conditional jump in the same section, if the label is not weak
+      (no relocation is needed; the bytes are GNU's). Refused is also an operator on a
+      constant, a common symbol, a function or a label outside the TLS
+      sections. `x@gottpoff(%rip)` inside the section that defines a local `x` is
+      refused too: GNU `as` writes the distance to `x` instead of the one to its GOT
+      slot, without a message. An undefined symbol may be used both with and without an
+      operator: nothing in the file says which is wrong, and the object is GNU's.
+      Alternative: GNU's behaviour.
+  31. (new) An input with one of the operators gives an object with the undefined global
+      symbol `_GLOBAL_OFFSET_TABLE_`, as GNU `as` writes it, although no relocation
+      refers to it; slopld ignores it when it is unused. Alternative: leave it out, which ends the
+      byte equality of the symbol table for every such object.
+  32. (new) `.tdata` and `.tbss` (or followed by `.…`) only with `"awT"` (`.tbss` with
+      `@nobits`); without flags, or with `"aw"`, they are refused, where GNU `as`
+      completes the flags silently. The flag `T` on any other name, `.tls_common` and
+      `.type x, @tls_object` are refused. Alternatives: GNU's behaviour; `T` on
+      any section name.
+  33. (new) `.pushsection` takes the arguments of `.section` without a subsection, at
+      most 64 deep; `.popsection` without a `.pushsection` is an error (GNU `as` warns).
+      `.previous` and `.subsection` stay refused. A file may end with sections pushed,
+      as with GNU `as`. Alternative: GNU's behaviour.
+  34. (new) A number may have one suffix `L`, because the system call numbers in
+      `slop_syscall.h` have it and `thread-start.S` uses them (`$11L`). Refused: `l`,
+      `U`, `UL`, `LL`, `ULL`, which GNU `as` ignores as well, and any suffix on the scale
+      factor of a memory operand (`(%rax,%rax,8L)`), which is no expression and where GNU
+      `as` accepts the `L`. Alternative: all of them.
+  35. (new, review of 2026-12-19; corrected in its second round) `_GLOBAL_OFFSET_TABLE_`
+      cannot be defined by the file: refused as a label, as the symbol of `.set`, `=` and
+      `.comm`, and in `.local`. A reference to it, also through a local `.set` alias, is
+      refused in a field of 4 or 8 bytes, where GNU `as` writes `R_X86_64_GOTPC32` or
+      `R_X86_64_GOTPC64`. Accepted, with GNU's ordinary relocations: the target of a
+      `call` or jump without an addend, a field of 1 or 2 bytes, and a TLS operator on
+      it. No input of `slopas-diff` names it. Alternative: write what GNU `as` writes
+      (the `GOTPC` relocations, which slopld then has to link, and the changed values and
+      types it gives a symbol of that name which the file defines).
+
+  Added in the second round of the review of 2026-12-19. No input of `slopas-diff` has
+  any of these forms. The alternative to each is to write what GNU `as` writes:
+
+  36. (new) A symbol set to another one that is only later set to a constant (`x = k`,
+      then `.set k, 1`) cannot be used in an expression after that: GNU `as` gives the
+      value in some places and in others a relocation to symbol 0.
+  37. (new) A global or weak constant, or a local symbol set to one, is refused in a
+      field that comes before the line giving its value (`.quad k` before `.set k, 1`
+      with `.globl k`): GNU `as` writes a relocation to the symbol. A local one is
+      accepted, and so is every constant after its value is known.
+  38. (new) Common symbols, also those of `.local` with `.comm`, in either order: no
+      `.size` (GNU `as` ignores it, except after a `.local` `.comm`, where it replaces
+      the size in the symbol table), no `.type` other than `@object` (GNU `as` refuses it after
+      `.comm`, ignores it before, and with `.local` writes it), no `.weak` (GNU `as`
+      refuses it too).
+  39. (new) A second visibility directive for a symbol with another visibility: GNU `as`
+      keeps the first one and warns.
+  40. (new) `#NO_APP` as the first line: GNU `as` then reads the file without removing
+      comments and spaces, for compilers that promise to write none. Elsewhere it is a
+      comment, as in GNU `as`.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
+
 ## D-143 — slopcc's floating point: constant expressions and code generation (Stage 8 #14e)
 
 *The number was given by the managing agent.*

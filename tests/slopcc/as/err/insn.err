@@ -1,8 +1,8 @@
 FILE:2: error: unknown or unsupported instruction bogus
-FILE:3: error: prefix lock is not supported here
+FILE:3: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
 FILE:4: error: prefix repne is not supported here
 FILE:5: error: rep is only supported with movs, stos and bsf
-FILE:6: error: unknown or unsupported register %fs
+FILE:6: error: unknown or unsupported register %gs
 FILE:7: error: address registers must be 64-bit general registers (32-bit addressing is not supported)
 FILE:8: error: %rsp cannot be an index register
 FILE:9: error: %rip cannot be used with an index register

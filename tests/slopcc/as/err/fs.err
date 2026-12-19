@@ -1,0 +1,19 @@
+FILE:2: error: unknown or unsupported register %gs
+FILE:3: error: unknown or unsupported register %fs
+FILE:4: error: unknown or unsupported register %fs
+FILE:5: error: unknown or unsupported register %fs
+FILE:6: error: only %fs can be a segment override
+FILE:7: error: expected a memory operand after %fs:
+FILE:8: error: expected a memory operand after %fs:
+FILE:9: error: expected a memory operand after %fs:
+FILE:10: error: an address in %fs can only use a symbol with @tpoff
+FILE:11: error: %fs with a %rip-relative address is not supported
+FILE:12: error: %fs with a %rip-relative address is not supported
+FILE:13: error: %fs with a %rip-relative address is not supported
+FILE:14: error: %fs has no effect on lea
+FILE:15: error: %fs has no effect on lea
+FILE:16: error: invalid or unsupported operands for jmp
+FILE:17: error: expected a memory operand after %fs:
+FILE:18: error: address registers must be 64-bit general registers (32-bit addressing is not supported)
+FILE:19: error: unknown or unsupported register %es
+FILE:20: error: unknown or unsupported register %fsx
