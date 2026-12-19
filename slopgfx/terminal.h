@@ -14,7 +14,7 @@ struct terminal {
     unsigned head, retained, offset;
     unsigned cols, rows, x, y, fg, bg, bold, hidden;
     unsigned mode, arg[12], index, private;
-    unsigned scalar, remaining, minimum;
+    unsigned scalar, remaining, minimum, can_combine;
 };
 
 void term_resize(struct terminal *t, unsigned width, unsigned height);

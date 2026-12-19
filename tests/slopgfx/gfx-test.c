@@ -964,6 +964,46 @@ static void test_terminal(void)
           t.grid[0][2].ch == '?' && t.grid[0][3].ch == '?' && t.grid[0][4].ch == '?' &&
           t.grid[0][5].ch == 'A' && t.grid[0][5].fg == 1,
           "invalid UTF-8 cannot swallow the following style escape");
+    FEED("\033[2J\033[H\033[0mZaz\u0307o\u0301łc\u0301 ge\u0328s\u0301la\u0328");
+    check(t.x == 12 && t.grid[0][2].ch == u'ż' && t.grid[0][3].ch == u'ó' &&
+          t.grid[0][5].ch == u'ć' && t.grid[0][8].ch == u'ę' &&
+          t.grid[0][9].ch == u'ś' && t.grid[0][11].ch == u'ą',
+          "decomposed Polish accents occupy the same twelve cells as Zażółć gęślą");
+    FEED("\rA\u0300E\u0302n\u0303u\u0308A\u030ac\u0327Z\u0301");
+    check(t.x == 7 && t.grid[0][0].ch == u'À' && t.grid[0][1].ch == u'Ê' &&
+          t.grid[0][2].ch == u'ñ' && t.grid[0][3].ch == u'ü' &&
+          t.grid[0][4].ch == u'Å' && t.grid[0][5].ch == u'ç' && t.grid[0][6].ch == u'Ź',
+          "grave, circumflex, tilde, diaeresis, ring, cedilla and acute compose");
+    FEED("\r\u0301x\u0301a\u0328\u0301");
+    check(t.x == 5 && t.grid[0][0].ch == '?' && t.grid[0][1].ch == 'x' &&
+          t.grid[0][2].ch == '?' && t.grid[0][3].ch == u'ą' && t.grid[0][4].ch == '?',
+          "unattached, unsupported and stacked accents use a visible fallback");
+    FEED("\rAe\b\u0301");
+    check(t.grid[0][0].ch == 'A' && t.grid[0][1].ch == '?',
+          "backspace prevents a stray mark from changing an earlier letter");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 80, 40);
+    FEED("abc\033[1;32;44me\xcc");
+    term_resize(&t, 56, 40);
+    FEED("\x81");
+    check(t.x == 4 && !t.y && !t.live[0].wrapped && t.grid[0][3].ch == u'é' &&
+          t.grid[0][3].fg == 10 && t.grid[0][3].bg == 4,
+          "split accent across resize preserves colour and pending wrap");
+    FEED("f\r\nX");
+    term_resize(&t, 80, 40);
+    check(t.grid[0][3].ch == u'é' && t.grid[0][4].ch == 'f' && t.grid[1][0].ch == 'X',
+          "composed margin character survives scrollback and reflow");
+    FEED("\033[HabcZ");
+    term_resize(&t, 56, 24);
+    FEED("\u0301");
+    check(!t.x && !t.y && t.retained && t.history[t.retained-1][3].ch == u'Ź' &&
+          t.grid[0][0].ch == 'f', "resize can leave the accent base in the last history row");
+    term_resize(&t, 80, 40);
+    FEED("\rabcZ");
+    term_resize(&t, 56, 40);
+    FEED("\u0307");
+    check(!t.x && t.y == 1 && t.grid[0][3].ch == u'Ż' && t.grid[1][0].ch == 'f',
+          "resize can leave the accent base on the preceding live row");
     memset(&t, 0, sizeof t);
     term_resize(&t, 56, 40);
     FEED("a \033[32młbcdef\r\nXY");

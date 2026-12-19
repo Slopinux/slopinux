@@ -1078,6 +1078,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
   Font checks distinguish each visible Latin-1 cell from the fallback and
   measure box joins, stroke widths, shading density and clipped blocks.
+  Feed decomposed accents across PTY reads and resizes, including when
+  the previous letter has moved into scrollback. Verify colour, delayed
+  wrap, unsupported combinations and interrupted pairs.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
@@ -1108,8 +1111,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   WM1–WM3 open a third counter and check focus on close, relaunch after
   the last exit, minimise and restore by number, fill the remaining four
   slots with PTYs and verify shell output survives a refused seventh launch.
-  Read a UTF-8 file in a 29-column PTY and check the wrapped `Ł2` pixels
-  before and after maximising the terminal. Send Shift+right Alt+L and
+  Read a UTF-8 file in a 29-column PTY and check that `e` + U+0301 fits
+  in column 29, `Ł2` wraps, and maximising rejoins `éŁ2`. Send Shift+right Alt+L and
   check the shell echoes `Ł` in its output. Check that the top stroke of
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify

@@ -126,13 +126,19 @@ separate PTYs. Use left Alt-Tab to switch between them.
   Backspace. Shift-Page Up and Shift-Page Down browse up to 256 lines.
   Typing returns to live output. Desktop shortcuts remain reserved.
 - UTF-8 output with printable ASCII, Latin-1 Supplement (U+00A0–00FF),
-  precomposed Polish letters and `← ↑ → ↓ ↔ ↕`. A non-breaking space
+  Polish letters and `← ↑ → ↓ ↔ ↕`. A non-breaking space
   occupies a blank cell; a soft hyphen is visible.
+- An ASCII letter immediately followed by one supported combining accent
+  occupies one cell, just like its precomposed form. For example, `a` +
+  U+0328 displays `ą`, `z` + U+0307 displays `ż`, and `e` + U+0301 displays
+  `é`. Supported accents are grave, acute, circumflex, tilde, dot above,
+  diaeresis, ring above, cedilla and ogonek where the resulting letter
+  exists in the font. A control or escape ends the pair.
 - Single-weight light, heavy and double box lines, corners and junctions
   (`┌─┐`, `┏━┓`, `╔═╗`) join across cell edges. All 32 Block Elements
   (U+2580–259F) are available, including `▁▂▃▄▅▆▇█` and `░▒▓`.
-  Unsupported characters use one `?` cell each; no combining marks or
-  double-width layout.
+  Unsupported characters, including extra or unattached combining marks,
+  use one `?` cell each. No double-width layout.
 - Hold right Alt (AltGr) with
   `a c e l n o s x z` for `ą ć ę ł ń ó ś ź ż`. Add Shift for capitals.
   For example, type `echo Łódź` and press Enter. Left Alt remains reserved

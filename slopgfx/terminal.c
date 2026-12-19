@@ -187,8 +187,58 @@ static void control(struct terminal *t, unsigned char c)
     }
 }
 
+/* Only pairs with a single glyph in terminal-font.c. Keep the existing
+ * cell, including its colours, and leave the cursor and wrap state alone. */
+static int combine(struct terminal *t, unsigned mark)
+{
+    static const struct {
+        uint16_t mark;
+        char bases[21];
+        uint16_t letters[21];
+    } pairs[] = {
+        {0x0300, "AEIOUaeiou", u"ÀÈÌÒÙàèìòù"},
+        {0x0301, "ACEINOSUYZaceinosuyz", u"ÁĆÉÍŃÓŚÚÝŹáćéíńóśúýź"},
+        {0x0302, "AEIOUaeiou", u"ÂÊÎÔÛâêîôû"},
+        {0x0303, "ANOano", u"ÃÑÕãñõ"},
+        {0x0307, "Zz", u"Żż"},
+        {0x0308, "AEIOUaeiouy", u"ÄËÏÖÜäëïöüÿ"},
+        {0x030a, "Aa", u"Åå"},
+        {0x0327, "Cc", u"Çç"},
+        {0x0328, "AEae", u"ĄĘąę"},
+    };
+    /* Reflow can move the cursor just past the base to column zero of
+     * the following row, even across the live grid/history boundary. */
+    struct cell *base;
+    if (t->x)
+        base = &t->grid[t->y][t->x-1];
+    else if (t->y && t->live[t->y-1].wrapped)
+        base = &t->grid[t->y-1][t->cols-1];
+    else {
+        unsigned last = (t->head+HISTORY-1)%HISTORY;
+        if (t->y || !t->retained || !t->past[last].wrapped)
+            return 0;
+        base = &t->history[last][t->cols-1];
+    }
+    for (unsigned i = 0; i < sizeof pairs/sizeof pairs[0]; i++)
+        if (pairs[i].mark == mark)
+            for (unsigned j = 0; j < sizeof pairs[i].bases && pairs[i].bases[j]; j++)
+                if (pairs[i].bases[j] == base->ch) {
+                    base->ch = pairs[i].letters[j];
+                    return 1;
+                }
+    return 0;
+}
+
 static void put(struct terminal *t, unsigned ch)
 {
+    if (ch >= 0x300 && ch <= 0x36f) {
+        if (t->can_combine && combine(t, ch)) {
+            t->can_combine = 0;
+            return;
+        }
+        ch = '?';
+    }
+    t->can_combine = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
     if (t->x == t->cols) {
         t->live[t->y].wrapped = 1;
         t->x = 0;
@@ -220,6 +270,8 @@ void term_feed(struct terminal *t, const unsigned char *data, size_t size)
             t->remaining = 0;
             put(t, '?');
         }
+        if (c < 32 || c == 127)
+            t->can_combine = 0;
         if (t->mode == STRING || t->mode == STRING_ESC) {
             if (c == 7 || (t->mode == STRING_ESC && c == '\\'))
                 t->mode = TEXT;

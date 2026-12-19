@@ -448,7 +448,7 @@ def desktop_test(console, qmp, width, height):
 
     def terminal_output(left, top, digits):
         shapes = {"Ł": [16, 18, 28, 24, 16, 31], "4": [2, 6, 10, 18, 31, 2],
-                  "2": [14, 17, 1, 2, 4, 31],
+                  "2": [14, 17, 1, 2, 4, 31], "é": [2, 4, 0, 14, 31, 16, 14],
                   "7": [31, 1, 2, 4, 8, 8], "6": [14, 16, 30, 17, 17, 14],
                   "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30]}
         deadline = min(console.deadline, time.monotonic()+4)
@@ -510,7 +510,7 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
     key("esc")
     finish(0)
-    console.type(b"echo " + b"4"*29 + "Ł2".encode() + b" >/gfxtext; echo " +
+    console.type(b"echo " + b"4"*28 + "e\u0301Ł2".encode() + b" >/gfxtext; echo " +
                  "┌─┐".encode() + b" >>/gfxtext; chmod 644 /gfxtext\n")
     start_clients(b" counter terminal")
     check("terminal shares a desktop with a counter",
@@ -525,9 +525,10 @@ def desktop_test(console, qmp, width, height):
           terminal_output(x-44, y+22, "24"))
     type_keys(*"cat ", "slash", *"gfxtext", "ret")
     check("UTF-8 output wraps after 29 columns", terminal_output(x-44, y+22, "Ł2"))
+    check("decomposed accent fits in column 29", terminal_output(x-44, y+22, "4"*28 + "é"))
     key("alt", "f10")
     check("maximise rejoins the wrapped Polish output",
-          terminal_output(6, 76, "4"*29 + "Ł2"))
+          terminal_output(6, 76, "4"*28 + "éŁ2"))
     qmp.screendump(COUNTER)
     ok, stride, _, pixels = ppm_pixels(COUNTER)
     def joined(row):

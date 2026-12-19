@@ -6,6 +6,22 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-203 — Compose supported Latin accents in terminal output
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-202.
+- **Problem:** a letter followed by a combining mark took two cells even
+  when the terminal had the equivalent accented glyph. At the margin this
+  also triggered a spurious wrap.
+- **Choice:** recognise the 67 canonical ASCII-letter/mark pairs covered by
+  the Latin-1 and Polish font. Replace the base glyph before deciding to
+  wrap. Keep its colours and position. Track eligibility across PTY reads
+  and resize, cancelling it on a control byte or escape. Locate the base
+  relative to the cursor after reflow, including a wrapped predecessor
+  in history. Do not retain pointers into movable screen storage.
+- **Why:** the existing cell format still suffices. No global normalisation,
+  combining stack or edits to the byte stream delivered to Slopsh. An
+  unsupported or unattached mark renders as one `?`, as before.
+
 ## D-202 — Terminal bitmaps and full-cell graphics
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-201.
