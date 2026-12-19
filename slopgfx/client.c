@@ -23,6 +23,7 @@ static int client_loop(const struct application *app)
     struct gfx_surface s = {pixels, CLIENT_W, CLIENT_H, CLIENT_W*4, 32,
                             {16,8}, {8,8}, {0,8}};
     unsigned state = 0, writable = 0;
+    unsigned focus = COUNTER_ACTIONS;
     uint32_t front = 0;
     for (uint32_t serial = 1; serial; serial++) {
         struct message m;
@@ -40,6 +41,8 @@ static int client_loop(const struct application *app)
             s.width = m.x;
             s.height = m.y;
             s.stride = m.x*4;
+        } else if (m.op == BUTTON_TAB && app->frame == counter_frame && m.x <= 1 && !m.y) {
+            focus = counter_focus(focus, state, m.x);
         } else if (m.op >= INVOKE && m.op <= INVOKE_LANGUAGE && app->frame == counter_frame) {
             /* The renderer grants only the selected counter an open pipe.
              * A stopped client can wake after revocation or the deadline. */
@@ -51,6 +54,8 @@ static int client_loop(const struct application *app)
                 remaining && remaining <= 10000 && !poll(&grant, 1, 0))
                 m = (struct message){ACTIVATE, serial, action, 0};
             /* Otherwise draw the unchanged state for this serial. */
+        } else if (m.op == ACTIVATE && !m.x && !m.y && focus < COUNTER_ACTIONS) {
+            m.x = focus;
         } else if (m.op == CLOSE && !m.x && !m.y) {
             return 0;
         } else if (!(app->frame == terminal_frame &&
@@ -60,8 +65,16 @@ static int client_loop(const struct application *app)
             return 1;
         int configure = m.op == CONFIGURE;
         s.pixels = pixels + writable*SLOT_BYTES;
-        if (app->frame(&s, m, &state) ||
-            channel_send(CHANNEL_FD, (struct message){COMMIT, serial, writable,
+        if (app->frame(&s, m, &state))
+            return 1;
+        if (focus < COUNTER_ACTIONS) {
+            struct ui_button b = counter_button(focus, state, s.width);
+            if (m.op == PRESS || !b.enabled)
+                focus = COUNTER_ACTIONS;
+            else
+                ui_focus_ring(&s, &b);
+        }
+        if (channel_send(CHANNEL_FD, (struct message){COMMIT, serial, writable,
                          app->frame == counter_frame ? state : 0}))
             return 1;
         if (front) {

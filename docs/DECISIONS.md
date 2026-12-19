@@ -201,6 +201,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-206 | Supervised keyboard image viewer | [slopgfx](slopgfx/DECISIONS.md) |
 | D-207 | PNG with fixed-workspace DEFLATE | [slopgfx](slopgfx/DECISIONS.md) |
 | D-208 | Shared buttons and scriptable Counter toggles | [slopgfx](slopgfx/DECISIONS.md) |
+| D-209 | Client-local button focus | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

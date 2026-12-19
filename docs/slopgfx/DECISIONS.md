@@ -6,6 +6,19 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-209 — Client-local button focus
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-208.
+- **Choice:** send Tab direction to the focused Counter via its ordered
+  input queue. Keep the selection in that client, outside the count and
+  toggle snapshot. Walk enabled buttons in visual order and paint an inset
+  outline after rendering. Enter and Space activate the selected action;
+  without a selection they increment. A pointer press clears the outline.
+- **Why:** window switching and button traversal are separate operations.
+  Scripts still address an exact ID even if the user selected another
+  button. A newly disabled selection is cleared, never silently redirected
+  to another enabled button.
+
 ## D-208 — Shared buttons and scriptable Counter toggles
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-180 and D-181.

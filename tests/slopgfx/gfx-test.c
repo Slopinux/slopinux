@@ -1529,6 +1529,20 @@ static void test_apps(void)
     struct ui_button pause = counter_button(PAUSE, 0, CLIENT_W);
     struct ui_button resume = counter_button(PAUSE, COUNTER_PL|COUNTER_PAUSED, 500);
     struct ui_button disabled = counter_button(INCREMENT, COUNTER_PAUSED, CLIENT_W);
+    check(counter_focus(COUNTER_ACTIONS, 0, 0) == PAUSE &&
+          counter_focus(COUNTER_ACTIONS, 0, 1) == INCREMENT &&
+          counter_focus(INCREMENT, 0, 0) == PAUSE &&
+          counter_focus(PAUSE, 0, 1) == INCREMENT,
+          "Tab and reverse Tab enter and wrap in visual order");
+    check(counter_focus(LANGUAGE, COUNTER_PAUSED, 0) == PAUSE &&
+          counter_focus(PAUSE, COUNTER_PAUSED, 1) == LANGUAGE,
+          "keyboard navigation skips disabled buttons in both directions");
+    ui_draw_button(&s, &pause);
+    ui_focus_ring(&s, &pause);
+    check(pixels[pause.y*CLIENT_W+pause.x] == 0xffffff &&
+          pixels[(pause.y+2)*CLIENT_W+pause.x+2] == pause.background &&
+          pixels[(pause.y+pause.height-1)*CLIENT_W+pause.x+pause.width-1] == 0xffffff,
+          "keyboard focus ring stays inside button bounds");
     check(!strcmp(pause.id, resume.id) && strcmp(pause.label, resume.label) &&
           ui_hit(&pause, pause.x, pause.y) && !ui_hit(&pause, pause.x+pause.width, pause.y) &&
           !ui_hit(&disabled, disabled.x, disabled.y),

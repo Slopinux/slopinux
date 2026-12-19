@@ -622,6 +622,17 @@ def desktop_test(console, qmp, width, height):
     key("ret")
     check("Enter works again after language change and resume",
           snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("tab")
+    key("spc")
+    check("Tab selects Pause and Space disables increment",
+          snapshot(COUNTER, [(x-154, y-4, (255,255,255)), (x-140, y+40, (100,116,139))]))
+    key("shift", "tab")
+    check("reverse Tab skips disabled increment and outlines language",
+          snapshot(COUNTER, [(x+6, y-4, (255,255,255))]))
+    key("tab")
+    key("ret")
+    check("Tab wraps to Resume and Enter restores the counter",
+          snapshot(COUNTER, [(x-154, y-4, (255,255,255)), (x-140, y+40, green)]))
     key("esc")
     finish(0)
     start_clients(b" --control 1 'slopui wait counter/main/increment --enabled && "

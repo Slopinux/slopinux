@@ -39,6 +39,19 @@ unsigned counter_apply(unsigned action, unsigned state)
     return state;
 }
 
+unsigned counter_focus(unsigned current, unsigned state, int reverse)
+{
+    /* Visual order: Pause, Language, Increment. */
+    if (current >= COUNTER_ACTIONS)
+        current = reverse ? PAUSE : INCREMENT;
+    for (unsigned i = 0; i < COUNTER_ACTIONS; i++) {
+        current = (current + (reverse ? COUNTER_ACTIONS-1 : 1)) % COUNTER_ACTIONS;
+        if (counter_button(current, state, CLIENT_W).enabled)
+            return current;
+    }
+    return COUNTER_ACTIONS;
+}
+
 int counter_frame(struct gfx_surface *s, struct message m, unsigned *state)
 {
     if (m.op == ACTIVATE) {

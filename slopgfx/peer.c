@@ -186,6 +186,10 @@ int peer_activate(struct peer *p)
 
 int peer_key(struct peer *p, unsigned code, unsigned mods)
 {
+    if (p->counter && code == 15)
+        return enqueue(p, (struct message){BUTTON_TAB,0,!!(mods & SHIFT_MASK),0});
+    if (p->counter && code == 57)
+        return peer_activate(p);
     if (p->terminal && (mods & SHIFT_MASK) && (code == 104 || code == 109))
         return enqueue(p, (struct message){TERM_SCROLL,0,code == 104,0});
     uint32_t bytes;
