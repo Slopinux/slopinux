@@ -2318,7 +2318,7 @@ passwd-test-ubsan-run: $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT) \
 	    PASSWD_TEST_BIN="$(PASSWD_TEST_UBSAN)" scripts/tests/passwd-test.sh
 
 sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
-                    $(RATELIMIT_TEST_UBSAN_AUDIT)
+                    $(RATELIMIT_TEST_UBSAN_AUDIT) $(LOGFWD_TEST_AUDIT)
 	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" \
 	    SLOPLOG_RATELIMIT_TEST="$(RATELIMIT_TEST_UBSAN)" \
 	    $(PYTHON) scripts/tests/sloplog-test.py
@@ -2393,11 +2393,13 @@ $(LOGFWD_TEST_IMPL): slopinit/logfwd.c
 	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplibc/src -Isloplog -c -o $@ $<
 
 $(LOGFWD_TEST): $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
+                $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o \
                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-logfwd-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
+	    $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o \
 	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LOGFWD_TEST_AUDIT): $(LOGFWD_TEST)
@@ -3145,7 +3147,7 @@ slopnet-fuzz: $(SLOPNET_PARSER_TEST_AUDIT)
 	@timeout 600 $(SLOPNET_PARSER_TEST) fuzz $(SLOPNET_FUZZ_CASES)
 
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
-              $(RATELIMIT_TEST_AUDIT)
+              $(RATELIMIT_TEST_AUDIT) $(LOGFWD_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
