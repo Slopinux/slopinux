@@ -639,12 +639,23 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
     key("esc")
     finish(0)
-    start_clients(b" --observe 2 'slopui inspect; slopui press counter/main/increment; "
+    start_clients(b" --control 1 'slopsh /etc/slop/counter.sl' counter", 1)
+    check("file script pauses, changes language and reads translated button",
+          console.wait_for(b"translated=+ Dodaj", 5))
+    check("script resumes, clicks three times and reads the committed value",
+          console.wait_for(b"result=3", 5) and snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 2 'slopui inspect; slopui click counter/main/pause; "
+                  b"echo pause-denied=$?; slopui press counter/main/increment; "
                   b"echo denied=$?; slopui wait counter/main/value --equals 8 --timeout-ms 50; "
                   b"echo timeout=$?'")
     check("read-only grant exposes roles but denies invocation",
           console.wait_for(b"counter/main/increment role=button enabled=1", 5) and
+          console.wait_for(b"counter/main/pause role=button enabled=1", 3) and
+          console.wait_for(b"counter/main/language role=button enabled=1", 3) and
           console.wait_for(b"counter/main/value role=value value=0", 3) and
+          console.wait_for(b"pause-denied=1", 3) and
           console.wait_for(b"slopui: denied", 3) and console.wait_for(b"denied=1", 3))
     check("unmet wait times out without mutating either counter",
           console.wait_for(b"slopui: timeout", 3) and console.wait_for(b"timeout=1", 3) and

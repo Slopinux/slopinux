@@ -6,6 +6,19 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-208 — Shared buttons and scriptable Counter toggles
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-180 and D-181.
+- **Choice:** share button drawing and hit testing between Counter and Palette.
+  Counter exports stable IDs for increment, pause/resume and language. Derive
+  their labels and enabled state from the committed snapshot. Use Slopsh for
+  scripts, `slopui get` for plain output and `click` as a synonym for `press`.
+- **Why:** scripts can loop, wait and read results without parsing screen
+  pixels or moving focus. The renderer and client reuse the same state
+  transition as physical clicks. Distinct private opcodes retain the generation
+  and deadline fields; only a matching committed transition counts as success.
+  Grants remain single-window and revocable. Palette has no script grant.
+
 ## D-207 — PNG with fixed-workspace DEFLATE
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-205.

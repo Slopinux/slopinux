@@ -224,9 +224,10 @@ timeout. A reply echoes the ID and returns the visible generation and
 snapshot. The renderer checks one pending request against the current
 frame before sleeping and again on events, with the earliest close,
 request or grant deadline limiting `poll`. No polling loop for changes.
-An authorised press uses INVOKE on the selected display channel with the
+An authorised press uses INVOKE, INVOKE_PAUSE or INVOKE_LANGUAGE on the selected display channel with the
 next frame serial, expected front serial and low word of the deadline.
-Only a matching committed increment completes the request successfully.
+Only a matching committed increment or toggle completes the request successfully.
+`slopui get` reads a single label or value from INSPECT (D-208).
 The client treats a revoked or expired invoke as an unchanged frame.
 F8 closes the grant and the script channel; no grant survives session exit.
 

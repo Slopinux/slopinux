@@ -1128,7 +1128,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
-  G6 runs `slopui` from Slopsh against the partially covered counter and
+  G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
+  clicks and read the committed label and value. Verify read-only denial
+  for pause and increment. Run `slopui` against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test
   stale generation, read-only denial, wait timeout, translation while paused,
   disabled press, wake on resume and F8 revocation including the panel marker.

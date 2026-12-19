@@ -238,6 +238,18 @@ Linux toolkit binaries inside the guest.
 
 ## Script a Counter
 
+Run the included Slopsh file at the graphics guest's serial prompt:
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/counter.sl' counter
+```
+
+It pauses the counter, waits for Increment to become disabled, switches
+language, reads `translated=+ Dodaj`, resumes and clicks three times.
+The final line is `result=3`. The same IDs work after resizing or translating.
+`click` and `press` are equivalent. `get` prints just the button label or
+numeric value, so a script can use `$(slopui get counter/main/value)`.
+
 Run these examples separately at the serial prompt. The quoted argument is
 a Slopsh command. The first example increments the rear window without
 changing focus; the second prints the front window's controls.
@@ -258,8 +270,12 @@ Within that script use one command at a time:
 
 ```sh
 slopui inspect
-slopui wait counter/main/increment --enabled
+slopui click counter/main/language
+slopui get counter/main/increment
+slopui click counter/main/pause
 slopui wait counter/main/increment --disabled
+slopui click counter/main/pause
+slopui wait counter/main/increment --enabled
 slopui press counter/main/increment
 slopui press counter/main/increment --generation 3
 slopui wait counter/main/value --equals 1 --timeout-ms 2000
@@ -369,7 +385,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (245 checks, including image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (250 checks, including image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

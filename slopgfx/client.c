@@ -6,6 +6,7 @@
 
 #include "app.h"
 #include "terminal.h"
+#include "widgets.h"
 
 static int client_loop(const struct application *app)
 {
@@ -39,15 +40,16 @@ static int client_loop(const struct application *app)
             s.width = m.x;
             s.height = m.y;
             s.stride = m.x*4;
-        } else if (m.op == INVOKE && app->frame == counter_frame) {
+        } else if (m.op >= INVOKE && m.op <= INVOKE_LANGUAGE && app->frame == counter_frame) {
             /* The renderer grants only the selected counter an open pipe.
              * A stopped client can wake after revocation or the deadline. */
             struct pollfd grant = {GRANT_FD, POLLIN, 0};
             int64_t now = milliseconds();
             uint32_t remaining = m.y - (uint32_t)now;
-            if (m.x == front && !(state & COUNTER_PAUSED) && now >= 0 &&
+            unsigned action = m.op-INVOKE;
+            if (m.x == front && counter_button(action, state, s.width).enabled && now >= 0 &&
                 remaining && remaining <= 10000 && !poll(&grant, 1, 0))
-                m.op = ACTIVATE;
+                m = (struct message){ACTIVATE, serial, action, 0};
             /* Otherwise draw the unchanged state for this serial. */
         } else if (m.op == CLOSE && !m.x && !m.y) {
             return 0;

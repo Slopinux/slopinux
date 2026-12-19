@@ -9,6 +9,10 @@
 #include <unistd.h>
 
 #include "ui.h"
+#include "widgets.h"
+
+_Static_assert(UI_PRESS_LANGUAGE-UI_PRESS+1 == COUNTER_ACTIONS &&
+               INVOKE_LANGUAGE-INVOKE+1 == COUNTER_ACTIONS, "button operation ranges");
 
 static void script(int fd, char *source)
 {
@@ -100,12 +104,12 @@ static void progress(struct automation *ui, int64_t now)
         reply(ui, m.op == UI_INSPECT && ui->writer < 0 ? UI_READ_ONLY : UI_DONE);
         return;
     }
-    if (m.op != UI_PRESS)
+    if (m.op < UI_PRESS)
         return;
+    unsigned action = m.op-UI_PRESS;
     if (ui->sent) {
         if (p->front_serial == ui->sent) {
-            unsigned expected = (ui->before & ~COUNTER_VALUE) |
-                                ((ui->before+1U) & COUNTER_VALUE);
+            unsigned expected = counter_apply(action, ui->before);
             reply(ui, p->snapshot == expected ? UI_DONE : UI_UNKNOWN);
         }
         return;
@@ -114,12 +118,12 @@ static void progress(struct automation *ui, int64_t now)
         reply(ui, UI_DENIED);
     else if (p->front_serial != m.x)
         reply(ui, UI_STALE);
-    else if (p->snapshot & COUNTER_PAUSED)
+    else if (!counter_button(action, p->snapshot, CLIENT_W).enabled)
         reply(ui, UI_DISABLED);
     else if (!p->waiting && !p->queued && !peer_resizing(p)) {
         /* Never queue an action behind physical input. The client checks
          * the frame generation, deadline and grant again before invoking. */
-        struct message invoke = {INVOKE, p->serial+1, m.x, (uint32_t)ui->deadline};
+        struct message invoke = {INVOKE+action, p->serial+1, m.x, (uint32_t)ui->deadline};
         if (!invoke.serial || channel_send(p->fd, invoke)) {
             reply(ui, UI_DENIED);
             return;
@@ -147,9 +151,9 @@ int ui_step(struct automation *ui, short events, int64_t now)
     if (events == POLLIN) {
         struct message m;
         if (ui->request.op || channel_read(ui->fd, &m, MSG_DONTWAIT) ||
-            m.op < UI_INSPECT || m.op > UI_PRESS || !m.y || m.y > 10000 ||
+            m.op < UI_INSPECT || m.op > UI_PRESS_LANGUAGE || !m.y || m.y > 10000 ||
             (m.op == UI_EQUALS && m.x > COUNTER_VALUE) ||
-            (m.op == UI_PRESS && !m.x) ||
+            (m.op >= UI_PRESS && !m.x) ||
             ((m.op == UI_INSPECT || m.op == UI_ENABLED || m.op == UI_PAUSED) && m.x)) {
             ui_revoke(ui);
             return -1;

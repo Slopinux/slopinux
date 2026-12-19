@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**SlopUI buttons (2026-12-19, D-208).** Counter and Palette share drawing
+and hit testing. Counter exposes increment, pause/resume and language to
+`slopui click` and `get` under the existing single-window grant. See the
+graphics overlay's `/etc/slop/counter.sl`. Both host variants passed 250
+checks each, including disabled hits and mismatched action acknowledgements.
+
 **Display G2e (2026-12-19, D-207).** Both image commands decode 8-bit,
 non-interlaced PNG with a fixed-workspace RFC 1950/1951 decoder. Supports
 all five colour types and filters, palette transparency, split IDAT and
@@ -9,6 +15,7 @@ alpha over the selected background. Normal and UBSan graphics builds
 passed 245 checks each; ELF audits, analysis (32 C sources), dependency
 and decision checks passed. A host cross-check against Python zlib passed
 500 independent streams and rejected each undersized output buffer.
+`run-tests` passed including 189 graphics checks on KVM (72.42 s).
 
 **Display G2d (2026-12-19, D-206).** `slopgfx view FILE [--background RRGGBB]`
 opens one BMP or PPM on supervised tty1. Fit and actual size are separate
@@ -5321,8 +5328,8 @@ audit intact.
    UTF-8 decoding and Polish input/output. D-202 added Latin-1, arrows,
    boxes and blocks; D-203 composes supported Latin accents. D-204 added
    PPM fitting and integer zoom. D-205 added BMP and image alpha. D-206
-   added a key-driven viewer and D-207 added PNG. Next: shared SlopUI controls
-   with stable script IDs, then clipboard and text editing, SlopFiles and
+   added a key-driven viewer and D-207 added PNG. D-208 added shared SlopUI
+   buttons with stable Counter IDs. Next: more scriptable controls, clipboard and text editing, SlopFiles and
    SlopPad, desktop polish, graphical login and settings (owner sequence).
    A killed `slopgfx` process can leave the VT in graphics mode. The default
    images do not load graphics modules or include `slopgfx`.

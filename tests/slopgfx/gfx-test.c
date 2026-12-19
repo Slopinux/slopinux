@@ -23,6 +23,7 @@
 #include "surface.h"
 #include "terminal.h"
 #include "viewer.h"
+#include "widgets.h"
 
 static int failures;
 static int checks;
@@ -1472,6 +1473,25 @@ static void test_grants(void)
     }
     check(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
           !WEXITSTATUS(status) && ok, "inspect and press recover after abandoned wait");
+    check(!channel_send(user[1], (struct message){UI_PRESS_PAUSE,22,6,100}) &&
+          ui_step(&ui, POLLIN, 270) == 100 && !channel_read(client[1], &m, MSG_DONTWAIT) &&
+          m.op == INVOKE_PAUSE && m.x == 6 && m.y == 370,
+          "scripted pause carries its own operation, generation and deadline");
+    p.front_serial = 7;
+    p.waiting = 0;
+    p.snapshot = 3;
+    check(ui_step(&ui, 0, 275) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_UNKNOWN, "an increment cannot acknowledge a scripted pause");
+    p.snapshot |= COUNTER_PAUSED;
+    check(!channel_send(user[1], (struct message){UI_PRESS_LANGUAGE,23,7,100}) &&
+          ui_step(&ui, POLLIN, 280) == 100 && !channel_read(client[1], &m, MSG_DONTWAIT) &&
+          m.op == INVOKE_LANGUAGE, "language remains scriptable while increment is disabled");
+    p.front_serial = 8;
+    p.waiting = 0;
+    p.snapshot |= COUNTER_PL;
+    check(ui_step(&ui, 0, 290) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_DONE && m.y == (COUNTER_PL|COUNTER_PAUSED|3),
+          "only the expected toggle snapshot acknowledges the click");
     struct pollfd read_end = {grant[0], POLLIN, 0};
     check(!poll(&read_end, 1, 0) && ui_step(&ui, 0, 900) < 0 &&
           poll(&read_end, 1, 0) == 1 && (read_end.revents & POLLHUP) &&
@@ -1506,6 +1526,13 @@ static void test_apps(void)
           !palette_frame(&s, (struct message){PRESS,2,64,151}, &state) && state == 5,
           "last swatch works and the gap between swatches is inert");
     unsigned value = 0;
+    struct ui_button pause = counter_button(PAUSE, 0, CLIENT_W);
+    struct ui_button resume = counter_button(PAUSE, COUNTER_PL|COUNTER_PAUSED, 500);
+    struct ui_button disabled = counter_button(INCREMENT, COUNTER_PAUSED, CLIENT_W);
+    check(!strcmp(pause.id, resume.id) && strcmp(pause.label, resume.label) &&
+          ui_hit(&pause, pause.x, pause.y) && !ui_hit(&pause, pause.x+pause.width, pause.y) &&
+          !ui_hit(&disabled, disabled.x, disabled.y),
+          "button identity survives resize and translation; hit tests exclude disabled controls");
     check(!counter_frame(&s, (struct message){PRESS,1,200,70}, &value) &&
           !strcmp(counter_label(value), "+ Dodaj") &&
           !counter_frame(&s, (struct message){PRESS,2,40,120}, &value) &&
