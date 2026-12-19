@@ -21,6 +21,9 @@ second state. Using discovery alone also lost a needed provider during upgrade.
 Host tests passed: unit 7,465 checks, core 11,689 commands, HTTP repository 868,
 HTTPS repository 766, Clippy (library, CLI, unit) and decision checks. QEMU
 `run-test-spam-unit`, `run-test-spam-core` and `run-test-spam-repo` passed.
+Root CI caught the missing-state test restoring a 0644 file as 0600. The
+fixture now moves the original out and back, preserving ownership and mode;
+the four focused provider and removal cases passed as an ordinary user.
 
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,

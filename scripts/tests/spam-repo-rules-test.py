@@ -135,11 +135,13 @@ def remove_unrelated(s):
         s.value(st, "install", s.archive(name), "--key", s.c["key"])
     entry = listing(st)["repositories"][1]
     path = st / "repositories" / (entry["state"] + ".json")
-    saved = path.read_bytes()
-    path.unlink()
-    assert s.value(st, "remove", "zed2")["changed"]
-    path.write_bytes(saved)
-    path.chmod(0o600)
+    # Preserve the scope's owner and mode (0644 as root, 0600 as a user).
+    saved = st / "missing-repository-state"
+    path.rename(saved)
+    try:
+        assert s.value(st, "remove", "zed2")["changed"]
+    finally:
+        saved.rename(path)
     s.publish(first[0], "existing", packages=packages + [(s.archive("vcap"), "p/vcap")], version=2)
     s.value(st, "update")
     assert s.value(st, "check")["ok"]
