@@ -1,0 +1,165 @@
+/* A single script and one selected Counter, with no public endpoint. */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "ui.h"
+
+static void script(int fd, char *source)
+{
+    char *args[] = {"slopsh", "-c", source, NULL};
+    char *env[] = {"PATH=/bin", NULL};
+    sigset_t empty;
+    int input = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, UI_FD+1);
+    if (input < 0 || copy < 0)
+        _exit(126);
+    int in = dup2(input, 0);
+    if (in < 0)
+        _exit(126);
+    int channel = dup2(copy, UI_FD);
+    int status = 126;
+    if (channel >= 0) {
+        if (!close_range(3, UI_FD-1, 0) && !close_range(UI_FD+1, UINT32_MAX, 0) &&
+            !sigemptyset(&empty) && !sigprocmask(SIG_SETMASK, &empty, NULL) &&
+            !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
+            !prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0)) {
+            execve("/bin/slopsh", args, env);
+            status = 127;
+        }
+        (void)close(channel);
+    }
+    (void)close(in);
+    _exit(status);
+}
+
+int ui_start(struct automation *ui, const struct session *session, struct peer peers[2])
+{
+    if (!session->script)
+        return 0;
+    int pair[2];
+    int64_t now = milliseconds();
+    if (now < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
+        return -1;
+    ui->fd = pair[0];
+    ui->expires = now + 30000;
+    ui->target = &peers[session->target-1];
+    ui->pid = fork();
+    if (!ui->pid)
+        script(pair[1], session->script);
+    (void)close(pair[1]);
+    return ui->pid < 0 ? -1 : 0;
+}
+
+void ui_revoke(struct automation *ui)
+{
+    if (ui->writer >= 0)
+        (void)close(ui->writer);
+    if (ui->fd >= 0)
+        (void)close(ui->fd);
+    ui->writer = ui->fd = -1;
+}
+
+void ui_stop(struct automation *ui)
+{
+    ui_revoke(ui);
+    if (ui->pid > 0 && (!kill(ui->pid, SIGKILL) || errno == ESRCH)) {
+        while (waitpid(ui->pid, NULL, 0) < 0 && errno == EINTR)
+            continue;
+    }
+}
+
+static void reply(struct automation *ui, unsigned op)
+{
+    struct peer *p = ui->target;
+    struct message response = {op, ui->request.serial, p->front_serial, p->snapshot};
+    ui->request.op = ui->sent = 0;
+    if (channel_send(ui->fd, response))
+        ui_revoke(ui);
+}
+
+static void progress(struct automation *ui, int64_t now)
+{
+    struct message m = ui->request;
+    struct peer *p = ui->target;
+    if (now >= ui->deadline) {
+        reply(ui, ui->sent ? UI_UNKNOWN : UI_TIMEOUT);
+        return;
+    }
+    if (!p->front_serial)
+        return;
+    if (m.op == UI_INSPECT ||
+        (m.op == UI_ENABLED && !(p->snapshot & COUNTER_PAUSED)) ||
+        (m.op == UI_PAUSED && (p->snapshot & COUNTER_PAUSED)) ||
+        (m.op == UI_EQUALS && (p->snapshot & COUNTER_VALUE) == m.x)) {
+        reply(ui, m.op == UI_INSPECT && ui->writer < 0 ? UI_READ_ONLY : UI_DONE);
+        return;
+    }
+    if (m.op != UI_PRESS)
+        return;
+    if (ui->sent) {
+        if (p->front_serial == ui->sent) {
+            unsigned expected = (ui->before & ~COUNTER_VALUE) |
+                                ((ui->before+1U) & COUNTER_VALUE);
+            reply(ui, p->snapshot == expected ? UI_DONE : UI_UNKNOWN);
+        }
+        return;
+    }
+    if (ui->writer < 0)
+        reply(ui, UI_DENIED);
+    else if (p->front_serial != m.x)
+        reply(ui, UI_STALE);
+    else if (p->snapshot & COUNTER_PAUSED)
+        reply(ui, UI_DISABLED);
+    else if (!p->waiting && !p->queued && !peer_resizing(p)) {
+        /* Never queue an action behind physical input. The client checks
+         * the frame generation, deadline and grant again before invoking. */
+        struct message invoke = {INVOKE, p->serial+1, m.x, (uint32_t)ui->deadline};
+        if (!invoke.serial || channel_send(p->fd, invoke)) {
+            reply(ui, UI_DENIED);
+            return;
+        }
+        ui->before = p->snapshot;
+        ui->sent = p->serial = invoke.serial;
+        p->waiting = 1;
+    }
+}
+
+/* Run once per poll turn. No polling timer: wake on commits or deadlines. */
+int ui_step(struct automation *ui, short events, int64_t now)
+{
+    if (ui->pid > 0 && waitpid(ui->pid, NULL, WNOHANG) == ui->pid) {
+        ui->pid = 0;
+        ui_revoke(ui);
+    }
+    if (ui->fd < 0)
+        return -1;
+    if (now < 0 || now >= ui->expires || ui->target->fd < 0 ||
+        ui->target->close_by || (events && events != POLLIN)) {
+        ui_revoke(ui);
+        return -1;
+    }
+    if (events == POLLIN) {
+        struct message m;
+        if (ui->request.op || channel_read(ui->fd, &m, MSG_DONTWAIT) ||
+            m.op < UI_INSPECT || m.op > UI_PRESS || !m.y || m.y > 10000 ||
+            (m.op == UI_EQUALS && m.x > COUNTER_VALUE) ||
+            (m.op == UI_PRESS && !m.x) ||
+            ((m.op == UI_INSPECT || m.op == UI_ENABLED || m.op == UI_PAUSED) && m.x)) {
+            ui_revoke(ui);
+            return -1;
+        }
+        ui->request = m;
+        ui->deadline = now + m.y;
+        if (ui->deadline > ui->expires)
+            ui->deadline = ui->expires;
+    }
+    if (ui->request.op)
+        progress(ui, now);
+    return ui->fd < 0 ? -1 : (int)((ui->request.op ? ui->deadline : ui->expires) - now);
+}

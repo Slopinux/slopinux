@@ -31,8 +31,30 @@ mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 STDIN_FILE=$TMP/stdin.txt
 
 # A hung test (for example a stream list turned into a cycle) must fail, not stall
-# make check. One run takes well under a second.
-RUN_TIMEOUT=60
+# make check. Each build's per-run limit follows D-191 (D-081's rule on the slow
+# D-070 host): 4x the slowest measured run, rounded up to 30 s with a 60 s minimum.
+# Measured there: default 1-3 s, UBSan 1-2 s, debug 79-86 s, UBSan-debug 213-216 s.
+# RUN_TIMEOUT=N (command line or environment) overrides every run.
+RUN_TIMEOUT=${RUN_TIMEOUT:-}
+case "$RUN_TIMEOUT" in
+    '') ;;
+    *[!0-9]*|0*)
+        echo "libc-test: RUN_TIMEOUT must be a positive integer" >&2
+        exit 2
+        ;;
+esac
+
+limit_for_tag() {
+    if [ -n "$RUN_TIMEOUT" ]; then
+        echo "$RUN_TIMEOUT"
+        return
+    fi
+    case "$1" in
+        debug) echo 360 ;;
+        ubsan-debug) echo 870 ;;
+        *) echo 60 ;;
+    esac
+}
 printf 'slop-stdin\nline 2\n' >"$STDIN_FILE" || exit 1
 
 fail() {
@@ -70,7 +92,7 @@ run_one() {
     shift
     fresh_dir
     (cd "$TMP/$tag-$label.d" &&
-     timeout "$RUN_TIMEOUT" env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@") \
+     timeout "$run_timeout" env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@") \
         <"$STDIN_FILE" \
         >"$TMP/$tag-$label.out" 2>"$TMP/$tag-$label.err"
     status=$?
@@ -112,7 +134,7 @@ check_stdout() {
 # A large fread from stdin reads directly into the caller's buffer; it must still flush
 # the pending prompt first.
 run_stdin_fread() {
-    timeout "$RUN_TIMEOUT" "$bin" slop-stdin-fread <"$STDIN_FILE" \
+    timeout "$run_timeout" "$bin" slop-stdin-fread <"$STDIN_FILE" \
         >"$TMP/$tag-fread.out" 2>"$TMP/$tag-fread.err"
     status=$?
     echo "$tag stdin-fread: exit $status" >>"$log"
@@ -136,7 +158,7 @@ check_mode() {
     shift 3
     # The outer subshell exits normally with the inner status, so the calling shell
     # prints no "Aborted" notice; any notice it prints itself goes to the log.
-    ( (ulimit -c 0; timeout "$RUN_TIMEOUT" "$@" "$bin" "$mode") </dev/null \
+    ( (ulimit -c 0; timeout "$run_timeout" "$@" "$bin" "$mode") </dev/null \
         >"$TMP/$tag-$mode.out" 2>"$TMP/$tag-$mode.err"
       inner=$?
       exit "$inner" ) 2>>"$log"
@@ -155,6 +177,8 @@ run_termination() {
     # [registers] runs, is the newest and runs right after it.
     check_mode slop-exit 3 '[buffered][registers][late][second][first]'
     check_mode slop-exit-return 5 '[returned][first]'
+    check_mode slop-parallel-exit 0 'TLS:32'
+    check_mode slop-last-thread 0 'last:done'
     check_mode slop-abort 134 ''
     check_mode slop-abort-blocked 134 ''
     # An inherited SIG_IGN for SIGABRT must not stop abort.
@@ -163,7 +187,7 @@ run_termination() {
 
 # stderr is unbuffered: formatted text reaches fd 2 before a later raw write.
 run_stderr_order() {
-    timeout "$RUN_TIMEOUT" "$bin" slop-stderr-order </dev/null >"$TMP/$tag-stderr.out" 2>"$TMP/$tag-stderr.err"
+    timeout "$run_timeout" "$bin" slop-stderr-order </dev/null >"$TMP/$tag-stderr.out" 2>"$TMP/$tag-stderr.err"
     status=$?
     echo "$tag stderr-order: exit $status" >>"$log"
     if [ "$status" -ne 0 ]; then
@@ -181,7 +205,7 @@ run_limited() {
         fresh_dir
         (ulimit -v 32768
          cd "$TMP/$tag-limited.d" || exit 1
-         timeout "$RUN_TIMEOUT" env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes \
+         timeout "$run_timeout" env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes \
              SLOP_TEST_MALLOC_LIMIT=1 \
              "$bin" slop-argv-sentinel) <"$STDIN_FILE" \
             >"$TMP/$tag-limited.out" 2>"$TMP/$tag-limited.err"
@@ -210,6 +234,8 @@ run_limited() {
 run_suite() {
     bin=$1
     tag=$2
+    run_timeout=$(limit_for_tag "$tag")
+    echo "$tag per-run timeout: ${run_timeout}s" >>"$log"
 
     if [ ! -x "$bin" ]; then
         fail "$tag: $bin is missing or not executable"
