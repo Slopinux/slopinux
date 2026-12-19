@@ -1,0 +1,2 @@
+int abcd = LONG_NAME;
+int x = 42 + "ab";

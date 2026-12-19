@@ -1,0 +1,36 @@
+/* The thread features Slopinux's sources use (D-200): _Thread_local, the _Atomic
+ * qualifier, the __atomic_* builtins, the thread pointer, a trap and file-scope asm. */
+__asm__(".pushsection .rodata\n.balign 8\ntls_index: .quad 1, tls_probe@dtpoff\n.popsection");
+__asm("nop" "\n" "nop");
+typedef unsigned long uintptr_t;
+enum state { IDLE, READING };
+static _Thread_local int tls_probe = 42;
+static _Thread_local struct { int next; char *keys[4]; } slots;
+extern _Thread_local struct file *running;
+_Alignas(64) static _Thread_local volatile unsigned char image[] = { 23, 0, 91 };
+static _Atomic uintptr_t guard;
+uintptr_t const _Atomic volatile order_free;
+typedef _Atomic int atomic_int;
+atomic_int named;
+const atomic_int const_named;
+struct file { _Atomic enum state state; int lock; _Atomic int *counter; };
+static void (*hook)(void);
+void flush(void);
+int use(struct file *f, unsigned long *word)
+{
+    static _Thread_local char *next;
+    extern _Thread_local int other;
+    int expected = 0;
+    void (*h)(void) = __atomic_load_n(&hook, 2);
+
+    __atomic_store_n(&hook, flush, 3);
+    if (__atomic_compare_exchange_n(&f->lock, &expected, 1, 0, 2, 0))
+        return __atomic_exchange_n(&f->lock, 2, 2);
+    f->state = READING;
+    guard = (uintptr_t)next - 1;
+    while (__atomic_add_fetch(word, 1, 0) != __atomic_sub_fetch(word, 1UL, 4))
+        ;
+    if (h == 0)
+        __builtin_trap();
+    return f->state == IDLE && __builtin_thread_pointer() != (void *)guard;
+}

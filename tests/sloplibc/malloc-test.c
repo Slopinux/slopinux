@@ -786,6 +786,7 @@ static int tail(const char *mode)
 struct slot {
     unsigned char *p;
     size_t size;
+    size_t align;
     unsigned long seed;
 };
 
@@ -793,6 +794,14 @@ static struct slot *slots;
 static unsigned long nslots;
 static unsigned long d_enomem;
 static unsigned long d_calls;
+static unsigned long d_aligned;
+
+static size_t pick_align(void)
+{
+    static const size_t aligns[] = {8, 16, 32, 64, 128, 256, 512, 1024, 4096};
+
+    return aligns[rng() % (sizeof aligns / sizeof aligns[0])];
+}
 
 static size_t pick_size(unsigned long maxsize)
 {
@@ -859,14 +868,17 @@ static void check_enomem(size_t size)
         fail("allocation failed although the heap could grow", size);
 }
 
-static void check_new(const unsigned char *p, size_t size, unsigned long self)
+static void check_new(const unsigned char *p, size_t size, unsigned long self,
+                      size_t align)
 {
     unsigned long base;
     unsigned long end;
     unsigned long a = (unsigned long)p;
     unsigned long i;
 
-    if ((a & 15UL) != 0)
+    if (align < 16)
+        align = 16;
+    if ((a & (align - 1)) != 0)
         fail("misaligned block", a);
     slop_malloc_test_heap(&base, &end);
     if (a < base || a > end || size > end - a)
@@ -914,11 +926,65 @@ static void d_alloc(unsigned long k, unsigned long maxsize, int zero)
         check_enomem(size);
         return;
     }
-    check_new(p, size, k);
+    check_new(p, size, k, 16);
     if (zero && !zeroed(p, size))
         fail("calloc did not zero", size);
     s->p = p;
     s->size = size;
+    s->align = 16;
+    s->seed = rng();
+    fill(p, size, s->seed);
+}
+
+/* A failed posix_memalign returns ENOMEM and leaves errno and *out unchanged. */
+static void check_enomem_aligned(size_t size, size_t align)
+{
+    unsigned long base;
+    unsigned long end;
+    unsigned long need = area_of(size);
+
+    if (align > 16)
+        need += BLOCK_HDR + align;
+    d_enomem++;
+    if (slop_malloc_test_largest_free() >= must_fit(need))
+        fail("aligned allocation failed although a free block fits", size);
+    slop_malloc_test_heap(&base, &end);
+    if (slop_malloc_test_brk_limit == 0)
+        fail("aligned allocation failed without a brk limit", size);
+    else if (end - base + need + HEADER_MAX + PAGE <= slop_malloc_test_brk_limit)
+        fail("aligned allocation failed although the heap could grow", size);
+}
+
+static void d_alloc_aligned(unsigned long k, unsigned long maxsize)
+{
+    struct slot *s = &slots[k];
+    size_t align = pick_align();
+    size_t size = pick_size(maxsize);
+    void *p = (void *)1;
+    int rc;
+
+    errno = 0;
+    rc = posix_memalign(&p, align, size);
+    d_calls++;
+    d_aligned++;
+    if (rc != 0) {
+        if (rc != ENOMEM)
+            fail("posix_memalign returned an unexpected error", (unsigned long)rc);
+        if (errno != 0)
+            fail("posix_memalign changed errno", (unsigned long)errno);
+        if (p != (void *)1)
+            fail("failed posix_memalign changed the output", (unsigned long)p);
+        check_enomem_aligned(size, align);
+        return;
+    }
+    if (p == NULL || (unsigned long)p % align != 0) {
+        fail("posix_memalign returned an unaligned or null block", (unsigned long)p);
+        return;
+    }
+    check_new(p, size, k, align);
+    s->p = p;
+    s->size = size;
+    s->align = align;
     s->seed = rng();
     fill(p, size, s->seed);
 }
@@ -938,11 +1004,12 @@ static void d_realloc(unsigned long k, unsigned long maxsize)
             fail("failed realloc changed the old block", size);
         return;
     }
-    check_new(p, size, k);
+    check_new(p, size, k, 16);
     if (!intact(p, s->size, size, s->seed))
         fail("realloc lost contents", size);
     s->p = p;
     s->size = size;
+    s->align = 16;
     s->seed = rng();
     fill(p, size, s->seed);
 }
@@ -973,9 +1040,9 @@ static int diff(unsigned long seed, unsigned long n, unsigned long maxsize,
                 if (malloc(0) != NULL)
                     fail("malloc(0) returned a block", 0);
                 d_calls++;
-            } else if (r < 20) {
+            } else if (r < 16) {
                 d_alloc(k, maxsize, 1);
-            } else if (r < 35) {
+            } else if (r < 28) {
                 /* realloc(NULL, n) allocates. */
                 struct slot *s = &slots[k];
                 size_t size = pick_size(maxsize);
@@ -987,12 +1054,15 @@ static int diff(unsigned long seed, unsigned long n, unsigned long maxsize,
                 if (p == NULL) {
                     check_enomem(size);
                 } else {
-                    check_new(p, size, k);
+                    check_new(p, size, k, 16);
                     s->p = p;
                     s->size = size;
+                    s->align = 16;
                     s->seed = rng();
                     fill(p, size, s->seed);
                 }
+            } else if (r < 44) {
+                d_alloc_aligned(k, maxsize);
             } else {
                 d_alloc(k, maxsize, 0);
             }
@@ -1033,6 +1103,8 @@ static int diff(unsigned long seed, unsigned long n, unsigned long maxsize,
     out_num(steps);
     out(" calls=");
     out_num(d_calls);
+    out(" aligned=");
+    out_num(d_aligned);
     out(" enomem=");
     out_num(d_enomem);
     out(" maxcall=");

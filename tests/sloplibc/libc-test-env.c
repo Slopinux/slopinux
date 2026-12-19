@@ -12,10 +12,49 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "env.h"
 #include "libc-test.h"
 #include "thread.h"
+
+/* libc-test links with -Wl,--wrap=free so the environment cleanup can observe the
+ * exact retired entry being released in a forked child as well as on worker exit. */
+extern void __real_free(void *ptr);
+static void *watched_entry;
+static int watched_freed;
+
+void __wrap_free(void *ptr)
+{
+    if (ptr != NULL && ptr == watched_entry) {
+        watched_freed++;
+        watched_entry = NULL;
+    }
+    __real_free(ptr);
+}
+
+struct retire_wait {
+    const char *value;
+    int ready;
+    int release;
+};
+
+static void *pin_retired(void *arg)
+{
+    struct retire_wait *w = arg;
+    const struct timespec tick = {0, 1000000};
+    const char *old = getenv("SLOP_RETIRED");
+
+    if (old != w->value)
+        return NULL;
+    __atomic_store_n(&w->ready, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&w->release, __ATOMIC_ACQUIRE)) {
+        if (nanosleep(&tick, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    return arg;
+}
 
 static void *replace_env(void *arg)
 {
@@ -65,6 +104,53 @@ static void test_env_lifetime(void)
     expect(now != NULL && strcmp(now, "after!") == 0, "new lookup sees replacement");
     expect(unsetenv("SLOP_SHARED") == 0 && unsetenv("SLOP_COPY") == 0,
            "clean up shared variables");
+}
+
+static void test_env_fork_cleanup(void)
+{
+    static const char name[] = "SLOP_RETIRED";
+    struct slop_thread t = {0};
+    struct retire_wait w = {0};
+    void *result = NULL;
+    int status = 0;
+    pid_t pid;
+
+    expect(unsetenv(name) == 0 && setenv(name, "before", 1) == 0,
+           "prepare the retired environment entry");
+    w.value = slop_getenv_locked(name);
+    if (w.value == NULL) {
+        expect(0, "look up the retired environment entry");
+        return;
+    }
+    watched_entry = (char *)w.value - (sizeof name); /* "NAME=" prefix: 12 + 1 */
+    watched_freed = 0;
+    if (slop_thread_start(&t, pin_retired, &w) != 0) {
+        expect(0, "start environment pin worker");
+        watched_entry = NULL;
+        return;
+    }
+    while (!__atomic_load_n(&w.ready, __ATOMIC_ACQUIRE)) {
+        const struct timespec tick = {0, 1000000};
+
+        if (nanosleep(&tick, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    expect(setenv(name, "after", 1) == 0 && watched_freed == 0,
+           "retired environment entry stays while a worker pins it");
+    pid = fork();
+    if (pid == 0)
+        _exit(watched_freed == 1 ? 0 : 1);
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0,
+           "fork child frees the retired environment entry of another thread");
+    expect(watched_freed == 0, "parent keeps the retired entry until its pinner exits");
+    __atomic_store_n(&w.release, 1, __ATOMIC_RELEASE);
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    expect(result == &w && watched_freed == 1,
+           "worker exit frees the retired environment entry");
+    expect(unsetenv(name) == 0 && getenv(name) == NULL, "remove the retired test variable");
+    watched_entry = NULL;
 }
 
 static size_t count_env(void)
@@ -278,6 +364,7 @@ void test_env(void)
     test_getenv();
     test_setenv();
     test_env_lifetime();
+    test_env_fork_cleanup();
     test_errors();
     test_replaced_environ();
     test_enomem();

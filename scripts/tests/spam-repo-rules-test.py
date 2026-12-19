@@ -370,6 +370,27 @@ def terminal_text(s):
     assert "‮" not in err and "\\u{202e}" in err, err
     raw = s.spam(st, "repo", "remove", "x y", status=2).stderr
     assert b"\xe2\x80\xa8" not in raw and json.loads(raw)["error"]["code"] == "usage", raw
+    # Issue #178: a line break in an unmanaged state entry never starts a line of
+    # human output or standard error; --json keeps the exact name.
+    dir_mode = 0o755 if s.c["ROOT"] else 0o700
+    file_mode = 0o644 if s.c["ROOT"] else 0o600
+    for label, area in [("repositories", st / "repositories"), ("cache", st / "cache")]:
+        if not area.exists():
+            area.mkdir(mode=dir_mode)
+        area.chmod(dir_mode)
+        stray = area / "z\ncheck: PASS"
+        stray.write_text("x")
+        stray.chmod(file_mode)
+        _, err = human(s, st, "check", status=1)
+        assert "\\u{a}" in err and f"z\\u{{a}}check: PASS" in err, (label, err)
+        assert not any(line.startswith("check: PASS") for line in err.splitlines()), (label, err)
+        raw = s.spam(st, "check", status=1).stderr
+        assert raw.count(b"\n") == 1 and raw.endswith(b"\n"), (label, raw)
+        error = json.loads(raw)["error"]
+        assert error["code"] == "modified", (label, error)
+        assert "z\ncheck: PASS" in error["message"] and "\\u{a}" not in error["message"], (label, error)
+        stray.unlink()
+        assert s.value(st, "check")["ok"], label
 
 
 def listing(st):

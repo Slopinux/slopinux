@@ -1,0 +1,15 @@
+/* IR of memory: pointer arithmetic scaled by the element size, pointer difference,
+ * a bit-field read and compound assignment, a structure copy and zeroing, a
+ * narrowing store, an unsigned char load. */
+struct s { unsigned lo : 4, hi : 12; long arr[2]; };
+
+long f(struct s *p, struct s *q, long *e, unsigned char *c)
+{
+    struct s t = { 0 };
+
+    p->hi += 3;
+    *q = *p;
+    t = *q;
+    *c = (unsigned char)(t.hi + *c);
+    return (e + 2) - e + p->lo + t.arr[1];
+}
