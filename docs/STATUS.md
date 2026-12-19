@@ -12,7 +12,7 @@ valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,6
 of the sources and 478 of the cases equal to GCC's, 222 wrong programs rejected by both),
 `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
 `slopcc-parse-test` (450), `slopcc-parse` (347 runs, 71,781 types), `slopcc-parse-fuzz`
-(12,000 inputs), `slopcc-test` (422), `slopcc-diff` (347 runs, 4 objects),
+(12,000 inputs), `slopcc-test` (422), `slopcc-diff` (350 runs with `main` merged, 4 objects),
 `slopcc-fuzz`, `object-deps-test` and `decisions-check`, all after 14a's assembly input
 (D-214) came in; `-fanalyzer` on the changed analysis sources before that.
 `-fsyntax-only` and `--dump-types` refuse a `.S` file. `slopcc-sema-fuzz` also found a
