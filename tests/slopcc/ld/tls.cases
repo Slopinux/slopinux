@@ -1,0 +1,731 @@
+# Thread-local storage (tests/slopcc/test_ld.py; docs/slopcc/README.md §12, "Thread-local
+# storage"): .tdata and .tbss, the PT_TLS segment, symbol values, R_X86_64_TPOFF32 and
+# R_X86_64_GOTTPOFF with its rewrite. The programs written in assembly set up no thread
+# pointer and only compute with the offsets, which do not depend on the layout's
+# addresses; the C programs use sloplibc's start file, which does (static-tls.c).
+
+### tls-basic
+# Both sections, both relocation types, local and global symbols. The segment is 0x15
+# bytes, rounded up to 0x18: t1 is at -0x18, t2 at -0x14, z1 at -0x10, z2 at -8.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov t2@gottpoff(%rip), %rdi
+	lea z2@tpoff(%rdi), %rdi
+	neg %edi
+	mov $60, %eax
+	syscall
+	movl $1, %fs:t1@tpoff+2
+	.section .tdata,"awT",@progbits
+	.balign 4
+t1:	.long 0x11223344
+	.globl t2
+t2:	.long 0x55667788
+	.size t2, 4
+	.section .tbss,"awT",@nobits
+	.balign 8
+	.globl z1
+z1:	.zero 8
+	.size z1, 8
+z2:	.zero 5
+	.data
+d:	.quad 1
+	.bss
+b:	.zero 8
+--- slopld -o out a.o
+--- run
+--- symbols
+--- map
+--- show t1 4
+--- show t2 4
+--- show _start 14
+>>>
+status 0
+exit 28
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x23 memsz 0x23 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x10 memsz 0x18 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x8 memsz 0x15 align 0x8
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x23 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x8 align 8
+.tbss NOBITS AWT addr 0x402008 offset 0x2008 size 0xd align 8
+.data PROGBITS AW addr 0x402008 offset 0x2008 size 0x8 align 1
+.bss NOBITS AW addr 0x402010 offset 0x2010 size 0x8 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2010 size 0xc0 align 8 link 7 info 5 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x20d0 size 0x18 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x20e8 size 0x39 align 1
+symbol LOCAL TLS z2 .tbss 0x10 size 0
+symbol LOCAL TLS t1 .tdata 0x0 size 0
+symbol LOCAL NOTYPE d .data 0x402008 size 0
+symbol LOCAL NOTYPE b .bss 0x402010 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL TLS t2 .tdata 0x4 size 4
+symbol GLOBAL TLS z1 .tbss 0x8 size 8
+show t1 0x11223344
+show t2 0x55667788
+show _start 0xfffffff8bf8d48ffffffecc7c748
+map:
+Archive member included to satisfy reference by file (symbol)
+
+
+Discarded input sections
+
+ .note.gnu.property
+                0x0000000000000000       0x30 a.o
+
+Linker script and memory map
+
+LOAD a.o
+
+.text           0x0000000000401000       0x23
+ .text          0x0000000000401000       0x23 a.o
+                0x0000000000401000                _start
+
+.tdata          0x0000000000402000        0x8
+ .tdata         0x0000000000402000        0x8 a.o
+                0x0000000000402004                t2
+
+.tbss           0x0000000000402008        0xd
+ .tbss          0x0000000000402008        0xd a.o
+                0x0000000000402008                z1
+
+.data           0x0000000000402008        0x8
+ .data          0x0000000000402008        0x8 a.o
+
+.bss            0x0000000000402010        0x8
+ .bss           0x0000000000402010        0x8 a.o
+
+### tls-registers
+# The rewrite of mov and add for every register, %rsp and %r12 apart for add. GNU ld's
+# link of the same object is checked against the same expected bytes.
+=== a.s
+	.text
+	.globl _start
+_start:
+	xor %edi, %edi
+	mov x@gottpoff(%rip), %rax
+	sub %rax, %rdi
+	mov x@gottpoff(%rip), %r15
+	sub %r15, %rdi
+	xor %ebx, %ebx
+	add x@gottpoff(%rip), %rbx
+	sub %rbx, %rdi
+	xor %r9d, %r9d
+	add x@gottpoff(%rip), %r9
+	sub %r9, %rdi
+	xor %r12d, %r12d
+	add x@gottpoff(%rip), %r12
+	sub %r12, %rdi
+	mov $60, %eax
+	syscall
+	.irp r, rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15
+	mov x@gottpoff(%rip), %\r
+	add x@gottpoff(%rip), %\r
+	.endr
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+--- run
+--- brief
+>>>
+status 0
+exit 40
+
+### tls-alignment
+# The segment has the larger alignment of the two sections, here .tbss's: 1 byte, 63 of
+# padding and 65 bytes, which the thread pointer rounds up to 192.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $t@tpoff, %rdi
+	add $192, %rdi
+	mov $z@tpoff, %rsi
+	add $192, %rsi
+	lea (%rdi,%rsi), %edi
+	mov $60, %eax
+	syscall
+	.section .tdata,"awT",@progbits
+t:	.byte 7
+	.section .tbss,"awT",@nobits
+	.balign 64
+z:	.zero 65
+	.data
+	.balign 16
+	.quad 3
+--- slopld -o out a.o
+--- run
+--- symbols
+>>>
+status 0
+exit 64
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x26 memsz 0x26 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x18 memsz 0x18 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x1 memsz 0x81 align 0x40
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x26 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x1 align 64
+.tbss NOBITS AWT addr 0x402040 offset 0x2040 size 0x41 align 64
+.data PROGBITS AW addr 0x402010 offset 0x2010 size 0x8 align 16
+.symtab SYMTAB - addr 0x0 offset 0x2018 size 0x60 align 8 link 6 info 3 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2078 size 0xc align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2084 size 0x34 align 1
+symbol LOCAL TLS t .tdata 0x0 size 0
+symbol LOCAL TLS z .tbss 0x40 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+
+### tls-alignment-above-page
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $t@tpoff + 8192, %rdi
+	add $z@tpoff + 8192 - 16, %rdi
+	mov $60, %eax
+	syscall
+	.section .tdata,"awT",@progbits
+	.balign 8192
+t:	.byte 7
+	.section .tbss,"awT",@nobits
+	.balign 16
+z:	.zero 1
+--- slopld -o out a.o
+--- run
+>>>
+status 0
+exit 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x15 memsz 0x15 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x1 memsz 0x1 align 0x2000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x1 memsz 0x11 align 0x2000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x15 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x1 align 8192
+.tbss NOBITS AWT addr 0x402010 offset 0x2010 size 0x1 align 16
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x60 align 8 link 5 info 3 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2068 size 0xc align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2074 size 0x2e align 1
+
+### tls-tbss-only
+# No writable LOAD segment; PT_TLS has no file bytes.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $z@tpoff, %rdi
+	neg %edi
+	mov $60, %eax
+	syscall
+	.section .tbss,"awT",@nobits
+	.balign 32
+	.zero 3
+z:	.zero 1
+--- slopld -o out a.o
+--- run
+>>>
+status 0
+exit 29
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x10 memsz 0x10 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x4 align 0x20
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x10 align 1
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x4 align 32
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x48 align 8 link 4 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1058 size 0xa align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1062 size 0x27 align 1
+
+### tls-tbss-overlaps-data
+# .tbss takes no addresses in the program: .data starts where it does.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov d(%rip), %edi
+	mov $60, %eax
+	syscall
+	.section .tbss,"awT",@nobits
+z:	.zero 0x3000
+	.data
+d:	.long 9
+	.bss
+	.zero 4
+--- slopld -o out a.o
+--- run
+>>>
+status 0
+exit 9
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0xd memsz 0xd align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x4 memsz 0x8 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x3000 align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0xd align 1
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x3000 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x4 align 1
+.bss NOBITS AW addr 0x402004 offset 0x2004 size 0x4 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x60 align 8 link 6 info 3 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2068 size 0xc align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2074 size 0x32 align 1
+
+### tls-empty-section
+# An empty thread-local section still makes a segment, so that its symbol has an offset.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $z@tpoff, %rdi
+	mov $60, %eax
+	syscall
+	.section .tbss,"awT",@nobits
+z:
+--- slopld -o out a.o
+--- symbols
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0xe memsz 0xe align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x0 align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0xe align 1
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x0 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1010 size 0x48 align 8 link 4 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1058 size 0xa align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1062 size 0x27 align 1
+symbol LOCAL TLS z .tbss 0x0 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+
+### tls-empty-sections-without-symbols
+# The same segment and headers when nothing is defined in them.
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.section .tdata,"awT",@progbits
+	.section .tbss,"awT",@nobits
+--- slopld -o out a.o
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x1 memsz 0x1 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x0 align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x1 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x1001 size 0x0 align 1
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x0 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1008 size 0x30 align 8 link 5 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1038 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1040 size 0x2e align 1
+
+### tls-named-sections
+# .tdata.NAME and .tbss.NAME, in link order.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $c@tpoff, %rdi
+	sub $a@tpoff, %rdi
+	mov $60, %eax
+	syscall
+	.section .tdata.a,"awT",@progbits
+a:	.long 1
+	.section .tbss.c,"awT",@nobits
+c:	.zero 4
+=== b.s
+	.section .tdata.b,"awT",@progbits
+	.long 2
+--- slopld -o out a.o b.o
+--- run
+--- brief
+>>>
+status 0
+exit 8
+
+### tls-address-in-image
+# An initial image can hold addresses of ordinary symbols.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.section .tdata,"awT",@progbits
+	.balign 8
+	.globl p
+p:	.quad d + 4
+	.data
+	.globl d
+d:	.quad 0
+--- slopld -o out a.o
+--- run
+--- show p 8
+>>>
+status 0
+exit 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x10 memsz 0x10 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x8 memsz 0x8 align 0x8
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x8 align 8
+.data PROGBITS AW addr 0x402008 offset 0x2008 size 0x8 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2010 size 0x60 align 8 link 5 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2070 size 0xc align 1
+.shstrtab STRTAB - addr 0x0 offset 0x207c size 0x2e align 1
+show p 0x40200c
+
+### tls-through-archive
+# A thread-local reference links the member that defines it; the member needs another.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov first@gottpoff(%rip), %rdi
+	neg %edi
+	mov $60, %eax
+	syscall
+=== m1.s
+	.text
+	mov $second@tpoff, %rax
+	.section .tdata,"awT",@progbits
+	.globl first
+first:	.quad 1
+=== m2.s
+	.section .tbss,"awT",@nobits
+	.globl second
+second:	.zero 16
+=== m3.s
+	.section .tbss,"awT",@nobits
+	.globl unused
+unused:	.zero 64
+=== lib.a: sloparc m3.o m2.o m1.o
+--- slopld -o out a.o lib.a
+--- run
+--- symbols
+>>>
+status 0
+exit 24
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x17 memsz 0x17 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x8 memsz 0x8 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x8 memsz 0x18 align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x17 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x8 align 1
+.tbss NOBITS AWT addr 0x402008 offset 0x2008 size 0x10 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x60 align 8 link 5 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2068 size 0x15 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x207d size 0x2e align 1
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL TLS first .tdata 0x0 size 0
+symbol GLOBAL TLS second .tbss 0x8 size 0
+
+### tls-weak-and-hidden
+# w is b.o's strong definition; h becomes local.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $w@tpoff, %rdi
+	sub $h@tpoff, %rdi
+	mov $60, %eax
+	syscall
+	.section .tdata,"awT",@progbits
+	.weak w
+w:	.long 1
+=== b.s
+	.section .tdata,"awT",@progbits
+	.globl h
+	.hidden h
+h:	.long 2
+	.globl w
+w:	.long 3
+--- slopld -o out a.o b.o
+--- symbols
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x15 memsz 0x15 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0xc memsz 0xc align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0xc memsz 0xc align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x15 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0xc align 1
+.symtab SYMTAB - addr 0x0 offset 0x2010 size 0x60 align 8 link 4 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2070 size 0xc align 1
+.shstrtab STRTAB - addr 0x0 offset 0x207c size 0x28 align 1
+symbol LOCAL TLS h .tdata 0x4 size 0 hidden
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL TLS w .tdata 0x8 size 0
+
+### tls-tpoff32-limits
+# x is at -8: the largest and the smallest value of the field.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $60, %eax
+	xor %edi, %edi
+	syscall
+	.data
+	.globl top, bottom
+top:	.long x@tpoff + 0x80000007
+bottom:	.long x@tpoff - 0x7ffffff8
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+--- show top 4
+--- show bottom 4
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x9 memsz 0x9 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x8 memsz 0x8 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x8 align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x9 align 1
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x8 align 1
+.data PROGBITS AW addr 0x402000 offset 0x2000 size 0x8 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x78 align 8 link 5 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2080 size 0x15 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2095 size 0x2d align 1
+show top 0x7fffffff
+show bottom 0x80000000
+
+### tls-tpoff32-too-large
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.long x@tpoff + 0x80000008
+	.long x@tpoff - 0x7ffffff9
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_TPOFF32 against x: thread pointer offset does not fit in 32 bits
+slopld: error: a.o: section .data, offset 0x4: R_X86_64_TPOFF32 against x: thread pointer offset does not fit in 32 bits
+
+### tls-segment-too-large
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.section .tbss,"awT",@nobits
+	.zero 0x7fffffff
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the output does not fit below address 0x80000000
+
+### tls-segment-too-large-in-sum
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.section .tbss,"awT",@nobits
+	.zero 0x7fffffffffffffff
+=== b.s
+	.section .tbss,"awT",@nobits
+	.zero 0x7fffffffffffffff
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: the output does not fit below address 0x80000000
+
+### tls-other-models
+# The code sequences of the other TLS models and the 64-bit offset: no Slopinux object
+# contains them.
+=== a.s
+	.text
+	.globl _start
+_start:
+	lea x@tlsgd(%rip), %rdi
+	lea x@tlsld(%rip), %rdi
+	lea x@dtpoff(%rax), %rdi
+	movabs $x@tpoff, %rax
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .text, offset 0x3: R_X86_64_TLSGD against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0xa: R_X86_64_TLSLD against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x11: R_X86_64_DTPOFF32 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x17: R_X86_64_TPOFF64 against x: relocation type not supported
+
+### tls-gottpoff-addend
+# The addend would choose another entry of the table (the instruction forms that have no
+# local-exec form are in test_ld.py: the assembler refuses them).
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov x@gottpoff+8(%rip), %rax
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .text, offset 0x3: R_X86_64_GOTTPOFF against x: an addend other than -4 is not supported
+
+### tls-got-symbol
+# GNU as refers to _GLOBAL_OFFSET_TABLE_ in every object with a thread-local relocation
+# (every case here); a relocation that uses it is refused.
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.quad _GLOBAL_OFFSET_TABLE_
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_GOTPC64 against _GLOBAL_OFFSET_TABLE_: relocation type not supported
+
+### tls-reference-to-ordinary
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $x@tpoff, %rax
+=== b.s
+	.data
+	.globl x
+x:	.quad 0
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: symbol x is thread-local here, but it is not in b.o, which defines it
+
+### tls-ordinary-reference
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov x(%rip), %rax
+=== b.s
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o b.o
+>>>
+status 1
+slopld: error: a.o: symbol x is not thread-local here, but it is in b.o, which defines it
+
+### tls-address-relocation
+# The address of a thread-local symbol is not a link-time value.
+=== a.s
+	.text
+	.globl _start
+_start:
+	lea x(%rip), %rax
+	mov $x, %eax
+	.data
+	.quad x
+	.quad .tbss
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .text, offset 0x3: R_X86_64_PC32 against x: the symbol is thread-local, the relocation is not
+slopld: error: a.o: section .text, offset 0x8: R_X86_64_32 against x: the symbol is thread-local, the relocation is not
+slopld: error: a.o: section .data, offset 0x0: R_X86_64_64 against x: the symbol is thread-local, the relocation is not
+slopld: error: a.o: section .data, offset 0x8: R_X86_64_64 against .tbss: the symbol is thread-local, the relocation is not
+
+### tls-c-program
+# C thread-local objects of every kind, through sloplibc's start file: initialised,
+# zero-initialised, aligned above the default, static, in a function, defined in another
+# object and in an archive, with an address as its value; and errno.
+=== main.c.in
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+
+extern _Thread_local int in_object;
+extern _Thread_local long in_archive[4];
+_Thread_local int zero;
+static _Thread_local char text[6] = "tls\n";
+_Alignas(256) static _Thread_local unsigned char wide[3] = { 1, 2, 3 };
+static const char hello[] = "address\n";
+static _Thread_local const char *where = hello;
+int bump(void);
+
+static int counter(void)
+{
+    static _Thread_local int n = 5;
+
+    return ++n;
+}
+
+int main(void)
+{
+    int bad = 0;
+
+    bad |= (in_object != 11) << 0;
+    bad |= (in_archive[0] != 0 || in_archive[3] != 0) << 1;
+    bad |= (zero != 0) << 2;
+    bad |= ((uintptr_t)wide % 256 != 0 || wide[0] + wide[1] + wide[2] != 6) << 3;
+    bad |= (counter() != 6 || counter() != 7) << 4;
+    in_object = 20;
+    in_archive[3] = 2;
+    bad |= (bump() != 23 || in_object != 21 || in_archive[3] != 2) << 5;
+    errno = ERANGE;
+    zero = 3;
+    bad |= (errno != ERANGE || zero != 3 || wide[2] != 3) << 6;
+    if (bad != 0)
+        return bad;
+    if (fputs(text, stdout) < 0 || fputs(where, stdout) < 0 || fflush(stdout) != 0)
+        return 1;
+    return 42;
+}
+=== other.c.in
+_Thread_local int in_object = 11;
+extern _Thread_local long in_archive[4];
+int bump(void);
+
+int bump(void)
+{
+    in_object++;
+    return in_object + (int)in_archive[3];
+}
+=== member.c.in
+_Thread_local long in_archive[4];
+=== lib.a: sloparc member.o
+--- slopld -static -o out $LIBC_START main.o other.o lib.a $LIBC
+--- run
+--- brief
+>>>
+status 0
+exit 42
+stdout b'tls\naddress\n'

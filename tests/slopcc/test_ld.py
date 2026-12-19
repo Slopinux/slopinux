@@ -194,10 +194,10 @@ def prepare(case, d):
 
 FLAG_NAMES = ((elfread.SHF_ALLOC, "A"), (elfread.SHF_WRITE, "W"),
               (elfread.SHF_EXECINSTR, "X"), (elfread.SHF_MERGE, "M"),
-              (elfread.SHF_STRINGS, "S"))
+              (elfread.SHF_STRINGS, "S"), (elfread.SHF_TLS, "T"))
 SHT_NAMES = {1: "PROGBITS", 2: "SYMTAB", 3: "STRTAB", 8: "NOBITS"}
 BIND_NAMES = {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}
-TYPE_NAMES = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE"}
+TYPE_NAMES = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE", 6: "TLS"}
 VIS_NAMES = {0: "", 1: " internal", 2: " hidden", 3: " protected"}
 
 
@@ -210,8 +210,8 @@ def describe(b, case, exit_line, mapfile):
         return "\n".join(["status 0"] + exit_line) + "\n"
     out = ["entry %#x" % b.entry]
     for p in b.phdrs:
-        kind = "LOAD" if p.type == elfread.PT_LOAD else (
-            "GNU_STACK" if p.type == elfread.PT_GNU_STACK else "type %#x" % p.type)
+        kind = {elfread.PT_LOAD: "LOAD", elfread.PT_TLS: "TLS",
+                elfread.PT_GNU_STACK: "GNU_STACK"}.get(p.type, "type %#x" % p.type)
         out.append("%s %s offset %#x vaddr %#x filesz %#x memsz %#x align %#x"
                    % (kind, pflags(p.flags), p.offset, p.vaddr, p.filesz, p.memsz, p.align))
     for s in b.sections[1:]:
@@ -237,7 +237,7 @@ def describe(b, case, exit_line, mapfile):
         if y is None:
             out.append("show %s: no such symbol" % label)
         else:
-            out.append("show %s %#x" % (label, int.from_bytes(b.read(y.value, size), "little")))
+            out.append("show %s %#x" % (label, int.from_bytes(b.read(b.address(y), size), "little")))
     if case.map:
         with open(mapfile, encoding="utf-8") as f:
             out.append("map:")
@@ -285,13 +285,15 @@ def gnu_link(args, d, gnu):
     return run(cmd, d)
 
 
-def compare_with_gnu(b, smap, gnu):
+def compare_with_gnu(b, smap, gnu, d):
     """What a run's outcome rests on, compared from the outputs' bytes without running
     either: the same archive members linked (the maps' "Archive member included" lists)
     and the same global symbols (name, type, binding, size, and whether undefined,
     absolute or defined in a section: GNU ld moves a symbol of an empty section into
     another one; GNU ld's own __bss_start, _edata and _end apart, and the type and size
-    of a common symbol replaced by an untyped definition of size 0, D-141 #32)."""
+    of a common symbol replaced by an untyped definition of size 0, D-141 #32). With
+    thread-local storage also: the same PT_TLS and symbol offsets, and GNU ld's output
+    follows the relocation model too, so the rewritten instructions are its bytes."""
     problems = []
     gmap, lmap = linkmap.parse(gnu + ".map"), linkmap.parse(smap)
     gm, sm = sorted({m for m, _, _ in gmap.pulled}), sorted({m for m, _, _ in lmap.pulled})
@@ -321,6 +323,11 @@ def compare_with_gnu(b, smap, gnu):
         if len(g) == 1 and g[0][1] == elfread.STT_OBJECT:
             gg.discard(g[0])
             sg.discard(y)
+    if b.tls() is not None:
+        stats = {"exact": 0, "by_content": 0, "unverifiable": 0, "bytes": 0}
+        problems += ld_diff.compare_tls(gb, b)
+        problems += ["GNU ld: " + x for x in
+                     ld_diff.check_model(gb, gmap, ld_diff.Objects(d), [], True, stats)]
     if gg != sg:
         problems.append("GNU ld's output has other global symbols: GNU only %s, slopld only %s"
                         % (sorted(gg - sg), sorted(sg - gg)))
@@ -410,7 +417,7 @@ def run_case(case):
         if gp.returncode != 0:
             problems.append("GNU ld refused the link: " + gp.stderr.decode("utf-8", "replace"))
         else:
-            problems += compare_with_gnu(b, os.path.join(d, mp), g)
+            problems += compare_with_gnu(b, os.path.join(d, mp), g, d)
             rg = run_program(g, d)
             if rg[2].startswith(ld_diff.EMULATOR_REFUSAL):
                 skip(name + " (GNU-linked run)",
@@ -486,6 +493,14 @@ def err(*lines):
 
 def good():
     return ew.exit_object().build()
+
+
+def good_tls():
+    """good() with a .tdata and a .tbss section."""
+    o = ew.exit_object()
+    o.sec(".tdata", ew.SHT_PROGBITS, 0x403, b"\1\2\3\4", align=4)
+    o.sec(".tbss", ew.SHT_NOBITS, 0x403, size=8, align=8)
+    return o.build()
 
 
 def malformed_objects(d):
@@ -627,8 +642,36 @@ def malformed_objects(d):
          "x.o: section .group: section groups (COMDAT) are not supported")
     case("group-flag", extra(".text.f", 1, 0x206),
          "x.o: section .text.f: section groups (COMDAT) are not supported")
-    case("tls", extra(".tdata", 1, 0x403),
-         "x.o: section .tdata: thread-local storage is not supported")
+    # Thread-local sections: exactly .tdata (PROGBITS) and .tbss (NOBITS), alloc+write+tls.
+    tdata = ("x.o: section .tdata.x: a .tdata section must be SHT_PROGBITS with exactly the "
+             "flags alloc+write+tls")
+    tbss = ("x.o: section .tbss: a .tbss section must be SHT_NOBITS with exactly the flags "
+            "alloc+write+tls")
+    for t, f in ((8, 0x403), (1, 3), (1, 0x402), (1, 0x407), (1, 0x413)):
+        case("tdata-%d-%#x" % (t, f), extra(".tdata.x", t, f), tdata)
+    for t, f in ((1, 0x403), (8, 3), (8, 0x402), (8, 0x407)):
+        case("tbss-%d-%#x" % (t, f), extra(".tbss", t, f), tbss)
+    case("tls-data", extra(".data", 1, 0x403), "x.o: section .data: only .tdata, .tbss and "
+         "their .NAME.* forms may be thread-local")
+    case("tls-bss", extra(".bss", 8, 0x403), "x.o: section .bss: only .tdata, .tbss and "
+         "their .NAME.* forms may be thread-local")
+    for nm, t, f in ((".tdata", 1, 0x401), (".tdata", 7, 0x403), (".mystr", 3, 0x400)):
+        case("tls-type-%s-%d-%#x" % (nm, t, f), extra(nm, t, f),
+             "x.o: section %s: the tls flag on a section that is not allocated data is not "
+             "supported" % nm)
+    case("tdata-name", extra(".tdatax", 1, 0x403), "x.o: section .tdatax: only .tdata, "
+         ".tbss and their .NAME.* forms may be thread-local")
+    case("tdata-contents", good_tls().shdr(".tdata", "size", 1 << 40),
+         "x.o: section 2: contents outside the file")
+    case("tdata-align-3", good_tls().shdr(".tdata", "align", 3),
+         "x.o: section .tdata: alignment 3 is not a power of two")
+    case("tls-align-max", good_tls().shdr(".tdata", "align", 65536), None)
+    case("tls-align-big", good_tls().shdr(".tbss", "align", 1 << 17),
+         "x.o: section .tbss: alignment 131072 is larger than 65536")
+    case("tbss-size-huge", good_tls().shdr(".tbss", "size", 2**64 - 1),
+         "the output does not fit below address 0x80000000")
+    case("tbss-size-limit", good_tls().shdr(".tbss", "size", 0x80000000),
+         "the output does not fit below address 0x80000000")
     case("compressed", extra(".rodata", 1, 0x802),
          "x.o: section .rodata: compressed sections are not supported")
     case("flags-unknown", extra(".rodata", 1, 0x100002),
@@ -707,7 +750,7 @@ def malformed_objects(d):
              "x.o: section %s: unwind tables are not supported" % nm)
     case("alloc-other", extra(".texts", 1, 6),
          "x.o: section .texts: this allocated section is not supported (only .text, "
-         ".rodata, .data, .bss and their .NAME.* forms)")
+         ".rodata, .data, .bss, .tdata, .tbss and their .NAME.* forms)")
     o = ew.exit_object()
     o.sec(".comment", 1, 0x30, b"GCC\0", entsize=1)
     o.rela(".comment", 0, 1, 1, 0)
@@ -729,9 +772,24 @@ def malformed_objects(d):
         else:
             o.sym(name, value, size, bind, type, other, shndx)
         return o.build()
-    case("sym-tls", sym("t", type=6), "x.o: symbol t: thread-local storage is not supported")
-    case("sym-tls-local", sym("t", bind=0, type=6),
-         "x.o: symbol t: thread-local storage is not supported")
+    # STT_TLS exactly for the symbols of a thread-local section, not absolute or common.
+    outside = "x.o: symbol t: a thread-local symbol in a section that is not thread-local"
+    case("sym-tls", sym("t", type=6), outside)
+    case("sym-tls-local", sym("t", bind=0, type=6), outside)
+    inside = "x.o: symbol t: a symbol of a thread-local section that is not thread-local"
+    tls_sec = lambda o: o.sec(".tbss", 8, 0x403, size=8)  # noqa: E731
+    for bind, t in ((1, 1), (1, 0), (0, 1), (0, 0), (2, 2)):
+        case("sym-not-tls-%d-%d" % (bind, t), sym("t", bind=bind, type=t, prefix=tls_sec,
+                                                  shndx=2), inside)
+    for shndx, nm in ((ew.SHN_ABS, "abs"), (ew.SHN_COMMON, "common")):
+        case("sym-tls-" + nm, sym("t", type=6, shndx=shndx, value=8, size=8),
+             "x.o: symbol t: an absolute or common thread-local symbol is not supported")
+    case("sym-tls-end", sym("t", type=6, prefix=tls_sec, shndx=2, value=8), None)
+    case("sym-tls-outside", sym("t", type=6, prefix=tls_sec, shndx=2, value=9),
+         "x.o: symbol t: value outside its section")
+    case("sym-tls-undefined", sym("t", type=6, shndx=0), "x.o: undefined symbol t")
+    case("sym-tls-undefined-local", sym("t", bind=0, type=6, shndx=0),
+         "x.o: symbol t: an undefined local symbol")
     case("sym-ifunc", sym("f", type=10),
          "x.o: symbol f: indirect functions (STT_GNU_IFUNC) are not supported")
     case("local-common-type", sym("c", bind=0, type=5),
@@ -766,9 +824,70 @@ def malformed_objects(d):
     case("value-outside-local", sym("v", bind=0, value=10),
          "x.o: symbol v: value outside its section")
     case("value-at-end", sym("v", value=9, bind=0), None)
+    o = ew.exit_object()
+    o.sec(".tbss", 8, 0x403, size=8, align=8)
+    o.rela(".tbss", 0, 1, 1, 0)
+    case("rela-tbss", o.build(),
+         "x.o: section .rela.tbss: relocations for a SHT_NOBITS section")
+    # Thread-local relocations: the symbol, the instruction, the addend, the field
+    # (ldreloc.c). What the assembler can write is in tls.cases.
+    MOV = bytes.fromhex("488b0500000000")     # mov 0(%rip), %rax
+
+    def tls_rela(type, sym="t", offset=3, addend=-4, code=MOV):
+        o = ew.exit_object(code=ew.EXIT0 + code)
+        o.sec(".tbss", 8, 0x403, size=8, align=8)
+        o.symbols.insert(1, ew.Sym("", 0, 0, ew.STB_LOCAL, ew.STT_SECTION, 0, 2))
+        o.sym("t", 0, 8, ew.STB_GLOBAL, ew.STT_TLS, shndx=2)
+        i = {"section": 1, "_start": 2, "t": 3}[sym]
+        o.rela(".text", len(ew.EXIT0) + offset if offset >= 0 else -offset - 1, type, i, addend)
+        return o.build()
+
+    def rerr(type, sym, what, offset=3):
+        return "x.o: section .text, offset %#x: %s against %s: %s" % (
+            len(ew.EXIT0) + offset if offset >= 0 else -offset - 1,
+            elfread.RELOC_NAMES[type], sym, what)
+    for t in (22, 23):
+        case("tls-good-%d" % t, tls_rela(t), None)
+        case("tls-not-%d" % t, tls_rela(t, "_start"), rerr(
+            t, "_start", "a thread-local relocation, but the symbol is not thread-local"))
+        case("tls-section-%d" % t, tls_rela(t, "section"), rerr(
+            t, ".tbss", "a thread-local relocation against a section symbol is not supported"))
+        case("tls-field-%d" % t, tls_rela(t, offset=4), rerr(
+            t, "t", "field outside the section", 4))
+    for t in (1, 2, 4, 10, 11):
+        code = MOV + b"\0" * 8
+        for s, nm in (("t", "t"), ("section", ".tbss")):
+            case("tls-address-%d-%s" % (t, s), tls_rela(t, s, code=code), rerr(
+                t, nm, "the symbol is thread-local, the relocation is not"))
+    for a in (-5, -3, 0, 4, 2**63 - 1, -2**63):
+        case("gottpoff-addend-%d" % a, tls_rela(22, addend=a), rerr(
+            22, "t", "an addend other than -4 is not supported"))
+    rewrite = "only a 64-bit mov or add from %rip-relative memory to a register can be rewritten"
+    # No REX prefix, REX without W, with B or X, another opcode, other ModRM forms.
+    for code in ("408b05", "498b05", "4a8b05", "668b05", "488a05", "488905", "483b05",
+                 "488b04", "488b45", "488b85", "488bc5", "4d8b05"):
+        case("gottpoff-" + code, tls_rela(22, code=bytes.fromhex(code) + b"\0" * 4),
+             rerr(22, "t", rewrite))
+    for off in (0, 1, 2):    # too near the section's start for the instruction
+        case("gottpoff-start-%d" % off, tls_rela(22, offset=-off - 1),
+             rerr(22, "t", rewrite, -off - 1))
+    # The instruction may not begin before its section: here the byte before it, the end
+    # of .rodata in the file, would complete a mov.
+    o = ew.exit_object()
+    o.sec(".rodata", 1, 2, b"\x48")
+    o.sec(".text.x", 1, 6, MOV[1:])
+    o.sec(".tbss", 8, 0x403, size=8, align=8)
+    i = o.sym("t", 0, 8, ew.STB_GLOBAL, ew.STT_TLS, shndx=4)
+    o.rela(".text.x", 2, 22, i, -4)
+    case("gottpoff-before-section", o.build(), "x.o: section .text.x, offset 0x2: "
+         "R_X86_64_GOTTPOFF against t: " + rewrite)
     # Relocations that the readers accept and slopld refuses (ldreloc.c)
     for t, nm in ((0, "R_X86_64_NONE"), (9, "R_X86_64_GOTPCREL"), (24, "R_X86_64_PC64"),
-                  (39, "type 39"), (42, "R_X86_64_REX_GOTPCRELX"), (43, "type 43"),
+                  (16, "R_X86_64_DTPMOD64"), (17, "R_X86_64_DTPOFF64"),
+                  (18, "R_X86_64_TPOFF64"), (19, "R_X86_64_TLSGD"), (20, "R_X86_64_TLSLD"),
+                  (21, "R_X86_64_DTPOFF32"), (34, "R_X86_64_GOTPC32_TLSDESC"),
+                  (35, "R_X86_64_TLSDESC_CALL"), (36, "R_X86_64_TLSDESC"),
+                  (39, "type 39"), (44, "type 44"), (42, "R_X86_64_REX_GOTPCRELX"), (43, "type 43"),
                   (0xFFFFFFFF, "type 4294967295")):
         o = ew.exit_object()
         o.rela(".text", 1, t, 1, 0)
@@ -797,6 +916,16 @@ def malformed_objects(d):
     o.symbols.insert(1, ew.Sym("abs", 0x1234, 0, ew.STB_LOCAL, ew.STT_NOTYPE, 0, ew.SHN_ABS))
     o.rela(".text", 1, 10, 1, 4)
     case("rsym-local-abs", o.build(), None)
+    # GNU as writes an undefined _GLOBAL_OFFSET_TABLE_ that nothing uses; it is ignored
+    # until a relocation uses it.
+    for use in (False, True):
+        o = ew.exit_object()
+        i = o.sym("_GLOBAL_OFFSET_TABLE_", bind=ew.STB_GLOBAL)
+        if use:
+            o.rela(".text", 1, 10, i, 0)
+        case("got-symbol-%s" % ("used" if use else "unused"), o.build(),
+             "x.o: section .text, offset 0x1: R_X86_64_32 against _GLOBAL_OFFSET_TABLE_: a "
+             "global offset table is not supported" if use else None)
     return R
 
 
