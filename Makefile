@@ -3773,7 +3773,9 @@ journal-fuzz-slopcc: $(SLOPB_AUDITS)
 slopcrypto-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPCRYPTO_TEST_BINS=slopcrypto-test \
-	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto.a scripts/tests/slopcrypto-test.sh
+	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto.a \
+	    SLOPCRYPTO_BRANCH_LIST=scripts/tests/slopcrypto-branches-slopcc.txt \
+	    scripts/tests/slopcrypto-test.sh
 
 slopuser-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
