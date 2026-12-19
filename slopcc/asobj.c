@@ -264,8 +264,14 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                 continue;
             global = s->bind == BIND_GLOBAL || s->bind == BIND_WEAK ||
                      (s->bind == BIND_NONE && (s->kind == SK_UNDEF || s->kind == SK_COMMON));
-            if (s->temp && !global && !s->kept)
+            if (s->temp && !global && !s->kept) {
+                uint64_t size;
+
+                /* GNU as needs its .size all the same */
+                if (s->has_size && sym_size(as, s, &size) < 0)
+                    return -1;
                 continue;
+            }
             if (global != pass)
                 continue;
             if (s->kind == SK_UNDEF && s->bind == BIND_LOCAL) {
