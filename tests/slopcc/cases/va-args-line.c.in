@@ -1,0 +1,2 @@
+/* C17 6.10.3p5 in the operands of #line (va-args-reserved has the other uses). */
+#line 5 __VA_ARGS__

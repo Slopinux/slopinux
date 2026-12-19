@@ -196,8 +196,12 @@ static int valid_name(const char *name)
     return 1;
 }
 
+/* One transaction per invocation. Capture transient lookup/db details now;
+ * caller-controlled stderr may block indefinitely, so emit only at done. */
+static char diagnostic[AUTH_NAME_MAX + 640];
+
 /*
- * Report a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
+ * Describe a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
  * D-075); the callers clear errno first, so 0 here means "no such entry" and
  * anything else is a database that could not be read; the libc names the file and
  * line of the problem (D-077).
@@ -207,12 +211,12 @@ static void lookup_failed(const char *what, int error)
     char where[320];
 
     if (error == 0) {
-        (void)fprintf(stderr, "%s: %s does not exist\n", program, what);
+        (void)snprintf(diagnostic, sizeof diagnostic, "%s does not exist", what);
         return;
     }
     if (slop_userdb_error(where, sizeof where) != 0)
         (void)snprintf(where, sizeof where, "%s", strerror(error));
-    (void)fprintf(stderr, "%s: cannot look up %s: %s\n", program, what, where);
+    (void)snprintf(diagnostic, sizeof diagnostic, "cannot look up %s: %s", what, where);
 }
 
 /* Copy the name of the account with `uid` to `out`. Returns -1 with errno 0 when no
@@ -266,9 +270,8 @@ static int check_account(const char *passwd_path, const char *name, uid_t uid)
         return -1;
     }
     if (uid != 0 && entry->pw_uid != uid) {
-        (void)fprintf(stderr,
-                      "%s: only root may change another user's password\n",
-                      program);
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "only root may change another user's password");
         return -1;
     }
     return 0;
@@ -304,8 +307,8 @@ static int read_shadow_entry(const char *shadow_path, const char *name,
     }
     if (snprintf(state->hash, sizeof state->hash, "%s", sp->sp_pwdp) < 0 ||
         strlen(sp->sp_pwdp) >= sizeof state->hash) {
-        (void)fprintf(stderr, "%s: shadow entry for %s is too long\n", program,
-                      name);
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "shadow entry for %s is too long", name);
         slop_wipe(state, sizeof *state);
         return -1;
     }
@@ -598,7 +601,7 @@ int main(int argc, char **argv)
         (void)snprintf(what, sizeof what, "the account for uid %lu",
                        (unsigned long)uid);
         lookup_failed(what, error);
-        return 1;
+        goto done;
     }
     if (!valid_name(names)) {
         (void)fprintf(stderr, "%s: invalid user name\n", program);
@@ -615,7 +618,7 @@ int main(int argc, char **argv)
             (void)snprintf(what, sizeof what, "the account for uid %lu",
                            (unsigned long)uid);
             lookup_failed(what, error);
-            return 1;
+            goto done;
         }
         if (strcmp(self, names) != 0) {
             (void)fprintf(stderr,
@@ -662,13 +665,13 @@ int main(int argc, char **argv)
         goto done;
 
     if (protect_transaction(NULL) != 0) {
-        (void)fprintf(stderr, "%s: cannot protect the password update: %s\n",
-                      program, strerror(errno));
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot protect the password update: %s", strerror(errno));
         goto done;
     }
     if (db_lock(root, NULL) != 0) {
-        (void)fprintf(stderr, "%s: cannot lock the database: %s\n", program,
-                      db_strerror(errno));
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot lock the database: %s", db_strerror(errno));
         goto done;
     }
     /*
@@ -690,14 +693,15 @@ int main(int argc, char **argv)
         if (status != 0)
             goto done;
         if (disabled != NULL) {
-            (void)fprintf(stderr, "%s: the account %s may not change its password: %s\n",
-                          program, names, disabled);
+            (void)snprintf(diagnostic, sizeof diagnostic,
+                           "the account %s may not change its password: %s",
+                           names, disabled);
             goto done;
         }
         if (!unchanged) {
-            (void)fprintf(stderr,
-                          "%s: the password of %s was changed while passwd was "
-                          "running; nothing was written\n", program, names);
+            (void)snprintf(diagnostic, sizeof diagnostic,
+                           "the password of %s was changed while passwd was "
+                           "running; nothing was written", names);
             goto done;
         }
     }
@@ -710,25 +714,28 @@ int main(int argc, char **argv)
         goto done;
     }
     if (db_set_shadow(root, names, hash) != 0) {
-        (void)fprintf(stderr, "%s: cannot update the password for %s: %s\n",
-                      program, names, db_strerror(errno));
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot update the password for %s: %s", names, db_strerror(errno));
         goto done;
     }
-    db_unlock();
-#ifdef SLOPPASSWD_TEST
-    auth_test_fail_drop(fail_drop);
-#endif
-    if (auth_drop_privileges(caller_uid, caller_gid) != 0) {
-        (void)fprintf(stderr, "%s: cannot drop privileges: %s\n", program,
-                      strerror(errno));
-        goto done;
-    }
-    (void)printf("%s: password updated for %s\n", program, names);
     result = 0;
 
 done:
     db_unlock();
     slop_wipe(hash, sizeof hash);
     slop_wipe(&stored, sizeof stored);
-    return result;
+    if (diagnostic[0] != '\0')
+        (void)fprintf(stderr, "%s: %s\n", program, diagnostic);
+    if (result != 0)
+        return result;
+#ifdef SLOPPASSWD_TEST
+    auth_test_fail_drop(fail_drop);
+#endif
+    if (auth_drop_privileges(caller_uid, caller_gid) != 0) {
+        (void)fprintf(stderr, "%s: cannot drop privileges: %s\n", program,
+                      strerror(errno));
+        return 1;
+    }
+    (void)printf("%s: password updated for %s\n", program, names);
+    return 0;
 }

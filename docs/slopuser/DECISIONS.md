@@ -621,7 +621,9 @@ D-161 scopes the last database diagnostic to the calling thread.
   prompts. After hashing, before opening the database lock,
   ignore TSTP, TTIN, TTOU, INT and QUIT and set all three uids to 0. Abort on
   failure. Keep using the saved identity for authorization, hash recheck and the
-  final privilege drop after unlocking. No exec or prompts in the protected phase.
+  final privilege drop after unlocking. No exec, prompts or diagnostic writes in
+  the transaction: the caller can block stderr indefinitely. Capture errors
+  (including lookup details) in memory, unlock and wipe hashes before reporting.
   During the database transaction signal dispositions last until exit.
   **Extension (2026-12-19, #336):** apply the same protection from before
   `auth_attempt_begin_now` through `auth_attempt_finish_now`, including the

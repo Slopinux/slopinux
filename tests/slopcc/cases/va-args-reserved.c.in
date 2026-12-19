@@ -1,0 +1,28 @@
+/* C17 6.10.3p5: __VA_ARGS__ occurs only in the replacement list of a variadic macro. */
+#define __VA_ARGS__ 1
+#define __VA_ARGS__(x) x
+#undef __VA_ARGS__
+#define f(__VA_ARGS__) 1
+#define g(x, __VA_ARGS__) 1
+#if defined __VA_ARGS__
+#endif
+#if defined(__VA_ARGS__)
+#endif
+#ifdef __VA_ARGS__
+#endif
+#ifndef __VA_ARGS__
+#endif
+#if __VA_ARGS__
+#endif
+#define k(x) x __VA_ARGS__
+int __VA_ARGS__;
+#define id(x) x
+int a = id(__VA_ARGS__);
+/* #pragma and _Pragma operands are in va-args-pragma: such a pragma is also refused
+ * (only the three GCC diagnostic forms pass, D-111), which adds a second error. */
+#define cat(a, b) a ## b
+int cat(__VA_, ARGS__);
+#if 0
+#elif __VA_ARGS__
+#endif
+#include __VA_ARGS__

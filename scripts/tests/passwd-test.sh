@@ -648,6 +648,61 @@ else
 fi
 reset_database
 
+# Block the changed-hash diagnostic, not a prompt. Another edit must commit
+# before we drain stderr, even though the first passwd is still in write(2).
+if ! python3 - "$BIN" "$ETC" <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+
+binary, root = sys.argv[1:]
+cmd = [binary, "--root", root, "--euid", "0", "--uid"]
+read_fd, write_fd = os.pipe()
+with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
+                      stderr=write_fd) as child:
+    try:
+        child.stdin.write(b"secret\nraced\n")
+        child.stdin.flush()
+        prompts = b""
+        while not prompts.endswith(b"Retype new password: "):
+            if not select.select([read_fd], [], [], 30)[0]:
+                raise RuntimeError("missing final prompt")
+            prompts += os.read(read_fd, 1024)
+        shadow = Path(root, "shadow")
+        shadow.write_bytes(shadow.read_bytes().replace(b"alice:", b"alice:!", 1))
+        size = fcntl.fcntl(write_fd, fcntl.F_GETPIPE_SZ)
+        if os.write(write_fd, b"x" * size) != size:
+            raise RuntimeError("short pipe fill")
+        child.stdin.write(b"raced\n")
+        child.stdin.flush()
+        syscall = Path(f"/proc/{child.pid}/syscall")
+        deadline = time.monotonic() + 30
+        while syscall.read_text().split()[:2] != ["1", "0x2"]:  # x86_64 write(stderr)
+            if child.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("passwd did not block writing stderr")
+            time.sleep(0.01)
+        subprocess.run(cmd + ["0", "locked"], input=b"other\nother\n", check=True,
+                       env=dict(os.environ, SLOPUSER_TEST_LOCK_WAIT="1"), timeout=30,
+                       capture_output=True)
+        os.close(write_fd)
+        with os.fdopen(read_fd, "rb") as pipe:
+            pipe.read(size)
+            if child.wait(timeout=10) != 1 or b"was changed while passwd" not in pipe.read():
+                raise RuntimeError("missing changed-hash diagnostic")
+    finally:
+        if child.poll() is None:
+            child.kill()
+PY
+then
+    fail "a blocked passwd diagnostic prevented another account edit"
+else
+    expect_password locked other
+fi
+
 # D-083: a wrong old password is reported only after a fixed two-second delay, as
 # login does. The PBKDF2 check itself can take seconds under emulation, so the delay
 # is measured against a run that verifies the right old password and then stops at the

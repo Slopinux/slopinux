@@ -1,0 +1,3 @@
+<command line>:1: error: "__STDC__" cannot be undefined
+<command line>:2: error: "__LINE__" cannot be defined
+<command line>:4: error: "X" redefined (previous definition at <command line>:3)
