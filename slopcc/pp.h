@@ -63,6 +63,9 @@ enum punct {
 #define TF_SPACE     1u /* white space, a comment or a new-line precedes the token */
 #define TF_BOL       2u /* first token of a source line */
 #define TF_DIRECTIVE 4u /* a '#' starting a directive, read while looking for '(' */
+#define TF_APART     8u /* no TF_SPACE, yet not joined to the token before it: a macro
+                         * replaced by nothing had white space before it, or lex.c has
+                         * already reported the pair (dollar_joined, ppout.c) */
 
 struct ident;
 struct hideset;

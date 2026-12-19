@@ -1,0 +1,7 @@
+name: a $56, 1 $56, a $56, 56 $56
+empty: a $56, a $56, 1 $56, b $56, $ L"x"
+pair: a $56, mov $1
+other: "a"$56, 'a'$56, +$56, ($56)$56
+literal: $ L"x", $ L"x", $"x", $'a'
+next line: a
+$56

@@ -669,7 +669,8 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
                 list = copy_list(pp, expanded_arg(pp, &args[b->param - 1]));
             }
             if (list != NULL) {
-                list->flags = (unsigned char)((list->flags & ~TF_SPACE) | (b->flags & TF_SPACE));
+                list->flags = (unsigned char)((list->flags & ~(TF_SPACE | TF_APART)) |
+                                              (b->flags & TF_SPACE));
                 append(&head, &tail, list);
             }
         } else {
@@ -693,8 +694,8 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
         link = &t->next;
     }
     if (head != NULL)
-        head->flags = (unsigned char)((head->flags & ~(TF_SPACE | TF_BOL)) |
-                                      (name->flags & (TF_SPACE | TF_BOL)));
+        head->flags = (unsigned char)((head->flags & ~(TF_SPACE | TF_BOL | TF_APART)) |
+                                      (name->flags & (TF_SPACE | TF_BOL | TF_APART)));
     return head;
 }
 
@@ -845,7 +846,8 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
         if (pp->fatal)
             return &pp->eof;
         if (list == NULL)
-            ts->carry |= (unsigned char)(t->flags & TF_BOL);
+            ts->carry |= (unsigned char)((t->flags & (TF_BOL | TF_APART)) |
+                                         ((t->flags & TF_SPACE) != 0 ? TF_APART : 0u));
         push_front(ts, list);
     }
 }
