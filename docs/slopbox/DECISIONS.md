@@ -93,3 +93,66 @@ decision file; the rules and the index of all decisions are in
 - **Consequences:** an applet that adds its own `-h` option or treats `--help` as data
   must clear the matching flag in its command table entry. Other applets keep printing
   `usage: NAME ...` on stdout with status 0 for `-h` and `--help`.
+
+## D-198 — slopbox adds data and pipeline applets
+
+- **Date:** 2026-12-19 · **Status:** accepted (owner request: more slopbox functions,
+  for example `strings`, `xxd`/`hexdump`).
+- **Problem:** Stage 4 covered the core filesystem, text and system commands, but
+  inspecting binary data, encoding/decoding, splitting input and the usual small
+  pipeline filters required missing programs or a shell script.
+- **Choice:** eight new applets, each with a narrow documented subset:
+  - `strings [-n LEN] [-t d|o|x] [FILE...]`: printable ASCII is 0x20–0x7e plus tab;
+    default minimum 4; offsets start at zero for each file and are printed
+    7-wide in decimal, octal or hex; no operands or `-` reads standard input.
+  - `xxd [-l LEN] [-s OFFSET] [-c COLS] [-g GROUP] [-p] [-r] [-u] [FILE [OUTFILE]]`:
+    columns default 16 (30 with `-p`), groups default 2, columns/group 1–256;
+    `-p` is continuous hex, `-u` uppercases hex digits (the offset stays lowercase),
+    and `-r` reverses the normal dump or plain hex with `-p`. `-s` and `-l` apply
+    only forward. Reverse refuses backwards/overlapping offsets, malformed lines,
+    odd or invalid plain hex, and zero-fills gaps up to 16 MiB. An output file is
+    refused when it is the input file by device/inode.
+  - `hexdump [-C] [-b] [-x] [-n LEN] [-s OFFSET] [-v] [FILE]`: `-C` is the canonical
+    byte/ASCII form, `-x` two-byte little-endian words with wide columns, `-b`
+    octal bytes, and the default two-byte little-endian hex form; 16 bytes per line,
+    duplicate full rows squeeze to `*`, `-v` disables that, and the final offset line
+    appears after any shown data. Only one format flag may be selected.
+  - `base64 [-d] [FILE...]`: encodes with 76-column wrapping and a final newline only
+    for non-empty input; `-d` ignores ASCII whitespace, accepts an unpadded final
+    group of two or three characters, and rejects invalid characters, misplaced
+    padding and a one-character remainder. Files are concatenated; `-` is stdin.
+  - `tee [-a] [FILE...]`: copies raw bytes from stdin to stdout and each file; `-a`
+    appends; a failed open or write is named, the other outputs keep receiving data
+    and the status is 1.
+  - `cut [-s] [-d DELIM] (-b LIST | -c LIST | -f LIST) [FILE...]`: lists accept
+    `N`, `N-M`, `N-`, `-M` separated by commas or blanks, 1-based and ascending;
+    `-b`/`-c` select bytes, `-f` fields with a one-byte delimiter (tab default),
+    `-s` drops delimiter-less lines in field mode. Attached forms `-d:`, `-f1,3`,
+    `-b1-3` are accepted. Lines without a delimiter pass unchanged unless `-s`;
+    an unterminated last line stays unterminated; overlapping positions print once.
+  - `seq [FIRST [INCREMENT]] LAST`: signed 64-bit integers only, defaults
+    `FIRST=1` and `INCREMENT=1`, zero increment is an error, and the loop checks
+    bounds so `INT64_MIN`/`INT64_MAX` endpoints terminate.
+  - `uniq [-c] [-d] [-u] [FILE]`: filters adjacent equal lines; `-c` prefixes a
+    7-wide count and space, `-d` keeps duplicate groups, `-u` keeps single lines
+    (`-d` with `-u` is refused); emitted lines end in a newline, as in the common
+    tool.
+  All applets share the dispatcher, validate their input, report write failures once
+  and need no new sloplibc functions. The symlink lists of the slopinit initramfs,
+  login initramfs and Stage 6 root image include every new name.
+- **Why:** these are everyday inspection, encoding and pipeline tools. Their narrow
+  subsets fit the project's small-command model without new libraries, regexes or
+  locale tables, and they are available both as `slopbox CMD` and through symlinks.
+- **Consequences:** unsupported options and forms fail with status 2 (usage) or 1
+  (data/I/O) rather than being ignored. Specific limits: `strings` has no encoding
+  or `-a`/`-f` modes; `xxd` has no `-i`, bit order or diff mode, needs the normal
+  dump syntax (ASCII is not checked), and caps reverse offset gaps at 16 MiB;
+  `hexdump` has no custom format strings or multiple files; `base64` has no wrap
+  width option; `cut` has one-byte delimiters and no output delimiter option;
+  `seq` has no floating point; `uniq` has one input file and no `-i`/`-s`/`-w`;
+  `tee` has no `-p` flag. Negative `xxd -s` offsets are not supported (offsets
+  are non-negative).
+- **Evidence:** `make slopbox-test` and `make slopbox-test-ubsan` PASS 402 checks
+  each; `make analyze`, `make decisions-check`, `make object-deps-test`,
+  `make slopinit-initramfs-test` and `make login-initramfs-test` PASS (see
+  STATUS.md for the run output).

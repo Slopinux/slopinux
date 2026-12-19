@@ -18,6 +18,7 @@ int box_parse_octal(const char *text, unsigned int *value);
 int box_parse_number(const char *text, long long *value);
 int box_parse_owner(const char *text, uid_t *uid, gid_t *gid);
 
+FILE *box_open_input(const char *path, int *close_it);
 char *box_path_join(const char *directory, const char *name);
 const char *box_basename(const char *path);
 int box_is_dot(const char *name);

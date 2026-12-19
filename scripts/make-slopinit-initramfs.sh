@@ -114,7 +114,10 @@ for file in $extra_bins; do
 done
 cp tests/slopsh/smoke.sl "$rootfs/bin/slopsh-smoke"
 cp tests/slopsh/posix.sl "$rootfs/bin/slopsh-posix"
-for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch umount uname wc whoami; do
+for command in base64 cat chmod chown cp cut date df dmesg echo env find grep head \
+               hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir \
+               seq sleep sort stat strings tail tee touch umount uname uniq wc whoami \
+               xxd; do
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"

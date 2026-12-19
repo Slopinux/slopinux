@@ -396,9 +396,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 248-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 405-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
-  dispatcher uses `argv[0]`. `make run-test-slopbox-find-race` (part of `make run-tests`)
+  dispatcher uses `argv[0]`. Since D-198 it also covers the formats, options, binary
+  data and write failures of `strings`, `xxd`, `hexdump`, `base64`, `tee`, `cut`,
+  `seq` and `uniq`.
+  `make run-test-slopbox-find-race` (part of `make run-tests`)
   boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
   `slopbox-find-race-test` as PID 1 and `slopbox` at `/bin/slopbox`; it also runs the
   issue #134 swapped-directory race in the guest.

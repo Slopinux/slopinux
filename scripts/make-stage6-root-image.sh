@@ -88,9 +88,10 @@ for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser 
             stage6-journal-record stage6-crash-writer; do
     cp "$bin/$file" "$rootfs/bin/$file"
 done
-for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls \
-               mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch \
-               umount uname wc whoami; do
+for command in base64 cat chmod chown cp cut date df dmesg echo env find grep head \
+               hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir \
+               seq sleep sort stat strings tail tee touch umount uname uniq wc whoami \
+               xxd; do
     ln -s slopbox "$rootfs/bin/$command"
 done
 
