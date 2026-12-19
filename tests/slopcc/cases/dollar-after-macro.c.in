@@ -1,4 +1,4 @@
-/* In C source a lone '$' after an expansion is accepted and kept apart, as before D-201. */
+/* In C source a lone '$' after an expansion is accepted and kept apart, as before D-214. */
 #define G(x) x
 G(a)$
 G(1)$ $

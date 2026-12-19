@@ -41,7 +41,7 @@ purpose and is not renumbered.*
       `__builtin_*` functions, `__int128` and `__asm__` (a subset sufficient for the
       existing uses). No source is rewritten to avoid them.
   11. sloplibc's two assembly files are accepted by slopcc's assembler (not rewritten).
-      (There are four since the thread library; D-201.)
+      (There are four since the thread library; D-214.)
   12. slopcc implements trap-on-undefined-behaviour instrumentation itself, so the
       UBSan trap builds are built with slopcc too (new sub-item 14k).
   13. Commands: separate `slopas` (assembler) and `slopld` (static linker) commands
@@ -53,7 +53,7 @@ purpose and is not renumbered.*
       variadic macro called with no variable arguments, signed overflow and too-large
       constants in `#if`, directives inside macro arguments, backslash-space-new-line),
       slopcc reports an error. A source that needs one of these is a finding to report,
-      not a reason to relax slopcc silently. (Narrowed by D-201: `$` before a name in
+      not a reason to relax slopcc silently. (Narrowed by D-214: `$` before a name in
       assembly input.)
   15. `__DATE__` and `__TIME__` stay fixed to the epoch values; `SOURCE_DATE_EPOCH` is
       not followed.
@@ -1433,6 +1433,17 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   40. (new) `#NO_APP` as the first line: GNU `as` then reads the file without removing
       comments and spaces, for compilers that promise to write none. Elsewhere it is a
       comment, as in GNU `as`.
+
+  Added after the maintainer's review of 2026-12-19:
+
+  41. (new; the agent's choice following that review, awaiting the owners) An assignment
+      to `.` (`. = .+8`, `.set ., 8`, `.equ ., 8`) is refused: "assignment to . (the
+      location counter) is not supported". GNU `as` moves the location counter and fills
+      the space; slopas used to create a symbol named `.` and write no bytes, without a
+      message. Reading `.` in expressions is unchanged. A label `.:` and directives such as
+      `.globl .` name an ordinary symbol, as in GNU `as`. No input of `slopas-diff` assigns
+      to `.`. Alternative: implement the assignment as GNU `as` does (also `.org`, which is
+      refused as an unknown directive).
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
@@ -1894,7 +1905,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
   command forms and a replay of the build instead of a word-by-word search of the
   record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
-  2026-12-19 for sloplibc's thread library (D-200, D-201): choice 7, the
+  2026-12-19 for sloplibc's thread library (D-200, D-214): choice 7, the
   comparison of thread-local objects and the list `GCC_CALLS`; and for the owners'
   decision on `slopcc -c` of the same day: choice 2.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
@@ -1949,7 +1960,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      4. *Options:* what `-S` accepts (`-I`, `-D`, `-U`, `-o`); no other mode beside it, no
         `-P`, one input. Alternative: several inputs, as GCC takes.
      5. *`.S` and `.s` inputs are refused* (status 2): `.S` as in every mode but `-E`
-        (D-201), `.s` with a pointer to slopas. `-S` still reads a `.s` file as C, as
+        (D-214), `.s` with a pointer to slopas. `-S` still reads a `.s` file as C, as
         before. Alternative: `-c` assembles both.
      6. *Exit status:* 1 whenever slopas is missing, cannot run, ends with any status but
         0, is killed by a signal, or writes nothing, with a message naming it and the
@@ -2634,7 +2645,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 
 ---
 
-## D-201 — slopcc preprocesses assembly sources (`.S`)
+## D-214 — slopcc preprocesses assembly sources (`.S`)
+
+Recorded as D-201 on 2026-12-19; renumbered on 2026-12-19 because another open pull
+request had taken that number.
 
 - **Date:** 2026-12-19 · **Status:** the three owner decisions below are
   **owner-approved**; the rest is the agent's choice, awaiting the owners.

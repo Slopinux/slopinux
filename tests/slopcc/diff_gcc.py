@@ -18,7 +18,7 @@ line markers are ignored (tests/slopcc/pptokens.py). Commands that differ only i
 options that leave GCC's predefined macros unchanged (compared with `$CC -dM -E`) are
 run once. The first difference of each run is printed and the test fails.
 
-An assembly source (.S, D-201) is also checked as an object, because the tokens do not
+An assembly source (.S, D-214) is also checked as an object, because the tokens do not
 show white space: the text of `slopcc -E -P` and the source itself, each assembled by
 `$CC -c` with the command's options, must give byte-identical objects.
 
@@ -63,7 +63,7 @@ NOT_BUILT = {
 }
 CASES = os.path.join("tests", "slopcc", "cases", "")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "diff")
-MIN_RUNS = 390
+MIN_RUNS = 393
 
 # file -> reason; a listed file is compiled but its comparison is skipped.
 EXCEPTIONS = {}

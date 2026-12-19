@@ -55,11 +55,11 @@ $(DLIB): $(SLOPB_LIBC_DEBUG_OBJS)
 
 $(SLOPB)/bin/libc-test: $(SLOPB_LIBC_TEST_OBJS) $(START) $(LIB)
 	@mkdir -p $(@D)
-	@slopld -static -Map=$@.map -o $@ $(SLOPB_LIBC_TEST_OBJS) $(START) $(LIB)
+	@slopld -static -Map=$@.map --wrap=free -o $@ $(SLOPB_LIBC_TEST_OBJS) $(START) $(LIB)
 
 $(SLOPB)/bin/libc-test-debug: $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
 	@mkdir -p $(@D)
-	@slopld -static -Map=$@.map -o $@ $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
+	@slopld -static -Map=$@.map --wrap=free -o $@ $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
 
 # 14j (D-149, README §17): the other components and their C test programs. Each rule has
 # the -I/-D options of the GCC build's rule for the object of the same path.

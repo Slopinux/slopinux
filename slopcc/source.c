@@ -246,7 +246,7 @@ struct srcfile *src_load(struct pp *pp, const char *path, int *err)
 }
 
 /* 1 if a main file called `path` is assembly source: its name ends in exactly ".S"
- * (D-201). The result belongs in pp->assembly and holds for the whole translation unit,
+ * (D-214). The result belongs in pp->assembly and holds for the whole translation unit,
  * whatever the names of the files it includes. */
 int pp_is_assembly(const char *path)
 {

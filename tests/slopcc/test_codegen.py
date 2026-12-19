@@ -176,7 +176,7 @@ def generated(binary, d):
     check(ir.startswith("function f [global] params 1 "), "%s --dump-ir text" % b, ir[:200])
 
     expect("-S with --dump-ir", ["-S", "--dump-ir", src], 2, err_contains="slopcc: ")
-    # only -E reads assembly source, even where the file would also compile as C (D-201);
+    # only -E reads assembly source, even where the file would also compile as C (D-214);
     # nothing is written, also not to the default output
     write(os.path.join(cwd, "ok.S"), "int v;\n")
     before = os.listdir(cwd)
