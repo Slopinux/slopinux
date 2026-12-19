@@ -7,9 +7,9 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 14b branch merged in: `_Atomic` constraints and conversions, the type-generic
 `__atomic_*` builtins with constant memory orders, `__builtin_thread_pointer`,
 `__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. PASS in the
-`slopinux-dev:latest` container: `slopcc-sema-test` (756 checks: 111 constraint cases, 37
-valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,611 items
-of the sources and 477 of the cases equal to GCC's, 219 wrong programs rejected by both),
+`slopinux-dev:latest` container: `slopcc-sema-test` (788 checks: 112 constraint cases, 44
+valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,613 items
+of the sources and 478 of the cases equal to GCC's, 220 wrong programs rejected by both),
 `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
 `slopcc-parse-test` (448), `slopcc-parse` (347 runs, 71,706 types), `slopcc-parse-fuzz`
 (12,000 inputs), `slopcc-test` (340), `slopcc-diff` (343 runs), `object-deps-test`,
