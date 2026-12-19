@@ -79,10 +79,16 @@ replayed), `slopcc-libc-compare` (123 objects, no new allowance),
 `slopcc-libc-compare-test` (23), `slopcc-build-check-test` (52), `slopcc-diff` (393 runs, 352
 sources; `MIN_RUNS` is 393), `slopas-diff` (718 of 718), `slopld-diff` (79 links, 26 runs
 identical; `MIN_LINKS` is 79), `slopcc-test` (422), `slopas-test` (6,612),
-`object-deps-test` (745 files), `decisions-check`. **FAIL: `slopcc-codegen-sources` and
-`slopcc-sema`, one of 393 runs each:** slopcc refuses `__atomic_load_n` and
-`__atomic_store_n` on the `volatile int` of `main`'s new `tests/rust/optional-init.c`
-(D-200, 14c's rule; docs/slopcc/README.md §15). Not fixed here; `make check` fails on it.
+`object-deps-test` (745 files), `decisions-check`. `slopcc-codegen-sources` and
+`slopcc-sema` failed on one of 393 runs each: slopcc refused `__atomic_load_n` and
+`__atomic_store_n` on the `volatile int` of `main`'s new `tests/rust/optional-init.c`.
+*Then 14f `e92b60c6`, 14g `81878b52` and 14h `ecdf1d24` (2026-12-19):* with 14c's fix
+(`1fd09fcb`), 14d's alignment of redeclared objects and 14h's check of the entry address.
+Every file of `build/slop/` stayed byte-identical, and no link is refused. All the suites
+above PASS again with the same counts, and now `slopcc-codegen-sources` (393 runs, all
+compiled), `slopcc-sema` (393 runs), `slopcc-sema-test` (852), `slopcc-codegen-test` (683)
+and `slopld-test` (848, 3 skipped). Not run locally: `slopcc-libc-math`, the fuzz suites,
+`slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six
@@ -90,10 +96,10 @@ identical; `MIN_LINKS` is 79), `slopcc-test` (422), `slopas-test` (6,612),
 `lock cmpxchg`), `__builtin_thread_pointer`, `__builtin_trap` (`ud2`) and `__asm__` outside
 a function; every C source of Slopinux compiles again (docs/slopcc/README.md §14 "Atomic
 builtins"; six choices await the owners, D-144 items 23-28). PASS in the
-`slopinux-dev:latest` container: `slopcc-codegen-sources` (362 runs, all compiled),
+`slopinux-dev:latest` container: `slopcc-codegen-sources` (365 runs, all compiled),
 `slopcc-run-test` (31 programs, 490 checks; new `atomics`, `trap`, `threadabi`,
-`argvalue`), `slopcc-codegen-test` (487 checks), `slopcc-abi-matrix` (795 signatures),
-`slopcc-sema-test` (828 checks), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
+`argvalue`), `slopcc-codegen-test` (583 checks), `slopcc-abi-matrix` (795 signatures),
+`slopcc-sema-test` (852 checks), `slopcc-sema` (365 runs of 324 sources), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
 10,000 of seed 14 one differed, program 643's atomic section: GCC `-O2` reads the operand of
 `__atomic_add_fetch(&c, c, ...)` again after the `lock xadd`, at every width, README §14, so
 the generator reads that operand as `volatile`; the whole run then passed in CI, and 800
@@ -111,8 +117,11 @@ assignment). The ABI matrix and
 `slopcc-libc-math` now run their programs without core dumps and report a time-out as one.
 After the merge of the 14e branch with assembly input (D-214) all the suites above again (800
 fuzz programs of seed 35), `slopcc-diff` (365 runs, 324 sources, with `main` merged), `slopcc-test` (422),
-`slopcc-sema-fuzz` (12,000 inputs) and `slopcc-float-consts`. Not run
-locally: `slopcc-libc-math` (fails under Rosetta, also with GCC), the full `make check` and
+`slopcc-sema-fuzz` (12,000 inputs) and `slopcc-float-consts`. The `__atomic_*` builtins take
+`volatile` objects (`tests/rust/optional-init.c`): the IR marks the access, the instructions
+are those for a plain object. `slopcc-libc-math` links libc-test with `--wrap=free`, which it
+needs since `main` came in; locally it links and passes the ELF audit, but the programs crash
+under Rosetta, GCC's own build too. Not run locally: the full `make check` and
 `make run-tests` (CI).
 
 **slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,
@@ -122,10 +131,10 @@ own. PASS in the `slopinux-dev:latest` container: `slopcc-run-test` (22 programs
 checks; the new `floatthreads` uses them across both compilers and in real threads, and
 `float` states the sign of 57 zero results, the forms GCC folds wrongly among them,
 README §13),
-`slopcc-codegen-test` (473 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
-refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
+`slopcc-codegen-test` (561 checks), `slopcc-codegen-sources` (361 runs with `main` merged:
+101 compiled, 260 refused, 0 failed), `slopcc-sema` (361 runs of 320 sources), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
 (the generated programs of seed 14, all 10,000, and 400 of seed 99; GCC now runs with
-`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (824),
+`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (848),
 `decisions-check`, `object-deps-test`. After the merge of the 14d branch with assembly input
 (D-214) all of these again (400 fuzz programs, seed 34) and `slopcc-test` (422),
 `slopcc-diff` (361 runs, 320 sources, with `main` merged) and `slopcc-sema-fuzz` (12,000 inputs). The fuzzer's
@@ -140,31 +149,38 @@ the 14c branch merged in: `_Thread_local` objects with the local-exec model (`.t
 `__atomic_*` builtins, `__builtin_trap`, `__builtin_thread_pointer` and `__asm__` outside
 a function are refused for 14f. PASS in the `slopinux-dev:latest` container:
 `slopcc-run-test` (17 programs, 267 checks; the new `threads` runs four real threads),
-`slopcc-codegen-test` (557 checks), `slopcc-codegen-sources` (356 runs: 100 compiled, 256
-refused, 0 failed), `slopcc-codegen-fuzz` (4,000 of the 10,000 programs, the rest in CI),
+`slopcc-codegen-test` (645 checks), `slopcc-codegen-sources` (359 runs with `main` merged:
+98 compiled, 261 refused, 0 failed), `slopcc-sema` (359 runs of 318 sources),
+`slopcc-codegen-fuzz` (4,000 of the 10,000 programs, the rest in CI),
 `decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. After 14a's
 assembly input (D-214) came in through 14c: `-S` and `--dump-ir` refuse a `.S` file, and
 these suites again (400 fuzz programs), `slopcc-test` (422), `slopcc-diff` (359 runs, 318
-sources, 4 objects, with `main` merged), `slopcc-sema-test` (812) and `slopcc-sema-fuzz` (12,000 inputs). By
+sources, 4 objects, with `main` merged), `slopcc-sema-test` (836) and `slopcc-sema-fuzz` (12,000 inputs). By
 the owner's decision of 2026-12-19, `slopcc-run-test` runs its programs without core dumps
 and reports a time-out as a time-out (before: a `core` file could stay behind, and a
 program that hung looked like one killed by signal 1); the code generation fuzzer does the
 same. With `xchg` replaced by `mov` in the assembly, `threads` fails (8 to 25 of 20,000
-rounds). Not run locally: the full `make check` and `make run-tests` (CI).
+rounds). Fixed after the maintainer's review (2026-12-19): an object's alignment is the
+strictest one any of its declarations asks for; a declaration between the first and the latest
+was ignored (`extern int x; _Alignas(64) int x; extern int x;` gave offset 4, D-140 choice
+14; 14 of the 22 shapes tested were wrong before). Not run locally: the full `make check` and `make run-tests` (CI).
 
 **slopcc's semantic analysis types the thread features (branch
 `stage8-14c-slopcc-sema`, D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the
 14b branch merged in: `_Atomic` constraints and conversions, the type-generic
 `__atomic_*` builtins with constant memory orders, `__builtin_thread_pointer`,
-`__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. PASS in the
-`slopinux-dev:latest` container: `slopcc-sema-test` (812 checks: 115 constraint cases, 44
-valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,620 items
-of the sources and 478 of the cases equal to GCC's, 222 wrong programs rejected by both),
-`slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
-`slopcc-parse-test` (450), `slopcc-parse` (347 runs, 71,781 types), `slopcc-parse-fuzz`
-(12,000 inputs), `slopcc-test` (422), `slopcc-diff` (350 runs with `main` merged, 4 objects),
-`slopcc-fuzz`, `object-deps-test` and `decisions-check`, all after 14a's assembly input
-(D-214) came in; `-fanalyzer` on the changed analysis sources before that.
+`__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. After `main`
+came in, `slopcc-sema` failed on `tests/rust/optional-init.c`, which uses
+`__atomic_load_n` and `__atomic_store_n` on a `volatile int`: the builtins now take
+`volatile` objects and, for a load, `const` ones, with values of the unqualified type.
+PASS in the `slopinux-dev:latest` container with that change: `slopcc-sema-test` (836
+checks: 119 constraint cases, 46 valid programs), `slopcc-sema` (350 runs of 309 sources
+without diagnostics, 7,716 items of the sources and 479 of the cases equal to GCC's, 235
+wrong programs rejected by both), `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs;
+GCC check of 2,000), `slopcc-parse-test` (450), `slopcc-parse` (350 runs, 72,783 types),
+`slopcc-parse-fuzz` (12,000 inputs), `slopcc-test` (422), `slopcc-fuzz` and
+`decisions-check`; before it, with `main` merged: `slopcc-diff` (350 runs, 4 objects) and
+`object-deps-test`. `-fanalyzer` on the analysis sources as of the thread features only.
 `-fsyntax-only` and `--dump-types` refuse a `.S` file. `slopcc-sema-fuzz` also found a
 third difference from GCC, an overflow in the condition of `?:` in a constant expression
 (D-113, awaiting the owners), and a fourth where GCC is stricter than C17: an undefined
@@ -3195,6 +3211,12 @@ The maintainer's review of 2026-12-19 found that an assignment to `.` (`. = .+8`
 (D-142 choice 41); reading `.` is unchanged. `slopas-test` PASS (6,612 checks, 7,158 with
 GNU `as`), `slopas-diff` PASS (622 inputs, 611,945 instructions, 8,769,595 bytes, all the
 same), `slopas-fuzz` PASS (10,000 programs the same as GNU `as`; 12,000 UBSan inputs).
+After the merge of 14c at `1fd09fcb` (`volatile` objects in the atomic builtins):
+`slopcc-sema` (362 runs of 321 sources without diagnostics, 8,297 items of the sources and
+479 of the cases equal to GCC's, 235 wrong programs rejected by both), `slopcc-sema-test`
+(836 checks), `slopcc-test` (422), `slopas-test` (6,612), `slopas-diff` (622 inputs,
+611,964 instructions, 8,769,758 bytes, all the same), `object-deps-test` and
+`decisions-check` PASS.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #14 part 8 (slopcc 14h, D-141, [docs/slopcc/README.md](slopcc/README.md) §12):** the
@@ -3388,6 +3410,19 @@ slopld 321,003 relocations exact, 18,934,786 bytes; GNU ld 163,105 exact, 157,89
 content); `slopld-test` PASS (833 checks, 3 skipped); `slopcc-test` PASS (422);
 `slopcc-diff` PASS (365 runs of 324 sources, 3,609,530 tokens, 4 objects);
 `decisions-check` and `object-deps-test` (690 files) PASS.
+*Maintainer's review fix (2026-12-19, Claude Opus 5.5):* slopld accepted `_start` as a
+label one byte past the last one of the executable segment (`.space 4096` before it: entry
+0x402000, segment 0x401000 to 0x401fff). The entry address must now lie in the segment
+(D-141 item 43; GNU ld accepts such links). 15 new cases; five of them failed before the
+fix. `slopld-fuzz` now also puts `_start` at the end of `.text` and finds the old linker's
+fault. 14c at `1fd09fcb` is merged (`763e5b08`, no conflict). Dev container, one suite at a
+time: `slopld-test` PASS (848 checks, 3 skipped; 132 cases; as root 846 checks, 5
+skipped); `slopld-fuzz` PASS (12,000 inputs, 3,021 links and 2,992 archives accepted, 0
+failures; 400 saved links, 7,960 relocations exact); `slopld-diff` PASS (76 links, 75 with
+a `PT_TLS`, 26 runs identical; slopld 321,032 relocations exact, 18,936,052 bytes);
+`slopcc-sema-test` PASS (836); `slopcc-sema` PASS (365 runs of 324 sources, 8,167 items of
+the sources and 479 of the cases); `decisions-check` and `object-deps-test` (690 files)
+PASS.
 
 **Stage 8 #14 part 9 (slopcc 14i, D-145, [docs/slopcc/README.md](slopcc/README.md) §15):**
 sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone, on branch

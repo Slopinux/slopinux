@@ -35,6 +35,7 @@ BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "sl
 CASES = os.path.join("tests", "slopcc", "codegen")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen")
 AS = os.environ.get("AS", "as")
+READELF = os.environ.get("READELF", "readelf")
 TIMEOUT = 300
 UMASK = os.umask(0o022)
 os.umask(UMASK)
@@ -443,24 +444,28 @@ def atomics(binary, d):
         src.append("%s f%d(%s) { return %s; }" % (result, len(want), args, expr))
         want.append(text)
 
-    for t, s, ax, dx, widen in BUILTIN_WIDTHS:
+    widths = [(t, t) + tuple(r) for t, *r in BUILTIN_WIDTHS]
+    # the same on volatile objects: not one access more or less
+    widths += [(t, t + "volatile" if "*" in t else "volatile " + t) + tuple(r)
+               for t, *r in BUILTIN_WIDTHS]
+    for t, obj, s, ax, dx, widen in widths:
         for o in ("RELAXED", "ACQUIRE"):
-            case(t, "%s *p" % t, "__atomic_load_n(p, __ATOMIC_%s)" % o,
+            case(t, "%s *p" % obj, "__atomic_load_n(p, __ATOMIC_%s)" % o,
                  "\t%s\n" % ATOMIC_LOADS.get(t, "movq\t(%rcx), %rax"))
         for o in ("RELAXED", "RELEASE"):
             src.append("void f%d(%s *p, %s v) { __atomic_store_n(p, v, __ATOMIC_%s); }" %
-                       (len(want), t, t, o))
+                       (len(want), obj, t, o))
             want.append("\tmov%s\t%s, (%%rcx)\n" % (s, ax))
         for o in ("RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"):
-            case(t, "%s *p, %s v" % (t, t), "__atomic_exchange_n(p, v, __ATOMIC_%s)" % o,
+            case(t, "%s *p, %s v" % (obj, t), "__atomic_exchange_n(p, v, __ATOMIC_%s)" % o,
                  "\txchg%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
             if "*" not in t:
                 for op in ("add", "sub"):
-                    case(t, "%s *p, %s v" % (t, t), "__atomic_%s_fetch(p, v, __ATOMIC_%s)" %
+                    case(t, "%s *p, %s v" % (obj, t), "__atomic_%s_fetch(p, v, __ATOMIC_%s)" %
                          (op, o), "\tlock xadd%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
         for o, f in (("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
                      ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")):
-            case("_Bool", "%s *p, %s *e, %s v" % (t, t, t),
+            case("_Bool", "%s *p, %s *e, %s v" % (obj, t, t),
                  "__atomic_compare_exchange_n(p, e, v, 0, __ATOMIC_%s, __ATOMIC_%s)" % (o, f),
                  "\tlock cmpxchg%s\t%s, (%%rcx)\n%s" % (s, dx, widen))
     path = os.path.join(d, "atomics.c")
@@ -763,6 +768,87 @@ def al_counts(binary, d):
           "%r\n%s" % (got, body))
 
 
+# Redeclared objects, one of whose declarations asks for an alignment of 64 (C17 6.7.5: it
+# is the object's, whichever declaration asks for it): the source after an object of 4 bytes
+# in the same section, and that section. Named `x`, but for the block-scope static object
+# (a `.L` symbol, not in the symbol table).
+A64 = "_Alignas(64) "
+DECL_ALIGNMENTS = [
+    ("the middle one of three", ".bss", "extern int x; " + A64 + "int x; extern int x;"),
+    ("the first", ".bss", A64 + "int x; extern int x; extern int x;"),
+    ("the last", ".bss", "extern int x; int x; extern " + A64 + "int x;"),
+    ("the second of four externs, then the definition", ".bss",
+     "extern int x; extern " + A64 + "int x; extern int x; extern int x; int x;"),
+    ("the first of two tentative definitions", ".bss", A64 + "int x; int x;"),
+    ("the second of two tentative definitions", ".bss", "int x; " + A64 + "int x;"),
+    ("the middle one of three tentative definitions", ".bss",
+     "int x; " + A64 + "int x; int x;"),
+    ("the middle one, an initialized definition", ".data",
+     "extern int x; " + A64 + "int x = 5; extern int x;"),
+    ("an extern before the initialized definition", ".data",
+     "extern int x; extern " + A64 + "int x; int x = 5; extern int x;"),
+    ("an extern after the initialized definition", ".data",
+     "extern int x; int x = 5; extern " + A64 + "int x; extern int x;"),
+    ("the middle one, const", ".rodata",
+     "extern const int x; extern const " + A64 + "int x; const int x = 5;"),
+    ("the middle one of three static ones", ".bss",
+     "static int x; static " + A64 + "int x; static int x; int *g(void) { return &x; }"),
+    ("the middle one of three static ones, initialized", ".data",
+     "static int x; static " + A64 + "int x; static int x = 5; int *g(void) { return &x; }"),
+    ("the middle one, thread-local", ".tbss", "extern _Thread_local int x; _Thread_local " +
+     A64 + "int x; extern _Thread_local int x;"),
+    ("the middle one, thread-local and initialized", ".tdata", "extern _Thread_local int x; "
+     "extern _Thread_local " + A64 + "int x; _Thread_local int x = 5;"),
+    ("the aligned attribute on the middle one", ".bss",
+     "extern int x; extern int x __attribute__((aligned(64))); int x; extern int x;"),
+    ("the middle one, an array completed later", ".bss",
+     "extern int x[]; extern " + A64 + "int x[]; int x[3]; extern int x[3];"),
+    ("a file-scope one, with a block-scope extern after it", ".bss", "extern int x; " + A64 +
+     "int x; int g(void) { extern int x; return x; } extern int x;"),
+    ("a block-scope extern before the definition", ".bss",
+     "int g(void) { extern " + A64 + "int x; return x; } int x;"),
+    ("a block-scope extern after the initialized definition", ".data", "int x = 5; "
+     "int g(int k) { for (;;) { if (k) { l: switch (k) { case 1: { extern " + A64 +
+     "int x; return x; } } } else goto l; } }"),
+    ("the only one, a block-scope static object", ".bss",
+     "int *g(void) { static " + A64 + "int y; return &y; }"),
+    ("the only one, an initialized block-scope static object", ".data",
+     "int *g(void) { static " + A64 + "int y = 5; return &y; }"),
+]
+DECL_PADS = {".bss": "int pad = 0;", ".data": "int pad = 1;", ".rodata": "const int pad = 1;",
+             ".tbss": "_Thread_local int pad;", ".tdata": "_Thread_local int pad = 1;"}
+
+
+def placed(obj, section):
+    """(alignment, size) of the section and the offset of x in it (None: no such symbol)
+    in an object file."""
+    _, o, _ = run([READELF, "-SW", obj])
+    m = re.search(r"\] %s +\S+ +\S+ +\S+ +(\S+) .* (\d+)$" % re.escape(section), o, re.M)
+    n = re.search(r"\[ *(\d+)\] %s " % re.escape(section), o)
+    _, o, _ = run([READELF, "-sW", obj])
+    x = re.search(r": ([0-9a-f]+) .* (\d+) x$", o, re.M)
+    at = int(x.group(1), 16) if x and n and x.group(2) == n.group(1) else None
+    return (int(m.group(2)), int(m.group(1), 16), at) if m else (None, None, at)
+
+
+def decl_alignments(binary, d):
+    """The strictest alignment any declaration of an object asks for is the object's: its
+    offset in the assembled section, and the section's alignment."""
+    b = os.path.basename(binary)
+    for k, (what, section, src) in enumerate(DECL_ALIGNMENTS):
+        base = os.path.join(d, "declalign%d" % k)
+        write(base + ".c", DECL_PADS[section] + "\n" + src + "\n")
+        rc, _, e = run([binary, "-S", "-o", base + ".s", base + ".c"])
+        if not check(rc == 0 and e == "", "%s alignment by %s: compiled" % (b, what), e):
+            continue
+        run([AS, "--64", "-o", base + ".o", base + ".s"])
+        size = 76 if "[3]" in src else 68
+        want = (64, size, None if "static %sint y" % A64 in src else 64)
+        got = placed(base + ".o", section)
+        check(got == want, "%s alignment by %s" % (b, what),
+              "(section alignment, size, offset of x) %s, not %s" % (got, want))
+
+
 def objects(binary, d):
     """slopcc -c (the owners' decision of 2026-12-19, D-145 choice 2)."""
     b = os.path.basename(binary)
@@ -948,6 +1034,7 @@ def main():
         argument_copies(b, d)
         al_counts(b, d)
         atomic_stores(b, d)
+        decl_alignments(b, d)
         objects(b, d)
     if failures:
         print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))

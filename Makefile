@@ -3678,9 +3678,10 @@ slopcc-abi-matrix: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIB
 	    $(PYTHON) tests/slopcc/abi_matrix.py
 
 # 14e's second acceptance test, which needed 14f (README §13, §14): libc-test linked
-# against sloplibc with its maths and printf compiled by slopcc, and run.
+# against sloplibc with its maths and printf compiled by slopcc, and run. The links need
+# --wrap=free like $(LIBC_TEST)'s: libc-test-env.c defines __wrap_free.
 slopcc-libc-math: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(LIBC_TEST_OBJS)
-	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" LDFLAGS="$(LDFLAGS)" \
+	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" LDFLAGS="$(LDFLAGS) -Wl,--wrap=free" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    LIBC_TEST_OBJS="$(LIBC_TEST_OBJS)" $(PYTHON) tests/slopcc/libc_math.py
 

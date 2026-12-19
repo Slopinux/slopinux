@@ -714,6 +714,12 @@ reserved for the compiler; D-113 explains).*
       COMMON symbols (GCC's `-fno-common`, its default since GCC 10): two units that
       both have `int x;` fail to link. Alternatives: (a) as now; (b) `.comm` symbols,
       which the assembler and linker (14g, 14h) would then have to support.
+      *Corrected 2026-12-19 (maintainer's review):* an object, tentative or initialized,
+      gets the strictest alignment that any of its declarations in the translation unit
+      asks for (C17 6.7.5p6-p7), as with GCC: also a declaration between others, after
+      the definition, or a block-scope `extern` one. Before, only the first and the
+      latest file-scope declaration counted, so `extern int x; _Alignas(64) int x;
+      extern int x;` lost its 64.
   15. **Every `static` function is emitted, used or not, `static inline` ones
       included** (GCC drops unused `static inline` functions even at `-O0`): an unused
       `static inline` function that calls something undefined makes the link fail
@@ -825,7 +831,8 @@ reserved for the compiler; D-113 explains).*
   named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
   is listed under "the agent's choices, awaiting the owners". Updated in the fix round
   after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
-  items 23 to 35 added. Items 36 to 42 were added on 2026-12-19 with thread-local
+  items 23 to 35 added. Item 43 was added on 2026-12-19 after the maintainer's review.
+  Items 36 to 42 were added on 2026-12-19 with thread-local
   storage (D-200), which changes item 17's list and item 14's
   `_GLOBAL_OFFSET_TABLE_` (item 41). Item 10's rescan condition was corrected for issue #224
   (2026-12-17).
@@ -1065,6 +1072,18 @@ reserved for the compiler; D-113 explains).*
       `tls-empty-tdata-aligned`, `tls-empty-tbss-aligned`).
       Alternatives: no segment when both sections are empty; ignore an empty section's
       alignment.
+
+  Added 2026-12-19 after the maintainer's review:
+
+  43. **The entry point must lie inside the executable segment** (the agent's choice
+      following the maintainer's review of 2026-12-19, awaiting the owners): `_start` in a
+      `.text` input section (item 13) may still be a label at the end of the last one,
+      one byte past the segment; such a link is refused. The segment is the output's
+      `.text`, which has no NOBITS part, so `p_filesz` and `p_memsz` are equal and either
+      is the bound. A label at the end of its section with more code after it is accepted:
+      its address is in the segment. Alternative: accept it as GNU ld 2.47 does, which
+      checks no entry address (it also accepts `_start` in data, absolute or common, and
+      without `_start` takes the start of `.text` with a warning; items 13 and 27).
 
   **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
   starts another pass only when linking a member changes `undefs_tail`, that is, adds a
@@ -2628,7 +2647,24 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
     bytes other than `_Bool` and enum, or a pointer (not for add and sub). The
     alternative is what GCC takes: also `volatile`, `_Atomic`, enum and `__int128`
     objects, `_Bool` ones except for add and sub, `const` ones for a load, and pointers
-    for add and sub;
+    for add and sub.
+    *Amended 2026-12-19:* the object may be `volatile`, because
+    `tests/rust/optional-init.c`, which came with `main`, loads and stores a `volatile
+    int`, and the tools gain what the sources use (second decision above). GCC's
+    documentation of the builtins does not mention qualifiers, so GCC 16.2.1's verdicts
+    with `-std=c17 -pedantic-errors` settled each case. Values and results have the
+    unqualified type, as GCC's have. Beyond `volatile`, the agent's choice, awaiting the
+    owners:
+    - a load also takes a `const` or `const volatile` object, as GCC does: it writes
+      nothing and its value has the plain type. No source uses it; the alternative is to
+      keep refusing it;
+    - an `_Atomic` object, also as the expected value, stays refused although GCC takes
+      it: an atomic type is no qualified version of the plain one and may differ from it
+      in size and representation (6.2.5p27), and GCC does not document the mix. The
+      alternative is to accept it;
+    - refused by GCC and slopcc alike: a `const` object where the builtin writes, a
+      `restrict` pointer object, and an expected pointer whose pointee is `const`,
+      `volatile` or `restrict`, also when the object is `volatile`;
   - memory orders must be constants valid for the operation, the failure order not
     stronger than the success order, as GCC's documentation says, although GCC 16.2.1
     accepts others with at most a warning; `__ATOMIC_SEQ_CST`, `__ATOMIC_CONSUME` (where

@@ -14,10 +14,11 @@
  * C17 does not require that and no source needs it, so slopcc does not (owner decision
  * of 2026-12-06, docs/slopcc/README.md §1 item 14).
  *
- * The __atomic_* builtins take what the sources give them (D-200): an unqualified object
- * of an integer type of 1, 2, 4 or 8 bytes or, except for add and sub, of pointer type,
- * and constant memory orders. GCC accepts more and only warns about an order that is
- * not valid for the operation.
+ * The __atomic_* builtins take what the sources give them (D-200): an object of an
+ * integer type of 1, 2, 4 or 8 bytes or, except for add and sub, of pointer type, which
+ * may be volatile and, for a load, const, and constant memory orders. Values have its
+ * unqualified type. GCC accepts more and only warns about an order that is not valid for
+ * the operation.
  */
 
 #include "sema.h"
@@ -261,9 +262,15 @@ static int order_arg(struct sema *s, struct node *n, struct node **link, unsigne
     return order < 0 ? -1 : supported_order(s, n, *link, order);
 }
 
-/* The object type of the first argument of n, or NULL after an error. */
+/*
+ * The unqualified type of the object the first argument of n points to, or NULL after an
+ * error. GCC takes a volatile object everywhere and a const one for a load; it refuses a
+ * const one where the builtin writes, and a restrict one.
+ */
 static struct type *atomic_object(struct sema *s, struct node *n, int pointers)
 {
+    const int load = n->builtin == B_ATOMIC_LOAD_N;
+    const unsigned allowed = load ? Q_CONST | Q_VOLATILE : Q_VOLATILE;
     const struct type *p;
     uint64_t size;
 
@@ -271,14 +278,15 @@ static struct type *atomic_object(struct sema *s, struct node *n, int pointers)
     p = n->a->ety;
     if (is_error(p))
         return NULL;
-    if (is_pointer(p) && p->base->quals == 0 &&
+    if (is_pointer(p) && (p->base->quals & ~allowed) == 0 &&
         ((is_integer(p->base) && p->base->kind != TY_BOOL && p->base->kind != TY_ENUM &&
           type_size(p->base, &size) == 0 && size <= 8) ||
          (pointers && is_pointer(p->base))))
-        return p->base;
-    serr(s, n->a, "argument 1 of '%s' is not a pointer to an unqualified object of %san "
-         "integer type of at most 8 bytes other than _Bool and enum (has '%s')",
-         n->name->name, pointers ? "pointer type or of " : "", type_str(s, p));
+        return unqual(s, p->base);
+    serr(s, n->a, "argument 1 of '%s' is not a pointer to a (possibly %svolatile) object of "
+         "%san integer type of at most 8 bytes other than _Bool and enum (has '%s')",
+         n->name->name, load ? "const or " : "", pointers ? "pointer type or of " : "",
+         type_str(s, p));
     return NULL;
 }
 

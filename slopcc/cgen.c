@@ -267,9 +267,20 @@ static void end_item(struct cg *g)
     g->pending = NULL;
 }
 
+/* Raises the alignment kept in the entity of each object with linkage in the list to
+ * what this declaration of it asks for (C17 6.7.5p6-p7; D-140 choice 14). */
+static void merge_aligns(const struct decl *d)
+{
+    for (; d != NULL; d = d->next)
+        if (d->kind == D_VAR && d->linkage != L_NONE && d->entity != NULL &&
+            d->oalign > d->entity->oalign)
+            d->entity->oalign = d->oalign;
+}
+
 /* Points every named label of the function's body at its own N_LABEL node (the
- * analysis left the last function's labels in the identifiers). */
-static void collect_labels(struct node *n, struct decl *fn)
+ * analysis left the last function's labels in the identifiers), and merges the
+ * alignments of its block-scope extern declarations. */
+static void scan_body(struct node *n, struct decl *fn)
 {
     struct node *i;
 
@@ -277,19 +288,22 @@ static void collect_labels(struct node *n, struct decl *fn)
         switch (n->kind) {
         case N_BLOCK:
             for (i = n->a; i != NULL; i = i->next)
-                collect_labels(i, fn);
+                scan_body(i, fn);
+            break;
+        case N_DECL:
+            merge_aligns(n->decl);
             break;
         case N_IF:
-            collect_labels(n->b, fn);
+            scan_body(n->b, fn);
             for (i = n->d; i != NULL; i = i->next)
-                collect_labels(i->b, fn);
-            collect_labels(n->c, fn);
+                scan_body(i->b, fn);
+            scan_body(n->c, fn);
             break;
         case N_SWITCH: case N_WHILE: case N_DO:
-            collect_labels(n->b, fn);
+            scan_body(n->b, fn);
             break;
         case N_FOR:
-            collect_labels(n->d, fn);
+            scan_body(n->d, fn);
             break;
         case N_CASE: case N_DEFAULT: case N_LABEL:
             for (i = n; i != NULL; i = i->d) {
@@ -298,7 +312,7 @@ static void collect_labels(struct node *n, struct decl *fn)
                     i->name->label_fn = fn;
                 }
             }
-            collect_labels(n->b, fn);
+            scan_body(n->b, fn);
             break;
         default:
             break;
@@ -466,7 +480,7 @@ static void lower_function(struct cg *g, struct node *n)
         ir_located(g, d->file, d->line);
         if (cg_check_func_type(g, ft, d->file, d->line, 0) == 0) {
             lower_params(g, ft);
-            collect_labels(d->body, d);
+            scan_body(d->body, d);
             lower_stmt(g, d->body);
             if (!g->failed && !ir_terminated(g)) {
                 /* reaching the } of main returns 0 (C17 5.1.2.2.3) */
@@ -494,16 +508,13 @@ static void lower_object(struct cg *g, struct decl *d, struct decl *e)
 {
     struct ir_data *data;
     struct ir_sym *sym;
-    uint64_t align = e->oalign;
 
     if (e->cg_gen == g->pass_gen)
         return;
     e->cg_gen = g->pass_gen;
-    if (e->latest != NULL && e->latest->oalign > align)
-        align = e->latest->oalign;
     begin_item(g);
     if ((sym = cg_decl_sym(g, d)) != NULL) {
-        data = data_object(g, d, sym, e->etype, e->linkage == L_EXTERNAL, align);
+        data = data_object(g, d, sym, e->etype, e->linkage == L_EXTERNAL, e->oalign);
         if (data != NULL && !g->failed && g->emit) {
             if (g->dump_ir)
                 dump_data(g, data);
@@ -532,6 +543,20 @@ static void lower_file_asm(struct cg *g, struct node *n)
             out_file_asm(g, s);
     }
     end_item(g);
+}
+
+/* Before the first object is written: any declaration may ask for its alignment, also
+ * one after its definition. */
+static void collect_aligns(struct sema *s)
+{
+    struct node *n;
+
+    for (n = s->p->top; n != NULL; n = n->next) {
+        if (n->kind == N_DECL)
+            merge_aligns(n->decl);
+        else if (n->kind == N_FUNCDEF)
+            scan_body(n->decl->body, n->decl);
+    }
 }
 
 static void pass(struct cg *g)
@@ -592,6 +617,7 @@ int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
     g->flush = flush;
     g->ctx = ctx;
     g->section = -1;
+    collect_aligns(s);
     pass(g);
     if (g->errors || s->pp->errors != 0)
         return -1;

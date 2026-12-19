@@ -214,7 +214,8 @@ struct ir_ins {
     unsigned char size;      /* load, store, ext: bytes */
     unsigned char sign;      /* load, ext: sign extension (else zero extension) */
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
-    unsigned char is_volatile; /* load, store, copymem: a volatile access (14l keeps it) */
+    unsigned char is_volatile; /* load, store, copymem, xchg, xadd, cmpxchg: a volatile
+                                access (14l keeps it) */
     unsigned short imm_hi;   /* const of an F80: sign and exponent */
     unsigned char order;     /* load, store, xchg, xadd, cmpxchg: enum ir_order */
     unsigned char fail_order; /* cmpxchg: the order when mem was not a */
