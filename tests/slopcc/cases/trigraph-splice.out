@@ -1,0 +1,49 @@
+#line 5 "tests/slopcc/cases/trigraph-splice.c.in"
+const char *eq = "?\?=";
+
+const char *lp = "?\?(";
+
+const char *sl = "?\?/";
+
+const char *rp = "?\?)";
+
+const char *ap = "?\?'";
+
+const char *lt = "?\?<";
+
+const char *ex = "?\?!";
+
+const char *gt = "?\?>";
+
+const char *mi = "?\?-";
+
+const char *nl = "a?\?/n";
+
+const char *run = "??\?=";
+
+const char *esc = "\?\?=";
+
+const char *bs = "\\?\?=";
+
+int c1 = '?\?=';
+
+int c2 = '?\?';
+
+const int *w = L"?\?=";
+
+const char *u8 = u8"?\?=";
+
+int u = U'?\?-';
+
+
+const char *st = "?\?=";
+
+const char *st2 = "\"?\?=\"";
+
+const char *dv = "?\?=";
+#line 100 "x?\077=y.c"
+const char *f = "x?\077=y.c";
+#pragma msg("?\?=") ? ?(
+
+
+#pragma msg2("?\?)")

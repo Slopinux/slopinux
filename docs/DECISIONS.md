@@ -116,6 +116,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-092 | SPAM's HTTP/1.1 client: redirects, mirrors and parallel downloads in one process | [spam](spam/DECISIONS.md) |
 | D-093 | SPAM scopes, named profiles and executable integration | [spam](spam/DECISIONS.md) |
 | D-094 | HTTPS: TLS 1.3 scope, and its primitives in C slopcrypto | [slopcrypto](slopcrypto/DECISIONS.md) |
+| D-095 | slopcc: the original Slopinux C compiler (Stage 8 #14) | [slopcc](slopcc/DECISIONS.md) |
 | D-096 | SPAM's native indexed `.slpkg` v1 container and bounded gzip | [spam](spam/DECISIONS.md) |
 | D-097 | SPAM core uses a store and one atomic generation pointer | [spam](spam/DECISIONS.md) |
 | D-098 | Internet access in the default development boot | project (this file) |
@@ -193,6 +194,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
+| D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

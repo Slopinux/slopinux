@@ -1,0 +1,26 @@
+/* C17 6.10.3p5 is not checked in skipped groups (6.10.1p6), like GCC; the valid uses. */
+#if 0
+#define __VA_ARGS__ 1
+#define __VA_ARGS__(x) x
+#undef __VA_ARGS__
+#define f(__VA_ARGS__) 1
+#if defined __VA_ARGS__ || defined(__VA_ARGS__)
+#endif
+#ifdef __VA_ARGS__
+#elif __VA_ARGS__
+#endif
+#ifndef __VA_ARGS__
+#endif
+#define k(x) __VA_ARGS__
+int __VA_ARGS__;
+#pragma p __VA_ARGS__
+#elif 0
+#else
+#define v(...) __VA_ARGS__ #__VA_ARGS__
+#define w(x, ...) x(__VA_ARGS__)
+int v(a, b);
+w(f, 1, 2);
+#endif
+#if 1
+#elif __VA_ARGS__
+#endif
