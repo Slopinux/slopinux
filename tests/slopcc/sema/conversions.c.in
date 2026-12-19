@@ -1,0 +1,59 @@
+/* Integer promotions, usual arithmetic conversions (C17 6.3.1.1, 6.3.1.8), conversions
+ * as if by assignment, default argument promotions and casts. */
+_Bool b;
+char c;
+signed char sc;
+unsigned char uc;
+short s;
+unsigned short us;
+int i;
+unsigned u;
+long l;
+unsigned long ul;
+long long ll;
+unsigned long long ull;
+__int128 i128;
+unsigned __int128 u128;
+float f;
+double d;
+long double ld;
+enum pos { P0, P1 } ep;
+enum neg { N0 = -1 } en;
+struct bits { unsigned u3 : 3; unsigned u32 : 32; int i5 : 5; _Bool b1 : 1; } bf;
+int vf(int, ...);
+
+void conv(void)
+{
+    i = c + sc;
+    u = uc * us;
+    l = i + u;
+    ul = l + u;
+    ul = l + ul;
+    ull = ll + ul;
+    ll = ll + u;
+    u128 = i128 + ull;
+    i128 = i128 * ll;
+    f = f + i;
+    d = f * ull;
+    ld = d / ld;
+    i = ep + 0;
+    i = en + 0;
+    i = bf.u3 + 0;
+    u = bf.u32 + 0;
+    i = bf.i5 + bf.b1;
+    i = b + b;
+    i = -c;
+    u = ~uc;
+    l = s << l;
+    u = u >> c;
+    i = !d;
+    c = l;
+    b = d;
+    f = ld;
+    i += c;
+    c *= 2.5;
+    u <<= 40ULL;
+    vf(c, f, s, b, ld, bf.u3, bf.u32, ep);
+    l = (long)f + (unsigned char)i + (_Bool)u;
+    (void)i;
+}

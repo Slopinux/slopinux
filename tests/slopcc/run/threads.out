@@ -1,0 +1,124 @@
+initial=1
+int=-5
+long=0x123456789abcdef
+uchar=200
+short=-300
+bool=1
+const=77
+zero=0
+zeros=10
+array=1
+array=2
+array=0
+array=0
+array=50
+array=0
+thread
+pointer=11
+literal=89
+aligned=0
+aligned value=97
+int += 7=2
+int--=1
+through pointers=43
+same address=1
+uchar wraps=44
+short truncates=4464
+bool cleared=0
+long=0xfedcba9876543210
+difference=4
+array[4]=55
+bits=4900
+bits.c=0xabcde
+bits=6255
+bits.c=0xabcde
+pair.a=1
+ .b0=2
+ .b1=3
+ .c=4
+copied.a=1
+ .b0=2
+ .b1=30
+ .c=4
+literal.a=0
+ .b0=0
+ .b1=0
+ .c=9
+huge=42
+huge offset=16777221
+far member=151
+far element=152
+far address=5000
+near member=0
+block scope=303
+unit 2=44
+unit 2 sees=608
+unit 2 pair=18
+unit 2 static=1801
+gcc=333
+gcc sees=123
+gcc reads=1003
+gcc wrote=-8
+gcc wrote=248
+gcc address=1
+a_bool=0
+a_schar=-1
+a_uchar=255
+a_short=-1
+a_ushort=65535
+a_int=-1
+a_uint=4000000000
+a_long=-1
+a_ullong=18446744073709551615
+a_color=7
+a_bool ==1
+a_schar ==-128
+a_uchar ==254
+a_short ==-32768
+a_ushort ==65533
+a_int ==2147483647
+a_uint ==4294967295
+a_long ==0x1122334455667788
+a_ullong ==5
+a_color ==-2
+stored=32892
+stored=0x7fffffff
+stored=4294967300
+stored=0x1122334455667788
+stored=-2
+volatile=15
+thread-local=3205
+array=8803
+generic read=40
+generic ==41
+generic stored=411
+generic by type=1
+literal read=42
+literal ==-128
+literal pointer=-7
+literal stored=4464
+literal argument=43
+parentheses=45
+cast=-127
+member of a value=46
+member of a value=47
+member=254
+neighbours=120121
+copied=263
+local=1718
+chained=4444
+condition=121
+loop=0
+switch=1
+initial values=1
+own copies=1
+initial values=1
+own copies=1
+initial values=1
+own copies=1
+initial values=1
+own copies=1
+distinct addresses=1
+main's copies=555556
+handed over=1240
+both read 0=0

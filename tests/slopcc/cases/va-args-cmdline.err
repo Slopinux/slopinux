@@ -1,0 +1,2 @@
+<command line>:1: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+<command line>:2: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
