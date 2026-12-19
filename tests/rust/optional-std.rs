@@ -6,10 +6,20 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+unsafe extern "C" {
+    fn slop_test_dirent_fail(mode: i32);
+    fn slop_test_dirent_closed() -> i32;
+    fn slop_test_blackhole_start(port: *mut i32) -> i32;
+    fn slop_test_blackhole_stop();
+    fn slop_test_signal_storm_start() -> i32;
+    fn slop_test_signal_storm_stop() -> i32;
+    fn slop_test_std_fds_open() -> i32;
+}
 
 static DROPS: AtomicUsize = AtomicUsize::new(0);
 
@@ -106,6 +116,17 @@ fn test_fs() {
         .collect();
     entries.sort();
     assert_eq!(entries, ["file.txt", "link", "moved.txt"]);
+    // A readdir error closes the directory once; later next() calls are None.
+    let closed_before = unsafe { slop_test_dirent_closed() };
+    unsafe { slop_test_dirent_fail(1) };
+    let mut failing = fs::read_dir(format!("{base}/sub")).unwrap();
+    let error = failing.next().expect("first next returns the error").unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(5));
+    assert_eq!(unsafe { slop_test_dirent_closed() }, closed_before + 1);
+    assert!(failing.next().is_none(), "a failed ReadDir stays finished");
+    drop(failing);
+    assert_eq!(unsafe { slop_test_dirent_closed() }, closed_before + 1);
+    unsafe { slop_test_dirent_fail(0) };
     assert_eq!(OpenOptions::new().append(true).truncate(true).open(&path)
         .unwrap_err().kind(), io::ErrorKind::InvalidInput);
     assert_eq!(fs::read(&path).unwrap(), b"hello world");
@@ -128,6 +149,13 @@ fn test_process() {
     assert!(swapped.status.success());
     assert_eq!(swapped.stdout, b"err");
     assert_eq!(swapped.stderr, b"out");
+    // Signals interrupt output() reads; EINTR is retried without losing data.
+    unsafe { assert_eq!(slop_test_signal_storm_start(), 0) };
+    let slow = Command::new("/init").arg("slow").output().unwrap();
+    unsafe { assert_eq!(slop_test_signal_storm_stop(), 0) };
+    assert_eq!(slow.status.code(), Some(0));
+    assert_eq!(slow.stdout, b"slow\n");
+    assert!(slow.stderr.is_empty());
     let output = Command::new("/init")
         .arg("helper")
         .env("STD_CHILD", "ok")
@@ -160,6 +188,31 @@ fn test_network() {
     let addr = listener.local_addr().unwrap();
     assert_eq!(TcpStream::connect_timeout(&addr, Duration::ZERO).unwrap_err().kind(),
                io::ErrorKind::InvalidInput);
+    // A full accept queue means a second connect waits for the timeout. Signals
+    // during connect_timeout must not restart its deadline.
+    let mut blackhole_port = 0i32;
+    unsafe { assert_eq!(slop_test_blackhole_start(&mut blackhole_port), 0) };
+    let blackhole = std::net::SocketAddr::from(([127u8, 0, 0, 1], blackhole_port as u16));
+    let stopped = AtomicBool::new(false);
+    unsafe { assert_eq!(slop_test_signal_storm_start(), 0) };
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(500));
+            if !stopped.swap(true, Ordering::SeqCst) {
+                unsafe { assert_eq!(slop_test_signal_storm_stop(), 0) };
+            }
+        });
+        let start = Instant::now();
+        let err = TcpStream::connect_timeout(&blackhole, Duration::from_millis(50)).unwrap_err();
+        let elapsed = start.elapsed();
+        if !stopped.swap(true, Ordering::SeqCst) {
+            unsafe { assert_eq!(slop_test_signal_storm_stop(), 0) };
+        }
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(elapsed < Duration::from_millis(300),
+                "connect_timeout deadline restarted: {:?}", elapsed);
+    });
+    unsafe { slop_test_blackhole_stop() };
     let server = thread::spawn(move || {
         let (mut stream, peer) = listener.accept().unwrap();
         let mut buf = [0u8; 5];
@@ -204,6 +257,16 @@ fn test_network() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("closed-fds") {
+        assert_eq!(unsafe { slop_test_std_fds_open() }, 3,
+                   "descriptors 0 to 2 must be reserved at startup");
+        let mut input = String::new();
+        assert_eq!(io::stdin().read_line(&mut input).unwrap(), 0);
+        io::stdout().write_all(b"ignored").unwrap();
+        io::stdout().flush().unwrap();
+        io::stderr().write_all(b"ignored").unwrap();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("swap") {
         assert!(Command::new("/init").arg("streams").stdout(io::stderr())
             .stderr(io::stdout()).status().unwrap().success());

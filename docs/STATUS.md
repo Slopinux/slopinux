@@ -28,6 +28,18 @@ Follow-up: `make analyze` caught descriptor leaks on failed pipe setup or a shor
 fixture write in the bare-CR test. After closing all opened ends on those paths,
 `slopuser-auth-test-run` and `analyze` (260 C sources, 30 Rust crates) PASS.
 
+**#339 review fixes (2026-12-18).** The three GCC analyzer failures are fixed:
+closed descriptors and initialized pipes in the execvp/default-PATH tests, and
+`mapping_stats` closes `fd` even when `read` fails; `/proc` is mounted once per
+process. `ANALYZE_ROOTS=tests/sloplibc make analyze` passes 34 C sources. The TLS
+`memsz` overflow test now uses `align = 64`, intentionally exercising the overflow
+check rather than alignment rejection. The fork stress child wait is 20 s. The
+rust-package comment now matches the PT_NOTE retag. With the pinned rust-src
+archive, `run-test-rust-std` passed in QEMU (threads, fs, process, network, tls).
+PASS: `libc-test-run` four variants, `malloc-test-run`, `rust-linker-test`,
+`run-qemu-test` (36), `run-test-rust`, `run-test-rust-std`, `decisions-check`,
+`object-deps-test`.
+
 **#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
 with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
 state, and that a later snapshot 0 succeeds. Removing the snapshot check fails
@@ -314,6 +326,36 @@ locally:** full `make check` and `make run-tests`, `run-test-stage6-system`,
 `run-test-userdb-recovery`. Residuals: Ctrl-S sent while a program still owns IXON and
 blocks writing can stop the predecessor before getty runs; a leftover process holding a
 usable console descriptor is issue #117 (its vhangup hardening is not in this tree).
+
+**Issue #280: thread-stack and Rust-port test gaps closed (2026-12-17, branch
+`tests-thread-rust-gaps`, DeepSeek V4.1 Flash).** New tests cover locks across
+`fork`/`slop_clone` (shared heap, pthread keys and timezone stress with a 20 s child
+limit; `test_shared_heap` also clones), reliable zone-worker overlap, environment
+retired-entry cleanup in a fork child (libc-test links with `-Wl,--wrap=free`),
+group/shadow userdb cleanup under 32 MiB, TLS mapping count/bytes and failed-clone
+cleanup, a synthetic static-TLS program-header rejection table with startup exit
+127 and limited-address-space failure, execvp EACCES/ENOEXEC/empty/default PATH
+cases, initial-thread `pthread_getattr_np` EOPNOTSUPP, randomized `posix_memalign`
+allocator traces, the `Sha256Ctx` C/Rust layout probe, `QEMU_SMP=2` for libc and
+Rust QEMU suites (with runner cases), Rust linker PC32/duplicate/TLS/TLSGD and
+relocated-value cases, one bad package-audit fixture per rule, native package
+pre-install absence and post-remove `lib/rustlib` checks, and the optional Rust
+std regressions (startup descriptors 0-2, connect deadline after signals, signal
+during `output()`, repeated `ReadDir` error). Evidence on this host (x86_64,
+rustc 1.100.1, kernel 7.3.7-zen1-1-zen): `make -j8 libc-test-run` PASS (four
+variants), `make -j8 rust-test-run` PASS (8 cases), `make -j8 malloc-test-run`
+PASS, `make rust-linker-test` PASS (linker and package policy), `make
+run-qemu-test` PASS (36 cases), and under KVM `run-test-libc`, `run-test-libc-ubsan`
+and `run-test-rust` PASS with `smp: 2` in their reports. Mutation checks in scratch
+edits (all reverted): removing the timezone locks fails `test_zone_workers` on one
+CPU (taskset) and multi-CPU, removing `slop_env_child_locked` fails the fork env
+test, removing either userdb group or shadow free fails the limited run, leaking
+the TLS mapping on join or skipping failed-start cleanup fails the thread test,
+removing the fork-path locks fails the fork/clone stress test, and disabling each
+new linker or package audit check fails `rust-linker-test`. Not run: full `make
+check`/`make run-tests`, opt-in `run-test-rust-native` (no local
+`rustc-1.100.1-src.tar.xz`). `run-test-rust-std` was run on 2026-12-18 as above. No #286 code fixes were
+made.
 
 **Slopbox `find` swapped-directory race (issue #134, 2026-12-17, branch
 `fix-134-slopbox-find-race`).** `slopbox/find.c` now walks with directory descriptors:
