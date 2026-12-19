@@ -43,7 +43,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
   and the group-without-user rule),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
-  record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
+  record drop count and per-service loss attribution), `slopinit-initramfs-test`
+  (entries, modes, symlinks,
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
@@ -68,7 +69,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   restarted journal and a new daemon pid (#163).
   `run-test-slopinit-nolog` boots an image without the
   `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
-  oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
+  oneshot exceeds its share of PID 1's 64 KiB journal queue. `sloplog-test`
+  sends a uid-1000 flood before and after 80 quiet root records through the
+  forwarder, requiring all 80 in the journal and a loss note naming the noisy
+  service in either order; it also sends a single service's >16 KiB burst
+  through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
+  with a live daemon, requiring every line and no loss note. `logfwd-test` also
+  checks one bounded connection attempt for an offline burst and one retry on an
+  explicit flush; `run-test-slopinit` checks that the restarted daemon receives the
+  named loss note (`outage=`). The no-logger
+  selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
   "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
   D-159: `libc-test-time.c` starts a worker between tokenizer calls and checks
@@ -163,16 +173,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   - every workload once in the UBSan build and, except `scan`, in both debug builds
     (contents and consistency; the debug builds never merge free blocks and re-check
     every freed byte per call, so they have no per-call limit);
-  - differential traces of `malloc`/`calloc(n, m)`/`realloc`/`free` (sizes 1 byte to
-    4 MiB, up to 256 live blocks, with and without an 8 MiB heap limit) against a model
-    of every live block: alignment, inside the arena, no overlap, contents kept across
-    `realloc` and untouched by a failed one, `calloc` zeroed, `malloc(0)`,
-    `realloc(NULL, n)`, `realloc(p, 0)`, ENOMEM only when no free block that must fit
-    exists (any block of a class above the request's, or of its own class when all of
-    that class fits: D-121 lets a fitting own-class block beyond the 8 probes be passed
-    over) and the heap cannot grow by the request plus one header and one page, and the
-    heap checker every 512 calls. About 1.08 million calls in the default build, 360,000
-    in its UBSan build and 72,000 in each debug build.
+  - differential traces of `malloc`/`calloc(n, m)`/`posix_memalign`/`realloc`/`free`
+    (sizes 1 byte to 4 MiB, alignments 8 to 4096 mixed with sizes, up to 256 live
+    blocks, with and without an 8 MiB heap limit) against a model of every live block:
+    alignment, inside the arena, no overlap, contents kept across `realloc` and
+    untouched by a failed one, `calloc` zeroed, `malloc(0)`, `realloc(NULL, n)`,
+    `realloc(p, 0)`, `posix_memalign` failure leaving `errno` and the output unchanged
+    and returning ENOMEM, ENOMEM only when no free block that must fit exists (any
+    block of a class above the request's, or of its own class when all of that class
+    fits: D-121 lets a fitting own-class block beyond the 8 probes be passed over) and
+    the heap cannot grow by the request plus one header and one page, and the heap
+    checker every 512 calls. About 1.08 million calls in the default build, 360,000 in
+    its UBSan build and 72,000 in each debug build.
 - `make malloc-debug-run` also writes to the first and to the last byte of a freed
   payload (`uaf-first`, `uaf-last`); each must be detected at the next call.
 - Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
@@ -183,7 +195,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   D-161 checks that a second reader leaves all three creator records, the group
   member list and the diagnostic intact. The unprivileged trust-switch case
   checks enforcement in a worker. Under the 32 MiB host limit, 40 sequential
-  workers each load a 1 MiB malformed file to exercise cleanup on failure.
+  workers per database each load a 1 MiB malformed passwd, group and shadow file
+  to exercise cleanup of all three thread-local buffers on failure (#237).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
   fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
@@ -293,7 +306,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-accel tcg` as expected, `QEMU_ACCEL=tcg|kvm` forcing, a refused `QEMU_ACCEL=kvm`
   without a usable device and a refused unknown value (QEMU not started), the choice
   in the report and in run mode's output, no `-cpu`, and otherwise identical QEMU
-  arguments for both accelerators (D-081). The fake QEMU also answers the KVM start
+  arguments for both accelerators (D-081). Since #280, `QEMU_SMP=N` passes
+  `-smp N` and records `smp: N` in the report; zero and non-numeric values are
+  refused before QEMU starts, and the libc and Rust make targets set `QEMU_SMP=2`.
+  The fake QEMU also answers the KVM start
   probe (`-machine none -accel kvm`): it must run exactly once when KVM is a candidate
   and never otherwise, and a usable device whose probe fails must give `-accel tcg`
   with QEMU's error in the report and run-mode line, or a refusal under
@@ -301,12 +317,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   is skipped where no such device exists, and always as root (`SKIP: … (running as
   root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
-  `run-test-login-ubsan`, `run-test-slopsh`, `run-test-vga` and `run-test-vga-shell`
-  through their real make
+  `run-test-login-ubsan`, `run-test-login-termios`, `run-test-slopsh`, `run-test-vga`
+  and `run-test-vga-shell` through their real make
   targets and harnesses with a fake `qemu-system-x86_64` that records its arguments:
   QEMU must get each suite's own image as `-initrd` (the UBSan login suite the UBSan
-  image, which must differ from the normal one; the VGA suites the dual-console and
-  the VGA shell image),
+  image, which must differ from the normal one; the termios suite the login-survivor
+  image; the VGA suites the dual-console and the VGA shell image),
   and each report must record that image as booted and pass the harness's own
   booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
@@ -317,8 +333,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
-  inside QEMU.
-- `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
+  inside QEMU with `QEMU_SMP=2`, so the thread, fork and clone stress tests run on
+  two CPUs.
+- `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build, also
+  with `QEMU_SMP=2`.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -373,6 +391,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  The check itself is tested on small crafted files: clean (status 0), with hooks (1),
+  missing or unreadable (2), names that start with `-` and contain a space, and a file
+  named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
+  it must fail closed with status 2, never printing "no test-only hooks", when `grep`,
+  `sort` or `tr` is missing from `PATH` or exits with status 2 (twelve cases). The
+  unreadable case is skipped, with a SKIP line counted in the report, only when
+  `chmod 000` leaves the file readable (root, or a filesystem that does not enforce
+  modes such as the Docker Desktop bind mount).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
@@ -443,7 +469,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
   The ABI check links `tests/sloplibc/rust-abi.c` only into this test program.
   `tests/rust/abi.rs` compares sizes, alignments, field offsets and memory
-  constants with the C compiler's values. Keep both lists in the same order;
+  constants with the C compiler's values, including `Sha256Ctx` (Rust allocates
+  it and C slopcrypto writes into it, #229). Keep both lists in the same order;
   both `Pollfd` declarations are tested. This catches layout drift, not signedness
   or changes to function signatures.
   For D-154/D-155, `rust-test` accesses a C `_Thread_local` byte through both a
@@ -478,6 +505,25 @@ never end up in a runtime image, and the ELF audit enforces that.
   and 161 detached workers. The detached stress also runs under the 32 MiB
   host limit. Separate host modes verify 32 registrations from four workers,
   initial TLS before `atexit`, and termination after `pthread_exit` in main.
+  Issue #280 adds the stress gaps: `tests/sloplibc/libc-test-fork.c` keeps heap,
+  pthread-key and timezone workers using their APIs while the main thread
+  alternates `fork()` and `slop_clone(0)` 32 times; every child uses the same
+  APIs, and a child that hangs is killed after 20 s. The shared-heap test repeats
+  its child with `slop_clone(0)`. The zone-worker test synchronizes a reload
+  worker with the creator's conversions and yields periodically, so removing the
+  zone lock fails on one CPU as well as several. The environment test links
+  libc-test with `-Wl,--wrap=free` and watches the exact retired entry: a fork
+  child must free another thread's retired entry, and the parent keeps it until
+  that worker exits. The thread test compares both the VMA count and total mapped
+  bytes from `/proc/self/maps` (mounting `/proc` as PID 1 in QEMU) before and
+  after the reuse loop, and adds a failed-start child where `RLIMIT_NPROC=0`
+  makes clone fail after the stack and TLS mappings exist; both mappings are gone
+  and the handle is reusable. `libc-test` also checks a table of synthetic
+  program headers for `slop_tls_prepare` rejection cases, the startup exit 127
+  and stderr diagnostic on malformed metadata, the same under the limited
+  address-space run, execvp (EACCES across later misses, ENOEXEC without a shell,
+  empty PATH entries and the default `/bin:/usr/bin` PATH), and
+  `pthread_getattr_np` returning EOPNOTSUPP for the initial thread.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
@@ -495,6 +541,207 @@ never end up in a runtime image, and the ELF audit enforces that.
   (SemVer `-pre` or generic `~`) that matches `*`. On 2026-12-05 it
   also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
   broken JSON writer made it fail.
+- `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
+  Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
+  `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-214) through `slopcc -E` and its UBSan trap build
+  `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
+  tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
+  diagnostics with exit status 1 (`.err`), reads the output of every accepted case
+  back (its `-E` output preprocessed again must give the same tokens), compares the lines
+  of every accepted `*.S` case with `$(CC) -E -P`, checks that the
+  `-E` output of the `trigraph-splice` and `trigraph-file-name` cases (the latter has every
+  trigraph a line splice can leave in a `#line` file name and `__FILE__`) preprocessed again
+  by slopcc and by `$(CC) -E` with the build's `CFLAGS` keeps every literal's value and the
+  `#line` file names, and adds
+  generated cases: usage errors (status 2), `-o`, phase 1-2 bytes (NUL, lone CR, CR
+  LF, backslash-new-line and backslash at end of file), the limits (16 MiB file,
+  `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters,
+  argument nesting 256, expression depth 256, runaway expansion against the 256 MiB
+  arena, 20 errors; the expansion limit is tested in `slopcc-fuzz`, and the
+  replacement-list overflow guard cannot be reached, docs/slopcc/README.md §4) and a FIFO and a
+  directory as include files. docs/slopcc/README.md §6 maps every paragraph of C17 6.10 to its
+  cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
+  every ELF-audit stamp gives the compile command of every C and `.S` object of every audited
+  binary; each source is preprocessed by `$(CC) -E` with that command's options and
+  by `slopcc -E` with its `-I`/`-D`/`-U` options, and the token sequences must be
+  equal (white space and line markers ignored); a `.S` file must also give the same object,
+  byte for byte, after `slopcc -E -P` as without it. It fails if a C or `.S` source of a
+  component is compiled by no audited binary (five listed exceptions), or if there are fewer
+  runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
+  in-process): interface checks (nesting limit of the push functions, the expansion
+  limit with a 1 GiB arena), the sources unchanged without error, then 12,000
+  generated inputs (token soup, splices that leave a trigraph in a literal, runaway
+  expansions, deep nesting, mutated sources; half of the token soup is assembly source)
+  under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
+  when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
+  their number equals the error count, a 30 s per-input budget, that the `-E` output
+  reads back as the same tokens (all accepted token soup, every 4th accepted mutated
+  source), that every 97th input gives the same result again, and for every 40th
+  input that the real `slopcc` binary gives the same output, status and
+  diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. On the arm64 Mac
+  of D-070 the slopcc suites run in the x86-64 `slopinux-dev:latest` dev container
+  (Docker's emulation runs slopcc; all of them ran there on 2026-12-12) or in the test
+  VM, with the same results. C files that
+  are test data (cases, parser and code-generator inputs) are named `NAME.c.in`, never
+  `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
+  fails on a `*.c` under `tests/slopcc/cases/`.
+- `make slopcc-parse-test`, `make slopcc-parse`, `make slopcc-parse-fuzz` (all part of
+  `make check`; Stage 8 #14b, docs/slopcc/README.md §5-§6) — the slopcc parser.
+  `slopcc-parse-test` runs every `tests/slopcc/parse/*.c.in` through
+  `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
+  diagnostics (`.err`, status 1), every malformed translation unit of
+  `tests/slopcc/parse/malformed.cases` against its exact diagnostics (status 1, no
+  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-214), `-o`, and every parser
+  limit (nesting of expressions, statements, declarators, parameter lists,
+  initializers and struct definitions; expression and type tree depth; parameters,
+  arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
+  recursive constructs each 200,000 levels deep (one located "nested too deeply"
+  error, no crash); `else if` chains, `case` labels and labels 100,000 long (accepted,
+  flat in the tree); the tree-depth boundary (accepted at 1024, refused at 1025) for
+  every kind of tree; 200,000-item `_Alignas` and attribute lists in linear time.
+  Before any binary runs it reads the call graph of the parser's sources and fails if
+  a cycle of calls does not pass through a counted nesting level (docs/slopcc/README.md §5,
+  Limits).
+  `slopcc-parse` parses every C source of every component and test program with the
+  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff` without the
+  assembly sources, plus the four C sources no audited binary compiles, with their own
+  options); every run must exit 0 without diagnostics, no "not supported yet" diagnostic is
+  allowed, and the run count has the floor `MIN_RUNS` + 4, less the assembly runs left out.
+  GCC is the oracle for the declarations: the type slopcc read for every file-scope
+  declaration and typedef and every member of a file-scope tagged struct or union is written
+  back as C and checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME)
+  *, CTYPE *))` on the preprocessed source, so qualifiers and array element types are
+  compared too;
+  anonymous structs are reached through their typedef or parent (at least
+  `MIN_ORACLE` checks; every declaration the oracle cannot check is counted by class
+  and printed). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
+  preprocessor and parser in-process): the C sources unchanged without error, then
+  12,000 generated inputs (grammar-directed random programs, a quarter of them damaged;
+  C token soup with deep nesting; mutated sources) under a 64 MiB arena, checking that
+  `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every
+  diagnostic is `FILE:LINE: error: ...` and their number equals the error count, a
+  30 s per-input budget, and that every 97th input gives the same tree and diagnostics
+  again; a hang fails by `timeout 900`. A quarter of the inputs are well-formed
+  standard C programs (typedef names hidden in inner blocks, every statement kind,
+  labels, expressions) that slopcc must accept, parser and (from 14c) semantic
+  analysis both; every fourth of them is saved and
+  `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors
+  -fsyntax-only` to accept it too (at least 500), so a wrong acceptance is found.
+- `make slopcc-sema-test`, `make slopcc-sema`, `make slopcc-sema-diff`, `make
+  slopcc-sema-fuzz` (all part of `make check`; Stage 8 #14c, D-113, docs/slopcc/README.md §6
+  and §9) — slopcc's semantic analysis. `slopcc-sema-test` runs every
+  `tests/slopcc/sema/*.c.in` through `slopcc --dump-types` and `slopcc-ubsan` against the
+  exact analysed tree (`.types`), every case of `sema/constraints.cases` against its exact
+  diagnostics (status 1), and generated cases: command line (a `.S` file is refused), `-o`, the 1024-level
+  aggregate nesting limit, size overflows, and every input-controlled sequence the
+  analysis walks with 200,000 items (cases, case and label runs, `else if` arms,
+  labels and gotos, typedef chains, redeclarations, statements, tentative definitions,
+  initializer elements; 50,000 overriding initializers in scattered order) or at the
+  parser's lower limit (16,384 enumerators and members, 1024 parameters). `slopcc-sema` analyses every C source of every
+  component and test program with its build's options (the `slopcc-diff` runs without
+  those of `.S` files, plus the four C sources of `NOT_BUILT`), requiring no diagnostic and no node typed `<error>` or
+  `<none>` in the dump (a listed exception would have to give exactly its listed
+  diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
+  checks on the preprocessed sources the layout of every file-scope struct and union
+  (sizes, alignments, offsets, bit-field positions read from an object file with
+  `objcopy`/`readelf`), every enumerator, every enum's compatible type, every
+  file-scope declaration's type and the value of every `sizeof`, `_Alignof` and
+  `offsetof` of a type name file scope can name (at least 5,400 checks), the same for
+  the case files, and every program of
+  `sema/wrong.cases` must be rejected by `gcc -std=c17 -pedantic-errors` and by slopcc on
+  the given line, every program of `sema/valid.cases` (mostly regression cases of wrong
+  rejections) accepted by both, and every program of `sema/gcc-differences.cases` (where
+  slopcc differs from GCC by the owner's decisions of 2026-12-07, D-095 items 20-22)
+  given slopcc's stated verdict and the opposite one by GCC. `slopcc-sema-diff` generates (fixed seed) 3,000
+  expressions, 3,000 integer constant expressions, 600 structs and unions, 1,500
+  combinations of function declarator forms (prototypes, `()`, old-style definitions,
+  calls and function pointers) and 1,200 static objects of nested struct, union, array
+  and bit-field types with initializers that override one another (designators into
+  what braced lists, strings or scalars initialized, braced lists and strings over
+  designated members, other union members, brace elision, positional items after
+  array designators whose index expressions analyse compound literals nested up to 100
+  levels). Each object's bytes,
+  computed from slopcc's flattened initializer, must equal the bytes GCC puts in its
+  object file. GCC must also agree on which lines are rejected
+  (except the two named classes the owner decided against GCC, counted: a prototype
+  pointer to a function defined without one, a `...` prototype after an old-style
+  definition), on
+  every type (`__builtin_types_compatible_p`), every constant value and every
+  undefined evaluation (each compiled on its own and rejected by GCC with overflow and
+  shift warnings as errors), and on every layout item that file scope can name; what it
+  does not compare is counted in its output: values GCC gives a bit-field type of its
+  own (docs/slopcc/README.md §9) and layout items of anonymous tags no file-scope name reaches.
+  `slopcc-sema-fuzz` runs `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser,
+  analysis and dump in-process): the C sources unchanged without error, then 12,000
+  generated inputs (two thirds type-directed random programs, every other one with a
+  deliberately ill-typed choice in about one place in twelve; one third mutated sources)
+  under a 64 MiB arena, with the checks of `slopcc-parse-fuzz`; a hang fails by
+  `timeout 900`. Every fourth type-directed program is saved with slopcc's verdict, and
+  `tests/slopcc/sema_fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors` to give
+  the same verdict (at least 2,000 programs), except where slopcc is strict by the
+  owner's decision (a bit-field of another integer type, an evaluated out-of-range
+  floating conversion in a constant expression, a static initializer that 6.6 does not
+  make constant but GCC folds), where the owner decided against GCC (D-095 items 20 and
+  22) or GCC is stricter than C17 (an integer constant expression with an out-of-range
+  conversion, or an undefined shift under a unary operator, in an operand that is not
+  evaluated); those are counted by class in its
+  output.
+- `make slopcc-run-test`, `make slopcc-codegen-test`, `make slopcc-codegen-fuzz`, `make
+  slopcc-codegen-sources` (all part of `make check`; Stage 8 #14d, D-140,
+  docs/slopcc/README.md §10) — slopcc's code generator for integer and pointer code.
+  `slopcc-run-test` builds every program of `tests/slopcc/run/` twice, by `slopcc -S`
+  (slopcc-ubsan must give the same text) with GNU `as`, and by GCC with the project's
+  CFLAGS, links both against sloplibc and passes both through the ELF audit; both must
+  print exactly `NAME.out` and exit with the status its first line states. Every child runs
+  with core-size limit 0, and a program that does not end in 120 s is reported as timed out,
+  not with a status (`tests/slopcc/childrun.py`; a self-test, `test_run_selftest.py`, checks
+  both). `abi.c.in`
+  calls and is called by `abi.gcc.c.in`, always compiled by GCC: 1 to 12 arguments of
+  every integer and pointer type, extension of narrow arguments and return values,
+  callee-saved registers, and the stack alignment at calls, read directly by functions
+  written in assembly (Rosetta 2 does not fault on a misaligned `movaps`). slopcc
+  compiles with `RUNTEST_SLOPCC` defined, so a program can check a result where
+  slopcc's documented behaviour differs from GCC's against each compiler's own rule.
+  `slopcc-codegen-test` checks the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`
+  against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
+  `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
+  creates no output file and leaves an existing one alone), the driver (default output
+  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
+  name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
+  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
+  observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
+  `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
+  100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
+  with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
+  run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
+  with `slopcc -S` and its real options: each must compile
+  (same text from both builds, accepted by GNU `as`) or be refused with "not supported
+  yet" only; the refusals are counted by reason. Since 14e (D-143, docs/slopcc/README.md
+  §13) the run tests include `float`, `floatabi` (with `floatabi.gcc.c.in`: floating
+  arguments and results in both directions), `floatinit` and `libcfloat` (sloplibc's
+  `printf-float.c` and `difftime` compiled by slopcc in the slopcc build),
+  `slopcc-codegen-test` the `ir-float` case and an assembly check of `%al` before calls
+  without a prototype, and the fuzzer floating code, kept sound under Annex F: floating
+  values reach the output only through a hash of their bits in which every NaN counts
+  as one value (zeros keep their sign), a division by zero and an out-of-range
+  conversion to an integer type are guarded against, `signbit` is asked only of
+  values that are not NaNs, and GCC runs with `-frounding-math` (without it GCC 16.2.1
+  turns `0.0 - x` and `0.0 + -x` into `-x`, which gives the wrong zero; D-143 choice 13;
+  `float` checks these forms with the sign stated in the test). When slopcc and GCC `-O2` differ, the unit is
+  built again by GCC `-O0` with the undefined-behaviour sanitizer trapping: if it agrees
+  with slopcc in every line and every differing program is in the fuzzer's table of
+  known GCC `-O2` disagreements (empty since 2026-12-19), the unit passes and they are
+  printed; any other disagreement fails it (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
+  checks that rule with scripted results.
+- `make slopcc-float-consts` (part of `make check`; Stage 8 #14e, D-143,
+  docs/slopcc/README.md §13) — slopcc's exact floating constant expressions against
+  GCC's. `tests/slopcc/float_consts.py` generates 100 translation units (`FLOAT_UNITS`,
+  seed 14 or `FLOAT_SEED`) of static `float`, `double` and `long double` objects —
+  halfway points between adjacent values written exactly in decimal and just beside
+  them (in the first unit also halfway points padded past the 12,000 digits slopcc
+  keeps), random decimal and hexadecimal constants of every range, constant expressions
+  of every operator, conversion and floating builtin — compiles them with `slopcc -S` and
+  GNU `as` and with `gcc -c`, and requires every object's bytes to be equal.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -958,6 +1205,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
   state skips the case (D-084).
+- `make httpfixture-test` (part of `make check`) — unit tests of
+  `answered_status()` in `tests/spam/httpfixture.py`, which the SPAM HTTP suites use to
+  tell whether an error message reports an HTTP status ("server answered 404", "the
+  server answered HTTP status 404"). Messages also carry addresses, so a port or
+  another number that contains the code (`127.0.0.1:40487`, `.../404/...`) must not
+  count, nor must a longer code (4040). It also scans every Python test under
+  `scripts/tests/` and `tests/` and fails on a bare substring test of a registered
+  HTTP status code (`"404" in message`, `"404" not in message`); counts such as `"256"`
+  are not status codes and pass.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
@@ -1168,6 +1424,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   shell; it powers off from `tty1`. Without `tty = tty1` in the unit (the old
   `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
   the 180 s deadline on 2026-12-10 (D-124).
+- `make run-test-login-termios` (part of `run-tests`) — boots
+  `build/login-survivor-initramfs.cpio`, the console-login image plus the test-only
+  helper `tests/login/tty-survivor.c`, through `make run-login-survivor`
+  (`scripts/tests/login-termios-test.py`). It checks that each session's terminal
+  state is reset by the next getty: Ctrl-C at `Password:` (ECHO), `no-icrnl`,
+  `verase-a`, `iuclc` with an upper-case password, suspended output (`tcooff` and Ctrl-S),
+  a hostile value in every termios field checked against the complete baseline,
+  and `no-cread`; it also checks that a login succeeds after each case, logs in as
+  root and powers off cleanly (issue #135). The host authentication suite also
+  verifies Ctrl-S recovery on a private pty and two successive CRLF reads.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
@@ -1264,15 +1530,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   `thread::scope` with `Mutex`/`Barrier`, four worker TLS destructors,
   `std::io::pipe`, args/env/current_dir, filesystem operations, `Command`
   output/status/ENOENT, TCP echo with `ToSocketAddrs`, UDP loopback and the
-  main TLS destructor. Expected: `rust-std: PASS`. The base build and images
-  never invoke or link this test. `tests/rust/optional-init.c` has a local
-  `-Wanalyzer-fd-leak` suppression for the intentional redirected child
-  standard descriptors; both C files pass `gcc -fanalyzer`.
+  main TLS destructor. Issue #280 adds the review regressions: descriptors 0 to
+  2 closed at exec start must be reserved with `/dev/null` before `main`; a
+  signal storm during a full-backlog `connect_timeout` must keep its monotonic
+  deadline; signals during `Command::output()` must not lose the pipe read
+  (EINTR is retried); and a failed `ReadDir` must close once and return `None`
+  on later calls (the guest link wraps `slop_std_next_dirent` and
+  `slop_std_closedir` in the test fixture for the fault injection). Expected:
+  `rust-std: PASS`. The base build and images never invoke or link this test.
+  `tests/rust/optional-init.c` has a local `-Wanalyzer-fd-leak` suppression for
+  the intentional redirected child standard descriptors; both C files pass
+  `gcc -fanalyzer`.
 - `make rust-linker-test` (part of `make check`) builds the linker with host
   rustc and checks archive selection, `-l`/`-L` search in either order, options,
-  layout, relocation bounds, TLS, IFUNC, wrap, umask and failed writes. A
-  synthetic package tests the allowlist, modes and rejection of host libraries.
-  No guest needed.
+  layout, relocation bounds, TLS, IFUNC, wrap, umask and failed writes. Since
+  #280 it also rejects duplicate global definitions, PC32 overflow, unpaired
+  TLSGD and corrupted relocation sections followed by another code object; it
+  checks written R_X86_64_64/PC32 relocated values with a trailing code object,
+  TLS symbol offsets and TPOFF32/64 data values, and the 16-byte TLSGD here-relaxed
+  value. The synthetic package policy suite has one bad fixture per rule
+  (PT_INTERP, PT_DYNAMIC, symlink, undefined symbol, host string and a missing
+  required file), each checked for its exact error code. No guest needed.
 - `make rust-native-package` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-167/D-169) — requires the local
   `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
@@ -1290,20 +1568,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   `make run-tests`, D-169) — builds the package and initramfs, then boots
   `tests/rust/native-init.c` as PID 1 in QEMU (`QEMU_MEM=2048`,
   `RUST_NATIVE_TIMEOUT` default 600 s) with no toolchain installed. As uid 1000
-  it runs `spam install` and `spam verify` for the signed package, checks
+  it first checks that `rustc`, `rust-slopld` and `~/.local/lib/rustlib` are
+  absent, runs `spam install` and `spam verify` for the signed package, checks
   `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
   packaged `rustc`/`rust-slopld`, runs it and checks `native rustc: hello`,
-  `threads ok` and `fs ok`, removes the package, checks that both
-  `~/.local/bin/rustc` and `~/.local/bin/rust-slopld` disappeared and runs the
-  base `slophello`. Expected:
+  `threads ok` and `fs ok`, removes the package, checks that
+  `~/.local/bin/rustc`, `~/.local/bin/rust-slopld` and `~/.local/lib/rustlib`
+  disappeared and runs the base `slophello`. Expected:
   `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-one: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
-  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
+  `run-test-login-termios`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
@@ -1788,7 +2068,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
   and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
   name with its `Host` field, invalid concurrency, and no descriptor left open after
-  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  any run. Delayed loopback DNS tests cover a queued job and a second mirror
+  after another job expires, including job versus connect timeout priority (#191).
+  It needs only loopback, no root and no external network.
   Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
   bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
   After PR #111's review it also covers: jobs with a known size and SHA-256 (correct

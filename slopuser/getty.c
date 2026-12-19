@@ -8,9 +8,11 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "auth.h"
+#include "getty-terminal.h"
 
 static void usage(void)
 {
@@ -38,6 +40,11 @@ int main(int argc, char **argv)
         char prompt[128];
         char *args[3];
 
+        if (reset_terminal(0) != 0) {
+            (void)fprintf(stderr, "getty: reset terminal: %s\n", strerror(errno));
+            (void)sleep(1);
+            continue;
+        }
         if (snprintf(prompt, sizeof prompt, "\nSlopinux login (%s): ", tty) < 0 ||
             auth_read_line(0, prompt, name, sizeof name) != 0) {
             if (errno == E2BIG)

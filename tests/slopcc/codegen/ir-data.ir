@@ -1,0 +1,25 @@
+data vals [global] .data size 6 align 2
+  bytes 1 0
+  bytes 254 255
+  zero 2
+data ptr [global] .data size 8 align 8
+  addr zeros+8
+data msg [global] .rodata size 3 align 1
+  bytes 104 105 0
+function unused [global] params 0 vregs 1
+  B0:
+    v1:i32 = const 7
+    ret.i32 v1
+function name [global] params 0 vregs 4
+  B1:
+    v1:i32 = load.4s [.Ls0+0]
+    v2:i32 = const 1
+    v3:i32 = add v1, v2
+    store.4 [.Ls0+0], v3
+    v4:i64 = addr [.Ls1+0]
+    ret.i64 v4
+data .Ls0 .data size 4 align 4
+  bytes 7 0 0 0
+data .Ls1 .rodata size 5 align 1
+  bytes 110 97 109 101 0
+data zeros [global] .bss size 16 align 16

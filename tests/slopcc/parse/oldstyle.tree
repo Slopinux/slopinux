@@ -1,0 +1,32 @@
+typedef 3 T: int
+function 4 proto: function(int) returning int
+function 5 empty: function() returning int
+var 6 fp: pointer to function() returning int
+definition 7 main: function() returning int
+  block 7
+    implicit 7 __func__: static array[5] of const char
+      = "main"
+    return 7: (empty@5(1, 2) + proto@4(3))
+definition 8 old: old-style function(a: int, b: pointer to char, register c: double) returning int
+  block 8
+    implicit 8 __func__: static array[4] of const char
+      = "old"
+    return 8: ((a@8 + (*b@8)) + ((int) c@8))
+definition 9 getter: old-style function(n: int) returning pointer to function(int) returning int
+  block 9
+    implicit 9 __func__: static array[7] of const char
+      = "getter"
+    return 9: (n@9 ? proto@4 : 0)
+define 10: struct pt@10 (scope: parameters 10)
+  member 10 x: int
+definition 10 structs: old-style function(s: struct pt@10) returning int
+  block 10
+    implicit 10 __func__: static array[8] of const char
+      = "structs"
+    return 10: s@10.x
+definition 11 typed: function(x: T@3) returning int
+  block 11
+    implicit 11 __func__: static array[6] of const char
+      = "typed"
+    return 11: x@11
+function 12 ambiguous: function(function(T@3) returning int) returning void

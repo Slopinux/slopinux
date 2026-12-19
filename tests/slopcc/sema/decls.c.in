@@ -1,0 +1,46 @@
+/* Linkage, storage duration, tentative definitions, redeclarations and composite
+ * types (C17 6.2.2, 6.2.7, 6.9.2). */
+int tent;
+int tent;
+int tent = 3;
+static int internal;
+static int internal;
+extern int ext_only;
+extern int later[];
+int later[4];
+int unknown[];
+static int f(int);
+static int f(int x) { return x; }
+int g(int (*cb)(int));
+int g(int (*cb)(int)) { return cb(1); }
+extern int h(void);
+int h(void);
+int use(void) { return f(1) + g(f) + h(); }
+int composite_arr[];
+int composite_arr[3];
+void block(void)
+{
+    extern int tent;
+    static int counter;
+    register int r = 1;
+    auto int a = r;
+    extern int fresh;
+    int tent2 = tent + counter + a + fresh;
+    (void)tent2;
+    {
+        int tent = 5;
+        {
+            extern int tent;
+            tent++;
+        }
+        (void)tent;
+    }
+}
+_Thread_local int tl;
+static _Thread_local int tl2;
+_Alignas(16) int aligned_obj;
+_Alignas(double) char aligned_char;
+int aligned_attr __attribute__((aligned(64)));
+typedef int T;
+typedef int T;
+void (*signal_like(int, void (*)(int)))(int);

@@ -1,0 +1,18 @@
+/* sizeof, casts and compound literals: what follows '(' decides (C17 6.5.3, 6.5.4). */
+typedef int T;
+int x;
+long a = sizeof(T);
+long b = sizeof (x);
+long c = sizeof x + 1;
+long d = sizeof -x;
+long e = sizeof (T){1};
+long f = sizeof (T){1}.x;
+long g = sizeof(T *) * 2;
+long h = sizeof sizeof x;
+long i = _Alignof(T);
+long j = (T)-1;
+long k = (x)-1;
+long l = (T)(T)x;
+int *m = (T[]){1, 2, 3};
+long n = ((T){4});
+long o = (long)sizeof(x) + (unsigned)-(x);
