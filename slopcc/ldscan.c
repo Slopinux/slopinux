@@ -12,7 +12,9 @@
  *    reference, or common). A name's state changes only when an object that has the
  *    name among its global symbols is linked; add_archive() then calls ld_scan_wanted()
  *    for each of its names that is wanted, which makes the name's later entries due in
- *    this pass and all of its entries due in the next pass.
+ *    this pass and all of its entries queued for the next pass. The next pass starts
+ *    only if ld_scan_rescan() is called during this one: GNU ld starts another pass
+ *    only when a linked member adds to its undefs list (ldsym.c, ld->undefs_grown).
  *  - An entry that can never link its member again is forgotten: its member is linked,
  *    or its name is common and the member does not define it strongly (a common symbol
  *    only stays common or becomes strongly defined).
@@ -189,6 +191,7 @@ int ld_scan_init(struct tool *t, struct ld_scan *s, const struct archive *a)
         s->next[g] = g;
     }
     s->nnext = s->ngroup;
+    s->rescan = 1;
     return 1;
 }
 
@@ -197,6 +200,12 @@ int ld_scan_next(struct ld_scan *s, size_t *entry)
     if (s->nheap == 0) {
         size_t i;
 
+        if (!s->rescan) {
+            for (i = 0; i < s->nnext; i++)
+                s->flag[s->next[i]] &= (unsigned char)~SCAN_NEXT;
+            s->nnext = 0;
+            return 0;
+        }
         for (i = 0; i < s->nnext; i++) {
             uint32_t g = s->next[i];
 
@@ -204,6 +213,7 @@ int ld_scan_next(struct ld_scan *s, size_t *entry)
             make_due(s, g, s->start[g]);
         }
         s->nnext = 0;
+        s->rescan = 0;
         if (s->nheap == 0)
             return 0;
     }
@@ -254,4 +264,9 @@ void ld_scan_wanted(struct ld_scan *s, const char *name, size_t entry)
             hi = mid;
     }
     make_due(s, g, lo);
+}
+
+void ld_scan_rescan(struct ld_scan *s)
+{
+    s->rescan = 1;
 }
