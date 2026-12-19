@@ -277,10 +277,11 @@ decision.*
   2. (relayed by the project member who forwards the owners' decisions, 2026-12-19)
      slopcc, slopas and slopld also gain support for the other thread features Slopinux's
      sources now use: `_Atomic`, the `__atomic_*` builtins, `__asm__` outside a function,
-     `__builtin_thread_pointer`, and in the assembler and linker the `%fs` register, the
-     `lock` prefix, `@tpoff`/`@gottpoff` and thread-local sections. sloplibc keeps using
-     them. Each feature is added in the pull request of the layer it belongs to and merged
-     upward, so that every pull request of the stack passes on its own.
+     `__builtin_thread_pointer`, `__builtin_trap` (used by `rust-port/platform.c`), and in
+     the assembler and linker the `%fs` register, the `lock` prefix, `@tpoff`/`@gottpoff`
+     and thread-local sections. sloplibc keeps using them. Each feature is added in the
+     pull request of the layer it belongs to and merged upward, so that every pull request
+     of the stack passes on its own.
 - **Parser (14b):**
   - `_Atomic` is a qualifier in declaration specifiers: one more bit, `Q_ATOMIC`, in
     `type->quals`, dumped as `_Atomic`. C17 6.2.5p27 and 6.7.3 keep atomic types apart
