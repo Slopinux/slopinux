@@ -24,7 +24,7 @@ static int define_numeric(struct as *as, const char *s, size_t len)
     sym = as->fb_next[n];
     as->fb_next[n] = NULL;
     if (sym == NULL) {
-        sym = as_sym_anon(as);
+        sym = as_sym_numeric(as, n);
         if (sym == NULL)
             return -1;
     }
@@ -120,6 +120,9 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
     }
     if (as_no_op(as, &v, "a symbol definition") < 0)
         return -1;
+    /* GNU as: first this symbol, then the one it is set to */
+    if (as_sym_place(as, sym) < 0 || (v.add != NULL && as_sym_place(as, v.add) < 0))
+        return -1;
     if (v.sub != NULL) {
         as_error(as, "symbol %s: a difference of symbols cannot be equated (not supported)",
                  sym->name);
@@ -136,6 +139,7 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
     } else {
         sym->kind = SK_EQU;
         sym->equ = v;
+        sym->on_label = v.add->on_label || as_is_label(as, v.add);
     }
     return 0;
 }
@@ -250,7 +254,7 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
     }
     if (as->stop)
         return -1;
-    if (finish_numeric(as) < 0 || as_lcomm_finish(as) < 0 || as_check_section_names(as) < 0 ||
+    if (finish_numeric(as) < 0 || as_lcomm_finish(as) < 0 || as_check_symbols(as) < 0 ||
         as->errors)
         return -1;
     return as_layout(as);

@@ -53,7 +53,7 @@ static int symbol_name(struct as *as, const char **p, struct as_sym **out)
     while (as_is_symchar((unsigned char)*e))
         e++;
     *out = as_sym_get(as, s, (size_t)(e - s));
-    if (*out == NULL)
+    if (*out == NULL || as_sym_place(as, *out) < 0)
         return -1;
     *p = e;
     return 0;

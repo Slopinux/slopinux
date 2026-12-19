@@ -212,7 +212,7 @@ int as_numeric_label_ref(struct as *as, const char *p, size_t len, struct as_sym
         *out = as->fb_last[n];
     } else {
         if (as->fb_next[n] == NULL) {
-            as->fb_next[n] = as_sym_anon(as);
+            as->fb_next[n] = as_sym_numeric(as, n);
             if (as->fb_next[n] == NULL)
                 return -1;
             as->fb_next[n]->line = as->line;
@@ -276,7 +276,7 @@ static int primary(struct as *as, const char **p, struct as_value *out, int dept
         return number(as, p, out);
     }
     if (*s == '.' && !as_is_symchar((unsigned char)s[1])) {
-        struct as_sym *dot = as_sym_anon(as);
+        struct as_sym *dot = as_sym_dot(as);
 
         if (dot == NULL || as_define_label(as, dot) < 0)
             return -1;

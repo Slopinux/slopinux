@@ -90,10 +90,9 @@ enum { SK_UNDEF, SK_LABEL, SK_EQU, SK_ABS, SK_COMMON };
 enum { BIND_NONE, BIND_LOCAL, BIND_GLOBAL, BIND_WEAK };
 
 struct as_sym {
-    const char *name;   /* NUL-terminated; "" for `.` positions */
-    size_t len;
+    const char *name;   /* NUL-terminated */
+    size_t len;         /* 0: a numeric label or a `.` position, whose name is GNU as's */
     struct as_sym *hnext;
-    uint32_t order;     /* creation order (symbol table order) */
     unsigned char kind; /* SK_* */
     unsigned char bind; /* BIND_* given by .globl, .weak, .local */
     unsigned char type; /* STT_* from .type, or 0xff for none */
@@ -104,6 +103,8 @@ struct as_sym {
     unsigned char has_size;
     unsigned char referenced; /* used in an expression */
     unsigned char tls;  /* undefined and used with a TLS operator: STT_TLS */
+    unsigned char placed; /* it has its place in the symbol table (as_sym_place) */
+    unsigned char on_label; /* SK_EQU: set to a label defined before */
     unsigned line;      /* line of the definition, or of the first use */
     struct as_pos pos;  /* SK_LABEL */
     struct as_value equ; /* SK_EQU: the value it stands for */
@@ -113,7 +114,6 @@ struct as_sym {
     unsigned size_line;
     uint32_t secidx;    /* is_section: the section */
     uint32_t elf_index; /* index in .symtab, 0 if not written */
-    uint32_t kept_order; /* order in which it was kept */
 };
 
 /* Variable items. */
@@ -152,6 +152,7 @@ struct as_fix {
     unsigned char size;
     unsigned char kind;
     unsigned char from_item; /* emitted for a jump item (its relocation comes last) */
+    unsigned char fwd;  /* an instruction calls a symbol that was not yet a label */
     unsigned char signed_range; /* FK_DATA: the field holds a signed value (imm of a q op) */
     int64_t pcadj;      /* PC-relative: bytes from the field to the end of the instruction */
     struct as_value val;
@@ -213,7 +214,7 @@ struct as {
     size_t hsize;
     size_t nsyms;
     struct as_vec syms;   /* struct as_sym *, in creation order */
-    uint32_t nkept;
+    struct as_vec chain;  /* struct as_sym *, in symbol table order */
     struct as_sym *file_sym; /* from .file */
     const char *file_name;
     uint32_t comment_sec;   /* .comment index + 1, 0 if none */
@@ -246,8 +247,11 @@ unsigned char as_bytes_at(const struct as_bytes *b, uint64_t i);
 /* assym.c */
 struct as_sym *as_sym_get(struct as *as, const char *name, size_t len);
 struct as_sym *as_sym_lookup(struct as *as, const char *name, size_t len);
-int as_check_section_names(struct as *as);
-struct as_sym *as_sym_anon(struct as *as);
+int as_check_symbols(struct as *as);
+struct as_sym *as_sym_numeric(struct as *as, unsigned n);
+struct as_sym *as_sym_dot(struct as *as);
+int as_sym_place(struct as *as, struct as_sym *sym);
+int as_is_label(const struct as *as, const struct as_sym *sym);
 struct as_sec *as_sec(const struct as *as, uint32_t i);
 int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint32_t type,
                uint64_t flags, uint64_t entsize);

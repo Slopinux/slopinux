@@ -24,11 +24,11 @@
  * Then every fixup is resolved: into bytes when its value is known (a constant, a
  * difference of labels in one section, a PC-relative reference to a local label in
  * its own section), else into a relocation, against the section symbol plus offset
- * for a local label -- except in a mergeable section when the addend is not 0, where
- * the label itself is kept -- and against the symbol for anything global, weak,
- * common or undefined. A thread-local symbol (a label in a SHF_TLS section, or an
+ * for a local label -- except in a mergeable section when the reference is PC-relative or
+ * has an addend, where the label itself is kept -- and against the symbol for anything
+ * global, weak, common or undefined. A thread-local symbol (a label in a SHF_TLS section, or an
  * undefined symbol used with a TLS operator) is always named by its relocation, and is
- * only reached through a TLS operator.
+ * only reached through a TLS operator or by a jump in its own section.
  */
 
 #include <string.h>
@@ -497,7 +497,7 @@ static int check_tls(struct as *as, const struct as_fix *f, const struct as_sym 
             return 0;
         as_error_at(as, f->line, "thread-local symbol %s used without a TLS operator "
                     "such as @tpoff (not supported)",
-                    w->name[0] ? w->name : "(numeric label or .)");
+                    w->len ? w->name : "(numeric label or .)");
         return -1;
     }
     if (t->type == STT_FUNC || w->type == STT_FUNC || (t->kind != SK_UNDEF && !in_tls)) {
@@ -516,8 +516,8 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     int pcrel = f->kind == FK_PC32 || f->kind == FK_BRANCH || f->kind == FK_GOTTPOFF;
     struct as_value a, b;
     struct as_sym *w, *named = NULL;
-    int local = 0;
-    int64_t v;
+    int local = 0, plt = f->kind == FK_BRANCH && f->val.c == 0;
+    int64_t v, addend;
 
     if (f->val.add != NULL && as_resolve_sym(as, f->val.add, &a, f->line) < 0)
         return -1;
@@ -556,19 +556,19 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     }
     if (a.add->kind == SK_UNDEF && a.add->temp) {
         as_error_at(as, f->line, "local symbol %s is not defined",
-                    a.add->name[0] ? a.add->name : "(numeric label)");
+                    a.add->len ? a.add->name : "(numeric label)");
         return -1;
     }
     if (a.add->kind == SK_UNDEF && a.add->bind == BIND_LOCAL) {
         as_error_at(as, f->line, "symbol %s is declared .local but not defined", a.add->name);
         return -1;
     }
-    /* A symbol set by .set: a local one stands for the label it reaches, which is then
-     * treated as a local label; a global or weak one is named by the relocation itself
-     * (as GNU as does). */
+    /* A symbol set by .set: a local one stands for the symbol it reaches, and a label
+     * reached so is treated as a local one; a global or weak one is named by the
+     * relocation itself (as GNU as does). */
     w = f->val.add;
-    if (w->kind == SK_EQU && is_local(w) && a.add->kind == SK_LABEL)
-        local = 1;
+    if (w->kind == SK_EQU && is_local(w))
+        local = a.add->kind == SK_LABEL;
     else if (w->kind == SK_EQU)
         named = w;
     else
@@ -592,35 +592,29 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
             return 0;
         }
     }
+    /* Without the offset of a .set: the relocation may name the symbol that has it. */
+    addend = (int64_t)((uint64_t)v - (uint64_t)a.c);
     if (local) {
         struct as_sec *ts = as_sec(as, a.add->pos.sec);
 
-        if ((ts->flags & SHF_TLS) || ((ts->flags & SHF_MERGE) && v != 0)) {
-            /* The relocation names the symbol the input names (which may be set to
-             * the label by .set); it is kept in the symbol table, followed by the
-             * symbols it is set to, in the order GNU as gives them. */
-            struct as_sym *k = f->val.add;
-            int depth = 0;
-
-            for (;;) {
-                if (!k->kept)
-                    k->kept_order = ++as->nkept;
-                k->kept = 1;
-                if (k->kind != SK_EQU || k->equ.add == NULL || ++depth > AS_MAX_EQU_DEPTH)
-                    break;
-                k = k->equ.add;
-            }
-            return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 0), f->val.add,
-                             (int64_t)((uint64_t)v - (uint64_t)a.c));
+        if ((ts->flags & SHF_TLS) ||
+            ((ts->flags & SHF_MERGE) && (pcrel || addend != 0))) {
+            /* the symbol the input names (it may be set to the label by .set) */
+            if (as_sym_place(as, w) < 0)
+                return -1;
+            named = w;
+            plt = plt && f->fwd;
+        } else {
+            named = ts->sym;
+            addend = (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v);
+            plt = 0;
         }
-        ts->sym->kept = 1;
-        return add_reloc(as, sec, p, reloc_type(f->kind, f->size, 0), ts->sym,
-                         (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v));
+        named->kept = 1;
+    } else if (named == NULL) {
+        named = a.add;
+        addend = v;
     }
-    if (named != NULL)
-        return add_reloc(as, sec, p, reloc_type(f->kind, f->size, f->val.c == 0), named,
-                         (int64_t)((uint64_t)v - (uint64_t)a.c));
-    return add_reloc(as, sec, p, reloc_type(f->kind, f->size, f->val.c == 0), a.add, v);
+    return add_reloc(as, sec, p, reloc_type(f->kind, f->size, plt), named, addend);
 }
 
 /* Final contents of one section: fixed bytes with the items in between. */
