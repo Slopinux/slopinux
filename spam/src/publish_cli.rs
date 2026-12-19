@@ -549,7 +549,12 @@ fn report_output(r: &Report) -> (Json, String) {
     }
     lines.push(format!("root metadata version {}, SHA-256 {}", r.root_version, hex(&r.root_sha256)));
     lines.push(format!("clients add the repository with: {}", add_command(r)));
-    (value, lines.join("\n"))
+    let human = lines
+        .iter()
+        .map(|line| crate::display::line(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (value, human)
 }
 
 /// The error of a release left pending: which documents still need what.
@@ -609,12 +614,11 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
                 ("public_key_file", text(&public_file)),
                 ("public_key", text(&hex(&key))),
             ]);
-            let human = format!(
-                "wrote the private key {} (mode 0600; keep it secret, outside repositories) and the public key {}:\n{}",
-                dir,
-                public_file,
-                hex(&key)
-            );
+            let first = crate::display::line(&format!(
+                "wrote the private key {} (mode 0600; keep it secret, outside repositories) and the public key {}",
+                dir, public_file
+            ));
+            let human = format!("{}:\n{}", first, hex(&key));
             return Ok((value, human, None));
         }
         Command::Create => {
@@ -729,7 +733,12 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             if !done.removed.is_empty() {
                 lines.push(format!("removed leftovers of an interrupted run: {}", done.removed.join(", ")));
             }
-            return Ok((value, lines.join("\n"), None));
+            let human = lines
+                .iter()
+                .map(|line| crate::display::line(line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Ok((value, human, None));
         }
     };
     let (value, human) = report_output(&report);

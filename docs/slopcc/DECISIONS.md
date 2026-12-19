@@ -41,7 +41,7 @@ purpose and is not renumbered.*
       `__builtin_*` functions, `__int128` and `__asm__` (a subset sufficient for the
       existing uses). No source is rewritten to avoid them.
   11. sloplibc's two assembly files are accepted by slopcc's assembler (not rewritten).
-      (There are four since the thread library; D-201.)
+      (There are four since the thread library; D-214.)
   12. slopcc implements trap-on-undefined-behaviour instrumentation itself, so the
       UBSan trap builds are built with slopcc too (new sub-item 14k).
   13. Commands: separate `slopas` (assembler) and `slopld` (static linker) commands
@@ -53,7 +53,7 @@ purpose and is not renumbered.*
       variadic macro called with no variable arguments, signed overflow and too-large
       constants in `#if`, directives inside macro arguments, backslash-space-new-line),
       slopcc reports an error. A source that needs one of these is a finding to report,
-      not a reason to relax slopcc silently. (Narrowed by D-201: `$` before a name in
+      not a reason to relax slopcc silently. (Narrowed by D-214: `$` before a name in
       assembly input.)
   15. `__DATE__` and `__TIME__` stay fixed to the epoch values; `SOURCE_DATE_EPOCH` is
       not followed.
@@ -673,7 +673,10 @@ agent.*
 
 ---
 
-## D-201 — slopcc preprocesses assembly sources (`.S`)
+## D-214 — slopcc preprocesses assembly sources (`.S`)
+
+Recorded as D-201 on 2026-12-19; renumbered on 2026-12-19 because another open pull
+request had taken that number.
 
 - **Date:** 2026-12-19 · **Status:** the three owner decisions below are
   **owner-approved**; the rest is the agent's choice, awaiting the owners.

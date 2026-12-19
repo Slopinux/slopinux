@@ -1,5 +1,5 @@
 /* A '$' that macro replacement puts directly after a name or number is refused like the
-   same text written directly (D-201); GCC writes a$56, 1$56, 56$56 and so on. */
+   same text written directly (D-214); GCC writes a$56, 1$56, 56$56 and so on. */
 #define G(x) x
 #define N 56
 #define D $N
