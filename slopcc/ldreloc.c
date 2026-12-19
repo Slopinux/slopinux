@@ -98,7 +98,8 @@ static int in_tls(const struct ld_obj *o, size_t i)
  *
  * Both are REX.W, opcode, ModRM (mod 0, r/m 5: %rip-relative) and the 32-bit field, seven
  * bytes before and after. `in` is the section's input bytes and `field` the field in the
- * output. Returns 0 for any other instruction.
+ * output. Returns 0 for any other instruction. The section must hold code: elsewhere the
+ * same bytes are data (apply() refuses those, as GNU ld does).
  */
 static int initial_exec(const unsigned char *in, uint64_t offset, unsigned char *field)
 {
@@ -187,6 +188,9 @@ static int apply(struct ld *ld, struct ld_obj *o, unsigned sec, const struct eob
     case R_X86_64_GOTTPOFF:
     case R_X86_64_TPOFF32:
         if (r->type == R_X86_64_GOTTPOFF) {
+            if ((s->flags & SHF_EXECINSTR) == 0)
+                return rel_error(ld, o, sec, r, "an instruction to rewrite must be in an "
+                                 "executable section");
             /* The addend only says that the field ends the instruction. */
             if (r->addend != -4)
                 return rel_error(ld, o, sec, r, "an addend other than -4 is not supported");

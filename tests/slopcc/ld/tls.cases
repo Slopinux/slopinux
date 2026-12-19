@@ -600,6 +600,25 @@ tls_probe:
 status 1
 slopld: error: a.o: section .rodata, offset 0x8: R_X86_64_DTPOFF64 against tls_probe: relocation type not supported
 
+### tls-gottpoff-in-data
+# The same bytes in a section without code are not an instruction; GNU ld refuses them too.
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.data
+	.byte 0x48, 0x8b, 0x05
+	.reloc ., R_X86_64_GOTTPOFF, x-4
+	.long 0
+	.section .tbss,"awT",@nobits
+	.globl x
+x:	.zero 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .data, offset 0x3: R_X86_64_GOTTPOFF against x: an instruction to rewrite must be in an executable section
+
 ### tls-gottpoff-addend
 # The addend would choose another entry of the table (the instruction forms that have no
 # local-exec form are in test_ld.py: the assembler refuses them).

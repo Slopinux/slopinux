@@ -881,6 +881,16 @@ def malformed_objects(d):
     o.rela(".text.x", 2, 22, i, -4)
     case("gottpoff-before-section", o.build(), "x.o: section .text.x, offset 0x2: "
          "R_X86_64_GOTTPOFF against t: " + rewrite)
+    # The bytes of a mov outside code are data, which is not rewritten.
+    for sec, flags in ((".data", 3), (".rodata", 2)):
+        o = ew.exit_object()
+        o.sec(sec, 1, flags, MOV)
+        o.sec(".tbss", 8, 0x403, size=8, align=8)
+        i = o.sym("t", 0, 8, ew.STB_GLOBAL, ew.STT_TLS, shndx=3)
+        o.rela(sec, 3, 22, i, -4)
+        case("gottpoff-in" + sec, o.build(), "x.o: section %s, offset 0x3: "
+             "R_X86_64_GOTTPOFF against t: an instruction to rewrite must be in an executable "
+             "section" % sec)
     # Relocations that the readers accept and slopld refuses (ldreloc.c)
     for t, nm in ((0, "R_X86_64_NONE"), (9, "R_X86_64_GOTPCREL"), (24, "R_X86_64_PC64"),
                   (16, "R_X86_64_DTPMOD64"), (17, "R_X86_64_DTPOFF64"),

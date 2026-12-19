@@ -501,6 +501,10 @@ static void gen_refs(struct gobj *g)
         }
         if (tls != (!clean && one_in(50)))
             r->type = one_in(2) ? R_X86_64_TPOFF32 : R_X86_64_GOTTPOFF;
+        /* Only code has an instruction to rewrite. */
+        if (r->type == R_X86_64_GOTTPOFF && (sec->flags & SHF_EXECINSTR) == 0 &&
+            (clean || !one_in(20)))
+            r->type = R_X86_64_TPOFF32;
         width = r->type == R_X86_64_64 ? 8 : 4;
         /* Fields do not overlap (the checker recomputes each one): one per 8-byte slot,
            at its start or, for a 4-byte field, maybe at its middle. */

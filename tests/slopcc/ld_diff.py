@@ -344,6 +344,9 @@ def check_model(binary, lmap, objects, wraps, gnu, stats):
             for r in relas:
                 width = 8 if r.type == elfread.R_X86_64_64 else 4
                 if r.type == elfread.R_X86_64_GOTTPOFF:
+                    if not sec.flags & elfread.SHF_EXECINSTR:
+                        problems.append("%s: %s+%#x: R_X86_64_GOTTPOFF outside code"
+                                        % (where, name, r.offset))
                     at = slice(max(r.offset - 3, 0), r.offset)
                     if bytes(got[at]) != local_exec(bytes(want[at])):
                         problems.append("%s: %s+%#x: %s became %s, not its local-exec form"
