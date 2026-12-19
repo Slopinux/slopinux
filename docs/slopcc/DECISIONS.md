@@ -713,6 +713,12 @@ reserved for the compiler; D-113 explains).*
       COMMON symbols (GCC's `-fno-common`, its default since GCC 10): two units that
       both have `int x;` fail to link. Alternatives: (a) as now; (b) `.comm` symbols,
       which the assembler and linker (14g, 14h) would then have to support.
+      *Corrected 2026-12-19 (maintainer's review):* an object, tentative or initialized,
+      gets the strictest alignment that any of its declarations in the translation unit
+      asks for (C17 6.7.5p6-p7), as with GCC: also a declaration between others, after
+      the definition, or a block-scope `extern` one. Before, only the first and the
+      latest file-scope declaration counted, so `extern int x; _Alignas(64) int x;
+      extern int x;` lost its 64.
   15. **Every `static` function is emitted, used or not, `static inline` ones
       included** (GCC drops unused `static inline` functions even at `-O0`): an unused
       `static inline` function that calls something undefined makes the link fail
