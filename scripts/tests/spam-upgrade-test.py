@@ -503,6 +503,28 @@ def needed_by_name(s):
     assert s.value(state, "check")["ok"]
 
 
+def needed_capability(s):
+    # The replacement has no dependencies, so its discovery does not visit
+    # vcap. A repository now claims that name. Just like explicit removal,
+    # upgrade must not drop a provider and silently switch to another one.
+    old = archive(s, "capone", provides="vcap@1.0.0")
+    other = archive(s, "captwo", provides="vcap@1.0.0")
+    user = archive(s, "capuser", dependency="vcap")
+    directory, digest = repository(s, "upcap", [old, other, user])
+    state = s.state("up-capability")
+    add(s, state, "upcap", directory, digest)
+    for name in ("capone", "captwo", "capuser"):
+        s.value(state, "install", name)
+    new = archive(s, "capone", "2.0.0")
+    release(s, directory, "upcap", [old, other, user, new, archive(s, "vcap")], 2)
+    s.value(state, "update")
+    assert s.error(state, "remove", "capone")["code"] == "dependency"
+    done = s.value(state, "upgrade", "capone")
+    assert [(k["name"], k["reason"]) for k in done["kept"]] == [("capone", "needed")], done
+    assert {("capone", "1.0.0"), ("capone", "2.0.0")} <= s.names(state)
+    assert s.value(state, "check")["ok"]
+
+
 def stuck_prerelease(s):
     """Review of D-134, P3-1: with a pre-release installed and an older release
     listed, no version is taken (choice (c)), and `outdated` never shows an
@@ -732,6 +754,7 @@ def test(s):
     hint(s)
     limits(s)
     needed_by_name(s)
+    needed_capability(s)
     stuck_prerelease(s)
     version_order(s)
     first_repository(s)

@@ -5,6 +5,7 @@ use crate::{
     aliases,
     database::{Database, Reason},
     fs::{Error, Result},
+    resolver,
     store::Store,
     versions::{self, Bare, Spec},
 };
@@ -14,22 +15,34 @@ impl Store {
     /// The new merged tree (default versions only), bounds, dependency graph and
     /// every alias tree with its bounds, all before anything is staged.
     pub(crate) fn validated(&self, db: Database) -> Result<Database> {
+        self.validated_removal(db, None)
+    }
+    fn validated_removal(&self, db: Database, removed: Option<&resolver::Package>) -> Result<Database> {
         db.owners()?;
         db.check_limits()?;
-        let graph = self.graph(&db)?;
+        let packages = self.packages(&db)?;
+        let graph = match removed {
+            Some(old) if packages.iter().any(|p| p.requirements().any(|r| old.satisfies(r))) => {
+                resolver::graph_claimed(&packages, old, &crate::repo_cli::claims(&self.target)?)?
+            }
+            _ => resolver::graph(&packages)?,
+        };
         aliases::layout(&db, &graph)?;
         Ok(db)
     }
     /// Remove one record. A bare NAME must name the only installed version; a
     /// pinned version is refused; a removed default moves to the newest remaining
-    /// version, release preferred.
+    /// version, release preferred. Only requirements the removed record could satisfy use the
+    /// claimed-name rule of `install` (D-114; issue #180): a requirement on a
+    /// name a configured repository lists as a package is satisfied only by a
+    /// package of that name, never by another package's `provides`.
     pub fn plan_remove(&self, spec: &Spec) -> Result<Database> {
         self.audit()?;
         let at = versions::find(&self.db, spec, Bare::Unique)?;
         let mut db = self.db.clone();
-        db.packages.remove(at);
+        let removed = db.packages.remove(at);
         db.selections = versions::reselect(&self.db.selections, &db.packages, None)?;
-        self.validated(db)
+        self.validated_removal(db, Some(&self.metadata(&removed)?))
     }
     /// Remove every dependency record unreachable from an explicit, protected or
     /// pinned record, all in one generation.

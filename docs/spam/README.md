@@ -451,12 +451,25 @@ is an exact match.
   `default` flag, `remove`) and selection changes of names that stay installed:
   `{"action":"default","from":…,"to":…}`, `pin` and `unpin`.
 
-**Dependencies.** A requirement is satisfied by any installed matching version.
-Graph reconstruction picks, among versions of one name, the newest that matches
+**Dependencies.** A requirement is satisfied by any installed matching version,
+except for the claimed-name rule below. Graph reconstruction picks, among versions of one name, the newest that matches
 (real names before virtual providers, independent of the default), so autoremove
 drops an older dependency version once a newer one serves the same requirement.
 A package may conflict with other versions of its own name (`conflicts =
 ['xyz@<2.0.0']`); such versions are never selected together.
+
+**Removal and the claimed-name rule (D-114, D-197).** Explicit `remove` (also
+`--dry-run`) checks the entire remaining dependency graph. Only requirements
+that the removed version could satisfy (its name or a `provides` entry, at a
+matching version) use the strict rule: if a configured repository lists the
+name as a package for this platform, only a real package of that name counts.
+Other requirements keep normal provider matching, including local `--with`
+installs and requirements whose name was claimed after installation.
+
+`remove` and `upgrade` use the scope's current or last trusted targets for
+this check. A repository with unknown names conservatively claims all affected
+names. With no affected requirements `remove` skips repository metadata;
+otherwise a damaged repository list stops it with `invalid` before any change.
 
 **Limits.** 256 installed versions in total, 4,096 manifest entries across them.
 Alias trees: at most 4,096 entries below one exact alias (implied by the manifest
@@ -2800,9 +2813,10 @@ install a second version of a pinned name beside it when its new version require
 one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
 protect`), or it is still needed: another remaining package requires the name at a
 version only it satisfies among the packages *of that name* (a package that
-merely provides the name does not count, install's claimed-name rule; stricter
-than `spam remove`), or the dependency graph of the rest cannot be built without
-it. With several installed versions the newest is the one
+merely provides the name does not count, install's claimed-name rule,
+D-114/D-197), or the dependency graph of the rest cannot be built without it
+under that same rule (`resolver::graph_claimed`, which `spam remove` also uses).
+With several installed versions the newest is the one
 replaced. The default moves to the new version when the replaced version was the
 default. The replaced version's own dependencies stay (run `spam autoremove`); a new
 version that conflicts with an installed one refuses the upgrade.

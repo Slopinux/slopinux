@@ -2300,7 +2300,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   an unknown key, a key rotation, a revoked key, a root rotation without the old
   threshold), each with nothing installed or changed when it must fail; selection
   across repositories (first wins, architecture, `any`, an unavailable repository
-  blocking only its names, unknown names blocking every name, recipes); error and
+  blocking only its names, unknown names blocking every name, recipes); removal
+  with local providers, later claims and damaged state or list, and upgrade of a
+  still-needed capability provider (D-197); error and
   self-SIGKILL at every checkpoint of `repo add` (6), `repo remove` (5), `repo
   update` (6) and install from a repository (24, with two `cache-written`), each
   followed by `check` (no `.tmp-` left) and a retry; and the scope lock held at a
