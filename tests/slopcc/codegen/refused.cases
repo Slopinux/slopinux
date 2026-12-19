@@ -56,16 +56,49 @@ void h(void) { __asm__ volatile("" : : : "%st(7)", "memory"); }
 FILE:1: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
 FILE:2: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
 FILE:3: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
-### thread-local-file-scope
+### asm-outside-a-function-not-ascii
+int x;
+__asm__("nop # \303\244");
+int f(void) { return x; }
+>>>
+FILE:2: error: not supported yet: an __asm__ template with characters outside ASCII
+### asm-outside-a-function-nul
+int x;
+__asm__("no\0p");
+int f(void) { return x; }
+__asm__("nop\0");
+__asm__("\0\303");
+>>>
+FILE:2: error: not supported yet: an __asm__ template with a NUL character
+FILE:4: error: not supported yet: an __asm__ template with a NUL character
+FILE:5: error: not supported yet: an __asm__ template with a NUL character
+### asm-statement-character
+void f(void) { __asm__("no\0p"); }
+void g(void) { __asm__("no\1p"); }
+void h(void) { __asm__("nop # \303\244"); }
+>>>
+FILE:1: error: not supported yet: an __asm__ template with a NUL character
+FILE:2: error: not supported yet: an __asm__ template with a \1 character
+FILE:3: error: not supported yet: an __asm__ template with characters outside ASCII
+### atomic-asm-operand
+_Atomic int a;
+void f(void) { __asm__("incl %0" : "+m"(a)); }
+void g(void) { __asm__("" : : "r"(a)); }
+>>>
+FILE:2: error: not supported yet: an _Atomic object as an asm operand
+FILE:3: error: not supported yet: an _Atomic object as an asm operand
+### atomic-read-modify-write
+_Atomic int a;
+void f(void) { a += 1; }
+void g(void) { a++; }
+>>>
+FILE:2: error: not supported yet: a compound assignment to an _Atomic object
+FILE:3: error: not supported yet: '++' on an _Atomic object
+### thread-local-address-in-thread-local-initializer
 _Thread_local int t;
-int f(void) { return t; }
+_Thread_local int *p = &t;
 >>>
-FILE:2: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
-FILE:1: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
-### thread-local-block-scope
-int f(void) { static _Thread_local int t = 1; return t; }
->>>
-FILE:1: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
 ### thread-local-address
 _Thread_local int t;
 int *p = &t;
@@ -82,9 +115,9 @@ int f(void) { return (&(struct A32){ 1 })->c; }
 FILE:2: error: not supported yet: automatic objects aligned to more than 16 bytes
 ### one-error-per-function
 int f(unsigned x) { return __builtin_clz(x); }
-int g(int n, ...) { static _Thread_local int t; return n + t; }
+int g(int n, ...) { __int128 t; return __builtin_add_overflow(n, n, &t); }
 int h(void) { return 1; }
 long k(void) { __asm__("" : : "i"(1)); __asm__("" : : : "rbx"); return (long)2.5f + (long)(float)k(); }
 >>>
-FILE:2: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+FILE:2: error: not supported yet: __builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)
 FILE:4: error: not supported yet: this __asm__ operand constraint (the sources use only a, c, d, S, D, r, x, t, m and a matching digit)

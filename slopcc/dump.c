@@ -104,6 +104,8 @@ static void quals(struct dumper *w, unsigned q)
         puts_(w, "volatile ");
     if (q & Q_RESTRICT)
         puts_(w, "restrict ");
+    if (q & Q_ATOMIC)
+        puts_(w, "_Atomic ");
 }
 
 static void tag_ref(struct dumper *w, const struct tag *tag)

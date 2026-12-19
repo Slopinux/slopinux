@@ -1,0 +1,8 @@
+/* The unit of atomics.c.in that GCC compiles in both builds: its threads use the same
+ * objects as slopcc's, so the two compilers' code must exclude each other. */
+#include "atomics.h"
+
+void gcc_work(struct shared *s, struct result *r)
+{
+    WORK(s, r)
+}

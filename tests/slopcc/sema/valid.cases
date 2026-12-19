@@ -221,3 +221,127 @@ static struct { unsigned b : 2; } m = { 3.5 + 0 };
 enum { N = (int)2.5 };
 static int o = (0.0 / 0.0) != (0.0 / 0.0);
 static int p = __builtin_inff() > 3.4e38f;
+### atomic-pointer-and-void-pointer
+_Atomic int a;
+void *p = &a;
+void f(int c) { _Atomic int *r = p; void *q = c ? p : &a; p = r; (void)(q == r); }
+### atomic-pointer-or-void-pointer-is-a-void-pointer
+_Atomic int a;
+const _Atomic int c;
+void *v;
+int x[_Generic(1 ? v : &a, void *: 1, default: -1)];
+int y[_Generic(0 ? &c : v, const void *: 1, default: -1)];
+### atomic-control-and-return
+_Atomic int a;
+int f(void) { for (; a; a = a - 1) if (a) while (!a) ; do { } while (a); return a; }
+### atomic-argument-and-initializer
+int g(int x);
+double d(double x);
+_Atomic unsigned char u;
+int f(void) { int l[2] = { u, g(u) }; return l[0] + (d(u) > 1.0) + u * 2 + (u, u); }
+### atomic-address-constant
+_Atomic int a[2];
+_Atomic int *p = &a[1], *q = a + 1;
+### atomic-selects-the-plain-type
+_Atomic int a;
+int x[_Generic(a, int: 1, _Atomic int: -1)];
+int y[_Generic(&a, int *: -1, _Atomic int *: 1)];
+### thread-local-block-static-and-extern
+void f(void) { static _Thread_local int s = 1; extern _Thread_local int e; s = e; }
+### thread-local-address-at-run-time
+static _Thread_local int t;
+int *f(void) { int *p = &t; return p; }
+### thread-local-initialized-with-static-address
+static int s;
+_Thread_local int *p = &s;
+### atomic-cast-and-compound-literal
+int x;
+int y[_Generic((_Atomic int)x, int: 1, default: -1)];
+int z[_Generic(&(_Atomic int){ 1 }, _Atomic int *: 1, default: -1)];
+int f(void) { _Atomic int *p = &(_Atomic int){ 1 }; *p = (_Atomic char)x; return (_Atomic int){ 2 } + *p; }
+### atomic-builtin-integer-objects
+#define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)
+#define OBJECT(T) { \
+    T o = 1, e = 1; \
+    IS(__atomic_load_n(&o, 0), T); \
+    IS(__atomic_exchange_n(&o, 1, 2), T); \
+    IS(__atomic_add_fetch(&o, 1, 3), T); \
+    IS(__atomic_sub_fetch(&o, 1, 4), T); \
+    IS(__atomic_compare_exchange_n(&o, &e, 1, 0, 4, 2), _Bool); \
+    1 ? __atomic_store_n(&o, 1, 3) : (void)0; \
+}
+typedef unsigned long word;
+void f(void)
+{
+    OBJECT(char) OBJECT(signed char) OBJECT(unsigned char)
+    OBJECT(short) OBJECT(unsigned short) OBJECT(int) OBJECT(unsigned int)
+    OBJECT(long) OBJECT(unsigned long) OBJECT(long long) OBJECT(unsigned long long)
+    OBJECT(word)
+}
+### atomic-builtin-pointer-objects
+#define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)
+#define OBJECT(T, V) { \
+    T o = V; \
+    T e = V; \
+    IS(__atomic_load_n(&o, 2), T); \
+    IS(__atomic_exchange_n(&o, V, 4), T); \
+    IS(__atomic_compare_exchange_n(&o, &e, V, 0, 2, 0), _Bool); \
+    1 ? __atomic_store_n(&o, V, 0) : (void)0; \
+}
+struct incomplete;
+typedef void (*hook)(void);
+typedef int (*row)[2];
+int a[2];
+void f(struct incomplete *s, char *c, void *v)
+{
+    OBJECT(int *, a) OBJECT(int *, &a[1]) OBJECT(int *, v) OBJECT(int *, 0)
+    OBJECT(const char *, c) OBJECT(const char *, "s") OBJECT(char **, &c)
+    OBJECT(void *, c) OBJECT(void *, (void *)0) OBJECT(struct incomplete *, s)
+    OBJECT(hook, (hook)0) OBJECT(row, &a)
+}
+### atomic-builtin-arithmetic-values
+#define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)
+#define STORE(O, T, V) { \
+    T e = 0; \
+    __atomic_store_n(&O, V, 0); \
+    IS(__atomic_exchange_n(&O, V, 0), T); \
+    IS(__atomic_add_fetch(&O, V, 0), T); \
+    IS(__atomic_sub_fetch(&O, V, 0), T); \
+    IS(__atomic_compare_exchange_n(&O, &e, V, 0, 0, 0), _Bool); \
+}
+#define VALUE(V) STORE(narrow, signed char, V) STORE(wide, unsigned long, V)
+#define KIND(T) { T v = 1; VALUE(v) }
+enum e { A, B };
+signed char narrow;
+unsigned long wide;
+struct s { unsigned b : 3; } s;
+_Atomic int at;
+const volatile int cv;
+void f(void)
+{
+    KIND(_Bool) KIND(enum e) KIND(float) KIND(double) KIND(long double)
+    KIND(char) KIND(signed char) KIND(unsigned char) KIND(short) KIND(unsigned short)
+    KIND(int) KIND(unsigned int) KIND(long) KIND(unsigned long)
+    KIND(long long) KIND(unsigned long long)
+    VALUE(B) VALUE(1.5) VALUE(2.0f) VALUE(-1) VALUE('a') VALUE(s.b) VALUE(at) VALUE(cv)
+}
+### atomic-builtin-expected-pointers
+int i, a[2], *p;
+void f(void *v)
+{
+    __atomic_compare_exchange_n(&i, a, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, p, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, v, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(a, &a[1], 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&p, v, a, 0, 0, 0);
+}
+### atomic-builtin-order-constants
+enum order { RELAXED, ACQUIRE = __ATOMIC_ACQUIRE };
+int i, e;
+void f(void)
+{
+    __atomic_load_n(&i, ACQUIRE);
+    __atomic_load_n(&i, (long)RELAXED);
+    __atomic_store_n(&i, 1, ACQUIRE + 1ul);
+    __atomic_compare_exchange_n(&i, &e, 1, RELAXED, sizeof(int), (char)2.5);
+}

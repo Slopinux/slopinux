@@ -247,6 +247,13 @@ enum { E = 2147483647 + 1 };
 ### ice-division-by-zero
 enum { E = 1 / 0 };
 >>> 1
+### array-size-object-beside-an-unevaluated-out-of-range-conversion
+int n;
+char b[1 ? 32 : n + (char)1e3];
+>>> 2
+### array-size-evaluated-out-of-range-conversion
+char b[(char)1e3 ? 32 : 33];
+>>> 1
 ### ice-shift-too-far
 enum { E = 1 << 32 };
 >>> 1
@@ -673,4 +680,100 @@ void h(char *q) { __builtin_memcpy(q, 1, 1); }
 >>> 1
 ### memcpy-with-pointer-size
 void k(char *q) { __builtin_memcpy(q, q, q); }
+>>> 1
+### thread-local-address-in-static-initializer
+_Thread_local int t;
+int *p = &t;
+>>> 2
+### thread-local-address-in-thread-local-initializer
+static _Thread_local int t[2];
+static _Thread_local int *p = t + 1;
+>>> 2
+### thread-local-parameter
+void f(_Thread_local int x);
+>>> 1
+### thread-local-register
+void f(void) { register _Thread_local int x; }
+>>> 1
+### thread-local-in-for
+void f(void) { for (static _Thread_local int i = 0; i < 1; ) ; }
+>>> 1
+### atomic-array
+typedef int A[2];
+_Atomic A x;
+>>> 2
+### atomic-function
+typedef int F(void);
+_Atomic F x;
+>>> 2
+### atomic-bit-field
+struct s { _Atomic int b : 3; };
+>>> 1
+### atomic-pointer-from-plain
+int a;
+_Atomic int *p = &a;
+>>> 2
+### plain-pointer-from-atomic
+_Atomic int a;
+int *p = &a;
+>>> 2
+### atomic-pointer-argument
+_Atomic int a;
+void g(int *p);
+void f(void) { g(&a); }
+>>> 3
+### atomic-pointer-compared-with-plain
+_Atomic int a;
+int b;
+int f(void) { return &a == &b; }
+>>> 3
+### atomic-redeclared-plain
+extern _Atomic int x;
+int x;
+>>> 2
+### atomic-array-from-string
+_Atomic char s[4] = "abc";
+>>> 1
+### atomic-const-assigned
+const _Atomic int a = 1;
+void f(void) { a = 2; }
+>>> 2
+### atomic-overflow-result
+_Atomic int a;
+int f(void) { return __builtin_add_overflow(1, 2, &a); }
+>>> 2
+### atomic-builtin-on-float
+double d;
+double f(void) { return __atomic_load_n(&d, 0); }
+>>> 2
+### atomic-builtin-on-struct
+struct s { int a; } x;
+void f(void) { __atomic_load_n(&x, 0); }
+>>> 2
+### atomic-builtin-on-restrict-pointer
+int *restrict p;
+void f(void) { __atomic_load_n(&p, 0); }
+>>> 2
+### atomic-builtin-on-void-pointer
+void f(void *p) { __atomic_load_n(p, 0); }
+>>> 1
+### atomic-builtin-on-function
+void g(void);
+void f(void) { __atomic_load_n(g, 0); }
+>>> 2
+### atomic-builtin-on-integer
+int f(int x) { return __atomic_load_n(x, 0); }
+>>> 1
+### atomic-add-on-bool
+_Bool b;
+void f(void) { __atomic_add_fetch(&b, 1, 0); }
+>>> 2
+### thread-pointer-as-integer
+int f(void) { int i = __builtin_thread_pointer(); return i; }
+>>> 1
+### trap-value
+int f(void) { return __builtin_trap(); }
+>>> 1
+### file-scope-asm-wide-template
+__asm__(L"nop");
 >>> 1

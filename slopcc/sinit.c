@@ -512,8 +512,8 @@ static void add_elem(struct ictx *c, const struct target *t, struct node *e, int
 /* Whether string literal e can initialize an array with element type elem. */
 static int string_fits_kind(const struct node *e, const struct type *elem)
 {
-    if (e->kind != N_STRING || !is_integer(elem))
-        return 0;
+    if (e->kind != N_STRING || !is_integer(elem) || (elem->quals & Q_ATOMIC))
+        return 0; /* an atomic type is no character type (6.2.5p27) */
     switch (e->str->prefix) {
     case SP_NONE: case SP_U8: return is_char_kind(elem->kind);
     case SP_L: return int_kind(elem) == TY_INT;            /* wchar_t */
@@ -834,8 +834,9 @@ void check_initializer(struct sema *s, struct decl *d, int is_static)
         } else if (is_string_init(type, init)) {
             string_init(&c, &t, init, 1);
         } else if (type->kind == TY_ARRAY && init->kind == N_STRING) {
-            serr(s, init, "cannot initialize an array of '%s' from a string literal with this "
-                 "prefix (C17 6.7.9p14-15)", type_str(s, type->base));
+            serr(s, init, "cannot initialize an array of '%s' from a string literal%s "
+                 "(C17 6.7.9p14-15)", type_str(s, type->base),
+                 (type->base->quals & Q_ATOMIC) ? "" : " with this prefix");
         } else if (type->kind == TY_ARRAY) {
             serr(s, init, "array initialized from an expression that is not a string literal "
                  "or a braced list (C17 6.7.9p16)");
