@@ -1119,7 +1119,7 @@ Preprocesses, parses and analyses the translation unit. `-fsyntax-only` writes n
 (`slopcc/tdump.c` documents the format: every expression a line with its type, lvalue
 flag and constant value, implicit conversions as `convert REASON` lines, struct layouts,
 flattened initializers, linkage and storage duration of every object). `-o` with
-`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-201).
+`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-214).
 Errors are `FILE:LINE: error: MESSAGE` lines and exit
 status 1, with no output; analysis continues after an error (an erroneous expression has
 the error type, so it causes no further reports) up to the 20-error limit. A parse error
