@@ -281,3 +281,46 @@ definition 46 builtins: function(f: pointer to struct file@15, word: pointer to 
         builtin __builtin_thread_pointer: pointer to void
         cast: pointer to void
           name word@46: pointer to unsigned long lvalue
+definition 64 literals: function(x: int) returning int [external]
+  param 64 x: int
+  block 65
+    implicit 65 __func__: array[9] of const char [none, static, definition]
+      init @0: array[9] of const char
+        string "literals": array[9] of char lvalue
+    var 66 p: pointer to _Atomic int [none, automatic, definition]
+      init @0: pointer to _Atomic int
+        address: pointer to _Atomic int
+          compound-literal: _Atomic int lvalue
+            init @0: _Atomic int
+              name x@64: int lvalue
+    expr 68
+      assign =: int
+        deref: _Atomic int lvalue
+          name p@66: pointer to _Atomic int lvalue
+        convert assign: int
+          cast: short
+            name x@64: int lvalue
+    expr 69
+      assign =: long
+        compound-literal: _Atomic long lvalue
+          init @0: _Atomic long
+            convert assign: long = 1
+              int 1: int = 1
+        convert assign: long
+          name x@64: int lvalue
+    return 70
+      convert assign: int
+        binary +: unsigned long
+          binary +: unsigned long
+            generic: _Atomic uintptr_t@5 lvalue
+              int 0: int = 0
+              selected:
+                name guard@14: _Atomic uintptr_t@5 lvalue
+            convert arith: unsigned long
+              compound-literal: _Atomic unsigned char lvalue
+                init @0: _Atomic unsigned char
+                  convert assign: unsigned char = 2
+                    int 2: int = 2
+          convert arith: unsigned long
+            deref: _Atomic int lvalue
+              name p@66: pointer to _Atomic int lvalue

@@ -28,7 +28,7 @@ checks; the new `floatthreads` uses them across both compilers and in real threa
 refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
 (400 programs of seed 99; of 10,000 of seed 14 one differed, program 5702: GCC folds
 `0.0 + -x` wrongly for `x` 0, README §13, so the generator no longer lets it, its unit of 100
-passes and the whole run is CI's), `slopcc-sema-test` (768),
+passes and the whole run is CI's), `slopcc-sema-test` (800),
 `decisions-check`, `object-deps-test`. Not run locally: the full `make check` and `make
 run-tests` (CI).
 
@@ -50,13 +50,14 @@ locally: the full `make check` and `make run-tests` (CI).
 14b branch merged in: `_Atomic` constraints and conversions, the type-generic
 `__atomic_*` builtins with constant memory orders, `__builtin_thread_pointer`,
 `__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. PASS in the
-`slopinux-dev:latest` container: `slopcc-sema-test` (756 checks: 111 constraint cases, 37
-valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,611 items
-of the sources and 477 of the cases equal to GCC's, 219 wrong programs rejected by both),
+`slopinux-dev:latest` container: `slopcc-sema-test` (788 checks: 112 constraint cases, 44
+valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,613 items
+of the sources and 478 of the cases equal to GCC's, 220 wrong programs rejected by both),
 `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
-`slopcc-parse-test` (448), `slopcc-parse` (347 runs, 71,706 types), `slopcc-parse-fuzz`
-(12,000 inputs), `slopcc-test` (340), `slopcc-diff` (343 runs), `object-deps-test`,
-`decisions-check`, `-fanalyzer` on the changed analysis sources. Not run locally: the full
+`slopcc-parse-test` (448), `slopcc-parse` (347 runs, 71,708 types), `slopcc-parse-fuzz`
+(12,000 inputs), `object-deps-test`, `decisions-check`, `-fanalyzer` on the changed
+analysis sources; `slopcc-test` (340) and `slopcc-diff` (343 runs) before the review
+fixes, which do not touch the preprocessor. Not run locally: the full
 `make check` and `make run-tests` (CI). Code generation is not part of this branch.
 
 **slopcc parser reads the thread features (branch `stage8-14b-slopcc-parser`, D-200,
