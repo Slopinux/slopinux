@@ -1340,6 +1340,37 @@ FILE:20: error: memory order __ATOMIC_RELEASE is not valid for argument 6 of '__
 FILE:21: error: memory order __ATOMIC_ACQ_REL is not valid for argument 6 of '__atomic_compare_exchange_n'
 FILE:22: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
 FILE:23: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+### atomic-builtin-consume-and-seq-cst
+int i, e;
+void f(void) {
+    __atomic_store_n(&i, 1, __ATOMIC_CONSUME);
+    __atomic_exchange_n(&i, 1, __ATOMIC_CONSUME);
+    __atomic_add_fetch(&i, 1, __ATOMIC_CONSUME);
+    __atomic_sub_fetch(&i, 1, __ATOMIC_CONSUME);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_CONSUME, 0);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_CONSUME);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_CONSUME);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_RELAXED, __ATOMIC_CONSUME);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_RELEASE, __ATOMIC_CONSUME);
+    __atomic_add_fetch(&i, 1, __ATOMIC_SEQ_CST);
+    __atomic_sub_fetch(&i, 1, __ATOMIC_SEQ_CST);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_SEQ_CST);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+>>>
+FILE:3: error: memory order __ATOMIC_CONSUME is not valid for argument 3 of '__atomic_store_n'
+FILE:4: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_exchange_n'
+FILE:5: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_add_fetch'
+FILE:6: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_sub_fetch'
+FILE:7: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_compare_exchange_n'
+FILE:8: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_compare_exchange_n'
+FILE:9: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_compare_exchange_n'
+FILE:10: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+FILE:11: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+FILE:12: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_add_fetch'
+FILE:13: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_sub_fetch'
+FILE:14: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+FILE:15: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_compare_exchange_n'
 ### thread-builtins-and-asm
 __asm__(L"nop");
 void *t = __builtin_thread_pointer();
