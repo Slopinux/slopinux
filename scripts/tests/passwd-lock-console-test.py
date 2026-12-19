@@ -364,6 +364,17 @@ def run():
         if failed is not None:
             return 1
 
+        stopped = stop_scenario(console, "verify", "promptpass", "promptpass")
+        expect_fields("pending verification", stopped, state="T", lock=0,
+                      shadow_changed=0)
+        if stopped is not None:
+            done = send_signal(console, stopped["pid"], "CONT")
+            expect_fields("verification resumes", done, exited=1, code=0, updated=1)
+            ok, out = run_command_capture(
+                console, b"printf 'rootpw\\nrootpw\\n' | passwd root", 30)
+            check("root can change another account after the denied stop",
+                  ok and b"password updated for root" in out)
+
         # ---- locked stage: waiter times out, SIGCONT completes ----------------------
         stopped = stop_scenario(console, "locked", "promptpass", "lockedpass")
         expect_fields(

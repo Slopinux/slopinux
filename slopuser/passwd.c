@@ -9,8 +9,8 @@
  * before the lock is taken; under the lock the account and the stored hash are read
  * again and must be unchanged (D-083). No external command is ever run.
  *
- * Privileges (D-196): keep the caller's real uid through authentication and
- * prompts. Protect the transaction before locking. On success drop to the saved
+ * Privileges (D-194/D-196): keep the caller's real uid at prompts. Protect both
+ * verification and the transaction before locking. On success drop to the saved
  * caller identity before reporting; failures wipe secrets and exit directly.
  *
  * The test build (SLOPPASSWD_TEST) accepts --root DIR on a scratch database and can
@@ -339,9 +339,46 @@ static const char *attempt_error_text(int error)
     return strerror(error);
 }
 
-static int verify_old_password(const char *root_dir, const char *hash, const char *name)
+/* A terminal can generate signals independently of kill(2) permissions.
+ * Save dispositions only when we will return to an interactive prompt. */
+static const int protected_signals[] = {SIGTSTP, SIGTTIN, SIGTTOU, SIGINT, SIGQUIT};
+#define SIGNAL_COUNT (sizeof protected_signals / sizeof protected_signals[0])
+
+static int protect_transaction(struct sigaction *saved)
+{
+    struct sigaction ignore = {.sa_handler = SIG_IGN};
+
+    for (size_t i = 0; i < SIGNAL_COUNT; i++) {
+        if (sigaction(protected_signals[i], &ignore, saved ? &saved[i] : NULL) != 0)
+            return -1;
+    }
+#ifndef SLOPPASSWD_TEST
+    /* Only QEMU exercises the installed setuid binary. */
+    if (setresuid(0, 0, 0) != 0)
+        return -1;
+#endif
+    return 0;
+}
+
+static int restore_prompt(const struct sigaction *saved, uid_t caller)
+{
+    for (size_t i = 0; i < SIGNAL_COUNT; i++) {
+        if (sigaction(protected_signals[i], &saved[i], NULL) != 0)
+            return -1;
+    }
+#ifdef SLOPPASSWD_TEST
+    (void)caller;
+    return 0;
+#else
+    return setresuid(caller, 0, 0);
+#endif
+}
+
+static int verify_old_password(const char *root_dir, const char *hash, const char *name,
+                               uid_t caller)
 {
     char password[AUTH_PASSWORD_MAX + 1];
+    struct sigaction saved[SIGNAL_COUNT];
     struct auth_attempt attempt;
     int status;
     int state_error = 0;
@@ -357,39 +394,43 @@ static int verify_old_password(const char *root_dir, const char *hash, const cha
         (void)fprintf(stderr, "%s: cannot read the current password\n", program);
         return -1;
     }
+    if (protect_transaction(saved) != 0) {
+        slop_wipe(password, sizeof password);
+        (void)fprintf(stderr, "%s: cannot protect verification: %s\n", program,
+                      strerror(errno));
+        return -1;
+    }
     status = auth_attempt_begin_now(root_dir, name, allow_owner(), &attempt);
     if (status < 0) {
         state_error = errno;
-        slop_wipe(password, sizeof password);
-        (void)fprintf(stderr, "%s: cannot use the attempt state: %s\n", program,
-                      attempt_error_text(state_error));
-        return -1;
-    }
-    if (status > 0) {
+    } else if (status > 0) {
         /* Active cooldown: same dummy work, delay and message as a wrong password. */
         auth_waste_time(password);
-        slop_wipe(password, sizeof password);
-        wrong_password_delay();
-        (void)fprintf(stderr, "%s: authentication failure\n", program);
+        status = 0;
+    } else {
+        status = auth_verify_password(password, hash) == 1;
+#ifdef SLOPPASSWD_TEST
+        if (interrupt_verify) {
+            if (kill(getpid(), SIGKILL) != 0)
+                _exit(125);
+            _exit(126);
+        }
+#endif
+        if (auth_attempt_finish_now(root_dir, name, allow_owner(), status, &attempt) != 0) {
+            state_error = errno;
+            status = -1;
+        }
+    }
+    slop_wipe(password, sizeof password);
+    if (restore_prompt(saved, caller) != 0) {
+        (void)fprintf(stderr, "%s: cannot restore prompt: %s\n", program, strerror(errno));
         return -1;
     }
-    status = auth_verify_password(password, hash) == 1;
-#ifdef SLOPPASSWD_TEST
-    if (interrupt_verify) {
-        if (kill(getpid(), SIGKILL) != 0)
-            _exit(125);
-        _exit(126);
-    }
-#endif
-    if (auth_attempt_finish_now(root_dir, name, allow_owner(), status, &attempt) != 0) {
-        state_error = errno;
-        slop_wipe(password, sizeof password);
+    if (status < 0) {
         (void)fprintf(stderr, "%s: cannot use the attempt state: %s\n", program,
                       attempt_error_text(state_error));
         return -1;
     }
-    /* The old password ends here on every path (D-082). */
-    slop_wipe(password, sizeof password);
     if (!status) {
         wrong_password_delay();
         (void)fprintf(stderr, "%s: authentication failure\n", program);
@@ -419,26 +460,6 @@ static int new_password_hash(char *hash, size_t size)
         (void)fprintf(stderr, "%s: cannot read the new password\n", program);
         return -1;
     }
-}
-
-/* No caller-controlled input after this point. A terminal may generate job
- * control signals independently of kill(2) permissions. Ignore them before
- * taking the lock; this single-purpose process exits after the transaction. */
-static int protect_transaction(void)
-{
-    static const int signals[] = {SIGTSTP, SIGTTIN, SIGTTOU, SIGINT, SIGQUIT};
-    struct sigaction ignore = {.sa_handler = SIG_IGN};
-
-    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; i++) {
-        if (sigaction(signals[i], &ignore, NULL) != 0)
-            return -1;
-    }
-#ifndef SLOPPASSWD_TEST
-    /* The scratch-root test is unprivileged. QEMU exercises the installed 4755 binary. */
-    if (setresuid(0, 0, 0) != 0)
-        return -1;
-#endif
-    return 0;
 }
 
 int main(int argc, char **argv)
@@ -625,7 +646,7 @@ int main(int argc, char **argv)
     if (check_account(passwd_path, names, uid) != 0 ||
         read_shadow_entry(shadow_path, names, &stored) != 0)
         goto done;
-    if (uid != 0 && verify_old_password(root, stored.hash, names) != 0)
+    if (uid != 0 && verify_old_password(root, stored.hash, names, caller_uid) != 0)
         goto done;
     if (uid != 0) {
         const char *disabled = shadow_disabled(&stored);
@@ -640,7 +661,7 @@ int main(int argc, char **argv)
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
 
-    if (protect_transaction() != 0) {
+    if (protect_transaction(NULL) != 0) {
         (void)fprintf(stderr, "%s: cannot protect the password update: %s\n",
                       program, strerror(errno));
         goto done;

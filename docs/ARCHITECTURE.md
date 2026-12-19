@@ -706,8 +706,10 @@ network drivers are requested (D-100).
   per-account `fcntl` byte-range lock is held during PBKDF2 so parallel verifications
   for an account serialize without holding the state lock across PBKDF2. Unsafe or
   malformed attempt state refuses password changes but never blocks console
-  login. After prompting, before locking, `passwd` switches all uids to
-  root and ignores terminal job-control and interrupt signals (D-196). Authorization
+  login. Before taking attempt locks and again before locking the database,
+  `passwd` switches all uids to root and ignores terminal job-control and
+  interrupt signals (D-196). It restores the real uid and signal dispositions
+  between these sections, before prompting for a new password. Authorization
   and the final privilege drop use the saved caller identity. The
   console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and

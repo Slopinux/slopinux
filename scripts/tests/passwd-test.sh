@@ -146,7 +146,7 @@ wait_for_state() {
 }
 
 # start_stopped_at STAGE OLD NEW: a passwd for alice that stops itself at STAGE
-# (staged:shadow or renamed:shadow) with the test build's SLOPUSER_TEST_STOP_AT.
+# with the test build's SLOPUSER_TEST_STOP_AT.
 start_stopped_at() {
     stage=$1
     old=$2
@@ -702,8 +702,8 @@ fi
 reset_database
 
 # D-083 residual (no shield since the PR #90 review), accepted by the owner
-# 2026-12-16 (issue #119): the caller may stop its own setuid passwd while it holds
-# the account lock. The test build stops itself at the exact transaction stages with
+# Issue #119: simulate a root-controlled stop while holding the account lock.
+# The test build stops itself at the exact transaction stages with
 # SLOPUSER_TEST_STOP_AT. While stopped the flock stays held: another change gives up
 # after the lock wait with a clear message and writes nothing. The caller can continue
 # it (the change completes) or kill it (the kernel releases the flock; the staged file
@@ -890,6 +890,37 @@ tamper_refused() {
         fail "$label did not report the attempt-state problem: $(cat "$SCRATCH/tamper.out")"
     fi
 }
+reset_database
+write_attempts
+# Freeze the scratch build while the shared state lock is held. Inspect the
+# terminal signal mask here; QEMU checks the real uid-based SIGSTOP denial.
+if ! start_stopped_at charged:attempts secret secret; then
+    fail "passwd did not stop with the attempt charge committed"
+    kill -KILL "$stopped" 2>/dev/null
+    wait "$stopped" 2>/dev/null
+else
+    if [ "$(attempt_count alice)" != 1 ]; then
+        fail "missing charge while holding the state lock"
+    fi
+    if ! python3 - "$stopped" <<'PY'
+import signal
+import sys
+with open(f"/proc/{sys.argv[1]}/status") as status:
+    ignored = next(int(line.split()[1], 16) for line in status if line.startswith("SigIgn:"))
+for sig in (signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU, signal.SIGINT, signal.SIGQUIT):
+    if not ignored & (1 << (sig - 1)):
+        sys.exit(f"{sig.name} not ignored")
+PY
+    then
+        fail "terminal signals can interrupt the state lock holder"
+    fi
+    printf 'rootset\nrootset\n' | run_root root &
+    waiter=$!
+    kill -CONT "$stopped"
+    wait "$stopped" || fail "verification did not finish after resume"
+    wait "$waiter" || fail "root could not reset another account after resume"
+    expect_password root rootset
+fi
 reset_database
 write_attempts
 rc=0

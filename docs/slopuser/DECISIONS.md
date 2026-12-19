@@ -442,7 +442,7 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Consequences / residuals:**
   - The stopped-holder residual above.
   - The delay is per process and not a guessing limit (choice 2).
-  - **Update 2026-12-17 (D-194):** the shared per-account attempt policy now bounds non-root `passwd` guesses; the fixed two-second delay remains friction and is not the limit. The pending-verification record lock has a stopped-holder analogue recorded in D-194.
+  - **Update 2026-12-19 (D-194):** the shared per-account attempt policy now bounds non-root `passwd` guesses; the fixed two-second delay remains friction and is not the limit. D-196 also protects the attempt locks.
   - A stopped `slopuser` (root only) or a disk that hangs still delays other edits up to the 10 s limit per attempt.
   - A process killed by SIGKILL after the commit, or a failed fsync after it, leaves the change pending until the next locked edit. Readers see a consistent but unfinished state meanwhile, and `slopuser check` exits 1.
   - The home directory created by an `add` killed before its commit stays (empty, owned by the would-be uid).
@@ -593,11 +593,11 @@ D-161 scopes the last database diagnostic to the calling thread.
   never permanently locks an account. Keeping the fixed delay and messages preserves
   the existing behavior and timing uniform for unknown/locked accounts.
 - **Residual limitations:** the fixed two-second delay is still only friction; the
-  actual limit is the state policy. A caller may still signal its own `passwd`
-  during PBKDF2: the per-account pending `fcntl` lock stays held while it is
-  stopped, so verifications for that same account wait at most 10 s and fail closed
-  (other accounts are unaffected; the caller or root can kill/continue it); this is
-  the pending-lock analogue of the D-083 stopped-holder residual. A malformed or
+  actual limit is the state policy. A stop by root during the state `flock`
+  can block changes for every account, including root resets. During PBKDF2
+  only the pending byte-range lock remains, affecting the same account and
+  any hash collisions. Waiters fail closed after 10 s. D-196 prevents the
+  unprivileged caller from stopping either lock holder. A malformed or
   unsafe `/etc/.slopuser.attempts` fails closed until root removes or repairs it
   (`slop.rescue` can do that); it cannot be modified by unprivileged users in a
   safe `/etc`. State includes pending charges; lock state
@@ -618,12 +618,17 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Problem:** a caller could stop the holder indefinitely. Every other edit,
   including root's, would fail after 10 s for as long as it stayed stopped.
   A timeout alone does not ensure progress.
-- **Choice:** save caller uid/gid at startup. Keep normal signal permissions during
-  authentication and prompts. After hashing, before opening the database lock,
+- **Choice:** save caller uid/gid at startup. Keep normal signal permissions at
+  prompts. After hashing, before opening the database lock,
   ignore TSTP, TTIN, TTOU, INT and QUIT and set all three uids to 0. Abort on
   failure. Keep using the saved identity for authorization, hash recheck and the
   final privilege drop after unlocking. No exec or prompts in the protected phase.
-  Signal dispositions last until exit. The scratch build skips setresuid; only
+  During the database transaction signal dispositions last until exit.
+  **Extension (2026-12-19, #336):** apply the same protection from before
+  `auth_attempt_begin_now` through `auth_attempt_finish_now`, including the
+  initial charge, cooldown check and pending verification. Restore the saved
+  signal dispositions and real uid before the next prompt; abort on failure.
+  The scratch build skips setresuid; only
   QEMU tests the real installed binary. The existing lock timeout still applies
   to root-controlled stops and genuine contention.
 - **Validation:** the original binary allowed SIGSTOP in all six locked, staged

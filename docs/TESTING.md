@@ -395,7 +395,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   password, SIGKILL leaves the old hash and staged file for the next edit to remove,
   SIGCONT completes), and at `SLOPUSER_TEST_STOP_AT=renamed:shadow` (new hash active,
   no temp, another change times out, SIGKILL keeps the new hash, SIGCONT completes).
-  D-194 checks SIGKILL after verification preserves the charge and adds six parallel wrong old-password attempts bounded to
+  D-194 checks ignored terminal signals while stopped just after charging,
+  a root reset of another account after resume, and charge retention after
+  SIGKILL following verification. Six parallel wrong attempts are bounded to
   one recorded failure after a seeded count of four, cooldown refusal of a correct
   password with unchanged state, the 30 s/60 s expiry boundaries, success reset,
   15-minute reset, root reset, and symlink/malformed/mode/hard-link/oversize/lock
@@ -1148,15 +1150,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   and no mutation by login. The report records the
   accelerator, the deadlines and the time of each PBKDF2 step (D-081), and the
   requested and booted image; the first check is that they are the same file
-  (72 checks).
+  (74 checks).
 - `make run-test-passwd-lock` (part of `run-tests`) — boots the test-only
   `passwd-lock-initramfs.cpio` (the console-login image plus `slopuser` and the audited
   `passwd-lock-probe` test helper, two QEMU CPUs) and drives
   `scripts/tests/passwd-lock-console-test.py`. The probe runs the unmodified
   production `/bin/passwd` (asserted mode 4755, root:root) as alice, uses the
   caller's permission to SIGSTOP it at the prompt, then root to freeze it while
-  locked, staged and renamed. After dropping to alice the probe must receive EPERM
-  for SIGSTOP at all three protected stages. A waiting root group edit must finish
+  holding the pending verification lock, locked, staged and renamed. After dropping
+  to alice the probe must receive EPERM for SIGSTOP at all four protected stages.
+  After verification resumes root must be able to reset another password.
+  A waiting root group edit must finish
   after root resumes the holder. The test also checks:
   at the prompt a concurrent edit succeeds without waiting for the lock;
   at the three lock-holding stages a concurrent edit gives up after the real 10 s
@@ -1177,7 +1181,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 72 login/passwd checks must pass, including that QEMU got the
+  (`RUN_TARGET`); all 74 login/passwd checks must pass, including that QEMU got the
   UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login

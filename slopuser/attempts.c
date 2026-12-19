@@ -21,6 +21,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifdef SLOPPASSWD_TEST
+#include <signal.h>
+#endif
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -881,6 +884,12 @@ static int attempt_begin(const char *root, const char *name, int allow_nonroot_o
             errno = saved;
             goto cleanup;
         }
+#ifdef SLOPPASSWD_TEST
+        /* Freeze after the durable charge, before releasing the global flock. */
+        const char *stop = getenv("SLOPUSER_TEST_STOP_AT");
+        if (stop && strcmp(stop, "charged:attempts") == 0 && kill(getpid(), SIGSTOP) != 0)
+            goto cleanup;
+#endif
     }
     free(data);
     data = NULL;

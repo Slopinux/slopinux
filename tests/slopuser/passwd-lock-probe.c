@@ -10,7 +10,7 @@
  *
  * Commands:
  *   stop STAGE OLD NEW   Start /bin/passwd, stop it with SIGSTOP at STAGE
- *                        (prompt, locked, staged, renamed), print `stopped`, then wait
+ *                        (prompt, verify, locked, staged, renamed), print `stopped`, then wait
  *                        for its end (after the caller continues or kills it) and
  *                        print `done`.
  *   try-edit OLD NEW     Start another /bin/passwd and report how it ends.
@@ -330,8 +330,7 @@ static int read_proc_file(const char *path, char *buffer, size_t size)
     return 0;
 }
 
-/* Does /proc/locks show an FLOCK held by `pid` on /etc/.slopuser.lock? */
-static int lock_held_by(pid_t pid)
+static int holds_lock(pid_t pid, const char *path, const char *kind)
 {
     struct stat lock_stat;
     char locks[8192];
@@ -341,7 +340,7 @@ static int lock_held_by(pid_t pid)
 
     if (pid <= 0)
         return 0;
-    if (stat("/etc/.slopuser.lock", &lock_stat) != 0)
+    if (stat(path, &lock_stat) != 0)
         return 0;
     inode = (unsigned long long)lock_stat.st_ino;
     if (read_proc_file("/proc/locks", locks, sizeof locks) != 0)
@@ -358,7 +357,7 @@ static int lock_held_by(pid_t pid)
             fields[count++] = token;
             token = strtok_r(NULL, " \t\r", &field_save);
         }
-        if (count >= 6 && strcmp(fields[1], "FLOCK") == 0) {
+        if (count >= 6 && strcmp(fields[1], kind) == 0) {
             unsigned long long found_pid = 0;
             unsigned long long found_inode = 0;
             const char *colon = strrchr(fields[5], ':');
@@ -372,6 +371,11 @@ static int lock_held_by(pid_t pid)
         line = strtok_r(NULL, "\n", &line_save);
     }
     return 0;
+}
+
+static int lock_held_by(pid_t pid)
+{
+    return holds_lock(pid, "/etc/.slopuser.lock", "FLOCK");
 }
 
 static int is_shadow_temp(const char *name)
@@ -619,7 +623,8 @@ static int command_stop(const char *stage, const char *old_password,
     memset(&child, 0, sizeof child);
     child.in_fd = -1;
     child.out_fd = -1;
-    if (strcmp(stage, "prompt") != 0 && strcmp(stage, "locked") != 0 &&
+    if (strcmp(stage, "verify") != 0 &&
+        strcmp(stage, "prompt") != 0 && strcmp(stage, "locked") != 0 &&
         strcmp(stage, "staged") != 0 && strcmp(stage, "renamed") != 0) {
         emit("passwd-lock-probe: error unknown stage %s", stage);
         return 2;
@@ -729,7 +734,9 @@ static int command_stop(const char *stage, const char *old_password,
                 int ready = 0;
 
                 iteration++;
-                if (strcmp(stage, "staged") == 0) {
+                if (strcmp(stage, "verify") == 0) {
+                    ready = holds_lock(child.pid, "/etc/.slopuser.attempts.lock", "POSIX");
+                } else if (strcmp(stage, "staged") == 0) {
                     /* Only the directory scan and the signal in this loop: the
                      * temp file's window is short. Do not stop before the file
                      * has content, so the handler inspecting it sees shadow data.
