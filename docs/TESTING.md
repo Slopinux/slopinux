@@ -1130,6 +1130,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
+  Exercise SlopPad split/join and capacity on the host. In QEMU set a
+  Polish line by script, type another, save with Ctrl+S and read the
+  UTF-8 copy back from the guest shell.
   Drive `/etc/slop/files.sl` to select `alpha.png`, refresh and go up.
   Check keyboard navigation, disabled Up at root and read-only rejection.
   Host checks cover invalid paths, wrong target and mismatched commits.

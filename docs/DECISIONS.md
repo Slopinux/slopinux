@@ -205,6 +205,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-210 | Single-line text fields and atomic script snapshots | [slopgfx](slopgfx/DECISIONS.md) |
 | D-211 | Desktop text clipboard on physical shortcuts | [slopgfx](slopgfx/DECISIONS.md) |
 | D-212 | SlopFiles read-only navigation and scoped selectors | [slopgfx](slopgfx/DECISIONS.md) |
+| D-213 | SlopPad multiline notes and exclusive UTF-8 copies | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

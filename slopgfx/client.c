@@ -9,6 +9,7 @@
 #include "terminal.h"
 #include "widgets.h"
 #include "fields.h"
+#include "pad.h"
 
 static int client_loop(const struct application *app)
 {
@@ -26,7 +27,8 @@ static int client_loop(const struct application *app)
                             {16,8}, {8,8}, {0,8}};
     unsigned state = 0, writable = 0;
     unsigned focus = COUNTER_ACTIONS;
-    struct fields *editor = app->frame == fields_frame ? fields_client() : NULL;
+    struct fields *editor = app->frame == fields_frame || app->frame == pad_frame ?
+                            fields_client() : NULL;
     int files = app->frame == files_frame;
     uint32_t front = 0;
     for (uint32_t serial = 1; serial; serial++) {

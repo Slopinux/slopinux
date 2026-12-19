@@ -668,6 +668,22 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
     key("esc")
     finish(0)
+    pad = start_clients(b" --control 1 'slopsh /etc/slop/pad.sl' pad", 1)[0]
+    check("SlopPad script writes a Polish line and reads its number",
+          console.wait_for("note=1:Łódź".encode(), 5) and
+          snapshot(COUNTER, [(x-96, y-38, green)]))
+    key("ret")
+    key("a")
+    check("SlopPad moves the caret to the typed second line",
+          snapshot(COUNTER, [(x-132, y-20, green)]))
+    key("ctrl", "s")
+    check("SlopPad reports a saved copy",
+          snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
+    key("esc")
+    finish(0)
+    console.type(b"cat /tmp/pad-" + pad + b"-1.txt\n")
+    check("SlopPad saved both lines as UTF-8",
+          console.wait_for("Łódź\r\na\r\n".encode(), 4))
     start_clients(b" --control 1 'slopsh /etc/slop/files.sl' files", 1)
     check("SlopFiles selects the PNG and clicks Up by stable ID",
           console.wait_for(b"selected=alpha.png", 5) and

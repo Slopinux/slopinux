@@ -25,6 +25,7 @@
 #include "viewer.h"
 #include "widgets.h"
 #include "fields.h"
+#include "pad.h"
 
 static int failures;
 static int checks;
@@ -1488,6 +1489,41 @@ static void test_fields(void)
     check(!close(pair[0]) && !close(pair[1]), "close field sockets");
 }
 
+static void test_pad(void)
+{
+    struct fields f = {0};
+    struct pad p = {0};
+    uint16_t text[TEXT_LIMIT+1];
+    field_decode(text, "Łódź");
+    fields_set(&f, 0, text);
+    pad_event(&p, &f, (struct message){FIELD_KEY,1,105,0});
+    pad_event(&p, &f, (struct message){ACTIVATE,2,0,0});
+    check(p.count == 2 && p.row == 1 && p.dirty && p.lines[0][2] == 'd' &&
+          !p.lines[0][3] && f.text.line[0][0] == 0x17a && f.text.line[1][0] == '2',
+          "SlopPad splits Polish cells and publishes the new line number");
+    pad_event(&p, &f, (struct message){FIELD_KEY,3,14,0});
+    check(p.count == 1 && f.cursor[0] == 3 && !memcmp(f.text.line[0], text, sizeof text),
+          "Backspace joins lines at the old boundary");
+    pad_event(&p, &f, (struct message){FIELD_KEY,4,105,LEFT_SHIFT});
+    pad_event(&p, &f, (struct message){ACTIVATE,5,0,0});
+    check(!p.lines[0][2] && p.lines[1][0] == 0x17a,
+          "Enter replaces selection with a newline");
+    pad_event(&p, &f, (struct message){FIELD_KEY,6,103,0});
+    pad_event(&p, &f, (struct message){FIELD_KEY,7,107,0});
+    pad_event(&p, &f, (struct message){FIELD_KEY,8,111,0});
+    check(p.count == 1 && p.lines[0][2] == 0x17a && !p.lines[0][3],
+          "Delete at line end joins the following line");
+    for (unsigned i = 0; i < PAD_LINES; i++)
+        pad_event(&p, &f, (struct message){ACTIVATE,9,0,0});
+    check(p.count == PAD_LINES && p.row == PAD_LINES-1 && p.status[0] &&
+          p.lines[PAD_LINES-1][0] == 0x17a, "line limit preserves the note");
+    for (unsigned i = 0; i < TEXT_LIMIT; i++)
+        p.lines[p.row-1][i] = 'a';
+    pad_event(&p, &f, (struct message){FIELD_KEY,10,14,0});
+    check(p.count == PAD_LINES && f.text.line[0][0] == 0x17a &&
+          !strcmp(p.status, "Line too long"), "oversize join preserves both lines");
+}
+
 static void test_files(void)
 {
     struct session session;
@@ -1905,6 +1941,7 @@ int main(int argc, char **argv)
     test_grants();
     test_fields();
     test_files();
+    test_pad();
     test_scanout();
     test_surface();
     test_terminal_font();

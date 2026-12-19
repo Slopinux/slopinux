@@ -16,6 +16,7 @@ enum {
     UI_DONE, UI_DENIED, UI_DISABLED, UI_STALE, UI_TIMEOUT, UI_UNKNOWN, UI_READ_ONLY,
     FIELD_KEY, FIELD_PASTE, FIELD_COMMIT, FIELD_SET_FIRST, FIELD_SET_LAST,
     UI_SET_FIRST, UI_SET_LAST, UI_FIELDS, UI_FIELDS_READ,
+    UI_PAD_SET, UI_PAD, UI_PAD_READ,
     FILES_COMMIT, FILES_PATH, FILES_SELECT, UI_PATH, UI_SELECT, UI_FILES, UI_FILES_READ,
     FILES_UP, FILES_REFRESH, UI_UP, UI_REFRESH,
     BUTTON_TAB, TERM_KEY, TERM_READY, TERM_READ, TERM_SCROLL
@@ -35,7 +36,7 @@ struct peer {
     pid_t pid;
     const uint32_t *pixels[2];
     uint32_t front_serial, snapshot;
-    int counter, fields, files;
+    int counter, fields, files, pad;
     struct desktop *owner;
     unsigned window, selection;
     struct field_text text;

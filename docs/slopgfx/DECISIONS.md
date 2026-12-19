@@ -6,6 +6,23 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-213 — SlopPad multiline notes and exclusive UTF-8 copies
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-210 and D-211.
+- **Choice:** one document per pad process, 128 lines of 64 cells. The
+  shared field editor manages the active line. Split and join at cell
+  boundaries; reject capacity overflow before moving text. Reuse desktop
+  clipboard dispatch with selection restricted to the active line.
+- **Automation:** `pad/main/line` reads and replaces the current line;
+  `pad/main/number` reads its one-based index. Reuse FIELD_COMMIT but
+  distinguish the pad's script operations from ordinary field selectors.
+- **Saving:** a physical Ctrl+S or Save copy click creates a new 0600
+  UTF-8 file under the guest's `/tmp` with `O_EXCL | O_NOFOLLOW`. No
+  overwrite, arbitrary destination or script save operation. The client
+  writes a newline per line and reports success only after closing the
+  descriptor. A write failure may leave a partial copy. These notes are
+  temporary; all clients share the unprivileged display UID.
+
 ## D-212 — SlopFiles read-only navigation and scoped selectors
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-210.

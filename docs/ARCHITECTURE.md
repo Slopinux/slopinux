@@ -206,7 +206,7 @@ ASCII with Polish letters, Latin-1 and arrows. Supported Latin base/mark
 pairs compose in place before automatic wrap. Box strokes and block graphics
 use the full 12×16 cell, including the space between text glyphs.
 
-### G6 private Counter, Text Fields and SlopFiles automation
+### G6 private application automation
 
 The graphics image links `/bin/slopui` to `slopgfx`. Only an explicitly
 selected `--observe N SCRIPT` or `--control N SCRIPT` session runs
@@ -251,6 +251,11 @@ The lines are the absolute path and selected basename. The commit's last
 word is 1 only for an applied script request. Check the requested line
 against the committed result. Up and Refresh use 24-byte action packets.
 The renderer routes navigation; only the client reads directory metadata.
+
+SlopPad reuses FIELD_COMMIT for active text and the decimal line number.
+Selection is restricted to row zero. UI_PAD, UI_PAD_READ and UI_PAD_SET
+use the 284-byte text envelope. Only UI_PAD_SET can request a change, and
+only to the active line. The save operation stays client-local (D-213).
 
 ### G7 presentation
 

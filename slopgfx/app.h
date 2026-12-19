@@ -23,7 +23,7 @@ struct session {
 };
 
 extern const struct session default_session;
-enum { APP_COUNT = 6 };
+enum { APP_COUNT = 7 };
 extern const struct application catalogue[APP_COUNT];
 const struct application *app_find(const char *name);
 int session_parse(struct session *session, int count, char **names);

@@ -12,6 +12,7 @@
 #define VALUE "counter/main/value"
 static const char *const field_ids[] = {"fields/main/first", "fields/main/second"};
 static const char *const files_ids[] = {"files/main/path", "files/main/selection"};
+static const char *const pad_ids[] = {"pad/main/line", "pad/main/number"};
 static struct field_text desired, visible;
 
 static int print_line(const uint16_t *s)
@@ -54,7 +55,7 @@ static int exchange(unsigned op, uint32_t arg, unsigned timeout, struct message 
     uint32_t id;
     if (start < 0 || getrandom(&id, sizeof id, 0) != sizeof id || !id ||
         channel_write(UI_FD, (struct message){op,id,arg,timeout},
-                      op == UI_SET_FIRST || op == UI_SET_LAST ||
+                      op == UI_SET_FIRST || op == UI_SET_LAST || op == UI_PAD_SET ||
                       op == UI_PATH || op == UI_SELECT ? &desired : NULL))
         return UI_DENIED;
     struct pollfd fd = {UI_FD, POLLIN, 0};
@@ -67,10 +68,12 @@ static int exchange(unsigned op, uint32_t arg, unsigned timeout, struct message 
             channel_receive(UI_FD, reply, MSG_DONTWAIT, &visible) ||
             ((reply->op < UI_DONE || reply->op > UI_READ_ONLY) &&
              reply->op != UI_FIELDS && reply->op != UI_FIELDS_READ &&
+             reply->op != UI_PAD && reply->op != UI_PAD_READ &&
              reply->op != UI_FILES && reply->op != UI_FILES_READ))
             return op >= UI_PRESS ? UI_UNKNOWN : UI_DENIED;
         if (reply->serial == id && op == UI_INSPECT &&
             (reply->op == UI_FIELDS || reply->op == UI_FIELDS_READ ||
+             reply->op == UI_PAD || reply->op == UI_PAD_READ ||
              reply->op == UI_FILES || reply->op == UI_FILES_READ))
             return UI_DONE;
         if (reply->serial == id)
@@ -82,6 +85,7 @@ static int usage(void)
 {
     (void)fputs("usage: slopui inspect\n"
                 "       slopui get ID [--timeout-ms N]\n"
+                "       slopui set pad/main/line TEXT [--generation N] [--timeout-ms N]\n"
                 "       slopui set fields/main/first|fields/main/second TEXT [--generation N] [--timeout-ms N]\n"
                 "       slopui set files/main/path|files/main/selection TEXT [--generation N] [--timeout-ms N]\n"
                 "       slopui press BUTTON [--generation N] [--timeout-ms N]\n"
@@ -101,11 +105,15 @@ int slopui_main(int argc, char **argv)
         argc -= 2;
     }
     unsigned row = 2;
-    int files = 0;
+    int files = 0, pad = 0;
     if (argc >= 3)
         for (unsigned i = 0; i < 2; i++) {
             if (!strcmp(argv[2], field_ids[i]))
                 row = i;
+            if (!strcmp(argv[2], pad_ids[i])) {
+                row = i;
+                pad = 1;
+            }
             if (!strcmp(argv[2], files_ids[i])) {
                 row = i;
                 files = 1;
@@ -114,10 +122,10 @@ int slopui_main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "inspect")) {
         op = UI_INSPECT;
     } else if ((argc == 4 || argc == 6) && row < 2 && !strcmp(argv[1], "set")) {
-        if (field_decode(desired.line[row], argv[3]) ||
+        if ((pad && row) || field_decode(desired.line[row], argv[3]) ||
             (argc == 6 && (strcmp(argv[4], "--generation") || number(argv[5], &arg) || !arg)))
             return usage();
-        op = (files ? UI_PATH : UI_SET_FIRST)+row;
+        op = pad ? UI_PAD_SET : (files ? UI_PATH : UI_SET_FIRST)+row;
     } else if (argc == 3 && !strcmp(argv[1], "get")) {
         button = lookup(argv[2]);
         if (row == 2 && button == COUNTER_ACTIONS && strcmp(argv[2], VALUE))
@@ -173,9 +181,15 @@ int slopui_main(int argc, char **argv)
         return 1;
     }
     int browser = m.op == UI_FILES || m.op == UI_FILES_READ;
-    if (browser || m.op == UI_FIELDS || m.op == UI_FIELDS_READ) {
+    int note = m.op == UI_PAD || m.op == UI_PAD_READ;
+    if (note || browser || m.op == UI_FIELDS || m.op == UI_FIELDS_READ) {
         if (get) {
-            if (row == 2 || browser != files || print_line(visible.line[row]))
+            if (row == 2 || browser != files || note != pad || print_line(visible.line[row]))
+                return 1;
+        } else if (note) {
+            if (printf("pad/main/line role=text generation=%u actions=%s\n"
+                       "pad/main/number role=value generation=%u actions=none\n",
+                       m.x, m.op == UI_PAD ? "set" : "none", m.x) < 0)
                 return 1;
         } else {
             if (browser && printf("files/main/up role=button enabled=%u generation=%u actions=%s\n"
@@ -209,7 +223,7 @@ int slopui_main(int argc, char **argv)
         if (printf(VALUE " role=value value=%u\n", m.y & COUNTER_VALUE) < 0)
             return 1;
     }
-    if (op == UI_SET_FIRST || op == UI_SET_LAST || op == UI_PATH || op == UI_SELECT ||
+    if (op == UI_PAD_SET || op == UI_SET_FIRST || op == UI_SET_LAST || op == UI_PATH || op == UI_SELECT ||
         op == UI_UP || op == UI_REFRESH) {
         if (printf("slopui: done generation=%u\n", m.x) < 0)
             return 1;

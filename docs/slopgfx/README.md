@@ -89,17 +89,18 @@ slopgfx desktop bars             # windowed slopgfx demo
 slopgfx desktop terminal         # Slopsh in a centred PTY window
 slopgfx desktop fields           # two editable text fields
 slopgfx desktop files            # browse directories in SlopFiles
+slopgfx desktop pad              # write a new note
 slopgfx desktop --kms counter terminal
 ```
 
-Choose one or two names from `counter`, `palette`, `bars`, `terminal`, `fields` and `files`. Repeating a name
+Choose one or two names from `counter`, `palette`, `bars`, `terminal`, `fields`, `files` and `pad`. Repeating a name
 starts independent instances. Paths, unknown names and extra arguments
 exit 2 before taking the VT. Use Esc between sessions.
 
 ### Managing windows
 
 Click **Apps** at the top or press **F1**. Choose **Counter**, **Palette**,
-**Color Bars**, **Slopsh**, **Text Fields** or **SlopFiles** with the mouse or Up/Down and Enter. Esc or an
+**Color Bars**, **Slopsh**, **Text Fields**, **SlopFiles** or **SlopPad** with the mouse or Up/Down and Enter. Esc or an
 outside click dismisses the menu. **Switch to tty2** and **Exit desktop**
 end the session like F2 and Esc. Closing the last client leaves Apps available.
 
@@ -195,6 +196,7 @@ separate PTYs. Use left Alt-Tab to switch between them.
 | Counter | Native, resize and close | Click, Tab, Shift+Tab, Enter, Space | Inspect, get, wait, click all three buttons |
 | Text Fields | Native, resize and close | Click, type, select, copy, cut and paste | Inspect, get, set either line |
 | SlopFiles | Native, resize and close | Browse folders and select items | Inspect, get/set path and selection, Up, Refresh |
+| SlopPad | Native, resize and close | Multiline editing, clipboard, save copy | Read and replace active line, read line number |
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
 | Terminal | Native Slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
@@ -242,6 +244,29 @@ a 16-byte header cross the local channel. A third, identical commit still
 receives a release and frame callback but sends no rectangle or extra
 click. This tests a Linux application in a separate process, not running
 Linux toolkit binaries inside the guest.
+
+## SlopPad
+
+Open **Apps → SlopPad** or run `slopgfx desktop pad`. Each window starts
+with a blank note. Click to position the caret. Enter splits a line;
+Backspace at the start or Delete at the end joins adjacent lines. Use
+Up/Down to move between lines. Selection and Ctrl+A apply within the
+current line. Ctrl+C/X/V work between SlopPad and Text Fields.
+
+**Ctrl+S** or **Save copy** writes a new `/tmp/pad-PID-N.txt` in the
+guest. The footer shows the filename. Each save creates a separate copy,
+with up to 100 names per PID. Files are UTF-8 with a newline after every
+line. The note holds 128 lines of 64 cells using the Text Fields alphabet.
+There is no reopen operation or save prompt. Closing discards unsaved
+edits; `/tmp` is temporary and copies do not survive a fresh boot.
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/pad.sl' pad
+```
+
+The script sets `pad/main/line` to `Łódź` and prints `note=1:Łódź` using
+`slopui get pad/main/number` and `slopui get pad/main/line`. The number is
+read-only. Saving requires keyboard or pointer input.
 
 ## SlopFiles
 
@@ -344,7 +369,7 @@ slopgfx desktop --control 1 'slopui wait counter/main/increment --enabled && slo
 slopgfx desktop --observe 2 'slopui inspect'
 ```
 
-Choose **1** or **2** by launch order. Counter, Text Fields and SlopFiles are eligible. The
+Choose **1** or **2** by launch order. Counter, Text Fields, SlopFiles and SlopPad are eligible. The
 amber panel shows the window number and **Read** or **Act**. **F8**
 revokes access. It also ends after 30 seconds, when the script or target
 exits or on desktop teardown. The desktop stays open after the script.
@@ -470,7 +495,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (274 checks, including SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (280 checks, including SlopPad, SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

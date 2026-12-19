@@ -85,7 +85,7 @@ static void reply(struct automation *ui, unsigned op)
     struct message response = {op, ui->request.serial, p->front_serial, p->snapshot};
     ui->request.op = ui->sent = 0;
     if (channel_write(ui->fd, response,
-                      op == UI_FIELDS || op == UI_FIELDS_READ ||
+                      op == UI_PAD || op == UI_PAD_READ || op == UI_FIELDS || op == UI_FIELDS_READ ||
                       op == UI_FILES || op == UI_FILES_READ ? &p->text : NULL))
         ui_revoke(ui);
 }
@@ -100,18 +100,23 @@ static void progress(struct automation *ui, int64_t now)
     }
     if (!p->front_serial)
         return;
-    int setting = m.op == UI_SET_FIRST || m.op == UI_SET_LAST;
+    int setting = m.op == UI_SET_FIRST || m.op == UI_SET_LAST || m.op == UI_PAD_SET;
     int browsing = m.op == UI_PATH || m.op == UI_SELECT;
     int toolbar = m.op == UI_UP || m.op == UI_REFRESH;
     if (p->files && m.op == UI_INSPECT) {
         reply(ui, ui->writer < 0 ? UI_FILES_READ : UI_FILES);
         return;
     }
+    if (p->pad && m.op == UI_INSPECT) {
+        reply(ui, ui->writer < 0 ? UI_PAD_READ : UI_PAD);
+        return;
+    }
     if (p->fields && m.op == UI_INSPECT) {
         reply(ui, ui->writer < 0 ? UI_FIELDS_READ : UI_FIELDS);
         return;
     }
-    if (setting != p->fields || (browsing || toolbar) != p->files) {
+    if (setting != p->fields || (m.op == UI_PAD_SET) != p->pad ||
+        (browsing || toolbar) != p->files) {
         reply(ui, UI_DENIED);
         return;
     }
@@ -124,7 +129,8 @@ static void progress(struct automation *ui, int64_t now)
     }
     if (m.op < UI_PRESS)
         return;
-    unsigned action = browsing ? m.op-UI_PATH : setting ? m.op-UI_SET_FIRST : m.op-UI_PRESS;
+    unsigned action = p->pad ? 0 : browsing ? m.op-UI_PATH :
+                      setting ? m.op-UI_SET_FIRST : m.op-UI_PRESS;
     if (ui->sent) {
         if (p->front_serial == ui->sent) {
             if (toolbar || browsing) {
@@ -193,7 +199,7 @@ int ui_step(struct automation *ui, short events, int64_t now)
         struct message m;
         if (ui->request.op || channel_receive(ui->fd, &m, MSG_DONTWAIT, &ui->text) ||
             ((m.op < UI_INSPECT || m.op > UI_PRESS_LANGUAGE) &&
-             m.op != UI_SET_FIRST && m.op != UI_SET_LAST &&
+             m.op != UI_SET_FIRST && m.op != UI_SET_LAST && m.op != UI_PAD_SET &&
              m.op != UI_PATH && m.op != UI_SELECT &&
              m.op != UI_UP && m.op != UI_REFRESH) || !m.y || m.y > 10000 ||
             (m.op == UI_EQUALS && m.x > COUNTER_VALUE) ||

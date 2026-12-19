@@ -14,6 +14,7 @@
 #include "desktop.h"
 #include "terminal.h"
 #include "fields.h"
+#include "pad.h"
 
 static void launch(int connection, int slot, const struct application *app, int grant)
 {
@@ -71,7 +72,9 @@ int peer_start(struct peer *p, const struct application *app, int grant)
     }
     (void)close(fd);
     *p = (struct peer){.pid = pid, .fd = sock[0], .counter = app->frame == counter_frame,
-                       .terminal = app->frame == terminal_frame, .fields = app->frame == fields_frame,
+                       .terminal = app->frame == terminal_frame,
+                       .fields = app->frame == fields_frame || app->frame == pad_frame,
+                       .pad = app->frame == pad_frame,
                        .files = app->frame == files_frame,
                        .pixels = {pixels, pixels + MAX_W*MAX_H}};
     return 0;
@@ -253,7 +256,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         return next_request(p);
     }
     unsigned commit = p->files ? FILES_COMMIT : p->fields ? FIELD_COMMIT : COMMIT;
-    if (!p->waiting || m.op != commit || m.serial != p->serial ||
+    if (!p->waiting || m.op != commit || m.serial != p->serial || (p->pad && m.y >> 14) ||
         m.x != p->writable || (p->fields ? fields_copy(&text, m.y, NULL) :
                                p->files ? m.y > 1 : !p->counter && m.y))
         return -1;
