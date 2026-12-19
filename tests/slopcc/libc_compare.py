@@ -14,9 +14,10 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
          (function, object, untyped) and kind of section (text, data, bss, rodata,
          common),
        - the same undefined symbols, except where GCC_CALLS lists a function GCC's object
-         calls although the source does not name it (memset, to zero a large automatic
-         object; slopcc zeroes in place, D-140 choice 3): the listed name must be missing
-         in slopcc's object, undefined in GCC's and absent from the source's text,
+         calls although the source does not name it (memset, to zero a large object,
+         and memcpy, to copy one; slopcc does both in place, D-140 choice 3): the listed
+         name must be missing in slopcc's object, undefined in GCC's and absent from the
+         source's text,
        - the same sizes of the global objects, thread-local ones included (here and in
          the next three points),
        - the same local objects with the same section kind (data, read-only data,
@@ -64,8 +65,6 @@ compared, but the two test programs the GCC build makes only with UBSan traps
 (UBSAN_ONLY), whose objects are compared with the GCC build's UBSan objects of the same
 sources. The components show GCC -O2 effects libc-test did not; each is accepted only
 where a named list expects it, each counted:
-  - O2_CALLS: an undefined memset, memcpy or memmove only in GCC's object (GCC turns
-    loops and copies into calls; slopcc never calls them by itself, D-140 choice 3);
   - DROPPED_REFS: an undefined symbol only in slopcc's object that only local functions
     GCC does not keep refer to (checked through the relocations of .text);
   - FOLDED_GLOBAL: a file-scope static only in slopcc's object, by object and name with
@@ -111,19 +110,18 @@ GNU_LD_OWN = {"__bss_start", "_edata", "_end"}
 # `static const char *const fmt` in libc-test-time.c (default and debug-allocator build).
 # Since 14j also: `static const char *const rwx` (slopbox/common.c), `static const unsigned
 # long four_p[5]` (fe25519.c), `static const char *const base_r` (slopcrypto's Ed25519
-# test) and an 8-byte constant pointer of slopgfx's test.
+# test), an 8-byte constant pointer of slopgfx's test and `static const char *const
+# default_paths[2]` (slopfetch/info.c).
 FOLDED = {("tests/sloplibc/libc-test-time.o", 8): 1,
           ("tests-debug/sloplibc/libc-test-time.o", 8): 1,
           ("slopbox/common.o", 8): 1,
           ("slopcrypto/src/fe25519.o", 40): 1,
+          ("slopfetch/info.o", 16): 1,
           ("tests/slopcrypto/slopcrypto-test-ed25519.o", 8): 1,
           ("tests/slopgfx/gfx-test.o", 8): 1}
 # GCC -O2 effects of the components (14j, D-149 choice 8), each by object; filled from
 # the comparison of 2026-12-13 and checked both ways (an entry that no longer applies
 # fails too).
-# GCC's own calls to memset, in slopsh's line editor, input, parser and scripts.
-O2_CALLS = {("slopsh/%s.o" % n, "memset"): 1
-            for n in ("complete", "input", "main", "parse", "script")}
 # slopsh's header defines a static inline function that reads sh_options; every slopsh
 # object that does not call it keeps it in slopcc's object (with the reference) and not
 # in GCC's. The same for slopuser's chown in the two test builds of db.c.
@@ -175,8 +173,21 @@ FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
 MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
 REMOVED_STATICS = {("tests/slopuser/auth-test.o", 8): 1}
 # Functions GCC's object calls although its source does not, by object: memset for
-# `struct slop_addr addresses[MAX_ADDRS] = {0}` in getaddrinfo().
-GCC_CALLS = {"sloplibc/src/netdb.o": {"memset"}}
+# `struct slop_addr addresses[MAX_ADDRS] = {0}` in getaddrinfo(). Since 14j (D-149 choice
+# 8) also memset for the structures slopsh's line editor, input, parser and scripts, and
+# slopgfx and its lifecycle test, initialise or assign; and memcpy for the assignments of
+# whole structures (`changed = base`) in slopinit's service test, which calls memset itself.
+GCC_CALLS = {"sloplibc/src/netdb.o": {"memset"},
+             "slopsh/complete.o": {"memset"},
+             "slopsh/input.o": {"memset"},
+             "slopsh/main.o": {"memset"},
+             "slopsh/parse.o": {"memset"},
+             "slopsh/script.o": {"memset"},
+             "slopgfx/desktop.o": {"memset"},
+             "slopgfx/peer.o": {"memset"},
+             "slopgfx/seat.o": {"memset"},
+             "tests/slopgfx/lifecycle.o": {"memset"},
+             "tests/slopinit/service-test.o": {"memcpy"}}
 OBJECT, FUNC, SECTION, FILE, TLS = 1, 2, 3, 4, 6  # STT_*
 # A block-scope static: GCC's NAME.N, slopcc's `.LsN` (a local label the assembler keeps in
 # the symbol table only when thread-local, D-140 item 24). block_statics() reads slopcc's.
@@ -385,10 +396,6 @@ def o2_effects(label, a, b, slop, slop_statics, counts):
     Returns the names of the file-scope statics FOLDED_GLOBAL took out."""
     folded = set()
     dropped = {n for n in b["lfunc"] if n not in a["lfunc"]}
-    for n in sorted(a["undef"] - b["undef"]):
-        if n in ("memset", "memcpy", "memmove") and \
-                allowed(O2_CALLS, (label, n), 1, "GCC's own calls to " + n, counts):
-            a["undef"].discard(n)
     for n in sorted(b["undef"] - a["undef"]):
         users = text_users(slop, n)
         if users and users <= dropped and \
@@ -417,7 +424,7 @@ def o2_effects(label, a, b, slop, slop_statics, counts):
 
 def unused_entries():
     """Entries of the named lists that no object used, of the objects compared."""
-    for name, table in (("O2_CALLS", O2_CALLS), ("DROPPED_REFS", DROPPED_REFS),
+    for name, table in (("DROPPED_REFS", DROPPED_REFS),
                         ("FOLDED_GLOBAL", FOLDED_GLOBAL), ("MOVED_STATICS", MOVED_STATICS),
                         ("REMOVED_STATICS", REMOVED_STATICS)):
         for key in sorted(table):
@@ -683,7 +690,7 @@ def main():
           (len(os.listdir(os.path.join(SLOPB, "lib"))), counts["archive members"], counts["archive index entries"],
            counts["programs"], counts["members linked"], counts["global symbols in programs"]))
     effects = sorted((k, v) for k, v in counts.items()
-                     if k.startswith(("GCC's own calls", "references only from",
+                     if k.startswith(("references only from",
                                       "never-written statics", "unread or constant",
                                       "file-scope statics GCC", "objects compared with")))
     print("slopcc-libc-compare: GCC -O2 effects of the components (14j, named lists): %s" %
