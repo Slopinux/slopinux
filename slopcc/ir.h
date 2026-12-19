@@ -75,11 +75,13 @@ enum ir_type { IT_NONE, IT_I32, IT_I64, IT_F32, IT_F64, IT_F80, IT_I128 };
 
 #define IT_FLOATING(t) ((t) == IT_F32 || (t) == IT_F64 || (t) == IT_F80)
 
-/* The memory order of a load or store: none for an ordinary access, sequentially
- * consistent for a read or `=` of an _Atomic object (C17 6.2.6.1p9, D-200). The access
- * is one instruction of the object's whole size; 14l must neither remove, split, merge
- * nor move it across another memory access. */
-enum ir_order { MO_NONE, MO_SEQ_CST };
+/* The memory order of a load, store, xchg, xadd or cmpxchg: none for an ordinary
+ * access, sequentially consistent for a read or `=` of an _Atomic object (C17
+ * 6.2.6.1p9, D-200), the order the source names for an __atomic_* builtin. The access
+ * is one instruction of the object's whole size; 14l must neither remove, split nor
+ * merge it, and may move no other memory access across it that its order keeps in
+ * place (README §14 "Atomic builtins"). */
+enum ir_order { MO_NONE, MO_RELAXED, MO_ACQUIRE, MO_RELEASE, MO_ACQ_REL, MO_SEQ_CST };
 
 /* Conditions of setcc and brcmp, on two operands of one type. */
 enum ir_cc { CC_EQ, CC_NE, CC_LT, CC_LE, CC_GT, CC_GE, CC_ULT, CC_ULE, CC_UGT, CC_UGE };
@@ -119,6 +121,14 @@ enum ir_op {
     IR_VASTART,    /* the va_list at the address in a set up for this function's
                       variable arguments (System V ABI 3.5.7) */
     IR_ASM,        /* an __asm__ statement (asm: its operands, already in vregs) */
+    /* the thread features (D-200, README §14): each of the three read-modify-write
+     * operations is one locked instruction on `size` bytes of mem; dst is the old
+     * value, extended to dst's type as `sign` says (as for a load) */
+    IR_XCHG,       /* dst = mem, mem = a */
+    IR_XADD,       /* dst = mem, mem = mem + a */
+    IR_CMPXCHG,    /* dst = mem; if it was a, mem = b */
+    IR_THREADPTR,  /* dst(I64) = the thread pointer */
+    IR_TRAP,       /* stops the program (ud2); not a terminator */
     /* terminators */
     IR_JMP,        /* goto t */
     IR_BR,         /* a != 0 ? t : f */
@@ -206,7 +216,8 @@ struct ir_ins {
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
     unsigned char is_volatile; /* load, store, copymem: a volatile access (14l keeps it) */
     unsigned short imm_hi;   /* const of an F80: sign and exponent */
-    unsigned char order;     /* load, store: enum ir_order */
+    unsigned char order;     /* load, store, xchg, xadd, cmpxchg: enum ir_order */
+    unsigned char fail_order; /* cmpxchg: the order when mem was not a */
     unsigned dst, a, b, c;   /* vregs (0: none) */
     int64_t imm;
     struct ir_mem mem;
@@ -451,6 +462,7 @@ void x86_function(struct cg *g, struct ir_func *f);
 /* irdump.c */
 void dump_function(struct cg *g, struct ir_func *f);
 void dump_data(struct cg *g, const struct ir_data *d);
+void dump_file_asm(struct cg *g, const struct strlit *s);
 
 /* asmout.c */
 void out_put(struct cg *g, const char *s, size_t n);
@@ -461,6 +473,7 @@ int out_room(struct cg *g, struct cc_buf *b, size_t n);
 int out_prepare(struct cg *g);
 void out_section(struct cg *g, int section);
 void out_data(struct cg *g, const struct ir_data *d);
+void out_file_asm(struct cg *g, const struct strlit *s);
 void out_symbol_head(struct cg *g, const struct ir_sym *sym, int global, int is_func);
 void out_drain(struct cg *g);
 

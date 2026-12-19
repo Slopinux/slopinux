@@ -16,10 +16,14 @@
  *       2^N stored there (GCC's documentation);
  *   __builtin_memcpy                                IR_COPYN (`rep movsb`), no call;
  *   __builtin_unreachable                           nothing (reaching it is undefined;
- *       14k is to trap there).
+ *       14k is to trap there);
+ *   __builtin_trap                                  IR_TRAP (`ud2`);
+ *   __builtin_thread_pointer                        IR_THREADPTR (%fs:0, the thread
+ *       control block's pointer to itself, System V ABI 3.4.2 and 3.4.6);
+ *   __atomic_load_n, store_n                        a load or store with the order;
+ *   __atomic_exchange_n, add_fetch, sub_fetch, compare_exchange_n
+ *       IR_XCHG, IR_XADD, IR_CMPXCHG, each one locked instruction.
  */
-
-#include <stdio.h>
 
 #include "ir.h"
 
@@ -290,6 +294,110 @@ static unsigned overflow_builtin(struct cg *g, struct node *e)
     return ir_binop(g, IR_XOR, IT_I32, fits, ir_const(g, IT_I32, 1));
 }
 
+/* ------------------------------------------------------------ __atomic_* */
+
+/* The memory order argument e: a constant, one of those the analysis accepts
+ * (sbuiltin.c), numbered as GCC's __ATOMIC_* macros (directive.c). */
+static int order_of(struct cg *g, struct node *e)
+{
+    switch (node_value(e).lo) {
+    case 0: return MO_RELAXED;
+    case 2: return MO_ACQUIRE;
+    case 3: return MO_RELEASE;
+    case 4: return MO_ACQ_REL;
+    default:
+        cg_error(g, e->file, e->line, "internal error: memory order");
+        return MO_NONE;
+    }
+}
+
+/* One read-modify-write operation on the object of type t at m; its old value. */
+static unsigned atomic_rmw(struct cg *g, int op, const struct type *t, const struct ir_mem *m,
+                           unsigned a, unsigned b, int order, int fail_order)
+{
+    int it = cg_ir_type(g, t, g->lfile, g->lline);
+    struct ir_ins *i;
+    unsigned d;
+
+    if (a == 0 || g->failed)
+        return 0;
+    d = ir_vreg(g, it);
+    i = ir_ins(g, op, it);
+    if (i == NULL || d == 0)
+        return 0;
+    i->dst = d;
+    i->mem = *m;
+    i->a = a;
+    i->b = b;
+    i->size = (unsigned char)cg_size(t);
+    i->sign = (unsigned char)signed_type(t);
+    i->order = (unsigned char)order;
+    i->fail_order = (unsigned char)fail_order;
+    return d;
+}
+
+/*
+ * The six __atomic_* builtins (GCC's documentation), on an integer of 1, 2, 4 or 8 bytes
+ * or a pointer; the analysis converted the values to the object's type. The operands are
+ * evaluated in order, then the object is accessed once.
+ */
+static unsigned atomic_builtin(struct cg *g, struct node *e)
+{
+    const struct type *t = e->a->ety->base;
+    unsigned p, v, w, old, ok;
+    struct node *arg = e->a->next;
+    struct ir_mem m, me;
+    struct ir_block *fail, *end;
+    int order, fail_order, it = cg_ir_type(g, t, e->file, e->line), size = (int)cg_size(t);
+
+    p = lower_rvalue(g, e->a);
+    if (p == 0 || g->failed)
+        return 0;
+    mem_of_vreg(&m, p);
+    if (e->builtin == B_ATOMIC_LOAD_N)
+        return ir_atomic_load(g, it, &m, size, signed_type(t), 0, order_of(g, arg));
+    v = lower_rvalue(g, arg);
+    arg = arg->next;
+    if (v == 0 || g->failed)
+        return 0;
+    switch (e->builtin) {
+    case B_ATOMIC_STORE_N:
+        ir_atomic_store(g, &m, v, size, 0, order_of(g, arg));
+        return 0;
+    case B_ATOMIC_EXCHANGE_N:
+        return atomic_rmw(g, IR_XCHG, t, &m, v, 0, order_of(g, arg), MO_NONE);
+    case B_ATOMIC_ADD_FETCH: case B_ATOMIC_SUB_FETCH:
+        /* the new value: the old one plus the operand, modulo 2^N */
+        if (e->builtin == B_ATOMIC_SUB_FETCH)
+            v = ir_unop(g, IR_NEG, it, v);
+        old = atomic_rmw(g, IR_XADD, t, &m, v, 0, order_of(g, arg), MO_NONE);
+        return lower_canonical(g, ir_binop(g, IR_ADD, it, old, v), t);
+    default:
+        break;
+    }
+    /* compare_exchange(p, v = the expected value's address, w, weak, order, fail_order):
+     * 1 if *p held *v and now holds w; else 0, and *v is what *p held */
+    w = lower_rvalue(g, arg);
+    if (w == 0 || g->failed)
+        return 0;
+    order = order_of(g, arg->next->next);
+    fail_order = order_of(g, arg->next->next->next);
+    mem_of_vreg(&me, v);
+    v = ir_load(g, it, &me, size, signed_type(t), 0);
+    old = atomic_rmw(g, IR_CMPXCHG, t, &m, v, w, order, fail_order);
+    if (g->failed)
+        return 0;
+    fail = ir_block(g);
+    end = ir_block(g);
+    ok = ir_setcc(g, CC_EQ, old, v);
+    ir_br(g, ok, end, fail);
+    ir_place(g, fail);
+    ir_store(g, &me, old, size, 0);
+    ir_jmp(g, end);
+    ir_place(g, end);
+    return ok;
+}
+
 /* ------------------------------------------------------------- the rest */
 
 unsigned lower_builtin(struct cg *g, struct node *e)
@@ -363,15 +471,19 @@ unsigned lower_builtin(struct cg *g, struct node *e)
     }
     case B_UNREACHABLE:
         return 0;
-    case B_TRAP: case B_THREAD_POINTER: case B_ATOMIC_LOAD_N: case B_ATOMIC_STORE_N:
-    case B_ATOMIC_EXCHANGE_N: case B_ATOMIC_COMPARE_EXCHANGE_N: case B_ATOMIC_ADD_FETCH:
-    case B_ATOMIC_SUB_FETCH: {
-        char what[80];
-
-        (void)snprintf(what, sizeof what, "%s (sub-item 14f)", builtin_info(e->builtin)->name);
-        cg_unsupported(g, e->file, e->line, what);
+    case B_TRAP:
+        (void)ir_ins(g, IR_TRAP, IT_NONE);
         return 0;
-    }
+    case B_THREAD_POINTER:
+        i = ir_ins(g, IR_THREADPTR, IT_I64);
+        if (i == NULL)
+            return 0;
+        v = ir_vreg(g, IT_I64);
+        i->dst = v;
+        return v;
+    case B_ATOMIC_LOAD_N: case B_ATOMIC_STORE_N: case B_ATOMIC_EXCHANGE_N:
+    case B_ATOMIC_COMPARE_EXCHANGE_N: case B_ATOMIC_ADD_FETCH: case B_ATOMIC_SUB_FETCH:
+        return atomic_builtin(g, e);
     default:
         cg_error(g, e->file, e->line, "internal error: builtin %s",
                  builtin_info(e->builtin) != NULL ? builtin_info(e->builtin)->name : "?");

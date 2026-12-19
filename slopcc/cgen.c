@@ -15,12 +15,9 @@
  * write of the output can stop it.
  *
  * What is refused (each a FILE:LINE "not supported yet" error naming the sub-item that
- * adds it; README §10 "The border", §13): variadic function definitions, calls to
- * variadic functions, structures and unions passed or returned by value, __int128
- * values, automatic objects holding one and __int128 static initializers, __asm__, in a
- * function and outside, and the __builtin_* and __atomic_* calls other than the
- * floating ones (14f);
- * automatic objects aligned to more than 16 bytes (no source uses them).
+ * adds it; README §14 "The border after 14f"): the overflow builtins on 128 bits,
+ * structures aligned to more than 16 bytes passed by value, the __asm__ forms no source
+ * uses, and automatic objects aligned to more than 16 bytes.
  */
 
 #include <stdarg.h>
@@ -517,6 +514,27 @@ static void lower_object(struct cg *g, struct decl *d, struct decl *e)
     end_item(g);
 }
 
+/* An __asm__ outside a function: its text, where it stands in the source (D-200). */
+static void lower_file_asm(struct cg *g, struct node *n)
+{
+    const struct strlit *s = n->b->str;
+    size_t k;
+
+    begin_item(g);
+    for (k = 0; k < s->count && !g->failed; k++) {
+        if (s->units[k] >= 128 || s->units[k] == 0)
+            cg_unsupported(g, n->file, n->line, "an __asm__ template with characters "
+                           "outside ASCII");
+    }
+    if (!g->failed && g->emit) {
+        if (g->dump_ir)
+            dump_file_asm(g, s);
+        else
+            out_file_asm(g, s);
+    }
+    end_item(g);
+}
+
 static void pass(struct cg *g)
 {
     struct node *n;
@@ -535,9 +553,8 @@ static void pass(struct cg *g)
             continue;
         }
         if (n->kind == N_ASM) {
-            begin_item(g);
-            cg_unsupported(g, n->file, n->line, "__asm__ outside a function (sub-item 14f)");
-            end_item(g);
+            lower_file_asm(g, n);
+            continue;
         }
         if (n->kind != N_DECL)
             continue;

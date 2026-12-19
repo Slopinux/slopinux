@@ -21,7 +21,10 @@
  *
  * Block numbers are the labels the assembly uses (.LB3). Memory operands are
  * [slotN+OFF], [SYMBOL+OFF], [SYMBOL@tpoff+OFF] (a thread-local object) or [vN+OFF],
- * OFF signed. A read or `=` of an atomic object is `load.4s seq_cst`, `store.4 seq_cst`.
+ * OFF signed. A read or `=` of an atomic object is `load.4s seq_cst`, `store.4 seq_cst`;
+ * the __atomic_* builtins name their order: `load.4s acquire`, `v5:i32 = xadd.4s acq_rel
+ * [v1+0], v4`, `v6:i32 = cmpxchg.4s acquire relaxed [v1+0], v4, v5` (the value expected,
+ * then the new one). An __asm__ outside a function is `asm "TEXT"`.
  */
 
 #include <stdio.h>
@@ -75,7 +78,10 @@ static void mem(struct cg *g, const struct ir_mem *m)
 
 static const char *order_name(int order)
 {
-    return order == MO_SEQ_CST ? " seq_cst" : "";
+    static const char *const names[] = { "", " relaxed", " acquire", " release", " acq_rel",
+                                         " seq_cst" };
+
+    return order >= MO_NONE && order <= MO_SEQ_CST ? names[order] : " ?";
 }
 
 static void dst(struct cg *g, const struct ir_func *f, unsigned v)
@@ -121,6 +127,24 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
                 i->is_volatile ? " volatile" : "", order_name(i->order));
         mem(g, &i->mem);
         out_str(g, "\n");
+        return;
+    case IR_XCHG: case IR_XADD: case IR_CMPXCHG:
+        dst(g, f, i->dst);
+        out_fmt(g, "%s.%u%s%s%s ", ir_op_name(i->op), (unsigned)i->size,
+                i->size < 8 ? (i->sign ? "s" : "z") : "", order_name(i->order),
+                i->op == IR_CMPXCHG ? order_name(i->fail_order) : "");
+        mem(g, &i->mem);
+        out_fmt(g, ", v%u", i->a);
+        if (i->op == IR_CMPXCHG)
+            out_fmt(g, ", v%u", i->b);
+        out_str(g, "\n");
+        return;
+    case IR_THREADPTR:
+        dst(g, f, i->dst);
+        out_str(g, "threadptr\n");
+        return;
+    case IR_TRAP:
+        out_str(g, "trap\n");
         return;
     case IR_STORE:
         out_fmt(g, "store.%u%s%s ", (unsigned)i->size, i->is_volatile ? " volatile" : "",
@@ -273,6 +297,22 @@ void dump_function(struct cg *g, struct ir_func *f)
         for (i = b->head; i != NULL; i = i->next)
             instruction(g, f, i);
     }
+}
+
+void dump_file_asm(struct cg *g, const struct strlit *s)
+{
+    size_t k;
+
+    out_str(g, "asm \"");
+    for (k = 0; k < s->count; k++) {
+        char c = (char)s->units[k];
+
+        if (c == '\n')
+            out_str(g, "\\n");
+        else
+            out_put(g, &c, 1);
+    }
+    out_str(g, "\"\n");
 }
 
 void dump_data(struct cg *g, const struct ir_data *d)

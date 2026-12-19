@@ -56,34 +56,21 @@ void h(void) { __asm__ volatile("" : : : "%st(7)", "memory"); }
 FILE:1: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
 FILE:2: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
 FILE:3: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
-### asm-outside-a-function
+### asm-outside-a-function-not-ascii
 int x;
-__asm__("nop");
+__asm__("nop # \303\244");
 int f(void) { return x; }
-__asm__(".globl g\n" "g:\tret");
+__asm__("nop\0nop");
 >>>
-FILE:2: error: not supported yet: __asm__ outside a function (sub-item 14f)
-FILE:4: error: not supported yet: __asm__ outside a function (sub-item 14f)
-### atomic-builtins
-int l(int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
-void s(int *p) { __atomic_store_n(p, 1, __ATOMIC_RELEASE); }
-int x(int *p) { return __atomic_exchange_n(p, 1, __ATOMIC_ACQ_REL); }
-_Bool c(int *p, int *e) { return __atomic_compare_exchange_n(p, e, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED); }
-int a(int *p) { return __atomic_add_fetch(p, 1, __ATOMIC_RELAXED); }
-int d(int *p) { return __atomic_sub_fetch(p, 1, __ATOMIC_RELAXED); }
+FILE:2: error: not supported yet: an __asm__ template with characters outside ASCII
+FILE:4: error: not supported yet: an __asm__ template with characters outside ASCII
+### atomic-asm-operand
+_Atomic int a;
+void f(void) { __asm__("incl %0" : "+m"(a)); }
+void g(void) { __asm__("" : : "r"(a)); }
 >>>
-FILE:1: error: not supported yet: __atomic_load_n (sub-item 14f)
-FILE:2: error: not supported yet: __atomic_store_n (sub-item 14f)
-FILE:3: error: not supported yet: __atomic_exchange_n (sub-item 14f)
-FILE:4: error: not supported yet: __atomic_compare_exchange_n (sub-item 14f)
-FILE:5: error: not supported yet: __atomic_add_fetch (sub-item 14f)
-FILE:6: error: not supported yet: __atomic_sub_fetch (sub-item 14f)
-### thread-pointer-and-trap
-void *tp(void) { return __builtin_thread_pointer(); }
-void trap(void) { __builtin_trap(); }
->>>
-FILE:1: error: not supported yet: __builtin_thread_pointer (sub-item 14f)
-FILE:2: error: not supported yet: __builtin_trap (sub-item 14f)
+FILE:2: error: not supported yet: an _Atomic object as an asm operand
+FILE:3: error: not supported yet: an _Atomic object as an asm operand
 ### atomic-read-modify-write
 _Atomic int a;
 void f(void) { a += 1; }

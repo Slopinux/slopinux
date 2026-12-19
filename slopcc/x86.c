@@ -584,6 +584,36 @@ static void store(const struct frame *fr, const struct ir_ins *i)
             reg[i->size], m);
 }
 
+/*
+ * xchg, xadd, cmpxchg: one instruction that reads and writes the object while no other
+ * processor can (xchg with memory locks by itself, the others with the lock prefix).
+ * Each is a full barrier on x86-64, so every memory order has the same code.
+ */
+static void read_modify_write(const struct frame *fr, const struct ir_ins *i)
+{
+    static const char *const a[] = { NULL, "%al", "%ax", NULL, "%eax", NULL, NULL, NULL,
+                                     "%rax" };
+    static const char *const d[] = { NULL, "%dl", "%dx", NULL, "%edx", NULL, NULL, NULL,
+                                     "%rdx" };
+    struct cg *g = fr->g;
+    char buf[MEM_TEXT], mn[24];
+    const char *m, *op = i->op == IR_XCHG ? "xchg" : i->op == IR_XADD ? "lock xadd"
+                                                                      : "lock cmpxchg";
+
+    load_reg(fr, i->a, "%eax", "%rax");
+    if (i->op == IR_CMPXCHG)
+        load_reg(fr, i->b, "%edx", "%rdx");
+    m = mem_text(fr, &i->mem, "%rcx", buf);
+    (void)snprintf(mn, sizeof mn, "%s%c", op, i->size == 1 ? 'b' : i->size == 2 ? 'w'
+                                              : i->size == 4 ? 'l' : 'q');
+    ins_fmt(g, mn, "%s, %s", i->op == IR_CMPXCHG ? d[i->size] : a[i->size], m);
+    if (i->size == 1)
+        ins(g, i->sign ? "movsbl" : "movzbl", "%al, %eax");
+    else if (i->size == 2)
+        ins(g, i->sign ? "movswl" : "movzwl", "%ax, %eax");
+    store_reg(fr, i->dst, "%eax", "%rax");
+}
+
 static void ext(const struct frame *fr, const struct ir_ins *i)
 {
     load_reg(fr, i->a, "%eax", "%rax");
@@ -1246,6 +1276,16 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         return;
     case IR_ASM:
         asm_code(fr, i);
+        return;
+    case IR_XCHG: case IR_XADD: case IR_CMPXCHG:
+        read_modify_write(fr, i);
+        return;
+    case IR_THREADPTR:
+        ins(g, "movq", "%fs:0, %rax");
+        store_reg(fr, i->dst, "%eax", "%rax");
+        return;
+    case IR_TRAP:
+        ins(g, "ud2", NULL);
         return;
     case IR_ITOF: case IR_FTOI: case IR_FCONV:
         float_convert(fr, i);

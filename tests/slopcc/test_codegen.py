@@ -376,6 +376,13 @@ void at2(int x) { atom = x; }
 void at3(int x) { tatom = x; }
 int at4(void) { _Atomic int l = 5; return l; }
 void at5(void) { atom; }
+void *tp1(void) { return __builtin_thread_pointer(); }
+void tp2(void) { __builtin_trap(); }
+int tp3(void) { return __atomic_add_fetch(&tdef, 1, __ATOMIC_RELAXED); }
+void tp4(void) { __asm__("incl %0" : "+m"(tdef)); __asm__("movl %1, %0" : "=m"(tmem.c) : "r"(tdef)); }
+void tp5(struct mem *d) { __builtin_memcpy(&tmem, d, 17); __builtin_memcpy(d, &tmem, 8); }
+static _Thread_local __int128 wide;
+void tp6(__int128 *p) { wide = *p; }
 """
 
 
@@ -397,6 +404,91 @@ def section_of(text, name):
         elif line == name + ":":
             return sec
     return None
+
+
+ATOMIC_WIDTHS = [("signed char", "b", "%al", "%dl", "\tmovsbl\t%al, %eax\n"),
+                 ("unsigned char", "b", "%al", "%dl", "\tmovzbl\t%al, %eax\n"),
+                 ("short", "w", "%ax", "%dx", "\tmovswl\t%ax, %eax\n"),
+                 ("unsigned short", "w", "%ax", "%dx", "\tmovzwl\t%ax, %eax\n"),
+                 ("int", "l", "%eax", "%edx", ""), ("unsigned", "l", "%eax", "%edx", ""),
+                 ("long", "q", "%rax", "%rdx", ""), ("unsigned long", "q", "%rax", "%rdx", ""),
+                 ("int *", "q", "%rax", "%rdx", "")]
+ATOMIC_LOADS = {"signed char": "movsbl\t(%rcx), %eax", "unsigned char": "movzbl\t(%rcx), %eax",
+                "short": "movswl\t(%rcx), %eax", "unsigned short": "movzwl\t(%rcx), %eax",
+                "int": "movl\t(%rcx), %eax", "unsigned": "movl\t(%rcx), %eax"}
+
+
+def atomics(binary, d):
+    """The instructions of every __atomic_* builtin at every width with every memory order
+    (README §14 "Atomic builtins"): the access itself is one instruction, locked for a
+    read-modify-write one, and nothing is fenced."""
+    b = os.path.basename(binary)
+    src, want = [], []
+
+    def case(result, args, expr, text):
+        src.append("%s f%d(%s) { return %s; }" % (result, len(want), args, expr))
+        want.append(text)
+
+    for t, s, ax, dx, widen in ATOMIC_WIDTHS:
+        for o in ("RELAXED", "ACQUIRE"):
+            case(t, "%s *p" % t, "__atomic_load_n(p, __ATOMIC_%s)" % o,
+                 "\t%s\n" % ATOMIC_LOADS.get(t, "movq\t(%rcx), %rax"))
+        for o in ("RELAXED", "RELEASE"):
+            src.append("void f%d(%s *p, %s v) { __atomic_store_n(p, v, __ATOMIC_%s); }" %
+                       (len(want), t, t, o))
+            want.append("\tmov%s\t%s, (%%rcx)\n" % (s, ax))
+        for o in ("RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"):
+            case(t, "%s *p, %s v" % (t, t), "__atomic_exchange_n(p, v, __ATOMIC_%s)" % o,
+                 "\txchg%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
+            if "*" not in t:
+                for op in ("add", "sub"):
+                    case(t, "%s *p, %s v" % (t, t), "__atomic_%s_fetch(p, v, __ATOMIC_%s)" %
+                         (op, o), "\tlock xadd%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
+        for o, f in (("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
+                     ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")):
+            case("_Bool", "%s *p, %s *e, %s v" % (t, t, t),
+                 "__atomic_compare_exchange_n(p, e, v, 0, __ATOMIC_%s, __ATOMIC_%s)" % (o, f),
+                 "\tlock cmpxchg%s\t%s, (%%rcx)\n%s" % (s, dx, widen))
+    path = os.path.join(d, "atomics.c")
+    write(path, "\n".join(src) + "\n")
+    rc, o, e = run([binary, "-S", "-o", path + ".s", path])
+    t = read(path + ".s") if rc == 0 else ""
+    wrong = []
+    for k, text in enumerate(want):
+        body = asm_body(t, "f%d" % k)
+        rmw = "lock" in text or "xchg" in text
+        if body.count(text) != 1 or body.count("lock") != text.count("lock") or \
+                body.count("xchg") != text.count("xchg") or "fence" in body or \
+                (rmw and body.count("(%rcx)") != (3 if "cmpxchg" in text else 1)):
+            wrong.append("%s\nwants %r:\n%s" % (src[k], text, body))
+    check(rc == 0 and not wrong, "%s atomics: the instruction of each of %d builtins" %
+          (b, len(want)), e + "\n".join(wrong[:3]))
+    rc, o, e = run([AS, "--64", "-o", path + ".o", path + ".s"])
+    check(rc == 0, "%s atomics: GNU as accepts them" % b, e)
+
+
+def file_asm(binary, d):
+    """An __asm__ outside a function: its text exactly, in .text, where it stands between
+    the items of the source, and the section named again after it (D-144)."""
+    b = os.path.basename(binary)
+    path = os.path.join(d, "fileasm.c")
+    write(path, 'int a = 1;\nint f(void) { return a; }\n'
+                '__asm__("  # 100% %0 %% as written\\n\\n\\t.section .rodata\\nleft: .byte 1");\n'
+                'const int b = 2;\n__asm__("");\n'
+                '__asm__("one:\\tnop; nop\\n");\n__asm__("two:" " nop" "\\n");\n'
+                'int g(void) { return b; }\nint t;\n')
+    rc, o, e = run([binary, "-S", "-o", path + ".s", path])
+    t = read(path + ".s") if rc == 0 else ""
+    check("\tret\n  # 100% %0 %% as written\n\n\t.section .rodata\nleft: .byte 1\n"
+          "\t.section\t.rodata\n\t.balign\t4\n" in t,
+          "%s file asm: the text as written, then the next item's section" % b, e + t)
+    check("\t.text\none:\tnop; nop\n\t.text\ntwo: nop\n\t.text\n\t.globl\tg\n" in t,
+          "%s file asm: each text starts in .text, an empty one is not written" % b, t)
+    check(t.find("\na:\n") < t.find("\nf:\n") < t.find("left:") < t.find("\nb:\n") <
+          t.find("\none:") < t.find("\ntwo:") < t.find("\ng:\n") < t.find("\nt:\n"),
+          "%s file asm: in the order of the source" % b, t)
+    rc, o, e = run([AS, "--64", "-o", path + ".o", path + ".s"])
+    check(rc == 0, "%s file asm: GNU as accepts it" % b, e)
 
 
 def choices(binary, d):
@@ -510,7 +602,14 @@ def choices(binary, d):
                        ("at2", "\txchgl\t%eax, atom(%rip)\n"),
                        ("at3", "\txchgb\t%al, %fs:tatom@tpoff\n"),
                        ("at4", "\tmovl\t$5, -16(%rbp)\n"),
-                       ("at5", "\tmovl\tatom(%rip), %eax\n")):
+                       ("at5", "\tmovl\tatom(%rip), %eax\n"),
+                       ("tp1", "\tmovq\t%fs:0, %rax\n"),
+                       ("tp2", "\tud2\n"),
+                       ("tp3", "\tmovq\t%fs:0, %rax\n\taddq\t$tdef@tpoff, %rax\n"),
+                       ("tp4", "\tincl %fs:tdef@tpoff\n"),
+                       ("tp4", ", %fs:tmem@tpoff+8\n"),
+                       ("tp5", "\tmovq\t%fs:0, %rax\n\taddq\t$tmem@tpoff, %rax\n"),
+                       ("tp6", "\tmovq\t%rax, %fs:wide@tpoff+8\n")):
         check(text in asm_body(t, name), "%s threads: %s has %s" % (b, name, repr(text)),
               asm_body(t, name))
     check("xchg" not in asm_body(t, "at1") and "xchg" not in asm_body(t, "at4"),
@@ -584,6 +683,8 @@ def main():
         refused(b, d, cases)
         generated(b, d)
         choices(b, d)
+        atomics(b, d)
+        file_asm(b, d)
         al_counts(b, d)
     if failures:
         print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))
