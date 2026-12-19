@@ -5,12 +5,13 @@
 
 #include "gfx.h"
 
-/* An 8-bit RGB bitmap decoded from a P6 PPM. */
+/* Top-down 8-bit RGB. Alpha is resolved against background during decode. */
 struct gfx_image {
     unsigned int width;
     unsigned int height;
     unsigned char *rgb;
     size_t length;
+    unsigned background;
 };
 
 /* 16 million pixels (48 MiB of RGB data) is the first-version bound. */
@@ -21,9 +22,12 @@ struct gfx_image {
 int gfx_image_parse_ppm(const unsigned char *data, size_t length,
                         struct gfx_image *image, char *error, size_t error_size);
 
-/* Read and parse a P6 PPM file; returns 0 or -1 with a reason in `error`. */
-int gfx_image_load_ppm(const char *path, struct gfx_image *image, char *error,
-                       size_t error_size);
+int gfx_image_parse_bmp(const unsigned char *data, size_t length, unsigned background,
+                        struct gfx_image *image, char *error, size_t error_size);
+
+/* Detect P6 PPM or BMP by signature. Background is 0xRRGGBB. */
+int gfx_image_load(const char *path, unsigned background, struct gfx_image *image,
+                   char *error, size_t error_size);
 
 void gfx_image_free(struct gfx_image *image);
 
@@ -33,7 +37,7 @@ void gfx_blit_rgb(struct gfx_surface *surface, const struct gfx_image *image,
 
 struct image_rect { unsigned x, y, width, height; };
 
-/* Clear to black and draw a decoded image. Zero means fit, 1..16 integer
+/* Clear to the image background and draw. Zero means fit, 1..16 integer
  * zoom. Return the destination before clipping, or an empty rect on error. */
 struct image_rect gfx_draw_image(struct gfx_surface *surface,
                                  const struct gfx_image *image, unsigned scale);

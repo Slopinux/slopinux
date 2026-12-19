@@ -185,6 +185,99 @@ static void test_ppm(void)
           "reject a non-P6 PPM");
 }
 
+static const unsigned char bmp_alpha[134] = {
+    'B','M',134, [10]=122, [14]=108, [18]=3, [22]=1, [26]=1, [28]=32,
+    [30]=3, [34]=12, [56]=255, [59]=255, [62]=255, [69]=255,
+    [122]=0,0,255,255, 0,255,0,128, 255,255,255,0
+};
+
+static void test_bmp(void)
+{
+    unsigned char rows[62] = {
+        'B','M',62, [10]=54, [14]=40, [18]=1, [22]=2, [26]=1, [28]=24,
+        [54]=1,2,3,77, 4,5,6,88
+    };
+    struct gfx_image image;
+    char error[96];
+    check(!gfx_image_parse_bmp(rows, sizeof rows, 0, &image, error, sizeof error) &&
+          image.width == 1 && image.height == 2 && image.length == 6 &&
+          !memcmp(image.rgb, "\6\5\4\3\2\1", 6),
+          "bottom-up BGR24 reverses rows and skips padding");
+    gfx_image_free(&image);
+    memset(rows+22, 255, 4);
+    rows[22] = 254;
+    rows[28] = 32;
+    rows[57] = 0;
+    check(!gfx_image_parse_bmp(rows, sizeof rows, 0, &image, error, sizeof error) &&
+          !memcmp(image.rgb, "\3\2\1\6\5\4", 6),
+          "top-down BGRX ignores reserved bytes including zero");
+    gfx_image_free(&image);
+    const unsigned char expected[] = {255,0,0, 0,128,127, 0,0,255};
+    check(!gfx_image_parse_bmp(bmp_alpha, sizeof bmp_alpha, 0xff, &image, error, sizeof error) &&
+          image.length == 9 && image.background == 0xff &&
+          !memcmp(image.rgb, expected, sizeof expected),
+          "V4 bitfields blend opaque, half-alpha and transparent pixels over blue");
+    gfx_image_free(&image);
+    unsigned char tmp[150];
+    memcpy(tmp, bmp_alpha, 66);
+    tmp[2] = 78;
+    tmp[10] = 66;
+    tmp[14] = 40;
+    memcpy(tmp+66, bmp_alpha+122, 12);
+    check(!gfx_image_parse_bmp(tmp, 78, 0x123456, &image, error, sizeof error) &&
+          image.rgb[4] == 255 && !memcmp(image.rgb+6, "\xff\xff\xff", 3),
+          "INFO bitfields with three masks do not infer alpha from reserved bytes");
+    gfx_image_free(&image);
+    tmp[10] = 54;
+    tmp[2] = 66;
+    check(gfx_image_parse_bmp(tmp, 66, 0, &image, error, sizeof error) < 0,
+          "INFO pixel offset cannot overlap the three colour masks");
+    gfx_image_free(&image);
+    memcpy(tmp, bmp_alpha, 122);
+    memset(tmp+122, 0, 16);
+    memcpy(tmp+138, bmp_alpha+122, 12);
+    tmp[2] = 150;
+    tmp[10] = 138;
+    tmp[14] = 124;
+    check(!gfx_image_parse_bmp(tmp, sizeof tmp, 0x123456, &image, error, sizeof error) &&
+          !memcmp(image.rgb, "\xff\0\0\x09\x9a\x2b\x12\x34\x56", 9),
+          "V5 bitfields use the larger header and all three background channels");
+    gfx_image_free(&image);
+    tmp[126] = 1;
+    check(gfx_image_parse_bmp(tmp, sizeof tmp, 0, &image, error, sizeof error) < 0,
+          "reject BMP profile references");
+    static const struct { unsigned pos, value; } invalid[] = {
+        {0,0}, {2,133}, {6,1}, {10,121}, {10,200}, {14,12}, {18,0}, {21,128},
+        {22,0}, {25,128}, {26,2}, {28,8}, {30,1}, {34,16}, {46,1}, {56,1}, {69,1}
+    };
+    int ok = 1;
+    for (unsigned i = 0; i < sizeof invalid/sizeof invalid[0]; i++) {
+        memcpy(tmp, bmp_alpha, sizeof bmp_alpha);
+        tmp[invalid[i].pos] = invalid[i].value;
+        if (!gfx_image_parse_bmp(tmp, sizeof bmp_alpha, 0, &image, error, sizeof error) ||
+            image.rgb || !error[0])
+            ok = 0;
+        gfx_image_free(&image);
+    }
+    check(ok, "reject malformed BMP dimensions, offsets, masks, compression and sizes");
+    ok = 1;
+    for (size_t n = 0; n < sizeof bmp_alpha; n++) {
+        unsigned char *copy = malloc(n ? n : 1);
+        if (!copy) {
+            ok = 0;
+            break;
+        }
+        memcpy(copy, bmp_alpha, n);
+        if (n > 2)
+            copy[2] = n; /* Match file length even when the DIB or pixels are short. */
+        if (!gfx_image_parse_bmp(copy, n, 0, &image, NULL, 0))
+            ok = 0;
+        gfx_image_free(&image);
+        free(copy);
+    }
+    check(ok, "reject every truncated V4 prefix even with an adjusted file size");
+}
+
 static void test_blit(void)
 {
     static const unsigned char ppm[] = {
@@ -244,7 +337,7 @@ static void make_surface(struct gfx_surface *surface, unsigned int *pixels,
 static void test_image_scaling(void)
 {
     unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
-    struct gfx_image image = {2, 2, rgb, sizeof rgb};
+    struct gfx_image image = {2, 2, rgb, sizeof rgb, 0};
     unsigned pixels[6][8];
     struct gfx_surface s = {(unsigned char *)pixels, 7, 6, sizeof pixels[0], 32,
                             {16,8}, {8,8}, {0,8}};
@@ -1540,6 +1633,7 @@ int main(int argc, char **argv)
     test_scene();
     test_colors_and_fill();
     test_ppm();
+    test_bmp();
     test_blit();
     test_image_scaling();
     test_font();

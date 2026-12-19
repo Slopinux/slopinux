@@ -38,6 +38,7 @@ QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
 IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
 FIT_SCREENSHOT = OUT / "logs" / f"gfx-fit-{STAMP}.ppm"
+BMP_SCREENSHOT = OUT / "logs" / f"gfx-bmp-{STAMP}.ppm"
 TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
 DESKTOP = OUT / "logs" / f"gfx-desktop-{STAMP}.ppm"
 DRAG = OUT / "logs" / f"gfx-drag-{STAMP}.ppm"
@@ -854,6 +855,19 @@ def run(make):
               ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h) == (0, 0, 0))
         console.type(b"slopgfx mode\n")
         check("fit releases the VT", console.wait_for(b"slopgfx: mode text", 10))
+        console.type(b"slopgfx image /etc/slop/alpha.bmp --background abc; echo bad-bg=$?\n")
+        check("image rejects a short background colour", console.wait_for(b"bad-bg=2", 5))
+        console.type(b"slopgfx image /etc/slop/alpha.bmp --scale 16 --background 0000ff --hold 2\n")
+        left, top = (screen_width-48)//2, (screen_height-16)//2
+        check("BMP zoom reports the centred 48x16 rectangle",
+              console.wait_for(f"slopgfx: image 48x16 at {left},{top}".encode(), 5))
+        qmp.screendump(BMP_SCREENSHOT)
+        check("BMP alpha blends over blue and matches the surrounding background",
+              all(ppm_pixel(BMP_SCREENSHOT, left+dx, top+8) == rgb for dx, rgb in (
+                  (-1, (0, 0, 255)), (15, (255, 0, 0)), (16, (0, 128, 127)),
+                  (31, (0, 128, 127)), (32, (0, 0, 255)), (48, (0, 0, 255)))))
+        console.type(b"slopgfx mode\n")
+        check("BMP releases the VT", console.wait_for(b"slopgfx: mode text", 10))
 
         # PR #154 review: an option in TEXT's place was drawn as the text.
         console.type(b"slopgfx text --hold 2\n")
@@ -1025,6 +1039,7 @@ def main():
         f"screenshot: {SCREENSHOT}\n"
         f"image screenshot: {IMAGE_SCREENSHOT}\n"
         f"fitted image screenshot: {FIT_SCREENSHOT}\n"
+        f"BMP screenshot: {BMP_SCREENSHOT}\n"
         f"text screenshot: {TEXT_SCREENSHOT}\n")
     print(timing, end="")
     if result == 0:

@@ -1,4 +1,4 @@
-/* Bounded P6 PPM reader and RGB blit for slopgfx (display phase G2). */
+/* Bounded image reader, P6 PPM decoder and RGB blit for slopgfx. */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -164,8 +164,8 @@ int gfx_image_parse_ppm(const unsigned char *data, size_t length,
     return 0;
 }
 
-int gfx_image_load_ppm(const char *path, struct gfx_image *image, char *error,
-                       size_t error_size)
+int gfx_image_load(const char *path, unsigned background, struct gfx_image *image,
+                   char *error, size_t error_size)
 {
     struct stat st;
     unsigned char *data;
@@ -211,7 +211,15 @@ int gfx_image_load_ppm(const char *path, struct gfx_image *image, char *error,
         }
         done += (size_t)n;
     }
-    result = gfx_image_parse_ppm(data, length, image, error, error_size);
+    if (length >= 2 && data[0] == 'B' && data[1] == 'M') {
+        result = gfx_image_parse_bmp(data, length, background, image, error, error_size);
+    } else if (length >= 2 && data[0] == 'P' && data[1] == '6') {
+        result = gfx_image_parse_ppm(data, length, image, error, error_size);
+        if (!result)
+            image->background = background;
+    } else {
+        set_error(error, error_size, "expected a P6 PPM or BMP image");
+    }
     free(data);
 fail:
     (void)close(fd);
@@ -288,7 +296,7 @@ struct image_rect gfx_draw_image(struct gfx_surface *s, const struct gfx_image *
     }
     struct image_rect dest = {w < s->width ? (s->width-w)/2 : 0,
                               h < s->height ? (s->height-h)/2 : 0, w, h};
-    gfx_fill(s, 0);
+    gfx_fill(s, gfx_pack(s, image->background));
     blit(s, image, dest);
     return dest;
 }

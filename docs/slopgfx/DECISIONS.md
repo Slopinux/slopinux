@@ -6,6 +6,24 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-205 — Bounded BMP decoding and image alpha
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-127 and D-204.
+- **Problem:** P6 has no alpha. A fourth byte in a Windows bitmap can be
+  either padding or opacity. Treating every zero byte as transparent would
+  hide many opaque images.
+- **Choice:** detect `BM` and `P6` by signature. Accept 40/108/124-byte BMP
+  DIBs with 24/32-bit BI_RGB or 32-bit BI_BITFIELDS in standard BGR byte
+  order. Use straight alpha only for V4/V5 bitfields with an explicit
+  `0xff000000` mask. Reject other nonzero alpha masks. Check header sizes,
+  offsets, dimensions, row padding and the complete raster extent before
+  allocating. Keep the existing 64 MiB input and 16,777,216-pixel limits.
+- **Why:** flatten once while converting to top-down RGB. Each channel is
+  `(source * alpha + background * (255 - alpha) + 127) / 255` on the encoded
+  byte values. The same background fills the margins. No second scaled
+  buffer, framebuffer reads or changes to desktop window composition.
+  Ignore colour-space metadata; reject embedded or linked profile data.
+
 ## D-204 — PPM image fitting and integer zoom
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-127.

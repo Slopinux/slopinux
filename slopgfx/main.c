@@ -34,7 +34,8 @@ static void usage(void)
                 "       slopgfx bench [--kms]\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
-                "       slopgfx image FILE.ppm [--fit | --scale 1..16] [--hold SECONDS]\n"
+                "       slopgfx image FILE [--fit | --scale 1..16] [--background RRGGBB] "
+                "[--hold SECONDS]\n"
                 "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
                 "[--hold SECONDS]\n"
                 "       slopgfx demo [--hold SECONDS]\n",
@@ -305,7 +306,8 @@ static int command_image(int argc, char **argv)
     char error[160];
     unsigned int hold = 0;
     unsigned int scale = 1;
-    int sized = 0, held = 0;
+    unsigned background = 0;
+    int sized = 0, held = 0, colored = 0;
     int tty = -1;
     int interrupted;
 
@@ -321,6 +323,10 @@ static int command_image(int argc, char **argv)
                    !parse_seconds(argv[i+1], &scale) && scale && scale <= 16) {
             i++;
             sized = 1;
+        } else if (!colored && !strcmp(argv[i], "--background") && i+1 < argc &&
+                   !gfx_parse_color(argv[i+1], &background)) {
+            i++;
+            colored = 1;
         } else if (!held && !strcmp(argv[i], "--hold") && i+1 < argc &&
                    !parse_seconds(argv[i+1], &hold)) {
             i++;
@@ -330,7 +336,7 @@ static int command_image(int argc, char **argv)
             return 2;
         }
     }
-    if (gfx_image_load_ppm(argv[2], &image, error, sizeof error) != 0) {
+    if (gfx_image_load(argv[2], background, &image, error, sizeof error) != 0) {
         (void)fprintf(stderr, "slopgfx: %s\n", error);
         return 1;
     }

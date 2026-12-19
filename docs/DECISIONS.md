@@ -197,6 +197,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-202 | Terminal bitmaps and full-cell graphics | [slopgfx](slopgfx/DECISIONS.md) |
 | D-203 | Compose supported Latin accents in terminal output | [slopgfx](slopgfx/DECISIONS.md) |
 | D-204 | PPM image fitting and integer zoom | [slopgfx](slopgfx/DECISIONS.md) |
+| D-205 | Bounded BMP decoding and image alpha | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 
