@@ -2,7 +2,7 @@
 #define SLOPCC_ELF_H
 
 /*
- * ELF64 and x86-64 definitions for slopld and sloparc (docs/slopcc/README.md §10),
+ * ELF64 and x86-64 definitions for slopld and sloparc (docs/slopcc/README.md §12),
  * written from the System V gABI (ELF-64 object file format) and the System V
  * x86-64 psABI. Only what the two tools use is defined.
  *
@@ -135,6 +135,7 @@
 #define PH_ALIGN 48
 
 #define PT_LOAD 1u
+#define PT_TLS 7u
 #define PT_GNU_STACK 0x6474e551u
 #define PF_X 1u
 #define PF_W 2u
@@ -151,6 +152,8 @@
 #define R_X86_64_PLT32 4u
 #define R_X86_64_32 10u
 #define R_X86_64_32S 11u
+#define R_X86_64_GOTTPOFF 22u
+#define R_X86_64_TPOFF32 23u
 
 static inline uint16_t elf_rd16(const unsigned char *p)
 {
