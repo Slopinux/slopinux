@@ -146,6 +146,9 @@ struct tag {
     unsigned nindex;
     uint64_t size;
     uint64_t align;
+    /* code generation (14d, cgen.c cg_auto_object): 0 not looked at yet, 1 no floating
+     * or __int128 member or element at any depth, 2 a floating one, 3 an __int128 one */
+    unsigned char cg_holds;
     struct member_ref *index; /* members by name, those of anonymous members included */
     struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
     int64_t enext;            /* the value it gets without `= value`, */
@@ -223,7 +226,9 @@ struct decl {
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */
     unsigned bwidth;          /* bit-field: width */
     uint64_t offset;          /* member: byte offset in its struct or union */
-    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural) */
+    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural);
+                                 in an entity, from cc_codegen() on, the strictest of
+                                 all its declarations */
     int64_t evalue;           /* enumerator value */
     unsigned char used;       /* entity: used in an evaluated expression (6.9p3) */
     unsigned char has_def;    /* entity: a definition has been seen */
@@ -240,6 +245,11 @@ struct decl {
     struct type *deftype;     /* function definition: its own type, whose parameters the
                                  body uses (type becomes the composite type) */
     struct init_elem *elems;  /* the analysed initializer (sinit.c) */
+    /* code generation (14d, ir.h) */
+    void *cg;                 /* entity with linkage, or object with static storage and
+                                 no linkage: its struct ir_sym */
+    unsigned cg_slot;         /* automatic object or parameter: its frame slot */
+    unsigned cg_gen;          /* the function lowering cg and cg_slot were set in */
 };
 
 enum linkage { L_NONE, L_INTERNAL, L_EXTERNAL };
@@ -380,6 +390,9 @@ struct node {
     unsigned char cst;        /* enum const_kind */
     unsigned char cerr;       /* why a constant could not be evaluated (sema.h CE_*) */
     unsigned char analysed;
+    /* code generation (14d, ir.h) */
+    void *cg;                 /* N_LABEL: its block in the function being lowered */
+    unsigned cg_gen;          /* the function lowering cg was set in */
 };
 
 /* ---------------------------------------------------------------- builtins */
@@ -570,5 +583,10 @@ int cc_sema(struct parser *p, struct sema **out);
 int sema_errors(const struct sema *s);
 int cc_dump_types(struct sema *s, struct cc_buf *out,
                   int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
+
+/* cgen.c: code generation (14d) for an analysed translation unit without errors:
+ * x86-64 assembly text, or the IR as text (ir.h). */
+int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+               int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

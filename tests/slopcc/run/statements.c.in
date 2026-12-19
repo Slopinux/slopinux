@@ -1,0 +1,236 @@
+/* status: 0 */
+/* Every statement form: if/else chains, loops with break and continue, switch
+ * (dense, sparse, negative, unsigned, long, fallthrough, default in the middle, no
+ * default, nested), goto forward, backward and into a block, labels in runs, empty
+ * statements, block-scope declarations re-initialized on every pass. */
+#include "runtest.h"
+
+static int classify(int x)
+{
+    if (x < 0)
+        return -1;
+    else if (x == 0)
+        return 0;
+    else if (x < 10)
+        return 1;
+    else if (x < 100)
+        return 2;
+    else
+        return 3;
+}
+
+static int dense(int x)
+{
+    switch (x) {
+    case 0: return 10;
+    case 1: return 11;
+    case 2: return 12;
+    case 3: return 13;
+    case 4: return 14;
+    case 5: return 15;
+    case 6: return 16;
+    case 7: return 17;
+    case 8: return 18;
+    case 9: return 19;
+    }
+    return -1;
+}
+
+static int sparse(long x)
+{
+    switch (x) {
+    case -1000000000000L: return 1;
+    case -5: return 2;
+    case 0: return 3;
+    case 77: return 4;
+    case 1000: return 5;
+    case 65536: return 6;
+    case 2147483647L: return 7;
+    case 2147483648L: return 8;
+    case 9000000000000000000L: return 9;
+    default: return 0;
+    }
+}
+
+static int fallthrough(unsigned x)
+{
+    int r = 0;
+
+    switch (x) {
+    case 4000000000u:
+        r += 1000;
+        /* fall through */
+    case 1:
+        r += 1;
+        /* fall through */
+    default:
+        r += 10;
+        /* fall through */
+    case 2:
+        r += 100;
+        break;
+    case 3:
+        r = -3;
+    }
+    return r;
+}
+
+static int no_default(char c)
+{
+    int r = 5;
+
+    switch (c) {
+    case 'a': r = 1; break;
+    case 'z': r = 26; break;
+    case -1: r = -1; break;
+    }
+    return r;
+}
+
+static int nested(int a, int b)
+{
+    switch (a) {
+    case 1:
+        switch (b) {
+        case 1: return 11;
+        case 2: break;
+        default: return 19;
+        }
+        return 12;
+    case 2:
+        for (;;) {
+            switch (b) {
+            case 0: continue;
+            default: break;
+            }
+            break;
+        }
+        return 20 + b;
+    }
+    return 0;
+}
+
+static int loops(int n)
+{
+    int i, j, s = 0;
+
+    for (i = 0; i < n; i++) {
+        if (i % 3 == 0)
+            continue;
+        for (j = 0; j < i; j++) {
+            if (j == 4)
+                break;
+            s += j;
+        }
+    }
+    i = 0;
+    while (i < n) {
+        i += 2;
+        if (i == 6)
+            continue;
+        s += i;
+    }
+    do {
+        s -= 1;
+    } while (--i > 0);
+    do
+        s *= 2;
+    while (0);
+    for (i = 0;; i++) {
+        if (i == 5)
+            break;
+    }
+    return s + i;
+}
+
+static int gotos(int n)
+{
+    int s = 0;
+
+again:
+    s += n;
+    if (--n > 0)
+        goto again;
+    goto skip;
+    s = -1000;
+skip:
+    {
+        int k = 3;
+
+        if (s > 1000)
+            goto inner;
+        s += k;
+inner:
+        s += 1;
+    }
+    return s;
+}
+
+static int block_init(void)
+{
+    int i, s = 0;
+
+    for (i = 0; i < 4; i++) {
+        int x = 10;
+        int y[3] = { 1 };
+
+        x += i;
+        y[2] += i;
+        s += x + y[0] + y[1] + y[2];
+    }
+    return s;
+}
+
+static int many_cases(int x)
+{
+    switch (x) {
+    case 100: case 101: case 102:
+        return 1;
+    case 200:
+    lbl:
+    case 201:
+        return 2;
+    case 300:
+        goto lbl;
+    }
+    return 0;
+}
+
+int main(void)
+{
+    int i;
+    static const long sv[] = { -1000000000000L, -5, 0, 77, 1000, 65536, 2147483647L,
+                               2147483648L, 9000000000000000000L, 3, -6, 2147483646L };
+
+    for (i = -2; i < 200; i += 37)
+        p_i("classify", classify(i));
+    for (i = -1; i < 11; i++)
+        p_i("dense", dense(i));
+    for (i = 0; i < 12; i++)
+        p_i("sparse", sparse(sv[i]));
+    p_i("ft0", fallthrough(0));
+    p_i("ft1", fallthrough(1));
+    p_i("ft2", fallthrough(2));
+    p_i("ft3", fallthrough(3));
+    p_i("ft4e9", fallthrough(4000000000u));
+    p_i("nd_a", no_default('a'));
+    p_i("nd_z", no_default('z'));
+    p_i("nd_m1", no_default(-1));
+    p_i("nd_x", no_default('x'));
+    p_i("nested11", nested(1, 1));
+    p_i("nested12", nested(1, 2));
+    p_i("nested13", nested(1, 3));
+    p_i("nested25", nested(2, 5));
+    p_i("nested30", nested(3, 0));
+    p_i("loops", loops(10));
+    p_i("gotos", gotos(5));
+    p_i("block_init", block_init());
+    p_i("many101", many_cases(101));
+    p_i("many201", many_cases(201));
+    p_i("many300", many_cases(300));
+    p_i("many999", many_cases(999));
+    ;
+    {
+    }
+    return 0;
+}

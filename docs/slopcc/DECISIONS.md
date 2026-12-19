@@ -586,6 +586,241 @@ agent.*
   constant expressions are computed in 14e. `make check` gains `slopcc-sema-test`,
   `slopcc-sema`, `slopcc-sema-diff` and `slopcc-sema-fuzz`.
 
+## D-140 — slopcc's code generation for integer and pointer code (Stage 8 #14d)
+
+*The number was given by the managing agent (the block D-110 to D-139 is no longer
+reserved for the compiler; D-113 explains).*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: x86-64 AT&T assembly text, the System V ABI, a static
+  non-PIE `ET_EXEC` link, plain C17 without floating point in slopcc's own code); the
+  numbered choices below await the owners.
+- **Problem:** sub-item 14d must turn the analysed tree of 14c into assembly that GNU
+  `as` assembles and that links and runs with GCC-compiled code and sloplibc, for all
+  of C17's integer and pointer code, correctly at any nesting depth and frame size,
+  without crashing on any program the analysis accepts (undefined behaviour included),
+  in bounded memory, and leave room for floating point (14e), the rest of the ABI
+  (14f), an assembler of its own (14g), trap instrumentation (14k), optimisation (14l)
+  and self-hosting (14m).
+- **Options considered:** generating assembly straight from the tree (no place for
+  14k's checks or 14l's transformations; rejected) against an IR (chosen); an SSA IR
+  (phi nodes and their removal before any optimisation exists; rejected for now)
+  against a three-address IR on virtual registers that may be assigned more than once
+  (chosen; 14l can build SSA from it); a register allocator now (correctness first;
+  rejected, 14l) against a home in the frame for every virtual register (chosen); one
+  pass that writes as it goes (a refusal late in the file leaves partial output) against
+  two passes, the first only collecting errors (chosen).
+- **Choice:**
+  - Pipeline: analysed tree → IR, one function at a time, in its own capped arena,
+    checked by `ir_check` → x86-64 AT&T text → the output file; static data from
+    initializer pieces in `.byte`/`.zero`/`.quad`. Details: README §10.
+  - IR: `i32` and `i64` virtual registers holding canonical values (narrow types
+    extended by their signedness, `_Bool` 0 or 1); explicit extension and truncation;
+    memory through frame slots, symbols or an address register plus an offset; branches
+    for `&&`, `||` and conditions; a `switch` by binary search over sorted cases.
+  - Back end: every IR instruction loads its operands into scratch registers and stores
+    its result to the vreg's home; `%rbp` frames aligned to 16; no other callee-saved
+    register used; `%rip`-relative symbols, `call sym`, `call *%r11`.
+  - Calling convention: System V for scalars, more than six arguments on the stack,
+    `%rsp` aligned to 16 at every call; small integers and `_Bool` extended to 32 bits
+    when passed and extended again from their declared width when received or
+    returned.
+  - The contract with the assembler is README §10 "What slopcc emits": one spelling per
+    instruction, explicit size suffixes, no macros, no conditionals, no CFI, no symbol
+    arithmetic beyond `symbol±N`, `.note.GNU-stack` at the end.
+  - Refused with "not supported yet" and the sub-item: README §10 "The border".
+  - Tests: README §10 "Tests"; `make check` runs `slopcc-run-test`,
+    `slopcc-codegen-test`, `slopcc-codegen-fuzz` (10,000 programs) and
+    `slopcc-codegen-sources`.
+- **The agent's choices, awaiting the owners** (each built in its most conservative
+  reading, with its alternatives; none blocks 14e or 14f):
+  1. **The driver.** `-S` writes `BASE.s` in the current directory (GCC's convention);
+     `-o -` writes a file named `-` (GCC writes standard output); `-c` and linking are
+     refused with a usage error naming `slopas`/`slopld` (14g, 14h). The output is
+     opened only when its first byte is written, after the first pass has found every
+     refusal, error and limit, so a program that fails to compile neither creates,
+     truncates nor removes anything. A failed write (a full disk, a closed pipe) leaves:
+     a regular file this run created removed (only while its name is still that file),
+     an existing regular file empty (it was truncated when opened), a device or pipe
+     with what was written before the failure; status 1 and a "cannot write" message.
+     Alternatives: (a) as now; (b) let `-c` run the host's GNU `as` until `slopas`
+     exists (an external tool that a Slopinux system would not have; it would also blur
+     criterion 12's "slopcc's tools only"); (c) `-S` without `-o` writes to standard
+     output; (d) `-o -` writes to standard output, as GCC does; (e) write a temporary
+     file next to the output and rename it at the end, so that a write error keeps an
+     existing file whole (but a symbolic link would be replaced by a file, and the
+     file's owner and mode would be lost).
+  2. **An output file that is the input file** (by name or as another name of the same
+     file) is refused in every mode, `-E`, `--dump-tree` and `--dump-types` included
+     (before 14d, `slopcc -E -o x.c x.c` overwrote the source). Alternatives: (a) as
+     now; (b) refuse only the same name; (c) allow it, as GCC does.
+  3. **Structure copies never call `memcpy`.** Whole-structure assignment and
+     initialization from a structure value use `rep movsb`, zeroing uses `rep stosb`,
+     so slopcc's output calls no function the source does not call. Alternatives:
+     (a) as now; (b) call `memcpy`/`memset` above some size, as GCC does (sloplibc
+     provides them, AGENTS.md §3); (c) unrolled moves for small sizes and `rep` above.
+  4. **`%al` is set to 0 for calls through a function type without a prototype**
+     (`movl $0, %eax`), the number of vector registers a variadic callee would read.
+     Calling a variadic function that way is undefined (C17 6.5.2.2p6), so this is
+     only defensive. Alternatives: (a) as now; (b) set it for no call (GCC sets it for
+     unprototyped calls too); (c) set it for every call.
+  5. **Narrow arguments are extended to 32 bits on both sides**: slopcc extends
+     `char`, `short` and `_Bool` arguments it passes (the de-facto convention GCC
+     follows and Clang relies on) and does not rely on it when receiving. Alternatives:
+     (a) as now; (b) the ABI's minimum (pass the low bits, trust nothing).
+  6. **C99 inline definitions are not emitted** (external linkage, all file-scope
+     declarations `inline`, none `extern`; C17 6.7.4p7): another translation unit must
+     provide the external definition, as with GCC `-std=c17`. A block-scope `extern`
+     declaration does not make the definition external (6.7.4p7 counts file-scope
+     declarations only); GCC 16 emits the function when such a declaration comes
+     before the definition (`tests/slopcc/test_codegen.py`, "choices"). Alternatives:
+     (a) as now; (b) emit them as local functions; (c) count block-scope declarations
+     as GCC does.
+  7. **Automatic objects aligned to more than 16 bytes are refused**, declared ones and
+     compound literals alike (the frame is aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
+     frame in such functions (`andq $-N, %rsp` after the frame pointer).
+  8. **`_Thread_local` objects were refused** until 2026-12-19, when no Slopinux source
+     used them. The owners' decision in D-200 replaces this choice: items 23 to 27
+     below.
+  9. **Functions get no `.size` and no alignment directive**: `.size f, .-f` needs
+     symbol arithmetic and `.p2align` needs NOP fill in the assembler (14g), and
+     neither changes what a program does (symbol sizes matter to debuggers and
+     `nm -S` only). Alternatives: (a) as now; (b) emit both and require them of
+     `slopas`.
+  10. **String literals are not merged**: each is its own `.Lstr` object in `.rodata`
+      (C17 6.4.5p7 allows either). Alternatives: (a) as now; (b) merge identical
+      literals within a translation unit; (c) GCC's mergeable string sections, which
+      the assembler and linker would have to support.
+  11. **Limits** (README §10 "Limits"): 256 MiB of IR per function, 2^24 virtual
+      registers and a 2^30-byte frame per function, 2^31 bytes per initializer run or
+      string literal; each a located error. Alternatives: (a) as now; (b) larger limits
+      with 64-bit displacements (`movabsq` address arithmetic) for frames above 2^31.
+  12. **A static initializer that overwrites part of an address constant is refused**
+      (ELF has no relocation for part of an address). Alternatives: (a) as now; (b)
+      accept it when the result can be computed (never, in general). Since 14c's fix of
+      overriding initializers (fourth 14c round, merged in `2d3998bf`) no program
+      reaches it: a static object's elements never overlap, and the old example
+      `union { int *p; char c[8]; } v = { .p = &x, .c[1] = 2 };` now drops `.p` when
+      `.c` is chosen, as GCC does (`tests/slopcc/run/overrides.c.in`); the check stays
+      as a guard.
+  13. **Order of evaluation** (unspecified in C, C17 6.5p3; visible to programs with
+      side effects in more than one operand): call arguments left to right after the
+      function designator; simple and structure assignment evaluate the right operand
+      before the left; compound assignment and `++`/`--` evaluate (and load) the left
+      operand before the right. Alternatives: (a) as now; (b) arguments right to left,
+      as GCC often does; (c) left operand first everywhere.
+  14. **Tentative definitions are ordinary `.bss` definitions** (local or global), never
+      COMMON symbols (GCC's `-fno-common`, its default since GCC 10): two units that
+      both have `int x;` fail to link. Alternatives: (a) as now; (b) `.comm` symbols,
+      which the assembler and linker (14g, 14h) would then have to support.
+      *Corrected 2026-12-19 (maintainer's review):* an object, tentative or initialized,
+      gets the strictest alignment that any of its declarations in the translation unit
+      asks for (C17 6.7.5p6-p7), as with GCC: also a declaration between others, after
+      the definition, or a block-scope `extern` one. Before, only the first and the
+      latest file-scope declaration counted, so `extern int x; _Alignas(64) int x;
+      extern int x;` lost its 64.
+  15. **Every `static` function is emitted, used or not, `static inline` ones
+      included** (GCC drops unused `static inline` functions even at `-O0`): an unused
+      `static inline` function that calls something undefined makes the link fail
+      (such a program is invalid, C17 6.9p5; no Slopinux source does it, but every
+      unit including `sys/socket.h` carries the `slop_cmsg_*` functions). Alternatives:
+      (a) as now; (b) emit a `static` function only when it is referenced (from code,
+      an initializer or another emitted function).
+  16. **Bit-fields are accessed in exactly the bytes that hold them** (1 to 5); a unit
+      of 3 or 5 bytes is two accesses (2 + 1, 4 + 1 bytes), `volatile` bit-fields
+      included, where GCC accesses the declared type's width. What is an access to a
+      volatile object is implementation-defined (C17 6.7.3p8). Alternatives: (a) as now;
+      (b) the declared type's width where the structure's layout allows it, as GCC.
+  17. **Accesses to volatile objects** (implementation-defined, C17 6.7.3p8; compared
+      with GCC 16 `-O0`): volatile structures are copied and zeroed with `rep movsb` /
+      `rep stosb` (byte accesses; GCC uses 8- and 4-byte moves); the value of an
+      assignment to a volatile scalar is the value stored, not read again (as GCC); the
+      value of an assignment to a volatile structure is read again from it (`(vs =
+      vt).b` reads `vs.b`; GCC uses its own copy); a volatile scalar as an expression
+      statement (`v;`) is read, a volatile structure (`vs;`) is not (both as GCC).
+      Alternatives: (a) as now; (b) copies of volatile structures in the widest
+      aligned accesses, and no second read after a structure assignment, as GCC.
+  18. **Sections**: a `const` object goes to `.rodata` even when all its bytes are zero
+      (`.zero N`); any other object whose bytes are all zero, explicitly initialized or
+      not, goes to `.bss`, `const volatile` ones included; other objects go to `.data`,
+      `const volatile` ones included; only the object's own top-level qualifiers count
+      (a `const` structure with a `volatile` member goes to `.rodata`, as with GCC).
+      Alternatives: (a) as now; (b) GCC 16's placement, which puts `const volatile`
+      objects in `.rodata` like every other `const` one.
+  19. **Block-scope static objects, string literals and file-scope compound literals
+      have `.L` names**, which the assembler keeps out of the symbol table (GCC names
+      block-scope statics `x.0`, local symbols that `nm` and debuggers see).
+      Alternatives: (a) as now; (b) local symbols named after the object.
+  20. **An automatic aggregate with an initializer is zeroed whole with `rep stosb`
+      before its elements are stored**, even when every byte is initialized.
+      Alternatives: (a) as now; (b) zero only the bytes no element covers (gaps,
+      padding, the tail), as GCC.
+  21. **`__func__` exists only in functions that use it** (C17 6.4.2.2 declares it in
+      every function; no program can tell the difference). Alternatives: (a) as now;
+      (b) emit it for every function.
+  22. **Floating and `__int128` types where no such value is computed**: pointers to
+      them (arithmetic and differences included), copies of structures holding them
+      through pointers, `sizeof`/`_Alignof` and zero-initialized static objects are
+      compiled; an automatic object holding such a value at any depth (declared or a
+      compound literal; also an otherwise integer structure with a `double` member) is
+      refused like the values themselves ("floating-point code" for 14e, "`__int128`
+      arithmetic" for 14f), so that 14e and 14f lay out their frame slots. 14e and 14f
+      lift these refusals in `cg_auto_object()` (`cgen.c`). Alternatives: (a) as now;
+      (b) also refuse every use of such types (pointers, copies), which no correct code
+      needs; (c) accept automatic objects too, sized and aligned by type (correct
+      already, as 14d did before the review).
+
+  Items 13 to 22 were added after the first independent review of 14d, which found
+  them in the code; their behaviour was not changed, only checked against C17 and GCC
+  and pinned by tests (`tests/slopcc/test_codegen.py`, "choices", and the refusal
+  cases), except item 22, which refuses automatic objects that 14d had compiled.
+- **Why:** an IR with canonical values makes every C conversion explicit and gives 14k
+  and 14l a place to work; homes for every value make the code correct at any depth
+  without a register allocator; two passes guarantee no partial output; GCC is the oracle
+  for everything the ABI leaves open, and the tests compare with it in both directions.
+- **Consequences:** slopcc compiles 89 of the 314 real-source runs as they are (2026-12-13, after the merge with `main`); the
+  others wait for 14e and 14f (README §10 "Real sources"). The generated code is large
+  and slow (a load and a store around every IR operation, every value through memory), which
+  14l is to improve and measure. The assembler (14g) must accept exactly README §10
+  "What slopcc emits".
+- **The agent's choices for the thread features (D-200), awaiting the owners** (the
+  owners decided the local-exec model and which features; items 24 to 27 are the details
+  left open, each built in its most conservative reading):
+  23. *Not a choice, decided by the owners (2026-12-16, D-200 owner decision 1); the number
+      is kept.* **Every thread-local object is accessed with the local-exec model**, static
+      or external, so also one defined in another translation unit (`%fs:x@tpoff`,
+      `R_X86_64_TPOFF32`). Nothing of it is open. For comparison: GCC's non-PIC code uses
+      the initial-exec model (`x@gottpoff(%rip)`) for an object it sees only declared, so
+      the two outputs differ there; both are right in a static executable, the only kind
+      Slopinux links.
+  24. **Thread-local objects go to `.tdata` or, without nonzero contents, to `.tbss`**,
+      `const` or not, and a tentative-looking definition is an ordinary one there, never a
+      COMMON symbol. They are written `.type x, @object` as GCC writes them; the assembler
+      makes the symbol `STT_TLS` because of the section's flag `T`. A block-scope one has a
+      `.Ls` name like a block-scope static (item 19), but because the relocation names the
+      symbol, the assembler keeps that `.L` name in the symbol table. Alternatives: (a) as
+      now; (b) a name without `.L`.
+  25. **An `=` to an atomic object is `xchg` with memory**, which needs no `lock` prefix and
+      orders the store before every later load; a read is an ordinary `mov`. C17 6.2.6.1p9
+      makes both sequentially consistent. GCC 16 does the same at `-O2`. Alternatives: (a) as now;
+      (b) `mov` followed by `mfence`.
+  26. **The initializer of an automatic atomic object is stored with `mov`**: C17 7.17.2.1p2
+      says that initialization is not atomic, and GCC does the same. Alternatives: (a) as
+      now; (b) `xchg` there too.
+  27. **A structure with atomic members is copied like any other** (`rep movsb`), not
+      atomically and not member by member: its own type is not atomic, and C17 6.2.6.1p9
+      covers only accesses to objects of atomic type. The copy races (5.1.2.4p25) with
+      another thread that writes a member of the source, and with one that reads or writes
+      a member of the destination, also when that thread's own access is atomic. C17 gives
+      such a program no meaning with any compiler, but the effect differs: GCC 16.2.1 copies
+      a 24-byte structure with moves of 8 bytes (`-O0`) or 16 and 8 (`-O2`), so a member
+      happens to be moved by one instruction, while `rep movsb` promises nothing about the
+      size of its accesses: another thread may see a member half copied. (Nobody has
+      observed that here.) No source copies such a structure: the only one with an atomic
+      member in sloplibc, `struct slop_file`, is never copied whole (searched 2026-12-19).
+      Alternatives: (a) as now; (b) refuse to copy such a structure; (c) copy it member by
+      member, each atomic member with one access of its width.
+
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
 *D-140 is 14d's (the code generator) and D-141 14h's (the linker and archiver), both on

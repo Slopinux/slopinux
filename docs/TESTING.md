@@ -391,6 +391,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  The check itself is tested on small crafted files: clean (status 0), with hooks (1),
+  missing or unreadable (2), names that start with `-` and contain a space, and a file
+  named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
+  it must fail closed with status 2, never printing "no test-only hooks", when `grep`,
+  `sort` or `tr` is missing from `PATH` or exits with status 2 (twelve cases). The
+  unreadable case is skipped, with a SKIP line counted in the report, only when
+  `chmod 000` leaves the file readable (root, or a filesystem that does not enforce
+  modes such as the Docker Desktop bind mount).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
@@ -675,6 +683,37 @@ never end up in a runtime image, and the ELF audit enforces that.
   conversion, or an undefined shift under a unary operator, in an operand that is not
   evaluated); those are counted by class in its
   output.
+- `make slopcc-run-test`, `make slopcc-codegen-test`, `make slopcc-codegen-fuzz`, `make
+  slopcc-codegen-sources` (all part of `make check`; Stage 8 #14d, D-140,
+  docs/slopcc/README.md §10) — slopcc's code generator for integer and pointer code.
+  `slopcc-run-test` builds every program of `tests/slopcc/run/` twice, by `slopcc -S`
+  (slopcc-ubsan must give the same text) with GNU `as`, and by GCC with the project's
+  CFLAGS, links both against sloplibc and passes both through the ELF audit; both must
+  print exactly `NAME.out` and exit with the status its first line states. Every child runs
+  with core-size limit 0, and a program that does not end in 120 s is reported as timed out,
+  not with a status (`tests/slopcc/childrun.py`; a self-test, `test_run_selftest.py`, checks
+  both). `abi.c.in`
+  calls and is called by `abi.gcc.c.in`, always compiled by GCC: 1 to 12 arguments of
+  every integer and pointer type, extension of narrow arguments and return values,
+  callee-saved registers, and the stack alignment at calls, read directly by functions
+  written in assembly (Rosetta 2 does not fault on a misaligned `movaps`). slopcc
+  compiles with `RUNTEST_SLOPCC` defined, so a program can check a result where
+  slopcc's documented behaviour differs from GCC's against each compiler's own rule.
+  `slopcc-codegen-test` checks the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`
+  against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
+  `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
+  creates no output file and leaves an existing one alone), the driver (default output
+  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
+  name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
+  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
+  observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
+  `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
+  100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
+  with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
+  run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
+  with `slopcc -S` and its real options: each must compile
+  (same text from both builds, accepted by GNU `as`) or be refused with "not supported
+  yet" only; the refusals are counted by reason.
 - `make slopas-test`, `make slopas-diff`, `make slopas-fuzz` (all part of `make check`;
   Stage 8 #14g, D-142, docs/slopcc/README.md §11) — the assembler `slopas`.
   `slopas-test` runs, on `slopas` and `slopas-ubsan`, the instructions of
@@ -1168,6 +1207,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
   state skips the case (D-084).
+- `make httpfixture-test` (part of `make check`) — unit tests of
+  `answered_status()` in `tests/spam/httpfixture.py`, which the SPAM HTTP suites use to
+  tell whether an error message reports an HTTP status ("server answered 404", "the
+  server answered HTTP status 404"). Messages also carry addresses, so a port or
+  another number that contains the code (`127.0.0.1:40487`, `.../404/...`) must not
+  count, nor must a longer code (4040). It also scans every Python test under
+  `scripts/tests/` and `tests/` and fails on a bare substring test of a registered
+  HTTP status code (`"404" in message`, `"404" not in message`); counts such as `"256"`
+  are not status codes and pass.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
