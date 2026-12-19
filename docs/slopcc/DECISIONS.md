@@ -729,10 +729,11 @@ agent.*
       macro inside another macro is not seen. With `#define PAIR(x, y) x y`, `PAIR(a,)$N`
       is refused, where GCC writes `a $56`. A space before the `$` avoids the error.
       Alternative: carry that white space through argument substitution.
-  11. *Modes other than `-E`* (14b: `--dump-tree`) refuse a main file whose name ends in
-      `.S` before they read it: `only -E reads assembly source (.S): FILE` and the usage
-      text, exit status 2. Assembly is not C, and no mode assembles yet. Alternative:
-      read the file as C, whatever its name.
+  11. *Modes other than `-E`* (14b: `--dump-tree`; 14c: `-fsyntax-only`, `--dump-types`)
+      refuse a main file whose name ends in `.S` before they read it: `only -E reads
+      assembly source (.S): FILE` and the usage text, exit status 2. Assembly is not C,
+      and no mode assembles yet. Alternative: read the file as C, whatever its name. GCC
+      assembles a `.S` file even with `-fsyntax-only`.
 - **Why:** `$` is AT&T syntax for an immediate operand, so directly before a name it does
   not belong to the name. After a name it could, and there item 14's reason holds: slopcc
   reports it and does not split one word silently. The file name already says which
