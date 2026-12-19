@@ -9,12 +9,13 @@ the 14c branch merged in: `_Thread_local` objects with the local-exec model (`.t
 `__atomic_*` builtins, `__builtin_trap`, `__builtin_thread_pointer` and `__asm__` outside
 a function are refused for 14f. PASS in the `slopinux-dev:latest` container:
 `slopcc-run-test` (17 programs, 267 checks; the new `threads` runs four real threads),
-`slopcc-codegen-test` (645 checks), `slopcc-codegen-sources` (359 runs: 98 compiled, 260
-refused, 1 failed until 14c accepts the `volatile` operand in `tests/rust/optional-init.c`), `slopcc-codegen-fuzz` (4,000 of the 10,000 programs, the rest in CI),
+`slopcc-codegen-test` (645 checks), `slopcc-codegen-sources` (359 runs with `main` merged:
+98 compiled, 261 refused, 0 failed), `slopcc-sema` (359 runs of 318 sources),
+`slopcc-codegen-fuzz` (4,000 of the 10,000 programs, the rest in CI),
 `decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. After 14a's
 assembly input (D-214) came in through 14c: `-S` and `--dump-ir` refuse a `.S` file, and
 these suites again (400 fuzz programs), `slopcc-test` (422), `slopcc-diff` (359 runs, 318
-sources, 4 objects, with `main` merged), `slopcc-sema-test` (812) and `slopcc-sema-fuzz` (12,000 inputs). By
+sources, 4 objects, with `main` merged), `slopcc-sema-test` (836) and `slopcc-sema-fuzz` (12,000 inputs). By
 the owner's decision of 2026-12-19, `slopcc-run-test` runs its programs without core dumps
 and reports a time-out as a time-out (before: a `core` file could stay behind, and a
 program that hung looked like one killed by signal 1); the code generation fuzzer does the
