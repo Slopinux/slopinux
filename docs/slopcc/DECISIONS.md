@@ -842,7 +842,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       slot, without a message. Alternative: GNU's behaviour.
   31. (new) An input with one of the operators gives an object with the undefined global
       symbol `_GLOBAL_OFFSET_TABLE_`, as GNU `as` writes it, although no relocation
-      refers to it; slopld has to accept that. Alternative: leave it out, which ends the
+      refers to it; slopld ignores it when it is unused. Alternative: leave it out, which ends the
       byte equality of the symbol table for every such object.
   32. (new) `.tdata` and `.tbss` (or followed by `.…`) only with `"awT"` (`.tbss` with
       `@nobits`); without flags, or with `"aw"`, they are refused, where GNU `as`

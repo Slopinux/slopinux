@@ -1715,15 +1715,14 @@ Section order, symbol order, local commons, `.comment`, `.note.gnu.property` and
 omitted symbol table follow GNU `as` (D-142, "Objects"); so does leaving out an undefined
 `.weak` symbol that nothing refers to, also with `.type` or a visibility (`obj/weak-unused.s`;
 review of 2026-12-13). The ELF definitions are
-slopld's `slopcc/elf.h` (the same file as on the 14h branch, unchanged), slopas's
-additions are in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8`, `R_X86_64_DTPOFF64`,
-`R_X86_64_GOTTPOFF`, `R_X86_64_TPOFF32` and the GNU property note constants).
+slopld's `slopcc/elf.h` (the same file as on the 14h branch at `079f02a5`, unchanged),
+slopas's additions are in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8`,
+`R_X86_64_DTPOFF64` and the GNU property note constants).
 
 **Against what `slopld` accepts (14h: §12, the linker and archiver, and its part of §7;
 on the 14h branch at `ca13968c` that section was still numbered §10).** OS/ABI 0, ABI
 version 0, flags 0, no program headers, no `SHT_REL`, groups or `.eh_frame`:
-slopas meets these. TLS is in slopas's objects when the input has it (since 2026-12-19)
-and slopld at that commit refuses it; what 14h needs is in "Handoff". Locals are never undefined or common (an undefined `.L` symbol is an
+slopas meets these. slopld links thread-local objects since `079f02a5` ("Handoff"). Locals are never undefined or common (an undefined `.L` symbol is an
 error; `.local` commons are allocated in `.bss`). Differences, recorded for the owners
 (D-142 choices 7-9) and not changed on either side: `R_X86_64_8` and `R_X86_64_16`
 (`.byte sym`, `.value sym`) are written, slopld accepts only `64`, `PC32`, `PLT32`,
@@ -1817,7 +1816,8 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
 - `slopas-diff` after the merge with `main` that brought threads (2026-12-19): before the
   thread features 616 inputs (614 `gcc -S` runs, 2 `.S` files), 37 of them refused; with
   them PASS, 618 inputs (614 `gcc -S` runs, the 4 `.S` files), all the same, 595,644
-  instructions, 8,667,031 bytes (207 s). `sigreturn.S` and `thread-start.S` go through
+  instructions, 8,667,031 bytes (207 s); after the merge of 14c at `0a2ea394`: 619
+  inputs, all the same, 599,851 instructions, 8,691,800 bytes (194 s). `sigreturn.S` and `thread-start.S` go through
   `gcc -E` there, not `slopcc -E`: they write `$SLOP_SYS_clone`, and slopcc refuses a `$`
   next to an identifier (§1 item 14). The test says so in a `NOTE` line and takes
   slopcc's output once slopcc accepts them.
@@ -2003,11 +2003,14 @@ removed a test that could never be false; the test is gone from the source.
 
   `lock` and its instruction are one statement (no `;` or new line between). All sizes
   `b w l q` are accepted. Do not write a thread-local symbol without an operator.
-- **Thread-local storage for slopld (14h).** To link these objects: sections with
-  `SHF_TLS` (`.tdata`, `.tbss`), a `PT_TLS` segment, `STT_TLS` symbols, and
-  `R_X86_64_TPOFF32` (23). GCC's objects also need `R_X86_64_GOTTPOFF` (22), and
-  `optional-init.c` `R_X86_64_DTPOFF64` (17). An undefined `_GLOBAL_OFFSET_TABLE_` that no
-  relocation refers to must not be an error: GNU `as` writes it too.
+- **Thread-local storage and slopld (14h at `079f02a5`).** What slopld requires was checked
+  on slopas's output and is what GNU `as` writes: `TPOFF32` and `GOTTPOFF` name the
+  `STT_TLS` symbol itself, never the section symbol; undefined symbols used with an
+  operator are `STT_TLS`; `@gottpoff` has addend -4 on a `movq` or `addq`; `.tdata*` is
+  `PROGBITS` and `.tbss*` `NOBITS`, both with exactly the flags `awT`; the undefined
+  `_GLOBAL_OFFSET_TABLE_` is there, and slopld ignores it when nothing refers to it.
+  slopld refuses `R_X86_64_DTPOFF64` (only `tests/rust/optional-init.c` has it, which
+  rustc's linker links).
 - **For the code generator (14d-14f):** keep to the subset above; a new mnemonic or
   operand form needs a row in `slopcc/astab.c` (written from the manuals), a line in
   `tests/slopcc/as/encode.txt`, a run of `tests/slopcc/slopas_rows_gen.py` (it rewrites

@@ -2552,8 +2552,10 @@ symbols and the TLS relocations as GNU `as` does (427 table rows). `sigreturn.S`
 refuses their `$SLOP_SYS_clone` (strictness, docs/slopcc/README.md §1 item 14: open for
 the owners). One suite at a time: `slopas-test` PASS (6,862 checks, also against GNU
 `as`), `slopas-diff` PASS (618 inputs, 595,644 instructions, 8,667,031 bytes, all the
-same), `slopas-fuzz` PASS (10,000 programs the same as GNU `as`, 424 of 424 rows, 17 of
-17 forms; 12,000 UBSan inputs). slopld does not link thread-local objects yet (14h).
+same; 619 inputs and 599,851 instructions after the merge of 14c at `0a2ea394`),
+`slopas-fuzz` PASS (10,000 programs the same as GNU `as`, 424 of 424 rows, 17 of 17
+forms; 12,000 UBSan inputs), `decisions-check` and `object-deps-test` PASS.
+slopld links thread-local objects since `079f02a5` (14h), whose `slopcc/elf.h` this branch now carries.
 Two older differences from GNU `as`, found on the way and not changed: a relocation to a
 numeric label with an addend in a mergeable section (`1b+1`) loses its symbol, and
 `_GLOBAL_OFFSET_TABLE_` named in the input gets `PC32`/`32`/`64` instead of the `GOTPC`
