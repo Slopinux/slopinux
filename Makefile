@@ -437,7 +437,9 @@ SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/sour
                    $(OBJ)/slopcc/sdecl.o $(OBJ)/slopcc/sstmt.o $(OBJ)/slopcc/tdump.o \
                    $(OBJ)/slopcc/ir.o $(OBJ)/slopcc/irdump.o $(OBJ)/slopcc/cgen.o \
                    $(OBJ)/slopcc/lexpr.o $(OBJ)/slopcc/lmem.o $(OBJ)/slopcc/lstmt.o \
-                   $(OBJ)/slopcc/ldata.o $(OBJ)/slopcc/x86.o $(OBJ)/slopcc/asmout.o
+                   $(OBJ)/slopcc/ldata.o $(OBJ)/slopcc/x86.o $(OBJ)/slopcc/asmout.o \
+                   $(OBJ)/slopcc/l128.o $(OBJ)/slopcc/abi.o $(OBJ)/slopcc/lbuiltin.o \
+                   $(OBJ)/slopcc/lasm.o
 SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
 SLOPCC := $(BIN)/slopcc
 SLOPCC_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_OBJS))
@@ -713,7 +715,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
-        slopcc-run-test slopcc-float-consts
+        slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPFETCH) $(SLOPFETCH_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -3254,6 +3256,21 @@ slopcc-run-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    $(PYTHON) tests/slopcc/test_run.py
 
+# The ABI matrix (14f, README §14): generated calls covering every argument and
+# return class, by value and variadic, between slopcc- and GCC-compiled code in both
+# directions, the values checked at run time.
+slopcc-abi-matrix: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
+	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
+	    $(PYTHON) tests/slopcc/abi_matrix.py
+
+# 14e's second acceptance test, which needed 14f (README §13, §14): libc-test linked
+# against sloplibc with its maths and printf compiled by slopcc, and run.
+slopcc-libc-math: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(LIBC_TEST_OBJS)
+	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" LDFLAGS="$(LDFLAGS)" \
+	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
+	    LIBC_TEST_OBJS="$(LIBC_TEST_OBJS)" $(PYTHON) tests/slopcc/libc_math.py
+
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
@@ -3332,7 +3349,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
        slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
-       slopcc-float-consts \
+       slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
        .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 

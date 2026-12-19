@@ -913,3 +913,217 @@ reserved for the compiler; D-113 explains).*
   for `x == 0` where C17 F.9.2 requires `+0.0`; the fuzzer sends a subtraction with a
   constant left operand through a volatile helper and otherwise observes the sign of
   zeros (README §13 "Tests").
+
+## D-144 — slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f)
+
+*The number was given by the managing agent.*
+
+- **Date:** 2026-12-13 · **Status:** agent decision (engineering design inside the
+  owners' decisions of D-095, D-140 and D-143: the System V x86-64 ABI, no libgcc, no
+  `memcpy`/`memset` calls introduced by the compiler, `_Thread_local` unsupported,
+  function sizes unchanged, the contract with the assembler of README §10); the
+  numbered choices below are the agent's and await the owners.
+- **Problem:** sub-item 14f must compile variadic definitions and calls, structures and
+  unions passed and returned by value (interoperating with GCC both ways), the rest of
+  the calling convention, `__int128` with every operation and conversion and no libgcc,
+  every `__builtin_*` the sources use and their `__asm__` statements (README §14).
+- **Options considered:** for `__int128`, a back-end type with its own instruction
+  forms for every operation (many new forms for the assembler) against lowering every
+  operation to 64-bit IR on the halves right where it is built (chosen: the back end
+  only moves 16 bytes and gains one instruction, `mulq`); for division and the floating
+  conversions, helper functions in sloplibc (a runtime dependency of every program
+  using `__int128`, and libgcc's names would be tempting) against inline code (chosen,
+  choice 1). For structures by value, a register-class aggregate kept in vregs (new
+  IR forms for partial values) against copying it through a frame slot that the
+  registers are loaded from and stored to (chosen: the existing memory forms only).
+  For `__asm__`, a general constraint solver against exactly the subset the sources
+  use plus its obvious neighbours (chosen; the rest is refused, choice 8).
+- **Choice:** as README §14 describes, with these choices of the agent:
+  1. **`__int128` division and remainder are inline** (a 64-bit `div` when it is
+     enough, otherwise restoring long division in 128 steps; signed on the magnitudes),
+     with no helper function. Alternatives: (a) as now; (b) a slopcc helper in
+     sloplibc (smaller code, one runtime dependency); (c) libgcc-compatible names in
+     sloplibc (`__udivti3`, ...; would also let GCC-compiled code use them).
+  2. **Conversions between `__int128` and the floating types are inline** (integer
+     rounding to nearest even, then an exact conversion and a power-of-two scale;
+     the other way by truncating the value scaled by 2^-64). Alternatives: (a) as now;
+     (b) helpers as in 1 (b) or (c).
+  3. **The overflow builtins with a 128-bit operand or result are refused** (not
+     supported yet; no source has one). Alternatives: (a) as now; (b) implement them
+     with 256-bit intermediate values.
+  4. **`__builtin_memcpy` is inline**, never a call of `memcpy`, in line with D-140's
+     rule for structure copies (GCC calls `memcpy` for a variable size): `rep movsb`,
+     or for a constant size up to 16 the loads and stores of choice 15.
+     Alternatives: (a) as now; (b) call `memcpy` (smaller code; a call introduced by
+     the compiler, against the owners' rule).
+  5. **`__builtin_unreachable` emits nothing** (control does not reach it; with
+     nothing after it the function's code simply ends). Alternatives: (a) as now;
+     (b) `ud2` (needs a new instruction form; 14k's trap instrumentation decides that).
+  6. **`__builtin_clz` and `__builtin_ctz` of 0 are left undefined** (C and GCC leave
+     them undefined; slopcc gives whatever `bsr`/`bsf` leave). Alternatives: (a) as
+     now; (b) define them as the width (needs a test and a branch).
+  7. **Structures by value go through frame slots.** A register-class argument is
+     copied into a slot of its size rounded up to eightbytes and loaded from it; a
+     MEMORY argument is copied by the call sequence from the object to the stack with
+     `rep movsb` after every argument has been evaluated (C17 6.5.2.2p10 leaves the
+     order open: an argument that changes the object is unsequenced or indeterminately
+     sequenced with its lvalue conversion); a result always lands in a fresh
+     temporary, never directly in the destination. Alternatives: (a) as now; (b) copy
+     MEMORY arguments into temporaries while evaluating them (one more copy); (c) pass
+     the destination as the hidden pointer when it cannot alias (fewer copies, needs
+     alias analysis, 14l).
+     *Added in the review round:* the reasoning above covers an argument that is an
+     lvalue (or a comma or `?:` result naming one), where either value is allowed. It
+     does not cover an assignment expression: in `f(x = mk(1), g())`, where `g` writes
+     `x.a[0] = 999`, the argument's value is the value stored (C17 6.5.16p3), so it is 1
+     whichever way the calls are ordered, but slopcc passes `x`'s address and copies at
+     the call, after `g`, and passes 999. Measured (2026-12-13, GCC 16.2.1 `-O0` and
+     `-O2`, the same values): `f(x = mk(1), g())` slopcc 999, GCC 1 (GCC evaluates the
+     arguments from right to left, so `g` runs first); `h(g(), x = mk(2))` slopcc 2,
+     GCC 999 (GCC defers the copy the same way); `f(x, g())`, `f((0, x), g())` and
+     `f(c ? x : y, g())` both 999 (either value allowed). The standard fixes no
+     evaluation order in any of these, and GCC has the same deferral in the mirrored
+     order, so the code is unchanged; alternative (b) is the fix if the owners want the
+     assignment case to give the stored value.
+  8. **The `__asm__` subset** of README §14: the constraints `a c d S D r x t m`, a
+     matching digit, `= + &`; the clobbers `memory`, `cc`, caller-saved registers;
+     `%N`, `%[name]`, `%%`; operands written by size; no `#APP` comments; an empty
+     template line writes nothing. Refused: other constraints and alternatives, operand
+     modifiers, callee-saved clobbers (slopcc saves only `%rbp`), x87 stack clobbers
+     (choice 16), bit-field and `__int128` operands, more operands than free registers.
+     Alternatives: (a) as now; (b) a larger subset when a source needs it.
+     **Decided by the owners (2026-12-13, relayed by the project member who forwards
+     their decisions):** "In `__asm__`, slopcc refuses a 32-bit register used as an
+     address register, with a clear error; the run test that does it is changed to a
+     64-bit operand. The assembler is not taught 32-bit addressing." Built as: a
+     general-register operand substituted inside parentheses of the template (a base
+     or index register of a memory reference: `1(%1)`, `(%1,%2,4)`, `(,%1,1)`,
+     `%[name]` there) whose register is narrower than 64 bits (32, 16 or 8) is an error
+     at the operand, "__asm__ operand N, a register of W bits, is a base or index
+     register of a memory reference in the template (decided: only 64-bit address
+     registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)". The
+     template's parentheses are counted on each line (a newline or `;` ends one);
+     nothing else of its text is parsed. A narrow register operand outside
+     parentheses (`movl %1, %0`) and an `m` operand (an address slopcc forms itself,
+     always with 64-bit registers) are unchanged. Text the template writes literally,
+     such as `(%%ecx)`, is passed through as before and is the assembler's to refuse.
+     `run/asm`'s `leal 1(%1), %0` now has a `long` operand (`leal 1(%rcx), %eax`). No
+     source uses a narrow address register; after the change no memory reference in
+     the emitted assembly of the run tests, the ABI matrix or the real sources has a
+     narrow base or index register (README §14).
+  9. **A variadic function always saves `%xmm0`-`%xmm7`** in its register save area
+     (8 bytes each, `movsd`), without GCC's `testb %al, %al` guard. Alternatives: (a) as
+     now (one code path, no new instruction; costs eight stores per call); (b) the
+     guard (a `testb` and a branch: new forms).
+  10. **`%al` is the exact number of vector registers a variadic call uses** (as for
+      calls without a prototype, D-143 choice 8). Alternatives: (a) as now; (b) always
+      8 (an upper bound the ABI allows).
+  11. **An eightbyte with no member is NO_CLASS and takes no register** (a 16-byte
+      structure aligned to 16 whose second eightbyte is padding goes in one register),
+      as GCC does (`SA16`, `SA16d` in the ABI matrix). Alternatives: (a) as now; (b)
+      pass it in two registers (disagrees with GCC).
+  12. **A member at an unaligned offset (a `packed` structure) makes the aggregate
+      MEMORY**, as the ABI's step 1 reads and as GCC does (`Spk5`, `Spk9`, `Spkd` in
+      the matrix; `Spk8`, packed but aligned, stays INTEGER). Alternatives: (a) as now;
+      (b) classify by bytes.
+  13. **Structures aligned to more than 16 bytes by value are refused** (no source
+      has one; their stack slots would need more than the 16-byte frame alignment of
+      D-140). Alternatives: (a) as now; (b) support them with a realigned frame.
+  14. **The test oracle avoids libgcc.** GCC compiles `__int128` division and the
+      floating conversions into libgcc calls, which no Slopinux program may link: the
+      GCC build of `run/int128` uses reference implementations written in the test
+      (`#ifndef RUNTEST_SLOPCC`), whose output was checked in Python, and the fuzzer
+      does not generate these operations. Alternatives: (a) as now; (b) a test-only
+      link of GCC builds with libgcc (outside the ELF audit; a host binary never put in
+      an image).
+
+  *Added in the review round (2026-12-13): choices the code made that this record did
+  not list, and two new ones.*
+
+  15. **Copies of a constant size up to 16 bytes are loads and stores** of 8, 4, 2 and
+      1 bytes through `%rax` at increasing offsets (structure copies, and a
+      `__builtin_memcpy` whose size is a constant expression); larger ones, sizes known
+      only at run time and copies from or to a volatile structure stay `rep movsb`
+      (D-140 choice 17 unchanged). Cause: libc-test's debug-allocator build compiled by
+      slopcc took 141 s under `qemu-x86_64` against 35 s for `gcc -O0`, the 8-byte
+      `__builtin_memcpy` in `debug_poison_check` being a `rep movsb` of 8 bytes (the
+      14i review). 16 is the largest register-class aggregate, so every structure
+      passed or returned in registers and every 8-byte word copy is covered, while a
+      copy grows by at most 8 instructions (15 bytes: 8 + 4 + 2 + 1); only forms of §10
+      are used. The real sources grow by 2,098 lines of assembly (0.10%). Alternatives:
+      (a) as now; (b) 8 bytes only (just the word copies); (c) 32 or 64 bytes (more
+      code for fewer `rep` starts); (d) leave everything to 14l's optimizer.
+  16. **`__asm__` clobbers of the x87 stack (`"st"`, `"st(1)"`-`"st(7)"`) are refused**
+      as not supported yet. With `"st"` GCC treats a `t` input as popped by the
+      template; slopcc pops such an input itself after the template, so it would pop
+      twice (a stack underflow, the invalid and stack-fault flags set). No source has
+      such a clobber. Alternatives: (a) as now; (b) honour `"st"`: no pop after the
+      template when an input-only `t` operand is clobbered, and the `st(N)` names
+      accepted as no-ops (before the review round they were accepted and ignored).
+  17. **The builtins of 14f are never folded:** `__builtin_clz`, `ctz`, `bswap` and the
+      overflow builtins of constants are calls, not constant expressions, so a context
+      that needs one (`static int z = __builtin_clz(16);`, an array size,
+      `_Static_assert`) refuses them as not a constant expression; GCC folds them. C17
+      does not require folding (a call is not an integer constant expression), and the
+      owners decided this for `clz`/`ctz` already (README §1 item 14). Alternatives:
+      (a) as now; (b) fold them like GCC.
+  18. **A basic `__asm__` (no colon) follows the extended-template rules:** `%` must be
+      written `%%`, so `__asm__("movq %rsp, %rax")` is refused (a template operand
+      form not supported) where GCC copies basic asm text literally. The four
+      statements of the sources are extended ones; no basic statement in the sources
+      reaches this. Alternatives: (a) as now; (b) copy basic asm text literally.
+  19. **Several letters in one constraint** (`"rm"`, `"rx"`, `"+rm"`) are accepted and
+      resolved by the fixed order `a c d S D`, `r`, `x`, `t`, `m`: the first letter
+      that applies wins (`"rm"` is always a register). Alternatives with commas (GCC's
+      multiple alternatives) stay refused. Alternatives: (a) as now; (b) refuse several
+      letters too; (c) prefer `m` when no register is free.
+  20. **`r` operands get `%rax %rcx %rdx %rsi %rdi %r8 %r9` only** (never `%r10` or
+      `%r11`, which the code generator uses as scratch), each register held by at most
+      one operand: an output never shares a register with an input (GCC may), so eight
+      `r` operands are refused (GCC accepts them). Alternatives: (a) as now; (b) let
+      an output share a dead input's register (as GCC, without `&`); (c) add `%r10`
+      and `%r11`.
+  21. **An `__int128` shift count is reduced modulo 128** (a count of 128 or more, or
+      a negative one, is undefined behaviour, C17 6.5.7p3; this gives a defined result
+      from three code paths instead of four). Alternatives: (a) as now; (b) no
+      reduction (a count of 128 or more takes the path for 64 and above and gives 0 or
+      the sign).
+  22. **A zero `__int128` divisor divides by zero in `div`** (SIGFPE), whatever the
+      dividend: the division sends a divisor with a zero high half and a zero low half
+      to the 64-bit path, where `div` faults, as for the other integer types (undefined
+      behaviour, C17 6.5.5p5; `run/int128` checks it in a child process). Alternatives:
+      (a) as now; (b) let a zero divisor run the long division (a quotient of all
+      ones, no fault).
+
+  *Known property and open question for the owners (recorded 2026-12-13, from the
+  review of the later sub-items; no code change):* **a 128-bit shift branches on its
+  count.** `shift128` (`slopcc/l128.c`) compares the count with 0 and with 64 and
+  takes one of three paths, also when the count is a constant: two conditional jumps
+  per shift. Measured: `fe25519_mul` in `slopcrypto/src/fe25519.c` has six `u128 >> 51`
+  and slopcc's code for it has 12 conditional jumps (6 `jne`, 6 `jae`), where GCC 16.2.1
+  (`-O0` and `-O2`) has none (`shrdq` with an immediate count). Every 128-bit shift in
+  the sources has a constant count, so no branch depends on data today; a shift by a
+  secret count would branch on the secret, and slopcrypto's constant-time branch audit
+  (whose table holds GCC `-O2` counts) reports these branches on a slopcc build. Other
+  128-bit operations also branch on their operands' values: division (the 64-bit fast
+  path, then a compare in each of the 128 steps) and the conversions to floating types.
+  Nothing here makes slopcc-built code constant-time, and no document may say so.
+  Options: (a) leave it, with constant counts only in the sources; (b) fold a constant
+  count at compile time (the path is chosen by slopcc: no branch, fewer instructions;
+  no new instruction forms); (c) make every 128-bit shift branch-free: with s = n & 63
+  and m = -(n >> 6) (all ones for 64 and above), `lo' = (lo >> s) | ((hi << 1) << (63 -
+  s))`, `hi' = hi >> s`, then `lo = (lo' & ~m) | (hi' & m)` and `hi = hi' & ~m` (or the
+  sign for `>>` of a signed value), and the mirror for `<<`; this needs only forms the
+  assembler already has (`shlq`/`shrq`/`sarq %cl, %rax`, `andq`/`orq`/`xorq %rcx, %rax`,
+  `notq`/`negq %rax`), about twice the IR operations of the taken path today, where
+  GCC's `shrdq`/`shldq` with `cmov` would need forms the assembler does not have.
+- **Why:** lowering `__int128` at once keeps the back end and the assembler contract
+  almost unchanged (one new instruction for `__int128`, four for the builtins, one
+  addressing form), and inline code keeps programs free of helper dependencies; frame
+  slots for structures reuse the existing memory forms; the conservative reading of
+  each open point matches GCC wherever the ABI matrix can tell.
+- **Consequences:** every real source compiles (README §14 "Real sources"); calls to
+  and from GCC-compiled code agree in every class (the ABI matrix); 14e's second
+  acceptance test runs (`slopcc-libc-math`). The code is large and slow — 128-bit
+  division is a loop of 128 steps, every structure goes through memory — which 14l is
+  to improve. Unsupported: the refusals of README §14 "The border after 14f".

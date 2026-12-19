@@ -225,8 +225,13 @@ void ir_jmp(struct cg *g, struct ir_block *to)
 
 unsigned ir_const(struct cg *g, int type, int64_t value)
 {
-    unsigned d = ir_vreg(g, type);
-    struct ir_ins *i = ir_ins(g, IR_CONST, type);
+    unsigned d;
+    struct ir_ins *i;
+
+    if (type == IT_I128)
+        return l128_const(g, (uint64_t)value, value < 0 ? ~(uint64_t)0 : 0);
+    d = ir_vreg(g, type);
+    i = ir_ins(g, IR_CONST, type);
 
     if (i == NULL)
         return 0;
@@ -251,8 +256,13 @@ unsigned ir_fconst(struct cg *g, int type, uint64_t lo, uint64_t hi)
 
 unsigned ir_binop(struct cg *g, int op, int type, unsigned a, unsigned b)
 {
-    unsigned d = ir_vreg(g, type);
-    struct ir_ins *i = ir_ins(g, op, type);
+    unsigned d;
+    struct ir_ins *i;
+
+    if (type == IT_I128 && op >= IR_ADD && op <= IR_NOT)
+        return op == IR_NEG || op == IR_NOT ? l128_unop(g, op, a) : l128_binop(g, op, a, b);
+    d = ir_vreg(g, type);
+    i = ir_ins(g, op, type);
 
     if (i == NULL)
         return 0;
@@ -269,8 +279,13 @@ unsigned ir_unop(struct cg *g, int op, int type, unsigned a)
 
 unsigned ir_setcc(struct cg *g, int cc, unsigned a, unsigned b)
 {
-    unsigned d = ir_vreg(g, IT_I32);
-    struct ir_ins *i = ir_ins(g, IR_SETCC, ir_type_of(g, a));
+    unsigned d;
+    struct ir_ins *i;
+
+    if (ir_type_of(g, a) == IT_I128)
+        return l128_setcc(g, cc, a, b);
+    d = ir_vreg(g, IT_I32);
+    i = ir_ins(g, IR_SETCC, ir_type_of(g, a));
 
     if (i == NULL)
         return 0;
@@ -284,8 +299,13 @@ unsigned ir_setcc(struct cg *g, int cc, unsigned a, unsigned b)
 void ir_brcmp(struct cg *g, int cc, unsigned a, unsigned b, struct ir_block *t,
               struct ir_block *f)
 {
-    struct ir_ins *i = ir_ins(g, IR_BRCMP, ir_type_of(g, a));
+    struct ir_ins *i;
 
+    if (ir_type_of(g, a) == IT_I128) {
+        l128_brcmp(g, cc, a, b, t, f);
+        return;
+    }
+    i = ir_ins(g, IR_BRCMP, ir_type_of(g, a));
     if (i == NULL)
         return;
     i->a = a;
@@ -297,8 +317,13 @@ void ir_brcmp(struct cg *g, int cc, unsigned a, unsigned b, struct ir_block *t,
 
 void ir_br(struct cg *g, unsigned a, struct ir_block *t, struct ir_block *f)
 {
-    struct ir_ins *i = ir_ins(g, IR_BR, ir_type_of(g, a));
+    struct ir_ins *i;
 
+    if (ir_type_of(g, a) == IT_I128) {
+        l128_brcmp(g, CC_NE, a, l128_const(g, 0, 0), t, f);
+        return;
+    }
+    i = ir_ins(g, IR_BR, ir_type_of(g, a));
     if (i == NULL)
         return;
     i->a = a;
@@ -308,8 +333,13 @@ void ir_br(struct cg *g, unsigned a, struct ir_block *t, struct ir_block *f)
 
 unsigned ir_ext(struct cg *g, int type, unsigned a, int size, int sign)
 {
-    unsigned d = ir_vreg(g, type);
-    struct ir_ins *i = ir_ins(g, IR_EXT, type);
+    unsigned d;
+    struct ir_ins *i;
+
+    if (type == IT_I128)
+        return l128_from(g, a, sign);
+    d = ir_vreg(g, type);
+    i = ir_ins(g, IR_EXT, type);
 
     if (i == NULL)
         return 0;
@@ -322,6 +352,8 @@ unsigned ir_ext(struct cg *g, int type, unsigned a, int size, int sign)
 
 unsigned ir_trunc(struct cg *g, unsigned a)
 {
+    if (ir_type_of(g, a) == IT_I128)
+        a = l128_lo(g, a);
     return ir_unop(g, IR_TRUNC, IT_I32, a);
 }
 
@@ -335,7 +367,7 @@ unsigned ir_load(struct cg *g, int type, const struct ir_mem *m, int size, int s
     i->dst = d;
     i->mem = *m;
     i->size = (unsigned char)size;
-    i->sign = (unsigned char)sign;
+    i->sign = (unsigned char)(type == IT_I128 ? 0 : sign); /* a whole __int128: no extension */
     i->is_volatile = (unsigned char)vol;
     return d;
 }
@@ -428,7 +460,8 @@ const char *ir_op_name(int op)
         "const", "addr", "param", "copy", "load", "store",
         "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor",
         "shl", "sar", "shr", "neg", "not", "setcc", "ext", "trunc", "call", "zero",
-        "copymem", "fdiv", "itof", "ftoi", "fconv", "jmp", "br", "brcmp", "ret"
+        "copymem", "fdiv", "itof", "ftoi", "fconv", "pair", "hi", "umulw", "clz", "ctz",
+        "bswap", "copyn", "vastart", "asm", "jmp", "br", "brcmp", "ret"
     };
 
     return op >= 0 && op < IR_OP_COUNT ? names[op] : "?";
@@ -479,7 +512,7 @@ static int float_size(int t)
 /* Whether a comparison cc applies to operands of type t (unsigned ones not to floats). */
 static int cc_ok(int cc, int t)
 {
-    return t != IT_NONE && (IT_FLOATING(t) ? cc <= CC_GE : cc <= CC_UGE);
+    return t != IT_NONE && t != IT_I128 && (IT_FLOATING(t) ? cc <= CC_GE : cc <= CC_UGE);
 }
 
 static int is_int_type(int t)
@@ -498,8 +531,13 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
     case IR_ADDR:
         return vreg_ok(f, i->dst, IT_I64) && mem_ok(f, &i->mem) ? NULL : "addr";
     case IR_PARAM:
-        return vreg_ok(f, i->dst, t) && i->imm >= 0 && (uint64_t)i->imm < f->nparams &&
-               f->ptype != NULL && f->ptype[i->imm] == t ? NULL : "param";
+        if (i->imm < 0 || (uint64_t)i->imm >= f->nparams || f->ptype == NULL)
+            return "param";
+        if (i->agg != NULL)
+            return t == IT_NONE && i->dst == 0 && f->pagg != NULL &&
+                   f->pagg[i->imm] == i->agg && i->mem.base == MB_FRAME &&
+                   mem_ok(f, &i->mem) && !i->agg->memory ? NULL : "aggregate param";
+        return vreg_ok(f, i->dst, t) && f->ptype[i->imm] == t ? NULL : "param";
     case IR_COPY:
         return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) ? NULL : "copy";
     case IR_LOAD: case IR_STORE:
@@ -507,6 +545,8 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
             return i->op == IR_LOAD ? "load" : "store";
         if (IT_FLOATING(t))
             return i->size == float_size(t) && !i->sign ? NULL : "floating size";
+        if (t == IT_I128)
+            return i->size == 16 && !i->sign ? NULL : "size of the type";
         if (!size_ok(i->size))
             return "size";
         return (t == IT_I32 && i->size <= 4) || (t == IT_I64 && i->size == 8) ? NULL
@@ -545,7 +585,43 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
             return t == IT_I64 && f->vtype[i->a] == IT_I32 ? NULL : "ext 4";
         return (i->size == 1 || i->size == 2) && t == IT_I32 ? NULL : "ext size";
     case IR_TRUNC:
+        if (t == IT_I64)
+            return vreg_ok(f, i->dst, IT_I64) && vreg_ok(f, i->a, IT_I128) ? NULL : "trunc";
         return vreg_ok(f, i->dst, IT_I32) && vreg_ok(f, i->a, IT_I64) ? NULL : "trunc";
+    case IR_PAIR:
+        return vreg_ok(f, i->dst, IT_I128) && t == IT_I128 && vreg_ok(f, i->a, IT_I64) &&
+               vreg_ok(f, i->b, IT_I64) ? NULL : "pair";
+    case IR_HI:
+        return vreg_ok(f, i->dst, IT_I64) && t == IT_I64 && vreg_ok(f, i->a, IT_I128) ? NULL
+               : "hi";
+    case IR_UMULW:
+        return vreg_ok(f, i->dst, IT_I128) && t == IT_I128 && vreg_ok(f, i->a, IT_I64) &&
+               vreg_ok(f, i->b, IT_I64) ? NULL : "umulw";
+    case IR_CLZ: case IR_CTZ:
+        return vreg_ok(f, i->dst, IT_I32) && t == IT_I32 && vreg_ok(f, i->a, IT_NONE) &&
+               is_int_type(f->vtype[i->a]) ? NULL : "clz/ctz";
+    case IR_BSWAP:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && is_int_type(t) ? NULL : "bswap";
+    case IR_COPYN:
+        return mem_ok(f, &i->mem) && vreg_ok(f, i->b, IT_I64) && vreg_ok(f, i->c, IT_I64) ? NULL
+               : "copyn";
+    case IR_VASTART:
+        return f->variadic && f->va_slot != 0 && vreg_ok(f, i->a, IT_I64) ? NULL : "vastart";
+    case IR_ASM: {
+        unsigned k;
+
+        if (i->asm_ == NULL)
+            return "asm";
+        for (k = 0; k < i->asm_->nops; k++) {
+            const struct ir_asmop *o = &i->asm_->ops[k];
+
+            if ((o->in && o->kind != AO_MEM && !vreg_ok(f, o->v, IT_NONE)) ||
+                (o->out && o->kind != AO_MEM && !vreg_ok(f, o->dst, IT_NONE)) ||
+                (o->kind == AO_MEM && !mem_ok(f, &o->mem)))
+                return "asm operand";
+        }
+        return NULL;
+    }
     case IR_CALL: {
         unsigned k;
 
@@ -553,9 +629,19 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
             return "call result";
         if (i->sym == NULL && !vreg_ok(f, i->a, IT_I64))
             return "call target";
+        if (i->agg != NULL && (i->dst != 0 || t != IT_NONE || i->mem.base != MB_FRAME ||
+                               !mem_ok(f, &i->mem) || i->agg->ret_memory))
+            return "call aggregate result";
         for (k = 0; k < i->nargs; k++) {
-            if (!vreg_ok(f, i->args[k], IT_NONE))
+            const struct ir_callagg *a = i->aggs != NULL ? &i->aggs[k] : NULL;
+
+            if (a != NULL && a->cls != NULL) {
+                if (a->cls->memory ? !vreg_ok(f, i->args[k], IT_I64)
+                                   : (i->args[k] != 0 || a->slot == 0 || a->slot >= f->nslots))
+                    return "call aggregate argument";
+            } else if (!vreg_ok(f, i->args[k], IT_NONE)) {
                 return "call argument";
+            }
         }
         return NULL;
     }
@@ -573,6 +659,9 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
         return vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) && cc_ok(i->cc, t) &&
                i->t != NULL && i->f != NULL ? NULL : "brcmp";
     case IR_RET:
+        if (i->agg != NULL)
+            return i->a == 0 && i->mem.base == MB_FRAME && mem_ok(f, &i->mem) &&
+                   !i->agg->ret_memory ? NULL : "aggregate ret";
         return i->a == 0 || vreg_ok(f, i->a, t) ? NULL : "ret";
     default:
         return "unknown operation";

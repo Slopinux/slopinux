@@ -160,9 +160,10 @@ and status, and calls cross between slopcc- and GCC-compiled code in both direct
 §13) for its first acceptance test: the run-test corpus with floating point (`float`,
 `floatabi`) gives the GCC build's output, with calls in both directions. Its second test,
 libc-test's float, math and printf-float parts with sloplibc's maths compiled by slopcc,
-cannot run before 14f: every `sloplibc/src/math*.c` file is still refused for an
-`__asm__` statement or structures returned by value, and the libc-test programs call
-`printf` (§13 "The border after 14e"). 14f to 14n have not started.
+needed 14f and runs on 14f's branch (`slopcc-libc-math`, §14). 14f is done on its branch
+(`stage8-14f-slopcc-abi`, §14, D-144): variadic functions, structures by value, the rest
+of the ABI, `__int128`, the builtins and the `__asm__` subset; every real source
+compiles. 14g to 14n have not started.
 
 ## 3. Design
 
@@ -905,11 +906,11 @@ D-143): `float`, `double` and `long double` compile everywhere integers do, floa
 constant expressions have GCC's exact values, and floating code links and runs with
 GCC-compiled code in both directions. **14d** (integer and pointer code, §10, D-140) is
 the layer below. What is still refused, and by which sub-item it is to be added, is §10
-"The border" with §13 "The border after 14e". The next sub-item is **14f** (variadic
-functions, structures by value, `__int128`, the remaining builtins, `__asm__`); **14g**
-(the assembler) can work from §10 "What slopcc emits" plus §13's additions. 14e's second
-acceptance test (libc-test's float, math and printf-float parts with sloplibc's maths
-compiled by slopcc, §2) waits for 14f.
+"The border" with §13 "The border after 14e". **14f** (variadic
+functions, structures by value, the rest of the ABI, `__int128`, the builtins,
+`__asm__`; §14, D-144) is done on its branch and runs 14e's second acceptance test
+(`slopcc-libc-math`). The next sub-item is **14g** (the assembler), which can work from
+§10 "What slopcc emits" plus the additions of §13 and §14.
 
 - **For 14f.** Refusals: `cg_check_func_type()` (`cgen.c`: variadic definitions,
   structures returned or passed by value in a definition), `call()` (`lexpr.c`: calls
@@ -950,15 +951,23 @@ compiled by slopcc, §2) waits for 14f.
   - `__asm__` with `"=x"`/`"x"` (an SSE register: `sloplibc/src/math.c`'s `sqrtsd`) and
     `"=t"`/`"0"` (the top of the x87 stack: `xpair.h`'s `fsqrt`) constraints, and the
     `"=m"` of `libc-test-mtrans.c`'s `fnstcw`.
-- **For the assembler agent (14g).** §10 "What slopcc emits" and §13 "What slopcc emits:
-  the additions of 14e" are together the exact contract, kept up to date by every code
+- **After 14f.** Nothing of 14f's scope is left; its refusals (§14 "The border after
+  14f") have no source behind them. Open for later sub-items: 14k decides whether
+  `__builtin_unreachable` traps (D-144 choice 5), 14l can keep structures and `__int128`
+  halves in registers (every one goes through memory now) and replace the 128-step
+  division loop.
+- **For the assembler agent (14g).** §10 "What slopcc emits", §13 "What slopcc emits:
+  the additions of 14e" and §14 "What slopcc emits: the additions of 14f" are together
+  the exact contract (§14 also lists the four `__asm__` template lines the sources
+  produce, the only lines outside the format), kept up to date by every code
   generation change (§13 gives the encodings of the x87 register forms, whose AT&T
   operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
-  `fnstsw`. The run-test corpus (20 programs, `float`, `floatabi`, `floatinit` and
-  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (92 real source runs compiled, 137,422
-  lines of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating code
-  since 14e) and
+  `fnstsw`. The run-test corpus (25 programs since 14f, `float`, `floatabi`, `floatinit`
+  and `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (every real source
+  compiled since 14f: 320 runs, 2,047,031 lines of assembly), `slopcc-codegen-fuzz` (100
+  translation units of 100 programs, with floating code since 14e and structures,
+  variadic calls and `__int128` since 14f), `slopcc-abi-matrix` and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
   with GNU `as` on. Relocations
   GNU `as` makes from slopcc's text (§10 "What slopcc emits" has the exact rules):
@@ -2265,3 +2274,343 @@ the tree with slopcc rebuilt from scratch, now caught:
 | G10: `%al` one less than the vector registers used | codegen-test (the `%al` check) |
 | G1: `unsigned long` 0 to `long double` takes the "add 2^64" path | run-test (`float`, `ull2l0`; before, only the fuzzer) |
 | Z1: the `double` negation of ±0 gives +0 | codegen-fuzz (9 of 10 units of 1,000 programs, seed 14; with the old zero rules all 10 passed) |
+
+## 14. Variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (14f)
+
+What 14d and 14e left to 14f is compiled: variadic function definitions and calls,
+structures and unions passed and returned by value (both sides of a call, with
+GCC-compiled code in both directions), every remaining part of the System V x86-64
+calling convention, `__int128` and `unsigned __int128` everywhere the other integer
+types work, every `__builtin_*` the sources use, and the `__asm__` statements of the
+sources. Design decision: D-144 (docs/slopcc/DECISIONS.md), with the agent's choices
+awaiting the owners. No real source is refused any more (below, "Real sources").
+
+### Structures and unions by value (System V ABI 3.2.3)
+
+`slopcc/abi.c` classifies a structure or union: larger than 16 bytes, or with a member
+at an offset that is not a multiple of its alignment (a `packed` one), it is MEMORY;
+otherwise each eightbyte starts as NO_CLASS and every scalar member (of nested
+structures, unions and array elements at their offsets) merges into the eightbytes it
+covers: integers, pointers, enums and bit-fields INTEGER, `float` and `double` SSE,
+`long double` X87 and X87UP, `__int128` two INTEGER. The merge rules and the post-merger
+cleanup are the ABI's (an X87UP not preceded by X87 makes the whole MEMORY). A
+structure aligned to more than 16 bytes is refused (no source has one).
+
+- **Arguments.** An aggregate of INTEGER and SSE eightbytes goes in the next general
+  and vector registers if all of them are free, else whole on the stack (the later
+  arguments may still take registers). The value is copied first into a frame slot of
+  its size rounded up to eightbytes and loaded from there with `movq` and `movsd`. A
+  MEMORY aggregate (and an X87 one) is copied by the call sequence straight from the
+  object to its stack slot with `rep movsb` (`leaq N(%rsp), %rdi`; D-144 choice 7);
+  slots of 16-aligned aggregates are aligned to 16.
+- **Parameters.** A register aggregate is stored from its registers into its parameter
+  slot; one that the caller put on the stack is copied from there; a MEMORY parameter
+  is used where the caller put it (`incoming parameter N` in the IR dump) and never
+  copied.
+- **Results.** INTEGER and SSE eightbytes come back in `%rax`/`%rdx` and
+  `%xmm0`/`%xmm1` in the order of their classes (an SSE-then-INTEGER structure uses
+  `%xmm0` and `%rax`); a structure whose only member is a `long double` comes back in
+  `%st(0)`; a MEMORY result goes through the hidden pointer: the caller passes the
+  address of a temporary in `%rdi` (hidden argument 0), the callee copies its value
+  there and returns the address in `%rax`. The temporary is always a fresh slot, so
+  `s = f(s)` and a callee that reads the destination through a pointer see the old
+  value (`run/structval`).
+- Copies stay inline (the owners' decision of D-140: no `memcpy` call by the compiler).
+  Since the review round, a copy of a constant size up to 16 bytes (a structure
+  assignment or initialization, the copy of a register-class argument into its slot, a
+  register-class result, a constant-size `__builtin_memcpy`; a MEMORY argument's copy
+  to the stack stays `rep movsb`) is loads and stores of 8, 4, 2 and 1 bytes through `%rax` at
+  increasing offsets, the source address in `%rcx` and the destination's in `%rdi`;
+  larger copies, sizes known only at run time and every copy from or to a volatile
+  structure (D-140 choice 17) stay `rep movsb` (D-144 choice 15). An exact overlap (a
+  structure assigned to itself) copies each byte onto itself.
+
+### Variadic functions (System V ABI 3.5.7)
+
+- **Calls.** The arguments after `...` are promoted (`float` to `double`, narrow
+  integers to `int`) and passed like named ones, structures included; `%al` gets the
+  number of vector registers used (`movl $N, %eax`, 0 to 8), for a call to a variadic
+  function as for one without a prototype.
+- **Definitions.** The prologue of a variadic function stores `%rdi`-`%r9` and
+  `%xmm0`-`%xmm7` (`movsd`, 8 bytes each) into a 176-byte register save area in the
+  frame, always, without testing `%al` (D-144 choice 9). `va_start` sets `gp_offset`
+  to 8 times the general registers the named parameters took, `fp_offset` to 48 plus
+  16 times the vector ones, `overflow_arg_area` to the first stack argument after the
+  named ones and `reg_save_area` to the area (`va_list` is the ABI's 24-byte
+  structure, an array of one).
+- **`va_arg`** reads a scalar or an aggregate from the save area if all the registers
+  its class needs are left (`gp_offset` up to 48, `fp_offset` up to 176), copying an
+  aggregate that mixes classes eightbyte by eightbyte into a temporary; otherwise, and
+  for `long double`, MEMORY aggregates and `__int128` without two general registers
+  left, from the overflow area (aligned to 16 for types aligned to 16). `va_copy`
+  copies the 24 bytes; `va_end` does nothing.
+
+### The rest of the ABI
+
+- `_Bool`, `char` and `short` arguments and results: as in 14d (§10 "Calling
+  convention"); in structures they are bytes of their eightbyte.
+- `__int128` arguments take two general registers (low half first), or 16 bytes on
+  the stack aligned to 16 if fewer than two are left; results come back in
+  `%rax`/`%rdx`. `long double` as in 14e.
+- More arguments than registers, structures and scalars mixed in any order, the stack
+  aligned to 16 at every call, calls through function pointers that return structures:
+  all in the ABI matrix (below).
+
+### `__int128`
+
+The IR type `i128` (16-byte homes, aligned to 16) is only moved as a whole: loads,
+stores, copies, parameters, arguments and results. Every operation on it is lowered at
+once, in `slopcc/l128.c`, to 64-bit operations on its halves (`trunc` and `hi` take a
+value apart, `pair` puts it together):
+
+- `+` and `-` with the carry (`set ult`), `*` with the new 64 x 64 -> 128 instruction
+  `umulw` (`mulq`) plus the two cross products, `& | ^ ~`, unary `-`;
+- shifts: the count reduced modulo 128 (D-144 choice 21), then three cases (0, below
+  64, 64 and above);
+  `>>` of a signed value is arithmetic;
+- comparisons: equality by `xor` and `or` of the halves, order by the high halves
+  (signed or not) and then the low halves unsigned; a value as a condition is compared
+  with 0; a `switch` on an `__int128` takes every case label's full 128-bit value from
+  the analysis and sorts and compares on all 128 bits (fixed in the review round: the
+  labels had gone through 64 bits);
+- `/` and `%`: a 64-bit `div` when the divisor and the high half of the dividend allow
+  it, otherwise restoring long division in 128 steps; signed ones on the magnitudes,
+  with the sign applied after; a zero divisor always takes the 64-bit path, whatever
+  the dividend, and divides by zero in `div` (SIGFPE, like the other integer types;
+  D-144 choice 22, `run/int128` checks all three cases). No helper function is called
+  (D-144 choice 1);
+- conversions to and from every integer type (sign or zero extension, truncation);
+  to `float`, `double` and `long double` by rounding the magnitude to 24, 53 or 64 bits
+  to nearest with ties to even in integer arithmetic, converting that exactly and
+  scaling by a power of two built in a frame slot; from them by truncating `x * 2^-64`
+  for the high half and the rest for the low half (D-144 choice 2);
+- static initializers write all 16 bytes; `__int128` members, arrays and automatic
+  objects are no longer refused.
+
+A 128-bit shift branches on its count (two conditional jumps, also for a constant
+count: 12 in `fe25519_mul` for its six `u128 >> 51`, none in GCC's code), and division
+and the floating conversions branch on their operands; nothing in slopcc's output is
+constant-time. Recorded in D-144 as a known property with the open question for the
+owners (leave it, fold constant counts, or a branch-free shift with existing forms).
+
+### Builtins
+
+| Builtin | Code |
+|---|---|
+| `__builtin_clz`, `clzl`, `clzll` | `bsrl`/`bsrq`, then `xor` with 31 or 63; undefined for 0, as C leaves it (D-144 choice 6) |
+| `__builtin_ctz`, `ctzl`, `ctzll` | `bsfl`/`bsfq`; undefined for 0 |
+| `__builtin_bswap16`, `bswap32`, `bswap64` | `bswapl` (and a shift right by 16 for `bswap16`), `bswapq` |
+| `__builtin_add_overflow`, `sub_overflow`, `mul_overflow` | the exact result as a sign and a 128-bit magnitude (a 128-bit sum, or the product of the magnitudes by `umulw`), stored modulo 2^N, and whether it fits the result's type; any combination of signed and unsigned operands and results up to 64 bits; 128-bit operands or results refused (D-144 choice 3) |
+| `__builtin_memcpy` | a constant size up to 16: loads and stores as for a small structure copy (IR `copymem`, D-144 choice 15); otherwise an inline `rep movsb` (IR `copyn`); returns the destination; no call (D-144 choice 4) |
+| `__builtin_unreachable` | nothing (D-144 choice 5; 14k is to make it trap) |
+| `__builtin_va_start`, `va_arg`, `va_copy`, `va_end` | above |
+| `__builtin_offsetof` and the floating builtins | as before (14c, 14e) |
+
+None of the builtins of 14f is folded: in a context that needs a constant expression
+(`static int z = __builtin_clz(16);`, an array size, `_Static_assert`) slopcc refuses
+it as not a constant expression, where GCC folds it (D-144 choice 17).
+
+`__builtin_memcpy` and the `__builtin_ctz` family are what `main`'s new allocator
+(`sloplibc/src/malloc.c`, D-121) uses; their parsing and analysis were taken from the
+14b and 14c branches unchanged, so the coming merge finds them in place.
+
+### `__asm__`
+
+The sources use four `__asm__` statements; each is in `run/asm` as it is written:
+
+| Source | Statement |
+|---|---|
+| `sloplibc/src/xpair.h:138` (every maths file) | `__asm__("fsqrt" : "=t"(r) : "0"(x));` |
+| `sloplibc/src/math.c:178` | `__asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));` |
+| `tests/sloplibc/libc-test-mtrans.c:172` | `__asm__ volatile("fnstcw %0" : "=m"(cw));` |
+| `tests/toolchain/probe.c:15` | `__asm__ volatile ("syscall" : "=a" (ret) : "a" (1L), "D" ((long)fd), "S" (buf), "d" (len) : "rcx", "r11", "memory");` |
+
+The subset (`slopcc/lasm.c`, GCC's "Extended Asm" rules for x86-64): the constraints
+`a c d S D` (one register), `r` (one of `%rax %rcx %rdx %rsi %rdi %r8 %r9`), `x`
+(`%xmm0`-`%xmm7`, `float` or `double`), `t` (the top of the x87 stack, at most one
+operand there), `m` (the lvalue in memory), a matching digit, and the modifiers `=`,
+`+` and `&`; the clobbers `memory`, `cc`, the caller-saved general registers and
+`%xmm0`-`%xmm15` (no operand is placed in a clobbered register); the template's `%N`,
+`%[name]` and `%%`. Several letters in one constraint (`"rm"`, `"+rm"`) take the first
+that applies in the fixed order `a c d S D`, `r`, `x`, `t`, `m` (D-144 choice 19). An
+`r` operand gets one of the seven registers above that no other operand and no clobber
+holds: an output never shares a register with an input (GCC may), and eight `r`
+operands are refused (D-144 choice 20). A basic `__asm__` (no colon) goes through the
+same template rules, so a `%` in it must be written `%%` and `"movq %rsp, %rax"` is
+refused, where GCC takes basic asm text literally (D-144 choice 18; the sources' four
+statements are all extended ones). **Decided by the owners (2026-12-13, D-144):** a
+register operand written as a base or index register of a memory reference must be
+64-bit. An operand substituted inside parentheses of the template (`1(%1)`,
+`(%1,%2,4)`, `(,%1,1)`, `%[name]` there) whose register is 32, 16 or 8 bits wide is an
+error at the operand: "__asm__ operand N, a register of W bits, is a base or index
+register of a memory reference in the template (decided: only 64-bit address
+registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)". Only the
+template's parentheses are counted (per line); a narrow operand outside them, an `m`
+operand and literal text such as `(%%ecx)` are written as before (the last is the
+assembler's to refuse). An operand in a general register is written with the name of its
+size (`%al`, `%ax`, `%eax`, `%rax`, `%r8d`, ...). The back end loads the inputs into
+their registers, writes the template, then stores the outputs, which are assigned to
+their lvalues; nothing is kept in a register across the statement, so `memory` needs
+nothing more. Each template line is written as a tab and the line's text without its
+leading blanks (so `"movl %1, %0\n\taddl %2, %0"` gives two ordinary lines), an empty
+line not at all, and there are no `#APP`/`#NO_APP` comments. Refused as not
+supported yet (no source uses them, D-144 choice 8): other constraints and several
+alternatives, operand modifiers (`%k0`), clobbers of callee-saved registers, clobbers
+of the x87 stack (`"st"`, `"st(1)"`-`"st(7)"`: with `"st"` GCC takes a `t` input as
+popped by the template, which slopcc does not model, so it would pop it a second time;
+refused since the review round, D-144 choice 16), a bit-field or an `__int128` as an
+operand, more operands than free registers, a memory
+operand when `%rcx` and `%rdi` are both operands. An unknown clobber is an error, as
+in GCC.
+
+### IR additions
+
+`i128`; `pair` (two `i64` to `i128`), `hi` (the high half; `trunc` gives the low one),
+`umulw` (the 128-bit product of two `i64`), `clz`, `ctz`, `bswap`, `copyn` (copy a
+size held in a vreg), `vastart`, `asm` (its operands and their vregs). A `param`, an
+argument and a `ret` can be an aggregate (`[slotN] agg SIZE CLASSES`, `memory`,
+`x87`), a call to a variadic or unprototyped function is marked `(%al set)`, and a
+variadic function has the slot `(register save area)`. The hand-checked case is
+`tests/slopcc/codegen/ir-abi.c.in` with its `.ir` file.
+
+### What slopcc emits: the additions of 14f
+
+These are added to §10 "What slopcc emits" and §13's additions; nothing else is new.
+
+| Mnemonic | Operand forms |
+|---|---|
+| `leaq` | also `N(%rsp), %rdi` (`N` a non-negative multiple of 8, written also when 0) |
+| `mulq` | `%rcx` |
+| `bsrl`, `bsfl` | `%eax, %eax` |
+| `bsrq`, `bsfq` | `%rax, %rax` |
+| `bswapl` | `%eax` |
+| `bswapq` | `%rax` |
+
+Small copies (D-144 choice 15) use only forms of §10: `movq M, %rax` and `movq %rax, M`,
+`movl M, %eax` and `movl %eax, M`, `movzwl M, %eax` with `movw %ax, M`, `movzbl M, %eax`
+with `movb %al, M`, with `M` one of `(%rcx)`, `D(%rcx)`, `(%rdi)`, `D(%rdi)`, after
+`leaq M, %rdi` and `movq D(%rbp), %rcx`.
+
+Already in the contract and now used in more places: `movsd`/`movss` with `%xmm0`-`%xmm7`
+in both directions (register save area, structure eightbytes, `%xmm1` results),
+`movq` to and from `%r8`/`%r9`/`%rdx`, `movl %eax, (%rdi)`/`4(%rdi)` and `movq %rax,
+8(%rdi)`/`16(%rdi)` (`va_start`), `rep movsb`, `movl $N, %eax` for `%al`, and the x87
+loads and stores of §13.
+
+**`__asm__` lines** are the only lines outside this format: a tab, then one line of the
+template without its leading blanks (spaces may separate the operands), with each
+operand reference replaced by its register or memory
+operand (a memory operand has one of the forms of §10). For Slopinux's sources these
+are exactly `fsqrt`, `sqrtsd %xmmA, %xmmB` (two of `%xmm0`-`%xmm7`), `fnstcw D(%rbp)`
+and `syscall`; `slopas` must accept these four, and other templates only to the extent
+the assembler agent decides (record it with 14g).
+
+### The border after 14f
+
+Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
+
+| WHAT | Refused where |
+|---|---|
+| `structures or unions aligned to more than 16 bytes passed or returned by value (no Slopinux source uses them)` | a parameter, argument or result |
+| `__builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)` | the call |
+| the `__asm__` refusals of the section above (each with its own text) | the statement |
+| `automatic objects aligned to more than 16 bytes`, `_Thread_local objects (no Slopinux source uses them)` | as in 14d (D-140; `_Thread_local` stays unsupported by the owners' decision) |
+| a NaN with a payload | as in 14e |
+
+### Tests
+
+| Suite | What it checks |
+|---|---|
+| `slopcc-run-test` | gains `int128` (2,737 lines: every operator on ten values in every pair, the shifts at 0, 1, 63, 64, 65, 100 and 127, every conversion, rounding at the precision boundaries, static initializers, members, compound assignment and loops; since the review round also `switch` on `__int128` and `unsigned __int128` with labels of 2^64 and more, labels equal in the low half, unsigned labels in [2^63, 2^64), the extremes and enough labels for the binary search, and a zero divisor dying of SIGFPE in a child process for a dividend below 2^64, one of 2^64 or more and a signed remainder), `gnubuiltins` (1,064 lines: every builtin, the overflow builtins on 16 values in every pair and signedness against 19 result types; since the review round also every constant `__builtin_memcpy` size from 0 to 17 and every structure copy from 1 to 17 bytes at odd alignments of both ends, with the bytes around the destination checked, and structures assigned to themselves), `variadic` with `variadic.gcc.c.in` (254 lines: every argument class through `...`, the register save area and the overflow area in both directions, `va_copy`, `printf`, `snprintf`, `vsnprintf`), `structval` (semantics of structures by value, sizes 1 to 40; since the review round also a function returning in memory called through a pointer to a function returning the hidden pointer, which sees `%rax`) and `asm` (the four statements of the sources and the rest of the subset; since the review round also an `r` operand beside a clobbered register the template writes, an `m` operand through a pointer beside a `c` input, and an input-only `t` operand run 12 times with the x87 stack top compared before and after). Every line of `int128.out` and `gnubuiltins.out` was also computed independently in Python; `variadic.out`, `structval.out` and `asm.out` were checked by hand |
+| `slopcc-abi-matrix` | `tests/slopcc/abi_matrix.py`: 795 generated signatures, each called in both directions (1,590 calls), over 82 types — every scalar type and 64 structures and unions chosen to reach each classification rule (INTEGER, SSE, both orders, X87, MEMORY by size, by a packed member and by X87UP without X87, INTEGER merged with X87 and X87UP giving INTEGER — `union { long double; unsigned char[16]; }` and `union { long double; long[2]; }`, added in the review round with two neighbours — `__int128` members, arrays, nested structures, bit-fields, unions merging classes, 16-aligned ones with a NO_CLASS eightbyte); every type alone, after five and six integer arguments, after seven and eight doubles, through `...` alone, after five longs and after seven doubles, and 160 random signatures of up to 16 arguments; every fourth call through a function pointer. Callees check every argument member and callers every result member (of a union, the member that covers every byte but a `long double`'s padding: `UNION_CHECK`; before the review round only the first member was set and checked); the pair of translation units is linked four times (A by slopcc and B by GCC, the reverse, both GCC, both slopcc) and every build must run every call without a mismatch |
+| `slopcc-libc-math` | `tests/slopcc/libc_math.py`: 14e's second acceptance test. sloplibc's maths and number formatting (every `sloplibc/src/math*.c`, `intmath.c`, `printf.c`, `printf-float.c`: 13 sources) compiled by slopcc replace GCC's objects in a copy of `libsloplibc.a`; libc-test is linked against it twice (its own objects by GCC, and with its float, math, mtrans and printf parts compiled by slopcc too) and must pass like `libc-test.sh`'s default run |
+| `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, since the review round `asm-x87-clobbers`, and for the owners' decision of 2026-12-13 `asm-narrow-address-register`: 32-, 16- and 8-bit operands as base, as index, named, `+`, a fixed register and a matching input); the choice checks pin the accepted neighbours (64-bit and pointer operands in the same templates, narrow operands outside parentheses, an `m` operand, literal `(%%ecx)`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
+| `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
+| `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch; the review round adds `switch-duplicates-int128` (duplicate labels found on all 128 bits, labels equal in the low half accepted; 14c's analysis already did this, no change to it) |
+
+**The fuzzer's ABI section** (`tests/slopcc/codegen_fuzz.py`, class `AbiSection`, its
+docstring): after each program, a program text of its own from its own random stream
+(so every existing program is unchanged), with structures of integer, floating,
+`__int128`, array and structure members, each with a hash function taking it by value;
+functions of up to ten parameters of every type taking and returning structures and
+scalars, each folding a hash of all its parameters into its result, called directly,
+through pointers and with structure results as arguments; variadic functions reading up
+to 14 arguments of every class with `__builtin_va_arg`; and `__int128` arithmetic.
+`__int128` division and the conversions between `__int128` and floating types are not
+generated: GCC compiles them into libgcc calls (`__udivmodti4`, `__floattidf`, ...),
+which no Slopinux program may link; for the same reason the GCC build of `run/int128`
+uses plain reference implementations of these operations (`#ifndef RUNTEST_SLOPCC`).
+
+### Real sources
+
+`slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
+`main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the
+refusals were calls to variadic functions (192 runs, 923 items), structures returned by
+value (24, 228), variadic definitions (21, 37), structures passed by value (14, 65),
+`__asm__` (12, 14), `__builtin_clzl` (5, 5), `__builtin_ctzl` (4, 4),
+`__builtin_memcpy` (4, 10), `__int128` arithmetic (3, 6), `__builtin_bswap16` (1, 2),
+`__builtin_bswap32` (1, 2), `__int128` objects (1, 2), and one run with one item each
+for `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_va_arg` and
+`__builtin_va_copy`. After 14f: 320 runs (slopcc's four new sources added), 320
+compiled and assembled (2,044,933 lines of assembly; 2,047,031 after the review round's
+small copies, +2,098 lines or 0.10%), 0 refused, 0 failed. No refusal
+remains in the sources; the remaining refusals of the compiler are listed in "The border
+after 14f".
+
+### Mutation check
+
+Each mutant was applied alone to the 14f code, slopcc rebuilt, and the focused suites
+run in order until one failed: the five new run tests, `slopcc-abi-matrix`,
+`slopcc-codegen-fuzz` with 300 programs, `slopcc-codegen-test`. The script lives
+outside the tree; three first versions did not compile (an unused variable under
+`-Werror`) and were replaced by the versions below.
+
+| Mutant | Killed by |
+|---|---|
+| abi: INTEGER merged with SSE gives SSE | ABI matrix |
+| abi: MEMORY only above 32 bytes | run tests |
+| abi: a member at an unaligned offset (packed) not MEMORY | ABI matrix |
+| abi: X87UP without X87 not MEMORY | ABI matrix |
+| abi: a `long double` structure not returned in `%st0` | ABI matrix |
+| x86: a 16-aligned aggregate on the stack aligned to 8 | run tests |
+| x86: a two-register argument started in registers when one is left | ABI matrix |
+| x86: `%al` always 0 for variadic calls | run tests |
+| x86: `va_start`'s `fp_offset` with a stride of 8 | run tests |
+| x86: `overflow_arg_area` ignoring named stack arguments | ABI matrix |
+| x86: `clz` off by one | run tests |
+| x86: the second integer result eightbyte in `%rcx` | ABI matrix |
+| x86: `ctz` computed with `bsr` | run tests |
+| l128: addition without the carry | run tests |
+| l128: subtraction with the borrow reversed | run tests |
+| l128: multiplication subtracting a cross product | run tests |
+| l128: a shift by 64 taken as a small shift | run tests |
+| l128: an arithmetic shift by 64 or more losing the sign | run tests |
+| l128: the shift count masked to 63 | run tests |
+| l128: long division comparing high halves with `>=` | run tests |
+| l128: long division one step short | run tests |
+| l128: the signed quotient's sign from the AND of the signs | run tests |
+| va_arg: the general register limit ignoring the class's registers | run tests |
+| va_arg: the vector register limit ignoring the class's registers | run tests |
+| va_copy copying 8 bytes | run tests |
+| overflow builtins: the result inverted | run tests |
+| bswap16 shifting by 8 | run tests |
+| asm: a matching input placed in another register | run tests (after a new case: it first **survived**, because the value was still in `%rax`; `run/asm` now has two matching pairs in one statement) |
+| asm: two `r` operands sharing a register | run tests |
+| return: a MEMORY result not copied through the hidden pointer | run tests |
+
+**The review round's mutants** (the independent review's survivors and three new ones
+for the small copies), each applied alone with slopcc rebuilt, from
+`build/scratch/mut3.py` and `eqmut.sh` (outside the tree):
+
+| Mutant | Fate |
+|---|---|
+| A1: abi, X87/X87UP with INTEGER gives MEMORY (the merge rules swapped) | killed by the ABI matrix (test 780, `ULc16`); it survived before the new unions |
+| S1: lasm, clobbered registers no longer kept out of the `r` picks | killed by `run/asm` (`r operand beside a written clobber`) |
+| S3: lasm, a memory operand's base always `%rcx` | killed by `run/asm` (`m through a pointer beside a c input`: SIGSEGV) |
+| S2b: x86, an input-only x87 operand never popped | killed by `run/asm` (12 statements: under Rosetta the value and the stack top differ; under `qemu-x86_64`, which does not model x87 stack faults, the stack-top check) |
+| L1: l128, a zero divisor with a dividend of 2^64 or more runs the long division | killed by `run/int128` (`zero divisor, dividend of 2^64 or more: SIGFPE`) |
+| R1: lstmt, a MEMORY return does not name the hidden pointer as the `ret` value | **equivalent** in the code slopcc emits: it only removes a reload of `%rax` before `leave`; at all 127 removed reloads (the ABI matrix and four run tests) `%rax` already holds that slot's value, stored there just before the copy, which does not touch `%rax`. Caught by the IR file `ir-abi.ir`; `run/structval` now also reads `%rax` after such a call, so a later copy that uses `%rax` (a small copy does, but MEMORY results are over 16 bytes) would be seen |
+| C1: cgen, a register aggregate's parameter slot not padded to eightbytes | **equivalent**: every slot before it is aligned to 8 or 16, so rounding the next offset gives the padding anyway; the assembly of the ABI matrix and five run tests is identical with the mutant |
+| K1: small copy, a 2-byte piece loaded with `movzbl` | killed by `run/gnubuiltins` and `run/structval` |
+| K2: small copy, 2 remaining bytes copied as two 1-byte pieces | equivalent in behaviour; killed by `slopcc-codegen-test` (the 14-byte check, added for it) |
+| K3: small copy also for volatile structures | killed by `slopcc-codegen-test` (D-140 choice 17's checks) |

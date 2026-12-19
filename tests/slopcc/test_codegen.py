@@ -228,7 +228,7 @@ def generated(binary, d):
     lnk = os.path.join(d, "link.s")
     bad = os.path.join(d, "refused.c")
     write(tgt, "precious\n")
-    write(bad, "int g(int n, ...) { return n; }\n")
+    write(bad, "void g(void) { _Alignas(32) char c = 0; (void)c; }\n")
     if os.path.lexists(os.path.join(ROOT, lnk)):
         os.unlink(os.path.join(ROOT, lnk))
     os.symlink("target.s", os.path.join(ROOT, lnk))
@@ -304,10 +304,10 @@ def generated(binary, d):
                   for k in range(3000))
     write(late, "int sink(char *);\n" + fns +
           "int big(void) { char a[1100000000]; return sink(a); }\n"
-          "int later(int n, ...) { return n; }\n")
+          "int later(void) { _Alignas(32) char c = 0; return c; }\n")
     expect("a late frame error writes nothing to a pipe", ["-S", "-o", "/dev/stdout", late], 1,
            out="", err="%s:3002: error: function frame too large: more than 1073741824 bytes\n"
-                       "%s:3003: error: not supported yet: variadic function definitions (sub-item 14f)\n"
+                       "%s:3003: error: not supported yet: automatic objects aligned to more than 16 bytes\n"
                        % (late, late))
 
 
@@ -343,6 +343,21 @@ int c2(void) { return (vs = vt).b; }
 void g6(void) { extern int f6(void); f6(); }
 inline int f6(void) { return 1; }
 void h6(void) { extern int f6(void); f6(); }
+void asm1(void) { __asm__(""); __asm__("nop\\n\\n\\tpause\\n  mfence\\n"); }
+void an1(long i, long *out) { __asm__("leaq 1(%1), %0" : "=r"(*out) : "r"(i)); }
+void an2(long *p, long i, long *out) { __asm__("movq (%1,%2,8), %0" : "=r"(*out) : "r"(p), "r"(i)); }
+void an3(char *p, long *out) { __asm__("leaq 4(%[base]), %0" : "=r"(*out) : [base] "r"(p)); }
+void an4(int i, int *out) { __asm__("movl %1, %0\\n\\taddl %2, %0" : "=&r"(*out) : "r"(i), "r"(i)); }
+void an5(int *p, int *out) { __asm__("movl %1, %0" : "=r"(*out) : "m"(*p)); }
+void an6(void) { __asm__ volatile("movl (%%ecx), %%eax" : : : "rax", "memory"); }
+void cp8(void *d, const void *s) { __builtin_memcpy(d, s, 8); }
+void cp15(void *d, const void *s) { __builtin_memcpy(d, s, 15); }
+void cp14(void *d, const void *s) { __builtin_memcpy(d, s, 14); }
+void cp17(void *d, const void *s) { __builtin_memcpy(d, s, 17); }
+void cpn(void *d, const void *s, unsigned long n) { __builtin_memcpy(d, s, n); }
+struct s16 { char c[16]; }; struct s17 { char c[17]; };
+void sc16(struct s16 *d, struct s16 *s) { *d = *s; }
+void sc17(struct s17 *d, struct s17 *s) { *d = *s; }
 """
 
 
@@ -424,6 +439,47 @@ def choices(binary, d):
     check("\nf6:\n" not in t,
           "%s choices: block-scope declarations do not make an inline definition external "
           "(C17 6.7.4p7)" % b)
+    body = asm_body(t, "asm1")
+    check("\tnop\n\tpause\n\tmfence\n" in body and "\t\n" not in body and
+          "\n\n" not in body,
+          "%s choices: __asm__ template lines are written as a tab and the line without its "
+          "leading blanks, empty ones not at all (D-144 choice 8)" % b, body)
+    # a register operand in a base or index position of a memory reference must be 64-bit
+    # (the owners' decision of 2026-12-13, D-144; narrow ones are refused cases): 64-bit
+    # ones, narrow operands outside parentheses, "m" operands and literal template text
+    # are written as before
+    for fn, want in (("an1", "\tleaq 1(%rcx), %rax\n"), ("an2", "\tmovq (%rcx,%rdx,8), %rax\n"),
+                     ("an3", "\tleaq 4(%rcx), %rax\n"),
+                     ("an4", "\tmovl %ecx, %eax\n\taddl %edx, %eax\n"),
+                     ("an6", "\tmovl (%ecx), %eax\n")):
+        check(want in asm_body(t, fn), "%s choices: __asm__ %s written as %r" % (b, fn, want),
+              asm_body(t, fn))
+    check(re.search(r"\tmovl (-?[0-9]+\(%rbp\)|\(%r[a-z0-9]+\)|-?[0-9]+\(%r[a-z0-9]+\)), %eax\n",
+                    asm_body(t, "an5")) is not None,
+          "%s choices: an \"m\" operand is an address slopcc forms itself" % b, asm_body(t, "an5"))
+    # small copies of a constant size (D-144 choice 15): loads and stores of 8, 4, 2 and
+    # 1 bytes through %rax, the source address in %rcx and the destination's in %rdi;
+    # above 16 bytes and for a size known only at run time, rep movsb
+    cp8, cp15, cp17 = asm_body(t, "cp8"), asm_body(t, "cp15"), asm_body(t, "cp17")
+    check("rep movsb" not in cp8 and "\tmovq\t(%rcx), %rax\n\tmovq\t%rax, (%rdi)\n" in cp8,
+          "%s choices: __builtin_memcpy of 8 bytes is one load and one store" % b, cp8)
+    check("rep movsb" not in cp15 and "\tmovq\t(%rcx), %rax\n\tmovq\t%rax, (%rdi)\n"
+          "\tmovl\t8(%rcx), %eax\n\tmovl\t%eax, 8(%rdi)\n"
+          "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n"
+          "\tmovzbl\t14(%rcx), %eax\n\tmovb\t%al, 14(%rdi)\n" in cp15,
+          "%s choices: __builtin_memcpy of 15 bytes is 8 + 4 + 2 + 1" % b, cp15)
+    cp14 = asm_body(t, "cp14")
+    check("rep movsb" not in cp14 and "\tmovl\t8(%rcx), %eax\n\tmovl\t%eax, 8(%rdi)\n"
+          "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n" in cp14 and "movzbl" not in cp14,
+          "%s choices: __builtin_memcpy of 14 bytes is 8 + 4 + 2" % b, cp14)
+    check("rep movsb" in cp17 and "rep movsb" in asm_body(t, "cpn"),
+          "%s choices: __builtin_memcpy above 16 bytes or of a run-time size is rep movsb" % b,
+          cp17)
+    sc16, sc17 = asm_body(t, "sc16"), asm_body(t, "sc17")
+    check("rep movsb" not in sc16 and "\tmovq\t8(%rcx), %rax\n\tmovq\t%rax, 8(%rdi)\n" in sc16
+          and "rep movsb" in sc17,
+          "%s choices: a structure copy of up to 16 bytes is loads and stores, above that "
+          "rep movsb" % b, sc16 + sc17)
     # -o - names a file called "-", not standard output
     dash = os.path.join(d, "-")
     rc, o, e = run([binary, "-S", "-o", "-", "choices.c"], cwd=os.path.join(ROOT, d))

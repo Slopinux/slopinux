@@ -564,6 +564,20 @@ FILE:3: error: duplicate case value 1 (C17 6.8.4.2p3)
 FILE:4: error: multiple default labels in one switch (C17 6.8.4.2p3)
 FILE:5: error: case label is not an integer constant expression (C17 6.8.4.2p3)
 FILE:6: error: case label is not an integer constant expression (C17 6.8.4.2p3)
+### switch-duplicates-int128
+int f(__int128 v) {
+    switch (v) { case (__int128)1 << 64: case 0: case -((__int128)1 << 64): return 1; }
+    switch (v) { case (__int128)1 << 64: case ((__int128)1 << 64): return 2; }
+    return 0;
+}
+int g(unsigned __int128 v) {
+    switch (v) { case 0xffffffffffffffffull: case ~(unsigned __int128)0: return 1; }
+    switch (v) { case ~(unsigned __int128)0: case -1: return 2; }
+    return 0;
+}
+>>>
+FILE:3: error: duplicate case value 18446744073709551616 (C17 6.8.4.2p3)
+FILE:8: error: duplicate case value 340282366920938463463374607431768211455 (C17 6.8.4.2p3)
 ### case-outside-switch
 void f(void) { case 1: ; default: ; }
 >>>

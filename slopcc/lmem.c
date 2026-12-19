@@ -367,6 +367,14 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
  * C17 6.5.16.1p3). */
 void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size)
 {
+    lower_copy_vol(g, dst, src_addr, size, 0);
+}
+
+/* The same, marked volatile when vol (a copy from or to a volatile structure, which
+ * stays byte accesses with rep movsb whatever its size: D-140 choice 17). */
+void lower_copy_vol(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size,
+                    int vol)
+{
     struct ir_ins *i;
 
     if (size == 0 || src_addr == 0)
@@ -377,6 +385,13 @@ void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint6
     i->mem = *dst;
     i->b = src_addr;
     i->imm = (int64_t)size;
+    i->is_volatile = (unsigned char)(vol != 0);
+}
+
+/* Whether type t is volatile-qualified. */
+int lower_is_volatile(const struct type *t)
+{
+    return is_volatile_type(t);
 }
 
 void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
@@ -395,8 +410,8 @@ void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
 /*
  * The address of the structure or union value e: an lvalue's own storage, or for the
  * values that are not lvalues the storage they were computed from: the left operand
- * of `=` (after the copy), the operand `?:` selected, the right operand of `,`.
- * Functions returning structures by value are refused (14f).
+ * of `=` (after the copy), the operand `?:` selected, the right operand of `,`, the
+ * frame slot a call returned it in, or va_arg's copy (14f).
  */
 unsigned lower_struct_value(struct cg *g, struct node *e)
 {
@@ -418,9 +433,9 @@ unsigned lower_struct_value(struct cg *g, struct node *e)
     case N_CONV: case N_CAST:
         return lower_struct_value(g, e->a);
     case N_CALL:
-        cg_unsupported(g, e->file, e->line, "structure or union returned by value "
-                       "(sub-item 14f)");
-        return 0;
+        return lower_struct_call(g, e);
+    case N_BUILTIN: /* va_arg of a structure or union type */
+        return lower_va_arg(g, e);
     case N_IDENT: case N_MEMBER: case N_INDEX: case N_COMPOUND: case N_UNARY:
     case N_STRING: {
         struct lval lv;
