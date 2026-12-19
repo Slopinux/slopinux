@@ -564,7 +564,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | planned |
 | 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |
 | 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
-| 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | planned |
+| 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | in review (stacked on 14c) |
 | 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | planned |
 | 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | planned |
 | 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | planned |

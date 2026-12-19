@@ -72,6 +72,7 @@ The host compiler below is a separate build dependency.
 | GCC | 16.2.1 20260810 | C compiler | yes | yes 2026-12-01 |
 | GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
+| GNU as | 2.47 (binutils) | Assembler of the GCC build (GCC's driver calls it); the reference `slopas-test` (`SLOPAS_TEST_GAS=1`), `slopas-diff` and `slopas-fuzz` compare slopas with (D-142) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | Python 3.10+ `socket`, `fcntl`, `os.memfd_create`, `concurrent.futures` | Linux host standard library | G8 socketpair lab in `make check` | host tests only | yes 2026-12-17 |
 | `wayland-scanner`, stable `xdg-shell.xml`, host libwayland-client headers and library | installed Linux host tools | optional `make gfx-wayland-test` external client; generated files under `build/` | host test client only, never linked into Slopinux | yes 2026-12-17 |
