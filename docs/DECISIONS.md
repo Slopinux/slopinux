@@ -194,7 +194,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
-| D-201 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
+| D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

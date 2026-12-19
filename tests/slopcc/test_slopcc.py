@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """slopcc preprocessor cases (make slopcc-test; docs/slopcc/README.md "Tests").
 
-Every tests/slopcc/cases/NAME.c.in (C source) and NAME.S (assembly source, D-201; the
+Every tests/slopcc/cases/NAME.c.in (C source) and NAME.S (assembly source, D-214; the
 mode depends on the name, so no .in) is preprocessed with `slopcc -E -P` (no -P when
 NAME.args contains @markers; other words of NAME.args are extra arguments, split like
 a shell would) from the repository root, by build/bin/slopcc and by its UBSan trap
@@ -296,7 +296,7 @@ def generated(binary):
            err="%s:1: error: #error stop\n" % bad_c, out="")
     check(not os.path.exists(out_file), name + " no output file after an error")
 
-    # Assembly source is a main file named *.S and nothing else (D-201).
+    # Assembly source is a main file named *.S and nothing else (D-214).
     asm = "#define N 5\n$N __ASSEMBLER__\n"
     for base in ("asm.S", "asm.c.S"):
         p = os.path.join(d, base)

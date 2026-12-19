@@ -180,7 +180,7 @@ struct pp {
     FILE *diag;            /* diagnostics go here; NULL discards them */
     int errors;
     int fatal;
-    int assembly;          /* the main file is assembly source (D-201); set before any push */
+    int assembly;          /* the main file is assembly source (D-214); set before any push */
 
     struct ident **idtab;
     size_t idcap;

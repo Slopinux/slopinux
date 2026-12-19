@@ -532,7 +532,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/slopcc/README.md §5) — the slopcc preprocessor. `slopcc-test` runs every
-  `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-201) through `slopcc -E` and its UBSan trap build
+  `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-214) through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case

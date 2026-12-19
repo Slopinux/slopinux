@@ -266,7 +266,7 @@ of every generated input is located and that their number equals the error count
   `__STDC__`, `__STDC_VERSION__`, `__STDC_HOSTED__`) are protected from `#define`
   and `#undef`.
 
-### Assembly source (`.S`, D-201)
+### Assembly source (`.S`, D-214)
 
 When the main file's name ends in `.S`, the whole translation unit, its includes too, is
 preprocessed as assembly source. A `.S` file that a C source includes is read as C.
@@ -405,7 +405,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 5.1.1.2 p1 (1) | trigraphs, CR LF, NUL and lone CR refused | `trigraph`, `utf8`; *gen* NUL byte, lone CR, CR LF |
 | 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file; a splice that leaves a trigraph in a literal (after phase 1, so not replaced) | `splice`, `comments`, `trigraph-splice`, `trigraph-file-name`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF, two passes of `trigraph-splice` and `trigraph-file-name` |
 | 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs refused, and `$` next to a name or number (in C input) | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
-| (D-201) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
+| (D-214) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
 | 6.10 p1-p4 | directive syntax, `%:`, directive names, non-directives and invalid directives | `invalid-directive`, `digraph`, `if-basic` (`#` with a comment), `cond-errors` |
 | 6.10 p5 | only space and tab inside directives (form feed and vertical tab are errors there) | `directive-space`, `if-basic` (`# if` with spaces) |
 | 6.10.1 p1 | `#if` integer constant expression, `defined X` and `defined(X)` | `if-expr`, `if-errors` |
@@ -472,7 +472,7 @@ None: on 2026-12-13 all 274 preprocessing runs of the build's compile commands (
 sources, 3,021,952 tokens; this branch after merging `main` at `4ab90c0`, with the D-121
 allocator, the SPAM sandbox code and sloptls) were identical to `gcc -E` (GCC 16.2.1);
 on 2026-12-12 there were 260 runs and on 2026-12-06 224; on 2026-12-19, with the `.S`
-files (D-201), 320 runs of 280 sources (3,247,374 tokens). The literals of
+files (D-214), 320 runs of 280 sources (3,247,374 tokens). The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
