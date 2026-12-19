@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
 with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
@@ -359,6 +359,32 @@ PASS (104 commands) with 0.05 s and with 0.3 s sleeps; the sleep was removed and
 is unchanged.
 
 **SPAM issue #206: full upgrade holds packages whose repository removed them (2026-12-17, branch `spam-upgrade-removed-held`).** `upgrade::Status::Removed` now distinguishes the first repository that has an installed name but removed every version of it (D-130) from `Status::Absent` (no repository lists the name). Both still report JSON status `not-offered` and the same row text, `outdated`, and `upgrade NAME` refusal; `Status::held()` includes `Removed` but not `Absent`, so a full `spam upgrade` lists only removed-repository names under `held` (JSON rows as in `outdated`, human `held NAME: repository R removed every version of it: …` with the reason) per the owner decision of 2026-12-16 recorded under D-134. `spam-unpublish-test.py` `basics()` now pins the full `upgrade --dry-run` JSON `held` row and human line; `spam-upgrade-test.py` `sources()` pins that an absent name is not held; `upgrade-cases.rs` covers the status text and `Status::held`. The new unpublish assertion failed on the old binary (`held: []`, expected `app`), then passed after the fix. Evidence (host x86_64, uid 1001, rustc/clippy 1.100.1): `make spam-unit-run` PASS 7,458 checks; `make spam-core-run` PASS 11,605 commands (report `build/reports/spam-core-20261217T174923Z-1594079.txt`); a focused driver ran the complete `spam-upgrade-test.py` suite and unpublish `basics()` PASS 529 commands; `make clippy-spam-library clippy-spam clippy-spam-unit decisions-check` PASS. Not run locally: `make check`, `make run-tests`, QEMU suites, `repro-check`, root variants; CI runs them.
+
+**Issue #178: line breaks in names and paths stay inside one escaped line (2026-12-17,
+branch `spam-display-line-escapes`).** `cli::fail` now prints errors through
+`display::line` instead of `display::lines`, and every human output producer
+(`cli.rs`, `query.rs`, `repo_cli.rs`, `upgrade.rs`, `publish_cli.rs`, the direct
+certificate warnings of `repo_install.rs` and `build`'s cleanup error) escapes each
+embedded name, path or message with `display::line` before joining SPAM's own lines;
+`display::lines` remains only for line breaks SPAM itself adds. `--json` values and
+error messages are unchanged (raw text, JSON-escaped by the encoder). `display.rs`,
+docs/spam/README.md and D-114 state the rule. Regression tests: `line_breaks` in
+`scripts/tests/spam-profiles-test.py` (a table of `doctor`, `search`, `cache clean`,
+`export` and `lock` with line breaks in paths or arguments, the exact `--json`
+install path, an unmanaged profile entry `x<LF>check: PASS` on
+stderr and exact JSON error, and a state path with a line break in the old-layout
+error), and newline unmanaged entries in `repositories/` and `cache/` in
+`terminal_text` of `scripts/tests/spam-repo-rules-test.py`. Fail-before: the pre-fix
+tree failed `spam-core-run` in `line_breaks` on `lock`'s raw newline, and a pre-fix
+`spam check` printed `.../repositories/z` then a forged `check: PASS` line (same for
+`cache/`), while `--json` was one line with the exact newline. Evidence after the
+fix (native x86_64 host, uid 1001): `make spam-core-run` PASS 11,616 commands;
+`make spam-unit-run` PASS 7,457 checks; `make spam-config-run` PASS 187 commands;
+`make spam-http-repo-run` PASS 866 commands; Clippy PASS for `spam-library`, `spam`,
+`spam-unit`, `spam-fault`, `spam-core-fixture` and `spam-repo-fixture`;
+`make decisions-check` PASS. Not run locally: the full `make check` and `make
+run-tests`, QEMU suites, `spam-fuzz-run`, `spam-https-repo-run`, `spam-build-run`
+and `make analyze`; CI runs them.
 
 **Issue #142: passwd refuses expired and inactive non-root accounts (2026-12-16).**
 `auth_account_disabled()` in `slopuser/auth.c` now holds the shared shadow aging

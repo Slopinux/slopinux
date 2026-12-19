@@ -2445,6 +2445,11 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
      each control character (Cc), format character (Cf) and line or paragraph
      separator (Zl, Zp) as `\u{X}`, and `--json` output writes them as JSON `\uXXXX`
      escapes (`display.rs`, `json::to_string_terminal`). Backslashes are not escaped.
+     (Issue #178, 2026-12-17: a line break embedded in a name, path or message
+     is escaped as `\u{a}` too. Human output is built from lines each escaped
+     with `display::line` before joining; only line breaks SPAM itself adds
+     between lines stay real, and errors print one escaped line. `--json` output
+     is unchanged.)
   7. *Lockless readers and retired states (suspicion d).* `repo list`, `search` and
      `info` read the list again (up to three times) when a state it names is missing,
      so a later cleanup (#12) that deletes states no list names, under the lock and
