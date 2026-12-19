@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**BMP screenshot (2026-12-19).** Two #357 QEMU runs captured only console
+colours after the serial image message. The BMP test now waits for all six
+pixel samples in one scanout within the two-second hold. The delayed-frame
+regression failed with the original single capture.
+
 **Display G2c (2026-12-19, D-205).** `slopgfx image` detects Windows BMP
 and P6 PPM by signature. BMP supports 24/32-bit RGB and standard 32-bit
 bitfields. Explicit V4/V5 alpha blends against `--background RRGGBB`
