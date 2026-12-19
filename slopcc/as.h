@@ -155,8 +155,7 @@ struct as_fix {
     unsigned char size;
     unsigned char kind;
     unsigned char from_item; /* emitted for a jump item (its relocation comes last) */
-    unsigned char fwd;  /* an instruction calls, or names _GLOBAL_OFFSET_TABLE_ with, a symbol
-                         * that was not yet a label */
+    unsigned char fwd;  /* an instruction calls a symbol that was not yet a label */
     unsigned char signed_range; /* FK_DATA: the field holds a signed value (imm of a q op) */
     int64_t pcadj;      /* PC-relative: bytes from the field to the end of the instruction */
     struct as_value val;
@@ -256,6 +255,7 @@ struct as_sym *as_sym_numeric(struct as *as, unsigned n);
 struct as_sym *as_sym_dot(struct as *as);
 int as_sym_place(struct as *as, struct as_sym *sym);
 int as_is_got(const struct as_sym *sym);
+int as_check_defined(struct as *as, const struct as_sym *sym);
 int as_is_label(const struct as *as, const struct as_sym *sym);
 struct as_sec *as_sec(const struct as *as, uint32_t i);
 int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint32_t type,

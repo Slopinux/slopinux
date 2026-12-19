@@ -509,18 +509,6 @@ static int check_tls(struct as *as, const struct as_fix *f, const struct as_sym 
     return 0;
 }
 
-/* GNU as writes R_X86_64_GOTPC32 or GOTPC64, or adds what they need to the value, for a
- * field of 4 or 8 bytes that refers to _GLOBAL_OFFSET_TABLE_, unless that is a local label
- * of the file; in an instruction (f->fwd), unless it is a label defined before. */
-static int gotpc_refused(struct as *as, const struct as_fix *f)
-{
-    if (f->size < 4 || f->val.op != OP_NONE)
-        return 0;
-    as_error_at(as, f->line, "_GLOBAL_OFFSET_TABLE_ is only supported as the target of a "
-                "call or jump, or with a TLS operator");
-    return 1;
-}
-
 /* Resolves one fixup of section `sec` (its bytes in `out`). */
 static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const struct as_fix *f)
 {
@@ -529,7 +517,6 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     struct as_value a, b;
     struct as_sym *w, *named = NULL;
     int local = 0, plt = f->kind == FK_BRANCH && f->val.c == 0;
-    int got = f->fwd && f->kind != FK_BRANCH; /* only set for _GLOBAL_OFFSET_TABLE_ */
     int64_t v, addend;
 
     if (f->val.add != NULL && as_resolve_sym(as, f->val.add, &a, f->line) < 0)
@@ -554,8 +541,6 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
             return -1;
     }
     if (a.add == NULL) {
-        if (got && gotpc_refused(as, f))
-            return -1;
         if (pcrel) {
             as_error_at(as, f->line, "PC-relative reference to an absolute value (not "
                         "supported)");
@@ -607,8 +592,6 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
             return 0;
         }
     }
-    if (got && gotpc_refused(as, f))
-        return -1;
     /* Without the offset of a .set: the relocation may name the symbol that has it. */
     addend = (int64_t)((uint64_t)v - (uint64_t)a.c);
     if (local) {
@@ -631,8 +614,13 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         named = a.add;
         addend = v;
     }
-    if (as_is_got(named) && !local && !plt && gotpc_refused(as, f))
+    if (as_is_got(named) && f->size >= 4 && f->val.op == OP_NONE &&
+        (f->kind != FK_BRANCH || f->val.c != 0)) {
+        /* GNU as writes R_X86_64_GOTPC32 or GOTPC64 */
+        as_error_at(as, f->line, "_GLOBAL_OFFSET_TABLE_ is only supported as the target of a "
+                    "call or jump, or with a TLS operator");
         return -1;
+    }
     return add_reloc(as, sec, p, reloc_type(f->kind, f->size, plt), named, addend);
 }
 

@@ -130,10 +130,8 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
         as_error(as, "unexpected text after an expression: %s", p);
         return -1;
     }
-    if (sym->kind != SK_UNDEF) {
-        as_error(as, "symbol %s is already defined", sym->name);
+    if (as_check_defined(as, sym) < 0)
         return -1;
-    }
     if (as_no_op(as, &v, "a symbol definition") < 0)
         return -1;
     if (v.add != NULL && as_sym_place(as, v.add) < 0)

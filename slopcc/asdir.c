@@ -819,6 +819,10 @@ static int symbol_list(struct as *as, const char *p, int bind, int vis)
                 as_error(as, "symbol %s: .local after .comm is not supported", sym->name);
                 return -1;
             }
+            if (bind == BIND_LOCAL && as_is_got(sym)) {
+                as_error(as, "_GLOBAL_OFFSET_TABLE_ cannot be .local (not supported)");
+                return -1;
+            }
             sym->bind = (unsigned char)bind;
         } else {
             sym->vis = (unsigned char)vis;
@@ -934,10 +938,8 @@ static int comm(struct as *as, const char *p)
                  1 << AS_MAX_ALIGN);
         return -1;
     }
-    if (sym->kind != SK_UNDEF) {
-        as_error(as, "symbol %s is already defined", sym->name);
+    if (as_check_defined(as, sym) < 0)
         return -1;
-    }
     if (sym->bind == BIND_LOCAL) {
         /* A local common symbol is a label in .bss; GNU as allocates these after the
          * rest of .bss, in the order of their .comm (as_lcomm_finish). */

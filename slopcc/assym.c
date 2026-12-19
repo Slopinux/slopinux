@@ -184,6 +184,21 @@ int as_is_got(const struct as_sym *sym)
     return sym->len == 21 && memcmp(sym->name, "_GLOBAL_OFFSET_TABLE_", 21) == 0;
 }
 
+/* The errors of every definition: a label, .set, .comm. GNU as treats the name
+ * _GLOBAL_OFFSET_TABLE_ specially also where the file defines it. */
+int as_check_defined(struct as *as, const struct as_sym *sym)
+{
+    if (sym->kind != SK_UNDEF) {
+        as_error(as, "symbol %s is already defined", sym->name);
+        return -1;
+    }
+    if (as_is_got(sym)) {
+        as_error(as, "_GLOBAL_OFFSET_TABLE_ cannot be defined (not supported)");
+        return -1;
+    }
+    return 0;
+}
+
 static int name_is(const char *name, size_t len, const char *what)
 {
     return strlen(what) == len && memcmp(name, what, len) == 0;
@@ -351,10 +366,8 @@ void as_here(struct as *as, struct as_pos *pos)
 
 int as_define_label(struct as *as, struct as_sym *sym)
 {
-    if (sym->kind != SK_UNDEF) {
-        as_error(as, "symbol %s is already defined", sym->name);
+    if (as_check_defined(as, sym) < 0)
         return -1;
-    }
     sym->kind = SK_LABEL;
     sym->line = as->line;
     as_here(as, &sym->pos);
