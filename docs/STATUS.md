@@ -54,7 +54,9 @@ actual size, fit and VT recovery on Esc and SIGTERM.
 **BMP screenshot (2026-12-19).** Two #357 QEMU runs captured only console
 colours after the serial image message. The BMP test now waits for all six
 pixel samples in one scanout within the two-second hold. The delayed-frame
-regression failed with the original single capture.
+regression failed with the original single capture and passed with the
+bounded wait. The same stale console appeared on the fitted PPM screenshot
+in the next QEMU run; use the same wait for all five fit samples.
 
 **Display G2c (2026-12-19, D-205).** `slopgfx image` detects Windows BMP
 and P6 PPM by signature. BMP supports 24/32-bit RGB and standard 32-bit
