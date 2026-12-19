@@ -1481,8 +1481,9 @@ decision file; the rules and the index of all decisions are in
     `waitpid(-1)` elsewhere, or a SIGCHLD handler that reaps): the result then still
     comes from the init's report, but the time-limit kill could in theory reach a
     reused PID in the moment between the init's end and the report pipe's end of
-    file. sloplibc's `sigaction` installs no handlers, so a Slopinux caller cannot do
-    this by accident; only the robustness is tested (`conclude`, host suite).
+    file. Sloplibc supports signal handlers since D-165, so a Slopinux caller can
+    do this deliberately or by accident; callers must avoid it. Only the robustness
+    is tested (`conclude`, host suite).
 - **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
   the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
   generated specifications and 12,000 paths against an independent oracle, the uid-0
@@ -3460,7 +3461,9 @@ PR description.
   mutation refused". This predates this part (objects left by `spam remove`) and is
   open question 3. (A separate
   `STATE/build-deps/` area emptied after every build; a record of which build uses
-  which object.) **Recommend for #12:** a store cleanup removes objects no
+  which object.) *(Answered by the owner on 2026-12-16 and implemented in D-192:
+  `spam check` audits every store object with its digest/path; the reuse error names
+  the object, package and recovery.)* **Recommend for #12:** a store cleanup removes objects no
   generation references only under the scope lock and must not remove those of a
   running build, which holds no lock while its script runs (C6), e.g. by keeping a
   record in the build's private directory.
@@ -3604,7 +3607,9 @@ format is D-133's and was not extended in a merge). Owners' question: add
 3. *How should a damaged store object that no profile uses be reported and
    repaired?* By `spam check`, by the store cleanup of #12, or by the build itself
    (unpack it again from its archive)? Today only the build's message says what to
-   do (C5).
+   do (C5). **(Answered by the owner on 2026-12-16 and implemented in D-192:
+   `spam check` audits every store object and reports damage with its digest/path;
+   the reuse error names the object, package and recovery.)**
 4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
 
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
@@ -4162,7 +4167,10 @@ raised, its exit status and its class are unchanged. Host case
     every successful `install --json`, absent from the other transaction commands'
     documents, and a failed install's error document has none. One warning per server
     and reason per command (fix round 1 of PR #130), however many files that server
-    failed; the server is still tried again for each file (answer 6).
+    failed; the server is still tried again for each file (answer 6). The server named
+    in a warning, and the one the de-duplication is keyed on, is the URL that failed
+    after redirects (the redirect target when one was refused), not the configured
+    mirror (issue #194).
   - **`repo set-ca NAME FILE` (answer 178.b).** FILE is positional, as the owners
     wrote it; `--ca` with `set-ca` is a usage error that names the command. FILE is
     read exactly as `repo add --ca` reads it (the `--key` path rules, at most 4 MiB,
@@ -5050,7 +5058,11 @@ raised, its exit status and its class are unchanged. Host case
   2026-12-12 with `SPAM_TEST_HTTP_LIMITS=15000,30000,1500` against a server that
   sends 60 bytes over 6 s: one server gives that message; the same server with
   a mirror gives "download took too long". `attempt_timeout_ms` makes it easier
-  to reach. Reported to the project member who manages the PR stack.
+  to reach. Reported to the project member who manages the PR stack. Fixed in
+  issue #182 (2026-12-16): `over_servers` passes a per-file deadline only when the
+  repository has more than one server, as D-118's time limits and `download_all`
+  already state, and the host suites require the attempt-limit wording for one
+  server.
 
 ## D-134 — `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies
 
@@ -5113,12 +5125,27 @@ raised, its exit status and its class are unchanged. Host case
     (256 versions in a profile) is applied by the resolver to everything a plan
     holds while it is solved, and the replaced versions stay in it until every
     new version is solved (choice (o)); so an upgrade with more than 256 installed
-    plus upgraded versions is refused (`invalid`, naming the limit, both numbers
-    and `spam upgrade NAME`, nothing changed), and `outdated` says so in its human
-    output. Applying the limit to the final state only would need the resolver to
-    search with a larger bound or without the replaced versions: that is choice
-    (o) option 2 or upgrading in several steps, not built (owners' question 1
-    below).
+    plus upgraded versions is refused (`invalid`, naming the limit, both numbers,
+    nothing changed), and `outdated` says so in its human output. A full upgrade
+    with multiple outdated names adds `spam upgrade NAME`; `upgrade NAME` and a
+    full upgrade with only one outdated name have no smaller step (`upgrade NAME`
+    plans the same set), so neither refusal nor `outdated` gives that hint (issue
+    #301, 2026-12-17). Applying the limit to the final state only would need the
+    resolver to search with a larger bound or without the replaced versions: that
+    is choice (o) option 2 or upgrading in several steps, not built (owners'
+    question 1 below).
+  - Archive limit (issue #198, 2026-12-16; issue #301, 2026-12-17). The
+    repository archives of one upgrade may total at most 128 MiB, the same bound
+    as `install NAME` (`package::MAX_PACKAGE`). `upgrade::plan` sums the signed
+    target lengths of the selected repository entries before fetching and refuses
+    an over-limit upgrade (`invalid`, naming the total and the limit; nothing
+    changed). As for the 256-version package limit, only a full upgrade with
+    multiple outdated names adds "spam upgrade NAME upgrades one name at a time";
+    `upgrade NAME` and a single-outdated-name full upgrade give no hint. Previously
+    the refusal came from `install::fetch_selected` as "repository archives of one
+    install exceed 128 MiB", with no hint. The pure pre-check
+    `upgrade::archive_limit` is unit-tested with synthetic lengths
+    (`upgrade-cases.rs`), and the host upgrade suite covers the single-root case.
   - `outdated` takes the scope lock like the other queries, so it answers `busy`
     while an `upgrade` or `install` runs. Its `available` is never older than the
     newest installed version: when the version an upgrade would choose is older
@@ -5283,9 +5310,9 @@ raised, its exit status and its class are unchanged. Host case
   `outdated` shows), P3-6 (the recommendation line); P2-1 made a clear refusal
   (choice (s)); P3-3, P3-2, P3-4, P3-5 listed as choices (g), (p), (q), (r);
   P3-7 test gaps closed; P3-8 recorded as a known limit; P3-9 corrected above.
-- **Combined with D-130 (`stage8-12-management`, 2026-12-12), the agent's choice,
-  awaiting the owners:** when the first repository that lists an installed name
-  removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
+- **Combined with D-130 (`stage8-12-management`, 2026-12-12), amended by the owner
+  on 2026-12-16 (issue #206):** when the first repository that lists an installed
+  name removed every version of it (`repo unpublish`, D-130), `outdated` keeps the
   status `not-offered` (no new status value) and names the repository and the
   removal records in `repository` and `message`; its human output shows the row
   (`app 1.0.0 not offered: repository main removed every version of it: 1.0.0
@@ -5293,10 +5320,22 @@ raised, its exit status and its class are unchanged. Host case
   repository main removed every version of it: 1.0.0 (REASON), …; a later
   repository's package of that name is not used` (review of the joint PR: it first
   gave `install NAME`'s "not installed or not owned: app (…)", untrue for an
-  installed package); a full `upgrade` leaves the name alone; a later repository's package of
-  that name is never taken. Before, the row said only that no repository offers
-  the name, and `upgrade NAME` that no configured repository lists it. Host case:
-  `spam-unpublish-test.py` `basics()`.
+  installed package); a later repository's package of that name is never taken.
+  Before, the row said only that no repository offers the name, and `upgrade NAME`
+  that no configured repository lists it. Initially a full `upgrade` left the
+  name alone silently. **Owner decision (2026-12-16):** a full `spam upgrade` must
+  show a package whose repository removed every version of it as a `held`
+  entry/step in both human and JSON output, with the removal reason (consistent
+  with `outdated` and `upgrade NAME`). Implemented with a separate internal
+  `Status::Removed` (JSON status stays `not-offered`, with the same `message`,
+  `repository` and other row fields as `outdated`) so that only names whose
+  repository removed every version are held; names no repository lists (`Absent`)
+  are not. The human line is `held NAME: repository R removed every version of
+  it: …`; `upgrade NAME` still refuses `not-found` as above and the name is not
+  upgraded. Host case: `spam-unpublish-test.py` `basics()` pins the full
+  `upgrade --dry-run` JSON `held` row and human `held` line;
+  `spam-upgrade-test.py` `sources()` pins that an absent name is not held;
+  `upgrade-cases.rs` checks the status text and `Status::held`.
 - **Question for the owners (D-120 meets this decision and D-135):** `install
   --json` carries the TLS warnings (`tls_warnings`, answer 184.b); `upgrade` and
   `import` print them on standard error in human output, but their `--json`
@@ -5606,8 +5645,10 @@ raised, its exit status and its class are unchanged. Host case
   2. *What `--fix` repairs:* (a) as built: only the three repairs of decision 2;
      (b) also delete other leftovers (`profiles/.create-*`, `store/stage-*`,
      `.tmp-*` beside `links.json`, unused generations): these are directories or
-     data nothing deletes today, so they wait for cleanup (#12) or this answer.
-     Today `.create-*` is a note and the others are not reported.
+     data nothing deletes today (`spam clean` removes only old listed states,
+     keeping the current state and the 3 before it, D-131), so they wait for a
+     cleanup decision or command; today `.create-*` is a note and the others are
+     not reported.
   3. *Confirmation:* (a) as built: `--fix` without `--yes` prints the report and
      fails `confirm`, changing nothing, when there is something to repair; (b)
      `--fix` repairs at once, as `check` does.
@@ -5653,9 +5694,12 @@ raised, its exit status and its class are unchanged. Host case
   14. *The PATH entry:* (a) as built: `STATE/profiles/NAME/current/tree/bin`,
       through `current` like the `~/.local/bin` links (an install into the profile
       from inside the shell is visible at once), in front of the caller's PATH, or
-      alone when PATH is unset or empty; every other PATH entry stays; (b) the
-      generation's own directory, fixed for the shell's lifetime; (c) also the
-      profile's aliases.
+      followed by the shell's default `/bin:/usr/bin` (`SH_DEFAULT_PATH` in
+      `slopsh/shell.h`) when PATH is unset or empty, so system commands remain
+      reachable while nothing else is isolated (owners' answer 10; changed from
+      only the profile's directory by issue #199, 2026-12-16); every other PATH
+      entry stays; (b) the generation's own directory, fixed for the shell's
+      lifetime; (c) also the profile's aliases.
   15. *Marking the environment:* (a) as built: `SPAM_ENV=NAME` only; (b) more
       variables (scope, state) or a prompt change.
       *`spam` inside the shell:* (a) as built: `SPAM_ENV` is only a marker, so
@@ -5741,6 +5785,15 @@ raised, its exit status and its class are unchanged. Host case
 - **Stopped on:** nothing needed a new stored record or a repair that could destroy
   state; the deletion of retained data (choice 2 b) is the closest such point and is
   not built.
+- **Follow-up — issue #199 (2026-12-16):** choice 14(a)'s unset/empty PATH case
+  originally gave only the profile's bin, dropping `/bin:/usr/bin` and leaving a
+  default shell unable to find system commands such as `ls`. It now gives
+  `profile-bin:/bin:/usr/bin`: Slopsh's default path (`SH_DEFAULT_PATH` in
+  `slopsh/shell.h`) follows the profile's bin, matching answer 10 (the profile's
+  programs first, nothing else isolated). A set, non-empty PATH is unchanged
+  (`profile-bin:<caller PATH>`). Tests: `tests/spam/env-cases.rs` (no PATH, empty
+  PATH, PATHX/XPATH) and `scripts/tests/spam-doctor-test.py` (`env shell` with no
+  PATH). Validation is recorded in STATUS.md.
 - **Combined with the other #12 parts (`stage8-12-management`, 2026-12-12):** doctor
   reports no damage for history records (`previous.json`) after a rollback and a
   clean, a lockfile, an exported file or a user configuration file, and `--fix
@@ -5755,6 +5808,10 @@ raised, its exit status and its class are unchanged. Host case
   (D-133 B10), or the store objects and cached archives of build dependencies
   (D-139 C5), and `--fix --yes` changes none of them (host case `management()` in
   `spam-build-test.py`). Reporting the leftovers is not built (B10 is open).
+  **Follow-up — issue #181 (D-192):** doctor now reports a damaged store object
+  no active profile covers (area `store`), including a build dependency's; sound
+  objects and cached archives still produce no finding, and `--fix --yes` still
+  changes none of them.
 - **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.
 
 ## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
@@ -6114,15 +6171,18 @@ raised, its exit status and its class are unchanged. Host case
   rename before removing it (a state is a tree) while `cache clean` removes single
   files with one `unlinkat` each; `clean` keeps a number of states (3 before the
   current), `cache clean` keeps nothing.
-- **Build caches: unfinished.** This base has no build cache. Stage 8 #11 part 3
-  (`stage8-11c-build`, unmerged, being written by another agent) adds one; this
-  command does not remove it until that branch and this one meet. What `cache clean`
-  needs from it: (1) the place and the name form of its entries (on that branch
-  today `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
+- **Build caches: unfinished.** When this was written this base had no build cache;
+  Stage 8 #11 part 3 (`stage8-11c-build`, then unmerged, being written by another
+  agent) added one, now merged (`stage8-11-12-spam`, see "Combined with item 11"
+  below): `STATE/build-cache/KEY.slpkg` and the `STATE/build/` work area exist, and
+  this command leaves them until question 6 below is answered. What `cache clean`
+  needs from it: (1) the place and the name form of its entries (today
+  `STATE/build-cache/KEY.slpkg`, with a `STATE/build/` work area, owner-only
   modes), and which of them are re-creatable copies; (2) a way to tell an entry is
   not in use: a build that reads or writes the build cache holding the scope lock
-  for that time (the branch takes no scope lock today), or another lock `cache
-  clean` can take. The build agent proposed the second: a separate
+  for that time (today writes are never locked and only builds with build
+  dependencies hold the scope lock for reads), or another
+  lock `cache clean` can take. The build agent proposed the second: a separate
   `STATE/build/.lock`, held shared by every build and taken exclusive (nonblocking)
   by `cache clean`, which stops with "a build is running", instead of the scope lock
   for a whole build. Recorded here for the owners; not implemented.
@@ -6171,3 +6231,148 @@ raised, its exit status and its class are unchanged. Host case
   offer to keep the archives of installed packages, since the cache may hold the
   only copy of an archive that a repository no longer serves? (6) For build caches:
   the scope lock for a whole build, or the separate build lock proposed above?
+
+## D-146 — `spam build` and `spam package` accept the `spam key generate` key file
+
+- **Date:** 2026-12-13 · **Status:** implemented on `spam-package-keyfile`, stacked
+  on the live-repository documentation PR #213, at the owner's instruction of
+  2026-12-13 to fix the problems found while publishing; review corrections
+  2026-12-16. The exact compatibility rule is the agent's choice, awaiting
+  confirmation; the owner's question is at the end of this entry.
+- **Problem:** D-116's `spam key generate FILE` writes one private key format: the
+  32-byte header `slopinux-ed25519-private-key-v1\n`, 64 lowercase hex digits and
+  LF (97 bytes). D-133's `--sign-key` read a different set: 32 raw bytes or 64
+  lowercase hex digits with an optional final newline. A publisher therefore had to
+  extract the seed from the generated file before `spam package` or `spam build`
+  would accept it, and the publisher walkthrough in README.md showed
+  `--publisher-key FILE.pub` without ever generating that package key. The live
+  repository at `https://spam.piwo.ovh` hit this while publishing its first
+  package.
+- **Decision:** `build::read_seed` also accepts the exact 97-byte file D-116
+  defines. A file of that length is parsed only by `keyfile::parse_private`; a
+  wrong header, wrong length or non-hex digits are refused with the existing
+  signing-key error. The 32-byte and 64-hex forms stay accepted, so every existing
+  recipe, test, cache entry and published package keeps its key and signature.
+  `spam key generate` is unchanged: one generated file now signs repository roles
+  and packages, and `FILE.pub` is the matching `--publisher-key`/`--key`.
+- **Alternatives:** (1) add `spam key generate --publisher FILE` with a raw seed
+  format; (2) make `spam package`/`spam build` accept only the 97-byte keyfile and
+  drop raw/hex; (3) document the extraction workaround and change no code. (2)
+  breaks every existing caller and test; (3) leaves a sharp edge in the
+  publisher's only documented walkthrough; (1) adds a second generator and a
+  second seed format for no security gain, because one key file already signs both
+  roles and packages.
+- **Why safe:** the header and exact length are checked before any hex is parsed;
+  a `.pub` file is 65 bytes and cannot satisfy the 97-byte branch, and a path whose
+  leaf ends in `.pub` is refused before anything is read. A 32-byte file that is
+  exactly the generated key file's header is refused as a truncated key file
+  instead of becoming the public header bytes as a seed. A 97-byte file is parsed
+  only as a key file; if its header or hex digits are wrong it is refused, never
+  treated as a hex seed. The 32-byte and 64-hex forms are also public-key shapes,
+  and the key-file header does not close that legacy ambiguity: a `.pub` copied to
+  a name without `.pub` (65 bytes: 64 hex digits and LF) and changed to mode 0600
+  is still accepted as a seed, so anyone holding only the public key can forge that
+  publisher's packages. The README warns never to pass a public key, raw or `.pub`,
+  as `--sign-key`; the owners' question below asks whether to close the ambiguity
+  by requiring the generated key format unless legacy input is explicit. Key material is
+  read only through `fs::read_secret` (single-link regular file, owner, 0600/0400,
+  trusted path), the key directory is checked with the publisher command's
+  `keyfile::key_directory` rule (no key inside a repository or SPAM state), and the
+  bytes are wiped after parsing; key path errors name the file path.
+- **Tests:** `scripts/tests/spam-build-test.py` builds and packages a tree with a
+  real `spam key generate` file and checks that the public key equals `FILE.pub`;
+  a 97-byte file with a corrupt header is a refused signing key with no output and
+  no cache entry. A 32-byte header-only file is refused as truncated, a `.pub`
+  path is refused even at mode 600, and a key inside a repository or SPAM state
+  directory is refused with the publisher key-hygiene message; a missing parent
+  directory names the key path. After the 2026-12-16 review fixes the script
+  passes 2,391 checks; that run used a short `BUILD=/tmp/opencode/sb214` path
+  because the repository path was too long for the `hostile_destdir` AF_UNIX
+  socket case before #254 fixed the test (it now creates the socket node without
+  `bind()`); `clippy-spam-library`, `clippy-spam` and
+  `clippy-spam-build-fixture` are clean; `make decisions-check` passes.
+- **Question for the owners:** is accepting the generated key file in `--sign-key`
+  the wanted compatibility rule, or should there be a separate publisher-key
+  generation mode (for example `spam key generate --format seed FILE`) and a
+  deprecation of the raw/hex form? A bare 32-byte or 64-hex public key renamed away
+  from `.pub` and chmodded 600 is still accepted as a seed, so the README states the
+  risk; should a future `--sign-key` require the 97-byte file (or an explicit
+  legacy flag for raw and hex seeds) to
+  close that ambiguity? The current choice changes no existing file and no existing
+  signature.
+
+## D-192 — `spam check` audits every store object and names damaged reused objects
+
+- **Date:** 2026-12-16 owner decision; implemented 2026-12-17 on
+  `spam-check-store-objects`. **Status:** implemented (issue #181).
+- **Problem:** `Store::audit` audited only the store objects named by the checked
+  profile's database. Store objects are retained after `remove`/`autoremove` and
+  created by build dependencies with no profile at all, so a damaged object no
+  profile used was reported by nothing: `spam check` passed, and a later install or
+  build reusing the object failed with the generic `modified, missing or unmanaged
+  files: store/SHA/root/PATH; mutation refused`, naming neither the object, the
+  package nor any recovery. Only the build-dependency path had a special message,
+  which guessed whether `spam check` passed and gave conditional advice.
+- **Owner decision (2026-12-16):** "`spam check` audits every store object under
+  `STATE/store/`, including objects no profile uses, and reports damaged objects
+  with their digest/path. Also improve the store reuse error to name the object
+  digest, the package name/version when known, and the recovery (remove
+  `STATE/store/<sha>/` so the next install refetches it). Add tests for both."
+- **Check scope.** The store is shared by every profile of a scope, so `spam check`
+  audits it independently of `--profile` and of whether the selected profile has an
+  active generation. With an active checked profile, `Store::audit` still checks
+  its records/objects with their accepted keys (signature and database manifest)
+  and its `tree/`/`aliases/`; `Store::audit_store` then walks the remaining objects
+  in `STATE/store/`. When the state has no active profile (`Store::open` returns
+  None, as with build-dependency-only state or an inactive named profile),
+  `store::audit_scope_store` opens the root read-only and walks the whole store.
+  An ordinary user's read-only `check --system` performs the same object audit
+  without the lock or repairs. `spam doctor` reuses the walk for store objects no
+  active profile covers and reports the first damage once under area `store`
+  (D-136 follow-up); `--fix` still never removes store objects.
+- **Object audit.** `STATE/store/` entries are visited in sorted name order through
+  `Fd::children` (bounded at 32,768 entries). Valid object names are 64 lowercase
+  hex digits (`database::unhex32`); retained `stage-<32 lowercase hex>` directories
+  of interrupted operations are ignored; any other entry is unmanaged
+  (`store/NAME`). For an object directory the manager checks owner and mode as
+  before, `package.slpkg` is read bounded and no-follow, its SHA-256 must equal the
+  directory name, and `package::inspect` validates the archive header, index,
+  metadata, entry checksums and decompressed payload without a publisher key. Its
+  extracted `root/` is compared with the archive manifest by the same
+  `audit_directory` used for profile records. Damage errors are `modified` and name
+  the object path (`store/<sha>/package.slpkg`, `store/<sha>/root/...`,
+  `store/<sha>: ...`), stopping at the first damaged object in name order like the
+  rest of `check`. The accepted publisher key is not recorded for unprofiled
+  objects, so their signature cannot be re-verified; it was verified when staged,
+  and an archive whose bytes changed fails the digest check. Profiles' records still
+  verify their signature and manifest against the database.
+- **Reuse error.** `store::stage_object` wraps a failed audit of an existing object
+  in `Error::Store` (CLI code `modified`):
+  `the store object STATE/store/<sha>/ of package NAME@VERSION is damaged: DETAIL;
+  remove STATE/store/<sha>/ so the next install fetches the archive again`.
+  Installs return it directly; build dependencies map it to their existing `build`
+  error class with the same message. The old conditional build message ("If spam
+  check passes, no profile uses it...") is gone because `check` now reports every
+  damaged store object. Names come from the verified package record, so they are
+  safe identifiers.
+- **Behavior not changed:** mutations (`install`, `remove`, `verify`, `plan`, ...)
+  still audit only the checked profile's records/objects; an unrelated damaged
+  unused object does not block them, and `install` of the same archive reports the
+  reuse error. `spam clean` and `spam cache clean` still remove no store object;
+  cleanup of unused objects remains Stage 8 #12 work (D-139 C5). `check` does not
+  repair or delete a damaged object.
+- **Tests:** `scripts/tests/spam-core-test.py` removes a package, damages its unused
+  store object and requires `check` to fail with `store/<sha>/root/bin/beta` (and
+  no `check: PASS` line); reinstalling requires a `modified` error naming the
+  digest, `beta@1.0.0`, `remove STATE/store/<sha>/` and the next-install recovery;
+  removing the directory lets the install succeed; archive checksum, missing
+  archive, top-level stray entry and missing root damage all name
+  `store/<sha>/...`.
+  `scripts/tests/spam-build-test.py`'s `dependency_refusals()` now requires the
+  build reuse message to name the object/package/recovery and `spam check` to fail
+  on the damaged unprofiled object, then passes after removal. `spam-doctor-test.py`
+  adds `store_object()` (one `store` finding, digest/path, no `--fix` change).
+  On the pre-fix binary the new core check failed first: `spam check` returned ok
+  (exit 0) on the damaged unused object, and the same object's reuse error was
+  `modified, missing or unmanaged files: store/<sha>/root/bin/beta; mutation
+  refused` (no digest/package/recovery wording).

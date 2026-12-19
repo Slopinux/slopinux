@@ -550,7 +550,7 @@ fn clean(c: &mut Checks) {
     let file = |name: &str, version: &str| format!("packages/{}.slpkg", spam::repo_metadata::hex(&package::sha256(&pf::archive(name, version, ""))));
     let nothing = pf::clean(&dir, &anchor, now);
     c.check(nothing.as_ref().is_ok_and(|r| r.deleted.is_empty() && r.repository == NAME), "clean: nothing removed, nothing deleted");
-    let packages_before = top.dir("repo/packages").and_then(|d| d.children()).map(|c| c.len()).unwrap_or(0);
+    let packages_before = top.dir("repo/packages").and_then(|d| d.children(".")).map(|c| c.len()).unwrap_or(0);
     let _ = pf::unpublish(&dir, &anchor, &["app@1.0.0", "app@2.0.0"], ("gone", false), &ALL, &[5, 4, 3], now + 1);
     let Ok((state, _)) = pf::client(&dir, &anchor, None, now + 1) else {
         c.check(false, "clean: client");
@@ -565,7 +565,7 @@ fn clean(c: &mut Checks) {
     }
     let done = pf::clean(&dir, &anchor, now + 2);
     c.check(done.as_ref().is_ok_and(|r| r.deleted == vec![file("app", "1.0.0")] && r.left == vec![app2.clone()]), "clean: the removed archive is deleted, a directory in place of another is left alone");
-    let after = top.dir("repo/packages").and_then(|d| d.children()).map(|c| c.len()).unwrap_or(0);
+    let after = top.dir("repo/packages").and_then(|d| d.children(".")).map(|c| c.len()).unwrap_or(0);
     c.check(after + 1 == packages_before, "clean: every other archive stays");
     let hello = publish::archive_path(&package::sha256(&pf::archive("hello", "1.0.0", "'libgreet@>=1.0.0'")));
     c.check(top.read(&format!("repo/{}", hello), 1 << 20, false).is_ok(), "clean: archives of current entries stay");

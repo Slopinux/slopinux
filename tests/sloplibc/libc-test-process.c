@@ -1,10 +1,10 @@
 /*
  * Process control tests (D-019): fork, pipes, waitpid/wait4, execve failure, kill,
- * dup2, setsid and process groups. The success path of execve is exercised by
- * slopinit's QEMU tests, where real service binaries exist.
+ * dup2, setsid, process groups and re-exec through PATH.
  */
 
 #include <errno.h>
+#include <stdlib.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -232,7 +232,7 @@ static int terminal_child(void)
     char path[32];
 
     /* Closing the primary side at the end hangs up this session's terminal. */
-    struct sigaction ignore = {SIG_IGN, {0}, 0};
+    struct sigaction ignore = {.sa_handler = SIG_IGN};
     if (setsid() != getpid() || sigaction(SIGHUP, &ignore, NULL) != 0)
         return 1;
     int primary = open("/dev/ptmx", O_RDWR | O_CLOEXEC);
@@ -340,6 +340,48 @@ static void test_times(void)
     expect(times(NULL) != -1, "times accepts a null buffer");
     errno = 0;
     expect(times((struct tms *)8) == -1 && errno == EFAULT, "times of a bad pointer sets EFAULT");
+}
+
+void test_paths(const char *binary)
+{
+    char *program = realpath(binary, NULL);
+    if (!program || symlink(program, "r4-child") != 0) {
+        free(program);
+        expect(0, "resolve test program and link it into PATH");
+        return;
+    }
+    char resolved[4096];
+    expect(symlink("./r4-child", "r4-link") == 0 &&
+           realpath(".//r4-link", resolved) == resolved && strcmp(resolved, program) == 0,
+           "follow relative and absolute links");
+    free(program);
+    expect(realpath("r4-child/..", resolved) == NULL && errno == ENOTDIR,
+           "non-directory before dot-dot");
+    expect(symlink("r4-loop", "r4-loop") == 0 &&
+           realpath("r4-loop", resolved) == NULL && errno == ELOOP, "bound link expansion");
+    int fds[2], status;
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        _exit(1);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *args[] = {"r4-child", "r4-exec-child", NULL};
+        if (setenv("PATH", "/missing:.", 1) != 0 || setenv("R4_CHILD", "ok", 1) != 0)
+            _exit(2);
+        int output = dup2(fds[1], 1);
+        if (output < 0)
+            _exit(2);
+        execvp(args[0], args);
+        _exit(close(output) == 0 ? 3 : 4);
+    }
+    char buf[4];
+    expect(close(fds[1]) == 0 && pid > 0 && waitpid(pid, &status, 0) == pid &&
+           WIFEXITED(status) && WEXITSTATUS(status) == 37 &&
+           read(fds[0], buf, 4) == 4 && !memcmp(buf, "exec", 4),
+           "PATH search, redirected child stdout, environment and exit status");
+    expect(close(fds[0]) == 0 && unlink("r4-child") == 0 && unlink("r4-link") == 0 &&
+           unlink("r4-loop") == 0, "clean up exec fixture");
+    char *args[] = {"./r4-child", NULL};
+    expect(execvp(args[0], args) == -1 && errno == ENOENT, "execvp missing explicit path");
 }
 
 void test_process(void)

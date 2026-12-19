@@ -12,7 +12,7 @@ int memcmp(const void *left, const void *right, size_t count);
 int bcmp(const void *left, const void *right, size_t count);
 void *memchr(const void *s, int c, size_t count);
 
-/* String functions. strtok keeps static state: not thread-safe or reentrant. */
+/* strtok keeps one position per thread. Use strtok_r for nested token streams. */
 size_t strlen(const char *s);
 char *strcpy(char *dest, const char *src);
 char *strncpy(char *dest, const char *src, size_t count);
@@ -26,7 +26,7 @@ char *strtok(char *str, const char *delim);
 char *strtok_r(char *str, const char *delim, char **saveptr);
 char *strdup(const char *s);
 
-/* errno description; the returned string is static. */
+/* Unknown numbers use a per-thread buffer overwritten by the next unknown number. */
 char *strerror(int error);
 
 #endif

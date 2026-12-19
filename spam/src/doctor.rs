@@ -1,10 +1,10 @@
 //! `spam doctor [--fix --yes]` (Stage 8 #12, D-136): check every profile of the
-//! scope, the default profile's ~/.local/bin links and the scope's repositories
-//! and cache, and report every problem found instead of stopping at the first
-//! (owners' answer 11). The checks are `spam check`'s own (store.rs, links.rs,
-//! repos.rs, cache.rs), run once per area; doctor adds no check of its own
-//! beyond the repository availability `repo list` shows and the leftovers it
-//! names.
+//! scope, store objects no active profile covers (D-192), the default profile's
+//! ~/.local/bin links and the scope's repositories and cache, and report every
+//! problem found instead of stopping at the first (owners' answer 11). The
+//! checks are `spam check`'s own (store.rs, links.rs, repos.rs, cache.rs), run
+//! once per area; doctor adds no check of its own beyond the repository
+//! availability `repo list` shows and the leftovers it names.
 //!
 //! `--fix` makes only the repairs `spam check` (or every change of a profile)
 //! already makes, each under the scope lock and after the same validation:
@@ -32,7 +32,7 @@ use sloplibc::ffi;
 /// One problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// `state`, `profile`, `links`, `repository`, `repositories` or `cache`.
+    /// `state`, `profile`, `store`, `links`, `repository`, `repositories` or `cache`.
     pub area: &'static str,
     /// The profile or repository it concerns ("" for the scope).
     pub name: String,
@@ -61,6 +61,8 @@ pub struct Report {
     pub repositories: Vec<String>,
     /// An ordinary user reading the system scope: nothing could be repaired.
     pub read_only: bool,
+    /// Store object digests covered by active profiles (not reported again).
+    used_objects: Vec<String>,
 }
 impl Report {
     /// Problems not repaired in this run.
@@ -144,8 +146,26 @@ pub fn run(target: &Target, apply: bool, hook: Hook) -> Result<Report> {
         hook("locked")?;
     }
     profiles(&mut r, target, &root, apply, hook)?;
+    let used = core::mem::take(&mut r.used_objects);
+    store_objects(&mut r, target, &root, &used);
     repositories(&mut r, target, apply, hook)?;
     Ok(r)
+}
+
+fn store_objects(r: &mut Report, target: &Target, root: &Fd, used: &[String]) {
+    let policy = target.policy();
+    let objects = match root.managed_dir("store", false, policy) {
+        Ok(fd) => fd,
+        Err(Error::Io(ffi::ENOENT)) => return,
+        Err(e) => {
+            r.error("store", "", &format!("{}/store", target.shown_state()), &e);
+            return;
+        }
+    };
+    let covered: Vec<&str> = used.iter().map(String::as_str).collect();
+    if let Err(e) = store::audit_objects(&objects, &target.shown_state(), policy, &covered) {
+        r.error("store", "", &format!("{}/store", target.shown_state()), &e);
+    }
 }
 
 fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook) -> Result<()> {
@@ -166,7 +186,7 @@ fn profiles(r: &mut Report, target: &Target, root: &Fd, apply: bool, hook: Hook)
             return Ok(());
         }
     };
-    let mut names = match profiles.children() {
+    let mut names = match profiles.children(&shown) {
         Ok(names) => names,
         Err(e) => {
             r.error("profile", "", &shown, &e);
@@ -281,6 +301,7 @@ fn profile(
         }
     };
     r.profiles.push((name.to_string(), s.db.packages.len()));
+    r.used_objects.extend(s.db.packages.iter().map(|p| p.archive.clone()));
     if let Err(e) = s.audit() {
         r.error("profile", name, &shown, &e);
         clean = false;
@@ -293,6 +314,12 @@ fn profile(
             );
         }
         return Ok(());
+    }
+    if let Ok(gone) = repo_cli::gone(&t, &s.db) {
+        for mut g in gone {
+            g.profile = Some(name.to_string());
+            r.notes.push(g.text());
+        }
     }
     if !r.read_only {
         links(r, &s, apply, hook)?;
@@ -377,10 +404,15 @@ fn repositories(r: &mut Report, target: &Target, apply: bool, hook: Hook) -> Res
                         code,
                         message: format!("repository {}: {}", h.name, message),
                         fix: None,
-                        remedy: Some(if damaged {
+                        remedy: Some(if damaged && h.ca_damage {
                             format!(
-                                "spam repo remove {} and spam repo add it again (see the message: it starts fresh)",
-                                h.name
+                                "spam repo set-ca {} FILE (or spam repo remove {} and spam repo add it again with --ca FILE; see the message)",
+                                h.name, h.name
+                            )
+                        } else if damaged {
+                            format!(
+                                "spam repo remove {} and spam repo add it again{} (see the message: it starts fresh)",
+                                h.name, if h.https { " with --ca FILE" } else { "" }
                             )
                         } else {
                             format!("spam repo update {} (contacts the repository)", h.name)
