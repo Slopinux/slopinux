@@ -1,44 +1,44 @@
 var 10 v1: double [internal, static, definition]
   init @0: double
-    cond: double constant
+    cond: double constant = 0x1p+0
       int 1: int = 1
-      float 1.0: double constant
+      float 1.0: double constant = 0x1p+0
       convert arith: double constant <undefined>
         binary /: int = <undefined>
           int 1: int = 1
           int 0: int = 0
 var 11 v2: double [internal, static, definition]
   init @0: double
-    cond: double constant
+    cond: double constant = 0x1p+0
       int 0: int = 0
       convert arith: double constant <undefined>
         binary /: int = <undefined>
           int 1: int = 1
           int 0: int = 0
-      float 1.0: double constant
+      float 1.0: double constant = 0x1p+0
 var 12 v3: int [internal, static, definition]
   init @0: int
-    binary &&: int constant
+    binary &&: int constant = 0
       int 0: int = 0
       binary /: double constant <undefined>
-        float 1.0: double constant
+        float 1.0: double constant = 0x1p+0
         convert arith: double constant <undefined>
           binary /: int = <undefined>
             int 1: int = 1
             int 0: int = 0
 var 13 v4: int [internal, static, definition]
   init @0: int
-    binary ||: int constant
+    binary ||: int constant = 1
       int 1: int = 1
       binary +: double constant <undefined>
-        float 1.0: double constant
+        float 1.0: double constant = 0x1p+0
         convert arith: double constant <undefined>
           binary /: int = <undefined>
             int 1: int = 1
             int 0: int = 0
 var 14 v5: double [internal, static, definition]
   init @0: double
-    cast: double constant
+    cast: double constant = 0x1p+0
       cond: int = 1
         int 1: int = 1
         int 1: int = 1
@@ -47,8 +47,8 @@ var 14 v5: double [internal, static, definition]
           int 0: int = 0
 var 15 v6: float [internal, static, definition]
   init @0: float
-    negate: float constant
-      cast: float constant
+    negate: float constant = -0x0p+0
+      cast: float constant = 0x0p+0
         binary &&: int = 0
           int 0: int = 0
           binary /: int = <undefined>
@@ -69,7 +69,7 @@ definition 17 run_time: function(k: int) returning void [external]
     var 20 y: double [none, automatic, definition]
       init @0: double
         binary +: double constant <undefined>
-          float 1.0: double constant
+          float 1.0: double constant = 0x1p+0
           convert arith: double constant <undefined>
             binary /: int = <undefined>
               int 1: int = 1
@@ -83,7 +83,7 @@ definition 17 run_time: function(k: int) returning void [external]
     var 22 c: int [none, automatic, definition]
       init @0: int
         binary <: int constant <undefined>
-          float 1.0: double constant
+          float 1.0: double constant = 0x1p+0
           convert arith: double constant <undefined>
             binary /: int = <undefined>
               int 1: int = 1
@@ -96,12 +96,12 @@ definition 17 run_time: function(k: int) returning void [external]
             binary /: int = <undefined>
               int 1: int = 1
               int 0: int = 0
-          float 2.0: double constant
+          float 2.0: double constant = 0x1p+1
     var 24 t: int [none, automatic, definition]
       init @0: int
         cast: int constant <undefined>
           binary +: double constant <undefined>
-            float 1.0: double constant
+            float 1.0: double constant = 0x1p+0
             convert arith: double constant <undefined>
               binary <<: int = <undefined>
                 int 1: int = 1
@@ -109,17 +109,17 @@ definition 17 run_time: function(k: int) returning void [external]
     expr 25
       assign =: int
         name k@17: int lvalue
-        convert assign: int constant (comma: not a constant expression where evaluated)
-          binary +: double constant (comma: not a constant expression where evaluated)
-            float 1.0: double constant
-            convert arith: double constant (comma: not a constant expression where evaluated)
+        convert assign: int constant = 2 (comma: not a constant expression where evaluated)
+          binary +: double constant = 0x1p+1 (comma: not a constant expression where evaluated)
+            float 1.0: double constant = 0x1p+0
+            convert arith: double constant = 0x1p+0 (comma: not a constant expression where evaluated)
               comma: int = 1 (comma: not a constant expression where evaluated)
                 int 0: int = 0
                 int 1: int = 1
     var 26 u: int [none, automatic, definition]
       init @0: int
-        binary &&: int constant <maybe undefined>
-          float 0.0: double constant
+        binary &&: int constant = 0
+          float 0.0: double constant = 0x0p+0
           binary /: int = <undefined>
             int 1: int = 1
             int 0: int = 0

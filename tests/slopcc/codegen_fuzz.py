@@ -33,13 +33,61 @@ How undefined behaviour is avoided (C17 J.2), by construction:
   - conversions to signed types of values out of range are implementation-defined
     (modulo 2^N in both compilers), as are bit-fields of signed type.
 
+Floating code (14e, README §13): every program also has a floating section, generated
+from a random stream of its own (so the integer part of a program is the same as before
+it was added): floating objects of the three types (globals, an array, structure members,
+a quarter of them thread-local; locals, parameters), functions with up to 12 parameters of floating and integer types
+(more than the eight vector registers; long double ones on the stack) returning a
+floating or integer type, statements (assignment, compound assignment, ++, --, if on
+floating conditions, loops, calls whose long double result is not used) and
+expressions (+ - * /, unary - and +, casts and the usual arithmetic conversions
+between every floating and integer type, ?:, comparisons, !, && and ||, and the
+builtins isnan, isinf, isfinite, isnormal, signbit, fpclassify, huge_val, inf and nan).
+The results are those of IEEE 754 arithmetic in both compilers (C17 Annex F, which both
+follow in everything generated here, though neither defines __STDC_IEC_559__ with
+-nostdinc; GCC computes float and double with SSE2 and no excess
+precision, long double with the x87 unit at 64 bits of precision, rounds to nearest,
+contracts no expression with -std=c17 and has no FMA without -mfma; its folding at -O2
+is exact). How the rest is kept defined or unobservable:
+  - a floating value converted to an integer type other than _Bool goes through a
+    helper that converts it only when its integral part is in the type's range
+    (compared with exact powers of two), else gives 0;
+  - overflow to infinity, division by zero and invalid operations give infinities and
+    NaNs (Annex F); exception flags are never read;
+  - the sign and payload of a NaN are not specified by C and differ between GCC's
+    folding and the hardware: objects are hashed with every NaN replaced by one value,
+    and __builtin_signbit is only asked of a value that is not a NaN;
+  - the sign of a zero is observed: objects are hashed with a zero's bits and
+    __builtin_signbit is asked of zeros too. GCC folds `0.0 - x`, `0.0 + -x`, `-x - -0.0`
+    and `0.0 + x * -1.0`, x converted from an integer, into `-x` (even at -O0), which is
+    -0.0 for x = 0 where IEEE 754 and C17 F.9.2 give +0.0 (slopcc does; README §13). With
+    -frounding-math it does not, so GCC gets that option and the programs hold these forms
+    like any other (D-143 choice 13). run/float checks the forms themselves;
+  - a division goes through a helper that does not divide by zero (`/=` only when the
+    divisor is not zero), so the sign of an infinity does not depend on the sign of a
+    zero.
+
+When the outputs differ, the unit is built again by GCC at -O0 with the undefined-
+behaviour sanitizer trapping (-fsanitize=undefined,float-cast-overflow). If that build
+traps, or its output is not exactly slopcc's, the unit fails. If it agrees with slopcc in
+every line, each program on which GCC -O2 differs is looked up in KNOWN_GCC_O2, a table of
+(seed, program) pairs: a listed one is printed as a known GCC -O2 disagreement and not
+counted, any other fails the unit (D-143 choice 12). The table is empty: the two programs
+it held differed under Rosetta only, and not at all since GCC runs with -frounding-math
+(README §13 has what is known of them). It stays for the next disagreement that is shown
+not to be slopcc's. A sanitizer misses some undefined behaviour (unsequenced side
+effects, uninitialised reads, aliasing), which -O2 can expose while slopcc and -O0 agree,
+so a disagreement that is not listed has to be looked into before it may be added.
+codegen_fuzz_selftest.py checks this decision.
+
 What it does not generate (the run tests, tests/slopcc/run/, cover these by hand):
 switch statements have at most five cases from the fixed values {0, 1, 2, 3, -1, 7,
 100, 255, -128, 65535}, so the binary search of more than four cases is rarely reached
 and never with 64-bit or sparse values; there is no goto, no compound literal, no copy
 or value of a structure, no string literal, no pointer arithmetic or pointer
 difference, and the only static address constants are `&object` without an offset.
-Functions have at most nine parameters (so up to three on the stack).
+The integer functions have at most nine parameters (so up to three on the stack), the
+floating ones up to twelve.
 
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 """
@@ -62,16 +110,26 @@ BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
+# -frounding-math: without it GCC folds a constant zero and a negated +0 to -0 (D-143
+# choice 13)
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "-std=c17 -O2 -ffreestanding "
                                                 "-fno-builtin -nostdinc -fno-stack-protector "
                                                 "-fno-pie -fno-asynchronous-unwind-tables"))
-          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + ["-w"]
+          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + [
+              "-w", "-frounding-math"]
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
 START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj", "sloplibc", "arch",
                                                       "x86_64", "start.o"))
 LIBC = os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib", "libsloplibc.a"))
 AS = os.environ.get("AS", "as")
+# the check build used when GCC -O2 and slopcc disagree (D-143 choice 12)
+CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
+    "-O0", "-fsanitize=undefined,float-cast-overflow", "-fsanitize-undefined-trap-on-error"]
+# The GCC -O2 disagreements that are known and were looked into: (seed, program) and what
+# is known. Only these may pass on the check build; any other disagreement fails its
+# unit. Empty since GCC runs with -frounding-math (D-143 choice 12, README §13).
+KNOWN_GCC_O2 = {}
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz")
 PER_UNIT = 100
 TIMEOUT = 300
@@ -141,7 +199,106 @@ static unsigned long long hmix(unsigned long long h, unsigned long long v)
 {
     return (h ^ v) * 0x100000001b3ull + (h >> 29);
 }
+
+/* floating values as bits, every NaN as one value */
+static unsigned long long hff(float x)
+{
+    union { float f; unsigned u; } b;
+
+    if (x != x)
+        return 1;
+    b.f = x;
+    return b.u;
+}
+
+static unsigned long long hfd(double x)
+{
+    union { double d; unsigned long long u; } b;
+
+    if (x != x)
+        return 1;
+    b.d = x;
+    return b.u;
+}
+
+static unsigned long long hfl(long double x)
+{
+    union { long double l; struct { unsigned long long sig; unsigned short se; } p; } b;
+
+    if (x != x)
+        return 1;
+    b.l = x;
+    return b.p.sig ^ ((unsigned long long)b.p.se << 40);
+}
+
+/* division by a divisor that is not zero */
+static float fdiv_f(float a, float b) { return b != 0 ? a / b : a; }
+static double fdiv_d(double a, double b) { return b != 0 ? a / b : a; }
+static long double fdiv_l(long double a, long double b) { return b != 0 ? a / b : a; }
+
+/* a floating value converted to an integer type when its integral part is in range */
+#define F2I(NAME, FT, IT, LO, HI) \
+static IT NAME(FT x) { return x > LO && x < HI ? (IT)x : 0; }
+#define F2I_ALL(P, IT, LO, HI) \
+F2I(f2i_##P##_f, float, IT, LO, HI) \
+F2I(f2i_##P##_d, double, IT, LO, HI) \
+F2I(f2i_##P##_l, long double, IT, LO, HI)
+F2I_ALL(c, char, -129.0, 128.0)
+F2I_ALL(sc, signed char, -129.0, 128.0)
+F2I_ALL(uc, unsigned char, -1.0, 256.0)
+F2I_ALL(s, short, -32769.0, 32768.0)
+F2I_ALL(us, unsigned short, -1.0, 65536.0)
+F2I_ALL(i, int, -2147483649.0, 2147483648.0)
+F2I_ALL(u, unsigned, -1.0, 4294967296.0)
+F2I_ALL(l, long, -9223372036854775808.0L - 1, 9223372036854775808.0)
+F2I_ALL(ul, unsigned long, -1.0, 18446744073709551616.0)
+F2I_ALL(ll, long long, -9223372036854775808.0L - 1, 9223372036854775808.0)
+F2I_ALL(ull, unsigned long long, -1.0, 18446744073709551616.0)
 """
+
+FLOAT_TYPES = ["float", "double", "long double"]
+FSUFFIX = {"float": "f", "double": "", "long double": "L"}
+FHASH = {"float": "hff", "double": "hfd", "long double": "hfl"}
+FLETTER = {"float": "f", "double": "d", "long double": "l"}
+F2I_PREFIX = {"char": "c", "signed char": "sc", "unsigned char": "uc", "short": "s",
+              "unsigned short": "us", "int": "i", "unsigned": "u", "long": "l",
+              "unsigned long": "ul", "long long": "ll", "unsigned long long": "ull"}
+FRANK = {"float": 0, "double": 1, "long double": 2}
+
+
+def fcommon(a, b):
+    """The usual arithmetic conversions of two types, one of them floating."""
+    fa, fb = a in FRANK, b in FRANK
+    if fa and fb:
+        return a if FRANK[a] >= FRANK[b] else b
+    return a if fa else b
+
+
+def fconst(rng, t):
+    """A floating constant of type t (also infinities, NaNs and integer constants)."""
+    sfx = FSUFFIX[t]
+    k = rng.random()
+    if k < 0.04:
+        name = {"float": "f", "double": "", "long double": "l"}[t]
+        return rng.choice(["__builtin_inf%s()" % name, "__builtin_huge_val%s()" % name,
+                           "__builtin_nan%s(\"\")" % name, "(-__builtin_inf%s())" % name])
+    if k < 0.3:
+        v = rng.choice(["0.0", "-0.0", "1.0", "2.0", "0.5", "0.1", "-1.5", "3.0", "1e10",
+                        "-7.25", "1e-5", "255.5", "65535.75", "4294967295.5", "9.2e18",
+                        "-9.2e18", "1.8e19"]) + sfx
+        return "(%s)" % v if v.startswith("-") else v
+    if k < 0.5:
+        return "%d.%de%d%s" % (rng.randint(0, 99999), rng.randint(0, 999),
+                               rng.randint(-45, 39), sfx)
+    if k < 0.6:
+        big = {"float": 38, "double": 308, "long double": 4932}[t]
+        return "%de%d%s" % (rng.randint(1, 9), rng.choice([big, -big, big - 1, -big - 8,
+                                                           big + 1]), sfx)
+    if k < 0.75:
+        return "0x%x.%xp%d%s" % (rng.randint(0, 4095), rng.randint(0, 0xffffff),
+                                 rng.randint(-150, 130), sfx)
+    return "(%d.%d%s)" % (rng.randint(-1000, 1000), rng.randint(0, 99), sfx)
+
 
 
 def promote(t):
@@ -192,8 +349,13 @@ def const(rng, t):
 
 
 class Prog:
-    def __init__(self, rng, n):
+    def __init__(self, rng, n, frng=None, trng=None):
         self.rng = rng
+        self.frng = frng        # the floating section's random stream (None: none)
+        self.trng = trng        # which floating objects are thread-local (None: none)
+        self.fglobals = []      # (name, type)
+        self.farrays = []       # (name, type, size)
+        self.fmembers = []      # (name, type)
         self.p = "p%d_" % n
         self.globals = []       # (name, type)
         self.arrays = []        # (name, type, size)
@@ -292,6 +454,8 @@ class Prog:
     def expr(self, env, depth):
         """A side-effect-free expression: (text, type)."""
         rng = self.rng
+        if env.get("fl") and depth > 0 and rng.random() < 0.25:
+            return self.f2int(env, depth)
         if depth <= 0 or rng.random() < 0.25:
             k = rng.random()
             if k < 0.25:
@@ -567,6 +731,8 @@ class Prog:
                 o.append("    h = hmix(h, (unsigned long long)%s[%d]);" % (name, i))
         for m, t, w in self.members:
             o.append("    h = hmix(h, (unsigned long long)copy.%s);" % m)
+        if self.frng is not None:
+            o.append("    h = hmix(h, %sfrun());" % self.p)
         o.append("    return h;")
         o.append("}")
 
@@ -583,8 +749,299 @@ class Prog:
                 pure_funcs.append(f[:3])
             else:
                 procs.append(f[:3])
+        if self.frng is not None:
+            saved, self.rng = self.rng, self.frng
+            self.float_section(pure_funcs, procs)
+            self.rng = saved
         self.entry(allf, rec)
         return "\n".join(self.out) + "\n"
+
+    # ------------------------------------------------------ floating section
+    def flvalues(self, env):
+        """(text, type) of floating objects that may be read or written."""
+        out = list(self.fglobals) + list(env["flocals"]) + list(env["fparams"])
+        for name, t, size in self.farrays:
+            out.append(("%s[IDX & %d]" % (name, size - 1), t))
+        for m, t in self.fmembers:
+            out.append(("%sfs.%s" % (self.p, m), t))
+            out.append(("%sfsp->%s" % (self.p, m), t))
+        return out
+
+    def flv(self, env):
+        text, t = self.rng.choice(self.flvalues(env))
+        if "IDX" in text:
+            text = text.replace("IDX", "(%s)" % self.expr(env, 1)[0])
+        return text, t
+
+    def fexpr(self, env, depth):
+        """A side-effect-free floating expression: (text, type)."""
+        rng = self.rng
+        if depth <= 0 or rng.random() < 0.25:
+            k = rng.random()
+            if k < 0.3:
+                t = rng.choice(FLOAT_TYPES)
+                return fconst(rng, t), t
+            if k < 0.4:
+                t = rng.choice(FLOAT_TYPES)
+                return "((%s)%s)" % (t, self.expr(env, 1)[0]), t
+            return self.flv(env)
+        k = rng.random()
+        if k < 0.4:
+            a, ta = self.fexpr(env, depth - 1)
+            if rng.random() < 0.25:
+                b, tb = self.expr(env, depth - 1)
+            else:
+                b, tb = self.fexpr(env, depth - 1)
+            if rng.random() < 0.5:
+                a, ta, b, tb = b, tb, a, ta
+            op = rng.choice(["+", "-", "*", "/"])
+            t = fcommon(ta, tb)
+            if op == "/":
+                return "fdiv_%s(%s, %s)" % (FLETTER[t], a, b), t
+            return "(%s %s %s)" % (a, op, b), t
+        if k < 0.55:
+            a, ta = self.fexpr(env, depth - 1)
+            return "(%s%s)" % (rng.choice(["-", "+", "-"]), a), ta
+        if k < 0.7:
+            a, ta = self.fexpr(env, depth - 1)
+            t = rng.choice(FLOAT_TYPES)
+            return "((%s)%s)" % (t, a), t
+        if k < 0.8:
+            c = self.fcond(env, depth - 1)
+            a, ta = self.fexpr(env, depth - 1)
+            b, tb = self.fexpr(env, depth - 1)
+            return "(%s ? %s : %s)" % (c, a, b), fcommon(ta, tb)
+        if k < 0.9 and env["fpure"]:
+            name, rt, params = rng.choice(env["fpure"])
+            return "%s(%s)" % (name, ", ".join(self.arg(env, t, depth - 1)
+                                               for t in params)), rt
+        return self.flv(env)
+
+    def arg(self, env, t, depth):
+        """An argument for a parameter of type t (integer ones never get floating
+        values: their conversion could be out of range)."""
+        if t in FRANK and self.rng.random() < 0.7:
+            return self.fexpr(env, depth)[0]
+        return self.expr(env, depth)[0]
+
+    def fcond(self, env, depth, as_int=False):
+        """A condition from floating values: an int, or (unless as_int) a floating
+        value itself."""
+        rng = self.rng
+        a = self.fexpr(env, depth)[0]
+        k = rng.random()
+        if k < 0.6:
+            b = self.fexpr(env, depth)[0] if rng.random() < 0.8 else self.expr(env, 1)[0]
+            return "(%s %s %s)" % (a, rng.choice(["<", "<=", ">", ">=", "==", "!="]), b)
+        if k < 0.75:
+            return "(!%s)" % a
+        if k < 0.9:
+            return "(%s %s %s)" % (a, rng.choice(["&&", "||"]),
+                                   self.fexpr(env, depth)[0] if rng.random() < 0.5
+                                   else self.expr(env, 1)[0])
+        return "(!!%s)" % a if as_int else a
+
+    def f2int(self, env, depth):
+        """An integer expression computed from floating values: (text, type)."""
+        rng = self.rng
+        k = rng.random()
+        if k < 0.35:
+            return self.fcond(env, depth - 1, True), "int"
+        if k < 0.65:
+            a, ta = self.fexpr(env, depth - 1)
+            t = rng.choice(VAR_TYPES)
+            return "f2i_%s_%s(%s)" % (F2I_PREFIX[t], FLETTER[ta], a), t
+        if k < 0.7:
+            return "((_Bool)%s)" % self.fexpr(env, depth - 1)[0], "_Bool"
+        a = self.fexpr(env, depth - 1)[0]
+        b = rng.choice(["isnan", "isinf", "isfinite", "isnormal", "signbit", "fpclassify"])
+        if b == "signbit":
+            return "(%s == %s ? __builtin_signbit(%s) != 0 : 7)" % (a, a, a), "int"
+        if b == "fpclassify":
+            return "__builtin_fpclassify(10, 11, 12, 13, %d, %s)" % (rng.randint(0, 99),
+                                                                       a), "int"
+        return "(__builtin_%s(%s) != 0)" % (b, a), "int"
+
+    def fstmt(self, env, depth, out, ind):
+        rng = self.rng
+        pad = "    " * ind
+        k = rng.random()
+        if depth <= 0 or k < 0.5:
+            self.fsimple(env, out, pad)
+        elif k < 0.65:
+            out.append("%sif (%s) {" % (pad, self.fcond(env, 2)))
+            for _ in range(rng.randint(1, 3)):
+                self.fstmt(env, depth - 1, out, ind + 1)
+            if rng.random() < 0.5:
+                out.append("%s} else {" % pad)
+                for _ in range(rng.randint(1, 3)):
+                    self.fstmt(env, depth - 1, out, ind + 1)
+            out.append("%s}" % pad)
+        elif k < 0.75:
+            ctr = "i%d" % env["nctr"]
+            env["nctr"] += 1
+            out.append("%sfor (int %s = 0; %s < %d; %s++) {" % (pad, ctr, ctr,
+                                                               rng.randint(1, 6), ctr))
+            env["counters"].append(ctr)
+            for _ in range(rng.randint(1, 3)):
+                self.fstmt(env, depth - 1, out, ind + 1)
+            env["counters"].pop()
+            out.append("%s}" % pad)
+        elif k < 0.85:
+            self.stmt(env, depth - 1, out, ind)
+        else:
+            t = rng.choice(FLOAT_TYPES)
+            name = "l%d" % env["nlocal"]
+            env["nlocal"] += 1
+            out.append("%s{" % pad)
+            out.append("%s    %s %s = %s;" % (pad, t, name, self.fexpr(env, 2)[0]))
+            env["flocals"].append((name, t))
+            for _ in range(rng.randint(1, 3)):
+                self.fstmt(env, depth - 1, out, ind + 1)
+            env["flocals"].pop()
+            out.append("%s}" % pad)
+
+    def fsimple(self, env, out, pad):
+        rng = self.rng
+        k = rng.random()
+        if k < 0.15 and env["fprocs"]:
+            name, rt, params = rng.choice(env["fprocs"])
+            args = ", ".join(self.arg(env, t, 2) for t in params)
+            if rt in FRANK and rng.random() < 0.6:
+                lv, t = rng.choice(list(self.fglobals) + list(env["flocals"]) or
+                                   [self.flv(env)])
+                out.append("%s%s = %s(%s);" % (pad, lv, name, args))
+            elif rt not in FRANK and self.globals and rng.random() < 0.6:
+                lv, t = rng.choice(self.globals)
+                out.append("%s%s = %s(%s);" % (pad, lv, name, args))
+            else:
+                out.append("%s%s(%s);" % (pad, name, args))
+            return
+        if k < 0.3:
+            lv, t, bf = self.target(env)
+            out.append("%s%s = %s;" % (pad, lv, self.f2int(env, 3)[0]))
+            return
+        lv, t = self.flv(env)
+        if k < 0.65:
+            out.append("%s%s = %s;" % (pad, lv, self.fexpr(env, 3)[0]))
+        elif k < 0.9:
+            e = self.fexpr(env, 2)[0] if rng.random() < 0.8 else self.expr(env, 2)[0]
+            op = rng.choice(["+=", "-=", "*=", "/="])
+            if op == "/=":
+                out.append("%sif (%s != 0)" % (pad, e))
+                pad += "    "
+            out.append("%s%s %s %s;" % (pad, lv, op, e))
+        else:
+            out.append(rng.choice(["%s%s++;", "%s%s--;", "%s++%s;", "%s--%s;"]) % (pad, lv))
+
+    def ffunction(self, idx, env_lists):
+        rng = self.rng
+        name = self.g("ff%d" % idx)
+        rt = rng.choice(FLOAT_TYPES * 3 + VAR_TYPES)
+        params = [rng.choice(FLOAT_TYPES * 2 + VAR_TYPES) for _ in range(rng.randint(0, 12))]
+        pure = rng.random() < 0.35
+        fpure, fprocs, ipure, iprocs = env_lists
+        env = {"locals": [], "params": [], "fparams": [], "flocals": [], "arrays": [],
+               "counters": [], "nctr": 0, "nlocal": 0, "fl": True, "atomic": set(),
+               "pure_funcs": ipure + [f for f in fpure if f[1] not in FRANK],
+               "procs": [] if pure else iprocs + [f for f in fprocs if f[1] not in FRANK],
+               "fpure": [f for f in fpure if f[1] in FRANK],
+               "fprocs": [] if pure else fprocs}
+        for i, t in enumerate(params):
+            (env["fparams"] if t in FRANK else env["params"]).append(("x%d" % i, t))
+        body = ["    unsigned w = %s;" % const(rng, "unsigned")]
+        env["locals"].append(("w", "unsigned"))
+        for i in range(rng.randint(1, 3)):
+            t = rng.choice(FLOAT_TYPES)
+            body.append("    %s y%d = %s;" % (t, i, self.fexpr(env, 2)[0]))
+            env["flocals"].append(("y%d" % i, t))
+        saved = None
+        if pure:
+            saved = (self.globals, self.arrays, self.members, self.ptrs, self.fglobals,
+                     self.farrays, self.fmembers)
+            (self.globals, self.arrays, self.members, self.ptrs, self.fglobals,
+             self.farrays, self.fmembers) = [], [], [], [], [], [], []
+        stmts = []
+        for _ in range(rng.randint(1, 6)):
+            self.fstmt(env, 3, stmts, 1)
+        if pure:
+            (self.globals, self.arrays, self.members, self.ptrs, self.fglobals,
+             self.farrays, self.fmembers) = saved
+        body += stmts
+        if rt in FRANK:
+            body.append("    return %s;" % self.fexpr(env, 3)[0])
+        else:
+            body.append("    return %s;" % self.expr(env, 3)[0])
+        sig = "static %s %s(%s)" % (rt, name, ", ".join(
+            "%s x%d" % (t, i) for i, t in enumerate(params)) or "void")
+        self.out.append(sig)
+        self.out.append("{")
+        self.out.extend(body)
+        self.out.append("}")
+        return name, rt, params, pure
+
+    def float_section(self, ipure, iprocs):
+        rng = self.rng
+        o = self.out
+        if self.trng is not None:
+            for name in ["fv%d" % i for i in range(5)] + ["fa", "fs"]:
+                if self.trng.random() < 0.25:
+                    self.tls.add(self.g(name))
+        for i in range(rng.randint(2, 5)):
+            t = rng.choice(FLOAT_TYPES)
+            name = self.g("fv%d" % i)
+            init = " = %s" % fconst(rng, t) if rng.random() < 0.7 else ""
+            o.append("%s %s %s%s;" % (self.storage(name), t, name, init))
+            self.fglobals.append((name, t))
+        t, n = rng.choice(FLOAT_TYPES), rng.choice([2, 4, 8])
+        k = rng.randint(0, n)
+        o.append("%s %s %sfa[%d]%s;" % (self.storage(self.p + "fa"), t, self.p, n, " = { %s }" % ", ".join(
+            fconst(rng, t) for _ in range(k)) if k else ""))
+        self.farrays.append((self.p + "fa", t, n))
+        o.append("struct %sfs {" % self.p)
+        vals = []
+        for i in range(rng.randint(2, 5)):
+            if rng.random() < 0.3:
+                o.append("    char c%d;" % i)
+            t = rng.choice(FLOAT_TYPES)
+            o.append("    %s m%d;" % (t, i))
+            self.fmembers.append(("m%d" % i, t))
+            vals.append(".m%d = %s" % (i, fconst(rng, t)))
+        o.append("};")
+        tls = self.p + "fs" in self.tls
+        o.append("%s struct %sfs %sfs = { %s };" % (self.storage(self.p + "fs"), self.p, self.p,
+                                                    ", ".join(vals)))
+        o.append("static struct %sfs *%sfsp%s;" % (self.p, self.p,
+                                                   "" if tls else " = &%sfs" % self.p))
+        fpure, fprocs, allf = [], [], []
+        for i in range(rng.randint(1, 4)):
+            f = self.ffunction(i, (list(fpure), list(fprocs), ipure, iprocs))
+            allf.append(f)
+            (fpure if f[3] else fprocs).append(f[:3])
+        o.append("static unsigned long long %sfrun(void)" % self.p)
+        o.append("{")
+        o.append("    unsigned long long h = 0;")
+        o.append("    struct %sfs copy;" % self.p)
+        if tls:
+            o.append("    %sfsp = &%sfs;" % (self.p, self.p))
+        for name, rt, params, _ in allf[-3:]:
+            args = ", ".join(fconst(rng, t) if t in FRANK else const(rng, t) for t in params)
+            if rt in FRANK:
+                o.append("    h = hmix(h, %s(%s(%s)));" % (FHASH[rt], name, args))
+            else:
+                o.append("    h = hmix(h, (unsigned long long)%s(%s));" % (name, args))
+            if rt == "long double":
+                o.append("    %s(%s);" % (name, args))
+        o.append("    copy = %sfs;" % self.p)
+        for name, t in self.fglobals:
+            o.append("    h = hmix(h, %s(%s));" % (FHASH[t], name))
+        name, t, n = self.farrays[0]
+        for i in range(n):
+            o.append("    h = hmix(h, %s(%s[%d]));" % (FHASH[t], name, i))
+        for m, t in self.fmembers:
+            o.append("    h = hmix(h, %s(copy.%s));" % (FHASH[t], m))
+        o.append("    return h;")
+        o.append("}")
 
 
 def run(argv, cwd=ROOT, timeout=TIMEOUT):
@@ -603,12 +1060,21 @@ def unit(seed, first, count):
     parts = [HELPERS]
     for n in range(first, first + count):
         rng = random.Random(seed * 1000003 + n)
-        parts.append(Prog(rng, n).generate())
+        frng = random.Random(seed * 1000003 + n + 0xf10a7)
+        trng = random.Random(seed * 1000003 + n + 0x715)
+        parts.append(Prog(rng, n, frng, trng).generate())
     parts.append("int main(void)\n{")
     for n in range(first, first + count):
         parts.append("    p_x(\"p%d\", p%d_run());" % (n, n))
     parts.append("    return 0;\n}\n")
     return "\n".join(parts)
+
+
+def known_gcc_o2(seed, name):
+    """What KNOWN_GCC_O2 says of the program printed as name ("p629"), or None."""
+    if name[:1] != "p" or not name[1:].isdigit():
+        return None
+    return KNOWN_GCC_O2.get((seed, int(name[1:])))
 
 
 def build_unit(seed, first, count):
@@ -621,39 +1087,64 @@ def build_unit(seed, first, count):
     inc = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "tests/slopcc/run"]
     rc, so, se = run([SLOPCC, "-S"] + inc + ["-o", base + ".s", src])
     if rc != 0:
-        return "slopcc -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines
+        return "slopcc -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
     rc, so, se = run([SLOPCC_UBSAN, "-S"] + inc + ["-o", base + ".u.s", src])
     if rc != 0:
-        return "slopcc-ubsan -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines
+        return "slopcc-ubsan -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
     if open(base + ".s", "rb").read() != open(base + ".u.s", "rb").read():
-        return "slopcc and slopcc-ubsan give different assembly", lines
+        return "slopcc and slopcc-ubsan give different assembly", lines, []
     rc, so, se = run([AS, "--64", "-o", base + ".o", base + ".s"])
     if rc != 0:
-        return "as: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines
+        return "as: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
     rc, so, se = run([CC] + CFLAGS + inc + ["-x", "c", "-c", "-o", base + ".g.o", src])
     if rc != 0:
-        return "%s: status %d\n%s" % (CC, rc, se.decode("utf-8", "replace")), lines
+        return "%s: status %d\n%s" % (CC, rc, se.decode("utf-8", "replace")), lines, []
     outs = []
     for obj, exe in ((base + ".o", base + "-slopcc"), (base + ".g.o", base + "-gcc")):
         rc, so, se = run([CC] + LDFLAGS + ["-o", exe, START, obj, LIBC])
         if rc != 0:
-            return "link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines
+            return ("link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines,
+                    [])
         rc, so, se = run([exe], timeout=60)
         if rc == childrun.TIMED_OUT:
             return "%s: %s" % (os.path.basename(exe), se.decode("utf-8")), lines
         outs.append((rc, so))
     if outs[1][0] != 0:
-        return "the GCC build exits with status %d" % outs[1][0], lines
+        return "the GCC build exits with status %d" % outs[1][0], lines, []
+    notes = []
     if outs[0] != outs[1]:
         a = outs[0][1].decode().splitlines()
         g = outs[1][1].decode().splitlines()
-        return ("slopcc build: status %d, GCC build: status %d, %d and %d lines\n" %
-                (outs[0][0], outs[1][0], len(a), len(g)) +
-                "".join("  slopcc %s / gcc %s\n" % (x, y) for x, y in zip(a, g) if x != y)), lines
+        report = ("slopcc build: status %d, GCC build: status %d, %d and %d lines\n" %
+                  (outs[0][0], outs[1][0], len(a), len(g)) +
+                  "".join("  slopcc %s / gcc %s\n" % (x, y) for x, y in zip(a, g) if x != y))
+        # GCC -O0 with the undefined-behaviour sanitizer, trapping (D-143 choice 12)
+        rc, so, se = run([CC] + CHECK_CFLAGS + inc + ["-x", "c", "-c", "-o", base + ".c.o", src])
+        if rc != 0:
+            return report + "GCC -O0 check build: status %d\n%s" % (
+                rc, se.decode("utf-8", "replace")), lines, []
+        rc, so, se = run([CC] + LDFLAGS + ["-o", base + "-check", START, base + ".c.o", LIBC])
+        if rc != 0:
+            return report + "link of the check build: status %d" % rc, lines, []
+        rc, so, se = run([base + "-check"], timeout=60)
+        if rc != 0:
+            return report + ("GCC -O0 -fsanitize=undefined exits with status %d: undefined "
+                             "behaviour in the generated program\n" % rc), lines, []
+        if (rc, so) != outs[0]:
+            return report + "GCC -O0 -fsanitize=undefined also differs from slopcc\n", lines, []
+        names = [y.split("=")[0] for x, y in zip(a, g) if x != y]
+        unlisted = [m for m in names if known_gcc_o2(seed, m) is None]
+        if unlisted or len(a) != len(g):
+            return report + ("GCC -O2 differs from slopcc and from the sanitized GCC -O0 "
+                             "build, which agree, on programs not in KNOWN_GCC_O2: %s\n" %
+                             (", ".join(unlisted) or "different numbers of lines")), lines, []
+        notes = ["%s (seed %d, %s): %s" % (m, seed, src, known_gcc_o2(seed, m))
+                 for m in names]
+        return None, lines, notes
     for p in (src, base + ".s", base + ".u.s", base + ".o", base + ".g.o", base + "-slopcc",
               base + "-gcc"):
         os.unlink(p)
-    return None, lines
+    return None, lines, notes
 
 
 def main():
@@ -670,23 +1161,31 @@ def main():
     units = [(f, min(PER_UNIT, total - f)) for f in range(0, total, PER_UNIT)]
     failures = 0
     lines = 0
+    disagreements = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         results = pool.map(lambda u: build_unit(seed, u[0], u[1]), units)
-        for (first, count), (err, n) in zip(units, results):
+        for (first, count), (err, n, notes) in zip(units, results):
             lines += n
+            disagreements += notes
             if err is not None:
                 failures += 1
                 print("slopcc-codegen-fuzz: FAIL: programs %d-%d (seed %d, %s)" %
                       (first, first + count - 1, seed, os.path.join(SCRATCH, "u%d.c" % first)))
                 print("    " + err[:3000].replace("\n", "\n    "))
     took = time.time() - start
+    for d in disagreements:
+        print("slopcc-codegen-fuzz: known GCC -O2 disagreement, not counted: " + d)
     if failures:
         print("slopcc-codegen-fuzz: FAIL (%d of %d translation units; seed %d)" %
               (failures, len(units), seed))
         return 1
     print("slopcc-codegen-fuzz: PASS (%d programs, seed %d, in %d translation units of %d lines "
-          "in all; slopcc, slopcc-ubsan and GCC agree; %d jobs, %.0f s)" %
-          (total, seed, len(units), lines, jobs, took))
+          "in all; slopcc, slopcc-ubsan and GCC agree%s; %d jobs, %.0f s)" %
+          (total, seed, len(units), lines,
+           "" if not disagreements else
+           ", except on %d program(s) of KNOWN_GCC_O2 listed above, where the sanitized GCC "
+           "-O0 build agrees" % len(disagreements),
+           jobs, took))
     return 0
 
 

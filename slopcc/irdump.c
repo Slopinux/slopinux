@@ -30,7 +30,19 @@
 
 static const char *type_name(int t)
 {
-    return t == IT_I32 ? "i32" : t == IT_I64 ? "i64" : "none";
+    static const char *const names[] = { "none", "i32", "i64", "f32", "f64", "f80" };
+
+    return t >= IT_NONE && t <= IT_F80 ? names[t] : "?";
+}
+
+/* A floating constant as an exact hexadecimal floating value (sfval.c). */
+static void float_const(struct cg *g, const struct ir_ins *i)
+{
+    char text[64];
+    int kind = i->type == IT_F32 ? TY_FLOAT : i->type == IT_F64 ? TY_DOUBLE : TY_LDOUBLE;
+
+    fv_text(fv_decode(kind, (uint64_t)i->imm, i->imm_hi), text, sizeof text);
+    out_fmt(g, "const %s\n", text);
 }
 
 static void mem(struct cg *g, const struct ir_mem *m)
@@ -63,7 +75,10 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
     switch (i->op) {
     case IR_CONST:
         dst(g, f, i->dst);
-        out_fmt(g, "const %lld\n", (long long)i->imm);
+        if (IT_FLOATING(i->type))
+            float_const(g, i);
+        else
+            out_fmt(g, "const %lld\n", (long long)i->imm);
         return;
     case IR_ADDR:
         dst(g, f, i->dst);
@@ -78,8 +93,8 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
     case IR_LOAD:
         dst(g, f, i->dst);
         out_fmt(g, "load.%u%s%s%s ", (unsigned)i->size,
-                i->size < 8 ? (i->sign ? "s" : "z") : "", i->is_volatile ? " volatile" : "",
-                order_name(i->order));
+                i->size < 8 && !IT_FLOATING(i->type) ? (i->sign ? "s" : "z") : "",
+                i->is_volatile ? " volatile" : "", order_name(i->order));
         mem(g, &i->mem);
         out_str(g, "\n");
         return;

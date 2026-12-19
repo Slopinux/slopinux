@@ -231,7 +231,7 @@ definition 25 conv: function(void) returning void [external]
     expr 54
       assign *= in double: char
         name c@4: char lvalue
-        float 2.5: double constant
+        float 2.5: double constant = 0x1.4p+1
     expr 55
       assign <<= in unsigned int: unsigned int
         name u@10: unsigned int lvalue
