@@ -89,13 +89,17 @@ struct type *vtype(struct sema *s, const struct node *e)
     return unqual(s, e->ety);
 }
 
-/* Converts e (an rvalue) to `to` unless the types are already compatible. */
+/* Converts e (an rvalue) to `to` unless the types are already compatible. The value of
+ * an atomic lvalue has the non-atomic type (6.3.2.1p2). */
 struct node *convert(struct sema *s, struct node *e, struct type *to, int reason)
 {
+    struct type *from;
+
     if (is_error(e->ety) || is_error(to))
         return e;
-    if (compatible_unqual(e->ety, to) && e->ety->kind == to->kind &&
-        (e->ety->kind != TY_POINTER || compatible(e->ety->base, to->base)))
+    from = vtype(s, e);
+    if (compatible_unqual(from, to) && from->kind == to->kind &&
+        (from->kind != TY_POINTER || compatible(from->base, to->base)))
         return e;
     return new_conv(s, e, unqual(s, to), reason);
 }
@@ -124,9 +128,11 @@ struct node *promote(struct sema *s, struct node *e)
 
 /* -------------------------------------------------------- assignment rules */
 
+/* _Atomic is none of the qualifiers to keep: an atomic type is no qualified version of
+ * another (6.2.5p27), so `void *p = &atomic;` discards nothing. */
 static int quals_kept(const struct type *to, const struct type *from)
 {
-    return (object_quals(from) & ~object_quals(to)) == 0;
+    return (object_quals(from) & ~object_quals(to) & ~Q_ATOMIC) == 0;
 }
 
 /*

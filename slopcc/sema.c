@@ -5,9 +5,10 @@
  * The translation unit's items are analysed in source order: N_TAGDEF items lay out
  * the struct, union or enum completed there (the parser puts them before the first
  * declaration that can use the completed type), N_DECL items declare, N_FUNCDEF items
- * define functions, N_STATIC_ASSERT items assert. At the end, tentative definitions
- * become definitions (6.9.2p2) and identifiers with internal linkage that were used
- * must have been defined (6.9p3).
+ * define functions, N_STATIC_ASSERT items assert, N_ASM items are an assembler template
+ * (a plain string literal). At the end, tentative definitions become definitions
+ * (6.9.2p2) and identifiers with internal linkage that were used must have been defined
+ * (6.9p3).
  */
 
 #include <stdarg.h>
@@ -288,6 +289,9 @@ int cc_sema(struct parser *p, struct sema **out)
             break;
         case N_STATIC_ASSERT:
             n->a = static_assertion(s, n->a, n->b, n->file, n->line);
+            break;
+        case N_ASM:
+            asm_stmt(s, n);
             break;
         default:
             break;

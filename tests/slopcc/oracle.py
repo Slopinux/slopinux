@@ -11,7 +11,9 @@ Comparing pointer types keeps the qualifiers of the object and of array elements
 the comparison (__builtin_types_compatible_p ignores top-level qualifiers), and
 compares function types as written, not after parameter adjustment. (`__typeof__(NAME)
 *`, not `__typeof__(&NAME)`: GCC gives the address of a noreturn function a volatile-
-qualified function type.) Checked:
+qualified function type. An _Atomic object is the exception: `__typeof__(NAME)` drops
+every qualifier of an atomic type, so it is checked through `__typeof__(&NAME)`.)
+Checked:
 
   - file-scope variables and functions (`__typeof__(NAME) *`), typedefs (`NAME *`);
   - members of file-scope structs and unions (`__typeof__(&ACCESS->MEMBER)`), where
@@ -58,12 +60,13 @@ import treetypes
 
 SPECIFIERS = re.compile(r"^(?:extern |static |auto |register |_Thread_local |inline |"
                         r"_Noreturn |_Alignas\([^()]*(?:\([^()]*\)[^()]*)*\) )*")
+ATOMIC = re.compile(r"(?:const |volatile )*_Atomic ")
 DECL = re.compile(r"^(var|function|typedef|definition) \S+ (\w+): (.*)$")
 DEFINE = re.compile(r"^define \S+: ((?:struct|union|enum) (?:\w+)?@\S+)( .*)?$")
 MEMBER = re.compile(r"^  member \S+ (\w+|\(anonymous\)): (.*)$")
 BLOCK_DECL = re.compile(r"^\s+(var|typedef|function|implicit) ")
 BLOCK_DEFINE = re.compile(r"^(\s+)define ")
-BASE = (r"(?:const |volatile |restrict )*(?:pointer to|array\[|function|old-style|struct |"
+BASE = (r"(?:const |volatile |restrict |_Atomic )*(?:pointer to|array\[|function|old-style|struct |"
         r"union |enum |void|_Bool|char|signed|unsigned|short|int|long|__int128|float|"
         r"double|[A-Za-z_]\w*@[^\s)]+[,)])")
 TYPE_NAMES = {
@@ -146,6 +149,9 @@ def checks(tree):
         if word == "typedef":
             out.append((("typedef", name, ctype),
                         "__builtin_types_compatible_p(%s *, %s)" % (name, ctype)))
+        elif ATOMIC.match(text):
+            out.append((("object", name, ctype),
+                        "__builtin_types_compatible_p(__typeof__(&%s), %s)" % (name, ctype)))
         else:
             out.append((("object", name, ctype),
                         "__builtin_types_compatible_p(__typeof__(%s) *, %s)" % (name, ctype)))
@@ -432,7 +438,11 @@ def probes(dump, done, prefix):
         if key in done:
             continue
         done.add(key)
-        expr = name if word == "typedef" else "__typeof__(%s)" % name
+        if word != "typedef" and ATOMIC.match(rest):
+            # __typeof__ of an atomic object drops _Atomic; its address keeps it
+            expr, ctype = "__typeof__(&%s)" % name, pointer_to(rest)
+        else:
+            expr = name if word == "typedef" else "__typeof__(%s)" % name
         asserts.append("_Static_assert(__builtin_types_compatible_p(%s, %s), \"slopcc type of %s\");"
                        % (expr, ctype, name))
         checks += 1
