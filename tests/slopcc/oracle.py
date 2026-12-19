@@ -9,8 +9,7 @@ Comparing pointer types keeps the qualifiers of the object and of array elements
 the comparison (__builtin_types_compatible_p ignores top-level qualifiers), and
 compares function types as written, not after parameter adjustment. (`__typeof__(NAME)
 *`, not `__typeof__(&NAME)`: GCC gives the address of a noreturn function a volatile-
-qualified function type. An _Atomic object is the exception: `__typeof__(NAME)` drops
-every qualifier of an atomic type, so it is checked through `__typeof__(&NAME)`.)
+qualified function type.)
 Checked:
 
   - file-scope variables and functions (`__typeof__(NAME) *`), typedefs (`NAME *`);
@@ -34,7 +33,6 @@ import treetypes
 
 SPECIFIERS = re.compile(r"^(?:extern |static |auto |register |_Thread_local |inline |"
                         r"_Noreturn |_Alignas\([^()]*(?:\([^()]*\)[^()]*)*\) )*")
-ATOMIC = re.compile(r"(?:const |volatile )*_Atomic ")
 DECL = re.compile(r"^(var|function|typedef|definition) \S+ (\w+): (.*)$")
 DEFINE = re.compile(r"^define \S+: ((?:struct|union|enum) (?:\w+)?@\S+)( .*)?$")
 MEMBER = re.compile(r"^  member \S+ (\w+|\(anonymous\)): (.*)$")
@@ -123,9 +121,6 @@ def checks(tree):
         if word == "typedef":
             out.append((("typedef", name, ctype),
                         "__builtin_types_compatible_p(%s *, %s)" % (name, ctype)))
-        elif ATOMIC.match(text):
-            out.append((("object", name, ctype),
-                        "__builtin_types_compatible_p(__typeof__(&%s), %s)" % (name, ctype)))
         else:
             out.append((("object", name, ctype),
                         "__builtin_types_compatible_p(__typeof__(%s) *, %s)" % (name, ctype)))
