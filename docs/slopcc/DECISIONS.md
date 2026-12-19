@@ -1433,6 +1433,17 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   40. (new) `#NO_APP` as the first line: GNU `as` then reads the file without removing
       comments and spaces, for compilers that promise to write none. Elsewhere it is a
       comment, as in GNU `as`.
+
+  Added after the maintainer's review of 2026-12-19:
+
+  41. (new; the agent's choice following that review, awaiting the owners) An assignment
+      to `.` (`. = .+8`, `.set ., 8`, `.equ ., 8`) is refused: "assignment to . (the
+      location counter) is not supported". GNU `as` moves the location counter and fills
+      the space; slopas used to create a symbol named `.` and write no bytes, without a
+      message. Reading `.` in expressions is unchanged. A label `.:` and directives such as
+      `.globl .` name an ordinary symbol, as in GNU `as`. No input of `slopas-diff` assigns
+      to `.`. Alternative: implement the assignment as GNU `as` does (also `.org`, which is
+      refused as an unknown directive).
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
