@@ -1,0 +1,145 @@
+/* status: 0 */
+/* Members (nested, anonymous, through pointers), struct and union assignment, struct
+ * values from ?: and comma, arrays of structs, compound literals (scalar, array,
+ * struct; re-evaluated in loops), unions reinterpreting bytes, flexible array members,
+ * offsets, sizes and _Alignof. */
+#include <stddef.h>
+
+#include "runtest.h"
+
+struct point {
+    int x, y;
+};
+
+struct rect {
+    struct point a, b;
+    char tag;
+    long area;
+};
+
+struct anon {
+    int kind;
+    union {
+        int i;
+        unsigned char bytes[4];
+        struct {
+            short lo, hi;
+        };
+    };
+    long tail;
+};
+
+struct flex {
+    int n;
+    int v[];
+};
+
+union u {
+    unsigned long long q;
+    unsigned int w[2];
+    unsigned char b[8];
+};
+
+struct big {
+    char buf[300];
+    int n;
+};
+
+static struct point origin;
+
+static void move(struct point *p, int dx, int dy)
+{
+    p->x += dx;
+    p->y += dy;
+}
+
+static long area(const struct rect *r)
+{
+    return (long)(r->b.x - r->a.x) * (r->b.y - r->a.y);
+}
+
+int main(void)
+{
+    struct rect r, r2;
+    struct point pts[4];
+    struct point *pp;
+    struct anon an;
+    union u un;
+    struct big b1, b2;
+    int i, k;
+    static int storage[8];
+    struct flex *fx = (struct flex *)storage;
+
+    r.a.x = 1;
+    r.a.y = 2;
+    r.b.x = 11;
+    r.b.y = 22;
+    r.tag = 'R';
+    r.area = area(&r);
+    p_i("area", r.area);
+    r2 = r;
+    move(&r2.b, 5, 5);
+    p_i("r2.area", area(&r2));
+    p_i("r.b.x", r.b.x);
+    p_i("r2.tag", r2.tag);
+    for (i = 0; i < 4; i++) {
+        pts[i].x = i;
+        pts[i].y = i * i;
+    }
+    pp = &pts[1];
+    p_i("pp->y", pp->y);
+    p_i("(pp+2)->y", (pp + 2)->y);
+    p_i("pp[1].x", pp[1].x);
+    pts[0] = pts[3];
+    p_i("pts[0].y", pts[0].y);
+    origin = i > 2 ? pts[2] : pts[1];
+    p_i("cond struct", origin.y);
+    origin = (i++, pts[1]);
+    p_i("comma struct", origin.x * 100 + i);
+    p_i("cond member", (i > 0 ? pts[3] : pts[0]).x);
+    p_i("assign member", (r2 = r).b.y);
+    an.kind = 1;
+    an.i = 0x01020304;
+    p_i("bytes[0]", an.bytes[0]);
+    p_i("bytes[3]", an.bytes[3]);
+    p_i("lo", an.lo);
+    p_i("hi", an.hi);
+    an.hi = -1;
+    p_x("an.i", (unsigned)an.i);
+    un.q = 0x1122334455667788ull;
+    p_x("w0", un.w[0]);
+    p_x("w1", un.w[1]);
+    p_i("b7", un.b[7]);
+    un.b[0] = 0xff;
+    p_x("q", un.q);
+    for (i = 0; i < 300; i++)
+        b1.buf[i] = (char)i;
+    b1.n = 77;
+    b2 = b1;
+    p_i("b2.buf[299]", b2.buf[299]);
+    p_i("b2.n", b2.n);
+    fx->n = 3;
+    for (i = 0; i < 3; i++)
+        fx->v[i] = i * 7;
+    p_i("flex", fx->v[2] + fx->n);
+    p_i("sizeof flex", sizeof(struct flex));
+    p_i("offsetof b", offsetof(struct rect, b));
+    p_i("offsetof area", offsetof(struct rect, area));
+    p_i("offsetof tail", offsetof(struct anon, tail));
+    p_i("sizeof rect", sizeof r);
+    p_i("alignof rect", _Alignof(struct rect));
+    p_i("sizeof big", sizeof(struct big));
+    k = 0;
+    for (i = 0; i < 3; i++) {
+        int *cl = (int[]){ i, i + 1, i + 2 };
+        struct point *cp = &(struct point){ i * 10, i * 20 };
+
+        cl[1] += 100;
+        k += cl[0] + cl[1] + cl[2] + cp->x + cp->y;
+    }
+    p_i("compound", k);
+    p_i("scalar compound", (int){ 42 } + (long){ 8 });
+    origin = (struct point){ .y = 9 };
+    p_i("compound assign", origin.x * 10 + origin.y);
+    return 0;
+}

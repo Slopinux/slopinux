@@ -35,7 +35,9 @@ TIMEOUT = 300
 USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
-         "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+         "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 NEST = 512
 
 checks = 0
@@ -138,8 +140,10 @@ def generated(binary):
     ok_c = os.path.join(d, "ok.c")
     write(ok_c, "#define V 7\nint v = V;\n")
     expect("no mode", [ok_c], 2,
-           err="slopcc: only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
-               "--dump-types (analyse) are implemented; compiling is not (docs/slopcc/README.md)\n" +
+           err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
+               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
+               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("-P with --dump-tree", ["--dump-tree", "-P", ok_c], 2,
            err="slopcc: -P is only valid with -E\n" + USAGE)
