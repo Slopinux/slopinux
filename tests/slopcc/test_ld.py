@@ -27,6 +27,7 @@
 2. Generated cases: malformed objects and archives made by tests/slopcc/elfwrite.py,
    one per structural diagnostic of slopld's readers (exact diagnostics), every
    command-line error, input and output file errors, and the limits.
+3. The map reader linkmap.py on a GNU ld map with members linked for -u SYMBOL.
 """
 
 import os
@@ -1137,7 +1138,7 @@ def run_options():
                 "--static", "-pie", "-no-pie", "-shared", "-r", "-s", "-e", "-T", "-L.",
                 "-lc", "-m", "-z", "--gc-sections", "--build-id", "--hash-style=gnu",
                 "-plugin", "-nostdlib", "--start-group", "-O2", "-Wl,-Map=x", "--entry=_start",
-                "-M", "--Map=x", "-map=x", "-o=out"):
+                "-M", "--Map=x", "-map=x", "-o=out", "-u", "-uf", "--undefined=f"):
         bad.append((["-o", "x", opt, "a.o"], usage("unknown option", opt)))
     # Control bytes of an argument are escaped in a usage message too.
     bad.append((["-o", "x", "-\x1b[2J\n\x7f", "a.o"],
@@ -1163,6 +1164,46 @@ def run_options():
             if os.path.exists(os.path.join(d, f)):
                 os.unlink(os.path.join(d, f))
     print("slopld-test: %d command-line cases" % n)
+
+
+def run_map_reader():
+    """linkmap.py on GNU ld's map of a link with -u SYMBOL: a member linked for it is
+    listed with the symbol alone, without a referring file, on the member's line or, for
+    a name of 30 characters or more, on the next one. (slopld has no -u: run_options.)"""
+    global checks
+    checks += 1
+    d = os.path.join(WORK, "map-reader")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    # GNU ld discards .gnu_debuglink. (A map without any discarded section has another
+    # heading there, which linkmap.py does not read; no link of the build gives one.)
+    o = ew.exit_object()
+    o.sec(".gnu_debuglink", ew.SHT_PROGBITS, 0, b"x")
+    write(d, "a.o", o.build().bytes())
+    for name, refers in (("f", "h"), ("g", None), ("h", None)):
+        o = ew.Obj()
+        t = o.sec(".text", ew.SHT_PROGBITS, ew.SHF_ALLOC | ew.SHF_EXECINSTR, b"\xc3")
+        o.sym(name, 0, 1, ew.STB_GLOBAL, ew.STT_FUNC, shndx=t)
+        if refers:
+            o.sym(refers, bind=ew.STB_GLOBAL)
+        write(d, name + ".o", o.build().bytes())
+    long_name = "an-archive-with-a-long-name.a"
+    for cmd in (["ar", "rcs", "s.a", "f.o"], ["ar", "rcs", long_name, "g.o", "h.o"],
+                ["ld", "-static", "-u", "f", "-u", "g", "-Map=x.map", "-o", "x", "a.o", "s.a",
+                 long_name]):
+        p = run(cmd, d)
+        if p.returncode != 0:
+            fail("map reader", "%s failed:\n%s" % (cmd[0], p.stderr.decode("utf-8", "replace")))
+            return
+    want = [("s.a(f.o)", None, "f"), (long_name + "(g.o)", None, "g"),
+            (long_name + "(h.o)", "s.a(f.o)", "h")]
+    try:
+        got = linkmap.parse(os.path.join(d, "x.map")).pulled
+    except ValueError as e:
+        fail("map reader", str(e))
+        return
+    if got != want:
+        fail("map reader", "members read: %s, expected %s" % (got, want))
 
 
 def run_write_limit(d):
@@ -1443,6 +1484,7 @@ def main():
     run_malformed()
     run_archives()
     run_options()
+    run_map_reader()
     shutil.rmtree(SCRATCH, ignore_errors=True)
     os.makedirs(SCRATCH)
     try:
