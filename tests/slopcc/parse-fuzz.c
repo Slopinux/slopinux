@@ -802,15 +802,18 @@ static char var_names[MAX_VARS][16];
 
 static void v_expr(unsigned depth);
 
-static void v_lvalue(void)
+/* An int lvalue; an atomic one only if `atomic`: semantic analysis refuses a compound
+ * assignment to it (D-200). */
+static void v_lvalue(int atomic)
 {
     static const char *const globals[] = { "ga", "gb", "garr[1]", "gs.m", "gs.n[0]", "*gp",
-                                          "gat", "gsa.state", "gtl" };
+                                          "gtl", "gat", "gsa.state" };
+    size_t n = sizeof globals / sizeof globals[0];
 
     if (nvars != 0 && below(2))
         emit(vars[below(nvars)]);
     else
-        emit(PICK(globals));
+        emit(globals[below(atomic ? n : n - 2)]);
 }
 
 static void v_expr(unsigned depth)
@@ -822,7 +825,7 @@ static void v_expr(unsigned depth)
 
     if (depth > 4) {
         if (below(2))
-            v_lvalue();
+            v_lvalue(1);
         else
             emitf("%lu", (unsigned long)below(1000));
         return;
@@ -850,7 +853,7 @@ static void v_expr(unsigned depth)
     case 11: emit("(int){ "); v_expr(depth + 1); emit(" }"); break;
     case 12: emit("(EA + EC)"); break;
     case 13: emit(t_hidden ? "(int)_Alignof(int)" : "(int)_Alignof(T)"); break;
-    case 14: emit("("); v_lvalue(); emit(" = "); v_expr(depth + 1); emit(")"); break;
+    case 14: emit("("); v_lvalue(1); emit(" = "); v_expr(depth + 1); emit(")"); break;
     default: emit("(("); v_expr(depth + 1); emit("), "); v_expr(depth + 1); emit(")"); break;
     }
 }
@@ -893,7 +896,7 @@ static void v_block(unsigned depth)
 static void v_stmt(unsigned depth)
 {
     if (depth > 4) {
-        v_lvalue();
+        v_lvalue(0);
         emit(" += 1;\n");
         return;
     }
@@ -929,12 +932,15 @@ static void v_stmt(unsigned depth)
     case 8: emit("{ TP q = &ga; T *r = q; (void)r; }\n"); break;
     case 9: emit("(void)("); v_expr(1); emit(");\n"); break;
     case 10: emit("{ struct S t = { 1, { 2, 3 }, 0 }; t.m = "); v_expr(2); emit("; }\n"); break;
-    default:
-        v_lvalue();
-        emit(below(2) ? " = " : " += ");
+    default: {
+        int compound = (int)below(2);
+
+        v_lvalue(!compound);
+        emit(compound ? " += " : " = ");
         v_expr(1);
         emit(";\n");
         break;
+    }
     }
 }
 
