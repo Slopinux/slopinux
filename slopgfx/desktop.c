@@ -5,6 +5,7 @@
 #include "desktop.h"
 #include "channel.h"
 #include "font.h"
+#include "terminal.h"
 
 enum { WIDTH = 360, HEIGHT = 220, BAR = 36, CURSOR = 20, MOVE = 1, RESIZE };
 _Static_assert(WIDTH == CLIENT_W+4 && HEIGHT == CLIENT_H+BAR+2, "client inset");
@@ -20,13 +21,14 @@ static void label(struct gfx_surface *s, int x, int y, const char *text, int sca
     gfx_draw_text(s, &gfx_font_5x7, text, x, y, 0xf3f8ff, scale);
 }
 
-static void paint(struct plane p, int second, int maximised)
+static void paint(struct plane p, int second, int maximised, const char *title)
 {
     struct gfx_surface s = surface(p);
     uint32_t accent = second ? 0x9652df : 0x087f85;
     gfx_fill(&s, accent);
     gfx_fill_rect(&s, 2, BAR, p.width-4, p.height-BAR-2, 0x192640);
-    label(&s, 34, 11, second ? "02 / Counter" : "01 / Counter", 2);
+    label(&s, 34, 11, second ? "02 /" : "01 /", 2);
+    label(&s, 94, 11, title, 2);
     label(&s, p.width-24, 11, "X", 2);
     if (maximised) {
         gfx_fill_rect(&s, p.width-56, 9, 14, 14, 0xffffff);
@@ -65,7 +67,7 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                 w.y = saved->top;
                 *saved = (struct region){0};
             }
-            paint(w.image, id == 2, saved->right != 0);
+            paint(w.image, id == 2, saved->right != 0, d->titles[id-1]);
             struct gfx_surface s = surface(w.image);
             gfx_fill_rect(&s, 12, 12, 12, 12, id == desktop_focus(d) ? 0xffffff : 0x192640);
             for (int y = 0; y < height; y++)
@@ -157,14 +159,27 @@ void desktop_disconnect(struct desktop *d, unsigned id)
         mark_focus(d);
 }
 
-int desktop_init(struct desktop *d, struct plane display)
+void desktop_grant(struct desktop *d, unsigned target, int invoke)
+{
+    struct gfx_surface s = surface(d->scene.stack[0].image);
+    gfx_fill_rect(&s, 0, 0, 256, BAR, target ? 0x7d4017 : 0x192640);
+    if (target) {
+        label(&s, 10, 11, target == 1 ? "#1" : "#2", 2);
+        label(&s, 46, 11, invoke ? "Act / F8: revoke" : "Read / F8: revoke", 2);
+    } else {
+        label(&s, 16, 11, "Slopinux / Desktop", 2);
+    }
+    scene_damage(&d->scene, (struct region){0,0,256,BAR});
+}
+
+int desktop_init(struct desktop *d, struct plane display, const struct session *session)
 {
     int w = display.width, h = display.height;
     if (w < 640 || h < 480 || w > 4096 || h > 2160 ||
         scene_init(&d->scene, display) < 0)
         return -1;
     size_t n = (size_t)w * h;
-    uint32_t *mem = malloc(4*n * sizeof *mem);
+    uint32_t *mem = malloc((session->apps[1] ? 4 : 3)*n * sizeof *mem);
     if (!mem)
         return -1;
     *d = (struct desktop){.storage = mem, .display = display, .x = w/2, .y = h/2,
@@ -179,15 +194,28 @@ int desktop_init(struct desktop *d, struct plane display)
     gfx_fill_rect(&s, 0, 0, w, 36, 0x192640);
     label(&s, 16, 11, "Slopinux / Desktop", 2);
     if (w >= 880)
-        label(&s, w/2-178, 11, "Alt-Tab: focus  Enter: add", 2);
+        label(&s, w/2-178, 11, "Alt-Tab: focus  Enter: action", 2);
     label(&s, w-220, 11, "Esc: exit  F2: VT2", 2);
     if (scene_init(&d->scene, back) < 0 ||
         scene_put(&d->scene, (struct window){3,0,0,wallpaper}) < 0)
         goto fail;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 && session->apps[i]; i++) {
         struct plane p = {mem+(2+i)*n, n, WIDTH, HEIGHT, WIDTH};
-        paint(p, i, 0);
+        if (!session->apps[1] && session->apps[i]->frame == terminal_frame) {
+            int width = 80*CELL_W+2*PAD+4;
+            int height = 24*CELL_H+2*PAD+BAR+2;
+            p.width = p.stride = width < w ? width : w;
+            p.height = height < h-BAR ? height : h-BAR;
+        }
+        d->titles[i] = session->apps[i]->title;
+        paint(p, i, 0, d->titles[i]);
         struct window win = {i+1, w/2-310+i*260, h/2-170+i*152, p};
+        if (!session->apps[1]) {
+            win.x = (w-p.width)/2;
+            win.y = (h-p.height)/2;
+            if (win.y < BAR)
+                win.y = BAR;
+        }
         if (scene_put(&d->scene, win) < 0)
             goto fail;
     }
@@ -290,7 +318,7 @@ void desktop_mouse(struct desktop *d, unsigned type, unsigned code, int value)
     }
 }
 
-static void copy(struct desktop *d, struct region r)
+static size_t copy(struct desktop *d, struct region r)
 {
     struct plane src = d->scene.output, dst = d->display;
     int end = clamp(r.right, 0, dst.width);
@@ -298,18 +326,25 @@ static void copy(struct desktop *d, struct region r)
         memcpy(dst.pixels + (size_t)y*dst.stride + r.left,
                src.pixels + (size_t)y*src.stride + r.left,
                (end-r.left) * sizeof(uint32_t));
+    return (size_t)(end-r.left) * (clamp(r.bottom, 0, dst.height)-r.top);
 }
 
 void desktop_present(struct desktop *d)
 {
     unsigned n = d->scene.pending;
-    if (!n && d->x == d->old_x && d->y == d->old_y)
-        return;
     scene_render(&d->scene);
+    desktop_copy(d, n);
+}
+
+size_t desktop_copy(struct desktop *d, unsigned n)
+{
+    if (!n && d->x == d->old_x && d->y == d->old_y)
+        return 0;
+    size_t copied = 0;
     for (unsigned i = 0; i < n; i++)
-        copy(d, d->scene.dirty[i]);
+        copied += copy(d, d->scene.dirty[i]);
     if (d->old_x >= 0)
-        copy(d, (struct region){d->old_x, d->old_y, d->old_x+CURSOR, d->old_y+CURSOR});
+        copied += copy(d, (struct region){d->old_x, d->old_y, d->old_x+CURSOR, d->old_y+CURSOR});
     struct gfx_surface s = surface(d->display);
     for (int i = 0; i < CURSOR; i++) {
         int width = i < 14 ? i+1 : 20-i;
@@ -320,4 +355,36 @@ void desktop_present(struct desktop *d)
     }
     d->old_x = d->x;
     d->old_y = d->y;
+    return copied;
+}
+
+/* Alternating buffers are one update behind the visible frame. Repair
+ * that damage from current retained RAM and erase this buffer's own cursor.
+ * The caller owns the flip fence and must never pass a busy destination. */
+size_t desktop_scanout(struct desktop *d, unsigned n, int index, struct plane dst)
+{
+    struct history *h = &d->history[index], *other = &d->history[index^1];
+    struct plane saved = d->display;
+    d->display = dst;
+    size_t copied = 0;
+    if (!h->valid) {
+        copied = copy(d, (struct region){0,0,dst.width,dst.height});
+        d->old_x = -1;
+    } else {
+        for (unsigned i = 0; i < other->count; i++)
+            copied += copy(d, other->dirty[i]);
+        d->old_x = h->x;
+        d->old_y = h->y;
+    }
+    /* A stationary cursor may also have been overwritten by the repair. */
+    if (!n && d->old_x == d->x && d->old_y == d->y)
+        d->old_x = -1;
+    copied += desktop_copy(d, h->valid ? n : 0);
+    h->valid = 1;
+    h->x = d->x;
+    h->y = d->y;
+    h->count = n;
+    memcpy(h->dirty, d->scene.dirty, n*sizeof h->dirty[0]);
+    d->display = saved;
+    return copied;
 }

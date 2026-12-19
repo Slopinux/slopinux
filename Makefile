@@ -365,18 +365,26 @@ SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
+SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o \
+                $(OBJ)/slopgfx/surface.o $(OBJ)/slopgfx/demo.o $(OBJ)/slopgfx/terminal.o \
+                $(OBJ)/slopgfx/keys.o $(OBJ)/slopgfx/pty.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
-                $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/counter.o \
+                $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
+                $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \
+                $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/client.o $(SLOPGFX_APPS) \
                 $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
+                    $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o $(OBJ)/slopgfx/kms.o \
                     $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
-                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o
+                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(SLOPGFX_APPS)
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/slopgfx/automation.o $(OBJ)/ubsan/slopgfx/slopui.o $(OBJ)/ubsan/slopgfx/kms.o \
+                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_APPS)) \
                            $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/desktop.o \
@@ -2045,6 +2053,24 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
+
+.PHONY: gfx-wayland-test gfx-x11-test
+gfx-x11-test: $(SLOPGFX_TEST_AUDIT)
+	@mkdir -p $(GFX_LAB)
+	$(CC) -std=c17 -Wall -Wextra -Werror -x c scripts/tests/gfx_lab/xclient.c.in \
+	    -lxcb -o $(GFX_LAB)/xclient
+	$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST) --x11 $(GFX_LAB)/xclient
+GFX_LAB := $(BUILD)/gfx-lab
+XDG_XML ?= /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+gfx-wayland-test: $(SLOPGFX_TEST_AUDIT)
+	@mkdir -p $(GFX_LAB)
+	wayland-scanner client-header $(XDG_XML) $(GFX_LAB)/xdg.h
+	wayland-scanner private-code $(XDG_XML) $(GFX_LAB)/xdg.c
+	$(CC) -std=c17 -Wall -Wextra -Werror -Wno-unused-parameter -I$(GFX_LAB) \
+	    -x c scripts/tests/gfx_lab/client.c.in $(GFX_LAB)/xdg.c \
+	    -lwayland-client -o $(GFX_LAB)/client
+	$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST) $(GFX_LAB)/client
 
 $(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
 	@mkdir -p $(dir $@)

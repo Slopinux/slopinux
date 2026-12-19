@@ -15,7 +15,8 @@ slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE.ppm [--hold SECONDS]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
-slopgfx desktop
+slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]
+slopgfx bench [--kms]
 ```
 
 - `info` reports the visible resolution, bits per pixel and stride of `/dev/fb0`.
@@ -40,11 +41,28 @@ slopgfx desktop
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
 
+## Desktop
+
+At the serial prompt after `make run-gfx`:
+
+```sh
+slopgfx desktop                  # two independent counters
+slopgfx desktop counter palette  # colour picker in front, counter behind
+slopgfx desktop palette          # one centred colour picker
+slopgfx desktop bars             # windowed slopgfx demo
+slopgfx desktop terminal         # Slopsh in a centred PTY window
+slopgfx desktop --kms counter terminal
+```
+
+Choose one or two names from `counter`, `palette`, `bars` and `terminal`. Repeating a name
+starts independent instances. Paths, unknown names and extra arguments
+exit 2 before taking the VT. Use Esc between sessions.
+
 `desktop` needs root, an active, free tty1 in text mode, an evdev keyboard
 and mouse, and XRGB8888 fb0 from 640x480 to 4096x2160. Drag with the left
 button on the title bar to move. Drag the white lower-right corner to
 resize between 360×220 and the space available down and right. The old
-frame stays visible until the counter redraws. Click the square beside X
+frame stays visible until the client redraws. Click the square beside X
 or use left Alt-F10 to maximise the focused window below the panel. Repeat
 to restore its previous position and size. Each window remembers its own
 geometry. If you manually stretch a window to fill the whole work area,
@@ -53,8 +71,12 @@ restores tty1 and switches to tty2. Both
 exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
-Two independent counter clients run under the desktop. Alt-Tab changes
-focus, Enter activates the focused counter and SIGTERM closes a client
+Left Alt-Tab changes focus. In Counter, click **+ Increment** or press
+Enter to add one. **Pause** disables both until **Resume**. **Polski**
+and **English** switch the labels without changing the count or pause
+state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
+through six colours; the preview shows the selected RGB hex code.
+SIGTERM closes a client
 without closing its sibling. Click X or press left Alt-F4 to close the
 focused window. A client that fails to exit within one second is terminated.
 
@@ -62,6 +84,174 @@ The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode)
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
 No image includes `slopgfx` except the dedicated framebuffer test image.
+
+## Terminal
+
+At the serial prompt run `slopgfx desktop terminal`. Click the graphical
+display to send keys to the focused window. Try `id -u`, `pwd`, `ls /bin`
+or `cat` followed by Ctrl-C. The new shell runs as uid 65534 with
+`PATH=/bin`, `HOME=/` and `TERM=slopterm`. It is independent of the
+root serial shell. `exit` or Ctrl-D at an empty prompt closes the window;
+Esc exits the desktop. `slopgfx desktop terminal terminal` opens two
+separate PTYs. Use left Alt-Tab to switch between them.
+
+- A single window starts at 80×24 cells if space permits. With a sibling
+  each starts at 29×10. Drag a corner or use left Alt-F10 to resize.
+  The terminal updates the PTY size, keeping the cursor line on shrink.
+  Existing lines do not reflow.
+- US keyboard, Shift, Ctrl, arrows, Home/End, Insert/Delete, Tab and
+  Backspace. Shift-Page Up and Shift-Page Down browse up to 256 lines.
+  Typing returns to live output. Desktop shortcuts remain reserved.
+- Printable ASCII, wrapping, tab stops, line and screen erase, cursor
+  movement, visibility and 16 colours. This is a subset of ANSI terminal
+  behaviour for Slopsh, not a full xterm. No Unicode, clipboard or mouse
+  reporting. Unrecognised non-ASCII bytes appear as `?`.
+
+## Application compatibility
+
+| Client | Pixels and lifecycle | Input | Semantic actions |
+|---|---|---|---|
+| Counter | Native, resize and close | Click, Enter | Inspect, wait, increment |
+| Palette | Native, resize and close | Swatch, Enter | None |
+| Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
+| Terminal | Native Slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
+| Linux libwayland-client fixture (host lab only) | One 356×182 xdg toplevel, XRGB8888 shm, release, frame, destroy | Pointer enter and left button pair | None |
+| Linux XCB fixture (host lab only) | One 356×182 TrueColor window, map, expose, partial PutImage, WM_DELETE_WINDOW, destroy | Button 1 press and release | None |
+| Linux companion (host lab only) | Local full snapshot then bounded changes, unchanged frames suppressed | Window-local test click | None |
+| Other external Linux apps | No guest bridge | None | None |
+
+`slopgfx/surface.h` is a source interface. Supply two disjoint, aligned
+XRGB8888 arrays of at least `stride * height` bytes each, with byte pitches
+divisible by four. Keep the canvas alive between frames. `surface_frame`
+calls the update function with draw, activate or canvas-local press and
+nearest-neighbour scales the result into the current slot. A press in a
+gutter copies the retained image without calling the application. See
+`slopgfx/demo.c` for the translation from private desktop events. The
+client receives no framebuffer fd.
+
+### Linux compatibility lab
+
+`make slopgfx-test-run` exercises a private Wayland wire peer and the
+native compositor in RAM. `make gfx-wayland-test` additionally runs a
+separate Linux client using the host library and generated xdg bindings.
+The experimental adapter in `scripts/tests/gfx_lab` advertises version 1
+of `wl_compositor`, `wl_shm`, `xdg_wm_base` and `wl_seat` only. It accepts
+the fixture's request subset: one fixed surface, configure/ack, one memfd
+pool (4 MiB maximum), one reusable padded buffer, full damage, one pending
+callback and pointer only. Unsupported requests end that peer. No toolkit
+support, keyboard, clipboard, guest Wayland socket or remote transport.
+
+`make gfx-x11-test` runs a separate Linux XCB client. Each peer starts
+with its own IDs, one root, 24-bit TrueColor, one GC and one window.
+Supported requests are little-endian setup without authentication on an
+inherited stream, CreateWindow with the fixture's event mask, CreateGC,
+InternAtom for WM_PROTOCOLS and WM_DELETE_WINDOW, ChangeProperty for the
+delete protocol, MapWindow, ZPixmap PutImage (32 bits/pixel), DestroyWindow.
+The lab sends Expose on map, the native test click after upload and a
+scripted close request if registered. No extensions, fonts or X server
+socket. The normal host suite kills a bridge, then uses a new one on the
+same native desktop and checks the partial update against a blank window.
+
+The same Linux Wayland client exercises the local companion without
+knowing its transport. A first full frame carries 259,168 pixel bytes.
+The client paints a 3×3 square around the click; only 36 pixel bytes plus
+a 16-byte header cross the local channel. A third, identical commit still
+receives a release and frame callback but sends no rectangle or extra
+click. This tests a Linux application in a separate process, not running
+Linux toolkit binaries inside the guest.
+
+## Script a Counter
+
+Run these examples separately at the serial prompt. The quoted argument is
+a Slopsh command. The first example increments the rear window without
+changing focus; the second prints the front window's controls.
+
+```sh
+slopgfx desktop --control 1 'slopui wait counter/main/increment --enabled && slopui press counter/main/increment && slopui wait counter/main/value --equals 1'
+slopgfx desktop --observe 2 'slopui inspect'
+```
+
+Choose **1** or **2** by launch order. Only Counter is eligible. The
+amber panel shows the window number and **Read** or **Act**. **F8**
+revokes access. It also ends after 30 seconds, when the script or target
+exits or on desktop teardown. The desktop stays open after the script.
+Use trusted scripts: the shell runs as the unprivileged display user;
+`--observe` limits `slopui`, not other shell commands.
+
+Within that script use one command at a time:
+
+```sh
+slopui inspect
+slopui wait counter/main/increment --enabled
+slopui wait counter/main/increment --disabled
+slopui press counter/main/increment
+slopui press counter/main/increment --generation 3
+slopui wait counter/main/value --equals 1 --timeout-ms 2000
+```
+
+`inspect` lists roles, current label, enabled state, permitted action,
+generation and value. IDs do not change with language. A press without
+`--generation` obtains a fresh generation before sending. Any replacement
+frame can make an earlier generation stale. The timeout defaults to 2000 ms;
+use `--timeout-ms 1` through `--timeout-ms 10000` as the last option.
+Exit codes: 0 success, 1 denied, disabled, stale, timeout or unknown outcome,
+2 invalid syntax or unsupported selector. **Outcome unknown** means an
+action may already have run; check the value rather than repeating blindly.
+Standalone invocations from the serial shell have no grant.
+
+After interrupting a call, wait for its timeout before issuing another command.
+A second request while one is pending revokes the grant. Late replies with a
+different ID are discarded within the original time limit, without retries.
+Malformed packets, failure to queue a reply and requesting target closure also
+revoke access. Desktop teardown kills the script shell only; its descendants
+can keep running as uid 65534 with the serial console open. Avoid background jobs.
+
+## DRM/KMS presentation
+
+`slopgfx desktop --kms counter palette` requests event-driven page flips
+on the active output. The console prints `KMS flip event received` on
+the first confirmed flip. Setup or first-submit failure explicitly falls
+back to unsynchronised fbdev. A lost event during operation ends the session
+instead of reusing a potentially busy buffer. Esc restores the original
+framebuffer and text console. Tested on QEMU bochs-drm, one active CRTC
+matching the fbdev mode. No mode or output selection.
+
+## Frame benchmark
+
+Run `slopgfx bench` at the graphics image's serial prompt. It uses the
+supervised desktop and drives 600 synthetic mouse reports at 60 Hz over ten
+seconds. The drag uses eight retained images after two counters supply their
+initial frames. It does not measure the interactive event loop. Esc or F2
+cancels the run with nonzero status and restores text on tty1.
+
+`cpu_us` is renderer process CPU time during the drag. `copied_pixels`
+counts region copies including cursor restoration, excluding cursor drawing.
+`late` counts copies ending past their next software deadline, not hardware
+refresh misses. Nearest-rank percentiles measure composition alone and
+synthetic input through completed fbdev copy. There is no flip timestamp here.
+
+2026-12-17, QEMU/KVM bochs-drm 1280×800, Linux 7.3.7-zen1-1-zen,
+Intel i7-1185G7. One run each; timings vary with host load. Neither run
+had late frames.
+
+| Damage | Copied pixels | CPU µs | Compose p50/95/99 µs | Input to copy p50/95/99 µs |
+|---|---:|---:|---|---|
+| Old and new rectangles | 95,121,200 | 604,872 | 675 / 1063 / 1115 | 906 / 1433 / 1659 |
+| Exposed strips + new rectangle | 48,503,426 | 180,099 | 115 / 154 / 187 | 236 / 482 / 543 |
+
+`slopgfx bench --kms` additionally reports `input_to_event_us`, from the
+synthetic mouse report to receipt of the driver's completion event. `late`
+then uses event receipt instead of copy completion. A paired run on the
+same setup (600 samples each, zero late frames):
+
+| Backend | Copied pixels | CPU µs | Compose p50/95/99 µs | Input to copy µs | Input to event µs |
+|---|---:|---:|---|---|---|
+| fbdev | 48,503,426 | 150,917 | 95 / 119 / 137 | 197 / 423 / 446 | unavailable |
+| KMS | 97,710,678 | 187,883 | 106 / 133 / 147 | 280 / 322 / 352 | 7337 / 13807 / 13926 |
+
+KMS copies more because each alternating page also needs the previous
+frame's damage. Event latency includes scheduling; it is not a physical
+monitor measurement. The measured p95 is under two 60 Hz refresh periods.
 
 ## Image
 
@@ -89,27 +279,28 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Limits and next work
 
-- Each client alternates two shared drawing buffers. The display still uses
-  one full-screen framebuffer, no vsync and no DRM dumb buffers.
+- Each client alternates two shared drawing buffers. Default fbdev has no
+  vsync. `--kms` uses a separate pair of scanout buffers.
 - Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
-  alpha, BMP or PNG yet. Text supports only printable ASCII, is centered and does not
-  wrap; a framebuffer terminal is later.
+  alpha, BMP or PNG yet. The standalone `text` command supports only
+  printable ASCII, is centered and does not wrap.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- BMP/PNG, a key-driven viewer and a framebuffer terminal are later.
+- BMP/PNG and a key-driven viewer are later.
 
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (123 checks, including 128 deterministic display lifetimes,
+  builds (167 checks, including terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
-  VT restoration and a clean poweroff (72 checks).
+  pause, language changes, single and mixed sessions, Slopsh actions,
+  revocation, Bars, PTY interaction, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (139 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.
