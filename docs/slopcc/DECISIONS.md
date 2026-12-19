@@ -1038,10 +1038,12 @@ reserved for the compiler; D-113 explains).*
   7. **Structures by value go through frame slots.** A register-class argument is
      copied into a slot of its size rounded up to eightbytes and loaded from it; a
      MEMORY argument is copied by the call sequence from the object to the stack with
-     `rep movsb` after every argument has been evaluated (C17 6.5.2.2p10 leaves the
+     `rep movsb` after every argument has been evaluated, **and since 2026-12-19 first
+     into a slot of its own where a later argument may change the object (the owners'
+     decision at the end of this choice)** (C17 6.5.2.2p10 leaves the
      order open: an argument that changes the object is unsequenced or indeterminately
      sequenced with its lvalue conversion); a result always lands in a fresh
-     temporary, never directly in the destination. Alternatives: (a) as now; (b) copy
+     temporary, never directly in the destination. Alternatives: (a) as it was; (b) copy
      MEMORY arguments into temporaries while evaluating them (one more copy); (c) pass
      the destination as the hidden pointer when it cannot alias (fewer copies, needs
      alias analysis, 14l).
@@ -1058,6 +1060,19 @@ reserved for the compiler; D-113 explains).*
      evaluation order in any of these, and GCC has the same deferral in the mirrored
      order, so the code is unchanged; alternative (b) is the fix if the owners want the
      assignment case to give the stored value.
+     **Decided by the owners (2026-12-19, relayed by the managing agent):** "Fix it in
+     the code-generation step: such an argument is copied when it is worked out (one more
+     copy)." So alternative (b), and the paragraph above is history: both
+     `f(x = mk(1), g())` and `h(g(), x = mk(2))` now pass the value stored. Built as: a
+     MEMORY (or X87) argument is copied into a frame slot right after it is evaluated,
+     unless the copy could not be seen: no later argument contains anything but names,
+     constants and operators that change nothing (a call, an assignment, `++`, a builtin,
+     `?:`, a comma or anything else counts as a change; there is no other analysis), or
+     the argument is a temporary already (a call's result, `va_arg`). Register-class
+     arguments were always copied when evaluated and were right. The same copy makes
+     `f(x, g())`, `f((0, x), g())` and `f(c ? x : y, g())` pass the value before `g`,
+     which is the left-to-right order of D-140 choice 13; C allows either value there, and
+     GCC 16.2.1 still gives 999 in them and in `h(g(), x = mk(2))`.
   8. **The `__asm__` subset** of README §14: the constraints `a c d S D r x t m`, a
      matching digit, `= + &`; the clobbers `memory`, `cc`, caller-saved registers;
      `%N`, `%[name]`, `%%`; operands written by size; no `#APP` comments; an empty

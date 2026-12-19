@@ -2542,9 +2542,16 @@ structure aligned to more than 16 bytes is refused (no source has one).
   and vector registers if all of them are free, else whole on the stack (the later
   arguments may still take registers). The value is copied first into a frame slot of
   its size rounded up to eightbytes and loaded from there with `movq` and `movsd`. A
-  MEMORY aggregate (and an X87 one) is copied by the call sequence straight from the
-  object to its stack slot with `rep movsb` (`leaq N(%rsp), %rdi`; D-144 choice 7);
-  slots of 16-aligned aggregates are aligned to 16.
+  MEMORY aggregate (and an X87 one) is copied by the call sequence, after every argument
+  has been evaluated, to its stack slot with `rep movsb` (`leaq N(%rsp), %rdi`); slots of
+  16-aligned aggregates are aligned to 16. If a later argument may change an object (it
+  contains a call, an assignment, `++`, anything but names, constants and other
+  operators), the aggregate is copied to a frame slot of its own as soon as it is
+  evaluated, and the call sequence copies from there: `f(x = mk(1), g())` passes the
+  value assigned even if `g` changes `x` (C17 6.5.16p3, 6.5.2.2p4; the owners' decision of
+  2026-12-19, D-144 choice 7). A call's result needs no such copy: it is a temporary
+  already. GCC 16.2.1 copies late: with the arguments the other way round,
+  `h(g(), x = mk(2))`, it passes what `g` stored (`run/argvalue` states both).
 - **Parameters.** A register aggregate is stored from its registers into its parameter
   slot; one that the caller put on the stack is copied from there; a MEMORY parameter
   is used where the caller put it (`incoming parameter N` in the IR dump) and never
@@ -2851,6 +2858,7 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `slopcc-libc-math` | `tests/slopcc/libc_math.py`: 14e's second acceptance test. sloplibc's maths and number formatting (every `sloplibc/src/math*.c`, `intmath.c`, `printf.c`, `printf-float.c`: 13 sources) compiled by slopcc replace GCC's objects in a copy of `libsloplibc.a`; libc-test is linked against it twice (its own objects by GCC, and with its float, math, mtrans and printf parts compiled by slopcc too) and must pass like `libc-test.sh`'s default run |
 | `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, since the review round `asm-x87-clobbers`, and for the owners' decision of 2026-12-13 `asm-narrow-address-register`: 32-, 16- and 8-bit operands as base, as index, named, `+`, a fixed register and a matching input); the choice checks pin the accepted neighbours (64-bit and pointer operands in the same templates, narrow operands outside parentheses, an `m` operand, literal `(%%ecx)`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
 | `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
+| structure arguments (2026-12-19, the owners' decision in D-144 choice 7) | `slopcc-run-test` gains `argvalue` (153 cases: an argument that is an assignment, plain, in a comma, in `?:`, nested, through a pointer or variadic, with another argument that changes the object, before and after it; eight types: passed in memory for their size, a `long double` member and a `packed` member, on the x87, in one and two general registers and in a vector and a general one; the expected value is the standard's, and where C allows two values slopcc's left-to-right one). `slopcc-codegen-test` counts the copies of nine calls: one where a later argument may change the object, none otherwise. The generator of `slopcc-codegen-fuzz` is unchanged: it would have to avoid every call where GCC's late copy gives the other value |
 | the thread features (2026-12-19, D-200) | `slopcc-run-test` gains `atomics` with `atomics.gcc.c.in` (every builtin on every integer type of 1 to 8 bytes and on object and function pointers, with every accepted order, against the same operation on plain integers: results, stored values, wrap-around, the bytes around the object, both outcomes of a compare-exchange; then four threads, two of them running GCC's code, on the same objects: counters of each width whose results must all differ, a spin lock, a compare-exchange loop, a reference count, a release and acquire handover), `trap` (SIGILL) and `threadabi` with `threadabi.gcc.c.in` (thread-local objects and structures with atomic members by value, variadic, as `__int128`, in builtins and `__asm__` operands, across both compilers and in a second thread; `__builtin_thread_pointer`; functions, data and a thread-local object defined by `__asm__` outside functions). `slopcc-codegen-test` gains `ir-atomic`, the exact instruction of every builtin, width and order, the text and place of file-scope `__asm__`, and the refusals above. `slopcc-codegen-fuzz` gains an atomic section per program (below) |
 | `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch; the review round adds `switch-duplicates-int128` (duplicate labels found on all 128 bits, labels equal in the low half accepted; 14c's analysis already did this, no change to it) |
 
