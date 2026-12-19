@@ -3945,6 +3945,26 @@ SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-t
                       slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
                       resolv-fuzz-slopcc resolv-host-test-slopcc slopgfx-test-slopcc
 
+# 14k (D-150 choice 16, README §16): the UBSan suites of the GCC build on the slopcc
+# build's UBSan programs, each suite unchanged and told the slopcc build's programs as
+# its GCC target tells it the GCC build's (MALLOC_DEBUG_BUILDS, USERDB_FUZZ_BINS and
+# CONFIG_FUZZ_BINS are the variables 14k adds). They run with 14j's suites in
+# slopcc-components-test and alone in slopcc-components-ubsan-test. Their BUILD is
+# build/slop-ubsan, made like build/slop-run: a suite and its UBSan twin may use the same
+# work files (journal-fuzz-test.sh removes its corpus) and run side by side.
+# 14j's slopnet-unit-slopcc, slopnet-fuzz-slopcc, resolv-unit-slopcc, resolv-fuzz-slopcc,
+# resolv-host-test-slopcc and slopnet-test-slopcc run the UBSan builds of
+# slopnet-parser-test and resolv-test since 14k, as their GCC targets do.
+SLOPCC_UBSAN_HOST_SUITES := ubsan-trap-slopcc libc-test-ubsan-slopcc malloc-debug-ubsan-slopcc \
+                            sloplog-test-ubsan-slopcc slopbox-test-ubsan-slopcc \
+                            slopsh-test-ubsan-slopcc slopuser-test-ubsan-slopcc \
+                            passwd-test-ubsan-slopcc slopuser-auth-test-ubsan-slopcc \
+                            slopcrypto-test-ubsan-slopcc journal-fuzz-ubsan-slopcc \
+                            slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc \
+                            userdb-fuzz-ubsan-slopcc config-fuzz-ubsan-slopcc
+SLOPCC_HOST_SUITES += $(SLOPCC_UBSAN_HOST_SUITES)
+$(SLOPCC_UBSAN_HOST_SUITES): private SLOPB_RUN := $(abspath $(BUILD))/slop-ubsan
+
 # The only tests left out of the slopcc build's host suites (D-149 choice 1, the owners'
 # decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
 # a 1 MiB stack. slopcc's unoptimised code gives every value its own frame slot, so the
@@ -3957,10 +3977,16 @@ SLOPSH_SLOPCC_LEFT_OUT_REASON := moves to the -O1 build in 14l
 
 slopcc-components: slopcc-libc
 
-# slopsh-test depends on timing and runs alone after the others, as in make check. Each
-# suite runs under scripts/tests/suite-time.sh, which prints its run time and result.
-slopcc-components-test: $(filter-out slopsh-test-slopcc,$(SLOPCC_HOST_SUITES)) \
-                        .WAIT slopsh-test-slopcc
+# slopsh-test and its UBSan twin depend on timing and run after the others, as in make
+# check. Each suite runs under scripts/tests/suite-time.sh, which prints its run time and
+# result.
+SLOPCC_LAST_SUITES := slopsh-test-slopcc slopsh-test-ubsan-slopcc
+slopcc-components-test: $(filter-out $(SLOPCC_LAST_SUITES),$(SLOPCC_HOST_SUITES)) \
+                        .WAIT $(SLOPCC_LAST_SUITES)
+
+slopcc-components-ubsan-test: \
+    $(filter-out $(SLOPCC_LAST_SUITES),$(SLOPCC_UBSAN_HOST_SUITES)) \
+    .WAIT slopsh-test-ubsan-slopcc
 
 slophello-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4051,100 +4077,87 @@ slopgfx-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test
 
-# 14k (D-150, README §16): the UBSan suites of the GCC build on the slopcc build's UBSan
-# programs, each suite unchanged and told the slopcc build's programs as its GCC target
-# tells it the GCC build's (BUILD=build/slop-run as in 14j; MALLOC_DEBUG_BUILDS is the
-# one variable 14k adds). Not in `make check`, like 14j's suites (D-149 choice 1):
-# `make slopcc-components-ubsan-test` runs them all. 14j's slopnet-unit-slopcc,
-# slopnet-fuzz-slopcc, resolv-unit-slopcc, resolv-fuzz-slopcc, resolv-host-test-slopcc
-# and slopnet-test-slopcc run the UBSan builds of slopnet-parser-test and resolv-test
-# since 14k, as their GCC targets do.
-SLOPCC_UBSAN_HOST_SUITES := ubsan-trap-slopcc libc-test-ubsan-slopcc malloc-debug-ubsan-slopcc \
-                            sloplog-test-ubsan-slopcc slopbox-test-ubsan-slopcc \
-                            slopsh-test-ubsan-slopcc slopuser-test-ubsan-slopcc \
-                            passwd-test-ubsan-slopcc slopuser-auth-test-ubsan-slopcc \
-                            slopcrypto-test-ubsan-slopcc journal-fuzz-ubsan-slopcc \
-                            slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc \
-                            userdb-fuzz-ubsan-slopcc config-fuzz-ubsan-slopcc
-
-slopcc-components-ubsan-test: $(SLOPCC_UBSAN_HOST_SUITES)
-
+# The UBSan suites (SLOPCC_UBSAN_HOST_SUITES above).
 ubsan-trap-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/ubsan-trap-test.sh
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/ubsan-trap-test.sh
 
 libc-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" \
 	    LIBC_TEST_SUITES="ubsan=$(SLOPB)/bin/libc-test-ubsan ubsan-debug=$(SLOPB)/bin/libc-test-ubsan-debug" \
-	    scripts/tests/libc-test.sh
+	    scripts/tests/suite-time.sh $@ scripts/tests/libc-test.sh
 
 malloc-debug-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" MALLOC_DEBUG_BUILDS=ubsan scripts/tests/malloc-debug-test.sh
+	@BUILD="$(SLOPB_RUN)" MALLOC_DEBUG_BUILDS=ubsan scripts/tests/suite-time.sh $@ scripts/tests/malloc-debug-test.sh
 
 sloplog-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPLOG_LOGD="$(SLOPB)/bin/sloplogd-ubsan" \
 	    SLOPLOG_RATELIMIT_TEST="$(SLOPB)/bin/ratelimit-test-ubsan" \
-	    $(PYTHON) scripts/tests/sloplog-test.py
+	    scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
 
 slopbox-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@mkdir -p $(SLOPB_RUN)/test/ubsan-bin
 	@ln -sf $(SLOPB)/bin/slopbox-ubsan $(SLOPB_RUN)/test/ubsan-bin/slopbox
 	@BUILD="$(SLOPB_RUN)" BOX="$(SLOPB_RUN)/test/ubsan-bin/slopbox" PYTHON="$(PYTHON)" \
-	    SLOPBOX_TEST_WORK="$(SLOPB_RUN)/test/slopbox-ubsan" scripts/tests/slopbox-test.sh
+	    SLOPBOX_TEST_WORK="$(SLOPB_RUN)/test/slopbox-ubsan" scripts/tests/suite-time.sh $@ scripts/tests/slopbox-test.sh
 
 slopsh-test-ubsan-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPSH_UBSAN=1 SLOPSH_SPAM="$(BIN)/spam" \
-	    $(PYTHON) tests/slopsh/test_slopsh.py
+	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
+	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
+	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/test_slopsh.py
 
 slopuser-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PROD="$(SLOPB)/bin/slopuser-ubsan" \
-	    SLOPUSER_TEST_BIN="$(SLOPB)/bin/slopuser-test-ubsan" scripts/tests/slopuser-test.sh
+	    SLOPUSER_TEST_BIN="$(SLOPB)/bin/slopuser-test-ubsan" scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
 
 passwd-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PROD="$(SLOPB)/bin/passwd-ubsan" \
-	    PASSWD_TEST_BIN="$(SLOPB)/bin/passwd-test-ubsan" scripts/tests/passwd-test.sh
+	    PASSWD_TEST_BIN="$(SLOPB)/bin/passwd-test-ubsan" scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
 
 slopuser-auth-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" SLOPUSER_AUTH_TEST_BUILDS=ubsan scripts/tests/slopuser-auth-test.sh
+	@BUILD="$(SLOPB_RUN)" SLOPUSER_AUTH_TEST_BUILDS=ubsan scripts/tests/suite-time.sh $@ scripts/tests/slopuser-auth-test.sh
 
 slopcrypto-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPCRYPTO_TEST_BINS=slopcrypto-test-ubsan \
-	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto-ubsan.a scripts/tests/slopcrypto-test.sh
+	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto-ubsan.a \
+	    SLOPCRYPTO_BRANCH_LIST=scripts/tests/slopcrypto-branches-slopcc.txt \
+	    scripts/tests/suite-time.sh $@ scripts/tests/slopcrypto-test.sh
 
 journal-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" JOURNAL_FUZZ_BINS=journal-fuzz-ubsan \
-	    scripts/tests/journal-fuzz-test.sh
+	    scripts/tests/suite-time.sh $@ scripts/tests/journal-fuzz-test.sh
 
 slopgfx-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@$(SLOPB_RUN)/bin/slopgfx-test-ubsan
+	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test-ubsan
 
 # slopsh-fuzz reads $(BUILD)/bin/slopsh-ubsan and $(BUILD)/obj/ubsan/slopsh/ (the
-# slop-run links); userdb-fuzz and config-fuzz run only the UBSan libc-test here
+# slop-ubsan links); userdb-fuzz and config-fuzz run only the UBSan libc-test here
 # (D-150 choice 20). Their time budgets are the GCC targets' (90 s each).
 slopsh-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
+	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
 userdb-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" USERDB_FUZZ_BINS=libc-test-ubsan \
-	    scripts/tests/userdb-fuzz-test.sh
+	    scripts/tests/suite-time.sh $@ scripts/tests/userdb-fuzz-test.sh
 
 config-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" CONFIG_FUZZ_BINS=libc-test-ubsan \
-	    scripts/tests/config-fuzz-test.sh
+	    scripts/tests/suite-time.sh $@ scripts/tests/config-fuzz-test.sh
 
 # The images the QEMU suites of the components boot (run-test-*-slopcc), made from
 # build/slop/bin by the GCC build's image scripts (D-149 choice 5); their variables are
