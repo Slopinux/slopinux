@@ -3265,8 +3265,10 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 
 # slopld against GNU ld on every C link of the build (14h, D-141): both binaries audited,
 # the same members, sections and symbols, every relocation checked against the psABI,
-# harmless programs run from both.
-slopld-diff: all $(PROBE)
+# harmless programs run from both. Every ELF-audit stamp is a prerequisite: a second make
+# started by the test would build the same files beside this one (make -j check).
+slopld-diff: all $(PROBE) \
+             $(sort $(filter $(BUILD)/.audit-%,$(foreach v,$(filter %_AUDIT %_AUDITS,$(.VARIABLES)),$($(v)))))
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/ld_diff.py
 
 # slopld (14h, D-141): the cases of tests/slopcc/ld/ with exact results (each relocation
