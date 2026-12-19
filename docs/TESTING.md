@@ -634,7 +634,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   floating conversion in a constant expression, a static initializer that 6.6 does not
   make constant but GCC folds), where the owner decided against GCC (D-095 items 20 and
   22) or GCC is stricter than C17 (an integer constant expression with an out-of-range
-  conversion in an operand that is not evaluated); those are counted by class in its
+  conversion, or an undefined shift under a unary operator, in an operand that is not
+  evaluated); those are counted by class in its
   output.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root

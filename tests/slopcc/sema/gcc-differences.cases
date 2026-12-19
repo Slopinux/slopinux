@@ -71,6 +71,12 @@ enum K { K1 = 3 };
 char buf[((K1 || 64) ? ((1 ^ 1ul) + 32) : ((!0x7fffffff) << (+(char)1e3)))];
 _Static_assert(sizeof buf == 32, "the size is the evaluated operand's value");
 >>> accept
+# The same rule: an undefined shift in an operand that is not evaluated. GCC refuses it
+# only with -pedantic-errors and only under unary `+`, `-` or `~`.
+### unevaluated-undefined-shift-under-a-unary-operator
+enum { A = 1 ? 7 : (+(64 >> 64)) };
+_Static_assert(A == 7, "the value is the evaluated operand's");
+>>> accept
 # The agent's choice, awaiting the owners (D-113): a shift by the width or more is
 # undefined (6.5.7p3), so it gives no constant (6.6p4); 6.6p10 lets GCC fold it.
 ### undefined-shift-under-a-unary-operator

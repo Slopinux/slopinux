@@ -9,9 +9,9 @@ such type; not `-w`, which also silences what -pedantic-errors makes errors), an
 verdicts must agree:
 
   - a program slopcc accepts, GCC must accept, unless GCC refuses only an integer
-    constant expression that converts `(char)1e3` in an operand that is not evaluated
-    (GCC_STRICTER: valid by C17 6.6p4, p11 and footnote 118); GCC must accept the same
-    program with an integer constant that is as undefined in that place;
+    constant expression for an operand that is not evaluated and converts `(char)1e3` or
+    has an undefined shift under unary `+`, `-` or `~` (CAUSES: valid by C17 6.6p4, p11 and
+    footnote 118); GCC must accept the same program with an equivalent in that place;
   - a program slopcc rejects, GCC must reject, unless every slopcc diagnostic is one of
     the rules where slopcc is stricter than GCC by the owner's decision (STRICT,
     docs/slopcc/README.md §9 "Stricter than GCC") or one of the refusals that are the
@@ -109,20 +109,39 @@ OWNER_ACCEPTS = [
     (r"return type of .main. is not .int.", "`void main`"),
 ]
 
-# Where GCC rejects and slopcc accepts because GCC is stricter than C17: GCC does not
-# take an integer constant expression (or null pointer constant) as one when an
-# operand that is not evaluated converts the generator's one out-of-range floating
-# constant, `(char)1e3`. C17 makes it one: 6.6p6 allows the operand, 6.6p4 constrains the
-# value, and by 6.6p11 and footnote 118 (`2 || 1 / 0` "is a valid integer constant
-# expression with value one") an operand that is not evaluated has none. GCC follows that
-# for an integer operand: it must accept the program with EQUIVALENT in place of the
-# constant. It does not where the operand is evaluated or the size of an array names an
-# object, so slopcc wrongly accepting one of those still fails.
-GCC_STRICTER = (re.compile(r"is not an integer constant expression|makes pointer from "
-                           r"integer without a cast|^variably modified .* at file scope$"),
-                "(char)1e3")
-EQUIVALENT = "(char)(1 / 0)"
-GCC_ERROR = re.compile(r"^<stdin>:\d+:\d+: error: (.*)$")
+# Where GCC rejects and slopcc accepts because GCC is stricter than C17: with
+# -pedantic-errors GCC does not take an integer constant expression (or null pointer
+# constant) as one when an operand that is not evaluated has one of the two causes below.
+# C17 makes it one: 6.6p6 allows the operand, 6.6p4 constrains the value, and by 6.6p11 and
+# footnote 118 (`2 || 1 / 0` "is a valid integer constant expression with value one") an
+# operand that is not evaluated has none. GCC follows that for other spellings of the
+# operand: every error must be one of these messages, and GCC must accept the program with
+# the cause replaced by its equivalent. It does not where the operand is evaluated or is no
+# constant, or where the line has another error, so slopcc wrongly accepting one of those
+# still fails.
+GCC_STRICTER = re.compile(r"is not an integer constant expression|makes pointer from "
+                          r"integer without a cast|^variably modified .* at file scope$")
+GCC_ERROR = re.compile(r"^<stdin>:(\d+):\d+: error: (.*)$")
+BINARY = {"+": "(0 + ", "-": "(0 - ", "~": "(-1 ^ "}
+
+
+def integer_operand(text, lines):
+    """The generator's one out-of-range floating constant as an equally undefined integer."""
+    return text.replace("(char)1e3", "(char)(1 / 0)")
+
+
+def binary_operators(text, lines):
+    """On the refused lines that have a shift, `(+(E))`, `(-(E))` and `(~(E))`, as the
+    generator writes them, as the binary operation of the same type and value."""
+    out = text.split("\n")
+    for n in lines:
+        if "<<" in out[n - 1] or ">>" in out[n - 1]:
+            out[n - 1] = re.sub(r"\(([-+~])(?=\()", lambda m: BINARY[m.group(1)], out[n - 1])
+    return "\n".join(out)
+
+
+CAUSES = [("`(char)1e3`", integer_operand),
+          ("an undefined shift under unary `+`, `-` or `~`", binary_operators)]
 
 
 def gcc_ok(text):
@@ -131,6 +150,20 @@ def gcc_ok(text):
     p = subprocess.run([CC, "-std=c17", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"], input=(PRELUDE + text).encode(), stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, timeout=TIMEOUT)
     return p.returncode == 0, p.stderr.decode("utf-8", "replace")
+
+
+def gcc_stricter_causes(text, errors):
+    """The causes in CAUSES that explain all of GCC's (line, message) errors, or None."""
+    if not errors or not all(GCC_STRICTER.search(e) for _, e in errors):
+        return None
+    lines = {n for n, _ in errors}
+    for causes in (CAUSES[:1], CAUSES[1:], CAUSES):
+        changed = text
+        for _, equivalent in causes:
+            changed = equivalent(changed, lines)
+        if changed != text and gcc_ok(changed)[0]:
+            return [name for name, _ in causes]
+    return None
 
 
 def gcc_warns(warning, line, gcc_err):
@@ -168,6 +201,7 @@ def main():
     awaiting = {}
     nstrict = nawaiting = 0
     owner = {}
+    stricter = {}
     for n in names:
         path = os.path.join(d, n)
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -176,14 +210,16 @@ def main():
         if n.endswith("-acc.c"):
             accepted += 1
             if not ok:
-                errors = [m.group(1) for m in map(GCC_ERROR.match, gerr.splitlines()) if m]
-                if errors and GCC_STRICTER[1] in text and \
-                        all(GCC_STRICTER[0].search(e) for e in errors) and \
-                        gcc_ok(text.replace(GCC_STRICTER[1], EQUIVALENT))[0]:
+                errors = [(int(m.group(1)) - PRELUDE.count("\n"), m.group(2))
+                          for m in map(GCC_ERROR.match, gerr.splitlines()) if m]
+                causes = gcc_stricter_causes(text, errors)
+                if causes:
                     gcc_stricter += 1
+                    for c in causes:
+                        stricter[c] = stricter.get(c, 0) + 1
                     continue
                 classes = set()
-                for e in errors:
+                for _, e in errors:
                     c = next((c for pat, c in OWNER_ACCEPTS if re.search(pat, e)), None)
                     if c is None:
                         classes = None
@@ -224,6 +260,9 @@ def main():
     for c in sorted(awaiting):
         print("slopcc-sema-fuzz: rejected by slopcc only, the agent's choice awaiting the "
               "owners: %d %s" % (awaiting[c], c))
+    for c in sorted(stricter):
+        print("slopcc-sema-fuzz: accepted by slopcc only, gcc is stricter than C17 in an "
+              "operand not evaluated: %d %s" % (stricter[c], c))
     for c in sorted(owner):
         print("slopcc-sema-fuzz: accepted by slopcc only, by the owner's decision (C17 is "
               "the reference): %d %s" % (owner[c], c))
@@ -231,9 +270,9 @@ def main():
         print("slopcc-sema-fuzz: FAIL (GCC check: %d problems)" % failures)
         return 1
     print("slopcc-sema-fuzz: PASS (GCC check: %d saved programs: %d accepted by slopcc, %d "
-          "of them also by %s, %d refused by %s only because of `(char)1e3` in an operand "
-          "not evaluated and %d only by the owner's decision; %d rejected by slopcc, of them %d also by %s, %d only by "
-          "slopcc's strict rules and %d by choices awaiting the owners)" %
+          "of them also by %s, %d refused by %s only for an operand not evaluated and %d "
+          "only by the owner's decision; %d rejected by slopcc, of them %d also by %s, %d "
+          "only by slopcc's strict rules and %d by choices awaiting the owners)" %
           (len(names), accepted, accepted - gcc_stricter - sum(owner.values()), CC,
            gcc_stricter, CC, sum(owner.values()), rejected,
            rejected - nstrict - nawaiting, CC, nstrict, nawaiting))
