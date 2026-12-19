@@ -636,11 +636,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   relocation model and a second link, runs the linked programs that only compute and
   exit next to the same link made by GNU ld (a case's result must not depend on an
   address, since the two layouts differ; without running, GNU ld must also have linked
-  the same archive members and defined the same global symbols; a GNU-linked program
+  the same archive members and defined the same global symbols, and the same `PT_TLS` and
+  thread-local offsets; a GNU-linked program
   that cannot run here, under Rosetta one whose writable segment holds only `.bss`, is
   a counted `SKIP` naming the case, and only CI compares that run; as root the
-  unreadable-input case is a counted `SKIP` for both tools, 619 checks and 2 skipped
-  instead of 621), and adds generated malformed objects and
+  unreadable-input case is a counted `SKIP` for both tools, 815 checks and 2 skipped
+  instead of 817), and adds generated malformed objects and
   archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases (among them
   output or map naming an input or each other, a write failing under a file-size limit,
   and a time bound on archive rescans); all on

@@ -574,7 +574,9 @@ agent.*
   named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
   is listed under "the agent's choices, awaiting the owners". Updated in the fix round
   after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
-  items 23 to 35 added. Item 10's rescan condition was corrected for issue #224
+  items 23 to 35 added. Items 36 to 42 were added on 2026-12-19 with thread-local
+  storage (D-200), which changes item 17's list and item 14's
+  `_GLOBAL_OFFSET_TABLE_` (item 41). Item 10's rescan condition was corrected for issue #224
   (2026-12-17).
 - **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
   its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
@@ -758,6 +760,40 @@ agent.*
   35. **No warnings**: slopld and sloparc print only errors (GNU ld warns, for example,
       about a common symbol replaced by a smaller definition). Alternative: warnings
       on standard error that do not change the exit status.
+
+  Added 2026-12-19 with thread-local storage (D-200 says that the linker supports what
+  Slopinux sources use and slopcc's local-exec code needs; README §12, "Thread-local
+  storage"):
+
+  36. **Exactly `R_X86_64_TPOFF32` and `R_X86_64_GOTTPOFF`,** the two types the build's
+      objects contain. The 64-bit offset, the general-dynamic and local-dynamic types,
+      the TLS descriptors and the APX form of `GOTTPOFF` are refused by name.
+      Alternatives: relax general-dynamic and local-dynamic code to local-exec, as GNU
+      ld does; accept `R_X86_64_TPOFF64` in data.
+  37. **`R_X86_64_GOTTPOFF` is always rewritten to local-exec, for a 64-bit `mov` or `add`
+      to a register** and addend −4, with GNU ld's bytes (`add` becomes `lea`, or `add` with
+      an immediate for `%rsp` and `%r12`). The build contains only `mov`; GNU `as` accepts
+      no other instruction than these two. Everything else is refused. Alternatives:
+      only `mov`; a global offset table for what cannot be rewritten.
+  38. **Sections:** only `.tdata*` (PROGBITS) and `.tbss*` (NOBITS) with exactly
+      alloc+write+tls; no thread-local common symbols. Alternative: place every section
+      with the tls flag, whatever its name, as item 17's alternative.
+  39. **Place of the segment:** `.tdata` at the start of the writable LOAD segment, as GNU
+      ld places it, `.tbss` overlapping what follows, the segment's start aligned to the
+      larger alignment of the two. Alternative: the initial image in the read-only
+      segment (nothing writes it; GNU ld protects it with `PT_GNU_RELRO`).
+  40. **Strict typing:** a symbol must be `STT_TLS` in every object that names it or in
+      none, and a thread-local relocation must name the `STT_TLS` symbol, not its
+      section's symbol. GNU `as` and GCC always write it so. Alternative: accept an
+      untyped reference or a section symbol and check only the definition's section.
+  41. **An undefined `_GLOBAL_OFFSET_TABLE_` is ignored** (it links no archive member and
+      is not in the output); a relocation against it is refused. GNU `as` writes it into
+      every object with a thread-local relocation, and GNU ld drops it when nothing uses
+      it. Alternative: define the symbol and make an empty table when a relocation uses
+      it, as GNU ld does.
+  42. **An input with a thread-local section gives a `PT_TLS` segment also when the section
+      is empty,** so that a symbol in it has an offset and the thread pointer is set.
+      Alternative: no segment when both sections are empty.
 
   **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
   starts another pass only when linking a member changes `undefs_tail`, that is, adds a
