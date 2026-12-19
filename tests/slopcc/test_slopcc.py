@@ -44,7 +44,7 @@ SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
 CC = os.environ.get("CC", "gcc")
 CFLAGS = os.environ.get("CFLAGS", "-std=c17")
-USAGE = "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+USAGE = "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
 
 checks = 0
 failures = 0

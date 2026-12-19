@@ -3,7 +3,7 @@
  *
  * Only the preprocessor exists so far:
  *
- *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S
  *
  * -E   preprocess (required: compiling, assembling and linking are not implemented)
  * -P   no #line markers in the output
@@ -29,7 +29,7 @@
 
 #include "pp.h"
 
-#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
 
 static int usage(const char *why, const char *what)
 {
