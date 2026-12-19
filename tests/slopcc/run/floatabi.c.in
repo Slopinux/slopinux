@@ -1,0 +1,160 @@
+/* status: 0 */
+/* Floating arguments and results between slopcc- and GCC-compiled code in both
+ * directions (System V ABI 3.2.3; sub-item 14e, docs/slopcc/README.md §13): float and
+ * double in %xmm0-7 and, after the eighth, on the stack among the integer arguments
+ * that did not fit in registers; long double always on the stack, in 16 bytes aligned
+ * to 16; results in %xmm0 and %st(0); a long double result not used still popped off
+ * the x87 stack; calls through function pointers; a call through a declaration without
+ * a prototype to a GCC variadic function, which saves %xmm0-7 only when %al says they
+ * are used.
+ *
+ * In the slopcc build this file is compiled by slopcc and floatabi.gcc.c.in by GCC; in
+ * the GCC build both by GCC. Every g_* function prints its arguments as bits. */
+#include "runtest.h"
+
+void g_mix(int a, float b, double c, long double d, long e, float f);
+void g_ten(double a, double b, double c, double d, double e, double f, double g,
+           double h, double i, double j);
+void g_many(int a, long double b, int c, int d, int e, int f, int g, int h, long double i,
+            double j, float k, double l, double m, double n, double o, double p, double q,
+            float r, long double s, char t);
+float g_ret_f(float x);
+double g_ret_d(double x, int k);
+long double g_ret_l(long double x, double y);
+long double g_ret_l_counted(void);
+double g_apply(double (*f)(double, long double), double x);
+double g_vsum();
+float g_float_noproto();
+int g_run_s(void);
+
+static volatile double vd[] = { 1.5, -2.25, 0.1, 1e300, -0.0 };
+static volatile float vf[] = { 0.5f, -3.75f, 1e-40f };
+static volatile long double vl[] = { 2.5L, -0.1L, 1e-4000L };
+
+static void p_bits(const char *label, unsigned long long v)
+{
+    put_s(label);
+    put_s("=");
+    put_hex(v);
+    put_s("\n");
+}
+
+static void p_d(const char *label, double x)
+{
+    union { double d; unsigned long long u; } b;
+
+    b.d = x;
+    p_bits(label, b.u);
+}
+
+static void p_ld(const char *label, long double x)
+{
+    union { long double l; struct { unsigned long long sig; unsigned short se; } p; } b;
+
+    b.l = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.p.se);
+    put_s(":");
+    put_hex(b.p.sig);
+    put_s("\n");
+}
+
+/* called by GCC (floatabi.gcc.c.in) */
+void s_mix(int a, float b, double c, long double d, long e, float f)
+{
+    union { float f; unsigned u; } fb;
+
+    p_bits("s_mix.a", (unsigned)a);
+    fb.f = b;
+    p_bits("s_mix.b", fb.u);
+    p_d("s_mix.c", c);
+    p_ld("s_mix.d", d);
+    p_bits("s_mix.e", (unsigned long)e);
+    fb.f = f;
+    p_bits("s_mix.f", fb.u);
+}
+
+void s_many(int a, long double b, int c, int d, int e, int f, int g, int h, long double i,
+            double j, float k, double l, double m, double n, double o, double p, double q,
+            float r, long double s, char t)
+{
+    p_bits("s_many.a", (unsigned)a);
+    p_ld("s_many.b", b);
+    p_bits("s_many.cdefgh", (unsigned)(c + d * 10 + e * 100 + f * 1000 + g * 10000 +
+                                       h * 100000));
+    p_ld("s_many.i", i);
+    p_d("s_many.j", j);
+    p_d("s_many.k", k);
+    p_d("s_many.lmnopq", l + m * 2 + n * 4 + o * 8 + p * 16 + q * 32);
+    p_d("s_many.r", r);
+    p_ld("s_many.s", s);
+    p_bits("s_many.t", (unsigned char)t);
+}
+
+double s_ten(double a, double b, double c, double d, double e, double f, double g,
+             double h, double i, double j)
+{
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10;
+}
+
+float s_ret_f(float x)
+{
+    return x * 2;
+}
+
+double s_ret_d(double x, int k)
+{
+    return x * k;
+}
+
+long double s_ret_l(long double x, double y)
+{
+    return x - y;
+}
+
+double s_fn(double x, long double y)
+{
+    return x + (double)y;
+}
+
+/* an old-style definition: a float parameter receives a double */
+double s_old(f, d)
+    float f;
+    double d;
+{
+    return f + d;
+}
+
+int main(void)
+{
+    long double l;
+    double (*fp)(double, long double) = s_fn;
+
+    g_mix(-7, vf[1], vd[2], vl[1], -100000000000L, vf[2]);
+    g_ten(vd[0], vd[1], vd[2], 1, 2, 3, 4, 5, vd[4], vd[3]);
+    g_many(1, vl[0], 2, 3, 4, 5, 6, 7, vl[1], vd[0], vf[0], 1, 2, 3, 4, 5, vd[1], vf[1],
+           vl[2], 'z');
+    p_d("g_ret_f", g_ret_f(vf[1]));
+    p_d("g_ret_d", g_ret_d(vd[0], -3));
+    l = g_ret_l(vl[0], vd[2]);
+    p_ld("g_ret_l", l);
+    /* results not used: the x87 stack must be popped (8 registers) */
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    g_ret_l(vl[0], vd[0]);
+    p_ld("g_ret_l_counted", g_ret_l_counted());
+    p_d("g_apply", g_apply(fp, vd[0]));
+    p_d("fp", fp(vd[1], vl[1]));
+    p_d("g_vsum", g_vsum(3, vd[0], vd[1], vd[2]));
+    p_d("g_vsum9", g_vsum(9, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0));
+    p_d("g_float_noproto", g_float_noproto(vd[0]));
+    p_d("s_old", s_old(vf[0], vd[0]));
+    return g_run_s();
+}

@@ -735,9 +735,13 @@ static void test_fuzz(void)
         for (i = 0; i < 1 + fuzz_next(&state) % 4; i++) {
             unsigned int operation = fuzz_next(&state) % 4;
 
-            if (operation == 0 && length > 0)
-                buffer[fuzz_next(&state) % length] ^= (unsigned char)fuzz_next(&state);
-            else if (operation == 1 && length > 0)
+            if (operation == 0 && length > 0) {
+                /* Value first, then position: one expression would leave the
+                 * order of the two draws unspecified; this is GCC's order. */
+                unsigned char flip = (unsigned char)fuzz_next(&state);
+
+                buffer[fuzz_next(&state) % length] ^= flip;
+            } else if (operation == 1 && length > 0)
                 length = fuzz_next(&state) % (length + 1);
             else if (operation == 2 && length < sizeof buffer)
                 buffer[length++] = (unsigned char)fuzz_next(&state);

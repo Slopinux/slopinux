@@ -307,7 +307,7 @@ pub fn row_json(row: &Row) -> Json {
 /// A row in words (`outdated`'s human lines).
 fn row_text(row: &Row) -> String {
     let what = format!("{} {}", row.name, row.installed);
-    match row.status {
+    crate::display::line(&match row.status {
         Status::Outdated => format!(
             "{} -> {} (repository {})",
             what,
@@ -331,7 +331,7 @@ fn row_text(row: &Row) -> String {
             Some(m) => format!("{} not offered: {}", what, m),
             None => format!("{} not offered by any configured repository", what),
         },
-    }
+    })
 }
 
 /// `N seconds/minutes/hours/days ago`.
@@ -358,7 +358,7 @@ pub fn ages(loaded: &Loaded) -> (Json, Vec<String>) {
             ("last_update", text(&e.result)),
             ("status", text(if reason.is_none() { "ok" } else { "unavailable" })),
         ]));
-        lines.push(format!(
+        lines.push(crate::display::line(&format!(
             "repository {}: metadata from the last spam update at {} ({}){}",
             e.name,
             crate::date::format(e.checked),
@@ -367,7 +367,7 @@ pub fn ages(loaded: &Loaded) -> (Json, Vec<String>) {
                 None => String::new(),
                 Some(r) => format!(", unavailable: {}", repo_config::describe(r)),
             }
-        ));
+        )));
     }
     if lines.is_empty() {
         lines.push("no repositories configured".to_string());

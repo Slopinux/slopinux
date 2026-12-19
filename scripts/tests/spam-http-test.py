@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "spam"))
+sys.path.insert(0, str(ROOT / "tests" / "sloplibc"))
+import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
 import httpfixture  # noqa: E402  (tests/spam/httpfixture.py)
 from httpfixture import body  # noqa: E402
 
@@ -707,6 +709,37 @@ def deadline_cases(fx, m1, p1):
           (r.results, r.events_of("failed", 2)))
     check(f"lookup cut at another file's limit: its lookup ended there (at {r.finished_at(2)} s)",
           r.finished_at(2) is not None and r.finished_at(2) < 2.5, r.finished_at(2))
+    # Issue #191: one silent lookup reaches job 0's deadline. Exercise both
+    # a new queued job and a second mirror within the same start() call.
+    def delayed_answer(server, transport, qid, name, qtype, question):
+        if name == "local.test":
+            time.sleep(0.65)
+        return dnsserver.answer_for(server, transport, qid, name, qtype, question)
+    reply_dns = dnsserver.DnsServer(("127.0.0.1",), script=delayed_answer)
+    try:
+        r = run([("past-a", 1 << 20, False, [stall], None, None, 1500),
+                 ("past-b", 1 << 20, False, [f"http://silent.test:{p1}/plain/10"], None, None, "none"),
+                 ("past-c", 1 << 20, False, [f"http://local.test:{p1}/plain/10"], None, None, "none")],
+                concurrency=2, connect=5000, idle=3000, total=10000,
+                what="queued lookup after another file's deadline", hosts=hosts, resolv=resolv,
+                dns_port=reply_dns.port)
+        mirrors = run([("mirror-a", 1 << 20, False, [stall], None, None, 1500),
+                       ("mirror-b", 1 << 20, False, [f"http://silent.test:{p1}/plain/10",
+                                                     f"http://local.test:{p1}/plain/10"], None, None, "none")],
+                      concurrency=2, connect=2000, idle=3000, total=10000,
+                      what="second mirror after another file's deadline", hosts=hosts, resolv=resolv,
+                      dns_port=reply_dns.port)
+    finally:
+        reply_dns.close()
+    check("second mirror: the expired file ends with job-timeout",
+          mirrors.failure(0) == "0:job-timeout", mirrors.results)
+    check("second mirror: DNS succeeds after the first lookup hits another file's limit",
+          mirrors.ok(1) and mirrors.events_of("failed", 1) == [["failed", "1", "0", "resolve"]]
+          and content("mirror-b") == body(10), (mirrors.results, mirrors.events))
+    check("queued lookup after another file's deadline: the waiting file ends with job-timeout",
+          r.failure(0) == "0:job-timeout", r.results)
+    check("queued lookup after another file's deadline: the DNS-named job completes",
+          r.ok(2) and content("past-c") == body(10), (r.results, r.events))
     # The deadline wakes the loop by itself: a silent server, an idle limit far
     # beyond the job's limit, nothing else running.
     r = run([("quiet", 1 << 20, False, [stall])], connect=2000, idle=5000, total=10000, job_limit=1500,
