@@ -1,0 +1,4 @@
+tests/slopcc/cases/va-args-pragma.c.in:3: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-pragma.c.in:3: error: #pragma "p __VA_ARGS__" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/va-args-pragma.c.in:4: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-pragma.c.in:4: error: #pragma "p __VA_ARGS__" is not supported (only GCC diagnostic push, pop and ignored "...")

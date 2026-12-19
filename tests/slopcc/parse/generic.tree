@@ -1,0 +1,5 @@
+var 2 x: int
+var 3 g: int
+  = _Generic(x@2, int: 1, pointer to char: 2, default: 3)
+var 4 h: int
+  = _Generic(1.0:double, double: 1, float: 2)

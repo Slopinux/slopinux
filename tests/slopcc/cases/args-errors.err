@@ -1,0 +1,4 @@
+tests/slopcc/cases/args-errors.c.in:4: error: macro "G" requires at least 2 arguments, but only 1 given
+tests/slopcc/cases/args-errors.c.in:4: error: macro "two" requires 2 arguments, but only 1 given
+tests/slopcc/cases/args-errors.c.in:4: error: macro "two" passed 3 arguments, but takes just 2
+tests/slopcc/cases/args-errors.c.in:4: error: macro "none" passed 1 arguments, but takes just 0

@@ -1,0 +1,131 @@
+/* status: 0 */
+/* Floating subobjects in initializers (14e on top of 14d's zero-fill elements and 14c's
+ * overriding initializers; docs/slopcc/README.md §13): a braced list for part of an
+ * earlier structure value zeroes the float, double and long double members it does not
+ * name; a later union member drops what the earlier one held; overridden array rows of
+ * double and long double; the same in static objects. Values are printed as bits.
+ * Where slopcc keeps the rest of the earlier value (D-113, awaiting the owners) GCC
+ * drops it; those lines check each compiler against its own rule (RUNTEST_SLOPCC). */
+#include "runtest.h"
+
+#pragma GCC diagnostic ignored "-Woverride-init"
+
+static void p_f(const char *label, float x)
+{
+    union { float f; unsigned u; } b;
+
+    b.f = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.u);
+    put_s("\n");
+}
+
+static void p_d(const char *label, double x)
+{
+    union { double d; unsigned long long u; } b;
+
+    b.d = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.u);
+    put_s("\n");
+}
+
+static void p_ld(const char *label, long double x)
+{
+    union { long double l; struct { unsigned long long sig; unsigned short se; } p; } b;
+
+    b.p.sig = 0;
+    b.p.se = 0;
+    b.l = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.p.se);
+    put_s(":");
+    put_hex(b.p.sig);
+    put_s("\n");
+}
+
+#ifdef RUNTEST_SLOPCC
+#define KEPT(slopcc, gcc) (slopcc)
+#else
+#define KEPT(slopcc, gcc) (gcc)
+#endif
+
+struct FIn { float x; double y; long double z; };
+struct FMid { double p; struct FIn in; long double q; };
+union FU { long double l; struct { float a; double b; } s; };
+struct FUW { union FU u; float k; };
+struct FRow { double a[2][2]; long double l[2][2]; };
+
+static struct FMid mv = { -1.5, { 2.5f, 3.5, 4.5L }, 5.5L };
+static union FU uv = { .l = -7.25L };
+
+static struct FMid s_mid = { .in.y = 9.0, .in = { 7.0f }, .p = 1.0 };
+static struct FUW s_uw = { .u.l = 3.0L, .u.s = { 1.5f }, .k = 2.0f };
+static struct FRow s_row = { .a = { [0][1] = 4.0, [0] = { 1.0 }, [1] = { 5.0, 6.0 },
+                                    [1][0] = 8.0 },
+                             .l = { [1][1] = 9.0L, [1] = { 2.0L } } };
+
+static void show_row(const char *what, const struct FRow *r)
+{
+    int i, j;
+
+    put_s(what);
+    put_s("\n");
+    for (i = 0; i < 2; i++)
+        for (j = 0; j < 2; j++) {
+            p_d("a", r->a[i][j]);
+            p_ld("l", r->l[i][j]);
+        }
+}
+
+static void zero_fill(double one)
+{
+    struct FMid o = { .p = one, .in = mv.in, .in = { 7.0f } };
+    struct FMid m = mv;
+    struct FMid m2 = { .in = mv.in, .in.y = 9.0 * one };
+    struct FUW u = { .u = uv, .u.s = { 1.5f }, .k = 2.0f };
+    struct FMid w = { .p = one, .in.z = 8.0L, .in = { 6.0f, 6.5 } };
+    struct FRow r = { .a = { [0][1] = 4.0, [0] = { one }, [1] = { 5.0, 6.0 }, [1][0] = 8.0 },
+                      .l = { [1][1] = 9.0L, [1] = { 2.0L * one } } };
+
+    m = (struct FMid){ .in = m.in, .in = { 3.0f } };
+    p_d("o.p", o.p);
+    p_f("o.in.x", o.in.x);
+    p_d("o.in.y", o.in.y);
+    p_ld("o.in.z", o.in.z);
+    p_ld("o.q", o.q);
+    p_f("m.in.x", m.in.x);
+    p_d("m.in.y", m.in.y);
+    p_ld("m.in.z", m.in.z);
+    p_d("m.p", m.p);
+    p_d("m2.in.y", m2.in.y);
+    p_i("m2.in.x,z kept by the documented rule",
+        m2.in.x == KEPT(2.5f, 0.0f) && m2.in.z == KEPT(4.5L, 0.0L) && m2.p == 0 &&
+        m2.q == 0);
+    p_f("u.u.s.a", u.u.s.a);
+    p_d("u.u.s.b", u.u.s.b);
+    p_f("u.k", u.k);
+    p_f("w.in.x", w.in.x);
+    p_d("w.in.y", w.in.y);
+    p_ld("w.in.z", w.in.z);
+    show_row("automatic row", &r);
+}
+
+int main(void)
+{
+    volatile double one = 1.0;
+
+    zero_fill(one);
+    p_d("s_mid.p", s_mid.p);
+    p_f("s_mid.in.x", s_mid.in.x);
+    p_d("s_mid.in.y", s_mid.in.y);
+    p_ld("s_mid.in.z", s_mid.in.z);
+    p_f("s_uw.u.s.a", s_uw.u.s.a);
+    p_d("s_uw.u.s.b", s_uw.u.s.b);
+    p_f("s_uw.k", s_uw.k);
+    show_row("static row", &s_row);
+    return 0;
+}

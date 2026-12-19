@@ -244,7 +244,7 @@ fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
         ("packages", Json::from_u64(packages as u64)),
         ("expires", expires.map_or(Json::Null, Json::from_u64)),
     ]);
-    let human = format!(
+    let human = crate::display::line(&format!(
         "{} {}{} {}{} (targets version {}, {} package entries)",
         entry.name,
         entry.url,
@@ -253,7 +253,7 @@ fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
         message.map(|m| format!(": {}", m)).unwrap_or_default(),
         versions[3].1,
         packages
-    );
+    ));
     (value, human)
 }
 
@@ -279,7 +279,7 @@ fn damaged_row(entry: &Entry, message: &str) -> (Json, String) {
         ("packages", Json::from_u64(0)),
         ("expires", Json::Null),
     ]);
-    (value, format!("{} {}{} damaged: {}", entry.name, entry.url, mirrors_text(entry), message))
+    (value, crate::display::line(&format!("{} {}{} damaged: {}", entry.name, entry.url, mirrors_text(entry), message)))
 }
 
 fn mirrors(entry: &Entry) -> Json {
@@ -510,17 +510,17 @@ pub fn add(
     let resumed = resume.is_some();
     let mut lines = Vec::new();
     if let Some(w) = &warning {
-        lines.push(format!("note: {}", w));
+        lines.push(crate::display::line(&format!("note: {}", w)));
     }
     let skipped: Vec<String> = ca.map(|c| c.skipped.clone()).unwrap_or_default();
     for w in skipped.iter().chain(&refused) {
-        lines.push(format!("warning: {}", w));
+        lines.push(crate::display::line(&format!("warning: {}", w)));
     }
-    lines.push(format!(
+    lines.push(crate::display::line(&format!(
         "repository added{}: {}",
         if resumed { " (resumed from its retained trusted state; its rollback protection is kept)" } else { "" },
         human
-    ));
+    )));
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
@@ -608,7 +608,7 @@ pub fn remove(target: &Target, name: &str, forget: bool, hook: Hook) -> Result<A
             ("dropped", dropped.as_ref().map_or(Json::Null, |d| text(&d.name))),
             ("scope", text(target.kind.text())),
         ]),
-        human,
+        crate::display::line(&human),
     ))
 }
 
@@ -644,7 +644,7 @@ pub fn set_mirrors(target: &Target, name: &str, given: &[String], hook: Hook) ->
             ("repository", value),
             ("scope", text(target.kind.text())),
         ]),
-        format!("mirrors changed: {}", human),
+        crate::display::line(&format!("mirrors changed: {}", human)),
     ))
 }
 
@@ -697,11 +697,12 @@ pub fn set_ca(target: &Target, name: &str, ca: &CaFile, hook: Hook) -> Result<An
         Ok(state) => row(&entry, &state, fs::now()?),
         Err(why) => damaged_row(&entry, &repos.damaged(&entry, &why)),
     };
-    let mut lines: Vec<String> = ca.skipped.iter().map(|w| format!("warning: {}", w)).collect();
-    lines.push(format!(
+    let mut lines: Vec<String> =
+        ca.skipped.iter().map(|w| crate::display::line(&format!("warning: {}", w))).collect();
+    lines.push(crate::display::line(&format!(
         "CA file of repository {} replaced: {}; its trusted state and last update result are unchanged, the next update uses the new CA file",
         name, human
-    ));
+    )));
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
@@ -786,7 +787,7 @@ fn forget_repository(target: &Target, name: &str, hook: Hook) -> Result<Answer> 
             ("dropped", Json::Null),
             ("scope", text(target.kind.text())),
         ]),
-        human,
+        crate::display::line(&human),
     ))
 }
 
@@ -895,7 +896,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     let mut lines = Vec::new();
     for (value, human) in damaged {
         rows.push(value);
-        lines.push(format!("not updated: {}", human));
+        lines.push(crate::display::line(&format!("not updated: {}", human)));
     }
     for ((entry, state, refused), lost) in report.iter().zip(&disappeared) {
         let (mut value, human) = row(entry, state, now);
@@ -906,23 +907,23 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         }
         rows.push(value);
         for w in refused {
-            lines.push(format!("warning: {}: {}", entry.name, w));
+            lines.push(crate::display::line(&format!("warning: {}: {}", entry.name, w)));
         }
-        lines.push(if entry.result == repo_config::OK {
+        lines.push(crate::display::line(&if entry.result == repo_config::OK {
             format!("updated: {}", human)
         } else {
             format!(
                 "update failed: {} (what was verified before the failure is saved)",
                 human
             )
-        });
-        lines.extend(lost.iter().map(|g| format!("warning: {}", g.text())));
+        }));
+        lines.extend(lost.iter().map(|g| crate::display::line(&format!("warning: {}", g.text()))));
     }
     if !unread.is_empty() {
-        lines.push(format!(
+        lines.push(crate::display::line(&format!(
             "warning: the installed packages of profile(s) {} could not be read, so they were not compared with the update",
             unread.join(", ")
-        ));
+        )));
     }
     let error = (!failed.is_empty()).then(|| {
         repos::error(
@@ -961,7 +962,7 @@ pub fn search(target: &Target, query: &str) -> Result<Answer> {
                 ("reason", text(&repo_config::code(reason))),
                 ("message", text(&message)),
             ]));
-            lines.push(format!("skipped repository {}: {}", entry.name, message));
+            lines.push(crate::display::line(&format!("skipped repository {}: {}", entry.name, message)));
             continue;
         };
         let mut names: BTreeMap<&str, Vec<&Offer>> = BTreeMap::new();
@@ -979,7 +980,10 @@ pub fn search(target: &Target, query: &str) -> Result<Answer> {
                 ("repository", text(&entry.name)),
                 ("reason", text(&r.reason)),
             ]));
-            lines.push(format!("removed: {} {} from repository {}: {}", r.name, r.version, entry.name, r.reason));
+            lines.push(crate::display::line(&format!(
+                "removed: {} {} from repository {}: {}",
+                r.name, r.version, entry.name, r.reason
+            )));
         }
         for name in names.keys() {
             let offers = targets.versions_for(name, repos::ARCHITECTURE);
@@ -993,14 +997,14 @@ pub fn search(target: &Target, query: &str) -> Result<Answer> {
                 ("repository", text(&entry.name)),
                 ("description", text(&newest.description)),
             ]));
-            lines.push(format!(
+            lines.push(crate::display::line(&format!(
                 "{} {} ({}): {}",
                 name, newest.version, entry.name, newest.description
-            ));
+            )));
         }
     }
     if results.is_empty() {
-        lines.push(format!("no package matches {}", query));
+        lines.push(crate::display::line(&format!("no package matches {}", query)));
     }
     Ok((
         database::object(&[
@@ -1107,18 +1111,24 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         .map(|targets| targets.removed_of(&t.name))
         .unwrap_or_default()
         .into_iter()
-        .map(|r| format!("\nremoved: {} ({})", r.version, r.reason))
+        .map(|r| {
+            format!(
+                "\nremoved: {} ({})",
+                crate::display::line(&r.version),
+                crate::display::line(&r.reason)
+            )
+        })
         .collect();
     let human = format!(
         "{} {}\ninstalled: false\nrepository: {}\ndescription: {}\nversions: {}\nruntime: {}\nprovides: {}\nconflicts: {}",
-        t.name,
-        t.version,
-        entry.name,
-        t.description,
-        offers.iter().map(|o| o.version.as_str()).collect::<Vec<_>>().join(", "),
-        t.runtime.join(", "),
-        t.provides.join(", "),
-        t.conflicts.join(", ")
+        crate::display::line(&t.name),
+        crate::display::line(&t.version),
+        crate::display::line(&entry.name),
+        crate::display::line(&t.description),
+        crate::display::line(&offers.iter().map(|o| o.version.as_str()).collect::<Vec<_>>().join(", ")),
+        crate::display::line(&t.runtime.join(", ")),
+        crate::display::line(&t.provides.join(", ")),
+        crate::display::line(&t.conflicts.join(", "))
     ) + &removed_lines.concat();
     Ok((value, human))
 }
@@ -1259,11 +1269,12 @@ pub fn annotate(target: &Target, (mut value, mut human): Answer) -> Result<Answe
         _ => None,
     };
     if let Some(g) = &gone {
-        human.push_str(&format!(
-            "\nremoval: repository {} no longer offers this version ({})",
+        let line = crate::display::line(&format!(
+            "removal: repository {} no longer offers this version ({})",
             g.repository,
             g.reason.as_deref().map_or_else(|| "no removal record names it".to_string(), |r| format!("removed: {}", r))
         ));
+        human.push_str(&format!("\n{}", line));
     }
     if let Json::Object(members) = &mut value {
         let removal = gone.map_or(Json::Null, |g| {

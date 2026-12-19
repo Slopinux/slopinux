@@ -2445,6 +2445,11 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
      each control character (Cc), format character (Cf) and line or paragraph
      separator (Zl, Zp) as `\u{X}`, and `--json` output writes them as JSON `\uXXXX`
      escapes (`display.rs`, `json::to_string_terminal`). Backslashes are not escaped.
+     (Issue #178, 2026-12-17: a line break embedded in a name, path or message
+     is escaped as `\u{a}` too. Human output is built from lines each escaped
+     with `display::line` before joining; only line breaks SPAM itself adds
+     between lines stay real, and errors print one escaped line. `--json` output
+     is unchanged.)
   7. *Lockless readers and retired states (suspicion d).* `repo list`, `search` and
      `info` read the list again (up to three times) when a state it names is missing,
      so a later cleanup (#12) that deletes states no list names, under the lock and
@@ -3223,21 +3228,19 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
     day): past its deadline a ready socket is read once more and the file ends
     unless that read finished it, so bytes that waited while another job's step
     blocked the loop are not thrown away and a flooding socket is still cut.
-    **Lookups (decision 18, 192.b):** every name lookup is cut short at the
-    earliest deadline of the downloads still running (`net::Resolver::cap_at`, set
-    by the scheduler before each job starts and before each ready socket is read),
-    as well as at the connect limit and its own file's deadline. A lookup cut this
-    way fails as unanswered ("no reply from the name servers"), so that server's
-    attempt fails and the file moves on to its next server; when the deadline that
-    cut it was another file's, that file then ends with `job-timeout`. Numeric
-    addresses and `/etc/hosts` names never wait. Hashing a finished file still
-    blocks the loop and is not counted (191.a): a file's deadline can pass while
-    up to 4 other finished archives are hashed (at most 128 MiB in all), and it is
-    enforced right after. The earlier bound for lookups (up to 540 s past a SPAM
-    archive's limit, 7,200 s in the library) is gone. Gap, the agent's choice
-    awaiting the owners: a lookup started after the earliest deadline has already
-    passed (that file ends at the next loop step) fails at once, without asking
-    the name servers.
+    **Lookups (decision 18, 192.b; #191, review #327, 2026-12-19):** before
+    each mirror attempt and each ready step that may redirect, refresh
+    `net::Resolver::cap_at` from the earliest strictly future job deadline.
+    A lookup still respects its own connect, attempt and job limits. A lookup
+    cut at another job's deadline fails as unanswered; the next mirror must
+    not inherit that expired cap. Numeric and hosts-file lookups do not wait.
+    DNS remains synchronous: each further lookup may pause the loop for up to
+    its connect limit, including notification of a job already past its limit.
+    Hashing also blocks (191.a). Keep the final ready step above. When both
+    job and connect, handshake or total timers have expired on resumption,
+    report `job-timeout` rather than retrying an already expired job. This
+    preserves the whole-file limit without turning stale caps into 1 ms DNS
+    failures or requiring a concurrent resolver.
     Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
     `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
     the scheduling at 1, 2 and 5 downloads.
@@ -3358,7 +3361,7 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
      entry; #124's format 2 read as no mirrors and no CA and written back with
      them; mixed entries refused; format 1 read; format 3 refused like any unknown
      number ("List format").
-  4. 192.b, a lookup started after the earliest deadline has passed fails at once
+  4. 192.b, a mirror lookup ignores expired limits and respects the next future one
      ("Time limits").
 - **Still open:** the progress display (question 9 of the earlier list, not in
   batch 7): (a) as built; (b) one updating line per download once the shell's

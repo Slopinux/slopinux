@@ -518,6 +518,13 @@ check_contains "find -type l" "find-tree/link" "$BOX" find find-tree -type l
 check_status "find missing path" 1 "$BOX" find no-such-tree
 check_status "find unknown option" 2 "$BOX" find find-tree -bogus
 check_status "find -name missing argument" 2 "$BOX" find find-tree -name
+mkdir -p find-tree/linkdir/d2
+ln -s linkdir find-tree/dirlink
+check_output "find trailing-slash symlink operand descends" "find-tree/dirlink/
+find-tree/dirlink/d2" "$BOX" find find-tree/dirlink/
+check_output "find does not follow a directory symlink operand" "find-tree/dirlink" "$BOX" find find-tree/dirlink
+# Regression for issue #134: a directory swapped for a symlink during the walk.
+check_status "find swapped-directory race" 0 "$BUILD/bin/slopbox-find-race-test" "$BOX"
 
 # grep.
 printf 'Alpha\nbeta\ngamma Alpha\n' >grep-input
