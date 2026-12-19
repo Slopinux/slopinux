@@ -1,0 +1,215 @@
+/* status: 0 */
+/* Thread-local float, double and long double objects (D-200) in two translation units, this
+ * one compiled by slopcc and floatthreads.gcc.c.in by GCC, each using the other's objects.
+ * First one thread: initial values from .tdata and .tbss, every operator, conversions to and
+ * from integers, comparisons with a NaN, arrays, structures, pointers, block-scope objects,
+ * arguments and results; then real threads, each with its own copies. Values are printed as
+ * their bits. */
+#include <pthread.h>
+#include <stdint.h>
+#include <time.h>
+
+#include "runtest.h"
+
+static void p_f(const char *label, float x)
+{
+    unsigned bits;
+
+    memcpy(&bits, &x, sizeof(bits));
+    p_x(label, bits);
+}
+
+static void p_d(const char *label, double x)
+{
+    unsigned long long bits;
+
+    memcpy(&bits, &x, sizeof(bits));
+    p_x(label, bits);
+}
+
+static void p_ld(const char *label, long double x)
+{
+    unsigned long long bits[2] = { 0, 0 };
+
+    memcpy(bits, &x, 10);
+    p_x(label, bits[1]);
+    p_x(" mantissa", bits[0]);
+}
+
+struct mixed { char c; float f; double d; long double l; int n; };
+
+_Thread_local float tl_f = 1.5f;
+_Thread_local double tl_d = -2.25;
+_Thread_local long double tl_l = 0.1L;
+static _Thread_local float zero_f;
+static _Thread_local double zero_d;
+static _Thread_local long double zero_l;
+static _Thread_local double minus_zero = -0.0;          /* .tdata: its bits are not 0 */
+static _Thread_local double nan_d = __builtin_nan("");
+static _Thread_local float array_f[5] = { 1.0f, 0.1f, [4] = 3.0f };
+static _Thread_local long double array_l[3] = { 1.0L, -0.5L };
+static _Thread_local struct mixed mixed = { 'x', 2.5f, -0.5, 7.0L, 3 };
+
+extern _Thread_local double gcc_d;
+extern _Thread_local long double gcc_l;
+extern _Thread_local float gcc_f[2];
+double gcc_sum(void);
+void gcc_writes(void);
+
+static double scale(float f, double d, long double l, int n)
+{
+    return (double)(f * n + d * n + l * n);
+}
+
+static float next(void)
+{
+    static _Thread_local float step = 0.5f;
+    static _Thread_local double total;
+
+    total += step;
+    step *= 2;
+    return (float)total;
+}
+
+static void one_thread(void)
+{
+    volatile int two = 2;
+    struct mixed copy;
+    double *p = &tl_d;
+    long double *q = &array_l[two];
+
+    p_f("float", tl_f);
+    p_d("double", tl_d);
+    p_ld("long double", tl_l);
+    p_f("zero float", zero_f);
+    p_d("zero double", zero_d);
+    p_ld("zero long double", zero_l);
+    p_d("minus zero", minus_zero);
+
+    tl_f += 0.1f;
+    tl_f++;
+    p_f("float ops", tl_f * tl_f - array_f[1] / tl_f);
+    tl_d /= 3;
+    --tl_d;
+    p_d("double ops", tl_d * tl_f + zero_d - tl_d);
+    tl_l *= tl_d;
+    tl_l--;
+    p_ld("long double ops", tl_l / tl_f + tl_d - tl_l * tl_l);
+    p_f("negated", -tl_f);
+    p_d("negated", -tl_d);
+    p_ld("negated", -tl_l);
+
+    tl_f = two;
+    tl_d = tl_l;
+    tl_l = tl_f + 1e18;
+    p_i("to int", (int)tl_f + (signed char)tl_d);
+    p_x("to unsigned long", (unsigned long)tl_l);
+    p_d("from long double", tl_d);
+    p_ld("to long double", tl_l);
+    zero_d = 18446744073709549568.0;
+    p_x("above 2^63", (unsigned long)zero_d);
+
+    p_i("compared", (tl_f < tl_d) * 1000 + (tl_l > tl_d) * 100 + (tl_f == 2) * 10 + !zero_f);
+    p_i("nan", (nan_d == nan_d) * 1000 + (nan_d != nan_d) * 100 + (nan_d < tl_d) * 10 +
+        (nan_d ? 1 : 0));
+
+    array_f[two] = tl_f;
+    array_f[two + 1] = array_f[two] + array_f[4];
+    p_f("array", array_f[0] + array_f[1] + array_f[2] + array_f[3]);
+    *q = array_l[0] + array_l[1];
+    p_ld("array", array_l[2]);
+    *p = 6.5;
+    p_d("through a pointer", tl_d);
+    p_i("same address", p == &tl_d);
+    p_i("aligned", (int)((uintptr_t)&tl_l % 16 + (uintptr_t)&zero_l % 16));
+
+    copy = mixed;
+    copy.l += copy.d;
+    mixed = copy;
+    mixed.f -= (float)mixed.n;
+    p_f("member", mixed.f);
+    p_d("member", mixed.d);
+    p_ld("member", mixed.l);
+    p_i("neighbours", mixed.c + mixed.n);
+
+    p_d("call", scale(tl_f, tl_d, array_l[2], two));
+    (void)next();
+    (void)next();
+    p_f("block scope", next());
+
+    p_d("gcc's", gcc_d + gcc_f[1] + (double)gcc_l);
+    gcc_d = 1.25;
+    gcc_f[1] = -3;
+    gcc_l = 1e300L;
+    gcc_l *= 1e-300L;
+    p_d("gcc sees", gcc_sum());
+    gcc_writes();
+    p_f("gcc wrote", tl_f);
+    p_d("gcc wrote", tl_d);
+    p_ld("gcc wrote", tl_l);
+}
+
+#define NTHREADS 3
+
+static _Atomic int changed[NTHREADS];
+
+struct job { int n, initial, kept; };
+
+static void *worker(void *arg)
+{
+    const struct timespec moment = { 0, 1 };
+    struct job *j = arg;
+    int n = j->n, i, ok = 1;
+
+    j->initial = tl_f == 1.5f && tl_d == -2.25 && tl_l == 0.1L && zero_f == 0 && zero_d == 0 &&
+                 zero_l == 0 && nan_d != nan_d && array_f[4] == 3.0f && array_f[2] == 0 &&
+                 array_l[1] == -0.5L && mixed.l == 7.0L && gcc_d == 8.5 && gcc_f[1] == 0.25f &&
+                 gcc_l == -1.0L && next() == 0.5f;
+    tl_f = (float)n;
+    tl_d = n * 0.5;
+    zero_l = n * 0.25L;
+    gcc_d = n + 100;
+    changed[n] = 1;
+    for (i = 0; i < NTHREADS; i++)
+        while (!changed[i])
+            (void)nanosleep(&moment, NULL);
+    for (i = 0; i < 50; i++) {
+        ok = ok && tl_f == (float)(n + i) && tl_d == n * 0.5 + i && zero_l == n * 0.25L - i &&
+             gcc_d == n + 100;
+        tl_f++;
+        tl_d += 1;
+        zero_l -= 1;
+    }
+    j->kept = ok && next() == 1.5f;
+    return j;
+}
+
+static void real_threads(void)
+{
+    pthread_t id[NTHREADS];
+    struct job jobs[NTHREADS];
+    int i;
+
+    tl_d = 12.5;
+    for (i = 0; i < NTHREADS; i++) {
+        jobs[i].n = i;
+        if (pthread_create(&id[i], NULL, worker, &jobs[i]) != 0) {
+            put_s("pthread_create failed\n");
+            _exit(1);
+        }
+    }
+    for (i = 0; i < NTHREADS; i++) {
+        if (pthread_join(id[i], NULL) != 0)
+            put_s("pthread_join failed\n");
+        p_i("initial values", jobs[i].initial);
+        p_i("own copies", jobs[i].kept);
+    }
+    p_d("main's copy", tl_d);
+}
+
+int main(void)
+{
+    one_thread();
+    real_threads();
+    return 0;
+}
