@@ -5,3 +5,4 @@ FILE:5: error: invalid character 'L' after a number
 FILE:6: error: invalid character 'x' after a number
 FILE:7: error: invalid character '2' after a number
 FILE:8: error: hexadecimal number without digits
+FILE:10: error: invalid memory operand

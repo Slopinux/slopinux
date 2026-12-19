@@ -6,3 +6,5 @@
 	.quad	11Lx
 	.quad	11L2
 	.quad	0xL
+# a scale factor is no expression and takes no suffix (D-142 choice 34)
+	movq	(%rax,%rax,8L), %rax
