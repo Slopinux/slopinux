@@ -2266,7 +2266,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   Revised on 2026-12-19: choices 1 and 4 and open question A are owners' decisions now
   (questions 328.d, 330.b and 329.b), choice 15 names what the build leaves out
   (question 338.a), and choices 8 and 9 follow what `main` added, merged through 14i at
-  `b7cd2e63` and `fe3d369e`.
+  `b7cd2e63`, `fe3d369e` and `e5a650c1`. Open question C added (the suites' time limits).
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and their C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -2282,7 +2282,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      out three Slopsh tests, named with the reason in one list, `SLOPSH_SLOPCC_LEFT_OUT`
      in the Makefile (open question A); the suite prints each one as `LEFT OUT`, and a
      name in the list that is no test of the suite fails it. `make check` is as it was.
-     The first run passed in 8 min 24 s (2026-12-19, README §17).
+     The first run passed in 8 min 24 s (2026-12-19, README §17); the second failed in
+     four suites on their time limits (open question C). Each suite prints its run time
+     and result in one line (`suite-time:`, `scripts/tests/suite-time.sh`).
      *As first recorded, the agent's choice until then:* the components' suites are not
      part of `make check`. Run once more on the
      slopcc build they take about 16 minutes in the emulated dev container (README §17
@@ -2379,6 +2381,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      16 bytes as loads and stores), merged from 14i, it takes 38 s in the suite and
      31 s alone (GCC's: 5 s and 4 s), the same 1,424 records, and `journal-fuzz-slopcc`
      passes (2026-12-13). The limit was not changed. Alternatives as choice 5.
+     *Since 2026-12-19:* CI's second run of the job went over that limit on a slower
+     runner; open question C.
   7. **The test-hook check runs outside the restricted build.** The GCC build runs
      `scripts/check-no-test-hooks.sh` on `slopuser`, `login` and `passwd` (they must
      not contain the test hooks). It needs `grep`, `sort` and `tr`, which are not on
@@ -2525,12 +2529,11 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
         `tests/rust/optional-init.c` and `rust-port/platform.c`, for the same reason.
       - every UBSan build (14k).
       Nobody tried to build these programs with the four tools, so no refusal is the
-      reason. One would be refused today: slopcc does not accept the atomic builtins on
-      the `volatile int` of `optional-init.c` (README §15), and slopld does not accept its
-      `R_X86_64_DTPOFF64` (README §12). **The four tools themselves (`slopcc`, `slopas`, `slopld`,
+      reason. One would not link today: slopld does not accept the `R_X86_64_DTPOFF64` of
+      `optional-init.c` (README §12); slopcc compiles it. **The four tools themselves (`slopcc`, `slopas`, `slopld`,
       `sloparc`) and their tests and fuzzers are built by GCC in 14j**; slopcc compiling
       itself is 14m.
-- **Open questions, both resolved:**
+- **Open questions (A and B are resolved, C is open):**
   - **A. slopsh's nesting limits with a small stack (owners' decision of 2026-12-19,
     question 329.b): Slopsh's tests run on the `-O1` build.** That build comes with 14l;
     nothing is built for it here. Until then `test_deep_recursion_through_nested_bodies`,
@@ -2568,6 +2571,29 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
     widen the forms without the owners); (b) leave it out and accept those failures; (c) a test change
     so the fault shell needs no `--wrap` (a slopsh test change); (d) the GCC-built
     fault shell for those tests (mixes the builds).
+  - **C. Four suites' time limits against slopcc's unoptimised code (open, for the
+    owners).** On 2026-12-19 the second run of `make slopcc-components-test` failed in
+    `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc` and
+    `passwd-test-slopcc`, each on a fixed limit that guards against a hang and is set for
+    GCC's `-O2` code. README §17 has the measurements. Not a miscompilation and not a
+    hang: without a limit every step ends with the right result, and `slopcrypto-test`
+    and `journal-fuzz-debug` are the same files, byte for byte, as in the run that
+    passed. slopcc's code needs 6 (the journal records) to 50 times (the crypto vectors) GCC's
+    time there, and CI's runners differ:
+    one check of a password alone took 4.7 s in the first run and 13.6 s in the second.
+    So the job passes or fails with the runner it gets. Nothing was changed: no limit, no
+    test, no addition to the left-out list. Options: (a) run these suites one after
+    another: not enough, `passwd-test`'s two failures happened with nothing else running,
+    and `slopuser-test`'s step needs about 14.6 of its 15 s alone on that runner; (b) a longer
+    limit for the slopcc build only, by D-081's rule (4 times the slowest measured run,
+    as D-191 did for libc-test), passed by the four `*-slopcc` targets through an
+    environment variable whose default is today's limit; the GCC build's limits and
+    every check stay (**the agent's recommendation**; from the runs so far about 450 s for
+    the journal, 750 s for the vectors, 60 s and 120 s for the two password steps, the
+    first two from estimates, because that runner's runs were stopped); (c) leave the four suites, or the
+    steps that fail, out until 14l's `-O1` build, as open question A does: the password
+    and crypto code of the slopcc build would then run in no host suite of 14j; (d) as
+    now, a job that fails on a slow runner.
 - **Why:** extending 14i's build keeps one mechanism and one check for "built with
   slopcc alone"; reusing the suites unchanged is the only way the result means "the
   suite passes"; keeping the long runs out of `make check` follows the limit the

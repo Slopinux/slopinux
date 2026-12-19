@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
 **14j up to date, and four owners' decisions on it (branch `stage8-14j-slopcc-components`,
 PR #217, D-149, 2026-12-19, owner request, Claude Opus 5.5).** Merged 14i (`b7cd2e63`: the
@@ -47,9 +47,28 @@ gains `login-tty-survivor` (38 component programs) and follows `logfwd-test`'s n
 `logfwd-test-slopcc` (10 checks), `slopinit-test-slopcc`, `slophello-test-slopcc`,
 `slopcc-diff` (393 runs, 352 sources), `slopld-diff` (79 links, 26 runs identical), `slopas-diff` (718 of 718),
 `decisions-check`, `object-deps-test` (745), `run-tests-order-test` (40 suites),
-`run-test-images-test` (49). **`make check` fails here as on 14i**, in `slopcc-sema` and
-`slopcc-codegen-sources`, on `tests/rust/optional-init.c` alone (the entry below); no
-source of the slopcc build has that construct.
+`run-test-images-test` (49). CI on `2dc31161` (run 50548455216): `make run-tests`
+passed; both `make check` jobs failed in `slopcc-sema`, `slopcc-codegen-sources` and
+`slopcc-libc-math` (fixed by the third merge) and in `slopcc-libc-test` (below).
+*14i merged a third time (2026-12-20, `e5a650c1`):* every file of `build/slop/` stayed
+byte-identical. PASS in the container: `slopcc-sema` and `slopcc-codegen-sources` (393 runs
+each), `slopcc-sema-test` (852), `slopcc-codegen-test` (683), `slopld-test` (848, 3
+skipped), `slopcc-libc-compare`, `slopcc-libc-compare-test` (37),
+`slopcc-build-check-test` (56), `slopcc-diff` (393 runs), `slopld-diff`, `slopas-diff`,
+`decisions-check`, `object-deps-test` (745), `run-tests-order-test` (40 suites),
+`run-test-images-test` (49). `slopcc-libc-math` links again; its two programs crash under
+Rosetta like GCC's own libc-test (4 of 65 checks), so CI decides. Each suite of `make
+slopcc-components-test` now prints its run time and result (`suite-time:`).
+**Known issue: the CI job `make slopcc-components-test` fails on a slow runner.** Its
+second run failed in `journal-fuzz`, `slopcrypto-test`, `slopuser-test` and `passwd-test`,
+each on a fixed time limit that fits GCC's code; that runner was about 3 times slower than
+the first one for slopcc's unoptimised code. No hang and no wrong result (measurements in
+docs/slopcc/README.md §17). No limit and no test was changed: the remedy awaits the
+owners (D-149 open question C).
+**Known issue in 14i's layer:** `slopcc-libc-test` failed in both `make check` jobs of
+that run: the `limited` run of `slopcc-debug` was stopped at 60 s. `limit_for_tag` in
+`scripts/tests/libc-test.sh` gives GCC's `debug` build 360 s (D-191) but has no entry for
+the tag `slopcc-debug`, which gets the default. Reported, not changed here.
 
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**

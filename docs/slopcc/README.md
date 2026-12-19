@@ -4893,7 +4893,9 @@ the second merge of that day (14i at `fe3d369e`, with `main` at `76f6967a`): 986
 `login-tty-survivor` and its directory `tests/login`, `libc-test-fork.c` in both
 libc-tests (through `LIBC_TEST_SRCS`), and slopinit's `supervise.o` and `service.o` in the
 link of `logfwd-test`. No component source uses an atomic builtin on a `volatile` object
-or assigns to the location counter.
+or assigns to the location counter. The third merge (14i at `e5a650c1`: atomic builtins on
+`volatile` objects, the alignment of redeclared objects, slopld's check of the entry
+address) left every file of `build/slop/` byte-identical.
 
 ### What is left out
 
@@ -4907,8 +4909,9 @@ Named by the owners' decision of 2026-12-19 (D-149 choice 15); GCC alone builds 
 | every UBSan build | | 14k |
 | `slopcc`, `slopas`, `slopld`, `sloparc`, their tests and fuzzers | the tools themselves | slopcc compiling itself is 14m |
 
-Building them was not tried, so none is left out because a tool refused it. slopcc would
-refuse `optional-init.c` today (§15, the atomic builtins on a `volatile` object).
+Building them was not tried, so none is left out because a tool refused it. slopcc compiles
+`optional-init.c` (`slopcc-codegen-sources`), but slopld would refuse its
+`R_X86_64_DTPOFF64` (§12).
 
 ### Tests
 
@@ -4918,7 +4921,7 @@ refuse `optional-init.c` today (§15, the atomic builtins on a `volatile` object
 | `slopcc-libc-compare` | §15's comparison, now of all 300 objects, 3 archives and 38 programs (36 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object, and `FOLDED_GLOBAL`'s statics, only in slopcc's object, left out of the initial-contents check and counted apart (D-149 choice 8) | `make check` |
 | `slopcc-build-check-test` | §15's builds, 56 now (14i's, its `--wrap` cases among them, and 4 for 14j's paths: a GCC object linked into a program; a link naming a GCC-made archive; a GCC archive copied over `lib/libbc.a`; a GCC-linked program copied into `bin/`, each failing with its message) | `make check` |
 | `slopcc-libc-compare-test` | §15's comparison negatives, 37 now: a test program copied into `bin/` ("no GCC-built link map"); one per named GCC `-O2` list (`o2-call`, `o2-dropped`, `o2-folded`, `o2-moved`, `o2-removed`, from `tests/slopcc/libccompare/o2.c.in`): the same effect outside its list must fail; and 8 for `FOLDED_GLOBAL` (the fixture compiled as `slopuser/main.o` where needed): a listed static passes and is counted apart (`folded-listed`), while an unlisted one only on GCC's side, a listed name in another object, of another section kind or size, on both sides, on GCC's side only or missing must fail | `make check` |
-| `slopcc-components-test` | every host suite below, in `build/slop-run/`, `slopsh-test-slopcc` alone after the others | the CI job of the same name (D-149 choice 1) |
+| `slopcc-components-test` | every host suite below, in `build/slop-run/`, `slopsh-test-slopcc` alone after the others; one `suite-time:` line per suite with its run time and result | the CI job of the same name (D-149 choice 1) |
 | `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
 | `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
 | `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 38 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
@@ -4988,6 +4991,36 @@ After the second merge (14i at `fe3d369e`): `slopcc-libc-compare` PASS with no n
 9, 332 block-scope statics, 38 programs with the same 1,028 members and 8,894 global
 symbols); `slopcrypto-test-slopcc` PASS with the branch list unchanged;
 `logfwd-test-slopcc` (10 checks), `slopinit-test-slopcc` and `slophello-test-slopcc` PASS.
+
+After the third merge (14i at `e5a650c1`): `slopcc-libc-compare` PASS with no new entry,
+`slopcc-libc-compare-test` (37), `slopcc-build-check-test` (56), `slopcc-sema` and
+`slopcc-codegen-sources` (393 runs each), `slopcc-diff` (393 runs), `slopld-diff` and
+`slopas-diff` PASS.
+
+**The second run of the CI job failed on time limits** (run 50548455216 on `2dc31161`,
+17 min 43 s, 15 min 19 s for the target): four suites, each on a fixed limit that guards
+against a hang; every other suite passed. The slow step of each, measured without a limit
+in the dev container, alone and with all four at once on 4 CPUs, and what the two CI runs
+show:
+
+| Step (its limit) | GCC alone | slopcc alone | slopcc, four at once | CI run 1, passed | CI run 2, failed |
+|---|---|---|---|---|---|
+| `journal-fuzz-debug`, whole run (90 s) | 6.3 s | 36.6 s | 64 to 84 s | 38 s | stopped at 90 s |
+| `slopcrypto-test`, whole run (120 s) | 1.7 s | 82.7 s | 84 to 91 s | at most 63 s | stopped at 120 s |
+| `slopuser passwd` with the lock held: one password hash and a 1 s wait (15 s) | 1.4 s | 12.4 s | 13.3 s | passed | stopped at 15 s |
+| `passwd` until the test build stops itself under the lock: two password hashes (400 polls, 20 s and a little more) | 0.7 s | 22.8 s | 23.4 to 23.8 s | passed | still computing (state R), twice |
+| one check of a password, from `passwd-test`'s log, nothing else running | | 11.6 s | | 4.7 s | 13.6 s |
+
+Nothing hangs and no result is wrong: every step ends with the expected status, and
+`passwd` takes the lock, has written nothing before it, and stores the hash that Python's
+PBKDF2 computes for the new password. `slopcrypto-test` and `journal-fuzz-debug` are the
+same files, byte for byte, in both runs, and AES-128-GCM of 1 MiB took 1.46 s in the
+first and 4.32 s in the second: the runner is about 3 times slower for this code. Running
+the suites one after another would not be enough: `passwd-test` failed near its end, with
+no other suite running. With the limits ten times as long (a trial, not committed) all
+four suites finished here: three PASS, and `passwd-test` with only the container's 3
+failures. **So the job can fail on a slow runner until the owners decide** (D-149 open
+question C).
 
 ### Results (2026-12-13)
 
