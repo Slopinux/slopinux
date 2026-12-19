@@ -457,8 +457,8 @@ SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
 SLOPCC_SEMA_FUZZ_CASES := 12000
-# Real sources the fuzz test mutates, and the include path they need. The parser's fuzz
-# test takes the C sources only.
+# Real sources the fuzz test mutates, and the include path they need. The fuzz
+# tests of the parser and the semantic analysis take the C sources only.
 SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S \
                                  slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
@@ -3248,7 +3248,7 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz/gcc
 	@timeout 900 $(SLOPCC_SEMA_FUZZ) $(SLOPCC_SEMA_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz

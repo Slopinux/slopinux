@@ -583,14 +583,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   and §9) — slopcc's semantic analysis. `slopcc-sema-test` runs every
   `tests/slopcc/sema/*.c.in` through `slopcc --dump-types` and `slopcc-ubsan` against the
   exact analysed tree (`.types`), every case of `sema/constraints.cases` against its exact
-  diagnostics (status 1), and generated cases: command line, `-o`, the 1024-level
+  diagnostics (status 1), and generated cases: command line (a `.S` file is refused), `-o`, the 1024-level
   aggregate nesting limit, size overflows, and every input-controlled sequence the
   analysis walks with 200,000 items (cases, case and label runs, `else if` arms,
   labels and gotos, typedef chains, redeclarations, statements, tentative definitions,
   initializer elements; 50,000 overriding initializers in scattered order) or at the
   parser's lower limit (16,384 enumerators and members, 1024 parameters). `slopcc-sema` analyses every C source of every
-  component and test program with its build's options (the `slopcc-diff` runs plus the
-  four `NOT_BUILT` sources), requiring no diagnostic and no node typed `<error>` or
+  component and test program with its build's options (the `slopcc-diff` runs without
+  those of `.S` files, plus the four C sources of `NOT_BUILT`), requiring no diagnostic and no node typed `<error>` or
   `<none>` in the dump (a listed exception would have to give exactly its listed
   diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
   checks on the preprocessed sources the layout of every file-scope struct and union
@@ -623,7 +623,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   does not compare is counted in its output: values GCC gives a bit-field type of its
   own (docs/slopcc/README.md §9) and layout items of anonymous tags no file-scope name reaches.
   `slopcc-sema-fuzz` runs `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser,
-  analysis and dump in-process): the sources unchanged without error, then 12,000
+  analysis and dump in-process): the C sources unchanged without error, then 12,000
   generated inputs (two thirds type-directed random programs, every other one with a
   deliberately ill-typed choice in about one place in twelve; one third mutated sources)
   under a 64 MiB arena, with the checks of `slopcc-parse-fuzz`; a hang fails by
