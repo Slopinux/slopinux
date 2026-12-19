@@ -1803,7 +1803,9 @@ and `store … seq_cst`:
 
 The layout keeps every atomic object at its natural alignment (atomic members of packed
 structures are refused in §9). The value of the assignment is the converted right operand;
-the object is not read again. An atomic object's initializer is an ordinary store, and a
+the object is not read again. The lvalue's type decides, not its form: a generic selection
+and a compound literal of atomic type are accessed the same way. An atomic object's
+initializer is an ordinary store, and a
 structure with atomic members is copied like any other. An atomic object as a whole
 expression statement is read, as a `volatile` one is.
 

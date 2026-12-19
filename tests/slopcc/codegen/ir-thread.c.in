@@ -1,6 +1,7 @@
 /* IR of thread-local and atomic objects (D-200): .tdata and .tbss, also for const and
  * block-scope objects; loads, stores and addresses at @tpoff; a read and an `=` of an
- * atomic object marked seq_cst, its initialization not; a structure copy. */
+ * atomic object marked seq_cst, its initialization not, also when the lvalue is a generic
+ * selection or a compound literal; a structure copy. */
 _Thread_local int set = 5;
 static _Thread_local const char fixed = 1;
 extern _Thread_local long elsewhere[4];
@@ -33,4 +34,11 @@ int atomics(void)
 
     both = flag;
     return flag = local;
+}
+
+int lvalues(int v)
+{
+    _Generic(1, int: both, default: set) = v;
+    (_Atomic int){ 6 } = v;
+    return _Generic(1, int: both, default: set) + (_Atomic int){ 7 };
 }
