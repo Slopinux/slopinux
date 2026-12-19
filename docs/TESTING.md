@@ -711,7 +711,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   zero divisor faulting in a child process), `gnubuiltins` (with every constant copy
   size from 0 to 17 at odd alignments), `variadic`, `structval` and `asm`, and
   `slopcc-codegen-fuzz` an ABI section per program (structures by value, variadic
-  calls, `__int128`). Locally on the arm64 Mac,
+  calls, `__int128`). For the thread features (D-200) the run tests gain `atomics` (every
+  `__atomic_*` builtin, width and accepted order, then four contending threads, two of them
+  in GCC's code), `threadabi` (thread-local and atomic objects in calls, builtins and
+  `__asm__`, and `__asm__` outside functions) and `trap`; `slopcc-codegen-test` the exact
+  instruction of every builtin, width and order; and the fuzzer an atomic section per
+  program. A missing `lock` before `cmpxchg` shows only in the instruction check when the
+  x86-64 code is emulated. Locally on the arm64 Mac,
   libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
   slopcc builds give exactly the GCC build's output.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as

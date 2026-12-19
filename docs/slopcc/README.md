@@ -6,14 +6,16 @@ standard (ISO/IEC 9899:2018), the x86-64 System V ABI and the ELF specification.
 code from GCC, Clang, TCC, chibicc, lcc, 8cc, cproc, QBE or any other compiler,
 assembler or linker is pasted, ported or transliterated (AGENTS.md §3).
 
-**State (2026-12-12):** sub-items 14a — the lexer and the preprocessor (`slopcc -E`) —,
+**State (2026-12-19):** sub-items 14a — the lexer and the preprocessor (`slopcc -E`) —,
 14b — the parser and syntax tree (`slopcc --dump-tree`, §5) —, 14c — semantic
 analysis, types and layout (`slopcc -fsyntax-only`, `slopcc --dump-types`, §9) — and
 14d — code generation for integer and pointer code (`slopcc -S`, `slopcc --dump-ir`,
-§10) and 14e — floating point (§13): integer, pointer and floating programs compile to
-x86-64 assembly for GNU `as`; variadic functions, structures by value, `__int128`, the
-builtins other than the floating ones and `__asm__` are refused as "not supported yet"
-until 14f; `-c` and linking wait for `slopas` and `slopld` (14g, 14h). The owner
+§10) —, 14e — floating point (§13) — and 14f — variadic functions, structures by value,
+the rest of the ABI, `__int128`, the builtins and `__asm__` (§14): every C source of
+Slopinux compiles to x86-64 assembly for GNU `as`, the thread features added on
+2026-12-19 included (D-200: `_Thread_local`, `_Atomic` integers, the `__atomic_*`
+builtins, `__builtin_thread_pointer`, `__builtin_trap`, `__asm__` outside a function; §10,
+§13, §14); `-c` and linking wait for `slopas` and `slopld` (14g, 14h). The owner
 answered the compiler questions on 2026-12-06 and 2026-12-07 (§1). ROADMAP.md Stage 8
 criterion 12 and the plan below follow those answers; the wording the agents added to
 make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-29).
@@ -21,7 +23,7 @@ make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-
 on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of literals in
 which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
 D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
-(§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143); **14f is next (§7).**
+(§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143) and 14f (§14, D-144); **14g is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -164,7 +166,8 @@ libc-test's float, math and printf-float parts with sloplibc's maths compiled by
 needed 14f and runs on 14f's branch (`slopcc-libc-math`, §14). 14f is done on its branch
 (`stage8-14f-slopcc-abi`, §14, D-144): variadic functions, structures by value, the rest
 of the ABI, `__int128`, the builtins and the `__asm__` subset; every real source
-compiles. 14g to 14n have not started.
+compiles. The thread features of `main`'s thread library (D-200) were added to 14b-14f on
+2026-12-19. 14g to 14n have not started on these branches.
 
 ## 3. Design
 
@@ -947,10 +950,9 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   (4 runs each since `main`'s allocator came in, `sloplibc/src/malloc.c` and
   `malloc-debug.h`), `__builtin_add_overflow`,
   `__builtin_sub_overflow`, `__builtin_mul_overflow`, `__builtin_unreachable` and the
-  `__builtin_va_*` family. The thread features added on 2026-12-19 (D-200) leave the six
-  `__atomic_*` builtins, `__builtin_trap`, `__builtin_thread_pointer` (`builtin()`) and
-  `__asm__` outside a function (`pass()` in `cgen.c`); `enum ir_order` has no weaker order
-  than `MO_SEQ_CST` yet. The floating parts of 14f:
+  `__builtin_va_*` family. The thread features added on 2026-12-19 (D-200) that 14d
+  left, the six `__atomic_*` builtins, `__builtin_trap`, `__builtin_thread_pointer` and
+  `__asm__` outside a function, are done too (§14). The floating parts of 14f:
   - Variadic calls: `%al` already holds the number of vector registers used for a call
     without a prototype (`call()` in `x86.c`; `classify()` counts them); set it the same
     way for a call to a variadic function. Arguments after `...` are already promoted
@@ -978,15 +980,17 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
 - **For the assembler agent (14g).** §10 "What slopcc emits", §13 "What slopcc emits:
   the additions of 14e" and §14 "What slopcc emits: the additions of 14f" are together
   the exact contract (§14 also lists the four `__asm__` template lines the sources
-  produce, the only lines outside the format), kept up to date by every code
+  produce and the text of `__asm__` outside a function, the only lines outside the
+  format), kept up to date by every code
   generation change (§13 gives the encodings of the x87 register forms, whose AT&T
   operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
-  `fnstsw`. The run-test corpus (27 programs, `float`, `floatabi`, `floatinit`,
-  `floatthreads`, `libcfloat` and `threads` among them), the IR cases, `slopcc-codegen-sources` (every real source
-  compiled since 14f: 320 runs, 2,047,031 lines of assembly), `slopcc-codegen-fuzz` (100
-  translation units of 100 programs, with floating code since 14e and structures,
-  variadic calls and `__int128` since 14f), `slopcc-abi-matrix` and
+  `fnstsw`. The run-test corpus (30 programs, among them `float`, `floatabi`, `floatinit`,
+  `floatthreads`, `libcfloat`, `threads`, `threadabi` and `atomics`), the IR cases,
+  `slopcc-codegen-sources` (every real source compiled since 14f: 362 runs, 2,183,563 lines
+  of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating
+  code since 14e and structures, variadic calls, `__int128` and the atomic builtins since
+  14f), `slopcc-abi-matrix` and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
   with GNU `as` on. Relocations
   GNU `as` makes from slopcc's text (§10 "What slopcc emits" has the exact rules):
@@ -996,14 +1000,18 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   global or undefined, against its section symbol with its offset added when it is
   local), `R_X86_64_PLT32` for `call` of a global or undefined function, and
   `R_X86_64_64` for `.quad` (against the symbol, or the section symbol plus offset for a
-  local one). Branches are
+  local one). The thread features add
+  `R_X86_64_TPOFF32` against the thread-local symbol itself, also a `.Ls` one (§10), and the
+  sections `.tdata` and `.tbss`. Branches are
   relaxed by GNU `as` (§10 "Branches"). 14e added no directive and no relocation.
-- **For 14k, 14l and 14m.** 14k: the IR has no trap instruction yet; the conversions
+- **For 14k, 14l and 14m.** 14k: the IR's `trap` is one `ud2` without a reason or a
+  location, and is no terminator (§14); the conversions
   of the tree (`N_CONV`) are lowered in `lower_convert()` (`lexpr.c`), the arithmetic in
   `arith()`, so the checks belong there. 14l: the IR is not SSA (vregs are assigned in
   two blocks by `&&`, `||` and `?:`), every vreg has a frame home (`x86.c`), and
   `--dump-ir` is the form to show a transformation on; the `ir-*.ir` cases change
-  when the IR does. 14m: the output depends only on the input (no addresses, times or
+  when the IR does; what may not be done to an access with a memory order is in §14
+  "Atomic builtins". 14m: the output depends only on the input (no addresses, times or
   hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
   byte-identical text in every suite.
 - **Bugs found in earlier sub-items during 14d:** one, in the analysis (14c), found by
@@ -1178,7 +1186,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   column; the trap messages of 14k will therefore name lines only unless columns are
   added to the token (a change to the lexer and `struct tok`, then to every node).
 - **Open questions and known limits:** the choices awaiting the owners are in §8,
-  D-140 (14d's) and D-143 (14e's), none blocks 14f; the answers of
+  D-140 (14d's), D-143 (14e's) and D-144 (14f's), none blocks 14g; the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
   defined without a prototype, C17 rather than GCC where GCC refuses more, the archiver
   `sloparc`, the approved criteria wording). Limits: §5 and §9 (the parser's nesting and
@@ -1220,7 +1228,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
 ## 8. Open questions
 
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
-most conservative reading and recorded with its alternatives; none blocks 14f:
+most conservative reading and recorded with its alternatives; none blocks 14g:
 
 - 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
   trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
@@ -1264,6 +1272,11 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   the code generation fuzzer passing a GCC `-O2` disagreement only for a program in its
   table of known ones, and only when GCC `-O0` with the undefined-behaviour sanitizer
   agrees with slopcc.
+- 14f (D-144): twenty-eight choices, listed there with their alternatives. The last six
+  came with the thread features on 2026-12-19 (items 23-28): where the text of an `__asm__`
+  outside a function goes, the result of a compare-exchange taken from the value found,
+  `lock xadd` also when the result is unused, code after `__builtin_trap`, a thread-local
+  `m` operand written `%fs:x@tpoff`, and the same code for every memory order.
 
 **No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
 review (§1 items 20-22) and approved every proposal the agents had made to make the
@@ -1815,7 +1828,8 @@ structures are refused in §9). The value of the assignment is the converted rig
 the object is not read again. The lvalue's type decides, not its form: a generic selection
 and a compound literal of atomic type are accessed the same way. An atomic object's
 initializer is an ordinary store, and a
-structure with atomic members is copied like any other. An atomic object as a whole
+structure with atomic members is copied like any other (since 14f with loads and stores up
+to 16 bytes, §14). An atomic object as a whole
 expression statement is read, as a `volatile` one is.
 
 **For the later sub-items.** 14k: nothing here needs a check of its own; a
@@ -2548,6 +2562,9 @@ owners (leave it, fold constant counts, or a branch-free shift with existing for
 | `__builtin_add_overflow`, `sub_overflow`, `mul_overflow` | the exact result as a sign and a 128-bit magnitude (a 128-bit sum, or the product of the magnitudes by `umulw`), stored modulo 2^N, and whether it fits the result's type; any combination of signed and unsigned operands and results up to 64 bits; 128-bit operands or results refused (D-144 choice 3) |
 | `__builtin_memcpy` | a constant size up to 16: loads and stores as for a small structure copy (IR `copymem`, D-144 choice 15); otherwise an inline `rep movsb` (IR `copyn`); returns the destination; no call (D-144 choice 4) |
 | `__builtin_unreachable` | nothing (D-144 choice 5; 14k is to make it trap) |
+| `__builtin_trap` | `ud2` (the process gets SIGILL); code after it is still generated (D-144 choice 26) |
+| `__builtin_thread_pointer` | `movq %fs:0, %rax`: the word at the thread pointer holds its own address (psABI, "Thread-Local Storage") |
+| the six `__atomic_*` builtins | below, "Atomic builtins" |
 | `__builtin_va_start`, `va_arg`, `va_copy`, `va_end` | above |
 | `__builtin_offsetof` and the floating builtins | as before (14c, 14e) |
 
@@ -2558,6 +2575,53 @@ it as not a constant expression, where GCC folds it (D-144 choice 17).
 `__builtin_memcpy` and the `__builtin_ctz` family are what `main`'s new allocator
 (`sloplibc/src/malloc.c`, D-121) uses; their parsing and analysis were taken from the
 14b and 14c branches unchanged, so the coming merge finds them in place.
+
+### Atomic builtins
+
+Added 2026-12-19 (D-200). Each works on a naturally aligned integer of 1, 2, 4 or 8 bytes
+or on a pointer (§9 has the types and orders accepted). The address is in `%rcx`; `X` is
+`b`, `w`, `l` or `q`, and `A` and `D` the registers of that width of `%rax` and `%rdx`:
+
+| Builtin | Orders accepted | Code |
+|---|---|---|
+| `__atomic_load_n` | `RELAXED`, `ACQUIRE` | `movl (%rcx), %eax`, `movq (%rcx), %rax`, or `movsbl`, `movzbl`, `movswl`, `movzwl` `(%rcx), %eax` |
+| `__atomic_store_n` | `RELAXED`, `RELEASE` | `movX A, (%rcx)` |
+| `__atomic_exchange_n` | `RELAXED`, `ACQUIRE`, `RELEASE`, `ACQ_REL` | `xchgX A, (%rcx)` |
+| `__atomic_add_fetch` | the same four | `lock xaddX A, (%rcx)`, then the operand added to the old value again |
+| `__atomic_sub_fetch` | the same four | the operand negated first (`negl`, `negq`), then as `add_fetch` |
+| `__atomic_compare_exchange_n` (strong) | success: the same four; failure: `RELAXED`, `ACQUIRE`, not stronger than success | the expected value loaded into `A`, the desired one into `D`, `lock cmpxchgX D, (%rcx)`; the old value in `A` is compared with the expected one (`cmpl`/`cmpq`, `sete`), which is the result, and stored to `*expected` when they differ |
+
+An old value of 1 or 2 bytes is extended as its type says before it is used (`movsbl`,
+`movzbl`, `movswl`, `movzwl`), and a sum is reduced to the type, so the result wraps as the
+object does. `lock` and the instruction are one line.
+
+**Why one sequence is enough for every order** (Intel SDM Vol. 3, "Memory Ordering" and
+"Locked Atomic Operations"; x86-64 write-back memory):
+
+- *Atomicity.* A load or store of 1, 2, 4 or 8 bytes at its natural alignment is one access.
+  `xchg` with memory locks by itself, `xadd` and `cmpxchg` with the `lock` prefix.
+- *Acquire load, release store.* A load is not reordered with a later load or store, and a
+  store not with an earlier load or store. That is what `ACQUIRE` and `RELEASE` ask of a
+  `mov`. The one reordering the processor does, a store delayed past a later load from
+  another address, is allowed by both; only sequential consistency forbids it, which is why
+  `=` on an `_Atomic` object is `xchg` (§10) and why a `SEQ_CST` store could not be a `mov`.
+- *Read-modify-write.* No load or store crosses a locked instruction in either direction, so
+  it is `ACQ_REL` whatever was asked, and `RELAXED`, `ACQUIRE` and `RELEASE` ask for less
+  (D-144 choice 28). The same holds for both outcomes of `cmpxchg`, so the failure order
+  needs no code of its own.
+- *The compiler's side.* slopcc reorders nothing and removes nothing: each IR instruction
+  becomes its code in order, and no value stays in a register from one to the next.
+
+The IR keeps the order that was asked for: `load` and `store` marked `relaxed`, `acquire` or
+`release` beside `seq_cst`, and `xchg.N`, `xadd.N` and `cmpxchg.N` with their orders.
+
+**For the later sub-items.** 14k: an atomic access may get an address check before it, but
+the access itself stays one instruction, made once. 14l: no access with an order may be
+removed, duplicated, split, widened or merged, even when its result is unused. A later
+memory access may not move above an `acquire` (a load or read-modify-write), an earlier one
+not below a `release`, neither across `acq_rel` or `seq_cst`; `relaxed` ones may not swap
+when they may name the same object. A `lock` line is one instruction with its operands. The
+store to `*expected` happens only after a failed exchange.
 
 ### `__asm__`
 
@@ -2608,15 +2672,35 @@ operand, more operands than free registers, a memory
 operand when `%rcx` and `%rdi` are both operands. An unknown clobber is an error, as
 in GCC.
 
+**Thread-local and atomic operands** (2026-12-19, D-200). A thread-local object is an
+operand like any other: in a register through a load and a store, and as an `m` operand
+written `%fs:x@tpoff+N`, as GCC writes it. Such a text is a memory operand only where the
+segment counts: a template that takes its address (`leaq %0, %1`) would get the offset
+without the thread pointer, with GCC as with slopcc (D-144 choice 27). An `_Atomic` object
+as an operand is refused by the analysis (§9).
+
+**`__asm__` outside a function** (2026-12-19, D-200). The template is copied as it is, at its
+place in the source: no `%` substitution (a `%` is written once, unlike in a statement), no
+tab added, no line dropped; only a missing final newline is added. An empty template writes
+nothing. The text starts in `.text`, and slopcc names its own section again before whatever
+follows, so a section the template leaves open does not catch later code (D-144 choice 23).
+Refused: a template with a character outside ASCII or a NUL. Operands, qualifiers and
+other string prefixes are refused earlier (§5, §9). The one use in the sources is
+`tests/rust/optional-init.c`, whose lines `slopas` has to take as they are.
+
 ### IR additions
 
 `i128`; `pair` (two `i64` to `i128`), `hi` (the high half; `trunc` gives the low one),
 `umulw` (the 128-bit product of two `i64`), `clz`, `ctz`, `bswap`, `copyn` (copy a
-size held in a vreg), `vastart`, `asm` (its operands and their vregs). A `param`, an
+size held in a vreg), `vastart`, `asm` (its operands and their vregs). For the thread
+features: `xchg.N`, `xadd.N` and `cmpxchg.N` (`ORDER [FAILURE ORDER] [address], value` and
+for `cmpxchg` `, desired`; the result is the old value), the orders of `load` and `store`,
+`threadptr` and `trap`; a file-scope `__asm__` is a line `asm "..."` between the functions
+and objects. A `param`, an
 argument and a `ret` can be an aggregate (`[slotN] agg SIZE CLASSES`, `memory`,
 `x87`), a call to a variadic or unprototyped function is marked `(%al set)`, and a
-variadic function has the slot `(register save area)`. The hand-checked case is
-`tests/slopcc/codegen/ir-abi.c.in` with its `.ir` file.
+variadic function has the slot `(register save area)`. The hand-checked cases are
+`tests/slopcc/codegen/ir-abi.c.in` and `ir-atomic.c.in` with their `.ir` files.
 
 ### What slopcc emits: the additions of 14f
 
@@ -2630,6 +2714,14 @@ These are added to §10 "What slopcc emits" and §13's additions; nothing else i
 | `bsrq`, `bsfq` | `%rax, %rax` |
 | `bswapl` | `%eax` |
 | `bswapq` | `%rax` |
+| `lock xaddb`, `lock xaddw`, `lock xaddl`, `lock xaddq` | `%al`, `%ax`, `%eax`, `%rax`, then `(%rcx)` |
+| `lock cmpxchgb`, `lock cmpxchgw`, `lock cmpxchgl`, `lock cmpxchgq` | `%dl`, `%dx`, `%edx`, `%rdx`, then `(%rcx)` |
+| `xchgb`, `xchgw`, `xchgl`, `xchgq` | as in §10, now also with `(%rcx)` for the builtin |
+| `ud2` | none |
+| `movq` | also `%fs:0, %rax` alone, for `__builtin_thread_pointer` (§10 has it before `addq $x@tpoff, %rax`) |
+
+`lock` is written on the line of its instruction, separated by one space; the operands
+follow after a tab.
 
 Small copies (D-144 choice 15) use only forms of §10: `movq M, %rax` and `movq %rax, M`,
 `movl M, %eax` and `movl %eax, M`, `movzwl M, %eax` with `movw %ax, M`, `movzbl M, %eax`
@@ -2642,7 +2734,9 @@ in both directions (register save area, structure eightbytes, `%xmm1` results),
 8(%rdi)`/`16(%rdi)` (`va_start`), `rep movsb`, `movl $N, %eax` for `%al`, and the x87
 loads and stores of §13.
 
-**`__asm__` lines** are the only lines outside this format: a tab, then one line of the
+**`__asm__` lines** and the text of an `__asm__` outside a function (copied as written,
+after a `.text` line when another section was open) are the only lines outside this
+format. Of a statement: a tab, then one line of the
 template without its leading blanks (spaces may separate the operands), with each
 operand reference replaced by its register or memory
 operand (a memory operand has one of the forms of §10). For Slopinux's sources these
@@ -2659,7 +2753,9 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `structures or unions aligned to more than 16 bytes passed or returned by value (no Slopinux source uses them)` | a parameter, argument or result |
 | `__builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)` | the call |
 | the `__asm__` refusals of the section above (each with its own text) | the statement |
-| `automatic objects aligned to more than 16 bytes`, `_Thread_local objects (no Slopinux source uses them)` | as in 14d (D-140; `_Thread_local` stays unsupported by the owners' decision) |
+| `automatic objects aligned to more than 16 bytes` | as in 14d (D-140) |
+| `an __asm__ template with characters outside ASCII` | an `__asm__` in or outside a function |
+| the uses of `_Atomic` and of the `__atomic_*` builtins that no source has (`++` and compound assignment, atomic pointers and floating types, atomic `__asm__` operands, the orders `SEQ_CST` and `CONSUME`, weak compare-exchange, ...) | by the analysis, §9 "Not done in 14c" (D-200) |
 | a NaN with a payload | as in 14e |
 
 ### Tests
@@ -2671,6 +2767,7 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `slopcc-libc-math` | `tests/slopcc/libc_math.py`: 14e's second acceptance test. sloplibc's maths and number formatting (every `sloplibc/src/math*.c`, `intmath.c`, `printf.c`, `printf-float.c`: 13 sources) compiled by slopcc replace GCC's objects in a copy of `libsloplibc.a`; libc-test is linked against it twice (its own objects by GCC, and with its float, math, mtrans and printf parts compiled by slopcc too) and must pass like `libc-test.sh`'s default run |
 | `slopcc-codegen-test` | gains `ir-abi`; the lifted refusals are replaced by the remaining ones (`struct-aligned-32-by-value`, `overflow-builtin-int128`, `asm-operands`, since the review round `asm-x87-clobbers`, and for the owners' decision of 2026-12-13 `asm-narrow-address-register`: 32-, 16- and 8-bit operands as base, as index, named, `+`, a fixed register and a matching input); the choice checks pin the accepted neighbours (64-bit and pointer operands in the same templates, narrow operands outside parentheses, an `m` operand, literal `(%%ecx)`); the choice checks pin the template lines and the small copies (8, 14, 15 and 17 bytes, a variable size, structures of 16 and 17 bytes) |
 | `slopcc-codegen-fuzz` | gains an ABI section per program (below) |
+| the thread features (2026-12-19, D-200) | `slopcc-run-test` gains `atomics` with `atomics.gcc.c.in` (every builtin on every integer type of 1 to 8 bytes and on object and function pointers, with every accepted order, against the same operation on plain integers: results, stored values, wrap-around, the bytes around the object, both outcomes of a compare-exchange; then four threads, two of them running GCC's code, on the same objects: counters of each width whose results must all differ, a spin lock, a compare-exchange loop, a reference count, a release and acquire handover), `trap` (SIGILL) and `threadabi` with `threadabi.gcc.c.in` (thread-local objects and structures with atomic members by value, variadic, as `__int128`, in builtins and `__asm__` operands, across both compilers and in a second thread; `__builtin_thread_pointer`; functions, data and a thread-local object defined by `__asm__` outside functions). `slopcc-codegen-test` gains `ir-atomic`, the exact instruction of every builtin, width and order, the text and place of file-scope `__asm__`, and the refusals above. `slopcc-codegen-fuzz` gains an atomic section per program (below) |
 | `slopcc-sema-test` | the `__builtin_memcpy` and ctz cases are the 14c branch's, which 14f's branch first took over by cherry-pick and now has through the merge of the 14e branch; the review round adds `switch-duplicates-int128` (duplicate labels found on all 128 bits, labels equal in the low half accepted; 14c's analysis already did this, no change to it) |
 
 **The fuzzer's ABI section** (`tests/slopcc/codegen_fuzz.py`, class `AbiSection`, its
@@ -2686,7 +2783,23 @@ generated: GCC compiles them into libgcc calls (`__udivmodti4`, `__floattidf`, .
 which no Slopinux program may link; for the same reason the GCC build of `run/int128`
 uses plain reference implementations of these operations (`#ifndef RUNTEST_SLOPCC`).
 
+**The fuzzer's atomic section** (class `AtomicSection`, 2026-12-19): a second program text
+per program from its own random stream, with static, thread-local and member objects of
+every type the builtins take and sequences of the six builtins with random accepted
+orders, operands and expected values, hashed and compared with GCC's. It runs one thread;
+contention is the run test's.
+
+**What the tests cannot show.** With `lock` removed from `xadd` the contended counters of
+`atomics` fail, and with `xchg` replaced by three `mov`s its lock does. With `lock` removed
+from `cmpxchg` the program still passes in the container, where the x86-64 code is
+emulated; only the instruction check of `slopcc-codegen-test` catches that one. The order of
+plain loads and stores is the processor's, so no test of ours tells an acquire load from a
+relaxed one: both are the same `mov`.
+
 ### Real sources
+
+On 2026-12-19, with `main`'s thread library merged: **362 runs, 362 compiled and assembled
+(2,183,563 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
 
 `slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
 `main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the

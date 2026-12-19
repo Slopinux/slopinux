@@ -948,8 +948,8 @@ reserved for the compiler; D-113 explains).*
 
 - **Date:** 2026-12-13 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095, D-140 and D-143: the System V x86-64 ABI, no libgcc, no
-  `memcpy`/`memset` calls introduced by the compiler, `_Thread_local` unsupported,
-  function sizes unchanged, the contract with the assembler of README §10); the
+  `memcpy`/`memset` calls introduced by the compiler, `_Thread_local` unsupported
+  (replaced on 2026-12-19 by D-200: items 23-28 below), function sizes unchanged, the contract with the assembler of README §10); the
   numbered choices below are the agent's and await the owners.
 - **Problem:** sub-item 14f must compile variadic definitions and calls, structures and
   unions passed and returned by value (interoperating with GCC both ways), the rest of
@@ -1122,6 +1122,39 @@ reserved for the compiler; D-113 explains).*
       behaviour, C17 6.5.5p5; `run/int128` checks it in a child process). Alternatives:
       (a) as now; (b) let a zero divisor run the long division (a quotient of all
       ones, no fault).
+
+  *Added 2026-12-19 for the thread features (D-200), the agent's choices, awaiting the
+  owners (the owners decided which features; these are the details left open):*
+
+  23. **The text of an `__asm__` outside a function starts in `.text`, is copied unchanged
+      at its place in the source, and slopcc names its section again after it.** So the
+      text does not depend on what stands before it, and a section it leaves open does not
+      catch later code. GCC 16.2.1 at `-O2` writes all such texts first, before any
+      function, and puts later code into whatever section they leave open. A character
+      outside ASCII or a NUL is refused. Alternatives: (a) as now; (b) GCC's order and no
+      section line after the text.
+  24. **`__atomic_compare_exchange_n` finds its result by comparing** the value `cmpxchg`
+      left in `%rax` with the expected one, instead of reading the zero flag: the two
+      always agree, and the IR instruction has one result. Alternatives: (a) as now; (b) an
+      instruction with two results, `sete` directly after `cmpxchg` (two instructions
+      fewer).
+  25. **`__atomic_add_fetch` and `__atomic_sub_fetch` are always `lock xadd`**, also when
+      the result is not used. Alternatives: (a) as now; (b) `lock add` and `lock sub` for an
+      unused result, as GCC writes (one instruction, more forms in the contract; 14l can
+      still do it).
+  26. **`__builtin_trap` is `ud2`, and the code after it is generated like any other.**
+      The IR's `trap` does not end a block, so a function that ends in one still has its
+      return code. Alternatives: (a) as now; (b) end the block there, as GCC, which treats
+      the builtin as not returning.
+  27. **A thread-local `m` operand of an `__asm__` statement is written `%fs:x@tpoff+N`**,
+      as GCC writes it. A template that takes the operand's address instead of accessing it
+      gets a wrong value without a diagnostic, as with GCC; slopcc does not read templates.
+      No source has such an operand. Alternatives: (a) as now; (b) compute the address into
+      a register first, `(%rcx)`, which is right for such a template too; (c) refuse it.
+  28. **The same instructions for every accepted memory order**, because the x86-64 ones
+      are already as strong as `ACQ_REL` (README §14 "Atomic builtins"); the IR keeps the
+      order that was asked for, for 14l. GCC 16.2.1 writes the same. Alternatives: (a) as
+      now; (b) drop the order in the analysis.
 
   *Known property and open question for the owners (recorded 2026-12-13, from the
   review of the later sub-items; no code change):* **a 128-bit shift branches on its
