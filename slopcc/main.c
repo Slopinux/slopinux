@@ -15,7 +15,7 @@
  * -U   #undef name
  * -o   write the output to a file instead of standard output
  *
- * A file whose name ends in ".S" is assembly source (D-201): __ASSEMBLER__ is
+ * A file whose name ends in ".S" is assembly source (D-214): __ASSEMBLER__ is
  * predefined and '$' may stand directly before a name or number (lex.c), also in the
  * files it includes.
  *

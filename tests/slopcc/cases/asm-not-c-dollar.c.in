@@ -1,4 +1,4 @@
-/* A .S file included from C source is read as C (D-201). */
+/* A .S file included from C source is read as C (D-214). */
 #define N 56
 #include "inc/dollar.h"
 #include "inc/dollar.S"

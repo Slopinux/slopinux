@@ -1,5 +1,5 @@
 /* A literal with a prefix that macro replacement puts directly after a '$' is refused like
-   $L"x" written directly (D-201). White space around an empty argument or macro inside
+   $L"x" written directly (D-214). White space around an empty argument or macro inside
    another macro is not seen, so the last three are refused too; GCC writes "a $56". */
 #define G(x) x
 #define N 56

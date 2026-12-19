@@ -693,9 +693,21 @@ static void *read_bob(void *arg)
     return fresh ? arg : NULL;
 }
 
-static void *read_oversized_line(void *arg)
+static void *read_oversized_passwd(void *arg)
 {
     return slop_getpwnam_file(PASSWD_FILE, "alice") == NULL && errno == EOVERFLOW
+               ? arg : NULL;
+}
+
+static void *read_oversized_group(void *arg)
+{
+    return slop_getgrgid_file(GROUP_FILE, 0) == NULL && errno == EOVERFLOW
+               ? arg : NULL;
+}
+
+static void *read_oversized_shadow(void *arg)
+{
+    return slop_getspnam_file(SHADOW_FILE, "alice") == NULL && errno == EOVERFLOW
                ? arg : NULL;
 }
 
@@ -725,11 +737,18 @@ static void test_reader_isolation(void)
            "userdb: worker preserves creator diagnostic");
 
     if (libc_test_malloc_limited) {
-        /* More than the 32 MiB address-space limit if failed lookups leak. */
-        int ok = write_repeated(PASSWD_FILE, 'x', 1024 * 1024) == 0;
+        /* Each database has its own thread-local buffer. 40 workers of one kind leak
+         * more than the 32 MiB address-space limit if its cleanup free is missing. */
+        int ok = write_repeated(PASSWD_FILE, 'x', 1024 * 1024) == 0 &&
+                 write_repeated(GROUP_FILE, 'x', 1024 * 1024) == 0 &&
+                 write_repeated(SHADOW_FILE, 'x', 1024 * 1024) == 0;
         for (int i = 0; ok && i < 40; i++)
-            ok = run_reader(read_oversized_line);
-        expect(ok, "userdb: worker exit releases file storage even after parse failure");
+            ok = run_reader(read_oversized_passwd);
+        for (int i = 0; ok && i < 40; i++)
+            ok = run_reader(read_oversized_group);
+        for (int i = 0; ok && i < 40; i++)
+            ok = run_reader(read_oversized_shadow);
+        expect(ok, "userdb: worker exit releases passwd, group and shadow storage after parse failure");
     }
 }
 

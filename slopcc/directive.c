@@ -949,7 +949,7 @@ int pp_push_command_line(struct pp *pp, const char *text, size_t len)
 /* The predefined macros; pushed after the main file and the options, so read first. */
 int pp_push_predefined(struct pp *pp)
 {
-    static const char assembly[] = "#define __ASSEMBLER__ 1\n"; /* as GCC does (D-201) */
+    static const char assembly[] = "#define __ASSEMBLER__ 1\n"; /* as GCC does (D-214) */
 
     if (pp->assembly &&
         pp_push_buffer(pp, "<built-in>", "", assembly, sizeof assembly - 1, 1) < 0)

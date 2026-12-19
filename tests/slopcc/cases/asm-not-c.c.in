@@ -1,2 +1,2 @@
-/* __ASSEMBLER__ is not defined in C source (D-201). */
+/* __ASSEMBLER__ is not defined in C source (D-214). */
 #include "inc/mode.h"

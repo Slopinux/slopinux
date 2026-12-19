@@ -1,4 +1,4 @@
-/* Assembly source (the name ends in .S, D-201): a '$' directly before a name or number is
+/* Assembly source (the name ends in .S, D-214): a '$' directly before a name or number is
    a token of its own and the name is macro-replaced, with no space in between. */
 #define N 56
 #define L 56L
