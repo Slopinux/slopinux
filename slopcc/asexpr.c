@@ -108,6 +108,7 @@ static int need_const(struct as *as, const struct as_value *a, const struct as_v
     return 0;
 }
 
+/* A number, or one with the suffix L, as sloplibc's headers write system call numbers. */
 static int number(struct as *as, const char **p, struct as_value *out)
 {
     const char *s = *p;
@@ -152,6 +153,8 @@ static int number(struct as *as, const char **p, struct as_value *out)
         as_error(as, "hexadecimal number without digits");
         return -1;
     }
+    if (*s == 'L')
+        s++;
     if (as_is_symchar((unsigned char)*s)) {
         as_error(as, "invalid character '%c' after a number", *s);
         return -1;

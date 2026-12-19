@@ -1,0 +1,7 @@
+FILE:2: error: invalid character 'l' after a number
+FILE:3: error: invalid character 'U' after a number
+FILE:4: error: invalid character 'U' after a number
+FILE:5: error: invalid character 'L' after a number
+FILE:6: error: invalid character 'x' after a number
+FILE:7: error: invalid character '2' after a number
+FILE:8: error: hexadecimal number without digits

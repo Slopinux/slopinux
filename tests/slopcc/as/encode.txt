@@ -334,3 +334,10 @@ psrlw $255, %xmm1            | 66 0f 71 d1 ff
 shlb $-1, %cl                | c0 e1 ff
 shufps $-1, %xmm1, %xmm2     | 0f c6 d1 ff
 pshufd $-128, %xmm1, %xmm2   | 66 0f 70 d1 80
+
+# the integer suffix L, which the system call numbers of slop_syscall.h have
+mov $11L, %eax               | b8 0b 00 00 00
+movl $0x1fL, %ecx            | b9 1f 00 00 00
+movb $017L, %al              | b0 0f
+movq -8L(%rbp), %rax         | 48 8b 45 f8
+addq $(1L<<12)-1L, %rdi      | 48 81 c7 ff 0f 00 00
