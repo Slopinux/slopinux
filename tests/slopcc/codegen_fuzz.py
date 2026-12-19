@@ -63,7 +63,10 @@ is exact). How the rest is kept defined or unobservable:
     C17 F.9.2 give +0.0 (slopcc does; README §13), also when the zero is a constant
     expression such as `-(double)-0.0L`: a subtraction whose left operand is a
     constant expression goes through a helper (fsub_f, fsub_d, fsub_l) that reads that
-    operand back from a volatile object, which GCC cannot fold. A division goes through a helper that does not divide by zero (`/=`
+    operand back from a volatile object, which GCC cannot fold. It computes `0.0 + -x`,
+    `-x - -0.0` and `0.0 + x * -1.0` the same way, so the constant operand of an
+    addition, or the constant subtracted, is read from a volatile object (fvol_f, fvol_d,
+    fvol_l) when the other operand contains a minus sign. A division goes through a helper that does not divide by zero (`/=`
     only when the divisor is not zero), so the sign of an infinity does not depend on
     the sign of a zero.
 
@@ -254,6 +257,11 @@ static long double fsub_l(long double a, long double b)
 
     return v - b;
 }
+
+/* a constant added to or subtracted from a value that may be a negated +0 */
+static float fvol_f(float a) { volatile float v = a; return v; }
+static double fvol_d(double a) { volatile double v = a; return v; }
+static long double fvol_l(long double a) { volatile long double v = a; return v; }
 
 /* a floating value converted to an integer type when its integral part is in range */
 #define F2I(NAME, FT, IT, LO, HI) \
@@ -835,6 +843,10 @@ class Prog:
                 return "fdiv_%s(%s, %s)" % (FLETTER[t], a, b), t
             if op == "-" and constant(a):
                 return "fsub_%s(%s, %s)" % (FLETTER[t], a, b), t
+            if op == "+" and constant(a) and not constant(b) and "-" in b:
+                a = "fvol_%s(%s)" % (FLETTER[t], a)
+            elif op in "+-" and constant(b) and not constant(a) and "-" in a:
+                b = "fvol_%s(%s)" % (FLETTER[t], b)
             return "(%s %s %s)" % (a, op, b), t
         if k < 0.55:
             a, ta = self.fexpr(env, depth - 1)

@@ -2303,7 +2303,12 @@ confirmed from GCC's `-O0` assembly, an `xorpd` sign flip, for `float`, `double`
 the zero is a constant expression (`-(double)-0.0L - k`, seen in the same program). So a
 subtraction whose left operand is a constant expression (no identifier but type names
 and builtins) goes through a helper, `fsub_f`, `fsub_d` or `fsub_l`, that reads it back
-from a volatile object, which GCC cannot fold. Until the second review round zeros were
+from a volatile object, which GCC cannot fold. It also folds `0.0 + -x`, `-x - -0.0` and
+`0.0 + x * -1.0` with such an `x` that way, at `-O0` and `-O2` (found 2026-12-19 by seed 14,
+program 5702, `(0xfa.4e801fp9 < 2.0f) + (-((double)x6))` with `x6` 0: GCC `-0.0`, slopcc
+`+0.0`, right for rounding to nearest), so a constant added, or subtracted, is read through
+`fvol_f`, `fvol_d` or `fvol_l` when the other operand contains a minus sign. Until the
+second review round zeros were
 hashed as one value and `signbit` was not asked of a zero, which hid every zero-sign
 error: a mutant whose `double` negation of ±0 gives +0 passes 1,000 programs (seed 14)
 with the old rules and fails 9 of their 10 units with the new ones. The NaN rule is

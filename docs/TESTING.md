@@ -670,7 +670,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   conversion to an integer type are guarded against, `signbit` is asked only of
   values that are not NaNs, and a subtraction whose left operand is a constant
   expression goes through a helper with a volatile object (GCC 16.2.1 turns `0.0 - x`
-  into `-x`, which gives the wrong zero). When slopcc and GCC `-O2` differ, the unit is
+  into `-x`, which gives the wrong zero), as does a constant added to or subtracted from
+  an operand with a minus sign. When slopcc and GCC `-O2` differ, the unit is
   built again by GCC `-O0` with the undefined-behaviour sanitizer trapping: if it agrees
   with slopcc in every line and every differing program is in the fuzzer's table of
   known GCC `-O2` disagreements (seed 14 programs 629 and 4570, a Rosetta-only
