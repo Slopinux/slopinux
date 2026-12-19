@@ -11,9 +11,10 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,613 items
 of the sources and 478 of the cases equal to GCC's, 220 wrong programs rejected by both),
 `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
-`slopcc-parse-test` (448), `slopcc-parse` (347 runs, 71,706 types), `slopcc-parse-fuzz`
-(12,000 inputs), `slopcc-test` (340), `slopcc-diff` (343 runs), `object-deps-test`,
-`decisions-check`, `-fanalyzer` on the changed analysis sources. Not run locally: the full
+`slopcc-parse-test` (448), `slopcc-parse` (347 runs, 71,708 types), `slopcc-parse-fuzz`
+(12,000 inputs), `object-deps-test`, `decisions-check`, `-fanalyzer` on the changed
+analysis sources; `slopcc-test` (340) and `slopcc-diff` (343 runs) before the review
+fixes, which do not touch the preprocessor. Not run locally: the full
 `make check` and `make run-tests` (CI). Code generation is not part of this branch.
 
 **slopcc parser reads the thread features (branch `stage8-14b-slopcc-parser`, D-200,
