@@ -638,6 +638,43 @@ def test_write_resolv():
             locked.chmod(0o700)
 
 
+def test_config_nameservers():
+    """The configured nameservers that `slopnet dhcp` restores when its lease ends or
+    the client stops (issue #138)."""
+    def read_nameservers(directory):
+        result = subprocess.run([str(PARSER_TEST), "config-nameservers", str(directory)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        return (result.returncode, result.stdout.decode(errors="replace").splitlines(),
+                result.stderr.decode(errors="replace"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code, lines, err = read_nameservers(tmp)
+        check("config nameservers with no files are empty",
+              code == 0 and lines == [] and err == "", f"{code} {lines!r} {err!r}")
+        code, lines, err = read_nameservers(Path(tmp) / "missing")
+        check("config nameservers with no directory are empty",
+              code == 0 and lines == [] and err == "", f"{code} {lines!r} {err!r}")
+        write_conf(tmp, "eth0.conf", "method = dhcp\nnameserver = 10.0.2.4\n")
+        write_conf(tmp, "eth1.conf", "nameserver = 2001:db8::53\n"
+                                     "nameserver = 10.0.2.5\n")
+        code, lines, err = read_nameservers(tmp)
+        check("config nameservers are returned in file and line order",
+              code == 0 and lines == ["10.0.2.4", "2001:db8::53", "10.0.2.5"] and err == "",
+              f"{code} {lines!r} {err!r}")
+    with tempfile.TemporaryDirectory() as tmp:
+        write_conf(tmp, "eth0.conf", "nameserver = not-an-address\n")
+        code, lines, err = read_nameservers(tmp)
+        check("a malformed configured nameserver is refused",
+              code == 1 and lines == [] and "not an address" in err,
+              f"{code} {lines!r} {err!r}")
+    with tempfile.TemporaryDirectory() as tmp:
+        write_conf(tmp, "eth0.conf", "nameserver = 10.0.2.4\n" * 4)
+        code, lines, err = read_nameservers(tmp)
+        check("more than three configured nameservers are refused",
+              code == 1 and lines == [] and "more than 3 nameservers" in err,
+              f"{code} {lines!r} {err!r}")
+
+
 def test_unprivileged():
     # Every case below would change the host's network if the kernel allowed it, so
     # they run only when it cannot: not root, and no CAP_NET_ADMIN (issue #84).
@@ -678,6 +715,7 @@ def main():
     test_check()
     test_dhcp_args()
     test_write_resolv()
+    test_config_nameservers()
     test_unprivileged()
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

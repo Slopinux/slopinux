@@ -218,7 +218,8 @@ run_fake_qemu() {
         BUILD="$TMP/fake-build-$name" KERNEL="$fake_kernel" INITRAMFS="$initramfs" \
         TIMEOUT=5 PYTHON="$PYTHON" BANNER="slopinit-selftest: PASS" \
         BANNER_PREFIX="[selftest] " BANNER_WHOLE=1 \
-        FAIL_PATTERN="slopinit-selftest: FAIL" EXPECT=poweroff \
+        FAIL_PATTERN="slopinit-selftest: FAIL" \
+        UNEXPECTED_PATTERN="slopinit: umount " EXPECT=poweroff \
         scripts/run-qemu.sh test >>"$log" 2>&1
     status=$?
     echo "fake-qemu $name: exit $status" >>"$log"
@@ -228,17 +229,55 @@ run_fake_qemu() {
     r=$(ls "$TMP/fake-build-$name"/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
     if [ -z "$r" ]; then
         fail "fake-qemu $name: no report"
-    elif [ "$expected_status" -eq 0 ]; then
-        grep -qx 'result: PASS' "$r" || fail "fake-qemu $name: report is not PASS"
     else
-        grep -qx 'result: FAIL' "$r" || fail "fake-qemu $name: report is not FAIL"
-        grep -qx 'failure lines: 2' "$r" ||
-            fail "fake-qemu $name: FAIL line count is not 2"
+        grep -qx 'unexpected lines: 0' "$r" ||
+            fail "fake-qemu $name: report counts unexpected lines"
+        if [ "$expected_status" -eq 0 ]; then
+            grep -qx 'result: PASS' "$r" || fail "fake-qemu $name: report is not PASS"
+        else
+            grep -qx 'result: FAIL' "$r" || fail "fake-qemu $name: report is not FAIL"
+            grep -qx 'failure lines: 2' "$r" ||
+                fail "fake-qemu $name: FAIL line count is not 2"
+        fi
     fi
 }
 
 run_fake_qemu fail "$fake_fail" 1
 run_fake_qemu pass "$fake_pass" 0
+
+# An unexpected log line fails even when the banner and poweroff are present.
+fake_unexpected=$TMP/fake-unexpected.log
+{
+    echo "[selftest] slopinit-selftest: PASS"
+    echo "slopinit: umount /dev failed: errno 16"
+    echo "reboot: Power down"
+} >"$fake_unexpected"
+cases=$((cases + 1))
+env PATH="$fake_bin:$PATH" FAKE_QEMU_LOG="$fake_unexpected" \
+    BUILD="$TMP/fake-build-unexpected" KERNEL="$fake_kernel" \
+    INITRAMFS="$initramfs" TIMEOUT=5 PYTHON="$PYTHON" \
+    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+    UNEXPECTED_PATTERN="slopinit: umount " EXPECT=poweroff \
+    scripts/run-qemu.sh test >>"$log" 2>&1
+status=$?
+echo "fake-qemu unexpected: exit $status" >>"$log"
+if [ "$status" -ne 1 ]; then
+    fail "fake-qemu unexpected: exit $status, expected 1"
+fi
+r=$(ls "$TMP/fake-build-unexpected"/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
+if [ -z "$r" ]; then
+    fail "fake-qemu unexpected: no report"
+else
+    grep -qx 'result: FAIL' "$r" ||
+        fail "fake-qemu unexpected: report is not FAIL"
+    grep -qx 'unexpected pattern: slopinit: umount ' "$r" ||
+        fail "fake-qemu unexpected: report does not name the pattern"
+    grep -qx 'unexpected lines: 1' "$r" ||
+        fail "fake-qemu unexpected: report does not count 1 unexpected line"
+    grep -qx 'reason: serial log contains an unexpected line' "$r" ||
+        fail "fake-qemu unexpected: report does not give the unexpected-line reason"
+fi
 
 # Accelerator selection (D-081). This host may have no KVM, so QEMU_KVM_DEVICE
 # points the selection at stand-ins: /dev/null is a character device everyone may
@@ -398,7 +437,7 @@ fi
 {
     echo "test: QEMU runner kernel handling (no boot)"
     echo "when: $stamp"
-    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL and accept a final PASS; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, the qemu-timing line in the report and on the console, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
+    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL, accept a final PASS, and reject an UNEXPECTED_PATTERN line while recording zero unexpected lines otherwise; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, the qemu-timing line in the report and on the console, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

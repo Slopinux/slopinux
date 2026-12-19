@@ -61,6 +61,34 @@ def check(ok, what):
     assert ok, what
 
 
+def remove_tree(path):
+    # Unlink needs write access to the parent, not the file. Only change
+    # opened directories, never a hard-linked file or a symlink target.
+    for _, _, _, fd in os.fwalk(path, follow_symlinks=False):
+        os.fchmod(fd, 0o700)
+    shutil.rmtree(path)
+
+
+def cleanup_test():
+    # Model a previous unpack. Neither link may change the surviving target.
+    target = scratch / "target"
+    target.mkdir()
+    witness = target / "file"
+    witness.write_bytes(b"keep")
+    locked = scratch / "previous" / "locked"
+    locked.mkdir(parents=True)
+    os.link(witness, locked / "inside")
+    (locked / "link").symlink_to("../../target")
+    witness.chmod(0o444)
+    target.chmod(0o555)
+    locked.chmod(0o500)
+    remove_tree(locked.parent)
+    check(not locked.parent.exists() and stat.S_IMODE(target.stat().st_mode) == 0o555
+          and stat.S_IMODE(witness.stat().st_mode) == 0o444 and witness.read_bytes() == b"keep",
+          "cleanup removes a locked tree without changing linked targets")
+    remove_tree(target)
+
+
 # ------------------------------------------------------------------ archives
 
 def make_tar(members, fmt=tarfile.PAX_FORMAT, pax_headers=None, encoding="utf-8"):
@@ -522,8 +550,9 @@ try:
     if not probe.exists():
         raise SystemExit(f"spam-archive: FAIL: {probe} is missing; run 'make spam-archive-run'")
     if scratch.exists():
-        shutil.rmtree(scratch, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
+        remove_tree(scratch)
     scratch.mkdir(parents=True)
+    cleanup_test()
     archive_tests()
     link_cost_tests()
     patch_tests()

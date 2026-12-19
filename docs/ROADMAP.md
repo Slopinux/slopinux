@@ -435,8 +435,8 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 8 | Phase 4 — user and system scopes, profiles | implemented 2026-12-06 (D-093; user scope with `~/.local/bin` links, system scope in `/var/lib/spam` on the login `PATH`, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | part 1 implemented 2026-12-06 (D-091: metadata library); part 2 implemented 2026-12-07 (D-114: `repo add/list/remove/update`, `update`, `search`, `info`, `install NAME` from signed local repositories with dependencies, package cache; criterion 7's local-repository half and criterion 9 through the commands, local evidence in STATUS.md, full `make check`/`run-tests` on CI); part 3 implemented 2026-12-07 (D-116: `repo create/publish/sign/rotate-key`, `spam key generate`; criterion 7's local half and criterion 9 with repositories made by the real commands, local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | part 1 implemented 2026-12-06 (D-092: the HTTP/1.1 download library, PR #111); part 2 implemented 2026-12-07 (D-118: `http://` repositories in `repo add`/`update`/`install`, `--mirror`, 5 parallel downloads, progress on a terminal; criterion 7's HTTP half in `run-test-spam-http`, criterion 9 over HTTP; local evidence in STATUS.md, full `make check`/`run-tests` on CI); `https://` repositories with #13 part 6 (D-120) |
-| 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | implemented, not merged: the build sandbox (D-112), source archives and patches (D-129), recipes with `spam build`/`spam package` and the build cache (D-133), build dependencies from repositories (D-139); combined with #12 on `stage8-11-12-spam`; not built: `install --build NAME`, `https://` recipe sources, seccomp in the sandbox, cross-compilation (`x86_64` only) |
-| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | implemented, not merged: the seven parts (history, rollback and clean D-131; `outdated`/`upgrade` D-134; lockfiles and export/import D-135; configuration D-132; `doctor` and `env shell` D-136; completion and metapackages D-137; `cache clean` D-138) combined on `stage8-12-management`, then with #11 on `stage8-11-12-spam`; `cache clean` does not remove build caches and `clean` keeps build-dependency store objects (agent's choices, D-138 and D-139); named groups postponed (D-137) |
+| 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | merged: the build sandbox (D-112), source archives and patches (D-129), recipes with `spam build`/`spam package` and the build cache (D-133), build dependencies from repositories (D-139); not built: `install --build NAME`, `https://` recipe sources, seccomp in the sandbox, cross-compilation (`x86_64` only) |
+| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | merged: history, rollback and clean D-131; `outdated`/`upgrade` D-134; lockfiles and export/import D-135; configuration D-132; `doctor` and `env shell` D-136; completion and metapackages D-137; `cache clean` D-138; `cache clean` does not remove build caches and `clean` keeps build-dependency store objects (agent's choices, D-138 and D-139); named groups postponed (D-137) |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | in progress: part 1, TLS primitives in slopcrypto, done 2026-12-06 (D-094); part 2, P-256 ECDH, ECDSA and RSA verification (D-110, PR #114); part 3, `sloptls/` X.509 parsing, chain validation and host names (D-115, stacked on #114); part 4, `sloptls/` TLS 1.3 record layer, key schedule and handshake against the RFC 8448 traces and `openssl s_server` (D-117, stacked on #123); part 5, `https://` in SPAM's download library (D-119, stacked on #125); part 6 implemented 2026-12-07 (D-120: `https://` repositories in the `spam repo` commands with `--ca FILE` stored per repository; criterion 11's system test `run-test-spam-https` and criterion 9 over HTTPS with results identical to local and `http://`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser) |
 
@@ -668,12 +668,212 @@ Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
    `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
    white-on-black text, host tests and a QMP glyph-pixel screenshot. A framebuffer
    terminal is optional and later.
-5. **G4 input/GUI:** keyboard raw mode, mouse/evdev, a compositor or desktop. Next
-   after G3; needs a separate owner decision.
+5. **G4 onwards:** owner requested input, composition, a simple WM, automation
+   and compatibility on 2026-12-16. See D-173 and the milestones below.
 
 Rules: the kernel provides drivers and framebuffer memory, not drawing. No third-party
 graphics library, no copied fonts, no direct VGA register or `0xB8000` access. Every
 phase has host and QEMU tests, an ELF audit and a decision entry.
+
+### Display session design (D-173)
+
+**First user story:** open two instances of a small counter, drag one over the
+other, increment the obscured one from Slopsh without stealing focus, close the
+front window and see the updated value. Kill either client: the other still
+responds. Exit the session to a usable text console. This is the first desktop
+acceptance test, not a claim about today's `run-gfx`.
+
+**Boundaries.** A small device supervisor owns VT restoration and the active
+seat (one keyboard/pointer group and output initially). Pass only the required
+device handles to the session, drop privileges before parsing clients. Revoke
+input/output on VT loss; never leave an input reader watching a login prompt.
+Keep the compositor, event routing and default WM in one event loop initially.
+The WM chooses placement, stacking and focus from events; it never draws into
+client buffers. Replace policy through this internal interface before considering
+a privileged external WM protocol. Applications draw locally with a small client
+library. Standard controls publish semantics automatically; custom canvases can
+publish actions without adopting a toolkit.
+
+#### Proposed native v1 contract (not frozen)
+
+- Local `AF_UNIX` `SOCK_SEQPACKET`, private session directory, peer credentials
+  and a session-issued connection. Do not equate a claimed application name or
+  a shared uid with authority. Prototype socket/descriptor support in sloplibc
+  first. No pointers, native C layouts or synchronous calls on the frame path.
+- One little-endian packet per message: `bytes:u32` (including header, 16–65536),
+  `opcode:u16`, `flags:u16` (zero in v1), `object:u32`, `serial:u32`. Object 0
+  is the connection; other IDs are connection-local, nonzero and never reused.
+  `HELLO(min,max,features)` → `WELCOME(version,features,limits)` or disconnect.
+  Correlate replies by serial; input serials are separately issued by the server.
+  Reject truncation, unexpected descriptors, illegal state transitions, stale
+  IDs and arithmetic overflow before mutating state. Close received handles on
+  every error. Disconnect only the offender on malformed messages.
+- `CREATE(top_level)` → `CONFIGURE(token,w,h,scale)`; `ATTACH(buffer)`,
+  `DAMAGE(local_rect)*`, optional `CONTROLS(revision,delta)` stage state.
+  `COMMIT(token,frame)` validates and latches all or none. First map and resize
+  require the latest configure token and full damage. Keep the old image until
+  a matching commit; stale sizes get a retry, never a blocking resize. `DESTROY`
+  or disconnect drops the subtree, captures and grants, exposing old bounds.
+- Start with two server-sized shared XRGB8888 buffers per surface, fixed extent
+  (verify shrink/grow seals before mapping), read-only compositor view. Validate
+  dimensions, stride, byte range and budget independently of the client. Never
+  read control data from mutable pixels. Producer must not write submitted pixels
+  until `RELEASE(buffer)`; a malicious producer can corrupt its own picture.
+  Keep the visible buffer until replaced or unmapped. Latest complete pending
+  frame wins; release superseded frames with `DISCARDED` and accumulate their
+  damage. `FRAME_READY` paces work; `PRESENTED` requires actual display feedback,
+  not just a copy to fbdev. Hidden clients retain state but need no animation tick.
+- Initial limits to measure: 32 windows/session, 8/client, 64 MiB buffers/client,
+  256 MiB/session, 64 damage rectangles/commit, 1024 controls/window and 256 KiB
+  queued output/client. Bound work per dispatch, coalesce motion between button
+  transitions, disconnect persistently stalled peers rather than blocking input.
+  Never silently drop key/button releases. Validate with two clients including
+  a non-reader and a client that dies with a staged commit.
+
+#### Frames and input
+
+Use the existing fbdev image for correctness first. Sleep on input, IPC and the
+next actual deadline. Batch changes once per frame. Damage both old and new
+footprints (including cursor); skip fully covered layers. Render into retained
+RAM and copy only changed spans to fbdev. Avoid reading from display memory.
+Measure before choosing merged rectangles vs tiles. At 1280×800 a full XRGB
+copy at 60 Hz alone writes 245.76 MB/s. Idle target: zero repaints and no timer
+wakeups. Moving a small cursor must not trigger full-screen redraws.
+
+For tear-free presentation probe DRM/KMS page flips and completion events on
+the QEMU driver. Track damage since each scanout buffer was last displayed or
+redraw it fully on unknown age. Never overwrite an in-flight buffer. Fall back
+explicitly to unsynchronised fbdev; do not promise vsync there. Defer alpha,
+GPU rendering and direct scanout until the opaque CPU path is measured.
+Benchmark a reproducible 10-second drag over eight overlapping windows plus
+idle and a stalled client, recording driver, KVM/TCG, CPU, pixels copied, missed
+refreshes, p50/p95/p99 compose and input-to-flip times. Initial KVM goal at
+1280×800/60 Hz: p95 compose under 8 ms, p95 input-to-flip under two refreshes.
+Report input-to-copy separately on fbdev. Timing is not a shared-CI pass gate.
+
+Route evdev events at report boundaries; recover from lost reports by resyncing
+or cancelling held state. Hit-test front to back. Press raises and focuses;
+capture drag until release even outside the window. Cancel on disconnect or VT
+switch. Reserve session shortcuts and decorations to the WM: title drag,
+edge resize, Alt-Tab, maximise/restore, close request and session exit. Separate
+physical keys from text input. Keep the pointer responsive if an app hangs.
+
+#### Automation by intent
+
+Slopsh commands in the graphics image, inside an authorised script session
+with one selected Counter (D-181; [launch examples](slopgfx/README.md#script-a-counter)):
+
+```sh
+slopui wait counter/main/increment --enabled --timeout-ms 2000
+slopui press counter/main/increment
+slopui wait counter/main/value --equals 1 --timeout-ms 2000
+```
+
+`inspect` lists permitted roles, stable IDs, states and actions. Names are for
+people; never select by translated label or screen location by default. Bind
+the script to a specific instance and window lifetime. Reject ambiguous matches.
+Each action carries the expected control generation and a request ID. Recheck
+existence, enabled state and grant at dispatch and in the client. The toolkit
+invokes the same handler as a physical press, returning `done`, `disabled`,
+`stale`, `denied` or `unsupported`. A timeout after dispatch means outcome
+unknown: no automatic repeat. Subscribe and snapshot atomically for `wait`;
+avoid polling and fixed sleeps. CLI exits nonzero on errors.
+
+Give scripts a revocable, expiring handle scoped to target, controls and verbs
+via a trusted session chooser, never a transferable secret in argv. Separate
+read, invoke, edit and window-management permissions. No password values,
+login, lock screen or permission dialogs. Revoke on lock, exit or target restart.
+For opaque legacy canvases, separately consented window-local input is a later
+fallback, visibly indicated and cancelled on geometry/focus change. Never derive
+global keyboard injection from permission to press one button.
+
+#### Compatibility ladder
+
+1. Provide a small software surface/event API, then a source adapter for
+   framebuffer-style programs. Port a real sample and compare pixels and input.
+   No direct `/dev/fb0` access for clients. Slopsh now runs in a native
+   terminal through a PTY (D-186).
+2. Prototype an isolated, original Wayland wire adapter for `wl_shm`, `xdg-shell`,
+   seat and frame callbacks. Test a simple external client in a separate Linux
+   test environment. Translate lifecycle and buffers, advertise only implemented
+   globals. No toolkit or Wayland library in the Slopinux image.
+3. For X11 begin with a per-application bridge for a documented subset (setup,
+   window/map, software image upload, expose, input and close). Isolate each
+   client's object space. Add extensions only against named app requirements.
+   Test malformed input and a bridge crash without losing the native session.
+4. For unmodified Linux apps needing glibc, toolkit libraries or GPU stacks,
+   prefer running them on a separate Linux host/VM. A companion there can send
+   per-window damage and receive scoped input; never forward native shared-memory
+   handles over a network. Prototype through a local test channel first. Remote
+   transport requires a separate threat review, authentication and explicit
+   approval. A display protocol alone provides neither binary compatibility
+   nor a semantic control tree; document those gaps per application.
+
+#### Delivery gates
+
+| Step | Evidence before moving on |
+|---|---|
+| G4a scene experiment (done) | Host reference pixels for clipping, stacking, movement, close, idle and damage overflow (`slopgfx/scene.c`) |
+| G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
+| G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
+| G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
+| G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with Slopsh. The wider toolkit and interactive grant chooser are future work |
+| G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
+| G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
+
+## Rust host workstream (owner request 2026-12-14)
+
+Target a native x86_64 Rust port using sloplibc. Measure progress with programs
+running in QEMU, rather than counting glibc symbols. Build on the development
+host first; producing Slopinux binaries and running the compiler on Slopinux
+are separate milestones.
+
+1. **Allocator (D-153):** share `posix_memalign` and `free` between C and Rust.
+   Gate: odd sizes, invalid and exhausted allocations, debug guards, over-aligned
+   `Box` and growing `Vec` on the existing `no_std` path.
+2. **Target contract and virtual memory:** select a Rust release for the port;
+   inventory its `std` platform calls, type layouts and link requirements against
+   Slopinux headers. [Static bridge contract](ARCHITECTURE.md#rust-host-workstream-initial-x86_64-contract):
+   Rust 1.96 reference, C/Rust layout comparison in `rust-test`. Memory subset
+   tested 2026-12-14: `mprotect`, page size from
+   auxv and Rust FFI, including a guarded mapping in a child and bad inputs.
+   Verify the upstream `std` call sites during item 5.
+3. **Thread runtime (R3 gate passed 2026-12-15 on `sloplibc-r3-complete`):**
+   initial-thread static ELF TLS tested 2026-12-14 (D-154).
+   C/Rust `errno` migrated to TLS (D-155, tested with two successive contexts).
+   Guarded worker start/join and concurrent TLS isolation tested with C and
+   Rust callbacks (D-156). Private futex locks and shared heap tested with
+   concurrent C and Rust allocations (D-157). Thread-specific keys and worker
+   destructors tested from C and Rust (D-158). Tokenizer and calendar results
+   are thread-local; zone conversions share a lock (D-159). Environment calls
+   are synchronized with retained lookup results (D-160). Account lookups and
+   diagnostics are per-thread (D-161). Stdio locks each stream and protects
+   the open list (D-162). Serialized exit handlers, static TLS destructors
+   (D-163) and public pthread lifecycle (D-164) tested from C and Rust FFI.
+   Gate passed in QEMU: concurrent allocations, isolated errors/TLS, teardown,
+   join contention, detached workers and repeated C/Rust thread lifecycles.
+4. **Unix interfaces (R4 gate passed 2026-12-15, D-165/166):** signal
+   handlers and alternate stacks, vectored and positional I/O, fork/execvp,
+   realpath and getaddrinfo. Host and KVM tests cover EINTR, restart, short
+   reads/writes and child status. See ARCHITECTURE for the selected subset.
+5. **Rust `std` (R5 opt-in core gate passed 2026-12-15, D-168):** built the
+   separate `x86_64-unknown-slopinux` sysroot from official rust-src 1.100.1
+   with `rust-port/` adapters and strict link-input audit. Dedicated QEMU guest
+   booted `println!`, threads, TLS destructors, `std::io::pipe`, files,
+   `Command`, stdio and TCP/UDP loopback. Still before distribution: assemble
+   and sign the SPAM package and run its package audit/removal acceptance gate.
+6. **Native compiler (R6 opt-in gate passed 2026-12-15, D-169):** built the
+   static-Cranelift native `rustc` 1.100.1 with the built-in
+   `x86_64-unknown-slopinux` target and the original `rust-port/rust-slopld.rs`
+   static linker from the checked source archive under `build/r6/`; packaged
+   it as the opt-in `rust` SPAM package with compressed target metadata,
+   native self-contained objects and a distinct package audit. The clean QEMU
+   guest installs and verifies the signed package as an ordinary user, compiles,
+   links and runs a `std` Rust program with the packaged `rustc`/`rust-slopld`,
+   removes the package and rechecks the base. The acceptance package uses a
+   deterministic test key and is not a distributed release. Proc macros, Cargo,
+   self-hosting, guest inline assembly (no packaged assembler) and a production
+   signing/licence release process remain later gates.
 
 ## Stage 10 — Complete distribution
 

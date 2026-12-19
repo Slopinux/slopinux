@@ -108,6 +108,9 @@ for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd \
 done
 for file in $extra_bins; do
     cp "$bin/$file" "$rootfs/bin/$file"
+    if [ "$file" = slopgfx ]; then
+        ln -s slopgfx "$rootfs/bin/slopui"
+    fi
 done
 cp tests/slopsh/smoke.sl "$rootfs/bin/slopsh-smoke"
 cp tests/slopsh/posix.sl "$rootfs/bin/slopsh-posix"
@@ -183,9 +186,45 @@ chmod 4755 "$rootfs/bin/passwd"
 if [ -e "$rootfs/etc/shadow" ]; then
     chmod 0600 "$rootfs/etc/shadow"
 fi
+set -- --device dev/console:600:5:1
 if [ -d "$rootfs/home" ]; then
     find "$rootfs/home" -type d -exec chmod 0755 {} +
     find "$rootfs/home" -type f -exec chmod 0644 {} +
+    chmod 0755 "$rootfs/home"
+    if [ ! -f "$rootfs/etc/passwd" ]; then
+        echo "make-slopinit-initramfs: missing staged /etc/passwd for home directories" >&2
+        exit 2
+    fi
+    for home in "$rootfs/home"/* "$rootfs/home"/.[!.]* "$rootfs/home"/..?*; do
+        if [ ! -d "$home" ] || [ -L "$home" ]; then
+            continue
+        fi
+        name=${home##*/}
+        case "$name" in
+            *:*)
+                echo "make-slopinit-initramfs: invalid home directory name: '$name'" >&2
+                exit 2
+                ;;
+        esac
+        found=0
+        owner_uid=
+        owner_gid=
+        while IFS=: read -r account password passwd_uid passwd_gid gecos homedir shell ||
+              [ -n "$account" ]; do
+            if [ "$account" = "$name" ]; then
+                owner_uid=$passwd_uid
+                owner_gid=$passwd_gid
+                found=1
+                break
+            fi
+        done < "$rootfs/etc/passwd"
+        if [ "$found" -ne 1 ]; then
+            echo "make-slopinit-initramfs: no passwd entry for home/$name" >&2
+            exit 2
+        fi
+        chmod 0700 "$home"
+        set -- "$@" --owner "home/$name:$owner_uid:$owner_gid"
+    done
 fi
 chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
 chmod 0644 "$rootfs/etc/passwd" "$rootfs/etc/group"
@@ -193,7 +232,6 @@ chmod 0600 "$rootfs/etc/slop/root-only"
 chmod 0644 "$rootfs/etc/slop/sloplog.conf"
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
-$python "$root/scripts/mkcpio.py" "$rootfs" "$work" \
-    --device dev/console:600:5:1
+$python "$root/scripts/mkcpio.py" "$rootfs" "$work" "$@"
 mv "$work" "$archive"
 trap - 0
