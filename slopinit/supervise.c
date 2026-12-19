@@ -466,6 +466,16 @@ static void child_drop_identity(struct service *svc)
 /* -fanalyzer does not model dup2 replacing the standard descriptors. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+static int open_service_tty(const struct service *svc)
+{
+    char path[16];
+
+    if (!svc->has_tty)
+        return slop_open_console_tty();
+    (void)snprintf(path, sizeof path, "/dev/%s", svc->tty);
+    return open(path, O_RDWR);
+}
+
 /*
  * Child side of a console = interactive unit: fds 0-2 are the selected tty. The child
  * becomes a new session leader, and PID 1 opened the primary console with O_NOCTTY, so
@@ -483,17 +493,39 @@ static void child_exec_interactive(struct service *svc)
     if (sigemptyset(&empty) != 0 ||
         sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
         child_fail(svc, "sigprocmask", errno);
-    if (svc->has_tty) {
-        char path[16];
+    console = open_service_tty(svc);
+    if (console < 0)
+        child_fail(svc, "open the console", errno);
+    /*
+     * Defense in depth for the console: explicitly hang up this session's controlling
+     * tty before reopening it. On the reviewed Linux kernel (7.3.7-zen1-1-zen,
+     * D-188), session-leader exit already hangs up the controlling tty, so the QEMU
+     * review saw inherited descriptors of surviving background and setsid descendants
+     * revoked after both logout and SIGKILL even with the pre-D-102 supervisor. This
+     * call does not fix a demonstrated pre-patch leak in those paths; it keeps the
+     * hangup local to the supervisor as defense in depth for other configurations or
+     * lifetime paths. vhangup leaves /dev/console opens alone, so PID 1's log
+     * descriptor survives. The hangup drops this session's controlling tty;
+     * reopening the tty without O_NOCTTY makes it the controlling terminal again.
+     * Setup failures end the child before exec (fail closed).
+     */
+    {
+        struct sigaction ignore;
+        struct sigaction previous;
 
-        (void)snprintf(path, sizeof path, "/dev/%s", svc->tty);
-        console = open(path, O_RDWR);
+        memset(&ignore, 0, sizeof ignore);
+        ignore.sa_handler = SIG_IGN;
+        if (sigaction(SIGHUP, &ignore, &previous) != 0)
+            child_fail(svc, "ignore SIGHUP for vhangup", errno);
+        if (vhangup() != 0)
+            child_fail(svc, "vhangup the console", errno);
+        if (close(console) != 0)
+            child_fail(svc, "close hung-up tty", errno);
+        console = open_service_tty(svc);
         if (console < 0)
-            child_fail(svc, "open the unit tty", errno);
-    } else {
-        console = slop_open_console_tty();
-        if (console < 0)
-            child_fail(svc, "open the console", errno);
+            child_fail(svc, "reopen the console", errno);
+        if (sigaction(SIGHUP, &previous, NULL) != 0)
+            child_fail(svc, "restore SIGHUP", errno);
     }
     if (dup2(console, 0) != 0)
         child_fail(svc, "dup2 console stdin", errno);

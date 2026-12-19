@@ -597,6 +597,20 @@ Common conventions every component follows. Expanded as components appear.
   sends it). `slopctl` is the client.
 - **Packages:** defined in Stage 8.
 
+The shared D-170 rule covers D-102 account-expiry and password-inactivity checks after
+password verification; forced password changes are not implemented. Interactive
+service startup explicitly hangs up and reopens the same selected tty as defense in depth
+(D-188): on the reviewed kernel, session-leader exit already revokes surviving
+descendants' tty descriptors after logout and SIGKILL, so this is not a
+demonstrated pre-patch exploit fix. The journal client escapes control/non-ASCII
+message bytes and literal backslashes and indents embedded newlines without
+changing stored payloads.
+
+D-103 mounts `/run` as tmpfs with mode 0755 and a capacity limit of 10% of RAM.
+Ordinary users cannot create entries in its root. A service requiring writable
+runtime state needs its own suitably owned subdirectory. Mount errors retain the
+existing log-and-continue behavior; this is not a fail-closed boot guarantee.
+
 ## 7. Filesystem layout (target)
 
 ```

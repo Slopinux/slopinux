@@ -255,8 +255,9 @@ int main(int argc, char **argv)
     setup_console();
     mount_one("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
     mount_one("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
-    /* A tmpfs root defaults to 1777; /run holds root-only state and must be 0755. */
-    mount_one("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+    /* Without mode= a tmpfs root is 1777: any user could fill /run or squat on the
+     * names root daemons create there. Root-only writes, and a size cap. */
+    mount_one("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=10%");
     mount_one("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL);
     if (chmod("/tmp", 01777) != 0)
         slop_log("slopinit: chmod /tmp failed: errno %d\n", errno);
