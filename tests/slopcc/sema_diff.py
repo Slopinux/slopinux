@@ -106,7 +106,11 @@ INT_VARS = ["vb", "vc", "vsc", "vuc", "vs", "vus", "vi", "vu", "vl", "vul", "vll
             "m2[1][2]", "abf[1].u31", "*pi", "*pci", "fi(1)", "EP1", "EN0",
             "vas", "vaul", "vaen", "vtl", "__atomic_load_n(&vuc, 2)",
             "__atomic_exchange_n(&vul, 1, 3)", "__atomic_add_fetch(pi, 1, 0)",
-            "__atomic_sub_fetch(&vs, 1L, 4)", "__atomic_compare_exchange_n(&vi, pi, 1, 0, 2, 0)"]
+            "__atomic_sub_fetch(&vs, 1L, 4)", "__atomic_compare_exchange_n(&vi, pi, 1, 0, 2, 0)",
+            "__atomic_load_n(&vl, 0)", "__atomic_exchange_n(&vu, vd, 2)",
+            "__atomic_add_fetch(&vus, vb, 3)", "__atomic_sub_fetch(&vsc, vf, 0)",
+            "__atomic_exchange_n(&vll, vi128, 4)", "__atomic_add_fetch(&vull, vep, 2)",
+            "__atomic_load_n(&vc, 2)", "__atomic_compare_exchange_n(&vl, al, vld, 0, 4, 2)"]
 INT_LVALUES = ["vb", "vc", "vsc", "vuc", "vs", "vus", "vi", "vu", "vl", "vul", "vll",
                "vull", "vi128", "vu128", "vep", "vbf.u3", "vbf.i5", "vbf.u32", "ai[0]", "*pi"]
 FLOAT_VARS = ["vf", "vd", "vld", "fd(1.0)", "fd(2.0, vf)"]

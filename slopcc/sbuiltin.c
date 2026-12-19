@@ -211,12 +211,15 @@ static int constant_arg(struct sema *s, struct node *n, struct node **link, unsi
     return const_int(s, *link, what, v);
 }
 
+#define ORDER(o) (1u << (o))
+#define ANY_ORDER ((1u << (MO_SEQ_CST + 1)) - 1)
+
 /*
  * The memory order *link, argument i of n: a constant, and one of the orders in the
- * bit set `allowed` (GCC's documentation of each builtin). The order, or -1.
+ * bit set `valid` (GCC's documentation of each builtin). The order, or -1.
  */
-static int order_arg(struct sema *s, struct node *n, struct node **link, unsigned i,
-                     unsigned allowed)
+static int valid_order(struct sema *s, struct node *n, struct node **link, unsigned i,
+                       unsigned valid)
 {
     struct cint v;
     int order;
@@ -229,20 +232,33 @@ static int order_arg(struct sema *s, struct node *n, struct node **link, unsigne
         return -1;
     }
     order = (int)v.lo;
-    if (order == MO_CONSUME || order == MO_SEQ_CST) {
-        char what[96];
-
-        (void)snprintf(what, sizeof what, "%s in a call to '%s'", order_name(order),
-                       n->name->name);
-        sunsupported(s, (*link)->file, (*link)->line, what);
-        return -1;
-    }
-    if (!(allowed >> order & 1)) {
+    if (!(valid >> order & 1)) {
         serr(s, *link, "memory order %s is not valid for argument %u of '%s'",
              order_name(order), i, n->name->name);
         return -1;
     }
     return order;
+}
+
+/* The order of argument a of n if slopcc supports it, or -1 after an error. */
+static int supported_order(struct sema *s, const struct node *n, const struct node *a,
+                           int order)
+{
+    char what[96];
+
+    if (order != MO_CONSUME && order != MO_SEQ_CST)
+        return order;
+    (void)snprintf(what, sizeof what, "%s in a call to '%s'", order_name(order), n->name->name);
+    sunsupported(s, a->file, a->line, what);
+    return -1;
+}
+
+static int order_arg(struct sema *s, struct node *n, struct node **link, unsigned i,
+                     unsigned valid)
+{
+    int order = valid_order(s, n, link, i, valid);
+
+    return order < 0 ? -1 : supported_order(s, n, *link, order);
 }
 
 /* The object type of the first argument of n, or NULL after an error. */
@@ -277,12 +293,11 @@ static int value_arg(struct sema *s, struct node *n, struct node **link, unsigne
     return is_error((*link)->ety) ? -1 : 0;
 }
 
-#define ORDER(o) (1u << (o))
-
 static struct node *atomic_call(struct sema *s, struct node *n)
 {
-    const unsigned rmw = ORDER(MO_RELAXED) | ORDER(MO_ACQUIRE) | ORDER(MO_RELEASE) |
-                         ORDER(MO_ACQ_REL);
+    const unsigned load = ORDER(MO_RELAXED) | ORDER(MO_CONSUME) | ORDER(MO_ACQUIRE) |
+                          ORDER(MO_SEQ_CST);
+    const unsigned store = ORDER(MO_RELAXED) | ORDER(MO_RELEASE) | ORDER(MO_SEQ_CST);
     unsigned id = n->builtin;
     struct type *t = atomic_object(s, n, id != B_ATOMIC_ADD_FETCH && id != B_ATOMIC_SUB_FETCH);
     struct node **link = &n->a->next;
@@ -292,15 +307,15 @@ static struct node *atomic_call(struct sema *s, struct node *n)
     if (t == NULL)
         return bad(s, n);
     if (id == B_ATOMIC_LOAD_N) {
-        if (order_arg(s, n, link, 2, ORDER(MO_RELAXED) | ORDER(MO_ACQUIRE)) < 0)
+        if (order_arg(s, n, link, 2, load) < 0)
             return bad(s, n);
         n->ety = t;
         return n;
     }
     if (id != B_ATOMIC_COMPARE_EXCHANGE_N) {
         if (value_arg(s, n, link, 2, t) < 0 ||
-            order_arg(s, n, &(*link)->next, 3, id == B_ATOMIC_STORE_N
-                      ? ORDER(MO_RELAXED) | ORDER(MO_RELEASE) : rmw) < 0)
+            order_arg(s, n, &(*link)->next, 3,
+                      id == B_ATOMIC_STORE_N ? store : ANY_ORDER) < 0)
             return bad(s, n);
         n->ety = id == B_ATOMIC_STORE_N ? basic_type(s, TY_VOID) : t;
         return n;
@@ -319,18 +334,21 @@ static struct node *atomic_call(struct sema *s, struct node *n)
         return bad(s, n);
     }
     link = &(*link)->next;
-    success = order_arg(s, n, link, 5, rmw);
+    success = order_arg(s, n, link, 5, ANY_ORDER);
     if (success < 0)
         return bad(s, n);
     link = &(*link)->next;
-    failure = order_arg(s, n, link, 6, ORDER(MO_RELAXED) | ORDER(MO_ACQUIRE));
+    failure = valid_order(s, n, link, 6, load);
     if (failure < 0)
         return bad(s, n);
-    if (failure == MO_ACQUIRE && success != MO_ACQUIRE && success != MO_ACQ_REL) {
+    if (failure == MO_SEQ_CST || /* success is not: it is not supported */
+        (failure != MO_RELAXED && success != MO_ACQUIRE && success != MO_ACQ_REL)) {
         serr(s, *link, "the failure memory order of '%s' is stronger than the success order",
              n->name->name);
         return bad(s, n);
     }
+    if (supported_order(s, n, *link, failure) < 0)
+        return bad(s, n);
     n->ety = basic_type(s, TY_BOOL);
     return n;
 }

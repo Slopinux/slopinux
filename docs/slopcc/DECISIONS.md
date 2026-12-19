@@ -801,10 +801,11 @@ reserved for the compiler; D-113 explains).*
   2. (relayed by the project member who forwards the owners' decisions, 2026-12-19)
      slopcc, slopas and slopld also gain support for the other thread features Slopinux's
      sources now use: `_Atomic`, the `__atomic_*` builtins, `__asm__` outside a function,
-     `__builtin_thread_pointer`, and in the assembler and linker the `%fs` register, the
-     `lock` prefix, `@tpoff`/`@gottpoff` and thread-local sections. sloplibc keeps using
-     them. Each feature is added in the pull request of the layer it belongs to and merged
-     upward, so that every pull request of the stack passes on its own.
+     `__builtin_thread_pointer`, `__builtin_trap` (used by `rust-port/platform.c`), and in
+     the assembler and linker the `%fs` register, the `lock` prefix, `@tpoff`/`@gottpoff`
+     and thread-local sections. sloplibc keeps using them. Each feature is added in the
+     pull request of the layer it belongs to and merged upward, so that every pull request
+     of the stack passes on its own.
 - **Parser (14b):**
   - `_Atomic` is a qualifier in declaration specifiers: one more bit, `Q_ATOMIC`, in
     `type->quals`, dumped as `_Atomic`. C17 6.2.5p27 and 6.7.3 keep atomic types apart
@@ -833,21 +834,34 @@ reserved for the compiler; D-113 explains).*
   type-generic in their first argument; `_Thread_local` needed only tests.
 - **The agent's choices in semantic analysis, awaiting the owners** (the same reading):
   - `_Atomic` only on integer and enum types of at most 8 bytes, as objects, members,
-    array elements or pointees, read, assigned with `=`, initialized and addressed;
-    refused as not supported yet: other types, parameters and return types, members of
-    packed structs, `++`, `--`, compound assignment, asm operands and `va_arg`. The
-    alternative is the whole of C17's `_Atomic`, which needs locked read-modify-write code
-    and, for larger types, a lock or `cmpxchg16b`;
+    array elements, pointees or compound literals, read, assigned with `=`, initialized
+    and addressed, and in casts (no source uses the casts and compound literals; the
+    alternative is to refuse them); refused as not supported yet: other types,
+    parameters and return types, members of packed structs, `++`, `--`, compound
+    assignment, asm operands and `va_arg`. The alternative is the whole of C17's
+    `_Atomic`, which needs locked read-modify-write code and, for larger types, a lock
+    or `cmpxchg16b`;
+  - an `_Atomic` bit-field is an error: C17 6.7.2.1p5 makes it implementation-defined
+    whether one is permitted, and GCC permits none. The alternative is to accept it;
+  - a string literal initializes no array of atomic characters, also inside another
+    array or a struct (6.7.9p14 is about arrays of character type). The alternative is
+    GCC 16.2.1's: it refuses `_Atomic char s[4] = "abc";` but accepts `_Atomic char
+    s[2][4] = { "abc", "def" };` and the same in a struct member;
   - the object of an `__atomic_*` builtin is unqualified and an integer of at most 8
-    bytes other than `_Bool` and enum, or a pointer (not for add and sub). The alternative
-    is what GCC takes: also `const`, `volatile`, `_Atomic`, `_Bool` and enum objects;
+    bytes other than `_Bool` and enum, or a pointer (not for add and sub). The
+    alternative is what GCC takes: also `volatile`, `_Atomic`, enum and `__int128`
+    objects, `_Bool` ones except for add and sub, `const` ones for a load, and pointers
+    for add and sub;
   - memory orders must be constants valid for the operation, the failure order not
     stronger than the success order, as GCC's documentation says, although GCC 16.2.1
-    does not diagnose them; `__ATOMIC_CONSUME`, `__ATOMIC_SEQ_CST` and a weak
-    compare-exchange are refused as not supported yet. The alternative is to accept every
-    documented order, also one known only at run time;
+    accepts others with at most a warning; `__ATOMIC_SEQ_CST`, `__ATOMIC_CONSUME` (where
+    that documentation allows it: not for a store) and a weak compare-exchange are
+    refused as not supported yet. The alternative is to accept every documented order,
+    also one known only at run time;
   - values given to the builtins convert as if by assignment, with its constraints; the
-    alternative is GCC's silent conversion between pointer types;
+    alternative is GCC's silent conversion between pointer types, also dropping
+    qualifiers, and between pointers and integers (`int i, *p; __atomic_store_n(&i, p,
+    3);`), which 6.5.16.1p1 does not allow without a cast;
   - `__STDC_NO_ATOMICS__` stays defined, because there is no `<stdatomic.h>` and the
     support is partial; the alternative is to leave it undefined.
 - **Why:** refusing what no source uses keeps code out of slopcc that nothing would test,
