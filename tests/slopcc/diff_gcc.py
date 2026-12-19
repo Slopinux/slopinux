@@ -63,7 +63,7 @@ NOT_BUILT = {
 }
 CASES = os.path.join("tests", "slopcc", "cases", "")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "diff")
-MIN_RUNS = 362
+MIN_RUNS = 389
 
 # file -> reason; a listed file is compiled but its comparison is skipped.
 EXCEPTIONS = {}
