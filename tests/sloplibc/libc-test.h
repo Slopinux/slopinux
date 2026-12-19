@@ -17,6 +17,7 @@ void test_files(void);
 void test_process(void);
 void test_paths(const char *binary);
 void test_thread(void);
+void test_fork_locks(void);
 void test_keys(void);
 void test_pthread(void);
 int test_parallel_exit(void);

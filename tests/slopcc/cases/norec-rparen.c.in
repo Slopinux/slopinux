@@ -1,0 +1,7 @@
+/* The no-recursion rule when the closing parenthesis comes from another expansion:
+   F gets the intersection of the hide sets of its name ({Y, X}) and of ")" ({Y}),
+   so X may be replaced again inside F (C17 6.10.3.4; GCC gives the same). */
+#define X F
+#define Y X(1)
+#define F(a) a X
+Y

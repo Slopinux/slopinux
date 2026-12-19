@@ -1,0 +1,3 @@
+#pragma a \\ b "q"
+#pragma wide
+#pragma x

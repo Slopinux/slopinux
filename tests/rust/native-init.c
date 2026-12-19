@@ -212,6 +212,12 @@ static int fixture_main(void)
     }
     prepare_loopback();
 
+    struct stat st;
+    check(lstat(HOME_DIR "/.local/bin/rustc", &st) != 0 && errno == ENOENT &&
+          lstat(HOME_DIR "/.local/bin/rust-slopld", &st) != 0 && errno == ENOENT &&
+          lstat(HOME_DIR "/.local/lib/rustlib", &st) != 0 && errno == ENOENT,
+          "the rust tools and library are absent before install");
+
     char *const install[] = {
         "/bin/spam", "install", PACKAGE, "--key", KEY, NULL
     };
@@ -253,10 +259,10 @@ static int fixture_main(void)
     check(run_command(1000, "/bin/spam", remove, "spam remove") == 0,
           "SPAM removes the rust package");
 
-    struct stat st;
     check(lstat(HOME_DIR "/.local/bin/rustc", &st) != 0 && errno == ENOENT &&
-          lstat(HOME_DIR "/.local/bin/rust-slopld", &st) != 0 && errno == ENOENT,
-          "removing the package removes both executable links");
+          lstat(HOME_DIR "/.local/bin/rust-slopld", &st) != 0 && errno == ENOENT &&
+          lstat(HOME_DIR "/.local/lib/rustlib", &st) != 0 && errno == ENOENT,
+          "removing the package removes both executable links and lib/rustlib");
 
     char *const base[] = {"/bin/slophello", NULL};
     check(run_program(0, "/bin/slophello", base, LOG) == 0,
