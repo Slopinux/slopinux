@@ -887,7 +887,24 @@ reserved for the compiler; D-113 explains).*
     bytes other than `_Bool` and enum, or a pointer (not for add and sub). The
     alternative is what GCC takes: also `volatile`, `_Atomic`, enum and `__int128`
     objects, `_Bool` ones except for add and sub, `const` ones for a load, and pointers
-    for add and sub;
+    for add and sub.
+    *Amended 2026-12-19:* the object may be `volatile`, because
+    `tests/rust/optional-init.c`, which came with `main`, loads and stores a `volatile
+    int`, and the tools gain what the sources use (second decision above). GCC's
+    documentation of the builtins does not mention qualifiers, so GCC 16.2.1's verdicts
+    with `-std=c17 -pedantic-errors` settled each case. Values and results have the
+    unqualified type, as GCC's have. Beyond `volatile`, the agent's choice, awaiting the
+    owners:
+    - a load also takes a `const` or `const volatile` object, as GCC does: it writes
+      nothing and its value has the plain type. No source uses it; the alternative is to
+      keep refusing it;
+    - an `_Atomic` object, also as the expected value, stays refused although GCC takes
+      it: an atomic type is no qualified version of the plain one and may differ from it
+      in size and representation (6.2.5p27), and GCC does not document the mix. The
+      alternative is to accept it;
+    - refused by GCC and slopcc alike: a `const` object where the builtin writes, a
+      `restrict` pointer object, and an expected pointer whose pointee is `const`,
+      `volatile` or `restrict`, also when the object is `volatile`;
   - memory orders must be constants valid for the operation, the failure order not
     stronger than the success order, as GCC's documentation says, although GCC 16.2.1
     accepts others with at most a warning; `__ATOMIC_SEQ_CST`, `__ATOMIC_CONSUME` (where
