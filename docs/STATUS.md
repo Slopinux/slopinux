@@ -21,6 +21,19 @@ and `driver.c`. Under `qemu-x86_64` both slopcc-built libc-tests give byte for b
 output of GCC's builds (the same checks fail in both). CI on `afea35d4` (before `-c`)
 passed `make run-tests`. Also PASS here: `slopld-diff` (78 links, 77 with a `PT_TLS`, 26
 runs identical; `MIN_LINKS` is 78) and `sloparc-test` (133). Not run locally: `slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
+*`main` merged again (2026-12-19):* 14f `252240a2`, 14g `10b8b497` and then `c44a94b5`, 14h
+`d1a6d298`, with `main` at `76f6967a`. `main` adds `libc-test-fork.c` to libc-test and links
+it with `--wrap=free`: without that option in `scripts/slopcc-libc.mk` `slopcc-libc` failed
+("undefined symbol __real_free"); the two QEMU boots of the slopcc build get `QEMU_SMP=2`
+like the GCC build's. PASS in the container: `slopcc-libc` (377 commands, 252 files
+replayed), `slopcc-libc-compare` (123 objects, no new allowance),
+`slopcc-libc-compare-test` (23), `slopcc-build-check-test` (52), `slopcc-diff` (393 runs, 352
+sources; `MIN_RUNS` is 393), `slopas-diff` (718 of 718), `slopld-diff` (79 links, 26 runs
+identical; `MIN_LINKS` is 79), `slopcc-test` (422), `slopas-test` (6,612),
+`object-deps-test` (745 files), `decisions-check`. **FAIL: `slopcc-codegen-sources` and
+`slopcc-sema`, one of 393 runs each:** slopcc refuses `__atomic_load_n` and
+`__atomic_store_n` on the `volatile int` of `main`'s new `tests/rust/optional-init.c`
+(D-200, 14c's rule; docs/slopcc/README.md §15). Not fixed here; `make check` fails on it.
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six

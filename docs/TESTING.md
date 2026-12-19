@@ -339,7 +339,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   with `QEMU_SMP=2`.
 - `make run-test-libc-slopcc`, `make run-test-libc-slopcc-debug` (Stage 8 #14i, D-145)
   — the same inside QEMU for the libc-test built by slopcc, slopas, sloparc and slopld
-  (`make slopcc-libc`), default and debug allocator.
+  (`make slopcc-libc`), default and debug allocator, also with `QEMU_SMP=2`.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
