@@ -1,0 +1,85 @@
+/* Shared unprivileged client loop. Only the two inherited fds are required. */
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+
+#include "app.h"
+#include "terminal.h"
+
+static int client_loop(const struct application *app)
+{
+    struct stat st;
+    int seals = fcntl(SLOT_FD, F_GET_SEALS);
+    int required = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    if (seals < 0 || (seals & required) != required || fstat(SLOT_FD, &st) ||
+        !S_ISREG(st.st_mode) || st.st_size != POOL_BYTES)
+        return 1;
+    unsigned char *pixels = mmap(NULL, POOL_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, SLOT_FD, 0);
+    if (pixels == MAP_FAILED ||
+        channel_send(CHANNEL_FD, (struct message){HELLO, 1, 3, 3}))
+        return 1;
+    struct gfx_surface s = {pixels, CLIENT_W, CLIENT_H, CLIENT_W*4, 32,
+                            {16,8}, {8,8}, {0,8}};
+    unsigned state = 0, writable = 0;
+    uint32_t front = 0;
+    for (uint32_t serial = 1; serial; serial++) {
+        struct message m;
+        if (app->frame == terminal_frame) {
+            int result = terminal_next();
+            if (result)
+                return result < 0;
+        }
+        if (channel_read(CHANNEL_FD, &m, 0) || m.serial != serial)
+            return 1;
+        if (serial == 1 || m.op == CONFIGURE) {
+            if (m.op != CONFIGURE || m.x < CLIENT_W || m.x > MAX_W ||
+                m.y < CLIENT_H || m.y > MAX_H)
+                return 1;
+            s.width = m.x;
+            s.height = m.y;
+            s.stride = m.x*4;
+        } else if (m.op == INVOKE && app->frame == counter_frame) {
+            /* The renderer grants only the selected counter an open pipe.
+             * A stopped client can wake after revocation or the deadline. */
+            struct pollfd grant = {GRANT_FD, POLLIN, 0};
+            int64_t now = milliseconds();
+            uint32_t remaining = m.y - (uint32_t)now;
+            if (m.x == front && !(state & COUNTER_PAUSED) && now >= 0 &&
+                remaining && remaining <= 10000 && !poll(&grant, 1, 0))
+                m.op = ACTIVATE;
+            /* Otherwise draw the unchanged state for this serial. */
+        } else if (m.op == CLOSE && !m.x && !m.y) {
+            return 0;
+        } else if (!(app->frame == terminal_frame &&
+                     (m.op == TERM_KEY || m.op == TERM_READ || m.op == TERM_SCROLL)) &&
+                   !(m.op == ACTIVATE && !m.x && !m.y) &&
+                   !(m.op == PRESS && m.x < s.width && m.y < s.height))
+            return 1;
+        int configure = m.op == CONFIGURE;
+        s.pixels = pixels + writable*SLOT_BYTES;
+        if (app->frame(&s, m, &state) ||
+            channel_send(CHANNEL_FD, (struct message){COMMIT, serial, writable,
+                         app->frame == counter_frame ? state : 0}))
+            return 1;
+        if (front) {
+            if (channel_read(CHANNEL_FD, &m, 0) || m.op != RELEASE)
+                return 1;
+            if (configure && m.serial == serial && m.x == writable && m.y == 1)
+                continue; /* Discarded resize: draw again into this same slot. */
+            if (m.serial != front || m.x != (writable ^ 1U) || m.y)
+                return 1;
+        }
+        front = serial;
+        writable ^= 1;
+    }
+    return 0;
+}
+
+int client_main(const struct application *app)
+{
+    int result = client_loop(app);
+    if (app->frame == terminal_frame)
+        terminal_stop();
+    return result;
+}

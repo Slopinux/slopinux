@@ -273,8 +273,64 @@ try:
     assert verify_error["code"] == "modified" and "mutation refused" not in verify_error["message"], verify_error
     remove_error = json.loads(run("remove", "alpha", status=1).stderr)["error"]
     assert remove_error["code"] == "modified" and remove_error["message"].endswith("; mutation refused"), remove_error
-    assert f"store/{db['packages'][0]['archive']}/root/bin/alpha" in verify_error["message"], verify_error
+    assert f"{state}/store/{db['packages'][0]['archive']}/root/bin/alpha" in verify_error["message"], verify_error
     assert stored.read_bytes() == b"user modification"
+    restore()
+    # Issue #181: a removed package's store object is still audited by check,
+    # and reusing it reports its digest, package and recovery.
+    install(beta)
+    beta_db = json.loads((profile / "current/database.json").read_text())
+    beta_digest = next(p["archive"] for p in beta_db["packages"] if p["name"] == "beta")
+    value("remove", "beta")
+    beta_object = state / "store" / beta_digest
+    assert (beta_object / "root/bin/beta").exists()
+    stored_beta = beta_object / "root/bin/beta"
+    stored_beta.write_bytes(b"damaged unused object")
+    check_error = json.loads(run("check", status=1).stderr)["error"]
+    assert check_error["code"] == "modified", check_error
+    assert f"store/{beta_digest}/root/bin/beta" in check_error["message"], check_error
+    lines = invoke(["check"], status=1).stderr.splitlines()
+    assert not any(line.startswith(b"check: PASS") for line in lines), lines
+    reuse_error = json.loads(run("install", beta, "--key", key, status=1).stderr)["error"]
+    assert reuse_error["code"] == "modified", reuse_error
+    assert beta_digest in reuse_error["message"] and "beta@1.0.0" in reuse_error["message"], reuse_error
+    assert f"remove {beta_object}/" in reuse_error["message"], reuse_error
+    assert "next install fetches the archive again" in reuse_error["message"], reuse_error
+    # Removing the damaged object is the documented recovery: the next install
+    # unpacks it again and check passes.
+    shutil.rmtree(beta_object)
+    install(beta)
+    assert stored_beta.read_bytes() != b"damaged unused object"
+    assert value("check")["ok"]
+    restore()
+    # Other damage in an object no profile uses still names its digest and path.
+    install(beta)
+    beta_db = json.loads((profile / "current/database.json").read_text())
+    beta_digest = next(p["archive"] for p in beta_db["packages"] if p["name"] == "beta")
+    value("remove", "beta")
+    beta_object = state / "store" / beta_digest
+    archive_file = beta_object / "package.slpkg"
+    original_archive = archive_file.read_bytes()
+    archive_mode = stat.S_IMODE(archive_file.stat().st_mode)
+    archive_file.write_bytes(original_archive[:-1] + bytes([original_archive[-1] ^ 1]))
+    check_error = json.loads(run("check", status=1).stderr)["error"]
+    assert check_error["code"] == "modified", check_error
+    assert f"store/{beta_digest}/package.slpkg" in check_error["message"], check_error
+    archive_file.unlink()
+    check_error = json.loads(run("check", status=1).stderr)["error"]
+    assert check_error["code"] == "modified", check_error
+    assert f"store/{beta_digest}/package.slpkg" in check_error["message"], check_error
+    archive_file.write_bytes(original_archive)
+    archive_file.chmod(archive_mode)
+    (beta_object / "stray").write_bytes(b"x")
+    check_error = json.loads(run("check", status=1).stderr)["error"]
+    assert check_error["code"] == "modified", check_error
+    assert f"missing or unmanaged files in {beta_object}/: unexpected entry stray" in check_error["message"], check_error
+    (beta_object / "stray").unlink()
+    shutil.rmtree(beta_object / "root")
+    check_error = json.loads(run("check", status=1).stderr)["error"]
+    assert check_error["code"] == "modified", check_error
+    assert f"store/{beta_digest}/root" in check_error["message"], check_error
     restore()
     # Issue #177: a top-level mismatch in a store object names the object, its
     # root directory and the first unexpected or missing entry.
@@ -289,12 +345,12 @@ try:
     (object_root / "stray").write_bytes(b"x")
     error = json.loads(run("check", status=1).stderr)["error"]
     assert error["code"] == "modified", error
-    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: unexpected entry stray" in error["message"], error
+    assert f"missing or unmanaged files in {object_root}/: unexpected entry stray" in error["message"], error
     restore()
     shutil.rmtree(object_root / "bin")
     error = json.loads(run("check", status=1).stderr)["error"]
     assert error["code"] == "modified", error
-    assert f"missing or unmanaged files in store/{db['packages'][0]['archive']}/root/: missing entry bin" in error["message"], error
+    assert f"missing or unmanaged files in {object_root}/: missing entry bin" in error["message"], error
     restore()
     extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")

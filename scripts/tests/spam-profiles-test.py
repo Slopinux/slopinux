@@ -599,6 +599,32 @@ def line_breaks(c):
     assert f"{old}/current" in error["message"] and "\n" in error["message"], error
     assert "\\u{a}" not in error["message"], error
     shutil.rmtree(old)
+def oversized_profiles(c):
+    """Issue #176: more than 32,768 entries in profiles/ refuses profile list
+    and names the directory, the 32,768 limit and that nothing was changed."""
+    invoke, scratch = c["invoke"], c["scratch"]
+    root = scratch / "profiles-oversized"
+    profiles = root / "profiles"
+    profiles.mkdir(parents=True, mode=0o700)
+    mode = 0o755 if c["ROOT"] else 0o700
+    root.chmod(mode)
+    profiles.chmod(mode)
+    lock = root / ".lock"
+    lock.write_bytes(b"")
+    lock.chmod(0o600)
+    limit = 32768
+    for number in range(limit + 1):
+        (profiles / f".removed-{number:05d}").touch()
+    assert len(list(profiles.iterdir())) == limit + 1
+    r = invoke(["profile", "list", "--json", "--root", root], status=1, add_root=False)
+    e = json.loads(r.stderr)["error"]
+    assert e["code"] == "invalid", e
+    for text in (str(profiles), "32,768", "nothing was changed"):
+        assert text in e["message"], (text, e)
+    human = invoke(["profile", "list", "--root", root], status=1, add_root=False).stderr.decode()
+    assert str(profiles) in human and "32,768" in human and "nothing was changed" in human, human
+    assert len(list(profiles.iterdir())) == limit + 1
+    shutil.rmtree(root)
 
 
 def test(c):
@@ -1094,3 +1120,4 @@ def test(c):
     linked_bin_shapes(c)
     executable_link_budget(c)
     line_breaks(c)
+    oversized_profiles(c)

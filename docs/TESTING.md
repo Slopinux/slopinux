@@ -47,15 +47,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`). Stage 6 #5b extends
+  `login` and `passwd`), and `object-deps-test` (make's database and a dry run prove the
+  Makefile reads the `.d` file of every C and assembly object, so a header change
+  rebuilds it; 11 objects were once missing). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
-  (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
+  (host success, usage and I/O-error checks, including immediate and deferred
+  stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
   `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
   `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
-  follows a new service record. `run-test-slopinit-nolog` boots an image without the
+  follows a new service record and kills `sloplogd` mid-run: before PID 1 restarts the
+  daemon (the test logger unit has `restart_delay = 2`), the `outage` oneshot writes a
+  record and 80 KiB that overflows PID 1's 64 KiB forwarding queue; after the automatic
+  restart the selftest requires the queued record and the dropped-bytes note in the
+  restarted journal and a new daemon pid (#163).
+  `run-test-slopinit-nolog` boots an image without the
   `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
   oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
@@ -64,6 +72,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   the creator's UTC, local calendar and abbreviation after a zone reload. With
   fixed TZ, both threads check winter and summer round trips while one reloads
   the same TZif file 64 times. Environment writes happen before worker start.
+  `make thread-fault-test` (part of `libc-test-run`, host only) exercises a
+  FIFO zone path under a timeout, injects a clone failure followed by a TLS
+  unmap failure, and inspects shadow bytes immediately before free on growth,
+  replacement, short read followed by error and worker exit. The wrappers
+  are linked only into this audited test executable.
   D-160: `libc-test-env.c` keeps a shared lookup across removal, replacement,
   worker exit and (in QEMU) fork. `libc-test-time.c` changes only TZDIR to
   check cache invalidation. The Rust worker writes alternating values while
@@ -81,7 +94,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
-  kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
+  kills a hung run at its build's limit (D-191): 60 s for the default and UBSan builds,
+  360 s for `libc-test-debug` and 870 s for `libc-test-ubsan-debug`, derived by D-081's
+  rule from the slow D-070 host's measured times (default 1-3 s, UBSan 1-2 s, debug
+  79-86 s, UBSan-debug 213-216 s). `RUN_TIMEOUT=N` (command line or environment)
+  overrides every run; the script logs each build's limit. It also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's
@@ -175,8 +192,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   plus a 0600 root-only file: a oneshot reports its uid/gid/groups and
   `HOME`/`USER`/`LOGNAME`/`SHELL`, proves it cannot read the file or `setuid(0)`, units
   naming a missing user or group are failed while PID 1 stays up, and a user in 256
-  supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
-  before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
+  supplementary groups makes the checked group-list lookup fail with `E2BIG`, failing
+  only that unit before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
   hash/lock host tests and the scratch-root `passwd` suite (D-048). Stage 6 #9 adds
   `run-test-stage6-system`, a two-boot suite on the real ext4 root (two users, a
   per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
@@ -203,14 +220,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (162 checks on 2026-12-10) parses `type = notify` and
+  `slopinit-test-run` (208 checks on 2026-12-17) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, parses the display workstream's `tty` key
   (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
   and `tty` without `console = interactive` rejected; a changed tty is a definition
   change; two enabled interactive units with the same explicit tty are rejected while
   a disabled duplicate or two different ttys are allowed, D-124), compares definitions
-  field by field and exercises
+  field by field (including user/group names, uid/gid, home, shell and supplementary
+  groups), and checks the reload group-snapshot reconciliation: a running unit with a
+  valid list keeps it when the new lookup fails for a reason other than `E2BIG` (the
+  named pass is restricted to that unit, the callback receives the `FILE:LINE` reason,
+  and both full and named plans are unchanged), while `E2BIG`, a changed user or gid
+  and a stopped unit keep the failure and still plan a restart. The guest changes only
+  a membership, verifies the replacement's `Groups:` after exec, reorders the group
+  lines and checks the pid and sorted groups are kept, and writes a malformed unrelated
+  group line to check a no-group unit keeps its pid and group list, logs the reason,
+  and restarts with the kept snapshot after repair. The host also exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
@@ -232,7 +258,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   uid/gid and removed on stop; a readiness message from a process outside the unit's
   session is rejected; full reload starts/stops/restarts and lists actions while leaving
   unchanged units with their pid and stopping a removed running unit; `RELOAD NAME`
-  rejects disabled and unknown names;
+  rejects disabled and unknown names; identity reload changes restart a running unit
+  with the resolved uid/gid/home/shell and supplementary groups while reordering the
+  group lines leaves it unchanged, and a malformed unrelated group line keeps a running
+  unit's pid and logs the lookup reason;
   a required unit that fails after starting stops and fails its dependent while PID 1
   keeps serving; and `slopctl enable --now` (both argument orders) enables and starts
   while an unknown name fails. The no-journal image keeps its own three-unit config and
@@ -279,6 +308,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
   previous wiring (D-081).
+  Three more cases run the login, slopsh and VGA suites together under
+  `make -j3 -Otarget` with a fake QEMU that stays alive: each harness must see the
+  console while QEMU runs (D-189).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
@@ -424,7 +456,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   contents and a cross-thread free. In QEMU it also forks during the allocation
   workload and allocates in the child.
   D-158: `libc-test` checks exhaustion, per-thread isolation, deletion and reuse
-  across threads, clearing before destruction and the four-pass limit on
+  across threads, clearing before destruction, visibility of a key without
+  a destructor during other callbacks and the four-pass limit on
   re-registration. `rust-test` transfers a `Box` to a key and checks that its
   destructor runs once before join returns; the parent sees no binding.
   D-163/164: `rust-test` calls `pthread_create` and `pthread_join` directly,
@@ -455,9 +488,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
-  (`#![no_std]`) exists that no Clippy target covers.
+  (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
+  checks that Rust-only search errors and unreadable `.rs` files fail discovery
+  with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
-  Rust cases and check 7 (ARCHITECTURE.md §4.1).
+  Rust cases, check 7 and rejection of inputs under `build/rust-port/` and
+  `build/r6/` (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
   case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
@@ -881,9 +917,15 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make userdb-fuzz` (part of `make check`) — generates 10,000 deterministic identity
   database files (seed `0x6A10`) and feeds every file to the passwd, group and shadow
   parsers through a host-only `libc-test` mode. It runs the debug, UBSan-trap and
-  default builds under a 90-second limit per build, requires every generated regular file to be enumerated and the full count reported,
+  default builds under a 510-second limit per build (`USERDB_FUZZ_TIMEOUT=N` overrides it), requires every generated regular file to be enumerated and the full count reported,
   and writes a report. The corpus mixes valid and malformed fields, CRLF, NUL bytes,
   comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
+  The limit is a hang guard by D-081's rule, 4x the slowest measured run rounded up to
+  30 s. The debug build's time depends on the order in which the directory lists the
+  files. Since PR #296 a growing shadow buffer is copied and wiped instead of passed to
+  `realloc`; measured on an x86_64 host on 2026-12-17, 10,000 files took 70-77 s in
+  random orders (12-28 s before it) and 126 s largest first (1.6 s before). CI took 15 to
+  75 s. The other two builds take about 1 s. Not measured on the D-070 host.
 - `make slopnet-test` (part of `make check`) — every `slopnet` subcommand's success,
   usage-error (exit 2) and failure (exit 1) paths on the host. Read-only commands run
   against the host's interfaces; commands that would change the network run only
@@ -896,7 +938,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   file, error clean-up, a writer killed at its first write by a file-size limit of 0,
   whose temporary file must already have mode 0644 (D-084), and a directory sync that
   fails after the rename (a mode 0300 directory; SKIP if the suite can read it): the
-  error is reported and the new file is in place (D-086).
+  error is reported and the new file is in place (D-086). The configured nameservers
+  that `slopnet dhcp` restores are read through `slopnet-parser-test config-nameservers`
+  from scratch configuration directories: file and line order, IPv4 and IPv6, no files
+  or no directory, a malformed address and more than three nameservers.
 - `make hostcaps-test` (part of `make check`) — unit tests of
   `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
   kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
@@ -952,7 +997,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   orphan, stop-timeout, oneshot start-timeout, busy-output drain, per-service identity
   (uid/gid/groups, passwd environment, root-only file denied, no root regain, missing
   user/group units fail) and poweroff checks, plus the Slopsh `-c`, kernel shebang and
-  text pipeline tests against real Slopbox commands.
+  text pipeline tests against real Slopbox commands. The journal checks also kill
+  `sloplogd` mid-run and start the `outage` oneshot while PID 1 waits to restart it
+  (`restart_delay = 2` in the test logger unit); after the restarted daemon answers,
+  the queued record and the overflow drop note must be in the journal (#163).
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
   selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
@@ -990,7 +1038,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
-  and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
+  and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks. The
+  DHCP configuration also has a static `nameserver = 10.0.2.4` fallback. At the end
+  the guest stops the `dhcp` unit with `slopctl stop dhcp` and checks that the lease
+  address and default route are gone and that `/etc/resolv.conf` lists `10.0.2.4`
+  instead of the lease's `10.0.2.3` (issue #138, D-187).
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
@@ -1002,6 +1054,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- `tests/slopgfx/lifecycle.c` runs 128 deterministic display sessions over
+  socket pairs in both host builds. Each seed varies focus, resizes and input,
+  ending with close, EOF, a stale serial or invalid commit arguments. It checks
+  alternating slot ownership, replacement and discard serials, retained
+  first/last pixels after slot mutation, incremental versus full
+  composition and the surviving window's focus. Failures print the seed.
 - The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
@@ -1027,9 +1085,57 @@ never end up in a runtime image, and the ELF audit enforces that.
   screenshot, drives PS/2 press/drag/release on both windows, checks stacking
   and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
   stops one counter, clicks the other, kills the stopped client, checks the
-  surviving counter and closes it with X. The suite then exits with Esc,
-  kills a second renderer (status 137)
-  and switches a third session to tty2 with F2. Each must return to text
+  surviving counter and closes it with X. G5b also closes a running and a
+  stopped client with Alt-F4, checking focus and Enter on the survivor.
+  A corner drag grows a client and tests a click beyond its old bounds.
+  Maximise via the title control and restore via Alt-F10 check panel bounds,
+  the resized geometry and counter state. Shrink to minimum verifies exposure.
+  Reject an app path before leaving text mode, then run Counter beside Palette.
+  Check keyboard and swatch selection, close Palette and activate the surviving
+  counter. A single-app session must report just one client and centre its window.
+  Pause a single counter, try Enter, change language, resume and verify
+  both the unchanged value and the next enabled activation.
+  G6 runs `slopui` from Slopsh against the partially covered counter and
+  checks the focused sibling's marker and value before closing it. Test
+  stale generation, read-only denial, wait timeout, translation while paused,
+  disabled press, wake on resume and F8 revocation including the panel marker.
+  Stop the script at a barrier and then the client to force an unknown
+  outcome after dispatch. Resume the client and verify only one physical
+  Enter is counted. Socket-pair host tests use an explicit clock to check
+  expiry, no retries and timeout before versus after dispatch.
+  G7a runs `slopgfx bench` in the same VM and checks Esc interruption, frame count,
+  metric fields, successful exit and text restoration. Timings are not
+  pass/fail thresholds. Host tests check the exact area and visible pixels
+  after a diagonal drag and a shrink.
+  G7b checks 32 alternating, padded scanouts against full redraws and
+  rejects stale or wrong-CRTC completion records. On bochs-drm, QMP checks
+  a KMS client update, cursor-only flip, drag, normal restoration, reacquiring
+  DRM, renderer death and a subsequent fbdev session. Holding card0 in the
+  serial shell forces fallback. After releasing it the benchmark must report
+  `input_to_event_us`, not just the fbdev metrics.
+  G8a compares every scaled Bars pixel, gutters and row padding against
+  the full-screen drawing routine. QMP checks Enter, click and maximise.
+  G8b `slopgfx-test-run` also sends malformed records and a complete
+  Wayland lifecycle over private streams to a separate host adapter.
+  The raw client uses padded rows and checks deliberate rejection (66 for
+  headers, 65 for requests), including pool and buffer limits, extra fds and
+  unaligned sizes. An adapter crash, transport failure or timeout fails the test.
+  Optional `make gfx-wayland-test` uses an external libwayland-client
+  process and compares both complete composed frames against the expected
+  patterns, checking pointer coordinates, releases and callback counts.
+  G8c checks malformed X11 lengths and IDs, bridge death, a fresh resource
+  namespace and partial image upload on the same desktop. `make gfx-x11-test`
+  exercises expose, button events and WM_DELETE_WINDOW via Linux XCB.
+  G8d compares complete images and exact transmitted bounds for one-pixel
+  corner updates, disjoint changes and identical snapshots. The external
+  Wayland test expects a 3×3 response to the click, then no third upload.
+  The terminal tests cover grid bounds, split escapes, scrollback,
+  keyboard bytes and asynchronous readiness during a pending frame.
+  QMP reads rendered glyphs for edited commands, uid 65534, delayed
+  output and recovery from Ctrl-C. Also check maximise, focus changes,
+  shell exit and closing a terminal beside a working counter.
+  Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
+  followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
 - `make run-test-vga` (part of `run-tests`) — the display workstream's dual-console
   image (`config/slop/services-vga-login`: a getty on `ttyS0` and one on `tty1`),
@@ -1140,7 +1246,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   builds the 13 target archives, compiles `tests/rust/optional-std.rs` with
   `rust-port/platform.c`, `tests/rust/optional-init.c`, sloplibc `start.o` and
   `libsloplibc.a`, and checks the exact 24-input link map plus the normal ELF
-  audit (7/7). `make run-test-rust-std` then boots a dedicated initramfs where
+  audit (7/7) with `--rust-std-guest`. The base audit rejects any input under
+  `build/rust-port/` and `build/r6/`; `--rust-std-guest` lifts that rejection
+  only for a binary resolving to `rust-port/guest`. `make run-test-rust-std`
+  then boots a dedicated initramfs where
   the wrapper creates `/dev/null`, brings up loopback, runs the Rust `std`
   guest in a child and compares its exact output. The guest checks `println!`,
   `thread::scope` with `Mutex`/`Barrier`, four worker TLS destructors,
@@ -1175,8 +1284,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   it runs `spam install` and `spam verify` for the signed package, checks
   `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
   packaged `rustc`/`rust-slopld`, runs it and checks `native rustc: hello`,
-  `threads ok` and `fs ok`, removes the package, checks that
-  `~/.local/bin/rustc` disappeared and runs the base `slophello`. Expected:
+  `threads ok` and `fs ok`, removes the package, checks that both
+  `~/.local/bin/rustc` and `~/.local/bin/rust-slopld` disappeared and runs the
+  base `slophello`. Expected:
   `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
@@ -1939,7 +2049,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (names, types, modes, hard links): those rules are pinned by the hand-made
   `spam-unit` cases.
 - `make spam-archive-run` (part of `make check`; `scripts/tests/spam-archive-test.py`,
-  program `spam-archive`, scratch `build/test/spam-archive`): archives written by
+  program `spam-archive`, scratch `build/test/spam-archive`): cleanup of a
+  simulated previous run removes a populated 0500 directory without changing
+  the surviving targets of hard and symbolic links. Archives written by
   Python's `tarfile` (GNU, pax, ustar; plain and gzip) unpacked and compared entry by
   entry (types, permission bits, bytes, link targets, the fixed time, a 0700 root,
   umask 000 and 077); hostile archives each refused with their error and nothing
@@ -2017,10 +2129,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   installed package fail `spam check`'s comparison (Linux symbolic links are always
   0777). Metadata with the `[local-build]` table over 65,536 bytes is refused
   before anything runs; exactly 65,536 bytes builds. 2,391 checks as an ordinary
-  user (2026-12-16, through a short `BUILD` path because the checkout path is
-  longer than an AF_UNIX socket allows); the root-only cases are skipped as an
-  ordinary user and run in the root CI job. Report in
-  `build/reports/spam-build-*.txt`.
+  user (2026-12-16); the root-only cases are skipped as an ordinary user and run in
+  the root CI job. Report in `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
   Slopbox and `sandbox-probe` in `/bin`, three recipes in `/fixtures`), moves the
@@ -2465,15 +2575,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   with no reason), and error and self-SIGKILL at both checkpoints of `repo clean`.
 
 - Stage 8 #10 part 2 (D-118, HTTP repositories in the commands). `spam-unit`
-  (`http-repo-cases`): repository URL rules (stored forms, 16 refusals, the 4,095-byte
-  bound), `https://` refused naming the HTTPS item, publisher directories still
-  local-only, mirror rules (order, normalisation, local and `https://` mirrors,
-  duplicates, 8 and 9), list format 1 unchanged for local-only lists and format 2 with
-  `mirrors` and the reserved `"ca":null` (16 refused edits, a CA file refused by name,
-  the 64 KiB bound), every network result code reading back, the classification of
-  failed downloads (404/410 on any server is "missing", the last attempt otherwise)
-  and their messages naming every server, archive sources (URL then mirrors in order,
-  absolute URLs alone, `https://` unsupported), the progress renderer against exact
+  (`http-repo-cases`): repository URL rules (stored forms, 33 refusals, the 4,095-byte
+  bound), `https://` accepted (D-120; the command line requires `--ca`), publisher
+  directories still local-only, mirror rules (order, normalisation, local and
+  `https://` mirrors refused, duplicates, 8 and 9), list format 1 unchanged for
+  local-only lists and format 2 with `mirrors` and the reserved `"ca":null` (16
+  refused edits, a CA file refused by name, the 64 KiB bound), every network result
+  code reading back, the classification of failed downloads (404/410 on any server is
+  "missing", the last attempt otherwise) and their messages naming every server,
+  archive sources (a relative path below the URL then each mirror in order, a local
+  relative path, full `http://` and `https://` URLs unsupported in HTTP and local
+  repositories with no request from a local one, and a path that is no URL path
+  unsupported over HTTP), the progress renderer against exact
   bytes (cut to the width less one column, escaped names, a one-column terminal), an
   unreachable server, and signature-before-parse (a badly signed, malformed
   `repository.json` is a signature error). The existing `repo-config-cases` changed in
@@ -3048,7 +3161,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
   `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
   `--with-optional`, `--forget`. `spam-core` runs
-  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 501 commands on
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 510 commands on
   its own): usage errors and an empty state (nothing created); `update` refreshing
   what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
   report each repository's last update); a dry run's complete plan with nothing
@@ -3073,13 +3186,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   retry. Two mutants were caught: `newer` without the not-older check (5 unit
   checks and the host basics case fail) and removal ignoring protection (the
   protected-version case fails).
-  After the independent review (501 commands): the recommendation line in its
+  After the independent review (510 commands): the recommendation line in its
   three cases (a local archive, a dependency recommender, a newer version in the
   repository), neutral with `installed`/`not installed`; the limits (two names of
   257 versions each upgraded in one run under the per-name 512-candidate count; 129
   names above the 256-version package limit refused with the limit, the counts and
   `spam upgrade NAME`, nothing changed, `outdated` saying so, and `upgrade NAME`
-  working); a replaced version another package requires by name kept although a
+  working; issue #301: one outdated name at 256 installed versions gives no
+  `spam upgrade NAME` advice in `outdated` or the refusal, while the 129-name case
+  still does); a replaced version another package requires by name kept although a
   different name provides that version; a stuck pre-release (`available` the
   newest listed, never older than installed, and the reason); version order
   (1.9.0 → 1.10.0, a release not replaced by a pre-release, a pre-release by a
@@ -3434,7 +3549,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
-container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md):
+container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
+Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
+failing suite is reported, and a suite's output appears in one piece when it ends. The
+same options work locally. A suite must therefore use its own scratch directory and
+port 0, and one that depends on timing belongs after the first `.WAIT` in `check`, where
+the slopsh suites and then `spam-http-run` and `spam-https-run` run on a quiet machine.
+A manual TCG run keeps
+`make run-tests` serial, because its times are measurements:
 
 | Job | Runs | As | Artifact |
 |---|---|---|---|
