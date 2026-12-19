@@ -321,6 +321,9 @@ def desktop_test(console, qmp, width, height):
     check("desktop shows both title bars and pointer", snapshot(DESKTOP, [
         (x-306, y-166, (8, 127, 133)), (x-46, y-14, purple),
         (x, y, (2, 8, 23)), (x-270, y-24, blue), (x-10, y+128, blue)]))
+    check("desktop sunset and foreground ridge scale to the scanout",
+          snapshot(DESKTOP, [(7*width//8, 13*height//16, (255, 223, 170)),
+                             (width-1, height-1, (16, 33, 62))]))
     def move(dx, dy):
         qmp.command("input-send-event", {"events": [
             {"type": "rel", "data": {"axis": "x", "value": dx}},

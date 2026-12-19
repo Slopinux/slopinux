@@ -207,6 +207,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-212 | SlopFiles read-only navigation and scoped selectors | [slopgfx](slopgfx/DECISIONS.md) |
 | D-213 | SlopPad multiline notes and exclusive UTF-8 copies | [slopgfx](slopgfx/DECISIONS.md) |
 | D-214 | Shared launcher and taskbar icons | [slopgfx](slopgfx/DECISIONS.md) |
+| D-215 | Retained alpine desktop background | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

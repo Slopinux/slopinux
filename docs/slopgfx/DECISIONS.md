@@ -6,6 +6,14 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-215 — Retained alpine desktop background
+
+- **Date:** 2026-12-19 · **Status:** implemented.
+- Paint the sky, sun and three interpolated ridgelines at desktop creation
+  into the existing wallpaper plane. Integer coordinates scale with the
+  scanout within the desktop's 640×480 to 4096×2160 bounds. No extra
+  image, allocation or per-frame rasterisation is needed.
+
 ## D-214 — Shared launcher and taskbar icons
 
 - **Date:** 2026-12-19 · **Status:** implemented.

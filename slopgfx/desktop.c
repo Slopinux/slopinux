@@ -259,6 +259,43 @@ int desktop_open(struct desktop *d, unsigned id, const struct application *app, 
     return 0;
 }
 
+/* Piecewise linear skylines in a 16 by 100 design grid. Paint once into
+ * the retained bottom plane, so moving a window only exposes old pixels. */
+static void landscape(struct gfx_surface *s)
+{
+    static const unsigned char ridges[][17] = {
+        {84,80,85,79,83,86,82,87,83,85,81,84,78,83,86,82,85},
+        {88,86,89,85,88,91,88,90,88,92,89,86,88,85,89,87,84},
+        {91,93,92,94,91,89,93,95,96,94,92,94,91,93,91,90,87}
+    };
+    static const uint32_t colours[] = {0x47568e, 0x243b66, 0x10213e};
+    int w = s->width, h = s->height, r = h/25;
+    gfx_fill(s, 0x0b162b);
+    for (int y = 52; y < 3*h/4; y += 24)
+        for (int x = 12; x < w; x += 24)
+            gfx_fill_rect(s, x, y, 2, 2, 0x203353);
+    int start = 3*h/4;
+    for (int y = start; y < h; y++) {
+        unsigned t = (y-start)*100/(h-start);
+        uint32_t sky = ((11+t*2)<<16) | ((22+t)<<8) | (43+t*2);
+        gfx_fill_rect(s, 0, y, w, 1, sky);
+    }
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = r;
+        while (dx*dx+dy*dy > r*r)
+            dx--;
+        gfx_fill_rect(s, 7*w/8-dx, 13*h/16+dy, 2*dx+1, 1, 0xffdfaa);
+    }
+    for (int x = 0; x < w; x++) {
+        int i = 16*x/w, rem = 16*x%w;
+        for (unsigned j = 0; j < sizeof colours / sizeof colours[0]; j++) {
+            const unsigned char *p = ridges[j]+i;
+            int y = h*((w-rem)*p[0]+rem*p[1])/(100*w);
+            gfx_fill_rect(s, x, y, 1, h-y, colours[j]);
+        }
+    }
+}
+
 int desktop_init(struct desktop *d, struct plane display, const struct session *session)
 {
     int w = display.width, h = display.height;
@@ -274,10 +311,7 @@ int desktop_init(struct desktop *d, struct plane display, const struct session *
     struct plane back = {mem, n, w, h, w};
     struct plane wallpaper = {mem+n, n, w, h, w};
     struct gfx_surface s = surface(wallpaper);
-    gfx_fill(&s, 0x0b162b);
-    for (int y = 52; y < h; y += 24)
-        for (int x = 12; x < w; x += 24)
-            gfx_fill_rect(&s, x, y, 2, 2, 0x203353);
+    landscape(&s);
     if (scene_init(&d->scene, back) < 0 ||
         scene_put(&d->scene, (struct window){WINDOWS+1,0,0,wallpaper}) < 0)
         goto fail;

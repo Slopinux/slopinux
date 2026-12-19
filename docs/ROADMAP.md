@@ -748,6 +748,7 @@ global keyboard injection from permission to press one button.
 | G6 controls (Counter and Text Fields, D-180, D-181, D-208–D-211) | Scoped `slopui` inspect, wait, press, click, get and set; keyboard traversal, two single-line editors and a desktop clipboard between Text Fields windows. Wider toolkit and interactive grant chooser are future work |
 | SlopFiles (D-212) | Read-only directory browser with named SlopUI path, selection and toolbar controls. File contents and mutations are outside this increment. |
 | SlopPad (D-213) | Multiline notes, active-line automation, desktop clipboard and UTF-8 save copies in guest `/tmp`. No file loading yet. |
+| Desktop appearance (D-214, D-215) | Seven app icons, adaptive task labels and a retained alpine landscape. |
 | G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
 | G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 

@@ -1802,6 +1802,10 @@ static void test_manager(void)
     for (unsigned id = 1; id <= WINDOWS; id++)
         desktop_disconnect(&d, id);
     check(!desktop_focus(&d) && d.scene.count == 1, "wallpaper survives all client exits");
+    desktop_present(&d);
+    check(pixels[390*640+560] == 0xffdfaa && pixels[415*640+560] == 0x47568e &&
+          pixels[430*640+560] == 0x243b66 && pixels[479*640+560] == 0x10213e,
+          "retained sunset and three ridges reappear after all windows close");
     panel_key(&d, 59);
     panel_key(&d, 103);
     panel_key(&d, 28);
