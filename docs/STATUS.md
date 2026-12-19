@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **#339 review fixes (2026-12-18).** The three GCC analyzer failures are fixed:
 closed descriptors and initialized pipes in the execvp/default-PATH tests, and
@@ -247,7 +247,7 @@ the first damaged object; no command repairs or deletes store objects.
 
 **Issue #280: thread-stack and Rust-port test gaps closed (2026-12-17, branch
 `tests-thread-rust-gaps`, DeepSeek V4.1 Flash).** New tests cover locks across
-`fork`/`slop_clone` (shared heap, pthread keys and timezone stress with a 2 s child
+`fork`/`slop_clone` (shared heap, pthread keys and timezone stress with a 20 s child
 limit; `test_shared_heap` also clones), reliable zone-worker overlap, environment
 retired-entry cleanup in a fork child (libc-test links with `-Wl,--wrap=free`),
 group/shadow userdb cleanup under 32 MiB, TLS mapping count/bytes and failed-clone
