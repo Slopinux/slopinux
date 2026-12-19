@@ -44,28 +44,28 @@ one and mark the old one `Superseded by D-NNN`.
 | D-020 | Original newc writer replaces GNU cpio for initramfs images | project (this file) |
 | D-021 | slopbox is a multi-call binary with a narrow first command set | [slopbox](slopbox/DECISIONS.md) |
 | D-022 | Stage 4 #5 commands use narrow, documented subsets | [slopbox](slopbox/DECISIONS.md) |
-| D-023 | Slopsh Phase 1 uses freestanding C and the Unix process interface | [slopsh](slopsh/DECISIONS.md) |
+| D-023 | slopsh Phase 1 uses freestanding C and the Unix process interface | [slopsh](slopsh/DECISIONS.md) |
 | D-024 | Text pipelines start concurrently with ordered redirections | [slopsh](slopsh/DECISIONS.md) |
 | D-025 | `console = interactive` units and the `make run-slopsh` image | [slopinit](slopinit/DECISIONS.md) |
-| D-026 | Stage 5 covers Slopsh Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10 | [slopsh](slopsh/DECISIONS.md) |
-| D-027 | Slopsh command substitution, globbing and multiline input | [slopsh](slopsh/DECISIONS.md) |
-| D-028 | Slopsh compound commands, functions and here-documents | [slopsh](slopsh/DECISIONS.md) |
-| D-029 | `true`, `false` and `test`/`[` are Slopsh builtins first | [slopsh](slopsh/DECISIONS.md) |
-| D-030 | Slopsh signals, traps and job control without signal handlers | [slopsh](slopsh/DECISIONS.md) |
+| D-026 | Stage 5 covers slopsh Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10 | [slopsh](slopsh/DECISIONS.md) |
+| D-027 | slopsh command substitution, globbing and multiline input | [slopsh](slopsh/DECISIONS.md) |
+| D-028 | slopsh compound commands, functions and here-documents | [slopsh](slopsh/DECISIONS.md) |
+| D-029 | `true`, `false` and `test`/`[` are slopsh builtins first | [slopsh](slopsh/DECISIONS.md) |
+| D-030 | slopsh signals, traps and job control without signal handlers | [slopsh](slopsh/DECISIONS.md) |
 | D-031 | `"$@"` and `$*` without field splitting | [slopsh](slopsh/DECISIONS.md) |
 | D-032 | Missing POSIX features join Stage 5; a stabilisation stage before packaging | project (this file) |
 | D-033 | Stage 5 #13 is delivered in six PRs; `set` supports every POSIX option | [slopsh](slopsh/DECISIONS.md) |
-| D-034 | Prefix assignments, `readonly`, `exec` and `command` in Slopsh | [slopsh](slopsh/DECISIONS.md) |
-| D-035 | `set` operands, `shift`, `eval`, `.` and `times` in Slopsh | [slopsh](slopsh/DECISIONS.md) |
-| D-036 | Slopsh shell options (`set -e`, `-u`, `-x`, … and `-o` names) | [slopsh](slopsh/DECISIONS.md) |
-| D-037 | `${...}` parameter operators and tilde expansion in Slopsh | [slopsh](slopsh/DECISIONS.md) |
-| D-038 | Arithmetic expansion `$((...))` in Slopsh | [slopsh](slopsh/DECISIONS.md) |
-| D-039 | `read`, `umask` and `getopts` in Slopsh; Stage 5 #13 closes | [slopsh](slopsh/DECISIONS.md) |
-| D-040 | Slopsh prompt editor and history | [slopsh](slopsh/DECISIONS.md) |
-| D-041 | Slopsh UBSan trap builds and bounded lexer/parser corpus | [slopsh](slopsh/DECISIONS.md) |
-| D-042 | Slopsh editor highlighting, suggestions and configuration | [slopsh](slopsh/DECISIONS.md) |
-| D-043 | Boot to Slopsh by default and test that boot directly | project (this file) |
-| D-044 | Slopsh editor: UTF-8 letters and review fixes | [slopsh](slopsh/DECISIONS.md) |
+| D-034 | Prefix assignments, `readonly`, `exec` and `command` in slopsh | [slopsh](slopsh/DECISIONS.md) |
+| D-035 | `set` operands, `shift`, `eval`, `.` and `times` in slopsh | [slopsh](slopsh/DECISIONS.md) |
+| D-036 | slopsh shell options (`set -e`, `-u`, `-x`, … and `-o` names) | [slopsh](slopsh/DECISIONS.md) |
+| D-037 | `${...}` parameter operators and tilde expansion in slopsh | [slopsh](slopsh/DECISIONS.md) |
+| D-038 | Arithmetic expansion `$((...))` in slopsh | [slopsh](slopsh/DECISIONS.md) |
+| D-039 | `read`, `umask` and `getopts` in slopsh; Stage 5 #13 closes | [slopsh](slopsh/DECISIONS.md) |
+| D-040 | slopsh prompt editor and history | [slopsh](slopsh/DECISIONS.md) |
+| D-041 | slopsh UBSan trap builds and bounded lexer/parser corpus | [slopsh](slopsh/DECISIONS.md) |
+| D-042 | slopsh editor highlighting, suggestions and configuration | [slopsh](slopsh/DECISIONS.md) |
+| D-043 | Boot to slopsh by default and test that boot directly | project (this file) |
+| D-044 | slopsh editor: UTF-8 letters and review fixes | [slopsh](slopsh/DECISIONS.md) |
 | D-045 | Stage 6 scope, split, order and login privilege model | project (this file) |
 | D-046 | Stage 6 persistence uses an ext4 root on a virtio disk | project (this file) |
 | D-047 | Identity database parser limits and lifetime | [slopuser](slopuser/DECISIONS.md) |
@@ -121,7 +121,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-098 | Internet access in the default development boot | project (this file) |
 | D-099 | Rust 1.96.0 is a minimum, with matching Clippy (amends D-065) | project (this file) |
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
-| D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
+| D-101 | slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
@@ -147,7 +147,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-134 | `spam outdated`, `spam upgrade [NAME]` and recommendations of optional dependencies | [spam](spam/DECISIONS.md) |
 | D-135 | `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE` | [spam](spam/DECISIONS.md) |
 | D-136 | `spam doctor` and `spam env shell` | [spam](spam/DECISIONS.md) |
-| D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
+| D-137 | `spam completion`, the slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
 | D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
@@ -181,12 +181,12 @@ one and mark the old one `Superseded by D-NNN`.
 | D-178 | Paired display slots and replacement releases | [slopgfx](slopgfx/DECISIONS.md) |
 | D-179 | Private desktop application launch contract | [slopgfx](slopgfx/DECISIONS.md) |
 | D-180 | Counter controls and atomic snapshots | [slopgfx](slopgfx/DECISIONS.md) |
-| D-181 | Scoped Slopsh control of one display client | [slopgfx](slopgfx/DECISIONS.md) |
+| D-181 | Scoped slopsh control of one display client | [slopgfx](slopgfx/DECISIONS.md) |
 | D-182 | Frame measurements and exposed-strip damage | [slopgfx](slopgfx/DECISIONS.md) |
 | D-183 | Opt-in KMS scanout with completion fencing | [slopgfx](slopgfx/DECISIONS.md) |
 | D-184 | Fixed software canvas and Bars port | [slopgfx](slopgfx/DECISIONS.md) |
 | D-185 | Local application compatibility lab | [slopgfx](slopgfx/DECISIONS.md) |
-| D-186 | Windowed Slopsh over a private PTY | [slopgfx](slopgfx/DECISIONS.md) |
+| D-186 | Windowed slopsh over a private PTY | [slopgfx](slopgfx/DECISIONS.md) |
 | D-187 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
@@ -532,7 +532,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-032 — Missing POSIX features join Stage 5; a stabilisation stage before packaging
 
 - **Date:** 2026-12-04 · **Status:** decided by the owner.
-- **Problem:** The POSIX table of Stage 5 #7 showed that Slopsh lacks features
+- **Problem:** The POSIX table of Stage 5 #7 showed that slopsh lacks features
   ordinary scripts use (prefix assignments, `set`, `shift`, `eval`, `exec`, `.`,
   `readonly`, `${...}` operators, `$((...))`, tilde expansion, `read`), outside the
   Stage 5 criteria agreed on 2026-12-03. Bugs and known issues also accumulate in
@@ -544,14 +544,14 @@ one and mark the old one `Superseded by D-NNN`.
     between System management and packaging. Its proposed criteria are in
     ROADMAP.md and are confirmed with the owner before the stage starts.
   - The later stages move up by one: sloppkg and slopcrypto 7 → 8, Networking
-    8 → 9, Complete distribution 9 → 10, Structured Slopsh 10 → 11. Earlier
+    8 → 9, Complete distribution 9 → 10, Structured slopsh 10 → 11. Earlier
     DECISIONS.md entries keep the numbers they were written with (D-026 says
-    Stage 10 for Structured Slopsh, now Stage 11); current docs use the new ones.
+    Stage 10 for Structured slopsh, now Stage 11); current docs use the new ones.
 - **Consequences:** the first PR of #13 needs a plan for splitting the features
   into reviewable pieces. A bug that blocks the work at hand is still fixed in that
   work; Stage 7 is for the rest.
 
-## D-043 — Boot to Slopsh by default and test that boot directly
+## D-043 — Boot to slopsh by default and test that boot directly
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #11; D-026).
 - **Problem:** The interactive shell was available via `make run-slopsh`, but
@@ -774,8 +774,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 criterion 8). Builds on D-017
   (UBSan traps), D-045/D-048 (the login and setuid components) and D-054 (the root image).
 - **Problem:** criterion 8 names UBSan trap builds of `libc-test`, `slopcrypto`,
-  `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`, Slopsh and `sloplogd`.
-  Only the first, `slopcrypto` and Slopsh existed. The remaining components' success
+  `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`, slopsh and `sloplogd`.
+  Only the first, `slopcrypto` and slopsh existed. The remaining components' success
   paths need root or a booted image (`slopinit`, `slopctl`, `sloplogd`, `login`, `passwd`,
   `slopuser`), so a build and audit alone would not show that the instrumented code runs
   its real path.
@@ -804,8 +804,8 @@ one and mark the old one `Superseded by D-NNN`.
     `slopbox-test.sh` (a symlink named `slopbox` because the dispatcher reads `argv[0]`),
     `SLOPUSER_TEST_BIN`/`PROD` in `slopuser-test.sh`,
     `PASSWD_TEST_BIN`/`PROD` in `passwd-test.sh`, and `SLOPLOG_LOGD` in
-    `sloplog-test.py`. `make check` runs the Slopbox 208-check, slopuser, scratch-root
-    passwd and 49-check journal suites against the UBSan builds; Slopsh already runs its
+    `sloplog-test.py`. `make check` runs the slopbox 208-check, slopuser, scratch-root
+    passwd and 49-check journal suites against the UBSan builds; slopsh already runs its
     160-test host suite against `slopsh-ubsan`.
   - A `$(BUILD)/bin-ubsan` directory of symlinks gives the image scripts the expected
     names. It is used for `slopinit-ubsan-initramfs`, `login-ubsan-initramfs` and
@@ -881,7 +881,7 @@ one and mark the old one `Superseded by D-NNN`.
   acceptance criteria in ROADMAP.md were confirmed the same day).
 - **Problem:** ROADMAP.md had Stage 7 (bugs and known issues, D-032) before Stage 8,
   and Stage 8 was a one-paragraph `sloppkg` plan. The owners wrote a specification
-  for the package manager, SPAM (Slop PAcker Manager), and want it built next. Parts
+  for the package manager, SPAM (Slop PAckage Manager), and want it built next. Parts
   of it touch Slopinux rules: HTTPS needs an original TLS stack, compression needs an
   original compressor, and building from source on Slopinux needs a compiler.
 - **Choice:**
@@ -1478,7 +1478,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 - **Date:** 2026-12-08 · **Status:** accepted (owner), implemented. Amends D-004.
 - **Problem:** `docs/DECISIONS.md` had grown to 5,103 lines and 100 entries, about two
-  thirds of them about a single component (Slopsh alone had 20). Agents had to read past
+  thirds of them about a single component (slopsh alone had 20). Agents had to read past
   them to find the rules that apply everywhere. Component reference docs
   (`SLOPSH.md`, `SLOPNET.md`, `SPAM.md`, `SPAM-HANDOFF.md`, and `SLOPCC.md`/`SLOPTLS.md`
   in open PRs) were piling up as unrelated files at the top of `docs/`.

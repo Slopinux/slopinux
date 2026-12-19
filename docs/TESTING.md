@@ -12,7 +12,7 @@ than the real output.
 | **ELF / dependency audit** | Every runtime binary checked per ARCHITECTURE.md §4.1 | Host, part of `make` | Stage 0 |
 | **Unit** | Single functions / modules (e.g. each sloplibc function, the shell parser) | Host (if harmless, AGENTS.md §7) and QEMU | Stage 1 |
 | **Error-path** | Every failure branch reachable from input: bad args, missing files, `ENOMEM`, `EINTR`, short reads/writes, syscall failures | Host and QEMU | Stage 2 |
-| **Integration** | Components together (Slopsh running Slopbox, slopinit starting services, SPAM + slopcrypto) | QEMU | Stage 3 |
+| **Integration** | Components together (slopsh running slopbox, slopinit starting services, SPAM + slopcrypto) | QEMU | Stage 3 |
 | **System / boot** | Full image boots in QEMU, scripted session over serial console, checks output and exit status | QEMU | Stage 1 |
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
@@ -330,7 +330,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   (including byte-identical script output and status with and without it, D-042).
   A separately audited host shell uses linker wrappers to inject script-close,
   backup-close and stderr-restoration failures. It is not in the boot image.
-- `make slopsh-ubsan` — build and audit Slopsh and its fault-injection variant
+- `make slopsh-ubsan` — build and audit slopsh and its fault-injection variant
   with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
   against those binaries (part of `make check`).
@@ -396,7 +396,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 248-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 248-check slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`. `make run-test-slopbox-find-race` (part of `make run-tests`)
   boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
@@ -997,13 +997,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   `journal_walk`; it requires every file and at least the same number of valid records in
   all three builds, and fails on a crash, trap or timeout. Report in
   `build/reports/journal-fuzz-*.txt` (D-058).
-- `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
+- `make slopsh-bench` — optional host benchmark: startup, one slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
   orphan, stop-timeout, oneshot start-timeout, busy-output drain, per-service identity
   (uid/gid/groups, passwd environment, root-only file denied, no root regain, missing
-  user/group units fail) and poweroff checks, plus the Slopsh `-c`, kernel shebang and
-  text pipeline tests against real Slopbox commands. The journal checks also kill
+  user/group units fail) and poweroff checks, plus the slopsh `-c`, kernel shebang and
+  text pipeline tests against real slopbox commands. The journal checks also kill
   `sloplogd` mid-run and start the `outage` oneshot while PID 1 waits to restart it
   (`restart_delay = 2` in the test logger unit); after the restarted daemon answers,
   the queued record and the overflow drop note must be in the journal (#163).
@@ -1101,7 +1101,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   counter. A single-app session must report just one client and centre its window.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
-  G6 runs `slopui` from Slopsh against the partially covered counter and
+  G6 runs `slopui` from slopsh against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test
   stale generation, read-only denial, wait timeout, translation while paused,
   disabled press, wake on resume and F8 revocation including the panel marker.
@@ -1155,7 +1155,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   panic. It needs no window. The first KVM run on 2026-12-10 took 13.37 s and the TCG
   run 21.81 s against the 240 s deadline, both passing 11 checks (D-123, D-124).
 - `make run-test-vga-shell` (part of `run-tests`) — the `make run-vga` image
-  (`config/slop/services-vga`: Slopsh pinned to `tty1`, no serial shell), started
+  (`config/slop/services-vga`: slopsh pinned to `tty1`, no serial shell), started
   through `make run-vga` with `QEMU_DISPLAY=none` and a QMP socket by the same script
   (`RUN_TARGET=run-vga`). Commands are typed on `tty1` with QMP `send-key` and redirect
   their output to `/dev/ttyS0`: a marker typed as `vga\ok`, `readlink /proc/self/fd/0`
@@ -1201,7 +1201,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make stage6-root-image` (built by `run-test-stage6-system` and `repro-check`) — builds
   the real 256 MiB Stage 6 ext4 root, with the ext4 journal and `errors=remount-ro`
   (D-080): slopinit, slopuser, getty/login, sloplogd,
-  Slopbox/Slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
+  slopbox/slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
   `services-stage6` units and the test-only `stage6-journal-record` and
   `stage6-crash-writer` programs. It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
@@ -1827,7 +1827,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - `make spam-sandbox-run` (part of `make check`; `scripts/tests/spam-sandbox-test.sh`,
   program `spam-sandbox-test`) prepares `build/test/spam-sandbox` (`bin/` with copies of
-  slopsh, Slopbox with command links and `sandbox-probe`, `src/`, `build/`, a secret)
+  slopsh, slopbox with command links and `sandbox-probe`, `src/`, `build/`, a secret)
   and runs: named specification cases (every refusal reason of `sandbox_spec::check`,
   neighbours that must pass such as `/srcx` next to `/src` and `/procx`, unique stable
   step codes); 12,000 generated specifications, each a valid one with every field
@@ -1871,7 +1871,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   counts even when the wait failed with ECHILD; a setup failure wins, then an output
   failure, then the time limit, then a lost wait).
 - `make run-test-spam-sandbox` (part of `make run-tests`) boots
-  `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, Slopbox and
+  `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, slopbox and
   `sandbox-probe` (`scripts/make-spam-sandbox-initramfs.py`). It first runs a build
   while `/tmp` does not exist (setup must stop at `stage-root`, the script must not
   run), then moves the root onto a tmpfs as an installed system has it, mounts
@@ -2140,7 +2140,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the root CI job. Report in `build/reports/spam-build-*.txt`.
 - `make run-test-spam-build` (part of `make run-tests`) boots `spam-build-selftest`
   as PID 1 (`scripts/make-spam-build-initramfs.py`: the real `spam`, slopsh,
-  Slopbox and `sandbox-probe` in `/bin`, three recipes in `/fixtures`), moves the
+  slopbox and `sandbox-probe` in `/bin`, three recipes in `/fixtures`), moves the
   root onto a tmpfs and runs `/bin/spam` as uid 1000 with its default state
   directory: a real build through the sandbox with a patch and an option, installed
   with `--install`; the script's probes show it could not write `/recipe`, `/bin` or

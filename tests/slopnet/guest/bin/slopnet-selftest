@@ -91,7 +91,7 @@ ping_soon() {
     return 1
 }
 
-# Slopsh does not split words (D-027), so the value is cut out with ${...#} and ${...%%}.
+# slopsh does not split words (D-027), so the value is cut out with ${...#} and ${...%%}.
 cmdline=$(cat /proc/cmdline)
 case $cmdline in
     *slopnet.port=*)

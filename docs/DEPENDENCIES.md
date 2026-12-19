@@ -136,8 +136,8 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of driver modules and modules.dep/modules.builtin metadata (D-071, D-100) | for `make run` and `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
 | QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for `make run` and the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; deterministic tests need no internet | for `make run` and the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
-| host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
-| host devpts and procfs | Linux provided | Slopsh and Slopbox `cat` (#160) PTY tests and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for the PTY tests | yes 2026-12-03 |
+| host `/bin/sh` | POSIX shell interface | Build/test scripts; also slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
+| host devpts and procfs | Linux provided | slopsh and slopbox `cat` (#160) PTY tests and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for the PTY tests | yes 2026-12-03 |
 
 ## Optional development utilities
 

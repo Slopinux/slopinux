@@ -402,7 +402,7 @@ def boot_three(image, log_path):
     check("slopuser check passes after the repair", status == 0 and b"are valid" in out)
     # Root processes started from the rescue shell must not outlive it (D-077): a plain
     # background job, and one that ignores SIGTERM and SIGHUP, so only SIGKILL ends it.
-    # (The image links no `sleep` applet; Slopbox runs it by name.)
+    # (The image links no `sleep` applet; slopbox runs it by name.)
     plain = background_pid(console, b"/bin/slopbox sleep 1001 &")
     stubborn = background_pid(console, b"trap '' TERM HUP; /bin/slopbox sleep 1003 &")
     running = plain is not None and stubborn is not None

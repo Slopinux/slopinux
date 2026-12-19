@@ -192,7 +192,7 @@ Acceptance criteria for this stage:
    regressing the existing slopinit suites.
 6. The binary passes the ELF audit; two clean builds are byte-identical.
 
-## Stage 5 — Slopsh  *(complete 2026-12-04, evidence in STATUS.md)*
+## Stage 5 — slopsh  *(complete 2026-12-04, evidence in STATUS.md)*
 
 The native shell grows in reviewable phases; each phase includes tests and an
 implementation report before the next phase. See [the language and phase report](slopsh/README.md).
@@ -206,7 +206,7 @@ before D-032 renumbered the stages).
 2. **Unix shell:** text pipes, ordered redirections, globbing, command
    substitution, functions, conditions, loops, here-documents, subshells,
    signals and job control. Add a scripted QEMU terminal session before
-   changing the default boot target to a Slopsh prompt. (The scripted session
+   changing the default boot target to a slopsh prompt. (The scripted session
    initially drove `make run-slopsh`'s image, D-025; it now drives `make run`
    directly, D-043.)
 5. **Interactive improvements:** history/search, completion, highlighting,
@@ -228,8 +228,8 @@ one item and is never reused or renumbered.
 | 8 | Phase 5: line editor, history with search, completion, multiline editing | done 2026-12-04 (D-040) |
 | 9 | Phase 5: highlighting, suggestions and the minimal configuration file | done 2026-12-04 (D-042) |
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | done 2026-12-04 (D-041) |
-| 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | done 2026-12-04 (D-043) |
-| 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
+| 11 | `make run` boots to a slopsh prompt; the QEMU console session covers the criteria below | done 2026-12-04 (D-043) |
+| 12 | `true`, `false` and `test`/`[` as slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
 | 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | done (PRs #31–#36, D-034–D-039) |
 
 Acceptance criteria (agreed with the owner 2026-12-03):
@@ -250,9 +250,9 @@ Acceptance criteria (agreed with the owner 2026-12-03):
    stops the foreground job, `bg` and `fg` resume it, and Ctrl-C ends the foreground
    job while the shell keeps running.
 4. `docs/slopsh/README.md` contains a table of the POSIX shell (XCU chapter 2) behaviours
-   Slopsh follows, each row naming the test that checks it, and a list of deliberate
+   slopsh follows, each row naming the test that checks it, and a list of deliberate
    deviations (such as no field splitting), each with its reason. Expected outputs are
-   written in the tests, not taken from a host shell. Slopsh claims no full POSIX
+   written in the tests, not taken from a host shell. slopsh claims no full POSIX
    conformance.
 5. Phase 5 is complete and tested on a host pseudo-terminal: in-line editing (cursor
    movement, insertion and deletion mid-line), history recall with up/down and
@@ -261,11 +261,11 @@ Acceptance criteria (agreed with the owner 2026-12-03):
    incomplete multiline command, highlighting and suggestions. Without a terminal, or
    with `TERM=dumb`, none of these emit escape sequences. A test runs the same scripts
    with and without the configuration file and gets byte-identical output and status.
-6. Slopsh also builds with `-fsanitize=undefined -fsanitize-trap=all`, that build passes
+6. slopsh also builds with `-fsanitize=undefined -fsanitize-trap=all`, that build passes
    the ELF audit and the host suite, and a bounded generated-input test feeds the lexer
    and parser at least 10,000 inputs with no crash, no sanitizer trap and no run longer
    than its timeout (TESTING.md, fuzz category).
-7. `make run` boots QEMU to a Slopsh prompt on the serial console. The scripted console
+7. `make run` boots QEMU to a slopsh prompt on the serial console. The scripted console
    test (`run-test-slopsh`) types a pipeline with a redirection, a glob, a function, a
    here-document, a background job with `jobs` and `fg`, a Ctrl-C that interrupts a
    foreground command while the shell keeps running, a history recall, and
@@ -297,14 +297,14 @@ as the accepted route.
 | # | Item | State |
 |---|---|---|
 | 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | done 2026-12-04 (D-046; `run-test-stage6-disk` boots the same ext4 image twice) |
-| 2 | User and group database in sloplibc. **2a:** `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`/`getspnam`, bounded `/etc/passwd`, `/etc/group` and `/etc/shadow` parsers, path-taking test hooks. **2b:** `setuid`/`setgid`/`seteuid`/`setegid`/`setreuid`/`setregid`/`setresuid`/`setresgid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty`. Host and QEMU tests plus the generated userdb fuzz suite. Slopsh's existing `~NAME` parser is explicitly not migrated here (Stage 7 cleanup) | done 2026-12-04 (2a, 2b and the #2c userdb fuzz suite) |
+| 2 | User and group database in sloplibc. **2a:** `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`/`getspnam`, bounded `/etc/passwd`, `/etc/group` and `/etc/shadow` parsers, path-taking test hooks. **2b:** `setuid`/`setgid`/`seteuid`/`setegid`/`setreuid`/`setregid`/`setresuid`/`setresgid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty`. Host and QEMU tests plus the generated userdb fuzz suite. slopsh's existing `~NAME` parser is explicitly not migrated here (Stage 7 cleanup) | done 2026-12-04 (2a, 2b and the #2c userdb fuzz suite) |
 | 3 | `slopuser` tool: add, delete and modify users and groups, lock/unlock an account, and a root-only password-set subcommand; atomic file replacement, `fsync`/`fdatasync`, a lock (`flock` or `F_SETLK`), correct modes and error paths including lock contention, `ENOSPC`, read-only `/etc` and partial writes. The setuid `passwd` session tool is #5b | done 2026-12-05 (PR #52; host tests cover lock contention, an injected `ENOSPC`, a read-only `/etc` and rollback of partial writes. A real full disk and the QEMU system test remain with #5b/#9; D-051 records the rollback limits) |
 | 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry; a missing user or a failed privilege drop fails the unit without ending PID 1; QEMU tests | done 2026-12-05 (D-050; 117-check host suite, `run-test-slopinit` identity checks, and the Stage 6 #9 alice service, evidence in STATUS.md) |
 | 5 | Login and sessions. **5a (prerequisite):** first slopcrypto increment — SHA-256, HMAC, PBKDF2-HMAC-SHA256, `getrandom`, RFC/NIST vector tests and constant-time comparison. **5b:** `getty`/`login`/`passwd` on the console, locked accounts, environment, controlling terminal, logout, failed-login delay and journal record | 5a done 2026-12-04; 5b done 2026-12-05 (D-048; the ext4 root boots getty/login in #9; UBSan builds and independent setuid review remain criterion 8) |
 | 6 | One shared `key = value` configuration parser in sloplibc, with `file:line` diagnostics; migrate slopinit's unit parser and use it for `/etc/slop/sloplog.conf`; fuzzing | done 2026-12-05: parser (`slopconfig.h`), slopinit and sloplogd migration, host/QEMU tests and `config-fuzz` (10,000 inputs, three builds) pass (D-049) |
 | 7 | Persistent journal: disk-backed records with checksums, `fsync`, truncated-tail recovery, size rotation, root:root 0666 `/dev/log` with peer credentials (new `setsockopt`/`recvmsg` wrappers) and per-uid rate limiting, queries after a reboot, survival of a `sloplogd` restart | done 2026-12-05 (D-053; `sloplog-test` 47 checks, restart/recovery/rotation and the #9 boot-1 record after reboot) |
 | 8 | Service-management follow-ups: readiness (`type = notify`, per-unit `NOTIFY_SOCKET`, `READY=1`, timeout), `slopctl reload` (re-read unit files, start new, stop removed, restart changed), a post-start required-unit failure policy and `enable --now`; socket activation, targets and cgroups stay out of scope | done 2026-12-05 (D-052; host and QEMU evidence in STATUS.md) |
-| 9 | Integration and documentation: two users, login, a service running as a user, passwd-backed Slopbox `id`/`whoami`, and a persistent log across two boots; update the docs and record every gate | done 2026-12-05 (D-054; 256 MiB ext4 root, 33-check two-boot suite, reproducible image, docs updated) |
+| 9 | Integration and documentation: two users, login, a service running as a user, passwd-backed slopbox `id`/`whoami`, and a persistent log across two boots; update the docs and record every gate | done 2026-12-05 (D-054; 256 MiB ext4 root, 33-check two-boot suite, reproducible image, docs updated) |
 
 Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
 
@@ -329,7 +329,7 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    without crashing PID 1; the service cannot read a root-only file or regain root; the
    control socket and `/run/slop/log.sock` stay root-only.
 4. `login` on `ttyS0` authenticates the correct password with PBKDF2-HMAC-SHA256 after the
-   #5a vector suite passes, then starts Slopsh with the user's UID/GID, `HOME`, `SHELL`,
+   #5a vector suite passes, then starts slopsh with the user's UID/GID, `HOME`, `SHELL`,
    `USER`, `LOGNAME`, `PATH`, `TERM`, `PWD` and a controlling terminal. A wrong password,
    an unknown user and an account whose shadow password starts with `!` or `*` fail after
    a 2-second delay and a journal record written through the root-only
@@ -370,14 +370,14 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    userdb/config/journal fuzz suites and `slopsh-fuzz` pass; the evidence and dates are
    recorded in `docs/STATUS.md`.
 9. The integration image has two users and a service running as one of them. A user created
-   in boot 1 logs in during boot 2, Slopbox `id`/`whoami` resolve that user's name, the
+   in boot 1 logs in during boot 2, slopbox `id`/`whoami` resolve that user's name, the
    service's output is journaled and returned by `sloplog` after the reboot, and no root
    shell is reachable without credentials. The scenario runs as one scripted QEMU suite.
 
 Status 2026-12-05: criteria 1–9 are met with the evidence in STATUS.md (D-046,
 D-048–D-058). Criterion 8 now includes the UBSan trap builds of `libc-test`,
 `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
-Slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
+slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
 `run-test-slopinit-ubsan`, `run-test-login-ubsan` and `run-test-stage6-system-ubsan`.
 (Correction 2026-12-06: until then `run-test-login-ubsan` booted the normal login
 image; see D-056.)
@@ -410,7 +410,7 @@ before the stage starts, per the rule at the top of this file):
    builds and the generated-input (fuzz) tests pass.
 5. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
 
-## Stage 8 — SPAM (Slop PAcker Manager) and slopcrypto
+## Stage 8 — SPAM (Slop PAckage Manager) and slopcrypto
 
 Started before Stage 7 (D-064). Stage 8 implements the whole SPAM specification in
 [docs/spam/README.md](spam/README.md): the `spam` command, `.slpkg` packages, repositories, profiles,
@@ -557,7 +557,7 @@ with text and grows into framebuffer graphics.
 Phase T (text, **implemented 2026-12-10**):
 
 1. `slopinit` accepts `tty = ttyN|ttySN` on `console = interactive` units.
-2. `make run-vga` boots a dedicated `vga-initramfs` (logger plus Slopsh on an explicit
+2. `make run-vga` boots a dedicated `vga-initramfs` (logger plus slopsh on an explicit
    `tty1`, no network) and shows the kernel's VGA text console in a QEMU GTK/SDL
    window; the serial console keeps the kernel log. An empty display is rejected;
    `none` is accepted only for the headless `run-test-vga-shell`.
@@ -594,7 +594,7 @@ phase has host and QEMU tests, an ELF audit and a decision entry.
 ### Display session design (D-173)
 
 **First user story:** open two instances of a small counter, drag one over the
-other, increment the obscured one from Slopsh without stealing focus, close the
+other, increment the obscured one from slopsh without stealing focus, close the
 front window and see the updated value. Kill either client: the other still
 responds. Exit the session to a usable text console. This is the first desktop
 acceptance test, not a claim about today's `run-gfx`.
@@ -676,7 +676,7 @@ physical keys from text input. Keep the pointer responsive if an app hangs.
 
 #### Automation by intent
 
-Slopsh commands in the graphics image, inside an authorised script session
+slopsh commands in the graphics image, inside an authorised script session
 with one selected Counter (D-181; [launch examples](slopgfx/README.md#script-a-counter)):
 
 ```sh
@@ -707,7 +707,7 @@ global keyboard injection from permission to press one button.
 
 1. Provide a small software surface/event API, then a source adapter for
    framebuffer-style programs. Port a real sample and compare pixels and input.
-   No direct `/dev/fb0` access for clients. Slopsh now runs in a native
+   No direct `/dev/fb0` access for clients. slopsh now runs in a native
    terminal through a PTY (D-186).
 2. Prototype an isolated, original Wayland wire adapter for `wl_shm`, `xdg-shell`,
    seat and frame callbacks. Test a simple external client in a separate Linux
@@ -733,7 +733,7 @@ global keyboard injection from permission to press one button.
 | G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
 | G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
-| G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with Slopsh. The wider toolkit and interactive grant chooser are future work |
+| G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with slopsh. The wider toolkit and interactive grant chooser are future work |
 | G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
 | G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 
@@ -797,7 +797,7 @@ Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), 
 release docs, install testing, first stable release. Real x86_64 hardware is a long-term goal
 after this.
 
-## Stage 11 — Structured Slopsh
+## Stage 11 — Structured slopsh
 
 Moved out of Stage 5 by the owner on 2026-12-03 (D-026, where it is called Stage 10;
 renumbered by D-032). The phase numbers are kept so docs/slopsh/README.md references stay valid.
@@ -810,6 +810,6 @@ started before Stage 10 if the owner decides so.
 4. **Structured pipelines:** separate `|>` grammar, compact values, filters,
    projection, sorting, limits, deduplication, counting and formatting;
    explicit JSON conversion at the boundary with Unix streams.
-6. **Slopbox interoperability and performance:** opt-in structured output for
+6. **slopbox interoperability and performance:** opt-in structured output for
    commands with a documented need, integration tests, and text/structured
-   pipeline benchmarks. Preserve the existing Slopbox command-line interface.
+   pipeline benchmarks. Preserve the existing slopbox command-line interface.

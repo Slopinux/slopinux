@@ -1,12 +1,12 @@
-# Slopsh decisions
+# slopsh decisions
 
-Decisions that apply only to Slopsh. Numbers are shared with every other
+Decisions that apply only to slopsh. Numbers are shared with every other
 decision file; the rules and the index of all decisions are in
 [docs/DECISIONS.md](../DECISIONS.md).
 
 ---
 
-## D-023 — Slopsh Phase 1 uses freestanding C and the Unix process interface
+## D-023 — slopsh Phase 1 uses freestanding C and the Unix process interface
 
 - **Date:** 2026-12-03 · **Status:** implemented; merged to `main` in PR #19 (2026-12-03).
 - **Problem:** Ship the first shell without adding a runtime dependency or
@@ -21,18 +21,18 @@ decision file; the rules and the index of all decisions are in
   simple command-list AST before evaluation. Keep word validation and expansion
   on one quote scanner, and pass argv directly to a separate process layer.
   Isolate terminal detection from language evaluation. Use ordinary argv,
-  environment, streams and statuses for Slopbox interoperability.
+  environment, streams and statuses for slopbox interoperability.
 - **Why:** Reuse the audited native toolchain and keep startup and process
   integration small. The syntax and execution layers can evolve independently
   as the language gains compound statements and structured values.
 - **Consequences:** C requires explicit bounds and error checks. Phase 1 caps
   source lines, word count and expanded arguments; tests cover limits,
-  representative scripts, malformed input, a PTY and real Slopbox dispatch in a
+  representative scripts, malformed input, a PTY and real slopbox dispatch in a
   booted image. `# slopsh-version: 1` is an optional language marker, matched
   case-insensitively with optional blanks and colon to avoid running a versioned
   script under unintended semantics. Invalid `exit` operands stop a non-interactive
   script and leave an interactive session running. Structured
-  pipeline conversion and any Slopbox JSON schema are later phase work.
+  pipeline conversion and any slopbox JSON schema are later phase work.
 
 ## D-024 — Text pipelines start concurrently with ordered redirections
 
@@ -63,19 +63,19 @@ decision file; the rules and the index of all decisions are in
   pipeline affects that stage. Process groups, terminal handoff and `pipefail`
   are out of scope for this increment.
 
-## D-026 — Stage 5 covers Slopsh Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10
+## D-026 — Stage 5 covers slopsh Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10
 
 - **Date:** 2026-12-03 · **Status:** accepted by the owner.
 - **Problem:** The ROADMAP rule requires measurable acceptance criteria before a stage can
-  be called complete, and Stage 5 had none. Its six Slopsh phases span a full Unix shell,
-  a typed scripting language, structured pipelines and Slopbox structured output; holding
+  be called complete, and Stage 5 had none. Its six slopsh phases span a full Unix shell,
+  a typed scripting language, structured pipelines and slopbox structured output; holding
   Stages 6–9 until all six are done delays login, packages and networking for features
   none of them needs.
 - **Options:** (a) all six phases close Stage 5; (b) Phases 1–2 only; (c) Phases 1, 2
   and 5: a complete Unix shell with interactive editing.
 - **Choice:** (c), chosen by the owner. Phases 3, 4 and 6 form Stage 10, keeping their
   phase numbers; its criteria are written before it starts. The owner also decided that
-  `make run` boots to a Slopsh prompt at the end of Stage 5 (VISION.md success criterion
+  `make run` boots to a slopsh prompt at the end of Stage 5 (VISION.md success criterion
   1), and that correctness is measured against docs/slopsh/README.md plus a tested list of POSIX
   shell behaviours with documented deviations, not full POSIX conformance.
 - **Consequences:** The Stage 5 criteria and work items are in ROADMAP.md. A system
@@ -83,11 +83,11 @@ decision file; the rules and the index of all decisions are in
   ps --json` and the other structured-output work wait for Stage 10 unless the owner
   moves it forward.
 
-## D-027 — Slopsh command substitution, globbing and multiline input
+## D-027 — slopsh command substitution, globbing and multiline input
 
 - **Date:** 2026-12-03 · **Status:** implemented (Stage 5 #4).
 - **Problem:** Phase 2 needs `$(...)`, pathname expansion, `&&`/`||` and commands
-  spanning lines, without giving up Slopsh's rule that expanded text is never
+  spanning lines, without giving up slopsh's rule that expanded text is never
   re-parsed or split (D-023), and with bounded memory.
 - **Choices:**
   - **Input:** read physical lines until the parser stops reporting an
@@ -122,7 +122,7 @@ decision file; the rules and the index of all decisions are in
   field splitting of `$(cmd)` (`for f in $(ls)`) must be written differently once
   loops exist; that deviation goes into the POSIX table (Stage 5 #7).
 
-## D-028 — Slopsh compound commands, functions and here-documents
+## D-028 — slopsh compound commands, functions and here-documents
 
 - **Date:** 2026-12-03 · **Status:** implemented (Stage 5 #5).
 - **Problem:** Compound commands nest lists inside commands, which the flat
@@ -164,7 +164,7 @@ decision file; the rules and the index of all decisions are in
     needs a writable directory. `memfd_create` needs Linux 3.17 with
     `CONFIG_MEMFD_CREATE`, which a project-built kernel must keep (D-010).
     A here-document started inside `$(...)` must have its body inside it too;
-    POSIX lets the body follow the enclosing command, but Slopsh rejects that
+    POSIX lets the body follow the enclosing command, but slopsh rejects that
     form (a syntax error) instead of handing the pending body to the outer
     parser. It goes into the POSIX deviation table (Stage 5 #7).
   - **Functions and builtins:** lookup order special builtins (`:`, `break`,
@@ -182,24 +182,24 @@ decision file; the rules and the index of all decisions are in
 - **Consequences:** Expanded words for `for` and function arguments are copied
   out of the shared argument buffer before the body runs. GCC `-fanalyzer`
   cannot follow a `local` save record into the caller's frame list; `save_variable`
-  carries a local `-Wanalyzer-malloc-leak` exemption (STATUS.md). Slopbox has no
+  carries a local `-Wanalyzer-malloc-leak` exemption (STATUS.md). slopbox has no
   `true`, `false` or `test`, so conditions use other commands until those exist
-  (resolved by D-029: Slopsh builtins).
+  (resolved by D-029: slopsh builtins).
 
-## D-029 — `true`, `false` and `test`/`[` are Slopsh builtins first
+## D-029 — `true`, `false` and `test`/`[` are slopsh builtins first
 
 - **Date:** 2026-12-04 · **Status:** decided by the owner (with the second developer);
   implemented (Stage 5 #12).
 - **Problem:** Shell conditions (`if`, `while`, `&&`) need `true`, `false` and
-  `test`/`[`. Neither Slopsh nor Slopbox provides them (D-028 consequences).
-- **Options:** Slopbox commands only; Slopsh builtins only; both.
-- **Choice:** Slopsh provides them as regular builtins now. They may also be added to
-  Slopbox later if something outside the shell needs them as programs (for example a
+  `test`/`[`. Neither slopsh nor slopbox provides them (D-028 consequences).
+- **Options:** slopbox commands only; slopsh builtins only; both.
+- **Choice:** slopsh provides them as regular builtins now. They may also be added to
+  slopbox later if something outside the shell needs them as programs (for example a
   unit's `exec` line or a program calling `execve`). The idea of having the same
   command both in the shell and in the multi-call binary follows the owner's
   reference to BusyBox's design; no code is taken from BusyBox (AGENTS.md §3).
 - **Why:** Conditions are evaluated constantly in scripts, so a builtin avoids a
-  fork and exec for each one, and Slopsh scripts keep working when Slopbox is
+  fork and exec for each one, and slopsh scripts keep working when slopbox is
   absent. Nothing outside the shell needs them yet.
 - **Consequences:** `test`/`[` follows the POSIX `test` utility specification
   (XCU, argument-count rules); the supported operators and any deviations go into
@@ -210,10 +210,10 @@ decision file; the rules and the index of all decisions are in
   POSIX asks for the effective IDs. The results differ only in a set-ID program, and
   Slopinux has none yet; `faccessat2(AT_EACCESS)` would switch to the effective IDs.
   Integers with leading or trailing blanks are a usage error (POSIX does not require
-  accepting them, though many shells do). If a Slopbox version is added later,
+  accepting them, though many shells do). If a slopbox version is added later,
   both implementations must give the same results, checked by shared test cases.
 
-## D-030 — Slopsh signals, traps and job control without signal handlers
+## D-030 — slopsh signals, traps and job control without signal handlers
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #6); the disposition-only
   `sigaction` restriction is superseded in part by D-165.
@@ -223,7 +223,7 @@ decision file; the rules and the index of all decisions are in
   `signalfd`). Job control also needs terminal process groups and terminal modes,
   which sloplibc did not have.
 - **Choices:**
-  - **No handlers: a signalfd read at safe points.** Slopsh blocks every signal it
+  - **No handlers: a signalfd read at safe points.** slopsh blocks every signal it
     handles and reads them from a `signalfd` after each pipeline, while waiting at the
     prompt (`poll` on stdin and the descriptor) and inside `wait`. This is exactly when
     POSIX says traps run: a signal that arrives while a foreground command runs is
@@ -237,7 +237,7 @@ decision file; the rules and the index of all decisions are in
     running command. A script creates the descriptor only when `trap` or `wait`
     needs it, so a script without them costs no extra descriptor or system call.
   - **Children.** `sh_fork` blocks all signals around `fork`; the child drops the trap
-    actions (ignored signals stay ignored), restores the signal mask Slopsh started
+    actions (ignored signals stay ignored), restores the signal mask slopsh started
     with, and only then can receive anything. So a background job of a script
     already ignores SIGINT/SIGQUIT (POSIX: asynchronous lists without job control)
     before any signal reaches it, and stdin is `/dev/null` before its redirections.
@@ -246,7 +246,7 @@ decision file; the rules and the index of all decisions are in
   - **SIGCHLD keeps its default disposition** (corrected after the PR #28 review).
     With `SIG_IGN` the kernel reaps children itself and `waitpid` fails, so the shell
     could report no status and `wait` hung. `trap '' CHLD` is only recorded, and a
-    SIGCHLD ignored when Slopsh starts is reset to the default (unlike the POSIX rule
+    SIGCHLD ignored when slopsh starts is reset to the default (unlike the POSIX rule
     for other signals ignored on entry; for the deviation table). SIGCHLD that arrives
     while the CHLD action runs is discarded: the action's own commands would
     otherwise queue it again forever. Each child of the shell outside the action
@@ -271,7 +271,7 @@ decision file; the rules and the index of all decisions are in
     added to sloplibc with `tcgetpgrp`/`tcsetpgrp`/`getpgrp`); `fg` reapplies the
     job's modes. A foreground job killed by SIGINT abandons the rest of the
     top-level command, as Ctrl-C in the shell itself does.
-  - **Jobs** are tracked per process (running, stopped, done), and Slopsh only ever
+  - **Jobs** are tracked per process (running, stopped, done), and slopsh only ever
     waits for pids it started, never `waitpid(-1)`, so it cannot reap a pipeline
     stage or command substitution that another part of the shell waits for.
     `LIST &` runs the and-or list in a forked shell (a lone simple command is
@@ -286,7 +286,7 @@ decision file; the rules and the index of all decisions are in
     signal), `Done`, `Done(N)` and `Terminated (SIGNAME)`; `&` in an interactive
     shell prints `[N] PID`; finished jobs are reported before the next prompt.
 - **Consequences / deviations** (for the POSIX table, Stage 5 #7): no `kill`
-  builtin, so `kill %1` is not available (Slopbox `kill` takes pids; `kill -- -PGID`
+  builtin, so `kill %1` is not available (slopbox `kill` takes pids; `kill -- -PGID`
   is not supported either); `jobs` in a subshell or pipeline lists nothing (the
   table is not inherited); `trap -p` and trap listing inside `$(...)` are not
   supported; no SIGHUP is sent to jobs when the shell exits (the kernel sends
@@ -301,7 +301,7 @@ decision file; the rules and the index of all decisions are in
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #7).
 - **Problem:** `"$@"` (pass every positional parameter on as its own argument) is
-  the usual way to write wrappers, and it was a syntax error. Slopsh has no field
+  the usual way to write wrappers, and it was a syntax error. slopsh has no field
   splitting (D-027), where POSIX defines `$@` and `$*` partly through it.
 - **Options:** list it as a deviation (leaves the most common wrapper idiom
   unusable); add field splitting (reverses D-027); expand `$@` into separate fields
@@ -311,10 +311,10 @@ decision file; the rules and the index of all decisions are in
     current field after each parameter; text before and after joins the first and
     last fields. Unquoted `$*` behaves the same, since without splitting the only
     difference POSIX makes is the split. `"$*"` is one field joined with spaces
-    (Slopsh has no `IFS`).
+    (slopsh has no `IFS`).
   - A word made only of `$@` (quoted or not) gives no field when there are no
     parameters; any other part, including `''` or `""`, keeps one field. An empty
-    parameter is an empty field, unquoted too, since Slopsh never deletes empty
+    parameter is an empty field, unquoted too, since slopsh never deletes empty
     fields (D-027); POSIX deletes it from unquoted `$@`.
   - Where a single string is needed (assignments, redirection targets, `case`
     words, here-documents) both join with spaces.
@@ -349,7 +349,7 @@ decision file; the rules and the index of all decisions are in
   documented as unfinished in docs/slopsh/README.md and STATUS.md. Technical choices inside each
   PR (such as how `read` splits fields without `IFS`, D-027) get their own entries.
 
-## D-034 — Prefix assignments, `readonly`, `exec` and `command` in Slopsh
+## D-034 — Prefix assignments, `readonly`, `exec` and `command` in slopsh
 
 - **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 1 of D-033).
 - **Problem:** XCU 2.9.1 leaves open whether prefix assignments to a function
@@ -386,7 +386,7 @@ decision file; the rules and the index of all decisions are in
   exported-but-unset variables). The `set` options of D-033 PR 3 will add `-a`
   (allexport) on top of `sh_setvar`.
 
-## D-035 — `set` operands, `shift`, `eval`, `.` and `times` in Slopsh
+## D-035 — `set` operands, `shift`, `eval`, `.` and `times` in slopsh
 
 - **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 2 of D-033).
 - **Problem:** `set --` needs storage for positional parameters that outlives the
@@ -418,11 +418,11 @@ decision file; the rules and the index of all decisions are in
   leaves out inherited names that are not valid shell names, so the listing can
   always be read back.
 
-## D-036 — Slopsh shell options (`set -e`, `-u`, `-x`, … and `-o` names)
+## D-036 — slopsh shell options (`set -e`, `-u`, `-x`, … and `-o` names)
 
 - **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 3 of D-033).
 - **Problem:** the owner asked for every POSIX `set` option (D-033). Several touch
-  the whole shell (`-e`, `-u`, `-x`), some depend on features Slopsh does not have
+  the whole shell (`-e`, `-u`, `-x`), some depend on features slopsh does not have
   yet (`vi` needs the line editor of Stage 5 #8, `nolog` needs history, `-h` a
   command-location memory), and the XCU rules for `-e` are subtle.
 - **Choices:**
@@ -436,7 +436,7 @@ decision file; the rules and the index of all decisions are in
     status, because the commands inside it were already checked; a function call
     is a simple command and does.
   - *`-u`:* an unset variable, positional parameter or `$!` is an expansion error
-    that ends a non-interactive shell (XCU 2.8.1). Words that Slopsh expands in a
+    that ends a non-interactive shell (XCU 2.8.1). Words that slopsh expands in a
     program's own process (its redirections, here-documents and prefix
     assignments) fail only that command; moving those expansions into the shell
     would change the D-034 order for a rare case. With `-e` the failure still ends
@@ -461,10 +461,10 @@ decision file; the rules and the index of all decisions are in
 - **Consequences:** `pipefail` (POSIX.1-2024) is included. Each deferred piece is
   listed in docs/slopsh/README.md's deviations.
 
-## D-037 — `${...}` parameter operators and tilde expansion in Slopsh
+## D-037 — `${...}` parameter operators and tilde expansion in slopsh
 
 - **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 4 of D-033).
-- **Problem:** XCU 2.6.2 operators and 2.6.1 tilde expansion must fit Slopsh's
+- **Problem:** XCU 2.6.2 operators and 2.6.1 tilde expansion must fit slopsh's
   existing rules: no field splitting and expansion results that are never
   patterns (D-027), bytes as characters (D-014), and one scanner that both
   validates and expands a word.
@@ -476,7 +476,7 @@ decision file; the rules and the index of all decisions are in
     specifies. Only the word that is needed is expanded. The operator code lives
     in `param.c`, tilde expansion in `tilde.c`, sharing a private header.
   - *Patterns:* `%`, `%%`, `#`, `##` use the glob matcher on bytes. As everywhere
-    in Slopsh, pattern characters act only where written in the script: `${f#$p}`
+    in slopsh, pattern characters act only where written in the script: `${f#$p}`
     takes `$p` literally (POSIX would treat its `*` as a pattern). The search is
     quadratic in the value's length in the worst case; values are bounded by the
     131,072-byte argument space.
@@ -494,12 +494,12 @@ decision file; the rules and the index of all decisions are in
   - Inside double quotes, `"${x:-~/a}"` is not tilde-expanded (the word is
     quoted), as in dash.
 
-## D-038 — Arithmetic expansion `$((...))` in Slopsh
+## D-038 — Arithmetic expansion `$((...))` in slopsh
 
 - **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 5 of D-033).
 - **Problem:** XCU 2.6.4 leaves the integer width, overflow, `++`/`--` and the
   `$((` versus `$( (` ambiguity to the shell, and C's own rules make overflow and
-  some shifts undefined behaviour, which Slopsh must never execute.
+  some shifts undefined behaviour, which slopsh must never execute.
 - **Choices:**
   - *Signed 64-bit (`long`)*, the C type XCU names. Constants are decimal, octal
     (leading `0`) and hexadecimal (`0x`); a constant that does not fit is an error.
@@ -522,12 +522,12 @@ decision file; the rules and the index of all decisions are in
   - Nesting is limited to 200 levels of parentheses and operators, so a hostile
     expression cannot exhaust the stack.
 
-## D-039 — `read`, `umask` and `getopts` in Slopsh; Stage 5 #13 closes
+## D-039 — `read`, `umask` and `getopts` in slopsh; Stage 5 #13 closes
 
 - **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 6 of D-033;
   the `read` splitting rule was approved by the owner on 2026-12-04).
 - **Problem:** these utilities change the shell itself, so they must be builtins.
-  `read` normally splits with `IFS`, which Slopsh does not have (D-027).
+  `read` normally splits with `IFS`, which slopsh does not have (D-027).
 - **Choices:**
   - *`read [-r] [-d DELIM] NAME...`* splits at unprotected spaces, tabs and
     newlines; each NAME but the last gets one field and the last gets the rest of
@@ -549,11 +549,11 @@ decision file; the rules and the index of all decisions are in
     prefix assignment, `${x:-default}`, `$((...))` and the other #13 features. The
     host suite runs the same script and expects the same line.
 - **Consequences:** every feature of Stage 5 #13 is implemented. What XCU lists and
-  Slopsh still lacks (backquotes, `<>`, descriptors above 9, `alias`, `kill`,
+  slopsh still lacks (backquotes, `<>`, descriptors above 9, `alias`, `kill`,
   `type`, `pwd`, `echo` as builtins, `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`,
   `-i`, `-s`) stays outside #13; the owner can add any of it later.
 
-## D-040 — Slopsh prompt editor and history
+## D-040 — slopsh prompt editor and history
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #8).
 - **Problem:** Edit a command across physical lines, recall and search history,
@@ -579,13 +579,13 @@ decision file; the rules and the index of all decisions are in
     sessions add entries without truncating each other's history. If the home
     directory or files cannot be used, editing still has in-memory history.
 
-## D-041 — Slopsh UBSan trap builds and bounded lexer/parser corpus
+## D-041 — slopsh UBSan trap builds and bounded lexer/parser corpus
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #10).
 - **Problem:** Exercise the production lexer and parser under undefined-behaviour
   checks, with repeatable failures and strict time limits.
 - **Choices:**
-  - Rebuild all Slopsh objects and the fault-injection wrappers with the D-017
+  - Rebuild all slopsh objects and the fault-injection wrappers with the D-017
     flags, link the UBSan sloplibc archive and run the ELF audit on both binaries.
     Run the same full host suite against them, and compare both across two
     clean builds in `repro-check`. These diagnostic binaries are host-only.
@@ -601,7 +601,7 @@ decision file; the rules and the index of all decisions are in
     and known-incomplete cases; for the remaining inputs accept normal syntax
     success or rejection, with diagnostics only for rejection.
 
-## D-042 — Slopsh editor highlighting, suggestions and configuration
+## D-042 — slopsh editor highlighting, suggestions and configuration
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #9).
 - **Problem:** Improve the interactive prompt without adding a startup
@@ -622,7 +622,7 @@ decision file; the rules and the index of all decisions are in
     write permissions checked on the opened file. Parse to a temporary
     configuration so a malformed line cannot partially apply a file.
 
-## D-044 — Slopsh editor: UTF-8 letters and review fixes
+## D-044 — slopsh editor: UTF-8 letters and review fixes
 
 - **Date:** 2026-12-04 · **Status:** implemented (review follow-up to PRs #38–#41).
   Supersedes the "byte escapes for text" part of D-040 for narrow letters.
@@ -655,16 +655,16 @@ decision file; the rules and the index of all decisions are in
   - Record how many bytes of a suggestion were drawn and insert only those.
   - Report every unusable `.slopsh.conf` except a missing one.
 
-## D-101 — Slopsh prompt configuration: data, not a startup script
+## D-101 — slopsh prompt configuration: data, not a startup script
 
 - Renumbered from D-086 on 2026-12-07 because `main` allocated it to the resolver.
-- **Date:** 2026-12-06 · **Status:** implemented (owner request; Slopsh improvement).
+- **Date:** 2026-12-06 · **Status:** implemented (owner request; slopsh improvement).
 - **Problem:** the interactive prompt was the fixed `slopsh$ `. A command's status and
   running time could only be found by typing `echo $?` or `times`, and the owner asked
-  for a configurable left/right prompt with optional colours, without turning Slopsh
+  for a configurable left/right prompt with optional colours, without turning slopsh
   into a heavy `oh-my-zsh`-style startup framework.
 - **Options considered:**
-  - `PS1`/`PS2` expansion and an executable `~/.slopshrc`. Rejected: Slopsh has no
+  - `PS1`/`PS2` expansion and an executable `~/.slopshrc`. Rejected: slopsh has no
     `PS1`, and sourcing an arbitrary script at startup is exactly the slow/plugin path
     D-042 avoided; it would also need command substitution in the prompt.
   - A new executable configuration language. Rejected: more parser surface, slower and
@@ -746,7 +746,7 @@ decision file; the rules and the index of all decisions are in
 
 ## Recorded in other files
 
-- D-137 (Stage 8 #12 part 6): Slopsh's Tab asks `spam completion` for the
+- D-137 (Stage 8 #12 part 6): slopsh's Tab asks `spam completion` for the
   arguments of `spam` through a bounded helper run (`slopsh/complete-hook.c`).
   The record, its bounds and the open questions are in
   [docs/spam/DECISIONS.md](../spam/DECISIONS.md#d-137--spam-completion-the-slopsh-completion-hook-and-metapackages).

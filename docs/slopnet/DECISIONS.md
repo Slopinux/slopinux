@@ -38,7 +38,7 @@ decision file; the rules and the index of all decisions are in
   the ownership check and the refusal of symlinks. `slopnet dhcp` without an argument takes the one interface whose file
   says `method = dhcp`.
 - **Also:** `slopbox sleep SECONDS` (whole seconds) was added. The DHCP QEMU test
-  waits for the lease with it, because Slopsh has no sleep builtin.
+  waits for the lease with it, because slopsh has no sleep builtin.
 
 ## D-073 — DHCP client and resolver design
 

@@ -172,10 +172,10 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
 }
 
 /*
- * $@ and $* (POSIX XCU 2.5.2). With `separate` ($@, or $* unquoted, since Slopsh never
+ * $@ and $* (POSIX XCU 2.5.2). With `separate` ($@, or $* unquoted, since slopsh never
  * splits fields), each positional parameter becomes its own field where fields are
  * being produced; otherwise (quoted $*, or a context that needs one string, such as
- * an assignment) they are joined with spaces. Slopsh has no IFS: the separator is
+ * an assignment) they are joined with spaces. slopsh has no IFS: the separator is
  * always a space.
  */
 int sh_xp_positionals(struct expansion *expansion, int separate)

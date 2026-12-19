@@ -441,7 +441,7 @@ def desktop_test(console, qmp, width, height):
     check("terminal client draws a PTY window",
           snapshot(COUNTER, [(tx-1, ty-2, (16, 24, 39))]))
     type_keys(*"echo 43", "backspace", "2", "ret")
-    check("edited Slopsh command prints 42 in the terminal",
+    check("edited slopsh command prints 42 in the terminal",
           terminal_output(tx, ty, "42"))
     key("alt", "f10")
     check("maximised terminal retains shell output", terminal_output(6, 76, "42"))
@@ -454,7 +454,7 @@ def desktop_test(console, qmp, width, height):
     key("ctrl", "c")
     time.sleep(0.15)
     type_keys(*"echo 77", "ret")
-    check("Ctrl-C interrupts cat and returns to Slopsh", terminal_output(6, 76, "77"))
+    check("Ctrl-C interrupts cat and returns to slopsh", terminal_output(6, 76, "77"))
     type_keys(*"exit", "ret")
     check("shell exit closes the terminal window",
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
@@ -519,7 +519,7 @@ def desktop_test(console, qmp, width, height):
                   b"slopui press counter/main/increment && "
                   b"slopui wait counter/main/value --equals 1 && echo ui-ok; "
                   b"slopui press counter/main/increment --generation 1; echo stale=$?'")
-    check("Slopsh waits and presses by stable ID on the rear counter",
+    check("slopsh waits and presses by stable ID on the rear counter",
           console.wait_for(b"ui-ok", 6) and
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, blue),
                              (x-34, y-2, (255, 255, 255))]))

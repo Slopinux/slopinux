@@ -1,15 +1,15 @@
-# Slopsh language version 1
+# slopsh language version 1
 
-Slopsh is the native shell for Slopinux. `make slopsh` builds and audits
+slopsh is the native shell for Slopinux. `make slopsh` builds and audits
 `build/bin/slopsh`. The slopinit images install it as `/bin/slopsh` and set
 `SHELL` to that path. `make run` (also `make run-slopsh`) boots an image whose
-`shell` unit puts a Slopsh prompt on the console (D-025, D-043), with
+`shell` unit puts a slopsh prompt on the console (D-025, D-043), with
 job control: Ctrl-C ends the running command, Ctrl-Z stops it, and the shell keeps
 running (D-030); `slopctl poweroff` ends the VM. The system self-test images run
 through `make run-tests`.
 
 Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
-and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 11
+and 6 (typed scripting, structured pipelines, slopbox structured output) are Stage 11
 ([ROADMAP](../ROADMAP.md#stage-5--slopsh), D-026).
 
 ```sh
@@ -18,9 +18,9 @@ build/bin/slopsh my-script.sl 'one argument'
 build/bin/slopsh
 ```
 
-With no arguments, Slopsh reads stdin. It shows the configured prompt (the
+With no arguments, slopsh reads stdin. It shows the configured prompt (the
 default is `slopsh$ `) on stderr if both stdin and stderr are terminals. The
-interactive editor and the prompt configuration are described below. Slopsh does
+interactive editor and the prompt configuration are described below. slopsh does
 not execute startup scripts; `~/.slopsh.conf` is data. Use `--` before a
 script name beginning with `-`. With a script file, `$0` is that file name and
 the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
@@ -29,7 +29,7 @@ the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
 ## Interactive editing and history
 
 The editor runs on a foreground controlling terminal when `TERM` is set and is
-other than `dumb`. With `TERM=dumb` or `TERM` unset, Slopsh uses the existing
+other than `dumb`. With `TERM=dumb` or `TERM` unset, slopsh uses the existing
 terminal line discipline and emits no editor escapes. Scripts and pipe input do
 not use the editor, load history or read its configuration.
 
@@ -79,7 +79,7 @@ all of these hold:
   patterns, `~`, redirections or assignment prefix, and at most 64 words after
   `spam`, the word being completed included.
 
-Slopsh then runs the `spam` that the shell's current `PATH` gives, as
+slopsh then runs the `spam` that the shell's current `PATH` gives, as
 `spam completion WORD... PREFIX`, and completes from the names it prints, one
 per line. Tab does not evaluate the line, which is why an earlier command on it
 turns the hook off.
@@ -99,7 +99,7 @@ are dim. This is lightweight lexical highlighting of the draft; for example,
 it treats the contents of double quotes as quoted text and does not parse
 nested substitutions or here-document bodies separately.
 
-At the end of a new draft, Slopsh looks for the newest history entry with the
+At the end of a new draft, slopsh looks for the newest history entry with the
 draft as an exact prefix. When that entry can extend the current line, the
 matching suffix appears dimmed after the cursor, up to the available screen
 space. Right or Ctrl-F inserts the part that is visible; on a narrow screen,
@@ -108,10 +108,10 @@ buffer, so it never implicitly accepts a suggestion.
 
 History keeps the latest 100 commands in memory. An entire multiline command
 is one entry; empty submissions and consecutive duplicates are skipped.
-`set -o nolog` disables recording while the option is on. At startup Slopsh
+`set -o nolog` disables recording while the option is on. At startup slopsh
 uses the absolute `HOME` path for `$HOME/.slopsh_history` if the directory is
 owned by the current user and is not group- or world-writable. The file is a
-NUL-delimited snapshot of at most 100 entries and 256 KiB. Slopsh reads only
+NUL-delimited snapshot of at most 100 entries and 256 KiB. slopsh reads only
 private, singly linked regular files with mode `0600` and the current user's
 ownership. A private `.slopsh_history.lock` serializes writes from different
 sessions; each save merges with the latest snapshot and evicts the oldest
@@ -123,7 +123,7 @@ The editor reads `$HOME/.slopsh.conf` once at startup. The file is data, not a
 script: one `key = value` setting per line, with blank lines and `#` comments.
 An unquoted value ends at `#` and is trimmed; a double-quoted `"..."` value
 keeps its spaces and `#` and accepts only `\\` and `\"` escapes. If a key occurs
-more than once, the last value wins. Slopsh accepts up to 4 KiB from a singly
+more than once, the last value wins. slopsh accepts up to 4 KiB from a singly
 linked regular file owned by the user with no group or world write permissions,
 under the same trusted `HOME` used for history. A missing file is silently
 skipped. An untrusted file (a symbolic link, another owner, group- or
@@ -216,7 +216,7 @@ exit "$?"
   `&&` and `||`, optionally with one trailing semicolon. Spaces and tabs separate
   words. A `#` beginning a word starts a comment that runs to the end of the
   physical line; `a#b` is literal. Blank lines and comments preserve the previous
-  status. Slopsh reads physical lines until they form a complete command (see
+  status. slopsh reads physical lines until they form a complete command (see
   *Multiline input* below), parses all of it, and only then executes it.
 - Single quotes preserve every enclosed byte. Double quotes allow parameter
   expansion and backslash escapes of `$`, backtick, `"`, and `\`. Backslash
@@ -253,11 +253,11 @@ exit "$?"
   and leaves the shell running.
 - A command containing `/` is passed directly to `execve`. Other names search
   `PATH` left to right, using `/bin:/usr/bin` if unset. An empty `PATH` component
-  means the current directory. Slopsh passes separate argv entries and exported
+  means the current directory. slopsh passes separate argv entries and exported
   variables to the child, inherits stdin/stdout/stderr, and waits in the foreground.
-  An executable text file must have a valid interpreter shebang; Slopsh does not
+  An executable text file must have a valid interpreter shebang; slopsh does not
   fall back to another interpreter on `ENOEXEC`.
-- A child exit code is a normal result. Slopsh reports `128 + signal` for a child
+- A child exit code is a normal result. slopsh reports `128 + signal` for a child
   terminated by a signal, 127 for a command it could not find, and 126 for a
   command it could not execute. Failure to expand words or use a system API
   returns 1; syntax and usage errors return 2. A nonzero command result does not
@@ -268,12 +268,12 @@ exit "$?"
 An optional `# slopsh-version: 1` header goes on the first line or immediately
 after a shebang. The marker is case-insensitive, and space after `#` and the
 colon are optional. Omitting it selects version 1. An unsupported version in
-that location is rejected before any script command runs. Slopsh is implementing
+that location is rejected before any script command runs. slopsh is implementing
 version 1 incrementally; new constructs require implementation and tests before
 they become part of this reference. A future breaking language change requires a
 new version rather than changing the interpretation of marked scripts.
 
-Slopsh limits each physical line to 16,384 bytes; each complete command (all
+slopsh limits each physical line to 16,384 bytes; each complete command (all
 its physical lines, joined by newlines, including compound commands and
 here-document bodies) to 65,536 bytes; each simple command to 256 words and
 redirections, and each pipeline to 256 stages; compound commands to 100 levels
@@ -358,7 +358,7 @@ fi
   again in the same call keeps its value. `local` outside a function is a usage
   error (status 2).
 - **`cd [DIRECTORY | -]`** changes the working directory; without an operand it
-  uses `$HOME`, and `-` goes to `$OLDPWD` and prints the new directory. Slopsh
+  uses `$HOME`, and `-` goes to `$OLDPWD` and prints the new directory. slopsh
   sets `PWD` to the physical directory (`getcwd` after `chdir`; symbolic links
   are resolved) and `OLDPWD` to the previous `PWD`. Errors give status 1, extra
   operands status 2. `CDPATH` is not used.
@@ -372,7 +372,7 @@ fi
   newline (a backslash-newline joins lines). Quotes have no special meaning in a
   body. Several here-documents on one line are read in order. A missing
   delimiter is a syntax error, and so is a here-document inside `$(...)` whose
-  body would follow the closing `)` (POSIX allows that form); Slopsh writes the expanded body into an anonymous
+  body would follow the closing `)` (POSIX allows that form); slopsh writes the expanded body into an anonymous
   memory file (`memfd_create`), so bodies of any size cannot block.
 - **`true`** and **`false`** ignore their operands and have status 0 and 1.
 - **`test EXPRESSION`** and **`[ EXPRESSION ]`** evaluate a condition: status 0
@@ -398,7 +398,7 @@ fi
     modification time newer/older (to the nanosecond; a missing file counts as
     older than an existing one). Every file operator except `-h`/`-L` follows
     symbolic links. A missing file is false, not an error.
-  - The same commands may also become Slopbox programs later, for callers
+  - The same commands may also become slopbox programs later, for callers
     outside the shell ([D-029](DECISIONS.md#d-029--true-false-and-test-are-slopsh-builtins-first)).
 
 ## Background jobs, job control and traps
@@ -422,7 +422,7 @@ fi
   starting with TEXT) and `%?TEXT` (containing it). An ambiguous or missing job is
   an error (status 1).
 - **Job control** is on in an interactive shell that owns its terminal (otherwise
-  Slopsh prints `slopsh: no job control: ...` and runs without it). Each job gets
+  slopsh prints `slopsh: no job control: ...` and runs without it). Each job gets
   its own process group; the foreground one owns the terminal. **Ctrl-C** ends the
   foreground job and abandons the rest of the typed line (status 130); at the
   prompt it drops the line being typed; in a loop of builtins it stops the loop.
@@ -449,7 +449,7 @@ fi
   EXIT trap only if they set one. KILL and STOP cannot be trapped; an unknown
   signal is an error (status 1) and the other operands are still set. A signal
   ignored when a script started cannot be trapped or reset, except SIGCHLD, which
-  Slopsh always resets so it can wait for its commands; `trap '' CHLD` is recorded
+  slopsh always resets so it can wait for its commands; `trap '' CHLD` is recorded
   but does not ignore SIGCHLD. A CHLD action runs once for each child of the shell,
   not for the children of the action itself; a background job that ends or stops
   while the action runs makes it run once more.
@@ -519,7 +519,7 @@ slopbox ls /missing >combined.log 2>&1
 ```
 
 - `|` connects stdout of each stage to stdin of the next. Stages run concurrently
-  and Slopsh waits for every stage. The last stage determines the pipeline's exit
+  and slopsh waits for every stage. The last stage determines the pipeline's exit
   status. A builtin or assignment in a pipeline affects only that stage; for
   example, `: | exit 7` produces status 7 without exiting the shell.
   `pipefail`, `||`, `|&` and structured `|>` are not implemented.
@@ -538,7 +538,7 @@ slopbox ls /missing >combined.log 2>&1
   a non-interactive script stops with status 1 and an interactive shell continues.
   A stand-alone builtin temporarily uses the redirected descriptors and restores
   the shell's descriptors afterward. If a standard descriptor cannot be restored,
-  Slopsh reports the failure and exits. A failure to close a backup is reported
+  slopsh reports the failure and exits. A failure to close a backup is reported
   and sets status 1 while leaving the shell running. A redirection can also stand alone.
 
 ## Prefix assignments, `readonly`, `exec` and `command`
@@ -681,7 +681,7 @@ or name is a usage error (status 2; at startup, before anything runs).
 | `-C` | `noclobber` | `>` fails with "File exists" on an existing regular file; `>\|` overwrites anyway. Devices such as `/dev/null` are allowed. |
 | `-e` | `errexit` | A pipeline that fails ends the shell with its status (the EXIT trap runs), except in the condition of `if`, `while` or `until`, after `!`, before `&&`/`\|\|` and inside anything those run (functions included). A compound command other than `( ... )` ends the shell only when its own redirection fails (its body did not run). Background lists apply it in their own process. |
 | `-f` | `noglob` | No pathname expansion: `*`, `?`, `[` stay literal. |
-| `-h` | — | Accepted; no effect (Slopsh searches `PATH` on every call). |
+| `-h` | — | Accepted; no effect (slopsh searches `PATH` on every call). |
 | `-m` | `monitor` | Job control (on by default in an interactive shell on a terminal). `set +m` runs commands in the shell's own process group; `fg`, `bg` and Ctrl-Z then do nothing. `set -m` needs the terminal (status 1 otherwise). |
 | `-n` | `noexec` | Commands are read and checked for syntax, not run. Ignored by an interactive shell. |
 | `-u` | `nounset` | Expanding an unset variable, positional parameter or `$!` is an error ("NAME: parameter not set"), which ends a non-interactive shell with status 1. `$@`, `$*` and set but empty variables are fine. |
@@ -762,7 +762,7 @@ printf '%d MiB\n' $(( bytes >> 20 ))
 - **Errors** end a script with status 1 (the EXIT trap runs) and fail the command
   at the prompt: overflow, division or remainder by zero, a shift count outside
   0..63, an invalid number, a variable that is not a number, assigning a readonly
-  variable, a malformed expression, and `++`, `--` or `,`, which Slopsh does not
+  variable, a malformed expression, and `++`, `--` or `,`, which slopsh does not
   support. With `set -u`, naming an unset variable is an error.
 - `$((` always starts arithmetic; write `$( (cmd) )` for a command substitution
   that begins with a subshell. A missing `))` asks for more input.
@@ -782,7 +782,7 @@ shift $((OPTIND - 1))
 
 - **`read [-r] [-d DELIM] NAME...`** reads one line from standard input (up to
   `DELIM`, a newline by default; `-d ''` stops at NUL) and assigns it. The line is
-  split at spaces, tabs and newlines (Slopsh has no `IFS`, D-027): each `NAME` but
+  split at spaces, tabs and newlines (slopsh has no `IFS`, D-027): each `NAME` but
   the last gets one field; the last gets the rest of the line, with its own blanks
   kept and trailing blanks removed; extra `NAME`s become empty. Without `-r`, a
   backslash protects the next byte (`a\ b` is one field; with `-d :`, `\:` is a
@@ -810,15 +810,15 @@ shift $((OPTIND - 1))
 
 ## POSIX conformance (XCU chapter 2)
 
-Slopsh claims no full POSIX conformance. The table lists the behaviours of the
-POSIX shell command language (XCU chapter 2, POSIX.1-2024) that Slopsh follows,
+slopsh claims no full POSIX conformance. The table lists the behaviours of the
+POSIX shell command language (XCU chapter 2, POSIX.1-2024) that slopsh follows,
 each with the test that checks it; tests are in `tests/slopsh/test_slopsh.py`
 (`make slopsh-test`) unless marked *console* (`make run-test-slopsh`, QEMU).
 Expected results are written in the tests, never taken from a host shell. The
 deviations below the table are deliberate or not yet implemented; each has its
 reason.
 
-| XCU | Behaviour Slopsh follows | Test |
+| XCU | Behaviour slopsh follows | Test |
 |---|---|---|
 | 2.2.1 | A backslash outside quotes keeps the next character literal; backslash-newline joins lines | `test_words_quotes_and_utf8`, `test_multiline_input` |
 | 2.2.2 | Single quotes keep every character literal, including `$` and `\` | `test_words_quotes_and_utf8`, `test_expansion_preserves_arguments_and_does_not_reparse` |
@@ -892,7 +892,7 @@ Each is checked by `test_documented_deviations` unless another test is named.
 - **Not implemented** (outside Stage 5 #13, which closed with D-039; not planned):
   backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
   the utilities usually built in, such as `alias`, `kill`, `type`, `pwd` and
-  `echo` (Slopbox provides `echo`, `kill`, `pwd` and `printf` as programs); the
+  `echo` (slopbox provides `echo`, `kill`, `pwd` and `printf` as programs); the
   variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`; the invocation options
   `-i` and `-s`. Each gives a syntax error or "not found" (127) rather than doing
   something else. `PS1`/`PS2` stay unsupported; the prompt is configured in
@@ -904,7 +904,7 @@ Each is checked by `test_documented_deviations` unless another test is named.
   non-interactive shell exits. Kept from Phase 1; a script can check `$?`.
   Assigning a readonly variable does end a non-interactive shell (XCU 2.8.1).
 - **Readonly names** (D-034): `export NAME` on a readonly name that is unset is
-  an error, because Slopsh has no exported-but-unset variables; a readonly mark
+  an error, because slopsh has no exported-but-unset variables; a readonly mark
   set on a `local` variable or a prefix assignment ends with it.
   `test_readonly`, `test_readonly_errors`.
 - **Shell options** (D-036, D-040): `set -o vi` is refused (the editor has no
@@ -960,7 +960,7 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `exit`, the `# slopsh-version: 1` language marker, and the `.sl` script convention.
   `test_logout_builtin`.
 
-## Architecture and Slopbox interface
+## Architecture and slopbox interface
 
 The lexer validates words with the same quote scanner used at expansion time.
 The parser builds a syntax tree (lists of pipelines; simple and compound
@@ -973,15 +973,15 @@ Variable storage and terminal detection are separate. The same parser and
 evaluator serve `-c`, script files, and the prompt. New syntax extends that AST,
 and future `run()` calls should supply argv directly to the process layer.
 
-Slopsh uses Slopbox through `slopbox COMMAND ...` or the normal command symlinks,
-preserving arguments, streams and status. Slopbox `ps` renders a table with
+slopsh uses slopbox through `slopbox COMMAND ...` or the normal command symlinks,
+preserving arguments, streams and status. slopbox `ps` renders a table with
 PID, PPID, state and the kernel's short command name. Its display widths and
 command text make whitespace splitting unsuitable for automation. A first
 candidate for Phase 6 is `slopbox ps --json`: serialize the same process
 records, keep PID/PPID numeric, define how command bytes become JSON strings,
 leave diagnostics on stderr, and retain the current table and status behavior
-by default. Use explicit JSON conversion in Slopsh; there is no shared ABI or
-Slopsh-specific protocol in Phase 1. See [D-023](DECISIONS.md#d-023--slopsh-phase-1-uses-freestanding-c-and-the-unix-process-interface)
+by default. Use explicit JSON conversion in slopsh; there is no shared ABI or
+slopsh-specific protocol in Phase 1. See [D-023](DECISIONS.md#d-023--slopsh-phase-1-uses-freestanding-c-and-the-unix-process-interface)
 for the language choice.
 
 ## Implementation reports
@@ -991,30 +991,30 @@ for the language choice.
 `make slopsh-test` covers words, parser errors, expansion, environment
 isolation, exit and signal status, inherited streams, script entry points, a
 representative POSIX subset, bounded generated inputs, and a PTY prompt. The
-slopinit QEMU suite checks the installed shell against Slopbox and executes a
+slopinit QEMU suite checks the installed shell against slopbox and executes a
 real `#!/bin/slopsh` script. `make slopsh-bench` reports binary size, startup,
 one external command, a 1,000-line script and working-set RSS on the host. Text
 and structured pipeline benchmarks follow the corresponding implementations.
 
 On the development host on 2026-12-03, the audited ELF was 47,248 bytes.
 Warm medians (60 samples, including host process launch) were 0.170 ms for
-`-c ':'`, 0.370 ms for one Slopbox command, and 0.936 ms for the 1,000-line
+`-c ':'`, 0.370 ms for one slopbox command, and 0.936 ms for the 1,000-line
 script. The waiting shell used 76 KiB RSS after one assignment and external
 command. After review, `make check` and all eight `make run-tests` QEMU suites
-passed, including a direct `nolog` image build and Slopsh smoke checks inside it.
+passed, including a direct `nolog` image build and slopsh smoke checks inside it.
 
 ### Phase 2 increment: text pipes and redirections (PR #20)
 
 The host tests exercise a pipeline larger than a pipe buffer, last-stage exit
 status, builtin isolation, redirect order and overrides, closed standard
 descriptors, and a descriptor limit that forces pipeline setup to fail before a
-stage can open a file. The QEMU smoke test composes Slopbox `printf`, `grep` and
+stage can open a file. The QEMU smoke test composes slopbox `printf`, `grep` and
 `cat`. `make slopsh-bench` adds a 4.25 MB `cat | wc` workload. See
 [D-024](DECISIONS.md#d-024--text-pipelines-start-concurrently-with-ordered-redirections)
 for the process and descriptor decisions.
 
 The 2026-12-03 benchmark measured 51,952 bytes of ELF, 0.181 ms median startup,
-0.389 ms for one Slopbox command, 1.122 ms for the 1,000-line script, 12.234 ms
+0.389 ms for one slopbox command, 1.122 ms for the 1,000-line script, 12.234 ms
 for the text pipeline, and 96 KiB RSS for the waiting shell. After review, 31 shell
 host tests, `make check` and all eight QEMU suites passed.
 
@@ -1076,7 +1076,7 @@ here-document.
 `slopsh/test.c` implements `test` and `[` from the POSIX `test` description,
 dispatching on the argument count; `true` and `false` are two lines in
 `slopsh/builtins.c`. sloplibc gained `access()` for `-r`, `-w` and `-x`. The
-owner decided these are Slopsh builtins first, with a Slopbox version possible
+owner decided these are slopsh builtins first, with a slopbox version possible
 later (D-029).
 
 `make slopsh-test` has 67 host tests; the 6 new ones check `true`/`false` (also
@@ -1128,7 +1128,7 @@ INT trap, `cat &` stopped by terminal input, `jobs` and `fg`, and Ctrl-Z with `f
 (34 checks).
 
 The 2026-12-04 benchmark (host, warm median of 60): 108,376 bytes of ELF, 0.117 ms
-startup, 0.237 ms for one Slopbox command, 1.132 ms for the 1,000-line script,
+startup, 0.237 ms for one slopbox command, 1.132 ms for the 1,000-line script,
 7.725 ms for the 4.25 MB `cat | wc`, 152 KiB RSS. Each fork now changes the
 signal mask twice more in the shell and once in the child; the results are within
 the variation of earlier runs.
@@ -1139,7 +1139,7 @@ the variation of earlier runs.
 fields are produced, `$@` writes a field boundary after each parameter, and the
 simple-command and `for` expansion turns a word into several arguments; elsewhere
 both join with spaces. The section "POSIX conformance (XCU chapter 2)" above
-lists the behaviours Slopsh follows, each with its test, and the deviations with
+lists the behaviours slopsh follows, each with its test, and the deviations with
 their reasons (acceptance criterion 4).
 
 `make slopsh-test` has 88 host tests; the 5 new ones cover `"$@"` (empty and
@@ -1149,7 +1149,7 @@ forms, `for`, functions, joins in assignments, `case`, here-documents and
 redirections, no globbing of several fields), its errors and the argument limit,
 reserved words when quoted, an interactive shell ignoring SIGTERM and SIGQUIT
 (and running a TERM trap), and every deviation listed above.
-`test_representative_posix_subset` compared Slopsh with the host's `/bin/sh`;
+`test_representative_posix_subset` compared slopsh with the host's `/bin/sh`;
 criterion 4 asks for written expectations, so it now has them. Benchmarks are
 unchanged: the new code runs only when a word contains `$@` or `$*`.
 
@@ -1180,7 +1180,7 @@ Two deliberately broken builds (temporary assignments never restored; the signal
 mask not restored after a failed `exec`) each failed the matching tests.
 
 The 2026-12-04 benchmark (host, warm median of 60): 117,736 bytes of ELF (+9,360),
-0.128 ms startup, 0.249 ms for one Slopbox command, 1.157 ms for the 1,000-line
+0.128 ms startup, 0.249 ms for one slopbox command, 1.157 ms for the 1,000-line
 script, 8.022 ms for the 4.25 MB `cat | wc`, 156 KiB RSS: within the variation
 of earlier runs.
 
@@ -1205,7 +1205,7 @@ not ending `return`; `eval` without its depth check) each failed the matching
 tests.
 
 The 2026-12-04 benchmark (host, warm median of 60): 122,240 bytes of ELF (+4,504),
-0.120 ms startup, 0.242 ms for one Slopbox command, 1.131 ms for the 1,000-line
+0.120 ms startup, 0.242 ms for one slopbox command, 1.131 ms for the 1,000-line
 script, 7.777 ms for the 4.25 MB `cat | wc`, 164 KiB RSS: within the variation of
 earlier runs.
 
@@ -1232,7 +1232,7 @@ turned the option on before reporting the malformed group, and `set +o vi`
 not exempt from `-e`; `-C` ignored) each failed the matching tests.
 
 The 2026-12-04 benchmark (host, warm median of 60): 126,840 bytes of ELF (+4,600),
-0.127–0.150 ms startup over three runs, 0.233 ms for one Slopbox command,
+0.127–0.150 ms startup over three runs, 0.233 ms for one slopbox command,
 1.127–1.182 ms for the 1,000-line script, 7.912 ms for the 4.25 MB `cat | wc`,
 168 KiB RSS: within the variation of earlier runs.
 
@@ -1257,7 +1257,7 @@ broken builds (shortest and longest prefix removal swapped; tilde expansion
 anywhere in a word) each failed the matching test.
 
 The 2026-12-04 benchmark (host, warm median of 60, three runs): 131,424 bytes of
-ELF (+4,584), 0.136–0.159 ms startup, 0.251–0.287 ms for one Slopbox command,
+ELF (+4,584), 0.136–0.159 ms startup, 0.251–0.287 ms for one slopbox command,
 1.206–1.242 ms for the 1,000-line script (1.127–1.182 ms before this PR; the
 assignment-heavy script now goes through the assignment expansion with its
 tilde checks), 7.911 ms for the 4.25 MB `cat | wc`, 172 KiB RSS.
@@ -1280,12 +1280,12 @@ nested `$((...))`, quotes), short-circuiting without side effects, 26 error case
 numbers and variables, malformed expressions, `++`/`--`/`,`, a readonly variable,
 201 nested parentheses), `set -u`, an interactive prompt continuing after an
 error, and `$((...))` in loops, here-documents, `case` and operator words. The
-whole suite also ran once against a Slopsh built with UBSan traps (1,585 trap
+whole suite also ran once against a slopsh built with UBSan traps (1,585 trap
 sites; not yet a build target, which is Stage 5 #10) with no trap. A deliberately
 broken build (`&&`/`||` evaluating the skipped side) failed the matching test.
 
 The 2026-12-04 benchmark (host, warm median of 60): 139,992 bytes of ELF
-(+8,568), 0.137–0.152 ms startup, 0.275–0.295 ms for one Slopbox command, 8.1 ms
+(+8,568), 0.137–0.152 ms startup, 0.275–0.295 ms for one slopbox command, 8.1 ms
 for the 4.25 MB `cat | wc`, 176–184 KiB RSS. Run back to back against the PR 3
 build, the 1,000-line script takes 1.23–1.28 ms against 1.18–1.19 ms: about 5%
 slower, from the extra per-character checks in the word walker (PR 4 and 5).
@@ -1312,7 +1312,7 @@ backslashes; `getopts` losing its place in `-ab`; one changed word in the
 script) each failed the matching test, the last one in QEMU.
 
 The 2026-12-04 benchmark (host, warm median of 60, two runs): 144,488 bytes of ELF
-(+4,496), 0.119–0.127 ms startup, 0.249–0.256 ms for one Slopbox command,
+(+4,496), 0.119–0.127 ms startup, 0.249–0.256 ms for one slopbox command,
 1.260–1.265 ms for the 1,000-line script, 7.9–8.0 ms for the 4.25 MB `cat | wc`,
 180 KiB RSS.
 
@@ -1330,7 +1330,7 @@ completion and the dumb/nonterminal fallback. The QEMU serial test recalls and
 runs a command with Up, alongside the existing multiline and job-control cases.
 
 The 2026-12-04 host benchmark (warm median of 60): 162,072-byte ELF, 0.206 ms
-startup, 0.416 ms for one Slopbox command, 2.417 ms for the 1,000-line script,
+startup, 0.416 ms for one slopbox command, 2.417 ms for the 1,000-line script,
 12.757 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
 
 ### Completion hook for `spam` (Stage 8 #12 part 6, D-137)
@@ -1397,7 +1397,7 @@ status with and without configuration. Both the regular and UBSan host
 suites run these tests.
 
 The 2026-12-04 host benchmark (warm median of 60): 166,432-byte ELF, 0.231 ms
-startup, 0.472 ms for one Slopbox command, 2.507 ms for the 1,000-line script,
+startup, 0.472 ms for one slopbox command, 2.507 ms for the 1,000-line script,
 12.658 ms for the 4.25 MB `cat | wc` pipeline, and 200 KiB RSS.
 
 ### Prompt configuration (2026-12-06, D-101)
@@ -1423,5 +1423,5 @@ expanding here-document, history recall, job control, Ctrl-C and
 for kernel panic. All 49 console checks passed on 2026-12-04.
 
 The closing benchmark (host warm median of 60): 166,432-byte ELF, 0.268 ms
-startup, 0.449 ms for one Slopbox command, 2.327 ms for the 1,000-line script,
+startup, 0.449 ms for one slopbox command, 2.327 ms for the 1,000-line script,
 12.171 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
