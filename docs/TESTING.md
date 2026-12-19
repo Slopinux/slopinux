@@ -163,16 +163,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   - every workload once in the UBSan build and, except `scan`, in both debug builds
     (contents and consistency; the debug builds never merge free blocks and re-check
     every freed byte per call, so they have no per-call limit);
-  - differential traces of `malloc`/`calloc(n, m)`/`realloc`/`free` (sizes 1 byte to
-    4 MiB, up to 256 live blocks, with and without an 8 MiB heap limit) against a model
-    of every live block: alignment, inside the arena, no overlap, contents kept across
-    `realloc` and untouched by a failed one, `calloc` zeroed, `malloc(0)`,
-    `realloc(NULL, n)`, `realloc(p, 0)`, ENOMEM only when no free block that must fit
-    exists (any block of a class above the request's, or of its own class when all of
-    that class fits: D-121 lets a fitting own-class block beyond the 8 probes be passed
-    over) and the heap cannot grow by the request plus one header and one page, and the
-    heap checker every 512 calls. About 1.08 million calls in the default build, 360,000
-    in its UBSan build and 72,000 in each debug build.
+  - differential traces of `malloc`/`calloc(n, m)`/`posix_memalign`/`realloc`/`free`
+    (sizes 1 byte to 4 MiB, alignments 8 to 4096 mixed with sizes, up to 256 live
+    blocks, with and without an 8 MiB heap limit) against a model of every live block:
+    alignment, inside the arena, no overlap, contents kept across `realloc` and
+    untouched by a failed one, `calloc` zeroed, `malloc(0)`, `realloc(NULL, n)`,
+    `realloc(p, 0)`, `posix_memalign` failure leaving `errno` and the output unchanged
+    and returning ENOMEM, ENOMEM only when no free block that must fit exists (any
+    block of a class above the request's, or of its own class when all of that class
+    fits: D-121 lets a fitting own-class block beyond the 8 probes be passed over) and
+    the heap cannot grow by the request plus one header and one page, and the heap
+    checker every 512 calls. About 1.08 million calls in the default build, 360,000 in
+    its UBSan build and 72,000 in each debug build.
 - `make malloc-debug-run` also writes to the first and to the last byte of a freed
   payload (`uaf-first`, `uaf-last`); each must be detected at the next call.
 - Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
@@ -183,7 +185,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   D-161 checks that a second reader leaves all three creator records, the group
   member list and the diagnostic intact. The unprivileged trust-switch case
   checks enforcement in a worker. Under the 32 MiB host limit, 40 sequential
-  workers each load a 1 MiB malformed file to exercise cleanup on failure.
+  workers per database each load a 1 MiB malformed passwd, group and shadow file
+  to exercise cleanup of all three thread-local buffers on failure (#237).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
   fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
@@ -293,7 +296,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-accel tcg` as expected, `QEMU_ACCEL=tcg|kvm` forcing, a refused `QEMU_ACCEL=kvm`
   without a usable device and a refused unknown value (QEMU not started), the choice
   in the report and in run mode's output, no `-cpu`, and otherwise identical QEMU
-  arguments for both accelerators (D-081). The fake QEMU also answers the KVM start
+  arguments for both accelerators (D-081). Since #280, `QEMU_SMP=N` passes
+  `-smp N` and records `smp: N` in the report; zero and non-numeric values are
+  refused before QEMU starts, and the libc and Rust make targets set `QEMU_SMP=2`.
+  The fake QEMU also answers the KVM start
   probe (`-machine none -accel kvm`): it must run exactly once when KVM is a candidate
   and never otherwise, and a usable device whose probe fails must give `-accel tcg`
   with QEMU's error in the report and run-mode line, or a refusal under
@@ -317,8 +323,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
-  inside QEMU.
-- `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
+  inside QEMU with `QEMU_SMP=2`, so the thread, fork and clone stress tests run on
+  two CPUs.
+- `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build, also
+  with `QEMU_SMP=2`.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -440,7 +448,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
   The ABI check links `tests/sloplibc/rust-abi.c` only into this test program.
   `tests/rust/abi.rs` compares sizes, alignments, field offsets and memory
-  constants with the C compiler's values. Keep both lists in the same order;
+  constants with the C compiler's values, including `Sha256Ctx` (Rust allocates
+  it and C slopcrypto writes into it, #229). Keep both lists in the same order;
   both `Pollfd` declarations are tested. This catches layout drift, not signedness
   or changes to function signatures.
   For D-154/D-155, `rust-test` accesses a C `_Thread_local` byte through both a
@@ -475,6 +484,25 @@ never end up in a runtime image, and the ELF audit enforces that.
   and 161 detached workers. The detached stress also runs under the 32 MiB
   host limit. Separate host modes verify 32 registrations from four workers,
   initial TLS before `atexit`, and termination after `pthread_exit` in main.
+  Issue #280 adds the stress gaps: `tests/sloplibc/libc-test-fork.c` keeps heap,
+  pthread-key and timezone workers using their APIs while the main thread
+  alternates `fork()` and `slop_clone(0)` 32 times; every child uses the same
+  APIs, and a child that hangs is killed after 20 s. The shared-heap test repeats
+  its child with `slop_clone(0)`. The zone-worker test synchronizes a reload
+  worker with the creator's conversions and yields periodically, so removing the
+  zone lock fails on one CPU as well as several. The environment test links
+  libc-test with `-Wl,--wrap=free` and watches the exact retired entry: a fork
+  child must free another thread's retired entry, and the parent keeps it until
+  that worker exits. The thread test compares both the VMA count and total mapped
+  bytes from `/proc/self/maps` (mounting `/proc` as PID 1 in QEMU) before and
+  after the reuse loop, and adds a failed-start child where `RLIMIT_NPROC=0`
+  makes clone fail after the stack and TLS mappings exist; both mappings are gone
+  and the handle is reusable. `libc-test` also checks a table of synthetic
+  program headers for `slop_tls_prepare` rejection cases, the startup exit 127
+  and stderr diagnostic on malformed metadata, the same under the limited
+  address-space run, execvp (EACCES across later misses, ENOEXEC without a shell,
+  empty PATH entries and the default `/bin:/usr/bin` PATH), and
+  `pthread_getattr_np` returning EOPNOTSUPP for the initial thread.
 - `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
@@ -1261,15 +1289,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   `thread::scope` with `Mutex`/`Barrier`, four worker TLS destructors,
   `std::io::pipe`, args/env/current_dir, filesystem operations, `Command`
   output/status/ENOENT, TCP echo with `ToSocketAddrs`, UDP loopback and the
-  main TLS destructor. Expected: `rust-std: PASS`. The base build and images
-  never invoke or link this test. `tests/rust/optional-init.c` has a local
-  `-Wanalyzer-fd-leak` suppression for the intentional redirected child
-  standard descriptors; both C files pass `gcc -fanalyzer`.
+  main TLS destructor. Issue #280 adds the review regressions: descriptors 0 to
+  2 closed at exec start must be reserved with `/dev/null` before `main`; a
+  signal storm during a full-backlog `connect_timeout` must keep its monotonic
+  deadline; signals during `Command::output()` must not lose the pipe read
+  (EINTR is retried); and a failed `ReadDir` must close once and return `None`
+  on later calls (the guest link wraps `slop_std_next_dirent` and
+  `slop_std_closedir` in the test fixture for the fault injection). Expected:
+  `rust-std: PASS`. The base build and images never invoke or link this test.
+  `tests/rust/optional-init.c` has a local `-Wanalyzer-fd-leak` suppression for
+  the intentional redirected child standard descriptors; both C files pass
+  `gcc -fanalyzer`.
 - `make rust-linker-test` (part of `make check`) builds the linker with host
   rustc and checks archive selection, `-l`/`-L` search in either order, options,
-  layout, relocation bounds, TLS, IFUNC, wrap, umask and failed writes. A
-  synthetic package tests the allowlist, modes and rejection of host libraries.
-  No guest needed.
+  layout, relocation bounds, TLS, IFUNC, wrap, umask and failed writes. Since
+  #280 it also rejects duplicate global definitions, PC32 overflow, unpaired
+  TLSGD and corrupted relocation sections followed by another code object; it
+  checks written R_X86_64_64/PC32 relocated values with a trailing code object,
+  TLS symbol offsets and TPOFF32/64 data values, and the 16-byte TLSGD here-relaxed
+  value. The synthetic package policy suite has one bad fixture per rule
+  (PT_INTERP, PT_DYNAMIC, symlink, undefined symbol, host string and a missing
+  required file), each checked for its exact error code. No guest needed.
 - `make rust-native-package` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-167/D-169) — requires the local
   `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
@@ -1287,12 +1327,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   `make run-tests`, D-169) — builds the package and initramfs, then boots
   `tests/rust/native-init.c` as PID 1 in QEMU (`QEMU_MEM=2048`,
   `RUST_NATIVE_TIMEOUT` default 600 s) with no toolchain installed. As uid 1000
-  it runs `spam install` and `spam verify` for the signed package, checks
+  it first checks that `rustc`, `rust-slopld` and `~/.local/lib/rustlib` are
+  absent, runs `spam install` and `spam verify` for the signed package, checks
   `rustc --version`, compiles and links `tests/rust/native-hello.rs` with the
   packaged `rustc`/`rust-slopld`, runs it and checks `native rustc: hello`,
-  `threads ok` and `fs ok`, removes the package, checks that both
-  `~/.local/bin/rustc` and `~/.local/bin/rust-slopld` disappeared and runs the
-  base `slophello`. Expected:
+  `threads ok` and `fs ok`, removes the package, checks that
+  `~/.local/bin/rustc`, `~/.local/bin/rust-slopld` and `~/.local/lib/rustlib`
+  disappeared and runs the base `slophello`. Expected:
   `rustc-native: PASS`. The guest needs `/proc/self/exe`, `/dev/null` and a
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler

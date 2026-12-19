@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/times.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -382,6 +383,189 @@ void test_paths(const char *binary)
            unlink("r4-loop") == 0, "clean up exec fixture");
     char *args[] = {"./r4-child", NULL};
     expect(execvp(args[0], args) == -1 && errno == ENOENT, "execvp missing explicit path");
+
+    /* PATH search error and edge cases (#240). The child reports the execve
+     * errno through a pipe; a successful exec is the r4-exec-child exit 37. */
+    {
+        static const char script[] = "not an executable format\n";
+        int fd;
+
+        fd = open("r4-noexec", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        expect(fd >= 0 && write(fd, script, sizeof script - 1) == (ssize_t)(sizeof script - 1) &&
+               close(fd) == 0, "create non-executable PATH file");
+        fd = open("r4-enoexec", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
+        expect(fd >= 0 && write(fd, script, sizeof script - 1) == (ssize_t)(sizeof script - 1) &&
+               close(fd) == 0 && chmod("r4-enoexec", 0755) == 0,
+               "create executable file with an unknown format");
+        (void)chmod("r4-noexec", 0644);
+    }
+    {
+        struct exec_case {
+            const char *what;
+            int unset_path;
+            const char *path;
+            const char *file;
+            const char *arg;
+            int want_errno;
+            int want_status;
+            const char *want_out;
+        } cases[3];
+        char *prog = realpath(binary, NULL);
+
+        if (prog == NULL) {
+            expect(0, "resolve test program for execvp cases");
+        } else {
+            expect(symlink(prog, "r4-empty-child") == 0, "link empty PATH entry fixture");
+            cases[0] = (struct exec_case){
+                "execvp keeps EACCES across later PATH misses", 0, ".:/slop-no-such-dir",
+                "r4-noexec", NULL, EACCES, 127, "",
+            };
+            cases[1] = (struct exec_case){
+                "execvp returns ENOEXEC without invoking a shell", 0, ".",
+                "r4-enoexec", NULL, ENOEXEC, 127, "",
+            };
+            cases[2] = (struct exec_case){
+                "execvp empty PATH entry searches the current directory", 0, ":/slop-no-such-dir",
+                "r4-empty-child", "r4-exec-child", 0, 37, "exec",
+            };
+            for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+                int outp[2], errp[2];
+                int status = 0;
+                int child_err = 0;
+                char out[16];
+                size_t used = 0;
+
+                if (pipe2(outp, O_CLOEXEC) != 0) {
+                    expect(0, "create execvp output pipe");
+                    break;
+                }
+                if (pipe2(errp, O_CLOEXEC) != 0) {
+                    (void)close(outp[0]);
+                    (void)close(outp[1]);
+                    expect(0, "create execvp error pipe");
+                    break;
+                }
+                pid_t cpid = fork();
+                if (cpid == 0) {
+                    char *cargs[3] = {(char *)cases[c].file, (char *)cases[c].arg, NULL};
+                    (void)close(outp[0]);
+                    (void)close(errp[0]);
+                    int output = dup2(outp[1], 1);
+                    if (output < 0)
+                        _exit(126);
+                    (void)close(outp[1]);
+                    if (setenv("R4_CHILD", "ok", 1) != 0)
+                        _exit(close(output) == 0 ? 126 : 125);
+                    if (cases[c].unset_path)
+                        (void)unsetenv("PATH");
+                    else if (setenv("PATH", cases[c].path, 1) != 0)
+                        _exit(close(output) == 0 ? 126 : 125);
+                    execvp(cargs[0], cargs);
+                    child_err = errno;
+                    if (write(errp[1], &child_err, sizeof child_err) !=
+                        (ssize_t)sizeof child_err)
+                        _exit(close(output) == 0 ? 124 : 125);
+                    _exit(close(output) == 0 ? 127 : 125);
+                }
+                (void)close(outp[1]);
+                (void)close(errp[1]);
+                if (cpid > 0) {
+                    ssize_t n;
+                    while ((n = read(outp[0], out + used, sizeof out - used)) > 0)
+                        used += (size_t)n;
+                    (void)close(outp[0]);
+                    int got_err = 0;
+                    ssize_t e = read(errp[0], &got_err, sizeof got_err);
+                    (void)close(errp[0]);
+                    if (waitpid(cpid, &status, 0) != cpid)
+                        status = 0;
+                    expect(WIFEXITED(status) && WEXITSTATUS(status) == cases[c].want_status &&
+                           (cases[c].want_errno == 0 ||
+                            (e == (ssize_t)sizeof got_err && got_err == cases[c].want_errno)) &&
+                           used == strlen(cases[c].want_out) &&
+                           memcmp(out, cases[c].want_out, used) == 0, cases[c].what);
+                } else {
+                    (void)close(outp[0]);
+                    (void)close(errp[0]);
+                    expect(0, cases[c].what);
+                }
+            }
+
+            /* Default PATH when PATH is unset: /bin:/usr/bin. On the host use sh;
+             * in QEMU create /bin/r4-default-child linked to this program. */
+            const char *default_file = "sh";
+            char *sh_args[] = {"sh", "-c", "printf exec; exit 37", NULL};
+            char *qemu_args[] = {"r4-default-child", "r4-exec-child", NULL};
+            char **use_args = sh_args;
+            int made_bin = 0;
+            if (libc_test_is_init) {
+                if (mkdir("/bin", 0755) == 0)
+                    made_bin = 1;
+                expect(symlink(program, "/bin/r4-default-child") == 0,
+                       "link default PATH fixture into /bin");
+                default_file = "r4-default-child";
+                use_args = qemu_args;
+            } else if (access("/bin/sh", X_OK) != 0 && access("/usr/bin/sh", X_OK) != 0) {
+                default_file = NULL;
+            }
+            if (default_file != NULL) {
+                int outp[2], errp[2];
+                int status = 0;
+                char out[16];
+                size_t used = 0;
+
+                int pipes_ok = pipe2(outp, O_CLOEXEC) == 0;
+                if (pipes_ok && pipe2(errp, O_CLOEXEC) != 0) {
+                    (void)close(outp[0]);
+                    (void)close(outp[1]);
+                    pipes_ok = 0;
+                }
+                expect(pipes_ok, "create default PATH pipes");
+                if (!pipes_ok) {
+                    free(prog);
+                    return;
+                }
+                pid_t cpid = fork();
+                if (cpid == 0) {
+                    (void)close(outp[0]);
+                    (void)close(errp[0]);
+                    int output = dup2(outp[1], 1);
+                    if (output < 0)
+                        _exit(126);
+                    (void)close(outp[1]);
+                    if (setenv("R4_CHILD", "ok", 1) != 0 || unsetenv("PATH") != 0)
+                        _exit(close(output) == 0 ? 126 : 125);
+                    execvp(default_file, use_args);
+                    int e = errno;
+                    if (write(errp[1], &e, sizeof e) != (ssize_t)sizeof e)
+                        _exit(close(output) == 0 ? 124 : 125);
+                    _exit(close(output) == 0 ? 127 : 125);
+                }
+                (void)close(outp[1]);
+                (void)close(errp[1]);
+                ssize_t n;
+                while ((n = read(outp[0], out + used, sizeof out - used)) > 0)
+                    used += (size_t)n;
+                (void)close(outp[0]);
+                int got_err = 0;
+                ssize_t e = read(errp[0], &got_err, sizeof got_err);
+                (void)close(errp[0]);
+                if (cpid > 0 && waitpid(cpid, &status, 0) != cpid)
+                    status = 0;
+                expect(cpid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 37 &&
+                       e == 0 && used == 4 && memcmp(out, "exec", 4) == 0,
+                       "execvp unset PATH uses the default /bin:/usr/bin");
+            }
+            if (made_bin) {
+                (void)unlink("/bin/r4-default-child");
+                (void)rmdir("/bin");
+            }
+            (void)unlink("r4-noexec");
+            (void)unlink("r4-enoexec");
+            (void)unlink("r4-empty-child");
+            free(prog);
+        }
+    }
 }
 
 void test_process(void)
