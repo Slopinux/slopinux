@@ -3325,11 +3325,13 @@ slopld-fuzz: $(BUILD)/.audit-slopld-fuzz $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLO
 
 # sloparc (14h, D-141): every archive of the build made again by sloparc and compared
 # with `ar rcsD`; hand-made archives read by ar t, nm -s, GNU ld and slopld;
-# determinism; every diagnostic; on sloparc and sloparc-ubsan.
-sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.audit-slopld
-	@BUILD="$(BUILD)" AR="$(AR)" MAKE="$(MAKE)" \
-	    SLOPARC_LIBS="$(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPLIBC_UBSAN_LIB) \
-	    $(SLOPLIBC_UBSAN_DEBUG_LIB) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB)" \
+# determinism; every diagnostic; on sloparc and sloparc-ubsan. The archives are
+# prerequisites: the test only reads them and never builds (make -j check).
+SLOPARC_LIBS := $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPLIBC_UBSAN_LIB) \
+                $(SLOPLIBC_UBSAN_DEBUG_LIB) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB)
+sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.audit-slopld \
+              $(SLOPARC_LIBS)
+	@BUILD="$(BUILD)" AR="$(AR)" MAKE="$(MAKE)" SLOPARC_LIBS="$(SLOPARC_LIBS)" \
 	    $(PYTHON) tests/slopcc/test_arc.py
 
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
