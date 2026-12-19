@@ -360,7 +360,7 @@ of every generated input is located and that their number equals the error count
   `__STDC__`, `__STDC_VERSION__`, `__STDC_HOSTED__`) are protected from `#define`
   and `#undef`.
 
-### Assembly source (`.S`, D-201)
+### Assembly source (`.S`, D-214)
 
 When the main file's name ends in `.S`, the whole translation unit, its includes too, is
 preprocessed as assembly source. A `.S` file that a C source includes is read as C.
@@ -483,7 +483,7 @@ slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
 Preprocesses like `-E` (same options, no `-P`), parses the translation unit and writes
 the syntax tree as text. Errors give `FILE:LINE: error: MESSAGE` lines, exit status 1
 and no output. A `.S` input file is refused with exit status 2: only `-E` reads assembly
-source (D-201). Design decisions: D-111.
+source (D-214). Design decisions: D-111.
 
 ### What the parser does and what 14c does
 
@@ -795,7 +795,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 5.1.1.2 p1 (1) | trigraphs, CR LF, NUL and lone CR refused | `trigraph`, `utf8`; *gen* NUL byte, lone CR, CR LF |
 | 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file; a splice that leaves a trigraph in a literal (after phase 1, so not replaced) | `splice`, `comments`, `trigraph-splice`, `trigraph-file-name`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF, two passes of `trigraph-splice` and `trigraph-file-name` |
 | 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs refused, and `$` next to a name or number (in C input) | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
-| (D-201) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
+| (D-214) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
 | 6.10 p1-p4 | directive syntax, `%:`, directive names, non-directives and invalid directives | `invalid-directive`, `digraph`, `if-basic` (`#` with a comment), `cond-errors` |
 | 6.10 p5 | only space and tab inside directives (form feed and vertical tab are errors there) | `directive-space`, `if-basic` (`# if` with spaces) |
 | 6.10.1 p1 | `#if` integer constant expression, `defined X` and `defined(X)` | `if-expr`, `if-errors` |
@@ -863,9 +863,9 @@ sources, 3,118,027 tokens; this branch after merging `main` at `4ab90c0` through
 14a branch, with the D-121 allocator, the SPAM sandbox code and sloptls) were identical
 to `gcc -E` (GCC 16.2.1); the 14a branch alone had 274 runs that day, on 2026-12-12
 there were 272 runs here and on 2026-12-06 224; on 2026-12-19, with the thread library
-and the `.S` files (D-201), 332 runs of 292 sources (3,344,876 tokens) on the 14b branch
-347 of 307 (3,502,805 tokens) on the 14c branch and 362 of 322 (3,574,779
-tokens) on the 14h branch. The literals of
+and the `.S` files (D-214) and `main` merged, 335 runs of 294 sources (3,379,627 tokens)
+on the 14b branch and 350 of 309 (3,537,556 tokens) on the 14c branch; before that merge
+362 of 322 (3,574,779 tokens) on the 14h branch. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
@@ -1194,7 +1194,7 @@ Preprocesses, parses and analyses the translation unit. `-fsyntax-only` writes n
 (`slopcc/tdump.c` documents the format: every expression a line with its type, lvalue
 flag and constant value, implicit conversions as `convert REASON` lines, struct layouts,
 flattened initializers, linkage and storage duration of every object). `-o` with
-`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-201).
+`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-214).
 Errors are `FILE:LINE: error: MESSAGE` lines and exit
 status 1, with no output; analysis continues after an error (an erroneous expression has
 the error type, so it causes no further reports) up to the 20-error limit. A parse error

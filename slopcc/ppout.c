@@ -160,7 +160,7 @@ static int sync_line(struct writer *w, const struct tok *t)
 
 /*
  * 1 if macro replacement put `t` directly after `prev` so that they spell a pair the
- * lexer refuses in assembly source (D-201): a '$' after a name or number, or a literal
+ * lexer refuses in assembly source (D-214): a '$' after a name or number, or a literal
  * with a prefix after a '$'. A space between them would hide that from the user and
  * give the assembler other text than the source has.
  */
