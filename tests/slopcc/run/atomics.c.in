@@ -1,0 +1,295 @@
+/* status: 0 */
+/* The __atomic_* builtins the sources use (D-200; docs/slopcc/README.md §14): every
+ * builtin on every integer type and on object and function pointers, with every memory
+ * order the analysis accepts, the results checked against the same operation on ordinary
+ * integers, the stored values, wrap-around, the bytes around the object, and both
+ * outcomes of __atomic_compare_exchange_n (a failed one writes the value it found to
+ * *expected, and only as many bytes as the object has). Then four threads, two of them
+ * running atomics.gcc.c.in's GCC code, on the same objects: counters of each width whose
+ * results must all be different, a spin lock, a compare-exchange loop, a reference count
+ * that exactly one thread brings to zero, and a value handed over with release and
+ * acquire. */
+#include <pthread.h>
+#include <stdint.h>
+#include <time.h>
+
+#include "runtest.h"
+#include "atomics.h"
+
+static int checks, bad;
+
+static void check(int ok, int line)
+{
+    checks++;
+    if (!ok) {
+        bad++;
+        p_i("failed line", line);
+    }
+}
+
+#define CHECK(x) check((x) != 0, __LINE__)
+
+/* ------------------------------------------------------- every type and order */
+
+/* One object of type T between guard bytes; old, v and w as T. */
+#define OPS(NAME, T)                                                                         \
+static void NAME(long long first, long long second)                                          \
+{                                                                                            \
+    struct { unsigned char a[sizeof(T)]; T x; unsigned char b[sizeof(T)]; } s;               \
+    T old = (T)first, v = (T)second, expected, sum = (T)((unsigned long long)old +           \
+                                                         (unsigned long long)v);             \
+    T diff = (T)((unsigned long long)old - (unsigned long long)v), *p = &s.x;                \
+    struct { T e; unsigned char g[8]; } e;                                                   \
+    unsigned i;                                                                              \
+                                                                                             \
+    memset(&s, 0xa5, sizeof s);                                                              \
+    memset(&e, 0x5a, sizeof e);                                                              \
+    __atomic_store_n(&s.x, old, __ATOMIC_RELAXED);                                           \
+    CHECK(s.x == old);                                                                       \
+    CHECK(__atomic_load_n(p, __ATOMIC_RELAXED) == old);                                      \
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);                                                \
+    CHECK(__atomic_load_n(&s.x, __ATOMIC_ACQUIRE) == v && s.x == v);                         \
+    RMW(T, __ATOMIC_RELAXED)                                                                 \
+    RMW(T, __ATOMIC_ACQUIRE)                                                                 \
+    RMW(T, __ATOMIC_RELEASE)                                                                 \
+    RMW(T, __ATOMIC_ACQ_REL)                                                                 \
+    CAS(__ATOMIC_RELAXED, __ATOMIC_RELAXED)                                                  \
+    CAS(__ATOMIC_ACQUIRE, __ATOMIC_RELAXED)                                                  \
+    CAS(__ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)                                                  \
+    CAS(__ATOMIC_RELEASE, __ATOMIC_RELAXED)                                                  \
+    CAS(__ATOMIC_ACQ_REL, __ATOMIC_RELAXED)                                                  \
+    CAS(__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)                                                  \
+    for (i = 0; i < sizeof(T); i++)                                                          \
+        CHECK(s.a[i] == 0xa5 && s.b[i] == 0xa5);                                             \
+    for (i = 0; i < sizeof e.g; i++)                                                         \
+        CHECK(e.g[i] == 0x5a);                                                               \
+    (void)expected;                                                                          \
+}
+
+/* The result is a value of the object's type: compared as long long, so that a result
+ * not extended as the type asks shows. */
+#define RMW(T, ORDER)                                                                        \
+    s.x = old;                                                                               \
+    CHECK((long long)__atomic_exchange_n(p, v, ORDER) == (long long)old && s.x == v);        \
+    s.x = old;                                                                               \
+    CHECK((long long)__atomic_add_fetch(p, v, ORDER) == (long long)sum && s.x == sum);       \
+    s.x = old;                                                                               \
+    CHECK((long long)__atomic_sub_fetch(p, v, ORDER) == (long long)diff && s.x == diff);     \
+    s.x = old;                                                                               \
+    __atomic_add_fetch(&s.x, 1, ORDER);                                                      \
+    (void)__atomic_sub_fetch(&s.x, (T)second, ORDER);                                        \
+    CHECK(s.x == (T)((unsigned long long)diff + 1));
+
+/* old != v in every call below. */
+#define CAS(SUCCESS, FAILURE)                                                                \
+    s.x = old;                                                                               \
+    e.e = old;                                                                               \
+    expected = __atomic_compare_exchange_n(p, &e.e, v, 0, SUCCESS, FAILURE);                 \
+    CHECK(expected == 1 && s.x == v && e.e == old);                                          \
+    CHECK(!__atomic_compare_exchange_n(p, &e.e, 1, 0, SUCCESS, FAILURE) && s.x == v &&       \
+          (long long)e.e == (long long)v);                                                   \
+    if (__atomic_compare_exchange_n(&s.x, &e.e, old, 0, SUCCESS, FAILURE))                   \
+        CHECK(s.x == old && e.e == v);                                                       \
+    else                                                                                     \
+        CHECK(0);
+
+OPS(ops_char, char)
+OPS(ops_schar, signed char)
+OPS(ops_uchar, unsigned char)
+OPS(ops_short, short)
+OPS(ops_ushort, unsigned short)
+OPS(ops_int, int)
+OPS(ops_uint, unsigned)
+OPS(ops_long, long)
+OPS(ops_ulong, unsigned long)
+OPS(ops_llong, long long)
+OPS(ops_ullong, unsigned long long)
+
+static const long long values[][2] = {
+    { 0, 1 }, { 1, 0 }, { -1, 1 }, { 0x7f, 1 }, { 0x80, 0x7f }, { 0x7fff, 1 }, { 0x8000, -1 },
+    { 0x7fffffff, 1 }, { -0x7fffffff - 1, -1 }, { 0x7fffffffffffffff, 1 },
+    { -0x7fffffffffffffff - 1, 0x7fffffffffffffff }, { 0x123456789abcdef0, -0x1122334455667788 }
+};
+
+static void every_type(void)
+{
+    unsigned i;
+
+    for (i = 0; i < sizeof values / sizeof values[0]; i++) {
+        long long a = values[i][0], b = values[i][1];
+
+        if ((unsigned char)a != (unsigned char)b) {
+            ops_char(a, b);
+            ops_schar(a, b);
+            ops_uchar(a, b);
+        }
+        if ((unsigned short)a != (unsigned short)b) {
+            ops_short(a, b);
+            ops_ushort(a, b);
+        }
+        if ((unsigned)a != (unsigned)b) {
+            ops_int(a, b);
+            ops_uint(a, b);
+        }
+        ops_long(a, b);
+        ops_ulong(a, b);
+        ops_llong(a, b);
+        ops_ullong(a, b);
+    }
+}
+
+/* Values printed, so that the expected ones stand in atomics.out. */
+static void wrap_around(void)
+{
+    signed char c = 127;
+    unsigned char uc = 0;
+    short s = -32768;
+    int i = 2147483647;
+    unsigned u = 5;
+    unsigned long ul = 0;
+
+    p_i("127 + 1", __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED));
+    p_i("0 - 1 unsigned char", __atomic_sub_fetch(&uc, 1, __ATOMIC_ACQ_REL));
+    p_i("-32768 - 1", __atomic_sub_fetch(&s, 1, __ATOMIC_RELEASE));
+    p_i("INT_MAX + 2", __atomic_add_fetch(&i, 2, __ATOMIC_ACQUIRE));
+    p_i("5 + -6 unsigned", __atomic_add_fetch(&u, -6, __ATOMIC_RELAXED));
+    p_x("0 - 1 unsigned long", __atomic_sub_fetch(&ul, 1, __ATOMIC_RELAXED));
+    /* the operand is converted to the object's type */
+    p_i("-128 + 0x1ff", __atomic_add_fetch(&c, 0x1ff, __ATOMIC_RELAXED));
+    p_i("taken out", __atomic_exchange_n(&uc, 0x1234, __ATOMIC_RELAXED));
+    p_i("put in", uc);
+}
+
+/* -------------------------------------------------------- pointers and operands */
+
+static int one(void) { return 1; }
+static int two(void) { return 2; }
+
+static int calls;
+
+static int *counted(int *p)
+{
+    calls++;
+    return p;
+}
+
+static struct holder { int pad; int count[4]; } holder = { 9, { 1, 2, 3, 4 } };
+static _Thread_local int tls_count = 10;
+static _Thread_local long tls_longs[3] = { 1, 2, 3 };
+
+static void pointers(void)
+{
+    static int a = 1, b = 2;
+    int *obj = &a, *was;
+    int (*func)(void) = one, (*none)(void) = NULL;
+    void *any = NULL;
+    int e, i = 2;
+
+    CHECK(__atomic_load_n(&obj, __ATOMIC_ACQUIRE) == &a);
+    __atomic_store_n(&obj, &b, __ATOMIC_RELEASE);
+    CHECK(*obj == 2 && *__atomic_exchange_n(&obj, &a, __ATOMIC_ACQ_REL) == 2 && obj == &a);
+    was = &b;
+    CHECK(!__atomic_compare_exchange_n(&obj, &was, NULL, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED));
+    CHECK(was == &a && obj == &a);
+    CHECK(__atomic_compare_exchange_n(&obj, &was, NULL, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED));
+    CHECK(was == &a && obj == NULL);
+    CHECK(__atomic_load_n(&func, __ATOMIC_RELAXED)() == 1);
+    __atomic_store_n(&func, two, __ATOMIC_RELEASE);
+    CHECK(func() == 2 && __atomic_exchange_n(&func, none, __ATOMIC_RELAXED) == two);
+    CHECK(func == NULL);
+    __atomic_store_n(&any, &a, __ATOMIC_RELAXED);
+    CHECK(any == &a);
+
+    /* every operand is evaluated once */
+    e = 3;
+    CHECK(__atomic_add_fetch(counted(&holder.count[i++]), calls + 1 - calls, __ATOMIC_RELAXED) ==
+          4);
+    CHECK(i == 3 && calls == 1 && holder.count[2] == 4 && holder.count[3] == 4);
+    CHECK(!__atomic_compare_exchange_n(counted(holder.count), counted(&e), i++, 0,
+                                       __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    CHECK(e == 1 && i == 4 && calls == 3 && holder.count[0] == 1 && holder.pad == 9);
+    (void)__atomic_load_n(counted(&e), __ATOMIC_RELAXED);
+    CHECK(calls == 4);
+
+    /* as operands, and on thread-local objects */
+    CHECK(__atomic_load_n(&e, __ATOMIC_RELAXED) * 10 + i == 14);
+    CHECK(-__atomic_add_fetch(&e, 1, __ATOMIC_RELAXED) + 10 == 8);
+    CHECK(__atomic_add_fetch(&tls_count, 5, __ATOMIC_ACQ_REL) == 15 && tls_count == 15);
+    CHECK(__atomic_exchange_n(&tls_longs[i - 2], -1, __ATOMIC_ACQUIRE) == 3);
+    CHECK(tls_longs[2] == -1 && tls_longs[1] == 2);
+    /* the expected object may be the object itself */
+    e = 8;
+    CHECK(__atomic_compare_exchange_n(&e, &e, 9, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    CHECK(e == 9);
+}
+
+/* ------------------------------------------------------------------ contention */
+
+struct shared shared;
+
+void slopcc_work(struct shared *s, struct result *r)
+{
+    WORK(s, r)
+}
+
+static void *run(void *arg)
+{
+    struct result *r = arg;
+
+    if (r->n % 2 == 0)
+        slopcc_work(&shared, r);
+    else
+        gcc_work(&shared, r);
+    return NULL;
+}
+
+static void contention(void)
+{
+    static struct result r[NTHREADS];
+    pthread_t id[NTHREADS];
+    unsigned long ints = 0, longs = 0, shorts = 0, chars = 0, lasts = 0, seen = 0;
+    int i;
+
+    shared.refs = NTHREADS;
+    for (i = 0; i < NTHREADS; i++) {
+        r[i].n = i;
+        if (pthread_create(&id[i], NULL, run, &r[i]) != 0) {
+            put_s("pthread_create failed\n");
+            _exit(1);
+        }
+    }
+    for (i = 0; i < NTHREADS; i++) {
+        (void)pthread_join(id[i], NULL);
+        ints += r[i].ints;
+        longs += r[i].longs;
+        shorts += r[i].shorts;
+        chars += r[i].chars;
+        lasts += r[i].last;
+        seen += r[i].seen;
+    }
+    p_u("counter int", shared.i);
+    p_u("counter long", shared.l);
+    p_u("counter short", shared.s);
+    p_u("counter char", shared.c);
+    /* the results of add_fetch are 1 to N, each once; narrow ones wrap */
+    p_u("results int", ints);
+    p_u("results long", longs);
+    p_u("results short", shorts);
+    p_u("results char", chars);
+    p_u("under the lock", shared.plain);
+    p_u("compare-exchange", shared.cas);
+    p_u("swapped", shared.swap + seen);
+    p_u("last references", lasts);
+    p_i("handed over", shared.sum);
+}
+
+int main(void)
+{
+    every_type();
+    pointers();
+    wrap_around();
+    contention();
+    p_i("checks", checks);
+    p_i("failed", bad);
+    return 0;
+}
