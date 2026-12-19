@@ -202,6 +202,19 @@ static void expr(int depth)
     expr(depth + 1);
 }
 
+/* A symbol with a relocation operator, supported or not. */
+static void tls_symbol(void)
+{
+    static const char *const ops[] = {
+        "@tpoff", "@tpoff", "@tpoff", "@gottpoff", "@dtpoff", "@tlsgd", "@TPOFF", "@",
+    };
+
+    put(below(3) ? "tv" : syms[below(NSYMS)]);
+    put(ops[below(sizeof ops / sizeof ops[0])]);
+    if (below(4) == 0)
+        put(below(2) ? "+8" : "-x");
+}
+
 static void memory_operand(void)
 {
     static const char *const bases[] = {
@@ -209,7 +222,9 @@ static void memory_operand(void)
     };
     static const char *const scales[] = { "1", "2", "4", "8", "3", "0" };
 
-    if (below(3))
+    if (below(8) == 0)
+        tls_symbol();
+    else if (below(3))
         expr(2);
     put("(");
     if (below(6))
@@ -227,10 +242,24 @@ static void memory_operand(void)
 
 static void operand(void)
 {
+    if (below(12) == 0) {
+        if (below(6))
+            put(below(8) ? "%fs:" : "%gs:");
+        if (below(2))
+            tls_symbol();
+        else if (below(2))
+            number();
+        else
+            memory_operand();
+        return;
+    }
     switch (below(6)) {
     case 0:
         put("$");
-        expr(1);
+        if (below(10) == 0)
+            tls_symbol();
+        else
+            expr(1);
         break;
     case 1:
     case 2:
@@ -283,6 +312,9 @@ static void directive(void)
         ".section .rodata.cst8,\"aM\",@progbits,8", ".section .text.unlikely,\"ax\",@progbits",
         ".section .note.GNU-stack,\"\",@progbits", ".section .bss.x,\"aw\",@nobits",
         ".section .x", ".section .y,\"wx\"", ".text 1",
+        ".section .tdata,\"awT\",@progbits", ".section .tbss,\"awT\",@nobits",
+        ".section .tbss", ".section .z,\"awT\"", ".pushsection .rodata",
+        ".pushsection .tdata,\"awT\"", ".popsection", ".popsection",
     };
     static const char *const data[] = {
         ".byte", ".value", ".short", ".word", ".long", ".int", ".quad", ".uleb128", ".sleb128",
@@ -304,7 +336,10 @@ static void directive(void)
         put("\t");
         put(data[below(sizeof data / sizeof data[0])]);
         put("\t");
-        expr(0);
+        if (below(12) == 0)
+            tls_symbol();
+        else
+            expr(0);
         if (below(2)) {
             put(", ");
             expr(0);
@@ -405,7 +440,7 @@ static void soup(void)
 {
     static const char *const frags[] = {
         "\t", " ", ",", "(", ")", "$", "%", ":", "#", ";", "\n", "\"", "\\", "+", "-", "*",
-        "/", "<<", ">>", "@PLT", "@GOTPCREL", ".", "..", "1b", "0f", "\r", "\x01", "\x7f",
+        "/", "<<", ">>", "@PLT", "@GOTPCREL", "@tpoff", "@gottpoff", "%fs:", "lock", ".", "..", "1b", "0f", "\r", "\x01", "\x7f",
         "\xc3\xa9", "\xff", "movq", "addl", "jmp", ".quad", ".section", ".p2align", "rep",
     };
     int n = 1 + (int)below(400), i;
