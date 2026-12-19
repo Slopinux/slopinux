@@ -3181,12 +3181,23 @@ if __name__ == "__main__":
     reports.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     report = reports / f"slopsh{SUFFIX}-{stamp}-{os.getpid()}.txt"
+    # SLOPSH_LEFT_OUT: tests not run on this build, by exact name (the Makefile's
+    # SLOPSH_SLOPCC_LEFT_OUT, with the reason there); a name that is no test is an error.
+    names = unittest.defaultTestLoader.getTestCaseNames(SlopshTests)
+    left_out = os.environ.get("SLOPSH_LEFT_OUT", "").split()
+    unknown = [name for name in left_out if name not in names]
+    if unknown:
+        raise SystemExit(f"slopsh-test{SUFFIX}: FAIL: SLOPSH_LEFT_OUT names no test: "
+                         f"{' '.join(unknown)}")
     with report.open("w") as stream:
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromTestCase(SlopshTests)
+            unittest.TestSuite(SlopshTests(name) for name in names if name not in left_out)
         )
     print(f"slopsh-test{SUFFIX}: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")
+    for name in left_out:
+        print(f"slopsh-test{SUFFIX}: LEFT OUT: {name}: "
+              f"{os.environ.get('SLOPSH_LEFT_OUT_REASON', 'no reason given')}")
     # Checks that cannot hold for this user (e.g. mode-0 files as root) are named.
     for test, reason in result.skipped:
         print(f"slopsh-test{SUFFIX}: SKIP: {test}: {reason}")

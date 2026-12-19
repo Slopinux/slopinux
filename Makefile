@@ -3728,6 +3728,16 @@ SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-t
                       slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
                       resolv-fuzz-slopcc resolv-host-test-slopcc slopgfx-test-slopcc
 
+# The only tests left out of the slopcc build's host suites (D-149 choice 1, the owners'
+# decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
+# a 1 MiB stack. slopcc's unoptimised code gives every value its own frame slot, so the
+# shell overflows that stack before it reaches its nesting limits (D-149 open question A).
+# tests/slopsh/test_slopsh.py prints each one as LEFT OUT and fails on a name it has not.
+SLOPSH_SLOPCC_LEFT_OUT := test_deep_recursion_through_nested_bodies \
+                          test_eval_and_dot_nesting_with_a_small_stack \
+                          test_nesting_limits_with_a_small_stack
+SLOPSH_SLOPCC_LEFT_OUT_REASON := moves to the -O1 build in 14l
+
 slopcc-components: slopcc-libc
 
 slopcc-components-test: $(SLOPCC_HOST_SUITES)
@@ -3751,7 +3761,10 @@ slopbox-test-slopcc: $(SLOPB_AUDITS)
 
 slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" $(PYTHON) tests/slopsh/test_slopsh.py
+	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" \
+	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
+	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
+	    $(PYTHON) tests/slopsh/test_slopsh.py
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
