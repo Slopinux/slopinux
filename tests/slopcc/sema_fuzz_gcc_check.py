@@ -37,7 +37,7 @@ DIAG = re.compile(r"^[^:]+:\d+: error: (.*)$")
 STRICT = [
     (r"^bit-field (?:.* )?has type .* \(only _Bool, int, signed int and unsigned int, "
      r"C17 6\.7\.2\.1p5\)$", "a bit-field of another integer type (6.7.2.1p5)"),
-    (r"^floating constant out of the range of the integer type in a constant expression$",
+    (r"^floating value out of the range of the integer type in a constant expression$",
      "an evaluated floating conversion out of range in a constant expression (6.6p4; GCC "
      "folds it with a warning)"),
     (r"^initializer element is not a constant expression \(C17 6\.7\.9p4\)$",

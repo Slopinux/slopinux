@@ -1,0 +1,88 @@
+/* status: 0 */
+/* sloplibc's floating-point code that slopcc compiles today (14e, docs/slopcc/README.md
+ * §13): the double formatting of printf (sloplibc/src/printf-float.c, the second
+ * translation unit) and difftime (sloplibc/src/time.c, the third). In the slopcc build
+ * both are compiled by slopcc, in the GCC build by GCC; the definitions in these units
+ * take the place of libsloplibc.a's. The expected text is C17 7.21.6.1's for each
+ * conversion (checked by hand and against Python's % formatting). Every value comes
+ * through a volatile object. */
+#include <time.h>
+#include "runtest.h"
+#include "../../../sloplibc/src/printf-impl.h"
+
+static volatile double v[] = { 1.5, 0.1, 123.456, 0.0001, 1e-5, -0.0, 4.9406564584124654e-324,
+                               1.7976931348623157e308, 2.5, 3.5, 1.0, 0.25, 0.35,
+                               1234567.0, 1e-10, 255.0 };
+static volatile double vinf = __builtin_inf(), vnan = __builtin_nan("");
+
+static void fmt(const char *label, char conv, unsigned flags, int precision, double x)
+{
+    struct spec sp;
+    struct float_out o;
+    int k;
+
+    sp.flags = flags;
+    sp.width = 0;
+    sp.precision = precision;
+    sp.length = LEN_NONE;
+    sp.conv = conv;
+    slop_format_double(&sp, x, &o);
+    put_s(label);
+    put_s("=");
+    for (k = 0; k < o.nseg; k++) {
+        size_t n;
+
+        if (o.seg[k].fill == 0) {
+            put_raw(o.seg[k].p, o.seg[k].n);
+            continue;
+        }
+        for (n = 0; n < o.seg[k].n; n++)
+            put_raw(&o.seg[k].fill, 1);
+    }
+    put_s("\n");
+}
+
+static void p_bits(const char *label, double x)
+{
+    unsigned long long u;
+
+    memcpy(&u, &x, sizeof u);
+    p_x(label, u);
+}
+
+static volatile time_t t[] = { 10, 3, -5, 7, 0x7fffffffffffffffL, -1, -0x7fffffffffffffffL - 1,
+                               1, 0, 9007199254740993L };
+
+int main(void)
+{
+    fmt("f", 'f', 0, -1, v[0]);
+    fmt(".3f", 'f', 0, 3, v[1]);
+    fmt("e", 'e', 0, -1, v[2]);
+    fmt("g", 'g', 0, -1, v[3]);
+    fmt("g-5", 'g', 0, -1, v[4]);
+    fmt(".17g", 'g', 0, 17, v[1]);
+    fmt("a", 'a', 0, -1, v[0]);
+    fmt("a1", 'a', 0, -1, v[10]);
+    fmt("fneg0", 'f', 0, -1, v[5]);
+    fmt(".3esub", 'e', 0, 3, v[6]);
+    fmt("gmax", 'g', 0, -1, v[7]);
+    fmt("finf", 'f', 0, -1, vinf);
+    fmt("Fnan", 'F', 0, -1, vnan);
+    fmt("+.0f", 'f', FL_PLUS, 0, v[8]);
+    fmt(".0f", 'f', 0, 0, v[9]);
+    fmt("#.0e", 'e', FL_HASH, 0, v[10]);
+    fmt(".1f", 'f', 0, 1, v[11]);
+    fmt(".1f35", 'f', 0, 1, v[12]);
+    fmt(".3g", 'g', 0, 3, v[13]);
+    fmt("G", 'G', 0, -1, v[14]);
+    fmt(".20f", 'f', 0, 20, v[4]);
+    fmt("#g", 'g', FL_HASH, -1, v[15]);
+    fmt(" e", 'e', FL_SPACE, 2, -v[2]);
+    p_bits("dt", difftime(t[0], t[1]));
+    p_bits("dtneg", difftime(t[2], t[3]));
+    p_bits("dtbig", difftime(t[4], t[5]));
+    p_bits("dtsmall", difftime(t[6], t[7]));
+    p_bits("dt0", difftime(t[8], t[8]));
+    p_bits("dt53", difftime(t[7], t[9]));
+    return 0;
+}

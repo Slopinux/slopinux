@@ -653,7 +653,34 @@ never end up in a runtime image, and the ELF audit enforces that.
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
   run of the `slopcc-diff` set with `slopcc -S` and its real options: each must compile
   (same text from both builds, accepted by GNU `as`) or be refused with "not supported
-  yet" only; the refusals are counted by reason.
+  yet" only; the refusals are counted by reason. Since 14e (D-143, docs/slopcc/README.md
+  §13) the run tests include `float`, `floatabi` (with `floatabi.gcc.c.in`: floating
+  arguments and results in both directions), `floatinit` and `libcfloat` (sloplibc's
+  `printf-float.c` and `difftime` compiled by slopcc in the slopcc build),
+  `slopcc-codegen-test` the `ir-float` case and an assembly check of `%al` before calls
+  without a prototype, and the fuzzer floating code, kept sound under Annex F: floating
+  values reach the output only through a hash of their bits in which every NaN counts
+  as one value (zeros keep their sign), a division by zero and an out-of-range
+  conversion to an integer type are guarded against, `signbit` is asked only of
+  values that are not NaNs, and a subtraction whose left operand is a constant
+  expression goes through a helper with a volatile object (GCC 16.2.1 turns `0.0 - x`
+  into `-x`, which gives the wrong zero). When slopcc and GCC `-O2` differ, the unit is
+  built again by GCC `-O0` with the undefined-behaviour sanitizer trapping: if it agrees
+  with slopcc in every line and every differing program is in the fuzzer's table of
+  known GCC `-O2` disagreements (seed 14 programs 629 and 4570, a Rosetta-only
+  allowance: both differ under Rosetta and agree on native x86_64 with the same GCC
+  16.2.1), the unit passes and they are printed; any other disagreement fails it
+  (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
+  checks that rule with scripted results.
+- `make slopcc-float-consts` (part of `make check`; Stage 8 #14e, D-143,
+  docs/slopcc/README.md §13) — slopcc's exact floating constant expressions against
+  GCC's. `tests/slopcc/float_consts.py` generates 100 translation units (`FLOAT_UNITS`,
+  seed 14 or `FLOAT_SEED`) of static `float`, `double` and `long double` objects —
+  halfway points between adjacent values written exactly in decimal and just beside
+  them (in the first unit also halfway points padded past the 12,000 digits slopcc
+  keeps), random decimal and hexadecimal constants of every range, constant expressions
+  of every operator, conversion and floating builtin — compiles them with `slopcc -S` and
+  GNU `as` and with `gcc -c`, and requires every object's bytes to be equal.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
