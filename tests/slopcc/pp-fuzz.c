@@ -15,7 +15,7 @@
  * (byte flips, deleted, duplicated and inserted ranges, truncation). Each run has a
  * memory limit of 8 MiB. A crash or UBSan trap kills the program and a hang is caught
  * by the caller's timeout. Half of the token soup and the FILEs named *.S are assembly
- * source (pp->assembly, D-201), the rest is C. For every input the program checks:
+ * source (pp->assembly, D-214), the rest is C. For every input the program checks:
  *
  *  - pp_write_text() fails (-1) exactly when errors were reported;
  *  - every diagnostic line is `FILE:LINE: error: MESSAGE`, one per reported error

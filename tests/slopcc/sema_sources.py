@@ -5,7 +5,7 @@
    `slopcc --dump-types` with the -I, -D and -U options of its real compile command:
    the runs of `make slopcc-diff` (tests/slopcc/diff_gcc.py, derived from `make -n -B`
    of every ELF-audit stamp) without those of assembly sources (`.S`), which both
-   modes refuse (D-201), plus the C sources no audited binary compiles
+   modes refuse (D-214), plus the C sources no audited binary compiles
    (diff_gcc.NOT_BUILT) with their own options. Each run must exit 0 with nothing on
    standard error, and its dump must have no node typed <error> or <none> (an
    expression the analysis gave up on without a diagnostic, or never reached); there

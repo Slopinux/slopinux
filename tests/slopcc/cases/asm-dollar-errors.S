@@ -1,4 +1,4 @@
-/* What stays refused in assembly source (D-201); GCC accepts the first eight lines. */
+/* What stays refused in assembly source (D-214); GCC accepts the first eight lines. */
 #define N 56
 #define P(x) $ ## x
 a$b
