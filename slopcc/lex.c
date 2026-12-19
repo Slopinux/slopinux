@@ -15,7 +15,7 @@
  * identifier character (GCC accepts '$' in identifiers; the owner decided on
  * 2026-12-06 that slopcc stays strict, D-095).
  *
- * In assembly source (pp->assembly, D-201) a '$' directly before an identifier or a
+ * In assembly source (pp->assembly, D-214) a '$' directly before an identifier or a
  * pp-number is the immediate sign: a TK_OTHER token of its own, and what follows is
  * lexed and macro-replaced as usual. A '$' directly after an identifier or pp-number
  * stays an error there too, also when macro replacement joins the two (ppout.c).

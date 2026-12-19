@@ -1,5 +1,5 @@
 /* Accepted neighbours of the asm-joined cases: white space stands between the two tokens,
-   or the token before the '$' is neither a name nor a number (D-201). */
+   or the token before the '$' is neither a name nor a number (D-214). */
 #define G(x) x
 #define N 56
 #define D $N
