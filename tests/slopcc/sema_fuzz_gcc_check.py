@@ -54,15 +54,20 @@ STRICT = [
 ]
 
 # Where slopcc rejects and GCC accepts by the agent's choice, not yet decided by the
-# owners: the refusals docs/slopcc/DECISIONS.md D-113 (shifts) and D-200 (atomics) list,
-# and no others. A refused plain integer object, arithmetic value or valid memory order
-# is in none of them. The shift class holds only on a line where GCC warns about the
-# same shift (SHIFT_WARNING), so a shift slopcc wrongly calls undefined still fails.
+# owners: the refusals docs/slopcc/DECISIONS.md D-113 (undefined operations) and D-200
+# (atomics) list, and no others. A refused plain integer object, arithmetic value or valid
+# memory order is in none of them. The two classes of undefined operations hold only on a
+# line where GCC warns about the same operation (GCC_WARNING), so a shift or an overflow
+# slopcc wrongly calls undefined still fails.
 SHIFT = r"^shift count negative or not less than the width of the type in a constant expression$"
-SHIFT_WARNING = r"^<stdin>:%d:\d+: warning: (?:left|right) shift count >= width of type "
+OVERFLOW = r"^integer overflow in a constant expression$"
+GCC_WARNING = {SHIFT: r"(?:left|right) shift count >= width of type ",
+               OVERFLOW: r"integer overflow in expression "}
 AWAITING = [
     (SHIFT, "an evaluated shift by the width or more in a constant expression, which GCC folds "
      "with a warning under a unary operator (6.5.7p3, 6.6p4; D-113)"),
+    (OVERFLOW, "an evaluated integer overflow in a constant expression, which GCC folds with a "
+     "warning in the condition of ?: (6.5p5, 6.6p4; D-113)"),
     (r"^not supported yet: (?:'(?:\+\+|--)' on an _Atomic object|a compound assignment to an "
      r"_Atomic object|an _Atomic (?:parameter|object as an asm operand|object in a packed "
      r"struct or member)|a function returning an _Atomic type|'va_arg' of an _Atomic type|"
@@ -128,10 +133,11 @@ def gcc_ok(text):
     return p.returncode == 0, p.stderr.decode("utf-8", "replace")
 
 
-def gcc_shift_warning(line, gcc_err):
-    """True if GCC warns about a shift count on this line (PRELUDE is one line more)."""
+def gcc_warns(warning, line, gcc_err):
+    """True if GCC gives the warning on the line of this diagnostic (PRELUDE is one more)."""
     number = int(line.split(":")[1]) + PRELUDE.count("\n")
-    return re.search(SHIFT_WARNING % number, gcc_err, re.M) is not None
+    return re.search(r"^<stdin>:%d:\d+: warning: %s" % (number, warning), gcc_err,
+                     re.M) is not None
 
 
 def refusal_classes(diags, gcc_err=""):
@@ -141,12 +147,12 @@ def refusal_classes(diags, gcc_err=""):
         m = DIAG.match(line)
         if not m:
             continue
-        cls = next(((rules is AWAITING, c) for rules in (STRICT, AWAITING)
-                    for pattern, c in rules if re.search(pattern, m.group(1))), None)
-        if cls is None or (re.search(SHIFT, m.group(1)) and
-                           not gcc_shift_warning(line, gcc_err)):
+        rule = next(((rules is AWAITING, c, pattern) for rules in (STRICT, AWAITING)
+                     for pattern, c in rules if re.search(pattern, m.group(1))), None)
+        if rule is None or (rule[2] in GCC_WARNING and
+                            not gcc_warns(GCC_WARNING[rule[2]], line, gcc_err)):
             return None
-        classes.add(cls)
+        classes.add(rule[:2])
     return classes or None
 
 

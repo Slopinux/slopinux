@@ -352,6 +352,21 @@ FILE:1: error: shift count negative or not less than the width of the type in a 
 FILE:2: error: shift count negative or not less than the width of the type in a constant expression
 FILE:3: error: shift count negative or not less than the width of the type in a constant expression
 FILE:4: error: shift count negative or not less than the width of the type in a constant expression
+### overflow-in-a-condition-of-a-constant-expression
+enum { A = (0x7fffffffffffffff * 0x7fffffffffffffff) ? 1 : 2 };
+static int b = (2147483647 + 1) ? 1 : 2;
+char c[-(-2147483647 - 1) ? 1 : 2];
+_Static_assert(((-2147483647 - 1) / -1) ? 1 : 0, "");
+struct s { int d : (-2147483647 - 2) ? 1 : 2; };
+void f(int x) { switch (x) { case (2147483647 * 2) ? 1 : 2: ; } }
+enum { OK = 1 ? 2 : (2147483647 + 1), UNSIGNED = (4294967295u + 2) ? 1 : 2 };
+>>>
+FILE:1: error: integer overflow in a constant expression
+FILE:2: error: integer overflow in a constant expression
+FILE:3: error: integer overflow in a constant expression
+FILE:4: error: integer overflow in a constant expression
+FILE:5: error: integer overflow in a constant expression
+FILE:6: error: integer overflow in a constant expression
 ### flexible-array-after-a-refused-member
 struct a { _Atomic int m; char t[]; } __attribute__((packed));
 struct b { int f(void); char t[]; };

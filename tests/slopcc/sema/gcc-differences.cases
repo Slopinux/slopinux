@@ -76,3 +76,9 @@ _Static_assert(sizeof buf == 32, "the size is the evaluated operand's value");
 ### undefined-shift-under-a-unary-operator
 int v = (+((int)-1 << 127));
 >>> reject 1
+# The agent's choice, awaiting the owners (D-113): an integer overflow is undefined
+# (6.5p5), so an evaluated one gives no constant (6.6p4). GCC refuses it too, except in the
+# condition of a conditional operator, where it folds it.
+### overflow-in-the-condition-of-a-conditional-operator
+enum E { E1 = ((0x7fffffffffffffff * 0x7fffffffffffffff) ? ((unsigned)128) : (31 << 32)) };
+>>> reject 1

@@ -555,7 +555,7 @@ agent.*
   designators whose index expressions analyse compound literals nested up to 100
   levels, or of struct types with initializers of their own, followed by positional
   items, all compared with GCC's object bytes. The element interface is unchanged.
-- **Two differences from GCC found by `slopcc-sema-fuzz` (2026-12-19):** (1) `char
+- **Three differences from GCC found by `slopcc-sema-fuzz` (2026-12-19):** (1) `char
   b[1 ? 32 : (char)1e3];` at file scope is valid and has 32 elements. 6.6p6 allows the
   operand (a floating constant that is a cast's immediate operand), 6.6p4 constrains the
   value of the constant expression, and the operand has none: it is not evaluated
@@ -567,7 +567,12 @@ agent.*
   width or more is undefined (6.5.7p3), so the expression has no value 6.6p4 could accept.
   GCC refuses `1 << 127` as an initializer, but under a unary `+`, `-` or `~` it folds it
   with a warning, as 6.6p10 permits. The alternative is to fold it as GCC does, which
-  gives undefined behaviour a value. Both forms are in
+  gives undefined behaviour a value. (3) **The agent's choice, awaiting the owners:**
+  `enum { A = (0x7fffffffffffffff * 0x7fffffffffffffff) ? 1 : 2 };` is refused. The
+  condition is evaluated and overflows, which is undefined (6.5p5), so again there is no
+  value for 6.6p4. GCC refuses an evaluated overflow as an operand of `!=`, `!`, `&&`, a
+  cast or unary `+`, but folds it with a warning as the condition of `?:`. The
+  alternative is to accept it there as GCC does. All three forms are in
   `tests/slopcc/sema/gcc-differences.cases`.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
