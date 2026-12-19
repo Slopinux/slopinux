@@ -646,11 +646,12 @@ else
         fail "the hash set while passwd waited was not kept"
     fi
 fi
-reset_database
 
-# Block the changed-hash diagnostic, not a prompt. Another edit must commit
+# Block a transaction diagnostic, not a prompt. Another edit must commit
 # before we drain stderr, even though the first passwd is still in write(2).
-if ! python3 - "$BIN" "$ETC" <<'PY'
+for cause in changed-hash attempt-reset; do
+    reset_database
+    if ! python3 - "$BIN" "$ETC" "$cause" <<'PY'
 import fcntl
 import os
 from pathlib import Path
@@ -659,7 +660,7 @@ import subprocess
 import sys
 import time
 
-binary, root = sys.argv[1:]
+binary, root, cause = sys.argv[1:]
 cmd = [binary, "--root", root, "--euid", "0", "--uid"]
 read_fd, write_fd = os.pipe()
 with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
@@ -673,7 +674,16 @@ with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
                 raise RuntimeError("missing final prompt")
             prompts += os.read(read_fd, 1024)
         shadow = Path(root, "shadow")
-        shadow.write_bytes(shadow.read_bytes().replace(b"alice:", b"alice:!", 1))
+        attempts = Path(root, ".slopuser.attempts")
+        if cause == "attempt-reset":
+            # Verification succeeded. Only the pre-commit reset sees bad state.
+            attempts.write_bytes(b"slopuser-attempts 1\nalice 0 1\n")
+            attempts.chmod(0o600)
+            expected = b"cannot reset the attempt state: malformed state"
+        else:
+            shadow.write_bytes(shadow.read_bytes().replace(b"alice:", b"alice:!", 1))
+            expected = b"was changed while passwd"
+        before = shadow.read_bytes()
         size = fcntl.fcntl(write_fd, fcntl.F_GETPIPE_SZ)
         if os.write(write_fd, b"x" * size) != size:
             raise RuntimeError("short pipe fill")
@@ -685,23 +695,28 @@ with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
             if child.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("passwd did not block writing stderr")
             time.sleep(0.01)
+        if shadow.read_bytes() != before:
+            raise RuntimeError("failed transaction modified shadow")
+        if cause == "attempt-reset":
+            attempts.unlink()  # Restore valid state while stderr is still blocked.
         subprocess.run(cmd + ["0", "locked"], input=b"other\nother\n", check=True,
                        env=dict(os.environ, SLOPUSER_TEST_LOCK_WAIT="1"), timeout=30,
                        capture_output=True)
         os.close(write_fd)
         with os.fdopen(read_fd, "rb") as pipe:
             pipe.read(size)
-            if child.wait(timeout=10) != 1 or b"was changed while passwd" not in pipe.read():
-                raise RuntimeError("missing changed-hash diagnostic")
+            if child.wait(timeout=10) != 1 or expected not in pipe.read():
+                raise RuntimeError(f"missing {cause} diagnostic")
     finally:
         if child.poll() is None:
             child.kill()
 PY
-then
-    fail "a blocked passwd diagnostic prevented another account edit"
-else
-    expect_password locked other
-fi
+    then
+        fail "blocked passwd diagnostic regression: $cause"
+    else
+        expect_password locked other
+    fi
+done
 
 # D-083: a wrong old password is reported only after a fixed two-second delay, as
 # login does. The PBKDF2 check itself can take seconds under emulation, so the delay

@@ -709,8 +709,8 @@ int main(int argc, char **argv)
      * including a root reset of an account that was in cooldown (D-194). Done
      * before the shadow write so a malformed state stops the change. */
     if (auth_attempt_reset(root, names, allow_owner()) != 0) {
-        (void)fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,
-                      attempt_error_text(errno));
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot reset the attempt state: %s", attempt_error_text(errno));
         goto done;
     }
     if (db_set_shadow(root, names, hash) != 0) {
