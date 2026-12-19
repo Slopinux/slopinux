@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #include "auth.h"
-#include "terminal.h"
+#include "getty-terminal.h"
 #include <poll.h>
 
 static int failures;

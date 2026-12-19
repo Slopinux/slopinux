@@ -1,6 +1,11 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+
+**#333 CI (2026-12-19).** Renamed getty's private header to `getty-terminal.h`
+so the analyzer resolves `terminal.h` in the graphics tests to slopgfx again.
+PASS: `analyze` (273 C sources, 30 Rust crates), `slopuser-auth-test-run`,
+`slopgfx-test-run` (170) and QEMU `run-test-login-termios` (37).
 
 **PR #333, review fixes (2026-12-18, D-195).** Resume output before any line
 discipline switch or drain; handle both Ctrl-S and TCOOFF. Two consecutive CRLF

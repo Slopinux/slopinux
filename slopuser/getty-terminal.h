@@ -1,5 +1,5 @@
-#ifndef SLOPUSER_TERMINAL_H
-#define SLOPUSER_TERMINAL_H
+#ifndef SLOPUSER_GETTY_TERMINAL_H
+#define SLOPUSER_GETTY_TERMINAL_H
 
 #include <string.h>
 #include <sys/ioctl.h>
