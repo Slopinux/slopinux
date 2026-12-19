@@ -18,7 +18,8 @@ Abort and SIGKILL regressions failed before the fix. PASS: `slopuser-auth-test-r
 `slopuser-test-run`, `passwd-test-run`, `passwd-test-ubsan-run`, `decisions-check`,
 `object-deps-test`, `run-test-login` and `run-test-login-ubsan` (72 checks each).
 
-**PR #338, #119 (2026-12-18, D-196).** Protect the passwd transaction after
+**PR #338, #119 (2026-12-19, D-196).** D-083 now marks the caller-stopped
+holder as historical throughout. Protect the passwd transaction after
 all prompts. The original binary permitted six caller stops during locked writes;
 the new QEMU probe requires denial at all three stages and checks that a waiting
 root edit completes. Privileged stops still exercise timeout and recovery.
