@@ -1413,8 +1413,8 @@ class AtomicSection:
         """An operand: unsigned arithmetic, so no overflow is undefined; the builtin
         converts it to the object's type (modulo 2^N). For add_fetch and sub_fetch an
         object is read as volatile: GCC 16.2.1 -O2 reads the operand of
-        `__atomic_add_fetch(&c, c, ...)` with a char or short c again after the lock xadd
-        and adds the new value (README §14)."""
+        `__atomic_add_fetch(&c, c, ...)` again after the lock xadd and adds the new value,
+        for c of 1, 2, 4 and 8 bytes; sub_fetch did not show it (README §14)."""
         rng = self.rng
         k = rng.random()
         if k < 0.4:

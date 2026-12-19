@@ -2708,7 +2708,7 @@ place in the source: no `%` substitution (a `%` is written once, unlike in a sta
 tab added, no line dropped; only a missing final newline is added. An empty template writes
 nothing. The text starts in `.text`, and slopcc names its own section again before whatever
 follows, so a section the template leaves open does not catch later code (D-144 choice 23).
-Refused: a template with a character outside ASCII or a NUL. Operands, qualifiers and
+Refused: a template with a character outside ASCII, or with a NUL. Operands, qualifiers and
 other string prefixes are refused earlier (§5, §9). The one use in the sources is
 `tests/rust/optional-init.c`, whose lines `slopas` has to take as they are.
 
@@ -2778,7 +2778,8 @@ Every 14f row of §10 "The border" is gone. Still refused, as not supported yet:
 | `__builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)` | the call |
 | the `__asm__` refusals of the section above (each with its own text) | the statement |
 | `automatic objects aligned to more than 16 bytes` | as in 14d (D-140) |
-| `an __asm__ template with characters outside ASCII` | an `__asm__` in or outside a function |
+| `an __asm__ template with characters outside ASCII`, `an __asm__ template with a NUL character` | an `__asm__` in or outside a function |
+| `an __asm__ template with a \1 character` (the IR marks operands with it) | an `__asm__` statement |
 | the uses of `_Atomic` and of the `__atomic_*` builtins that no source has (`++` and compound assignment, atomic pointers and floating types, atomic `__asm__` operands, the orders `SEQ_CST` and `CONSUME`, weak compare-exchange, ...) | by the analysis, §9 "Not done in 14c" (D-200) |
 | a NaN with a payload | as in 14e |
 
@@ -2814,14 +2815,19 @@ orders, operands and expected values, hashed and compared with GCC's. It runs on
 contention is the run test's. **A GCC fault it found** (seed 14, program 643; not slopcc's):
 for `signed char a = 75;`, `__atomic_add_fetch(&a, a, __ATOMIC_ACQ_REL)` gives -31 with GCC
 16.2.1 `-O2` instead of -106 (150 modulo 256), also under `qemu-x86_64`: GCC reads the
-operand `a` a second time after the `lock xadd`, when it holds the new value. Seen for 1 and
-2 bytes; GCC `-O0` and slopcc are right. The fuzzer therefore reads the operand object of an
+operand `a` a second time after the `lock xadd`, when it holds the new value. All four
+widths are affected: with 75, 300, 75 and 75 in objects of 1, 2, 4 and 8 bytes `-O2` returns
+-31, 900, 225 and 225 where -106, 600, 150 and 150 are right, as GCC `-O0` and slopcc give;
+the objects themselves end up right. `__atomic_sub_fetch(&a, a, ...)` did not show it, nor
+did a `volatile` read of the operand. The fuzzer therefore reads the operand object of an
 `add_fetch` or `sub_fetch` as `volatile`. No source has such a call.
 
 **What the tests cannot show.** With `lock` removed from `xadd` the contended counters of
-`atomics` fail, and with `xchg` replaced by three `mov`s its lock does. With `lock` removed
-from `cmpxchg` the program still passes in the container, where the x86-64 code is
-emulated; only the instruction check of `slopcc-codegen-test` catches that one. The order of
+`atomics` fail only by chance: the review saw `slopcc-run-test` pass, then 3 of 8 runs in the
+container and 4 of 6 under `qemu-x86_64` differ. With `lock` removed from `cmpxchg` the
+program passed in the container, where the x86-64 code is emulated. The sure guard for both
+is the instruction check of `slopcc-codegen-test`. With `xchg` replaced by three `mov`s the
+program's lock fails. The order of
 plain loads and stores is the processor's, so no test of ours tells an acquire load from a
 relaxed one: both are the same `mov`.
 
