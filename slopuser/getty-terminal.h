@@ -9,9 +9,10 @@
  * Install a complete baseline terminal state before every prompt (issue #135).
  * A previous session can change any termios field, and its state survives logout,
  * vhangup and reopening the tty. Keep the configured line speed unless the kernel
- * reports B0 or BOTHER; those two are normalized to B9600. Restart output with
- * tcflow(TCOON) before TCSAFLUSH: TCSETSF waits for queued output, which a stopped
- * tty can never drain. TCSAFLUSH then discards stale input.
+ * reports B0 or BOTHER; those two are normalized to B9600. Clear TCOOFF with
+ * TCOON and Ctrl-S by disabling IXON before waiting for output to drain.
+ * Repeat the latter under N_TTY if the previous discipline was different.
+ * TCSAFLUSH restores IXON and discards stale input.
  */
 static int reset_terminal(int fd)
 {
@@ -19,8 +20,17 @@ static int reset_terminal(int fd)
     tcflag_t baud;
     int discipline;
 
-    if (tcgetattr(fd, &attributes) != 0)
+    if (ioctl(fd, TIOCGETD, &discipline) != 0)
         return -1;
+    if (tcgetattr(fd, &attributes) != 0) {
+        /* N_NULL rejects even TCGETS and TCXONC. Restore N_TTY before
+         * reading the speed when the old discipline has no termios API. */
+        if (discipline == N_TTY)
+            return -1;
+        discipline = N_TTY;
+        if (ioctl(fd, TIOCSETD, &discipline) != 0 || tcgetattr(fd, &attributes) != 0)
+            return -1;
+    }
     baud = attributes.c_cflag & CBAUD;
     if (baud == B0 || baud == BOTHER)
         baud = B9600;
@@ -53,12 +63,13 @@ static int reset_terminal(int fd)
     attributes.c_iflag &= ~IXON;
     if (tcsetattr(fd, TCSANOW, &attributes) != 0)
         return -1;
-    /* TIOCSETD itself can wait for output. Only switch after resuming it. */
-    if (ioctl(fd, TIOCGETD, &discipline) != 0)
-        return -1;
+    /* Where termios works, resume before TIOCSETD (which can drain).
+     * The old discipline may have accepted the flags without resuming. */
     if (discipline != N_TTY) {
         discipline = N_TTY;
         if (ioctl(fd, TIOCSETD, &discipline) != 0)
+            return -1;
+        if (tcsetattr(fd, TCSANOW, &attributes) != 0)
             return -1;
     }
     attributes.c_iflag |= IXON;

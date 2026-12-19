@@ -252,8 +252,11 @@ one and mark the old one `Superseded by D-NNN`.
     `VSTART` ^Q, `VSTOP` ^S, `VSUSP` ^Z, `VEOL` 0, `VREPRINT` ^R, `VDISCARD` ^O,
     `VWERASE` ^W, `VLNEXT` ^V, `VMIN` 1, `VTIME` 0, unused entries 0). `tcflow(fd,
     TCOON)` clears TCOOFF. Apply the baseline with IXON temporarily disabled
-    using TCSANOW to resume Ctrl-S and clear CRTSCTS. Only then restore N_TTY
-    if needed (TIOCSETD can itself wait for output). TCSAFLUSH drains output,
+    using TCSANOW to resume Ctrl-S and clear CRTSCTS. Where termios works, do
+    this before restoring N_TTY (TIOCSETD can itself wait for output), and
+    repeat the IXON-off setting under N_TTY. If another discipline rejects
+    TCGETS (e.g. N_NULL), restore N_TTY first, then read the speed and run
+    the full reset. TCSAFLUSH drains output,
     restores IXON and flushes stale input. A failure is reported and
     retried rather than prompting in an unknown state.
   - `sloplibc` gains the complete termios flag, `c_cc` and flow-control constants for
@@ -289,6 +292,12 @@ one and mark the old one `Superseded by D-NNN`.
   decision was renumbered (now D-195) and `slopuser-auth-test-run`, `libc-test-run`,
   `login-initramfs-test`, `decisions-check`, `decisions-check-test` and
   `run-test-login-termios` (34 checks) passed again.
+- **Review evidence (2026-12-19):** The private pty test stops output with
+  Ctrl-S, switches to N_NULL and requires N_TTY and a successful prompt write.
+  It failed before the fix and with only the second IXON-off call: N_NULL
+  rejected TCGETS. With the fallback all 77 host auth checks passed, including
+  plain Ctrl-S and consecutive CRLF lines. `run-test-login-termios` passed
+  37 QEMU checks including serial Ctrl-S recovery.
 - **Consequences and residuals:** a Ctrl-S sent while a program still owns IXON and
   blocks writing can stop the predecessor before it exits, so getty never runs and
   only Ctrl-Q recovers; once getty runs, the reset restarts output. A leftover process

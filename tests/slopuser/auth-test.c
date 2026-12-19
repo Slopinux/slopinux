@@ -491,7 +491,7 @@ static void test_wipes(void)
 }
 
 /* Stop a private pty exactly as the serial STOP character does. */
-static void test_output_restart(void)
+static void test_output_restart(int switch_discipline)
 {
     int master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
     int tty = -1, zero = 0, ok = 0;
@@ -509,14 +509,19 @@ static void test_output_restart(void)
 
         for (int i = 0; i < 100 && poll(&out, 1, 0) == 1; i++)
             (void)nanosleep(&tick, NULL);
-        ok = poll(&out, 1, 0) == 0 && reset_terminal(tty) == 0 &&
-             write(tty, "login", 5) == 5;
+        int null_discipline = 27; /* Linux N_NULL */
+        int current = -1;
+        ok = poll(&out, 1, 0) == 0 &&
+             (!switch_discipline || ioctl(tty, TIOCSETD, &null_discipline) == 0) &&
+             reset_terminal(tty) == 0 && ioctl(tty, TIOCGETD, &current) == 0 &&
+             current == N_TTY && write(tty, "login", 5) == 5;
     }
     if (tty >= 0)
         (void)close(tty);
     if (master >= 0)
         (void)close(master);
-    check(ok, "getty reset restarts output stopped by Ctrl-S");
+    check(ok, switch_discipline ? "getty reset restarts Ctrl-S output after N_NULL" :
+                                 "getty reset restarts output stopped by Ctrl-S");
 }
 
 int main(int argc, char **argv)
@@ -539,7 +544,8 @@ int main(int argc, char **argv)
     test_account_disabled();
     test_roundtrip();
     test_line_reader();
-    test_output_restart();
+    test_output_restart(0);
+    test_output_restart(1);
     test_login_path();
     test_wipes();
     if (failures != 0) {
