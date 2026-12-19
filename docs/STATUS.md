@@ -5,7 +5,7 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**
 Merged 14f (`38947619`), 14g (`1903cb10`) and 14h (`e0ceee76`), each with the thread
-features of D-200 and D-201. `make slopcc-libc` then builds sloplibc and libc-test, the
+features of D-200 and D-214. `make slopcc-libc` then builds sloplibc and libc-test, the
 thread library and its four `.S` files included, without a change to the build or its
 check, and no GCC takes part. `slopcc-libc-compare` now compares thread-local objects (it
 passed over them) and lists the one call GCC adds, `memset` in `netdb.o` (`GCC_CALLS`,

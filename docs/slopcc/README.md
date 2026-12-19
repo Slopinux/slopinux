@@ -187,7 +187,7 @@ slopcc-built libc-test gives exactly the GCC build's output. CI booted both
 slopcc-built libc-tests in QEMU and passed `slopcc-libc`; on `c71a9d34`, with D-145's
 questions A and B decided and merged, all three jobs passed, `slopcc-libc-test`,
 `slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j to 14n have not
-started. The thread features of `main`'s thread library (D-200, D-201) were added to
+started. The thread features of `main`'s thread library (D-200, D-214) were added to
 14a-14h on 2026-12-19 and merged here.
 
 ## 3. Design
@@ -4518,7 +4518,7 @@ are usage errors (status 2): `slopcc -E` and slopas take those. `/proc` must be 
 
 ### Results with the thread library (2026-12-19)
 
-After `main`'s thread library came in through the lower layers (D-200, D-201), the
+After `main`'s thread library came in through the lower layers (D-200, D-214), the
 restricted build needed no change: slopcc, slopas, sloparc and slopld build sloplibc and
 libc-test with thread-local objects, atomic builtins, `__asm__` outside functions and the
 four `.S` files, and no GCC takes part. Dev container, Rosetta unless said otherwise:

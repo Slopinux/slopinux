@@ -1894,7 +1894,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
   command forms and a replay of the build instead of a word-by-word search of the
   record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
-  2026-12-19 for sloplibc's thread library (D-200, D-201): choice 7, the
+  2026-12-19 for sloplibc's thread library (D-200, D-214): choice 7, the
   comparison of thread-local objects and the list `GCC_CALLS`; and for the owners'
   decision on `slopcc -c` of the same day: choice 2.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
@@ -1949,7 +1949,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      4. *Options:* what `-S` accepts (`-I`, `-D`, `-U`, `-o`); no other mode beside it, no
         `-P`, one input. Alternative: several inputs, as GCC takes.
      5. *`.S` and `.s` inputs are refused* (status 2): `.S` as in every mode but `-E`
-        (D-201), `.s` with a pointer to slopas. `-S` still reads a `.s` file as C, as
+        (D-214), `.s` with a pointer to slopas. `-S` still reads a `.s` file as C, as
         before. Alternative: `-c` assembles both.
      6. *Exit status:* 1 whenever slopas is missing, cannot run, ends with any status but
         0, is killed by a signal, or writes nothing, with a message naming it and the
