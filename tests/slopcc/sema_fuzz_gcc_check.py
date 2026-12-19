@@ -48,6 +48,11 @@ STRICT = [
      r"(?:old-style function\(|function\(\) ))",
      "a prototype against a function defined without one, checked by the definition's "
      "parameters (owner, 2026-12-07: C17 6.7.6.3p15 as the text reads)"),
+    (r"^not supported yet: .*(?:_Atomic|__ATOMIC_|__atomic_)",
+     "a form of _Atomic or of an __atomic_* builtin that no source uses (D-200)"),
+    (r"argument [1-6] of '__atomic_\w+'|^the failure memory order of ",
+     "an __atomic_* argument GCC takes with at most a warning: another object type, an "
+     "incompatible value or a memory order that is not valid there (D-200)"),
 ]
 
 # Where slopcc accepts and GCC rejects by the owner's decision of 2026-12-07 (C17 is the
