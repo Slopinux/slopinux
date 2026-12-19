@@ -7,7 +7,7 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 14b branch merged in: `_Atomic` constraints and conversions, the type-generic
 `__atomic_*` builtins with constant memory orders, `__builtin_thread_pointer`,
 `__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. PASS in the
-`slopinux-dev:latest` container: `slopcc-sema-test` (810 checks: 115 constraint cases, 44
+`slopinux-dev:latest` container: `slopcc-sema-test` (812 checks: 115 constraint cases, 44
 valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,620 items
 of the sources and 478 of the cases equal to GCC's, 222 wrong programs rejected by both),
 `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
@@ -17,8 +17,10 @@ of the sources and 478 of the cases equal to GCC's, 222 wrong programs rejected 
 (D-201) came in; `-fanalyzer` on the changed analysis sources before that.
 `-fsyntax-only` and `--dump-types` refuse a `.S` file. `slopcc-sema-fuzz` also found a
 third difference from GCC, an overflow in the condition of `?:` in a constant expression
-(D-113, awaiting the owners). Not run locally: the full
-`make check` and `make run-tests` (CI). Code generation is not part of this branch.
+(D-113, awaiting the owners), and a fourth where GCC is stricter than C17: an undefined
+shift under a unary operator in an operand that is not evaluated (README §9). Not run
+locally: the full `make check` and `make run-tests` (CI). Code generation is not part of
+this branch.
 
 **slopcc parser reads the thread features (branch `stage8-14b-slopcc-parser`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** After the thread library reached main,
