@@ -967,7 +967,10 @@ huge floating constants; §9) are merged into this branch.
   `__builtin_bswap32`, `__builtin_clzl`, `__builtin_ctzl` and `__builtin_memcpy` (4 runs
   each since `main`'s allocator came in, `sloplibc/src/malloc.c` and `malloc-debug.h`), `__builtin_add_overflow`,
   `__builtin_sub_overflow`, `__builtin_mul_overflow`, `__builtin_unreachable` and the
-  `__builtin_va_*` family. A variadic definition needs a register save area in the
+  `__builtin_va_*` family. The thread features added
+  on 2026-12-19 (D-200) leave the six `__atomic_*` builtins, `__builtin_trap`,
+  `__builtin_thread_pointer` (`builtin()`) and `__asm__` outside a function (`pass()` in
+  `cgen.c`); `enum ir_order` has no weaker order than `MO_SEQ_CST` yet. A variadic definition needs a register save area in the
   prologue (`%rdi`-`%r9`, and `%xmm0-7` when `%al` is not 0); structures by value need
   the ABI's classification (INTEGER, SSE, MEMORY; a MEMORY result is returned through a
   hidden pointer in `%rdi`, returned again in `%rax`). The IR's `call` carries vregs
@@ -991,7 +994,7 @@ huge floating constants; §9) are merged into this branch.
   of the tree (`N_CONV`) are lowered in `lower_convert()` (`lexpr.c`), the arithmetic in
   `arith()`, so the checks belong there. 14l: the IR is not SSA (vregs are assigned in
   two blocks by `&&`, `||` and `?:`), every vreg has a frame home (`x86.c`), and
-  `--dump-ir` is the form to show a transformation on; the four `ir-*.ir` cases change
+  `--dump-ir` is the form to show a transformation on; the `ir-*.ir` cases change
   when the IR does. 14m: the output depends only on the input (no addresses, times or
   hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
   byte-identical text in every suite.
@@ -1201,18 +1204,22 @@ most conservative reading and recorded with its alternatives; none blocks 14e:
   not list `?:`; GCC accepts it); and the question whether a generic selection whose
   result is a null pointer constant is one (`f == _Generic(1, int: (void *)0)` with a
   function `f`: slopcc refuses, GCC accepts).
-- 14d (D-140): twenty-two choices of the code generator — the driver options (`-o -`
+- 14d (D-140): twenty-seven choices of the code generator — the driver options (`-o -`
   a file, the output opened at its first byte, what a write error leaves), the output
   equal to the input refused, structure copy without `memcpy`, `%al` set to 0 for
   calls without a prototype, small arguments and return values extended to 32 bits,
-  inline definitions not emitted, alignment above 16 and `_Thread_local` refused, no
+  inline definitions not emitted, alignment above 16 refused, no
   `.size` and no alignment directive for functions, string literals not merged, the
   limits, a partial overwrite of an address constant refused; and, found by the
   independent review (items 13-22): the order of evaluation, tentative definitions
   without COMMON, every `static` function emitted, bit-field access widths, volatile
   accesses, sections, `.L` names, zeroing before initializers, `__func__` only where
   used, and automatic floating and `__int128` objects refused while pointers to those
-  types are compiled. D-140 lists each with its alternatives.
+  types are compiled. D-140 lists each with its alternatives. Five more came with the
+  thread features on 2026-12-19 (items 23-27): the local-exec model also for external
+  objects, sections and names of thread-local objects, `xchg` for a store to an atomic
+  object, no atomic store for an initializer, and structures with atomic members copied
+  as bytes.
 
 **No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
 review (§1 items 20-22) and approved every proposal the agents had made to make the
@@ -1642,7 +1649,8 @@ from 1), one IR function per C function, basic blocks in layout order each endin
 terminator. A vreg has one IR type for its whole life, `i32` or `i64` (14e adds
 floating types, 14f a 128-bit one), and may be assigned more than once (the IR is not
 SSA: `&&`, `||` and `?:` assign their result in two blocks). Memory operands are a
-frame slot (an automatic object), a symbol (static storage) or a vreg holding an
+frame slot (an automatic object), a symbol (static storage, or a thread-local object,
+shown as `[x@tpoff+0]`) or a vreg holding an
 address, each plus a constant offset.
 
 **Canonical values.** A value of a type narrower than 32 bits is held in an `i32` vreg
@@ -1654,7 +1662,7 @@ are `i64`. Every C conversion is then an explicit `ext`, `trunc` or `set ne` (to
 unspecified.
 
 Instructions: `const`, `addr`, `param`, `copy`, `load.N[s|z]` and `store.N` (N = 1, 2,
-4, 8 bytes; `volatile` marked), `add sub mul sdiv udiv srem urem and or xor shl sar shr
+4, 8 bytes; `volatile` marked, and `seq_cst` for a read or `=` of an atomic object), `add sub mul sdiv udiv srem urem and or xor shl sar shr
 neg not`, `set CC` (CC = `eq ne lt le gt ge ult ule ugt uge`), `ext.N[s|z]`, `trunc`,
 `call` (direct or through a vreg; `noproto` marks a call through a type without a
 prototype), `zero` and `copymem` (blocks of bytes); terminators `jmp`, `br` (non-zero),
@@ -1681,7 +1689,7 @@ data ptr [global] .data size 8 align 8
 
 Block numbers are the assembly's labels (`B3` is `.LB3`). Static objects are listed as
 `data NAME [global] SECTION size N align N` with `bytes`, `zero N` and `addr SYM+N`
-lines. The four hand-checked cases are `tests/slopcc/codegen/ir-*.c.in` with their
+lines. The five hand-checked cases are `tests/slopcc/codegen/ir-*.c.in` with their
 `.ir` files.
 
 ### Code generation scheme
@@ -1723,11 +1731,55 @@ depth and frame size; no callee-saved register other than `%rbp` is touched.
   array of 16 bytes or more is aligned to at least 16 (System V ABI 3.1.2, which
   GCC-compiled code relies on). Every string literal is its own `.Lstr` object in
   `.rodata` (not merged).
+- **Thread features.** Below, "Thread-local and atomic objects".
 - **`main`.** Reaching the `}` that ends `main` returns 0 (C17 5.1.2.2.3); any other
   function returns whatever `%eax` holds (undefined if the value is used, 6.9.1p12).
 - **Inline definitions** (external linkage, every file-scope declaration `inline`, none
   `extern`, C17 6.7.4p7) are not emitted: another translation unit provides the external
   definition.
+
+### Thread-local and atomic objects
+
+Added 2026-12-19 for D-200 (the choices left open: D-140 items 23-27).
+
+**`_Thread_local`.** Objects defined in the unit or declared `extern`, at file or block
+scope, are compiled with the **local-exec** model of "ELF Handling For Thread-Local
+Storage" (x86-64, variant II), which a static executable allows for every object: the
+linker knows its offset from the thread pointer.
+
+| Use | Code |
+|---|---|
+| read, write | the ordinary instruction with the operand `%fs:x@tpoff` or `%fs:x@tpoff+N` |
+| address (`&x`, an array, a structure copied with `rep movsb`) | `movq %fs:0, %rax` and `addq $x@tpoff+N, %rax` (or both with `%rdi`) |
+
+The linker replaces `x@tpoff` (`R_X86_64_TPOFF32`) with the object's offset in the
+`PT_TLS` segment minus the segment's size rounded up to its alignment, a negative number:
+the thread's block ends at the thread pointer. `sloplibc/src/static-tls.c` lays each
+block out exactly so (`tp - span`, `span` the rounded size), copies `.tdata` there, leaves
+`.tbss` zero, aligns the thread pointer to the segment's alignment, and stores the thread
+pointer at `%fs:0`, which the psABI requires and the address computation reads. An object
+with a nonzero byte goes to `.tdata`, every other one to `.tbss`, `const` or not. The
+address of a thread-local object is no address constant (the analysis refuses it, §9).
+
+**`_Atomic`** (integers and enumerations of 1, 2, 4 and 8 bytes; §9). A read and an `=`
+are sequentially consistent (C17 6.2.6.1p9) and go through the IR as `load … seq_cst`
+and `store … seq_cst`:
+
+| Access | Code | Why it is enough |
+|---|---|---|
+| read | `mov`, `movzbl`, `movsbl`, `movzwl`, `movswl` from memory | an aligned load of up to 8 bytes is atomic, and a load is ordered before every later load and store (Intel SDM Vol. 3, "Memory Ordering") |
+| `=` | `xchgb`, `xchgw`, `xchgl`, `xchgq` with memory | a store alone may be overtaken by a later load from another address. `xchg` with memory locks without a prefix, and locked instructions have one total order that loads and stores do not cross |
+
+The layout keeps every atomic object at its natural alignment (atomic members of packed
+structures are refused in §9). The value of the assignment is the converted right operand;
+the object is not read again. An atomic object's initializer is an ordinary store, and a
+structure with atomic members is copied like any other. An atomic object as a whole
+expression statement is read, as a `volatile` one is.
+
+**For the later sub-items.** 14k: nothing here needs a check of its own; a
+`store … seq_cst` must stay one instruction. 14l: an access with a memory order must not
+be removed, duplicated, split or merged, and no other memory access may move across it;
+the thread pointer does not change within a function, so `%fs:0` may be read once.
 
 ### Calling convention (System V ABI 3.2.3, scalars)
 
@@ -1768,10 +1820,12 @@ or `.loc`, no `.ident`, no string directives and no expressions other than
 - C identifiers, unchanged (`[A-Za-z_][A-Za-z0-9_]*`; slopcc refuses `$` and
   universal character names in identifiers): functions and objects with linkage.
 - `.LB<n>`: code labels, one per basic block, `<n>` decimal from 0, unique in the file.
-- `.Lstr<n>`: string literals; `.Ls<n>`: static objects at block scope; `.Lcl<n>`:
+- `.Lstr<n>`: string literals; `.Ls<n>`: static and thread-local objects at block scope; `.Lcl<n>`:
   compound literals at file scope. `<n>` is decimal, one counter for the three, unique in
   the file. Like every `.L` name they are local labels that do not go into the symbol
-  table (GNU `as` turns a relocation against one into one against its section symbol).
+  table (GNU `as` turns a relocation against one into one against its section symbol),
+  except a thread-local `.Ls<n>` that is used: its relocation names the symbol itself,
+  so GNU `as` writes it to the symbol table.
 
 **Numbers** are decimal: `-?[0-9]+`. No hexadecimal, octal or character constants.
 
@@ -1783,13 +1837,15 @@ or `.loc`, no `.ident`, no string directives and no expressions other than
 | `.data` | no argument | before a writable object with a nonzero byte |
 | `.section` | `.section\t.rodata` | before a `const` (not `volatile`) object, a string literal |
 | `.bss` | no argument | before a writable object that is all zero |
+| `.section` | `.section\t.tdata,"awT",@progbits` | before a thread-local object with a nonzero byte, always with the flags |
+| `.section` | `.section\t.tbss,"awT",@nobits` | before a thread-local object that is all zero |
 | `.section` | `.section\t.note.GNU-stack,"",@progbits` | the last line of every file |
 | `.globl` | `.globl\tNAME` | before the label of a function or object with external linkage |
-| `.type` | `.type\tNAME, @function` and `.type\tNAME, @object` | before the label of every function and object not named `.L…` |
+| `.type` | `.type\tNAME, @function` and `.type\tNAME, @object` | before the label of every function and object not named `.L…`; a thread-local object is `@object` too, and the section's flag `T` makes the symbol `STT_TLS` |
 | `.size` | `.size\tNAME, N` | after the label of every object not named `.L…` (never for functions) |
 | `.balign` | `.balign\tN`, `N` a power of two from 2 to 2^28 | before the label of an object whose alignment is more than 1 |
 | `.byte` | `.byte\tB,B,…`, 1 to 16 values 0-255, separated by `,` without a space | object bytes |
-| `.zero` | `.zero\tN`, `N` ≥ 1 | `N` zero bytes; the only content of a `.bss` object |
+| `.zero` | `.zero\tN`, `N` ≥ 1 | `N` zero bytes; the only content of a `.bss` or `.tbss` object |
 | `.quad` | `.quad\tNAME`, `.quad\tNAME+N`, `.quad\tNAME-N` | an 8-byte address constant: `R_X86_64_64` with addend `±N` against `NAME` when it is global or undefined, against its section symbol with `NAME`'s offset added when it is local (`.quad sf` for a `static` function at offset 20 of `.text` gives `.text + 20`) |
 
 A section directive is written only when the section changes. Functions are never
@@ -1814,6 +1870,11 @@ lines whose sizes add up to the object's size; an object of size 0 has only its 
   `NAME` when it is global or undefined, and against the section symbol of `NAME`'s
   section, with `NAME`'s offset in it added to the addend, when it is local (`sv(%rip)`
   for a `static int sv[4]` at offset 12 of `.bss` gives `.bss + 8`).
+- `%fs:NAME@tpoff`, `%fs:NAME@tpoff+N`, `%fs:NAME@tpoff-N`: a thread-local object, `N` as
+  above: an absolute address with the segment prefix, `R_X86_64_TPOFF32` against `NAME`
+  with addend `±N`, always against the symbol, local or not. `NAME` may be undefined; GNU
+  `as` then makes it `STT_TLS`. It stands wherever `NAME(%rip)` may, except in `leaq`.
+- `%fs:0`: only as `movq %fs:0, %rax` and `movq %fs:0, %rdi`.
 - `N(%rsp)`: `N` a non-negative multiple of 8 (written also when 0, as `0(%rsp)`), only
   as `movq %rax, N(%rsp)`.
 
@@ -1834,7 +1895,8 @@ size is fixed (`cltd`, `cqto`, `leave`, `ret`, `call`, jumps, `setCC`, `rep movs
 | `movsbl`, `movzbl` | `M, %eax`; `%al, %eax` |
 | `movswl`, `movzwl` | `M, %eax`; `%ax, %eax` |
 | `movslq` | `%eax, %rax` |
-| `leaq` | `M, %rax`; `M, %rdi` |
+| `xchgb xchgw xchgl xchgq` | `%al, M`; `%ax, M`; `%eax, M`; `%rax, M` (a store to an atomic object; no `lock` prefix) |
+| `leaq` | `M, %rax`; `M, %rdi` (`M` never a `%fs:` operand) |
 | `addl subl imull andl orl xorl` | `%ecx, %eax` |
 | `addq subq imulq andq orq xorq` | `%rcx, %rax` |
 | `xorl` | also `%edx, %edx` and `%eax, %eax` |
@@ -1854,6 +1916,7 @@ size is fixed (`cltd`, `cqto`, `leave`, `ret`, `call`, jumps, `setCC`, `rep movs
 | `jmp` | `.LB<n>` |
 | `call` | `NAME` (a function: `R_X86_64_PLT32` with addend -4 for a global or undefined symbol, as GNU `as` does; none for a `static` function, which is in `.text` like the call and which GNU `as` resolves itself); `*%r11` |
 | `subq`, `addq` | `I, %rsp` with `I` a positive multiple of 16 below 2^31 |
+| `addq` | also `$NAME@tpoff, R64`, `$NAME@tpoff+N, R64` and `$NAME@tpoff-N, R64` with `R64` `%rax` or `%rdi`, directly after `movq %fs:0, R64`: `R_X86_64_TPOFF32` in the 32-bit immediate |
 | `leave`, `ret` | none |
 | `rep movsb`, `rep stosb` | none (the mnemonic is written as `rep movsb`, with one space) |
 
@@ -1880,9 +1943,9 @@ in `tests/slopcc/codegen/refused.cases`.
 | `structure or union returned by value` | a definition returning one, or a call whose result is one | 14f |
 | `__int128 arithmetic` | any value of type `__int128` or `unsigned __int128` in a function; any automatic object holding one (as for floating objects) | 14f |
 | `__int128 objects` | a static object of such a type with an initializer | 14f |
-| `__builtin_NAME` | every other builtin call (`__builtin_clz`, `__builtin_bswap32`, `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_va_*`, ...) | 14f |
+| `__builtin_NAME`, `__atomic_NAME` | every other builtin call (`__builtin_clz`, `__builtin_bswap32`, `__builtin_mul_overflow`, `__builtin_unreachable`, `__builtin_trap`, `__builtin_thread_pointer`, `__builtin_va_*`, `__atomic_load_n` and the other five, ...) | 14f |
 | `__asm__ statements` | any `__asm__` statement | 14f |
-| `_Thread_local objects (no Slopinux source uses them)` | a use or definition of a thread-local object | none planned |
+| `__asm__ outside a function` | a file-scope `__asm__` | 14f |
 | `automatic objects aligned to more than 16 bytes` | an automatic object, declared or a compound literal, with `_Alignas` or `aligned` above 16 (the frame is aligned to 16 only; no source asks for more) | none planned |
 | `an initializer that overwrites part of an address constant` | a static initializer where a later element overwrites some but not all bytes of an address (ELF has no relocation for part of an address); no program reaches it since 14c drops overridden elements (a static object's elements never overlap), so it has no refusal case any more and stays as a guard (D-140 item 12) | none planned |
 
@@ -1895,7 +1958,8 @@ Everything else in C17 integer and pointer code is compiled: every integer type 
 `_Bool`, enumerations, pointers, arrays, structures and unions (members, bit-fields,
 whole-structure assignment, compound literals), every operator, every statement,
 functions with and without prototypes (old-style definitions included), direct and
-indirect calls, objects with every storage duration and linkage, every initializer
+indirect calls, objects with every storage duration (thread storage included) and linkage,
+reads and assignments of `_Atomic` integers, every initializer
 form, string literals of every encoding, `__func__`, `_Static_assert`, `_Alignas` (up to
 16 for automatic objects), `_Noreturn`, and the attributes the sources use (`format`,
 `noreturn`, `noinline`, `fallthrough` need no code; `packed` and `aligned` act through
@@ -1945,38 +2009,47 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 
 | Suite | What it checks |
 |---|---|
-| `slopcc-run-test` | `tests/slopcc/run/`: 16 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
-| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the same output on every run; on slopcc and slopcc-ubsan |
-| `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
+| `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
+| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), the same output on every run; on slopcc and slopcc-ubsan |
+| `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
 | `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 314 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-13, x86-64 container, after the merge with
-`main` through 14c, 43 s): of the 314 runs of the `slopcc-diff` set, 89 compile and
-assemble (130,283 lines of assembly), 225 are refused, none fails (before the merge:
-300 runs, 83 / 217 / 0). A refused run reports every construct it meets; the reasons
-(runs, then constructs):
+`make slopcc-codegen-sources` (2026-12-19, x86-64 container, after `main` brought its
+thread library): of the 356 runs of the `slopcc-diff` set, 100 compile and assemble
+(147,473 lines of assembly), 256 are refused, none fails (with the thread features still
+refused: 93 / 263 / 0; on 2026-12-13, 314 runs: 89 / 225 / 0). A refused run reports
+every construct it meets; the reasons (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 190 | 909 | call of a variadic function (14f) |
+| 206 | 990 | call of a variadic function (14f) |
 | 25 | 184 | floating-point code (14e) |
-| 23 | 182 | structure or union returned by value (14f) |
-| 21 | 36 | definition of a variadic function (14f) |
-| 10 | 39 | structure or union passed by value (14f) |
+| 25 | 86 | structure or union passed by value (14f) |
+| 25 | 188 | structure or union returned by value (14f) |
+| 22 | 37 | definition of a variadic function (14f) |
+| 11 | 15 | `__atomic_load_n` (14f) |
+| 8 | 12 | `__atomic_add_fetch` (14f) |
+| 6 | 12 | `__atomic_store_n` (14f) |
 | 4 | 4 | `__builtin_clzl` (14f) |
 | 4 | 4 | `__builtin_ctzl` (14f) |
 | 4 | 10 | `__builtin_memcpy` (14f) |
 | 3 | 3 | `__asm__` (14f) |
 | 3 | 6 | `__int128` arithmetic (14f) |
 | 2 | 18 | floating initializer (14e) |
-| 1 | 2 | `__int128` object (14f) |
+| 1 | 1 | `__asm__` outside a function (14f) |
+| 1 | 1 | `__atomic_compare_exchange_n` (14f) |
+| 1 | 2 | `__atomic_exchange_n` (14f) |
+| 1 | 1 | `__atomic_sub_fetch` (14f) |
 | 1 | 2 | `__builtin_bswap16` (14f) |
 | 1 | 2 | `__builtin_bswap32` (14f) |
 | 1 | 1 | `__builtin_mul_overflow` (14f) |
+| 1 | 1 | `__builtin_thread_pointer` (14f) |
+| 1 | 1 | `__builtin_trap` (14f) |
 | 1 | 1 | `__builtin_va_arg` (14f) |
 | 1 | 1 | `__builtin_va_copy` (14f) |
+| 1 | 2 | `__int128` object (14f) |
 
 So `printf`-style calls alone keep most programs out until 14f.
 

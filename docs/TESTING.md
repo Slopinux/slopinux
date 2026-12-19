@@ -653,7 +653,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
   name, unwritable output, a symbolic link, a write error part way through under
   `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
-  observable choices of D-140 ("choices") and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
+  observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
   `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
   100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every

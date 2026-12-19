@@ -658,9 +658,8 @@ reserved for the compiler; D-113 explains).*
   7. **Automatic objects aligned to more than 16 bytes are refused**, declared ones and
      compound literals alike (the frame is aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
      frame in such functions (`andq $-N, %rsp` after the frame pointer).
-  8. **`_Thread_local` objects are refused** (no Slopinux source uses them; sloplibc has
-     no thread-local storage). Alternatives: (a) as now; (b) implement `%fs`-relative
-     access together with TLS set-up in sloplibc's start-up code.
+  8. **`_Thread_local` objects were refused** until 2026-12-19, when no Slopinux source
+     used them. The owners' decision in D-200 replaces this choice: items 23 to 27.
   9. **Functions get no `.size` and no alignment directive**: `.size f, .-f` needs
      symbol arithmetic and `.p2align` needs NOP fill in the assembler (14g), and
      neither changes what a program does (symbol sizes matter to debuggers and
@@ -756,6 +755,35 @@ reserved for the compiler; D-113 explains).*
   and slow (a load and a store around every IR operation, every value through memory), which
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
   "What slopcc emits".
+- **The agent's choices for the thread features (D-200), awaiting the owners** (the
+  owners decided the local-exec model and which features; these are the details left
+  open, each built in its most conservative reading):
+  23. **Every thread-local object is accessed with the local-exec model**, an external
+      one defined in another translation unit included (`%fs:x@tpoff`,
+      `R_X86_64_TPOFF32`). That is right in a static executable, the only kind
+      Slopinux links, and it is what D-200 says. GCC's non-PIC code uses the initial-exec
+      model (`x@gottpoff(%rip)`) for an object it sees only declared, so the two outputs
+      differ there. Alternatives: (a) as now; (b) initial-exec for undefined objects, as
+      GCC, which would also work in a dynamically linked program.
+  24. **Thread-local objects go to `.tdata` or, without nonzero contents, to `.tbss`**,
+      `const` or not, and a tentative-looking definition is an ordinary one there, never a
+      COMMON symbol. They are written `.type x, @object` as GCC writes them; the assembler
+      makes the symbol `STT_TLS` because of the section's flag `T`. A block-scope one has a
+      `.Ls` name like a block-scope static (item 19), but because the relocation names the
+      symbol, the assembler keeps that `.L` name in the symbol table. Alternatives: (a) as
+      now; (b) a name without `.L`.
+  25. **An `=` to an atomic object is `xchg` with memory**, which needs no `lock` prefix and
+      orders the store before every later load; a read is an ordinary `mov`. C17 6.2.6.1p9
+      makes both sequentially consistent. GCC 16 does the same at `-O2`. Alternatives: (a) as now;
+      (b) `mov` followed by `mfence`.
+  26. **The initializer of an automatic atomic object is stored with `mov`**: C17 7.17.2.1p2
+      says that initialization is not atomic, and GCC does the same. Alternatives: (a) as
+      now; (b) `xchg` there too.
+  27. **A structure with atomic members is copied like any other** (`rep movsb`), not
+      atomically and not member by member: its own type is not atomic, and C17 6.2.6.1p9
+      covers only accesses to objects of atomic type. A program that copies one while
+      another thread writes a member has a data race (5.1.2.4p25), as with GCC.
+      Alternatives: (a) as now; (b) refuse to copy such a structure.
 
 ## D-200 — slopcc supports the thread features Slopinux's sources use
 
