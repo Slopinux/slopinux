@@ -581,8 +581,13 @@ Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
    **G2b (D-204)** adds aspect-preserving fit and integer zoom.
    **G2c (D-205)** adds Windows BMP and explicit image alpha over a solid
    colour. **G2d (D-206)** adds a keyboard viewer with zoom and panning.
-   PNG needs an original inflate
-   and a separate decision (likely Rust).
+   **G2e (D-207)** adds non-interlaced 8-bit PNG with bounded DEFLATE.
+
+   **Owner sequence (2026-12-19):** follow PNG with shared SlopUI controls,
+   clipboard and text editing, SlopFiles and SlopPad, desktop visual updates,
+   then graphical login and settings. Give controls stable IDs and semantic
+   script actions from the start. Verify the same behaviour from pointer,
+   keyboard and granted Slopsh scripts, including permission failures.
 4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
    `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
    white-on-black text, host tests and a QMP glyph-pixel screenshot. A framebuffer

@@ -1054,7 +1054,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
   trailing bytes, pixel/file limits, non-P6), BMP decoding (orientation, padding,
   alpha, masks, invalid headers and every truncated V4 fixture prefix),
-  RGB blit clipping, fit and integer
+  PNG filters, split IDAT, indexed transparency, truncations, CRC damage,
+  stored/fixed/dynamic DEFLATE and limits, RGB blit clipping, fit and integer
   zoom (sample centres, one-pixel axes, clipping and padding), the original 5x7 font
   (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
   scale, newlines, clipping and no wrap past the unsigned int maximum), the `--hold`
@@ -1099,7 +1100,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   Zoom the three-pixel V4 BMP 16× over blue and check the margins, opaque red,
   half-alpha green blended to `(0,128,127)`, transparent white and VT release.
   Drive `view` with QMP keys and inspect the controls, zoom, pan, recentre,
-  actual size and fit. Verify VT restoration after Esc and SIGTERM;
+  actual size and fit. Check split-IDAT PNG alpha against blue. Verify VT
+  restoration after Esc, Q and SIGTERM;
   it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph

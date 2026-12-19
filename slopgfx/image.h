@@ -25,7 +25,11 @@ int gfx_image_parse_ppm(const unsigned char *data, size_t length,
 int gfx_image_parse_bmp(const unsigned char *data, size_t length, unsigned background,
                         struct gfx_image *image, char *error, size_t error_size);
 
-/* Detect P6 PPM or BMP by signature. Background is 0xRRGGBB. */
+/* Compacts IDAT chunks into the caller's mutable file buffer. */
+int gfx_image_parse_png(unsigned char *data, size_t length, unsigned background,
+                        struct gfx_image *image, char *error, size_t error_size);
+
+/* Detect P6 PPM, PNG or BMP by signature. Background is 0xRRGGBB. */
 int gfx_image_load(const char *path, unsigned background, struct gfx_image *image,
                    char *error, size_t error_size);
 

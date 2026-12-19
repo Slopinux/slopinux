@@ -28,7 +28,7 @@ slopgfx bench [--kms]
   A SIGINT or SIGTERM ends the hold early. If the monotonic clock cannot be read when
   the hold starts, it sleeps for the given seconds instead; if the clock fails during
   the hold, the hold ends (#151).
-- `image` detects binary P6 PPM (comments and `maxval` 1..255) and Windows
+- `image` detects PNG, binary P6 PPM (comments and `maxval` 1..255) and Windows
   BMP by signature. BMP supports top-down and bottom-up 24/32-bit BI_RGB
   and standard BGR-ordered 32-bit BI_BITFIELDS (INFO, V4 or V5 headers).
   No palettes, compression, embedded profiles or trailing data.
@@ -37,9 +37,12 @@ slopgfx bench [--kms]
   or `--scale N` for integer zoom. Both use nearest-neighbour sampling.
   The image is centred along each axis that fits; larger dimensions
   clip on the right or bottom. Try `slopgfx image /etc/slop/test.ppm --fit --hold 5`.
-  Both formats are bounded to 16,777,216 pixels / 64 MiB (D-127, D-204, D-205).
+  All formats are bounded to 16,777,216 pixels / 64 MiB.
+- PNG accepts non-interlaced 8-bit grayscale, RGB, indexed, grayscale-alpha
+  and RGBA files, including `tRNS` transparency. Try
+  `slopgfx view /etc/slop/alpha.png --background 0000ff`.
 - `--background RRGGBB` sets the margins and the colour visible through
-  transparent pixels (default black). Only V4/V5 BI_BITFIELDS with the
+  transparent pixels (default black). For BMP only V4/V5 BI_BITFIELDS with the
   explicit high-byte alpha mask use opacity. BI_RGB ignores its reserved
   fourth byte. Try `slopgfx image /etc/slop/alpha.bmp --background 0000ff --fit --hold 5`
   for opaque red, half-transparent green and transparent white on blue.
@@ -57,7 +60,7 @@ slopgfx bench [--kms]
 
 Run `slopgfx view /etc/slop/alpha.bmp --background 0000ff` at the graphics
 guest's serial prompt. Click the QEMU display to send keys. The viewer opens
-one BMP or P6 PPM fitted to the screen. It needs a free active tty1, keyboard
+one PNG, BMP or P6 PPM fitted to the screen. It needs a free active tty1, keyboard
 and XRGB fb0 (640×480 through 4096×2160), like the desktop but without a mouse.
 
 | Key | Action |
@@ -354,19 +357,19 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 - Each client alternates two shared drawing buffers. Default fbdev has no
   vsync. `--kms` uses a separate pair of scanout buffers.
-- Fills, rectangles, lines, scaled P6 PPM and BMP images, RGB blits and 5x7 text.
+- Fills, rectangles, lines, scaled P6 PPM, PNG and BMP images, RGB blits and 5x7 text.
   The standalone `text` command supports only
   printable ASCII, is centered and does not wrap.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- PNG is not supported.
+- PNG ignores colour profiles and rejects streams with more than 65,536 DEFLATE blocks.
 
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
-  lines, PPM and BMP decoding, blit clipping, the font table and text metrics/rendering, the
+  lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (239 checks, including image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (245 checks, including image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

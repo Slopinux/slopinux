@@ -289,6 +289,12 @@ def desktop_test(console, qmp, width, height):
           and snapshot(COUNTER, [(x, y, (0,128,127))]))
     console.type(b"slopbox kill -TERM $!\n")
     finish(143)
+    console.type(b"slopgfx view /etc/slop/alpha.png --background 0000ff &\n")
+    check("viewer decodes split-IDAT RGBA PNG over blue",
+          console.wait_for(b"slopgfx: viewer ready 3x1", 8) and
+          snapshot(COUNTER, [(1, y, red), (x, y, (0,128,127)), (width-2, y, sky)]))
+    key("q")
+    finish(0)
 
     clients = start_clients()
     x, y = width//2, height//2

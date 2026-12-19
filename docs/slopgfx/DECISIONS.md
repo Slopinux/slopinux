@@ -6,6 +6,22 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-207 — PNG with fixed-workspace DEFLATE
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-205.
+- **Choice:** decode non-interlaced 8-bit PNG into the existing top-down
+  RGB buffer. Validate chunk CRCs, critical chunk order, palette references,
+  zlib header, window, exact DEFLATE consumption, output length and Adler-32.
+  Ignore unknown ancillary metadata. Resolve alpha against the selected
+  background with the same byte rounding as BMP.
+- **Why C:** the existing SPAM Rust decoder returns a growing Vec and uses
+  package-specific errors. The C graphics binaries can instead decode RFC
+  1950/1951 directly into an exact-size buffer with fixed Huffman arrays,
+  no new runtime, allocator bridge or package dependency. Compact consecutive
+  IDAT into already consumed file space. Bound the file at 64 MiB, the image
+  at 2²⁴ pixels, filtered bytes at 80 MiB and DEFLATE blocks at 65,536.
+  Reject interlacing and other bit depths; colour profiles are not applied.
+
 ## D-206 — Supervised keyboard image viewer
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-174, D-204 and D-205.

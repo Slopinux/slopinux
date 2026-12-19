@@ -15,6 +15,7 @@
 #include "gfx.h"
 #include "hold.h"
 #include "image.h"
+#include "inflate.h"
 #include "scene.h"
 #include "desktop.h"
 #include "channel.h"
@@ -191,6 +192,72 @@ static const unsigned char bmp_alpha[134] = {
     [30]=3, [34]=12, [56]=255, [59]=255, [62]=255, [69]=255,
     [122]=0,0,255,255, 0,255,0,128, 255,255,255,0
 };
+
+static void test_png(void)
+{
+    /* Independent Python zlib fixtures: stored, fixed and dynamic blocks. */
+    static const unsigned char stored[] = "\x78\x01\x01\x03\x00\xfc\xff\x61\x62\x63\x02\x4d\x01\x27";
+    static const unsigned char fixed[] = "\x78\x9c\x4b\x4c\x4a\x06\x00\x02\x4d\x01\x27";
+    static const unsigned char dynamic[] =
+        "\x78\x9c\xed\xc7\xb7\x01\x00\x20\x0c\xc0\xb0\x5b\x03\x01\x52\x68"
+        "\xff\x4f\x9c\xc1\x62\x6d\x92\x52\xb5\xf5\x61\x1e\x39\xd7\x3e\x57"
+        "\x38\xe7\x9c\x73\xce\x39\xff\xf8\x07\x36\xc3\x56\x8d";
+    unsigned char out[2720];
+    check(!gfx_inflate(stored, sizeof stored-1, out, 3) && !memcmp(out, "abc", 3) &&
+          !gfx_inflate(fixed, sizeof fixed-1, out, 3) && !memcmp(out, "abc", 3),
+          "zlib stored and fixed blocks");
+    int ok = !gfx_inflate(dynamic, sizeof dynamic-1, out, sizeof out);
+    for (unsigned i = 0; ok && i < sizeof out; i++)
+        ok = out[i] == 'a'+i%16;
+    check(ok, "dynamic Huffman and overlapping length/distance copies");
+    check(gfx_inflate(dynamic, sizeof dynamic-1, out, sizeof out-1) &&
+          gfx_inflate(fixed, sizeof fixed-1, out, 4) &&
+          gfx_inflate(fixed, sizeof fixed, out, 3) &&
+          gfx_inflate(stored, sizeof stored-2, out, 3),
+          "require exact inflated size, input consumption and checksum");
+    static const unsigned char grey[] =
+        "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52"
+        "\x00\x00\x00\x02\x00\x00\x00\x05\x08\x00\x00\x00\x00\x4a\xd8\x62"
+        "\x40\x00\x00\x00\x03\x49\x44\x41\x54\x78\x9c\x63\xaa\x67\x82\xbe"
+        "\x00\x00\x00\x14\x49\x44\x41\x54\x60\x65\x67\x64\x63\x62\x62\x64"
+        "\x61\x66\x67\x62\x61\x65\x03\x00\x01\xa1\x00\x38\xc7\x9c\x3d\x79"
+        "\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+    static const unsigned char indexed[] =
+        "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52"
+        "\x00\x00\x00\x02\x00\x00\x00\x01\x08\x03\x00\x00\x00\xc3\xfc\x8f"
+        "\xb8\x00\x00\x00\x06\x50\x4c\x54\x45\xff\x00\x00\x00\xff\x00\xd2"
+        "\x87\xef\x71\x00\x00\x00\x02\x74\x52\x4e\x53\xff\x80\x08\x0f\xb3"
+        "\x6a\x00\x00\x00\x03\x49\x44\x41\x54\x78\x9c\x63\xaa\x67\x82\xbe"
+        "\x00\x00\x00\x08\x49\x44\x41\x54\x60\x60\x04\x00\x00\x04\x00\x02"
+        "\xc7\x83\x3a\x3f\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+    struct gfx_image image;
+    unsigned char data[sizeof indexed];
+    memcpy(data, grey, sizeof grey);
+    ok = !gfx_image_parse_png(data, sizeof grey-1, 0, &image, NULL, 0) && image.length == 30;
+    const unsigned char expected[] = {5,7,6,8,7,12,10,13,15,21};
+    for (unsigned i = 0; ok && i < 30; i++)
+        ok = image.rgb[i] == expected[i/3];
+    check(ok, "PNG reconstructs all five row filters across split IDAT");
+    gfx_image_free(&image);
+    memcpy(data, indexed, sizeof indexed);
+    check(!gfx_image_parse_png(data, sizeof indexed-1, 255, &image, NULL, 0) &&
+          image.length == 6 && !memcmp(image.rgb, "\xff\0\0\0\x80\x7f", 6),
+          "indexed PNG with tRNS over blue");
+    gfx_image_free(&image);
+    ok = 1;
+    for (size_t i = 0; i < sizeof indexed-1; i++) {
+        memcpy(data, indexed, sizeof indexed);
+        data[i] ^= 1;
+        if (!gfx_image_parse_png(data, sizeof indexed-1, 0, &image, NULL, 0))
+            ok = 0;
+        gfx_image_free(&image);
+        memcpy(data, indexed, sizeof indexed);
+        if (!gfx_image_parse_png(data, i, 0, &image, NULL, 0))
+            ok = 0;
+        gfx_image_free(&image);
+    }
+    check(ok, "PNG refuses every truncated prefix and single-byte corruption of fixture");
+}
 
 static void test_bmp(void)
 {
@@ -1677,6 +1744,7 @@ int main(int argc, char **argv)
     test_colors_and_fill();
     test_ppm();
     test_bmp();
+    test_png();
     test_blit();
     test_image_scaling();
     test_viewer();

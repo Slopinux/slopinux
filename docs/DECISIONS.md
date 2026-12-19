@@ -199,6 +199,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-204 | PPM image fitting and integer zoom | [slopgfx](slopgfx/DECISIONS.md) |
 | D-205 | Bounded BMP decoding and image alpha | [slopgfx](slopgfx/DECISIONS.md) |
 | D-206 | Supervised keyboard image viewer | [slopgfx](slopgfx/DECISIONS.md) |
+| D-207 | PNG with fixed-workspace DEFLATE | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

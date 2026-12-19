@@ -211,14 +211,16 @@ int gfx_image_load(const char *path, unsigned background, struct gfx_image *imag
         }
         done += (size_t)n;
     }
-    if (length >= 2 && data[0] == 'B' && data[1] == 'M') {
+    if (length >= 8 && !memcmp(data, "\211PNG\r\n\032\n", 8)) {
+        result = gfx_image_parse_png(data, length, background, image, error, error_size);
+    } else if (length >= 2 && data[0] == 'B' && data[1] == 'M') {
         result = gfx_image_parse_bmp(data, length, background, image, error, error_size);
     } else if (length >= 2 && data[0] == 'P' && data[1] == '6') {
         result = gfx_image_parse_ppm(data, length, image, error, error_size);
         if (!result)
             image->background = background;
     } else {
-        set_error(error, error_size, "expected a P6 PPM or BMP image");
+        set_error(error, error_size, "expected a P6 PPM, PNG or BMP image");
     }
     free(data);
 fail:

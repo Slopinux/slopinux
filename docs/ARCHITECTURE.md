@@ -112,8 +112,9 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   G3 adds an original
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
-  [--scale 1..16] [--hold N]`, centered on black (D-128). PNG and standalone
-  Unicode text are later. A PTY-backed terminal is available (D-186).
+  [--scale 1..16] [--hold N]`, centered on black (D-128). G2e adds PNG and
+  fixed-workspace DEFLATE to both image commands (D-207). Standalone
+  Unicode text is later. A PTY-backed terminal is available (D-186).
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
