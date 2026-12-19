@@ -927,6 +927,32 @@ never end up in a runtime image, and the ELF audit enforces that.
   programs make themselves non-dumpable, the child gets `RLIMIT_CORE` 0), with a
   per-run timeout reported as a timeout with its elapsed time; each suite prints its
   number of runs, their time and the host's `core_pattern`.
+- `make slopcc-opt-test`, `slopcc-codegen-fuzz-opt`, `slopcc-opt-suites`,
+  `qemu-insn-count-test` and `slopcc-opt-gain` (all part of `make check`; Stage 8 #14l,
+  D-151, docs/slopcc/README.md §18) — slopcc's `-O1`. `slopcc-opt-test`
+  (`tests/slopcc/test_opt.py`): case programs (`tests/slopcc/opt/*.c.in`) built with
+  `-O0`, `-O1` and each `--opt-passes=` subset, assembled by GNU `as` and by slopas
+  (objects compared through `tests/slopcc/as_elf.py`) and run (output and status fixed
+  by the case), `ir`/`asm` directives on the IR dump and assembly of single functions, golden
+  IR dumps before and after each transformation, the negative cases (volatile,
+  address-taken, live across calls, `__asm__`, variadic, x87, `__int128`, bit-fields,
+  14k's traps), the options, a table of 6,535 integer expressions folded at `-O1` and
+  compared with `-O0`, and floating expressions that must and must not fold
+  (`RUNNER=qemu-x86_64` runs the case programs on hosts that cannot run them).
+  `slopcc-codegen-fuzz-opt`: 10,000 generated programs built at `-O0` and `-O1`, which
+  must agree, and slopcc-ubsan `-O1` must give slopcc `-O1`'s text. `slopcc-opt-suites`:
+  eleven slopcc suites again with `SLOPCC_OPT=-O1` (golden files stay `-O0`).
+  `qemu-insn-count-test` (`tests/slopcc/insn_count_test.py`): the instruction counter
+  (`scripts/count-insns.sh` with the plugin `scripts/qemu-insn-count.c`) on a probe of
+  known count, status passthrough, errors and determinism, and a bound on the work of
+  liveness (a 2,000-block backward jump chain: `-O1` under 4 times `-O0`'s
+  instructions). `slopcc-opt-gain`
+  (`tests/slopcc/opt_gain.py`): criterion 12.6 on the two stage-2 builds of
+  `make slopcc-stage2`; fails if the `-O1` build does not execute at least 2 times
+  fewer instructions on the workload or its slopcc `.text` is not at least 25% smaller,
+  or if any output of the four builds differs. `SLOPB_OPT=-O1` (not in `make check`)
+  builds the slopcc build of 14i and 14j at `-O1` in `build/slop-O1`, so that
+  `slopcc-components-test` and every `*-slopcc` suite can run on optimised code.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also

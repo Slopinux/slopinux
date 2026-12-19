@@ -13,6 +13,8 @@
  *
  * with -S and --dump-ir also (14k, docs/slopcc/README.md §16):
  *   -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
+ * and (14l, docs/slopcc/README.md §18):
+ *   -O0 | -O1 | -O    [--opt-passes=fold,dce,regalloc]
  *
  * -E   preprocess
  * --dump-tree  preprocess and parse, and write the syntax tree as text (dump.c)
@@ -31,6 +33,11 @@
  *      GCC's -fsanitize=undefined that slopcc implements), `float-cast-overflow`, or
  *      both separated by a comma; it requires -fsanitize-trap=all, since slopcc has no
  *      sanitizer runtime library. Every other sanitizer option is refused.
+ * -O1, -O  optimise (14l): constant folding and propagation, dead-code elimination and
+ *      register allocation; -O0 (the default) turns it off; the last of them counts.
+ *      Other levels (-O2, -O3, -Os, -Og, -Ofast, ...) are refused.
+ * --opt-passes=LIST  with -O1, run only the listed transformations (comma-separated:
+ *      fold, dce, regalloc), to show and test each on its own.
  *
  * -D and -U act in command-line order after the predefined macros. Exit status: 0
  * success, 1 errors in the input (diagnostics on standard error, no output written),
@@ -53,7 +60,9 @@
               "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n" \
               "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
               "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: " \
-              "-S and --dump-ir add the checks\n"
+              "-S and --dump-ir add the checks\n" \
+              "       -O1 (or -O): -S and --dump-ir optimise; -O0 (the default) does not; " \
+              "--opt-passes=fold,dce,regalloc selects the transformations of -O1\n"
 
 enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES, MODE_ASM,
        MODE_DUMP_IR };
@@ -197,7 +206,7 @@ static int sink_close(struct sink *k, int ok)
 /* Analysis succeeded: writes the --dump-types text, or compiles (-S, --dump-ir), to
  * standard output or `output`. */
 static int write_result(struct sema *sema, struct cc_buf *out, const char *output, int mode,
-                        unsigned sanitize)
+                        unsigned sanitize, unsigned opt)
 {
     struct sink k;
     int rc;
@@ -209,7 +218,7 @@ static int write_result(struct sema *sema, struct cc_buf *out, const char *outpu
     if (mode == MODE_DUMP_TYPES)
         rc = cc_dump_types(sema, out, sink_write, &k);
     else
-        rc = cc_codegen(sema, mode == MODE_DUMP_IR, sanitize, out, sink_write, &k);
+        rc = cc_codegen(sema, mode == MODE_DUMP_IR, sanitize, opt, out, sink_write, &k);
     return sink_close(&k, rc == 0 && !sema_errors(sema));
 }
 
@@ -299,6 +308,35 @@ static int add_option_line(struct pp *pp, struct cc_buf *cmd, char opt, const ch
     return 0;
 }
 
+/* The transformations --opt-passes= names (14l, README §18): a comma-separated list of
+ * fold, dce and regalloc, each at most once; 0, or a usage error's status. */
+static int opt_passes(const char *option, const char *list, unsigned *mask)
+{
+    static const char *const names[] = { "fold", "dce", "regalloc" };
+    static const unsigned bits[] = { OPT_FOLD, OPT_DCE, OPT_REGALLOC };
+
+    *mask = 0;
+    for (;;) {
+        size_t n = 0;
+        unsigned k;
+
+        while (list[n] != '\0' && list[n] != ',')
+            n++;
+
+        for (k = 0; k < 3; k++) {
+            if (strlen(names[k]) == n && strncmp(list, names[k], n) == 0)
+                break;
+        }
+        if (k == 3 || (*mask & bits[k]))
+            return usage("--opt-passes takes a comma-separated list of fold, dce and "
+                         "regalloc, each at most once", option);
+        *mask |= bits[k];
+        if (list[n] == '\0')
+            return 0;
+        list += n + 1;
+    }
+}
+
 /* The sanitizers slopcc implements, as GCC names them (14k, README §16). */
 #define SAN_REFUSED "slopcc implements only -fsanitize=undefined and " \
                     "-fsanitize=float-cast-overflow, with -fsanitize-trap=all " \
@@ -342,8 +380,8 @@ static int run(struct pp *pp, int argc, char **argv)
     struct cc_buf cmd = { NULL, 0, 0 };
     struct cc_buf out = { NULL, 0, 0 };
     const char *input = NULL, *output = NULL;
-    int mode = MODE_NONE, markers = 1, trap = 0, i, rc;
-    unsigned sanitize = 0;
+    int mode = MODE_NONE, markers = 1, trap = 0, optimise = 0, passes_given = 0, i, rc;
+    unsigned sanitize = 0, passes = OPT_ALL;
     struct parser parser;
     struct sema *sema;
 
@@ -394,6 +432,16 @@ static int run(struct pp *pp, int argc, char **argv)
             rc = sanitize_list(a, a + 11, &sanitize);
             if (rc != 0)
                 return rc;
+        } else if (strcmp(a, "-O0") == 0 || strcmp(a, "-O1") == 0 || strcmp(a, "-O") == 0) {
+            optimise = a[2] != '0';
+        } else if (strncmp(a, "-O", 2) == 0) {
+            return usage("optimisation level not supported: slopcc has -O0 (the default) "
+                         "and -O1 (or -O; docs/slopcc/README.md §18)", a);
+        } else if (strncmp(a, "--opt-passes=", 13) == 0) {
+            rc = opt_passes(a, a + 13, &passes);
+            if (rc != 0)
+                return rc;
+            passes_given = 1;
         } else if (strcmp(a, "-fsanitize-trap=all") == 0) {
             trap = 1;
         } else if (strncmp(a, "-fsanitize", 10) == 0 || strncmp(a, "-fno-sanitize", 13) == 0) {
@@ -415,6 +463,9 @@ static int run(struct pp *pp, int argc, char **argv)
     if (sanitize != 0 && !trap)
         return usage("-fsanitize needs -fsanitize-trap=all: slopcc has no sanitizer runtime "
                      "library, its checks trap (docs/slopcc/README.md §16)", NULL);
+    if (passes_given && !optimise)
+        return usage("--opt-passes selects the transformations of -O1, which is not given",
+                     NULL);
     if (mode == MODE_SYNTAX && output != NULL)
         return usage("-o is not valid with -fsyntax-only (it writes no output)", NULL);
     if (input == NULL)
@@ -443,7 +494,7 @@ static int run(struct pp *pp, int argc, char **argv)
             return 1;
         if (mode == MODE_SYNTAX)
             return 0;
-        return write_result(sema, &out, output, mode, sanitize);
+        return write_result(sema, &out, output, mode, sanitize, optimise ? passes : 0);
     }
 
     {

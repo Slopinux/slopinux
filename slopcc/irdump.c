@@ -252,6 +252,32 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
     }
 }
 
+/* After register allocation (-O1, 14l): where each vreg an instruction names lives,
+ * and the callee-saved registers the function saves. */
+static void locations(struct cg *g, const struct ir_func *f)
+{
+    static const char *const regs[X86_NREGS] = { "%rax", "%rcx", "%rdx", "%rsi", "%rdi",
+                                                 "%r8", "%r9", "%r10", "%r11", "%rbx",
+                                                 "%r12", "%r13", "%r14", "%r15" };
+    unsigned v, k;
+
+    out_str(g, "  locations:");
+    for (v = 1; v < f->nvregs; v++) {
+        if (f->loc[v] >= RL_REG)
+            out_fmt(g, " v%u=%s", v, regs[f->loc[v] - RL_REG]);
+        else if (f->loc[v] == RL_CONST)
+            out_fmt(g, " v%u=const", v);
+        else if (f->hidx[v] != 0)
+            out_fmt(g, " v%u=home", v);
+    }
+    out_str(g, "\n  saved:");
+    for (k = 0; k < X86_NREGS; k++) {
+        if (f->saved >> k & 1u)
+            out_fmt(g, " %s", regs[k]);
+    }
+    out_str(g, "\n");
+}
+
 void dump_function(struct cg *g, struct ir_func *f)
 {
     const struct ir_block *b;
@@ -266,6 +292,8 @@ void dump_function(struct cg *g, struct ir_func *f)
                 (unsigned long long)f->slots[k].size, (unsigned long long)f->slots[k].align);
         if (f->slots[k].incoming != 0)
             out_fmt(g, ", incoming parameter %u", f->slots[k].incoming - 1);
+        if (f->slots[k].promoted != 0)
+            out_fmt(g, ", promoted to v%u", f->slots[k].promoted);
         out_str(g, "\n");
     }
     for (b = f->blocks; b != NULL; b = b->next) {
@@ -275,6 +303,8 @@ void dump_function(struct cg *g, struct ir_func *f)
         for (i = b->head; i != NULL; i = i->next)
             instruction(g, f, i);
     }
+    if (f->loc != NULL)
+        locations(g, f);
 }
 
 void dump_data(struct cg *g, const struct ir_data *d)

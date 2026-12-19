@@ -1,0 +1,47 @@
+/* An address-taken variable is not promoted: x is passed by address, so its slot stays
+ * and it is read again after the call; a structure read member by member stays in
+ * memory; an array stays in memory. */
+//! ir taken -O1 has ^  slot 1 x: size 4, align 4$
+//! ir taken -O1 has call[^\n]*\n(.*\n)*    v[0-9]+:i32 = load\.4s \[slot1\+0\]
+//! ir members -O1 has ^  slot 2 p: size 8, align 4$
+//! ir arr -O1 has ^  slot 2 a: size 8, align 4$
+void set(int *p)
+{
+    *p = 42;
+}
+
+int taken(void)
+{
+    int x = 1;
+    set(&x);
+    return x;
+}
+
+struct pair {
+    int a, b;
+};
+
+int members(int k)
+{
+    struct pair p;
+    p.a = k;
+    p.b = k + 1;
+    return p.a * p.b;
+}
+
+int arr(int k)
+{
+    int a[2];
+    a[0] = k;
+    a[1] = 2 * k;
+    return a[k & 1];
+}
+
+int main(void)
+{
+    if (taken() != 42)
+        return 1;
+    if (members(3) != 12)
+        return 2;
+    return arr(1) == 2 ? 0 : 3;
+}

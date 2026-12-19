@@ -17,6 +17,7 @@ The table of runs per reason is printed at the end (README §10 "Real sources").
 """
 
 import os
+import shlex
 import re
 import subprocess
 import sys
@@ -29,6 +30,9 @@ import parse_sources  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 AS = os.environ.get("AS", "as")
 OUT = os.path.join(BUILD, "test", "slopcc", "codegen-sources")
@@ -62,8 +66,8 @@ def main():
     lines = 0
     for n, (label, src, pp) in enumerate(runs):
         out = os.path.join(OUT, "%03d-%s.s" % (n, src.replace("/", "_")))
-        rc, so, err = run([SLOPCC, "-S", "-o", out] + pp + [src])
-        rc2, so2, err2 = run([SLOPCC_UBSAN, "-S", "-o", out + ".ubsan.s"] + pp + [src])
+        rc, so, err = run([SLOPCC, *S_OPT, "-o", out] + pp + [src])
+        rc2, so2, err2 = run([SLOPCC_UBSAN, *S_OPT, "-o", out + ".ubsan.s"] + pp + [src])
         if rc == 0 and err == "" and so == b"":
             same = rc2 == 0 and err2 == "" and open(out, "rb").read() == open(out + ".ubsan.s", "rb").read()
             if not same:

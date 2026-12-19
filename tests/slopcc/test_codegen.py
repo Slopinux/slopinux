@@ -17,11 +17,17 @@ refused, -S with --dump-ir, the output file equal to the input, an output that c
 be written), a frame larger than the limit, and the same output on every run.
 
 Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
+
+SLOPCC_OPT (make slopcc-opt-suites, 14l, README §18) adds options such as -O1 to every
+-S and --dump-ir run except the two that pin unoptimised output: the --dump-ir golden
+files NAME.ir and the exact instruction text of choices() and al_counts(), which stay
+-O0 tests; tests/slopcc/test_opt.py checks what of them must hold with -O1.
 """
 
 import os
 import re
 import resource
+import shlex
 import shutil
 import signal
 import subprocess
@@ -35,6 +41,8 @@ CASES = os.path.join("tests", "slopcc", "codegen")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen")
 AS = os.environ.get("AS", "as")
 TIMEOUT = 300
+OPTS = shlex.split(os.environ.get("SLOPCC_OPT", ""))
+OPTIMISED = [o for o in OPTS if o.startswith("-O")][-1:] not in ([], ["-O0"])
 
 checks = 0
 failures = 0
@@ -88,7 +96,7 @@ def ir_cases(binary, d):
         check(rc == 0 and err == "" and out == want, tag + " --dump-ir",
               "status %d\n--- stderr:\n%s--- stdout:\n%s--- expected:\n%s" % (rc, err, out, want))
         asm = os.path.join(d, name + ".s")
-        rc, out, err = run([binary, "-S", "-o", asm, src])
+        rc, out, err = run([binary, "-S", *OPTS, "-o", asm, src])
         if check(rc == 0 and out == "" and err == "", tag + " -S", "status %d\n%s%s" % (rc, out, err)):
             assembles(asm, tag)
     return len(names)
@@ -114,16 +122,16 @@ def refused(binary, d, cases):
         tag = "%s refused %s" % (os.path.basename(binary), name)
         asm = os.path.join(d, name + ".s")
         write(asm, "old contents\n")
-        rc, out, err = run([binary, "-S", "-o", asm, path])
+        rc, out, err = run([binary, "-S", *OPTS, "-o", asm, path])
         check(rc == 1 and out == "" and err == want and want != "", tag,
               "status %d\n--- stdout:\n%s--- stderr:\n%s--- expected:\n%s" % (rc, out, err, want))
         check(os.path.exists(os.path.join(ROOT, asm)) and read(asm) == "old contents\n",
               tag + ": a refusal leaves an existing output file as it was")
         fresh = os.path.join(d, name + ".new.s")
-        rc, out, err = run([binary, "-S", "-o", fresh, path])
+        rc, out, err = run([binary, "-S", *OPTS, "-o", fresh, path])
         check(rc == 1 and not os.path.lexists(os.path.join(ROOT, fresh)),
               tag + ": a refusal creates no output file")
-        rc, out, err = run([binary, "--dump-ir", path])
+        rc, out, err = run([binary, "--dump-ir", *OPTS, path])
         check(rc == 1 and out == "" and err == want, tag + " (--dump-ir)",
               "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, out[:500], err))
 
@@ -132,6 +140,8 @@ def generated(binary, d):
     b = os.path.basename(binary)
 
     def expect(tag, args, status, err=None, err_contains=None, out=None, cwd=ROOT):
+        if "-S" in args or "--dump-ir" in args:
+            args = OPTS + args
         rc, o, e = run([binary] + args, cwd=cwd)
         ok = rc == status
         if err is not None:
@@ -240,18 +250,20 @@ def generated(binary, d):
     check(os.path.islink(os.path.join(ROOT, lnk)) and read(tgt) == text,
           "%s -S -o a symbolic link writes its target" % b)
 
-    # a frame larger than the limit (IR_MAX_FRAME, 2^30 bytes) is an error at the function
+    # a frame larger than the limit (IR_MAX_FRAME, 2^30 bytes) is an error at the function;
+    # with -O1 g's frame is its two arrays alone, exactly 2^30 bytes (its values are in
+    # registers, 14l), and is accepted
     big = os.path.join(d, "bigframe.c")
     write(big, "void use(char *);\n"
                "void f(void)\n{\n    char a[1073741825];\n    use(a);\n}\n"
                "void g(void)\n{\n    char a[536870912], b[536870912];\n    use(a);\n    use(b);\n}\n"
                "void h(void)\n{\n    char a[1000000];\n    use(a);\n}\n")
+    want = "".join("%s:%d: error: function frame too large: more than 1073741824 bytes\n"
+                   % (big, line) for line in ((2,) if OPTIMISED else (2, 7)))
     expect("frames larger than 2^30 bytes", ["-S", "-o", os.path.join(d, "bigframe.s"), big], 1,
-           err="%s:2: error: function frame too large: more than 1073741824 bytes\n"
-               "%s:7: error: function frame too large: more than 1073741824 bytes\n" % (big, big))
+           err=want)
     expect("frames larger than 2^30 bytes in --dump-ir", ["--dump-ir", big], 1, out="",
-           err="%s:2: error: function frame too large: more than 1073741824 bytes\n"
-               "%s:7: error: function frame too large: more than 1073741824 bytes\n" % (big, big))
+           err=want)
 
     # every error is found before anything is written: a frame error after more than
     # a write error part way (the file size limit, RLIMIT_FSIZE, with SIGXFSZ ignored):
@@ -270,7 +282,7 @@ def generated(binary, d):
             os.remove(dst)
         if before is not None:
             write(dst, before)
-        p = subprocess.run([binary, "-S", "-o", dst, big], cwd=ROOT, stdout=subprocess.PIPE,
+        p = subprocess.run([binary, "-S", *OPTS, "-o", dst, big], cwd=ROOT, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=TIMEOUT, preexec_fn=small_files)
         e = p.stderr.decode("utf-8", "replace")
         after = read(dst) if os.path.exists(os.path.join(ROOT, dst)) else None
@@ -289,7 +301,7 @@ def generated(binary, d):
         mem = os.path.join(d, "memlimit.c")
         write(mem, "".join("int f%d(void){static int s=%d;return s;}\n" % (k, k)
                            for k in range(51000)))
-        rc, o, e = run([binary, "-S", "-o", "/dev/stdout", mem])
+        rc, o, e = run([binary, "-S", *OPTS, "-o", "/dev/stdout", mem])
         check((rc == 0 and e == "" and o.endswith("@progbits\n")) or
               (rc == 1 and o == "" and e == "slopcc: error: memory limit of 268435456 bytes "
                "exceeded\n"),

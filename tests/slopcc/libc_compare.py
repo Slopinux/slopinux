@@ -99,7 +99,7 @@ import elfread  # noqa: E402
 import linkmap  # noqa: E402
 
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
-SLOPB = os.path.join(BUILD, "slop")
+SLOPB = os.environ.get("SLOPB", os.path.join(BUILD, "slop"))  # build/slop-O1 with SLOPB_OPT=-O1
 AS = os.environ.get("AS", "as")
 OBJDUMP = os.environ.get("OBJDUMP", "objdump")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare")

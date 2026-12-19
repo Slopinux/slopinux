@@ -2389,3 +2389,228 @@ D-149 14j's).*
   and the four UBSan QEMU suites under KVM far inside their deadlines (the largest
   share: 62.06 of 270 s); the budgets of `slopsh-fuzz` and `userdb-fuzz` on the slopcc
   build stay open, because the slopcc build's host suites run in no CI job.
+
+## D-151 — slopcc's basic optimisation and its measured gain (Stage 8 #14l)
+
+*The number was given by the managing agent: first D-148, renumbered D-151 on
+2026-12-13 because PR #220 (slopfetch) had already taken D-148 (D-149 is 14j's, D-150
+14k's).*
+
+- **Date:** 2026-12-13 · **Status:** agent decision inside the owners' decisions of
+  D-095 (§1 item 8: the fixed list, each with tests, plus a measured gain; item 26: the
+  workload and how the gain is measured) and the managing agent's brief for 14l
+  (2026-12-13: nothing added to the list, criterion 12.6 measured with a QEMU
+  user-mode instruction-counting plugin, the compiler and assembler runs counted
+  separately and added, `qemu-user` in CI and the dev container definition, structure
+  copies inline, no `_Thread_local`, function sizes unchanged, `volatile` accesses never
+  removed, merged or reordered, 14k's traps neither lost nor introduced). The numbered
+  choices below are the agent's and await the owners.
+- **Problem:** sub-item 14l must add constant folding and propagation, dead-code
+  elimination and register allocation to slopcc, each with tests, and show that the
+  stage-2 compiler built with them executes at least 2 times fewer instructions on the
+  owners' workload, and has a `.text` at least 25% smaller, than built without.
+- **Choice:** as README §18 describes: four passes on 14d's IR (`slopcc/opromote.c`,
+  `ofold.c`, `odce.c`, `ra.c`, driven by `opt.c`) and an instruction selector for
+  allocated vregs (`x86reg.c`); the plugin `scripts/qemu-insn-count.c` and
+  `scripts/count-insns.sh` (build-time tools); the stage-2 builds through 14i's driver;
+  `make slopcc-opt-gain`. The agent's choices:
+  1. **Optimisation is off by default.** `-O1` (or `-O`) turns it on, `-O0` off, the
+     last of them counts; every other level (`-O2`, `-O3`, `-Os`, `-Oz`, `-Ofast`,
+     `-Og`, `-O01`, ...) is a usage error (status 2), read conservatively: slopcc has
+     one level and does not pretend to have others. `--opt-passes=LIST` (`fold`,
+     `dce`, `regalloc`, comma-separated) runs a subset of `-O1`, only together with
+     `-O1`, so that each transformation can be shown and tested alone. Every build
+     and suite that existed before 14l keeps its exact commands and output.
+     Alternatives: (a) as now; (b) `-O1` by default (every build changes; the golden
+     files would have to move); (c) `-O2`/`-O3`/`-Os` accepted as `-O1` (lets a GCC
+     command line through unchanged, but claims levels slopcc does not have).
+  2. **Promotion and copy coalescing count as register allocation.** The lowering of
+     14d gives every C variable a frame slot read and written by loads and stores, so
+     an allocator alone would only see temporaries. `opt_promote` turns a scalar
+     automatic object (a whole 1, 2, 4 or 8-byte integer, pointer, float or double;
+     never volatile, never address-taken, never a block operand) into a vreg, and
+     `opt_coalesce` removes copies. Constant propagation through variables needs the
+     promotion too. Alternatives: (a) as now; (b) promotion counted as part of
+     constant propagation; (c) no promotion (the gain would not be reached).
+  3. **Only integer vregs get registers.** `float`, `double`, `long double` and
+     `__int128` values keep their frame homes and x86.c's code; so do the operand of an
+     integer-to-floating conversion and the result of a floating-to-integer one, which
+     x86.c reads and writes in memory. A function with an `__asm__` statement gets
+     neither promotion nor allocation (its operands name frame slots and registers the
+     allocator would have to model). Alternatives: (a) as now; (b) SSE registers for
+     `float` and `double` (more instruction forms, more risk, not needed for the
+     gain); (c) asm functions allocated around the statement.
+  4. **The pool.** `%r8`, `%r9`, `%r10` (caller-saved: only for a vreg that is not
+     live across a call, and `%r8`/`%r9` neither for a vreg defined before the last
+     parameter is read nor for one a call reads) and `%rbx`, `%r12`–`%r15`
+     (callee-saved: saved with `movq` into the frame in the prologue and restored
+     before each return, only when used). `%rax`, `%rcx`, `%rdx`, `%rsi`, `%rdi` and
+     `%r11` stay the scratch registers of x86.c's sequences. Linear scan over
+     intervals without holes, spilling the interval that ends last. Alternatives: (a)
+     as now; (b) the argument registers in the pool too (needs moves around every
+     call); (c) `push`/`pop` for the saves (changes the frame layout of 14d).
+  5. **A liveness cap.** Liveness takes four bit sets per block; when they would pass
+     32 MiB a function keeps every vreg in its home, which is correct and
+     unoptimised. The cap bounds memory only; time is choice 20.
+  6. **What dead-code elimination removes.** Unreachable blocks, and instructions
+     whose result nobody reads when removing them changes nothing but time: integer
+     arithmetic, comparisons and conversions, copies, constants, addresses and
+     non-volatile loads. Kept: stores, calls, `__asm__`, volatile loads, every
+     operation marked trapv (14k), a division or remainder whose divisor is not a
+     known constant other than 0 (and -1 when signed), and floating arithmetic and
+     conversions, which can raise exception flags. A removed load could have faulted;
+     C17 makes such a program undefined, and 14k's null and alignment checks are
+     branches, which are never removed. Alternatives: (a) as now; (b) keep every load.
+  7. **Floating folds are exact only (D-143's arithmetic).** Folded: negation of any
+     value (a sign flip, NaNs and subnormals included, as the processor does it), a
+     widening conversion of a value that is not a NaN or subnormal, an integer
+     converted to a floating type that holds it exactly, and comparisons of values
+     that are zero, normal or infinite. Never folded: `+ - * /`, conversions to
+     integers, narrowing conversions, anything on a NaN or subnormal operand of a
+     conversion or comparison (they raise flags). Alternatives: (a) as now; (b) fold
+     whatever rounds to the same value (loses the inexact flag).
+  8. **An uninitialised variable reads what its register holds.** C17 makes the value
+     indeterminate. Without optimisation it was the old content of the frame slot;
+     with `-O1` it is whatever the register or home holds, and folding treats a use
+     before the only definition, a constant, as that constant.
+  9. **The gain's stage 2.** `make slopcc-stage2` builds two trees, `build/slop-stage2-O0`
+     and `-O1`: slopcc's and slopas's own sources compiled by the GCC-built slopcc (stage
+     1) with `-O0` or `-O1`, assembled by the GCC-built slopas, linked by slopld against
+     a `libsloplibc.a` compiled the same way. The workload runs both stage-2 compilers
+     without an `-O` option (the default, as the build compiles sloplibc) on the 59 C
+     sources of `libsloplibc.a`, and the stage-2 slopas of the same tree on each
+     output; every run is counted and the counts added. Alternatives: (a) as now; (b)
+     GCC's sloplibc in the stage-2 programs; (c) the workload with `-O1`; (d) the
+     GCC-built slopas for the assembler runs.
+  10. **"Built with slopcc alone" for stage 2** is 14i's driver (`scripts/slopcc-build.py`)
+      with one change: the `-S` form may take one `-O0` or `-O1`, directly after `-S`
+      and the UBSAN words (`slopcc -S [UBSAN_FLAGS] [-O0|-O1] OPTION... -o FILE.s
+      SOURCE.c`), where `scripts/slopcc-libc.mk` puts `SLOPB_OPT`. Any other level, a
+      second `-O`, an `-O` among the other options or before the UBSAN words, and an
+      `-O` in the `-E -P` form fail the check (cases `opt-other`, `opt-repeated`,
+      `opt-misplaced`, `opt-before-ubsan`, `opt-preprocess`). Until the review of PR
+      #221 the check took `-O0`/`-O1` as ordinary options, anywhere and any number of
+      times. Alternatives: (a) as now, one fixed place; (b) anywhere, any number (the
+      first version: looser than 14i's fixed forms).
+  11. **`SLOPB_OPT=-O1`** builds 14i's and 14j's slopcc build with `-O1` in its own
+      trees (`build/slop-O1`, `build/slop-O1-run`, its own audit stamps and image
+      names), so that every component suite can run on optimised code. It is not part
+      of `make check`; empty, the default, keeps 14i's and 14j's commands exactly.
+      Alternatives: (a) as now; (b) the slopcc build optimised by default; (c) both
+      builds in `make check` (doubles the slopcc build's time).
+  12. **`imul` never takes an immediate.** The two-operand `imul` has no immediate form;
+      the constant goes into `%rcx`. The three-operand form would be one more new form.
+  13. **`make check` gains** `slopcc-opt-test`, `slopcc-codegen-fuzz-opt` (10,000
+      programs), `slopcc-opt-suites` (eleven slopcc suites again with `SLOPCC_OPT=-O1`),
+      `qemu-insn-count-test` and `slopcc-opt-gain`, which fails below either threshold.
+      Golden files stay `-O0`. Alternatives: (a) as now; (b) the `-O1` suites and the
+      gain in a CI job of their own. Measured cost: on CI (`6857a2b1`, 2026-12-13) the
+      `make check` job took 83 minutes (11:28:18 to 12:51:49 UTC; the root job 62),
+      against 43 minutes on 14i and 14j and 62 on 14k. Which of 14l's targets belong in
+      `make check` is a point for the owners; none was moved.
+  14. **The dev container definition** is not in this branch (only
+      `experiments/rust-rewrite` has one), so `qemu-user` went into CI's package list
+      only; where the definition should live is the owners' question.
+  15. **The instruction selector of `-O1` (`x86reg.c`).** Once vregs have registers,
+      x86.c's scheme (every operand loaded into a scratch register from its home, the
+      result stored back) is replaced, for integer instructions, by one that uses an
+      operand where it is: a register, an immediate for a constant that fits (32-bit
+      sign-extended; 8-bit for shift counts), or a memory operand for a vreg in its
+      home (`addl -80(%rbp), %r9d`, `cmpl $65535, -600(%rbp)`, `idivq -24(%rbp)`),
+      also for vregs that stay in their homes. A comparison with 0 is `test r,r`, a
+      zero is `xor r,r`, and a vreg with a single `IR_CONST` definition (`RL_CONST`)
+      gets no storage at all: each use takes the immediate. It writes 39 instruction
+      forms that `-O0` never writes (README §18), which slopas accepts and assembles
+      like GNU as. Part of this is needed to use registers at all; the memory and
+      immediate operands for vregs in their homes are an improvement of instruction
+      selection beside allocation, and they are inside the measured gain. How much of
+      the gain they give is **not measured**: without `regalloc` the code is x86.c's
+      (`--opt-passes=fold,dce` gives the `-O0` selector), so `--opt-passes` cannot
+      separate the selector from allocation, and the stage-2 builds go through the
+      build check, which takes only `-O0` or `-O1` (choice 10); measuring it would need
+      new code. Alternatives: (a) as now; (b) a minimal selector that only reads and
+      writes allocated registers and loads every other operand into a scratch register
+      as x86.c does (fewer new forms, a smaller gain).
+  16. **Frame compaction at `-O1`.** After allocation the frame has homes only for the
+      vregs that need one (`nhomes`, plus the scratch home), promoted objects get no
+      slot, and the callee-saved registers' save slots are below the homes. Without
+      allocation every vreg has a home, as in 14d. Frame sizes change no instruction
+      count by themselves; they are why `sh_p_compound` goes from 1,208 to 56 bytes.
+      Alternatives: (a) as now; (b) 14d's layout kept at `-O1` (every vreg and object a
+      slot, registers on top).
+  17. **Copy propagation inside coalescing.** `opt_coalesce` first propagates copies
+      within each block (a use of a copy's destination reads the copy's source
+      directly while neither has been written since the copy), then computes a value
+      that only a copy reads straight into the copy's destination. The first step is
+      propagation, counted under choice 2 with register allocation rather than under
+      "folding and propagation". Alternatives: (a) as now; (b) counted as
+      propagation; (c) no copy removal (more moves, more registers in use).
+  18. **A second round after a folded branch.** When folding turns a conditional branch
+      into a jump (the control flow changes), folding and dead-code elimination run
+      once more before allocation (with both `fold` and `dce` selected): blocks became
+      unreachable, and a vreg assigned in two blocks (a value of `&&` or `?:`) can be
+      left with one definition that folding then propagates. Alternatives: (a) as now, one extra round; (b) one round only;
+      (c) repeat until nothing changes.
+  19. **Dead-code elimination also removes** unused `IR_PARAM` reads (the argument
+      stays in its register or stack slot, nothing else reads it) and unused `pair`,
+      `hi`, `umulw`, `clz`, `ctz` and `bswap` (integer operations that cannot trap;
+      choice 6 calls them conversions and arithmetic). `clz` and `ctz` of 0 are never
+      folded (README §18), but an unused one is removed: its result is undefined, the
+      instruction raises nothing. Alternatives: (a) as now; (b) keep them.
+  20. **No time bound on liveness.** The data flow visits the blocks in postorder from
+      the entry, so a pass carries liveness along any chain of jumps whatever their
+      layout order, and the number of passes is bounded by the loop nesting, not by
+      the number of blocks; each pass is linear in blocks × tracked vregs / 64. Until
+      the review of PR #221 the passes ran in reverse layout order, and a chain of
+      jumps backwards in the layout took one pass per block: a 9,000-label reverse
+      `goto` chain with 6,000 variables compiled in 15.2 s at `-O1` against 0.19 s at
+      `-O0` (Rosetta 2, dev container); now 0.84 s, the same output.
+      `qemu-insn-count-test` bounds the work: on 2,000 such blocks with 1,500 live
+      variables `-O1` must execute fewer than 4 times `-O0`'s instructions (now 2.45
+      times; 19 times before). There is no pass cap or time limit: a function with
+      deep loop nesting and many live variables can still take long. Alternatives:
+      (a) as now; (b) a cap on passes or on blocks × tracked vregs that falls back to
+      homes (bounded time, an unoptimised function past it).
+  21. **`-O` with options that write no code.** With `-E`, `-fsyntax-only`, and the
+      token, tree and type dumps, `-O0`/`-O1`/`-O` are accepted and ignored (as GCC
+      does); another level is still a usage error. Alternatives: (a) as now; (b) a
+      usage error with options that do not optimise.
+  22. **The counting rules.** Each counted run gets a fixed environment (`env -i`, plus
+      the shell's `PWD`, `SHLVL` and `_`) and a fresh output path (slopcc runs 74
+      instructions more when its output file exists); a `rep` string instruction counts
+      as one, however many times it repeats (QEMU executes it as one guest
+      instruction); a program that forks gives one count per process and is refused;
+      the plugin is written against plugin API version 7 (QEMU 11.1.4 in the dev
+      container; CI installs Arch's current `qemu-user`, a rolling release). The exact
+      counts can change with the QEMU version; the gain check enforces the thresholds,
+      not the counts. Alternatives: (a) as now; (b) `rep` iterations counted (needs
+      a per-iteration callback); (c) a pinned QEMU version in CI.
+  23. **The gain check also compares outputs.** Before the counts are used, every
+      assembly file and object must be identical from both stage-2 builds and from the
+      GCC-built tools, so an optimisation that changed the generated code would fail
+      the gain check, not only the other suites. Alternatives: (a) as now; (b) the
+      thresholds only.
+  24. **The stage-2 builds' source directories.** Since 14i's review the driver hashes
+      and copies only the directories named by `--source-dirs` and replays the build
+      from that copy (D-145). Each driver run names its own set, so the two stage-2
+      trees get `SLOPCC2_SOURCE_DIRS` (`slopcc sloplibc slopinit sloplog scripts`) and
+      the slopcc build, also with `SLOPB_OPT=-O1`, keeps 14j's `SLOPB_SOURCE_DIRS`. The
+      set is derived from the recorded commands by 14j's rule: the top directory of
+      every source (`slopcc`, `sloplibc`) and of every `-I` option (`sloplibc`,
+      `slopinit`, `sloplog`), and `scripts` for the makefile. The replay shows the set
+      is enough: without `sloplibc` it fails (127 problems). `slopinit` and `sloplog`
+      are named by the `-I` options, but no stage-2 source reads a header there (the
+      replay passes without either); they are kept, as 14j's rule asks. Alternatives:
+      (a) as now; (b) only the directories the replay needs (`slopcc sloplibc
+      scripts`).
+- **Why:** the most conservative reading of every point the owners left open: one
+  level, off by default; only what the measurements need (integers in registers, the
+  three listed transformations); every transformation exact (no folding that could
+  change a result, a trap or an exception flag); the existing builds, golden files and
+  suites unchanged; the gain measured on exactly the owners' workload and checked by
+  `make check`.
+- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.973 times fewer
+  instructions on the workload than built with `-O0` and its `.text` is 64.1% smaller
+  (README §18); both thresholds are met. `make check` takes longer (the `-O1` suites,
+  the 10,000-program fuzz, two stage-2 builds and 236 counted runs under
+  `qemu-x86_64`). CI needs `qemu-user`.

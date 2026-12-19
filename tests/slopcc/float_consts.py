@@ -32,6 +32,7 @@ Usage: float_consts.py [UNITS [SEED]]; environment FLOAT_UNITS, FLOAT_SEED.
 
 import concurrent.futures
 import os
+import shlex
 import random
 import struct
 import subprocess
@@ -42,6 +43,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
 AS = os.environ.get("AS", "as")
@@ -352,10 +356,10 @@ def check_unit(index, seed):
     with open(base + ".c", "w") as f:
         f.write(src)
     problems = []
-    rc, out, err = run([SLOPCC, "-S", "-o", base + ".s", base + ".c"])
+    rc, out, err = run([SLOPCC, *S_OPT, "-o", base + ".s", base + ".c"])
     if rc != 0:
         return ["unit %d: slopcc failed (%d): %s" % (index, rc, err.decode(errors="replace")[:2000])]
-    rc, out, err = run([SLOPCC_UBSAN, "-S", "-o", base + ".ubsan.s", base + ".c"])
+    rc, out, err = run([SLOPCC_UBSAN, *S_OPT, "-o", base + ".ubsan.s", base + ".c"])
     if rc != 0:
         return ["unit %d: slopcc-ubsan failed (%d): %s" % (index, rc, err.decode(errors="replace")[:2000])]
     with open(base + ".s", "rb") as a, open(base + ".ubsan.s", "rb") as b:

@@ -580,7 +580,14 @@ int cc_dump_types(struct sema *s, struct cc_buf *out,
  * -fsanitize=undefined) and SAN_FLOAT_CAST (-fsanitize=float-cast-overflow). */
 #define SAN_UNDEFINED  1u
 #define SAN_FLOAT_CAST 2u
-int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, struct cc_buf *out,
+/* The transformations of -O1 (14l, docs/slopcc/README.md §18); --opt-passes= selects
+ * a subset. */
+#define OPT_FOLD     1u   /* constant folding and propagation (ofold.c) */
+#define OPT_DCE      2u   /* dead-code elimination (odce.c) */
+#define OPT_REGALLOC 4u   /* register allocation (opromote.c, ra.c) */
+#define OPT_ALL      (OPT_FOLD | OPT_DCE | OPT_REGALLOC)
+
+int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, unsigned opt, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

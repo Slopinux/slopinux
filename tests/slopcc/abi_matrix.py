@@ -47,6 +47,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "")) if f not in ("-MMD", "-MP")]
@@ -481,10 +484,10 @@ def run(args, timeout=TIMEOUT):
 
 def slopcc(src, obj):
     s = obj[:-2] + ".s"
-    rc, _, se = run([SLOPCC, "-S"] + INCLUDES + [src, "-o", s])
+    rc, _, se = run([SLOPCC, *S_OPT] + INCLUDES + [src, "-o", s])
     if not check(rc == 0 and se == b"", "slopcc -S %s" % src, se.decode("utf-8", "replace")):
         return False
-    rc, _, se = run([SLOPCC_UBSAN, "-S"] + INCLUDES + [src, "-o", s + ".ubsan.s"])
+    rc, _, se = run([SLOPCC_UBSAN, *S_OPT] + INCLUDES + [src, "-o", s + ".ubsan.s"])
     with open(os.path.join(ROOT, s), "rb") as f1, \
             open(os.path.join(ROOT, s + ".ubsan.s"), "rb") as f2:
         check(rc == 0 and f1.read() == f2.read(), "slopcc-ubsan -S %s: same assembly" % src,
