@@ -2,15 +2,17 @@
 """Write a reproducible newc cpio archive from a root directory.
 
 Usage:
-    mkcpio.py ROOT ARCHIVE [--device PATH:MODE:MAJOR:MINOR]...
+    mkcpio.py ROOT ARCHIVE [--device PATH:MODE:MAJOR:MINOR]... [--owner PATH:UID:GID]...
     mkcpio.py --list ARCHIVE
     mkcpio.py --extract ARCHIVE DIRECTORY
 
 The archive is deterministic: entries are sorted bytewise, inode numbers are assigned in
-that order, uid/gid are 0 and every mtime is SOURCE_DATE_EPOCH (default 0). A device node
-can be added without creating one on the build host with --device; PATH is relative to
-ROOT and its parent directory must already exist in the tree. Symlinks are stored as
-links, never followed. ARCHITECTURE.md §8 and DECISIONS.md D-020 describe the format.
+that order, uid/gid are 0 unless set with --owner, and every mtime is SOURCE_DATE_EPOCH
+(default 0). A device node can be added without creating one on the build host with
+--device; PATH is relative to ROOT and its parent directory must already exist in the
+tree. --owner changes the uid and gid of an existing archive entry; PATH is relative to
+ROOT, and UID and GID are decimal 32-bit numbers. Symlinks are stored as links, never
+followed. ARCHITECTURE.md §8 and DECISIONS.md D-020 describe the format.
 """
 
 import os
@@ -361,6 +363,38 @@ def parse_device(value, epoch):
     return path, mode, major, minor
 
 
+def parse_owner(value):
+    parts = value.split(":")
+    if len(parts) != 3:
+        fail(f"--owner wants PATH:UID:GID, got {value!r}")
+    path, uid_text, gid_text = parts
+    if archive_path(path) is None:
+        fail(f"invalid --owner path: {path!r}")
+    numbers = []
+    for label, text in (("uid", uid_text), ("gid", gid_text)):
+        if not text or any(c < "0" or c > "9" for c in text):
+            fail(f"--owner {label} must be a decimal number: {value!r}")
+        number = int(text, 10)
+        if number > 0xFFFFFFFF:
+            fail(f"--owner {label} out of 32-bit range: {value!r}")
+        numbers.append(number)
+    return path, numbers[0], numbers[1]
+
+
+def apply_owners(entries, owners):
+    by_name = {entry["name"]: entry for entry in entries}
+    assigned = set()
+    for path, uid, gid in owners:
+        if path in assigned:
+            fail(f"duplicate --owner entry: {path}")
+        entry = by_name.get(path)
+        if entry is None:
+            fail(f"--owner entry is not in the archive: {path}")
+        assigned.add(path)
+        entry["uid"] = uid
+        entry["gid"] = gid
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "--list":
         try:
@@ -375,7 +409,8 @@ def main(argv):
             fail(str(exc))
         return 0
     if len(argv) < 3:
-        fail("usage: mkcpio.py ROOT ARCHIVE [--device PATH:MODE:MAJOR:MINOR]...")
+        fail("usage: mkcpio.py ROOT ARCHIVE [--device PATH:MODE:MAJOR:MINOR]... "
+             "[--owner PATH:UID:GID]...")
     root, archive = argv[1], argv[2]
     if not os.path.isdir(root):
         fail(f"root is not a directory: {root}")
@@ -386,13 +421,20 @@ def main(argv):
     if epoch < 0:
         fail("SOURCE_DATE_EPOCH must not be negative")
     devices = []
+    owners = []
     rest = argv[3:]
     while rest:
         option = rest.pop(0)
-        if option != "--device" or not rest:
+        if not rest:
             fail(f"unexpected argument: {option}")
-        devices.append(parse_device(rest.pop(0), epoch))
+        if option == "--device":
+            devices.append(parse_device(rest.pop(0), epoch))
+        elif option == "--owner":
+            owners.append(parse_owner(rest.pop(0)))
+        else:
+            fail(f"unexpected argument: {option}")
     entries = collect(root, devices, epoch)
+    apply_owners(entries, owners)
     write_archive(entries, archive, epoch)
     return 0
 

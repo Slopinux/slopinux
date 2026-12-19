@@ -37,6 +37,9 @@ struct log_ingest {
     int have_header;
     unsigned long long timestamp;
     int pid;
+    uid_t uid;
+    gid_t gid;
+    int has_uid;
     char service[JOURNAL_SERVICE_MAX];
     char stream[4];
     size_t payload_len;
@@ -64,6 +67,8 @@ static unsigned long long rate_limited_datagrams;
 static unsigned long long spoofed_idents;
 static unsigned long long missing_credentials;
 static unsigned long long malformed_datagrams;
+static unsigned long long refused_ingest_connections;
+static int ingest_refusing;
 static uid_t daemon_uid;
 static gid_t daemon_gid;
 
@@ -245,19 +250,49 @@ static int parse_header(struct log_ingest *client, char *line)
 {
     char *save = NULL;
     char *tag = strtok_r(line, " ", &save);
-    char *ts = strtok_r(NULL, " ", &save);
-    char *pid = strtok_r(NULL, " ", &save);
-    char *service = strtok_r(NULL, " ", &save);
-    char *stream = strtok_r(NULL, " ", &save);
-    char *len = strtok_r(NULL, " ", &save);
+    char *fields[5];
+    size_t field_count = 0;
+    int have_uid = 0;
+    int have_gid = 0;
+    uid_t uid = daemon_uid;
+    gid_t gid = daemon_gid;
+    char *ts;
+    char *pid;
+    char *service;
+    char *stream;
+    char *len;
+    char *token;
     unsigned long long stamp;
     unsigned int process;
     unsigned int payload;
+    unsigned int number;
 
-    if (tag == NULL || strcmp(tag, "RECORD") != 0 || ts == NULL || pid == NULL ||
-        service == NULL || stream == NULL || len == NULL ||
-        strtok_r(NULL, " ", &save) != NULL)
+    if (tag == NULL || strcmp(tag, "RECORD") != 0)
         return -1;
+    while ((token = strtok_r(NULL, " ", &save)) != NULL) {
+        if (strncmp(token, "uid=", 4) == 0) {
+            if (have_uid || parse_uint(token + 4, &number) != 0)
+                return -1;
+            uid = (uid_t)number;
+            have_uid = 1;
+        } else if (strncmp(token, "gid=", 4) == 0) {
+            if (have_gid || parse_uint(token + 4, &number) != 0)
+                return -1;
+            gid = (gid_t)number;
+            have_gid = 1;
+        } else {
+            if (field_count >= 5)
+                return -1;
+            fields[field_count++] = token;
+        }
+    }
+    if (field_count != 5 || have_uid != have_gid)
+        return -1;
+    ts = fields[0];
+    pid = fields[1];
+    service = fields[2];
+    stream = fields[3];
+    len = fields[4];
     if (parse_u64(ts, &stamp) != 0 || parse_uint(pid, &process) != 0 ||
         parse_uint(len, &payload) != 0)
         return -1;
@@ -267,6 +302,9 @@ static int parse_header(struct log_ingest *client, char *line)
         return -1;
     client->timestamp = stamp;
     client->pid = (int)process;
+    client->uid = uid;
+    client->gid = gid;
+    client->has_uid = have_uid;
     copy_text(client->service, sizeof client->service, service);
     copy_text(client->stream, sizeof client->stream, stream);
     client->payload_len = payload;
@@ -276,8 +314,13 @@ static int parse_header(struct log_ingest *client, char *line)
 
 static void ingest_add(struct log_ingest *client)
 {
-    add_entry(JOURNAL_ORIGIN_MANAGED, client->timestamp, client->pid, daemon_uid,
-              daemon_gid, client->service, "", client->stream, client->payload,
+    if (client->has_uid && client->uid != 0 &&
+        !rate_allow(&rate_limits, client->uid, monotonic_ns())) {
+        rate_limited_datagrams++;
+        return;
+    }
+    add_entry(JOURNAL_ORIGIN_MANAGED, client->timestamp, client->pid, client->uid,
+              client->gid, client->service, "", client->stream, client->payload,
               client->payload_len);
 }
 
@@ -664,9 +707,10 @@ static void handle_query(int fd)
         return;
     }
     n = snprintf(footer, sizeof footer,
-                 "END %llu %llu %llu %llu %llu %llu %llu\n", journal.next_seq,
-                 journal.disk_drops, oversized_datagrams, rate_limited_datagrams,
-                 spoofed_idents, missing_credentials, malformed_datagrams);
+                 "END %llu %llu %llu %llu %llu %llu %llu %llu\n",
+                 journal.next_seq, journal.disk_drops, oversized_datagrams,
+                 rate_limited_datagrams, spoofed_idents, missing_credentials,
+                 malformed_datagrams, refused_ingest_connections);
     if (n > 0 && (size_t)n < sizeof footer)
         (void)write_all(fd, footer, (size_t)n);
     (void)close(fd);
@@ -810,8 +854,17 @@ int main(void)
                 }
                 if (slot < 0) {
                     /* Root-only writers are few; refuse rather than evict PID 1. */
+                    refused_ingest_connections++;
+                    if (!ingest_refusing) {
+                        ingest_refusing = 1;
+                        (void)fprintf(stderr,
+                                      "sloplogd: ingest connection refused: all "
+                                      "%d ingest clients are in use\n",
+                                      SLOPLOG_INGEST_CLIENTS);
+                    }
                     (void)close(fd);
                 } else {
+                    ingest_refusing = 0;
                     ingest_clients[slot].fd = fd;
                     ingest_clients[slot].len = 0;
                     ingest_clients[slot].have_header = 0;

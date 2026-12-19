@@ -33,6 +33,7 @@ use alloc::{
     vec::Vec,
 };
 use sloptls::TrustAnchors;
+use sloplibc::ffi;
 
 fn text(s: &str) -> Json {
     Json::String(s.to_string())
@@ -57,9 +58,10 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
 /// The configured repositories and their states for a read-only command, which
 /// takes no lock: the list is read once and the states it names are immutable.
 /// A named state that is missing may have been retired by a writer that
-/// committed a newer list in between (none deletes states today; cleanup #12
-/// may), so the list is read again, up to three times, before such a state is
-/// reported as damaged.
+/// committed a newer list in between (states no list names are deleted after a
+/// successful update, `repo add`, `repo set-ca` or `repo remove --forget`; D-114 round 2), so
+/// the list is read again, up to three times, before such a state is reported
+/// as damaged.
 pub(crate) fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
     let mut tries = 0;
     loop {
@@ -565,10 +567,7 @@ pub fn remove(target: &Target, name: &str, forget: bool, hook: Hook) -> Result<A
     repos.commit(next, hook)?;
     if let Some(ca) = &gone.ca {
         // The removal is committed; a failure here leaves only the file behind.
-        repos.remove_ca(ca, hook).map_err(|e| match e {
-            Error::Io(n) => Error::CommitUncertain(n),
-            other => other,
-        })?;
+        repos.remove_ca(ca, hook).map_err(repos::cleanup_failed)?;
     }
     let mut human = match &unusable {
         None => format!(
@@ -682,12 +681,8 @@ pub fn set_ca(target: &Target, name: &str, ca: &CaFile, hook: Hook) -> Result<An
     let entry = next.entries[at].clone();
     repos.commit(next, hook)?;
     // The replacement is committed; a failure here leaves only files behind.
-    let cleanup = |e: Error| match e {
-        Error::Io(n) => Error::CommitUncertain(n),
-        other => other,
-    };
     if let Some(old_ca) = &old.ca {
-        repos.remove_ca(old_ca, hook).map_err(cleanup)?;
+        repos.remove_ca(old_ca, hook).map_err(repos::cleanup_failed)?;
     }
     repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
     let (value, human) = match repos.load_state(&entry) {
@@ -809,6 +804,8 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         repos.list.find(n).ok_or_else(|| missing(n))?;
     }
     if repos.list.entries.is_empty() {
+        // A failed post-commit CA deletion can outlive the last repository.
+        repos.remove_unnamed(hook)?;
         return Ok(((Json::Array(Vec::new()), "no repositories configured".to_string()), None));
     }
     let now = fs::now()?;
@@ -818,7 +815,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     let states: Vec<_> = repos.list.entries.iter().map(|e| repos.load_state(e)).collect();
     // Owners' answer 158.b of D-130: installed packages (every profile) that a
     // successful update makes disappear from their repository are reported.
-    let (packages, unread) = installed(&root, target.policy());
+    let (packages, unread) = installed(&root, &target.shown_state(), target.policy())?;
     let mut disappeared: Vec<Vec<Gone>> = Vec::new();
     let mut failed = Vec::new();
     let mut report = Vec::new();
@@ -1193,16 +1190,21 @@ pub fn gone(target: &Target, db: &Database) -> Result<Vec<Gone>> {
     Ok(out)
 }
 
+type InstalledProfiles = (Vec<(String, database::Record)>, Vec<String>);
+
 /// The installed packages of every profile of the scope, read under the scope
 /// lock the caller holds (`repo update`). A profile that cannot be read is
 /// reported by name in the second list.
-fn installed(root: &Fd, policy: fs::Policy) -> (Vec<(String, database::Record)>, Vec<String>) {
+fn installed(root: &Fd, state: &str, policy: fs::Policy) -> Result<InstalledProfiles> {
     let mut out = Vec::new();
     let mut unread = Vec::new();
-    let Ok(profiles) = root.managed_dir("profiles", false, policy) else {
-        return (out, unread);
+    let shown = format!("{}/profiles", state);
+    let profiles = match root.managed_dir("profiles", false, policy) {
+        Ok(profiles) => profiles,
+        Err(Error::Io(ffi::ENOENT)) => return Ok((out, unread)),
+        Err(e) => return Err(repos::error("invalid", format!("cannot open {}: {}", shown, crate::cli::message(&e)))),
     };
-    for name in profiles.children().unwrap_or_default() {
+    for name in profiles.children(&shown)? {
         if name.starts_with('.') || !crate::scope::valid_profile(&name) {
             continue;
         }
@@ -1214,13 +1216,18 @@ fn installed(root: &Fd, policy: fs::Policy) -> (Vec<(String, database::Record)>,
             Err(_) => unread.push(name),
         }
     }
-    (out, unread)
+    Ok((out, unread))
 }
 
 /// `spam info` of an installed package (owners' answer 161.b of D-130): when
 /// its repository is usable and no longer offers it, what `check` reports.
 pub fn installed_gone(target: &Target, name: &str, version: &str, repository: &str) -> Result<Option<Gone>> {
-    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    let Ok(now) = fs::now() else {
+        return Ok(None);
+    };
+    let Ok((_repos, loaded)) = snapshot(target, now) else {
+        return Ok(None);
+    };
     let Some(i) = loaded.entries.iter().position(|e| e.name == repository) else {
         return Ok(None);
     };
@@ -1301,9 +1308,12 @@ pub fn check_cache(target: &Target, repair: bool, hook: Hook) -> Result<Vec<Stri
 /// One configured repository as `spam doctor` sees it.
 pub struct Health {
     pub name: String,
+    pub https: bool,
     /// None when it is usable now, else the reason code (as `repo list` gives
     /// it) and its message (a damaged state names the file and the remedy).
     pub problem: Option<(String, String)>,
+    /// True when `problem` is the stored CA certificates, not the trusted state.
+    pub ca_damage: bool,
 }
 
 /// Every configured repository in list order, from the stored state only:
@@ -1313,13 +1323,19 @@ pub fn health(target: &Target) -> Result<Vec<Health>> {
     let (repos, loaded) = snapshot(target, now)?;
     let mut out = Vec::new();
     for (i, (entry, state)) in repos.list.entries.iter().zip(&loaded.states).enumerate() {
-        let problem = match state {
-            Err(why) => Some((repo_config::code(MetaError::State), repos.damaged(entry, why))),
-            Ok(_) => loaded
-                .reason(i)
-                .map(|r| (repo_config::code(r), repo_config::describe(r))),
+        let (problem, ca_damage) = match state {
+            Err(why) => {
+                let ca_damage = why.ca;
+                (Some((repo_config::code(MetaError::State), repos.damaged(entry, why))), ca_damage)
+            }
+            Ok(_) => (
+                loaded
+                    .reason(i)
+                    .map(|r| (repo_config::code(r), repo_config::describe(r))),
+                false,
+            ),
         };
-        out.push(Health { name: entry.name.clone(), problem });
+        out.push(Health { name: entry.name.clone(), https: repo_config::is_https(&entry.url), problem, ca_damage });
     }
     Ok(out)
 }

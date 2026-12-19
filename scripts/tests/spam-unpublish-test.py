@@ -93,6 +93,14 @@ def basics(p, directory, digest, archives):
     p.cval(fresh, "repo", "add", "main", directory, "--root-sha256", digest)
     assert p.cerr(fresh, "install", "app@1.0.0")["code"] == "not-found"
     assert p.cerr(fresh, "install", "app")["code"] == "not-found"
+    # Import names every missing listed package, including one its repository removed.
+    listed = p.base / "import-missing.txt"
+    listed.write_bytes(b"# spam export 1\naaa@1.0.0\napp@1.0.0\n")
+    listed.chmod(0o600)
+    error = p.cerr(fresh, "import", listed)
+    assert error["code"] == "not-found" and error["message"].startswith("nothing was imported:"), error
+    assert "aaa@1.0.0" in error["message"] and "app@1.0.0" in error["message"], error
+    assert "repository main removed every version of it: 1.0.0 (broken build" in error["message"], error
     # Answer 155.b: check warns (and passes); the package stays installed.
     checked = p.cval(state, "check")
     assert checked["ok"] and [(g["name"], g["reason"]) for g in checked["unpublished"]] == [("app", "broken build \u202e")], checked
@@ -103,6 +111,21 @@ def basics(p, directory, digest, archives):
     info = p.cval(state, "info", "app")
     assert info["removal"] == {"repository": "main", "reason": "broken build \u202e"}, info
     assert p.cval(state, "info", "libgreet")["removal"] is None
+    # A damaged repository list leaves the installed package's info usable, with
+    # the optional removal annotation unknown.
+    repo_list = state / "repositories/list.json"
+    saved_list = repo_list.read_text()
+    repo_list.write_text("{")
+    try:
+        broken = p.cval(state, "info", "app")
+        assert broken["name"] == "app" and broken["version"] == "1.0.0" and broken["removal"] is None, broken
+    finally:
+        repo_list.write_text(saved_list)
+    # Doctor passes check's unpublished warning on in its notes, naming the profile.
+    doctor = p.cval(state, "doctor")
+    expected = ("app 1.0.0 (profile default) is installed from repository main, which no longer offers it "
+                "(it was removed from the repository: broken build \u202e); it stays installed")
+    assert doctor["ok"] and expected in doctor["notes"], doctor
     error = p.cerr(state, "info", "app@2.0.0")
     assert error["code"] == "not-found" and "repository main removed every version of it" in error["message"] and \
         "1.0.0 (broken build \u202e)" in error["message"], error
@@ -121,6 +144,22 @@ def basics(p, directory, digest, archives):
         "2.0.0 (bidi \u202e text); a later repository's package of that name is not used"), error
     planned = p.cval(state, "upgrade", "--dry-run")
     assert [u["name"] for u in planned["upgrades"]] == ["libgreet"], planned
+    # Issue #206 / D-134 (owner decision 2026-12-16): a full upgrade shows a
+    # package whose repository removed every version of it as held, with the
+    # removal reason, in JSON and human output, consistent with outdated and
+    # upgrade NAME. Names no repository lists are not held (spam-upgrade-test.py).
+    removal = ("repository main removed every version of it: 1.0.0 (broken build \u202e), "
+               "2.0.0 (bidi \u202e text); a later repository's package of that name is not used")
+    assert [h["name"] for h in planned["held"]] == ["app"], planned
+    assert planned["held"] == [{
+        "name": "app", "installed": "1.0.0", "default": "1.0.0", "pinned": False,
+        "from": "main", "repository": "main", "available": None, "status": "not-offered",
+        "message": removal,
+    }], planned
+    plain = p.c["invoke"](["upgrade", "--dry-run", "--root", state], add_root=False).stdout
+    assert b"upgrade libgreet 1.0.0 -> 2.0.0 (repository main)" in plain, plain
+    escaped = removal.replace("\u202e", "\\u{202e}")
+    assert f"held app: {escaped}".encode() in plain, plain
     # Never published again (owners' answer 154.a), also as a rebuilt twin.
     for archive in (archives["app1"], p.archive("app", "1.0.0+rebuild", path="bin/app1b"),
                     p.archive("app", "1.0.0", path="bin/app1c", architecture="aarch64")):
