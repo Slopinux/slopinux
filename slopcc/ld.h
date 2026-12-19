@@ -32,7 +32,7 @@
 #define LD_ADDR_LIMIT 0x80000000u     /* every address below 2 GiB (small code model) */
 
 /* Output sections, in address order. */
-enum { OUT_RODATA, OUT_TEXT, OUT_DATA, OUT_BSS, OUT_COUNT };
+enum { OUT_RODATA, OUT_TEXT, OUT_TDATA, OUT_TBSS, OUT_DATA, OUT_BSS, OUT_COUNT };
 
 /* What slopld does with an input section. */
 enum {
@@ -58,7 +58,8 @@ struct ld_obj {
     const char *member;       /* archive member name, or NULL */
     size_t file_index;        /* position of the file on the command line */
     struct ld_sec *sec;       /* [e.shnum] */
-    struct ld_sym **gsym;     /* [e.nsym]: the global entry of each non-local symbol */
+    struct ld_sym **gsym;     /* [e.nsym]: the global entry of each non-local symbol;
+                                 NULL for an undefined _GLOBAL_OFFSET_TABLE_ */
 };
 
 /* State of a global symbol. */
@@ -76,7 +77,8 @@ struct ld_sym {
     struct ld_obj *ref;       /* first object that referred to it while undefined */
     uint64_t common_size, common_align;
     uint64_t common_off;      /* offset in .bss of a common symbol (after layout) */
-    uint64_t addr;            /* final value (after layout) */
+    uint64_t addr;            /* address (after layout); for a thread-local symbol its
+                                 place in the initial image, ld->tls_addr + offset */
     size_t order;             /* order of creation, for a deterministic output */
 };
 
@@ -115,6 +117,12 @@ struct ld {
     struct ld_outsec out[OUT_COUNT];
     uint64_t common_off;      /* the common symbols' block: offset in .bss and size */
     uint64_t common_size;
+    /* The PT_TLS segment, the initial image of the thread-local storage (.tdata, then
+       .tbss), if an input has any; tp is where the thread pointer lies relative to that
+       image: its end, rounded up to the segment's alignment (x86-64 TLS variant II;
+       sloplibc/src/static-tls.c places the image the same way). */
+    int has_tls;
+    uint64_t tls_addr, tls_filesz, tls_memsz, tls_align, tp;
     uint64_t entry;
     uint64_t headers_size;    /* ELF header and program headers */
     unsigned nphdr;
@@ -179,6 +187,8 @@ void ld_scan_rescan(struct ld_scan *s);
 struct ld_sym *ld_lookup(struct ld *ld, const char *name, int create);
 int ld_add_symbols(struct ld *ld, struct ld_obj *o);
 int ld_check_undefined(struct ld *ld);
+/* Every symbol and its definition agree on being thread-local; a diagnostic if not. */
+int ld_check_tls(struct ld *ld);
 /* The name a reference from an object resolves to under --wrap. */
 const char *ld_wrapped(struct ld *ld, const char *name);
 /* Address of symbol `i` of object `o` after layout; 0 with a diagnostic if it has
