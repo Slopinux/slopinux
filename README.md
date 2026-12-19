@@ -36,9 +36,21 @@ login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEM
 `bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/text/demo`
 for colours, rectangles, lines, bounded P6 PPM images and an original bitmap font
 (D-125–D-128). Enter `slopgfx desktop` at the serial prompt to try two overlapping
-counter processes (D-174, D-175). Drag a title bar, click **+ Increment**,
-use left Alt-Tab to switch focus (white square) and Enter to increment the
-focused counter. Click X to close a demo, press Esc to exit or F2 to
+counter processes, or `slopgfx desktop counter palette` to try the colour
+picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
+framebuffer demo in a resizable window. Run `slopgfx desktop terminal` for
+an [interactive Slopsh window](docs/slopgfx/README.md#terminal) or
+`slopgfx desktop terminal terminal` for two independent sessions.
+The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
+tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
+the lower-right corner to resize and use left Alt-F10 to maximise or restore.
+Left Alt-Tab switches focus (white square); Enter increments the counter
+or cycles colours. Try `slopgfx desktop --kms` for event-driven DRM page
+flips and `slopgfx bench --kms` for a 10-second drag benchmark (D-182, D-183).
+Use `slopgfx desktop --control 1 'slopui press counter/main/increment'`
+to increment the rear counter from Slopsh without changing focus
+([script controls](docs/slopgfx/README.md#script-a-counter)).
+Click X to close a demo, press Esc to exit or F2 to
 exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
