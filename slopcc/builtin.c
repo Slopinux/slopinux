@@ -1,13 +1,16 @@
 /*
- * GCC's __builtin_* names that Slopinux's sources use (owner decision of 2026-12-06;
- * docs/slopcc/README.md §5 lists each use and the sub-item that generates its code).
+ * GCC's __builtin_* and __atomic_* names that Slopinux's sources use (owner decision of
+ * 2026-12-06, D-200; docs/slopcc/README.md §5 lists each use and the sub-item that
+ * generates its code).
  *
  * Each builtin is parsed as a call-like expression (N_BUILTIN) with a fixed number
  * of operands; va_arg takes a type name and offsetof a type name and a member
  * designator. `signature` documents the result and parameter types that semantic
  * analysis (14c) gives them: "real-floating" and "integer" mark type-generic
- * operands. A __builtin_ name that is not in the table is an ordinary undeclared
- * identifier (an error).
+ * operands; in the __atomic_* signatures T is the type the first argument points to and
+ * `order` a memory order (__ATOMIC_*, GCC's "Built-in Functions for Memory Model Aware
+ * Atomic Operations"). A __builtin_ or __atomic_ name that is not in the table is an
+ * ordinary undeclared identifier (an error).
  *
  * __builtin_va_list is the x86-64 SysV va_list (ABI 3.5.7): a predefined typedef
  * for `struct __va_list_tag [1]`, so that it decays to a pointer as a parameter
@@ -58,7 +61,16 @@ static const struct builtin_info table[] = {
       "_Bool (integer, integer, pointer to integer)" },
     { "__builtin_mul_overflow", B_MUL_OVERFLOW, BF_CALL, 3,
       "_Bool (integer, integer, pointer to integer)" },
-    { "__builtin_unreachable", B_UNREACHABLE, BF_CALL, 0, "void (void), noreturn" }
+    { "__builtin_unreachable", B_UNREACHABLE, BF_CALL, 0, "void (void), noreturn" },
+    { "__builtin_trap", B_TRAP, BF_CALL, 0, "void (void), noreturn" },
+    { "__builtin_thread_pointer", B_THREAD_POINTER, BF_CALL, 0, "void *(void)" },
+    { "__atomic_load_n", B_ATOMIC_LOAD_N, BF_CALL, 2, "T (T *, order)" },
+    { "__atomic_store_n", B_ATOMIC_STORE_N, BF_CALL, 3, "void (T *, T, order)" },
+    { "__atomic_exchange_n", B_ATOMIC_EXCHANGE_N, BF_CALL, 3, "T (T *, T, order)" },
+    { "__atomic_compare_exchange_n", B_ATOMIC_COMPARE_EXCHANGE_N, BF_CALL, 6,
+      "_Bool (T *, T *, T, _Bool, order, order)" },
+    { "__atomic_add_fetch", B_ATOMIC_ADD_FETCH, BF_CALL, 3, "T (T *, T, order)" },
+    { "__atomic_sub_fetch", B_ATOMIC_SUB_FETCH, BF_CALL, 3, "T (T *, T, order)" }
 };
 
 _Static_assert(sizeof table / sizeof table[0] == B_COUNT, "one table entry per builtin");

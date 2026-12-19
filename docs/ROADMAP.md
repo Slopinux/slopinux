@@ -516,7 +516,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
        rewritten to avoid them (owner); struct layouts equal GCC's; a run-test corpus and
        an ABI matrix (every argument class, variadic calls, structures by value) give
        the same results as GCC in calls in both directions.
-    4. *Building Slopinux.* sloplibc's C library `libsloplibc.a` and `start.o` (its two
+    4. *Building Slopinux.* sloplibc's C library `libsloplibc.a` and `start.o` (its four
        `.S` files assembled by `slopas` as they are; sloplibc's Rust crate
        `sloplibc/rust/` stays with rustc — owner), slopbox, slopsh, slopinit, sloplog,
        slopcrypto, slopuser, slopnet, slophello and the C test programs, built with
@@ -562,11 +562,11 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | in review (stacked on PR #108) |
 | 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | in review (stacked on 14b) |
 | 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | in review (stacked on 14c) |
-| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | in review (stacked on 14d); the libc-test part waits for 14f |
-| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
+| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | in review (stacked on 14d); the libc-test part runs in 14f (`slopcc-libc-math`) |
+| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | in review (stacked on 14e); both tests pass, and so does 14e's libc-test part in CI (it fails under Rosetta, as GCC's build does) |
 | 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | in review (stacked on 14c) |
 | 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | in review (stacked on 14c) |
-| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | done on its branch (branch `stage8-14i-slopcc-libc`, PR #212, on 14f with 14g and 14h merged; D-145): CI on `c71a9d34` passed all three jobs, `libc-test: PASS (slopcc, slopcc-debug)` on the host and the QEMU boots of both slopcc builds among them, with `slopcc-libc-compare` and `slopcc-libc-repro`; the maintainer's review of that head made the check and the comparison stricter, which the next CI run must pass |
+| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | done on its branch (branch `stage8-14i-slopcc-libc`, PR #212, on 14f with 14g and 14h merged; D-145): CI on `c71a9d34` passed all three jobs, `libc-test: PASS (slopcc, slopcc-debug)` on the host and the QEMU boots of both slopcc builds among them, with `slopcc-libc-compare` and `slopcc-libc-repro`; the maintainer's review of that head made the check and the comparison stricter; sloplibc's thread library is built and compared since 2026-12-19, and `slopcc -c` runs `slopas` (D-145 choice 2) |
 | 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | implemented, not accepted: CI on `96bae894` passed `make check` and `make run-tests` (the seven slopcc QEMU suites), but `slopsh-test` and `slopcrypto-test` fail on the slopcc build and `slopcc-components-test` is in no CI job (branch `stage8-14j-slopcc-components`, PR #217, on 14i; D-149) |
 | 14k | Trap-on-undefined-behaviour instrumentation | a case per check; every UBSan suite with slopcc-built UBSan binaries | planned |
 | 14l | Basic optimisation | criterion 12.6 | planned |

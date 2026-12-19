@@ -94,7 +94,8 @@ int ld_link(struct tool *t, const struct ld_options *opt, struct buf *image, str
         (void)ld_add_file(ld, i);
     if (t->errors != 0)
         return 0;
-    if (!ld_check_undefined(ld) || !ld_layout(ld) || !find_entry(ld) || !ld_write(ld, image))
+    if (!ld_check_undefined(ld) || !ld_check_tls(ld) || !ld_layout(ld) || !find_entry(ld) ||
+        !ld_write(ld, image))
         return 0;
     if (opt->want_map) {
         ld_write_map(ld, map);

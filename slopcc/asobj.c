@@ -8,10 +8,11 @@
  * aligned to its alignment), .symtab, .strtab, the .rela sections, .shstrtab and the
  * section header table, as GNU as places them.
  *
- * Symbol table: the null symbol, the FILE symbol of .file, then the local symbols in
- * creation order (a section symbol only if a relocation uses it; .L and numeric
- * labels only if a relocation names them, after the other locals), then the global,
- * weak, common and undefined symbols in creation order.
+ * Symbol table: the null symbol, the FILE symbol of .file, then the local symbols (a
+ * section symbol only if a relocation uses it; .L and numeric labels and `.` only if a
+ * relocation names them), then the global, weak, common and undefined symbols, both in
+ * the order of as->chain (as_sym_place). No relocation is written for a symbol that has
+ * no entry here: that would be an error of slopas, and is reported as one.
  *
  * String tables: each distinct name once, in order of first use. GNU as also lets a
  * name that ends another name point into it; the differential test ignores string
@@ -195,23 +196,35 @@ static int sym_size(struct as *as, struct as_sym *s, uint64_t *out)
     return 0;
 }
 
-/* A symbol set to another one (.set, =) takes that one's type and size unless it has
- * its own, as GNU as does; `depth` bounds the chain (as_resolve_sym checked it). */
-static struct as_sym *attr_source(struct as_sym *s, int want_size)
+/* The symbols set to an undefined symbol (.set, =) take type and size from it once the
+ * input is read, unless the .set adds an offset; the others took what it had at the .set
+ * (as_copy_attrs). As GNU as does; as_resolve_sym bounded the chains. */
+static void late_attrs(struct as_sym *s)
 {
-    int depth = 0;
+    if (s->kind != SK_EQU || !s->late)
+        return;
+    late_attrs(s->equ.add);
+    as_copy_attrs(s, s->equ.add);
+    s->late = 0;
+}
 
-    while (s->kind == SK_EQU && s->equ.add != NULL && depth++ < AS_MAX_EQU_DEPTH &&
-           (want_size ? !s->has_size : s->type == 0xff))
-        s = s->equ.add;
-    return s;
+/* Thread-local: a label in a SHF_TLS section (GNU as gives it STT_TLS whatever .type says;
+ * .set symbols take it from their label), or an undefined symbol used with a TLS operator. */
+static int is_tls(struct as *as, struct as_sym *s)
+{
+    struct as_value r;
+
+    if (s->tls)
+        return 1;
+    return as_resolve_sym(as, s, &r, s->line) == 0 && r.add != NULL && r.add->kind == SK_LABEL &&
+           (as_sec(as, r.add->pos.sec)->flags & SHF_TLS) != 0;
 }
 
 /* Builds the symbol list; returns the number of local entries (with the null one). */
 static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nlocal)
 {
-    size_t n = as->syms.count, i, k = 0, pass;
-    struct as_sym **kept;
+    size_t n = as->chain.count, i, k = 0;
+    int pass;
     struct esym *es = as_zalloc(as, (n + 2u) * sizeof *es);
 
     if (es == NULL)
@@ -223,27 +236,15 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
         es[k].shndx = SHN_ABS;
         k++;
     }
-    /* kept temporary labels, in the order they were kept */
-    kept = as_zalloc(as, ((size_t)as->nkept + 1u) * sizeof *kept);
-    if (kept == NULL)
-        return -1;
-    for (i = 0; i < n; i++) {
-        struct as_sym *s = *(struct as_sym **)as_vec_at(&as->syms, i);
-
-        if (s->kept && !s->is_section && s->kept_order <= as->nkept)
-            kept[s->kept_order] = s;
-    }
-    /* pass 0: locals; pass 1: kept temporary labels; pass 2: globals */
-    for (pass = 0; pass < 3; pass++) {
-        size_t count = pass == 1 ? (size_t)as->nkept + 1u : n;
-
-        for (i = 0; i < count; i++) {
-            struct as_sym *s = pass == 1 ? kept[i] : *(struct as_sym **)as_vec_at(&as->syms, i);
-            int global, which;
+    for (i = 0; i < n; i++)
+        late_attrs(*(struct as_sym **)as_vec_at(&as->chain, i));
+    /* pass 0: locals; pass 1: globals */
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < n; i++) {
+            struct as_sym *s = *(struct as_sym **)as_vec_at(&as->chain, i);
+            int global;
             unsigned bind, type;
 
-            if (s == NULL)
-                continue;
             if (s->is_section) {
                 if (!s->kept || pass != 0)
                     continue;
@@ -254,18 +255,24 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                 k++;
                 continue;
             }
-            if (s->name[0] == '\0')
-                continue;
-            /* an undefined .weak symbol that nothing refers to is not written (GNU as);
-               an undefined .globl one is */
-            if (s->kind == SK_UNDEF && s->bind == BIND_WEAK && !s->referenced)
+            /* as GNU as: an undefined .weak symbol that nothing refers to is not written, an
+               undefined .globl one is; a .L symbol is written if either names it. One with
+               a .size that needs its position is an error in any case (below). */
+            if (s->kind == SK_UNDEF && s->size.add == NULL &&
+                (s->temp ? s->bind == BIND_NONE :
+                            s->bind == BIND_WEAK && !s->referenced))
                 continue;
             global = s->bind == BIND_GLOBAL || s->bind == BIND_WEAK ||
                      (s->bind == BIND_NONE && (s->kind == SK_UNDEF || s->kind == SK_COMMON));
-            if (s->temp && !global && !s->kept)
+            if (s->temp && !global && !s->kept) {
+                uint64_t size;
+
+                /* GNU as needs its .size all the same */
+                if (s->has_size && sym_size(as, s, &size) < 0)
+                    return -1;
                 continue;
-            which = global ? 2 : s->temp ? 1 : 0;
-            if (which != (int)pass)
+            }
+            if (global != pass)
                 continue;
             if (s->kind == SK_UNDEF && s->bind == BIND_LOCAL) {
                 as_error_at(as, s->line, "symbol %s is declared .local but not defined",
@@ -278,20 +285,22 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                 return -1;
             }
             bind = s->bind == BIND_WEAK ? STB_WEAK : global ? STB_GLOBAL : STB_LOCAL;
-            type = attr_source(s, 0)->type;
+            type = s->type;
             if (type == 0xff)
                 type = s->kind == SK_COMMON ? STT_OBJECT : STT_NOTYPE;
+            if (is_tls(as, s))
+                type = STT_TLS;
             es[k].sym = s;
             es[k].info = (unsigned char)(bind << 4 | type);
             es[k].other = s->vis;
             if (sym_value(as, s, &es[k]) < 0)
                 return -1;
-            if (attr_source(s, 1)->has_size && sym_size(as, attr_source(s, 1), &es[k].size) < 0)
+            if (s->has_size && sym_size(as, s, &es[k].size) < 0)
                 return -1;
             s->elf_index = (uint32_t)k;
             k++;
         }
-        if (pass == 1)
+        if (pass == 0)
             *nlocal = k;
     }
     *out = es;
@@ -509,6 +518,11 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
 
             unsigned char *q = rd + r * ELF_RELA_SIZE;
 
+            if (rel->sym->elf_index == 0) {
+                as_error_at(as, as->line, "internal error: relocation in %s to the symbol %s, "
+                            "which is not written", sec->name, rel->sym->name);
+                return -1;
+            }
             elf_wr64(q + RA_OFFSET, rel->offset);
             elf_wr64(q + RA_INFO, (uint64_t)rel->sym->elf_index << 32 | rel->type);
             elf_wr64(q + RA_ADDEND, (uint64_t)rel->addend);

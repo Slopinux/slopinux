@@ -138,7 +138,7 @@ const struct as_row as_rows[] = {
     { "mov", "q", "i64,r", "b8+r" },
     { "movabs", "q", "i64,r", "b8+r" },
 
-    /* lea, exchange */
+    /* lea, exchange, the atomic read-modify-write pair (0f b0/b1, 0f c0/c1) */
     { "lea", "wlq", "m,r", "8d /r" },
     { "xchg", "b", "r,rm", "86 /r" },
     { "xchg", "b", "rm,r", "86 /r" },
@@ -146,6 +146,10 @@ const struct as_row as_rows[] = {
     { "xchg", "wlq", "a,r", "90+r" },
     { "xchg", "wlq", "r,rm", "87 /r" },
     { "xchg", "wlq", "rm,r", "87 /r" },
+    { "cmpxchg", "b", "r,rm", "0f b0 /r" },
+    { "cmpxchg", "wlq", "r,rm", "0f b1 /r" },
+    { "xadd", "b", "r,rm", "0f c0 /r" },
+    { "xadd", "wlq", "r,rm", "0f c1 /r" },
 
     /* stack and control transfer */
     { "push", "wqD", "r", "50+r" },

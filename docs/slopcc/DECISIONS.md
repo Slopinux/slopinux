@@ -41,6 +41,7 @@ purpose and is not renumbered.*
       `__builtin_*` functions, `__int128` and `__asm__` (a subset sufficient for the
       existing uses). No source is rewritten to avoid them.
   11. sloplibc's two assembly files are accepted by slopcc's assembler (not rewritten).
+      (There are four since the thread library; D-201.)
   12. slopcc implements trap-on-undefined-behaviour instrumentation itself, so the
       UBSan trap builds are built with slopcc too (new sub-item 14k).
   13. Commands: separate `slopas` (assembler) and `slopld` (static linker) commands
@@ -52,7 +53,8 @@ purpose and is not renumbered.*
       variadic macro called with no variable arguments, signed overflow and too-large
       constants in `#if`, directives inside macro arguments, backslash-space-new-line),
       slopcc reports an error. A source that needs one of these is a finding to report,
-      not a reason to relax slopcc silently.
+      not a reason to relax slopcc silently. (Narrowed by D-201: `$` before a name in
+      assembly input.)
   15. `__DATE__` and `__TIME__` stay fixed to the epoch values; `SOURCE_DATE_EPOCH` is
       not followed.
   16. No default include directories; recipes pass the paths explicitly.
@@ -93,7 +95,7 @@ purpose and is not renumbered.*
     assembly text → original assembler (ELF64 relocatable objects) → original static
     linker and archiver (static `ET_EXEC`, the Makefile's link model). Assembly text
     in between lets each stage be tested against the GNU tools on identical input and
-    matches the syntax of sloplibc's two `.S` files.
+    matches the syntax of sloplibc's `.S` files.
   - The compiler's own code stays plain C17 without GCC extensions (below), although
     slopcc will support the extensions Slopinux's other sources use (answer 10).
   - The compiler's own code is plain C17 without GCC extensions, VLAs, bit-fields or
@@ -555,6 +557,25 @@ agent.*
   designators whose index expressions analyse compound literals nested up to 100
   levels, or of struct types with initializers of their own, followed by positional
   items, all compared with GCC's object bytes. The element interface is unchanged.
+- **Three differences from GCC found by `slopcc-sema-fuzz` (2026-12-19):** (1) `char
+  b[1 ? 32 : (char)1e3];` at file scope is valid and has 32 elements. 6.6p6 allows the
+  operand (a floating constant that is a cast's immediate operand), 6.6p4 constrains the
+  value of the constant expression, and the operand has none: it is not evaluated
+  (6.5.15p4), the rules of evaluation are the ordinary ones (6.6p11), and footnote 118
+  calls `2 || 1 / 0` "a valid integer constant expression with value one". GCC 16.2.1
+  accepts `1 ? 32 : 1 / 0` there and refuses only the floating form ("variably modified
+  at file scope"). No choice is left; slopcc's behaviour is unchanged. (2) **The agent's
+  choice, awaiting the owners:** `int v = (+((int)-1 << 127));` is refused. A shift by the
+  width or more is undefined (6.5.7p3), so the expression has no value 6.6p4 could accept.
+  GCC refuses `1 << 127` as an initializer, but under a unary `+`, `-` or `~` it folds it
+  with a warning, as 6.6p10 permits. The alternative is to fold it as GCC does, which
+  gives undefined behaviour a value. (3) **The agent's choice, awaiting the owners:**
+  `enum { A = (0x7fffffffffffffff * 0x7fffffffffffffff) ? 1 : 2 };` is refused. The
+  condition is evaluated and overflows, which is undefined (6.5p5), so again there is no
+  value for 6.6p4. GCC refuses an evaluated overflow as an operand of `!=`, `!`, `&&`, a
+  cast or unary `+`, but folds it with a warning as the condition of `?:`. The
+  alternative is to accept it there as GCC does. All three forms are in
+  `tests/slopcc/sema/gcc-differences.cases`.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;
@@ -615,7 +636,8 @@ reserved for the compiler; D-113 explains).*
   reading, with its alternatives; none blocks 14e or 14f):
   1. **The driver.** `-S` writes `BASE.s` in the current directory (GCC's convention);
      `-o -` writes a file named `-` (GCC writes standard output); `-c` and linking are
-     refused with a usage error naming `slopas`/`slopld` (14g, 14h). The output is
+     refused with a usage error naming `slopas`/`slopld` (14g, 14h) (`-c` until
+     2026-12-19: it runs `slopas` since the owners' decision in D-145 choice 2). The output is
      opened only when its first byte is written, after the first pass has found every
      refusal, error and limit, so a program that fails to compile neither creates,
      truncates nor removes anything. A failed write (a full disk, a closed pipe) leaves:
@@ -658,9 +680,9 @@ reserved for the compiler; D-113 explains).*
   7. **Automatic objects aligned to more than 16 bytes are refused**, declared ones and
      compound literals alike (the frame is aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
      frame in such functions (`andq $-N, %rsp` after the frame pointer).
-  8. **`_Thread_local` objects are refused** (no Slopinux source uses them; sloplibc has
-     no thread-local storage). Alternatives: (a) as now; (b) implement `%fs`-relative
-     access together with TLS set-up in sloplibc's start-up code.
+  8. **`_Thread_local` objects were refused** until 2026-12-19, when no Slopinux source
+     used them. The owners' decision in D-200 replaces this choice: items 23 to 27
+     below.
   9. **Functions get no `.size` and no alignment directive**: `.size f, .-f` needs
      symbol arithmetic and `.p2align` needs NOP fill in the assembler (14g), and
      neither changes what a program does (symbol sizes matter to debuggers and
@@ -756,6 +778,43 @@ reserved for the compiler; D-113 explains).*
   and slow (a load and a store around every IR operation, every value through memory), which
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
   "What slopcc emits".
+- **The agent's choices for the thread features (D-200), awaiting the owners** (the
+  owners decided the local-exec model and which features; items 24 to 27 are the details
+  left open, each built in its most conservative reading):
+  23. *Not a choice, decided by the owners (2026-12-16, D-200 owner decision 1); the number
+      is kept.* **Every thread-local object is accessed with the local-exec model**, static
+      or external, so also one defined in another translation unit (`%fs:x@tpoff`,
+      `R_X86_64_TPOFF32`). Nothing of it is open. For comparison: GCC's non-PIC code uses
+      the initial-exec model (`x@gottpoff(%rip)`) for an object it sees only declared, so
+      the two outputs differ there; both are right in a static executable, the only kind
+      Slopinux links.
+  24. **Thread-local objects go to `.tdata` or, without nonzero contents, to `.tbss`**,
+      `const` or not, and a tentative-looking definition is an ordinary one there, never a
+      COMMON symbol. They are written `.type x, @object` as GCC writes them; the assembler
+      makes the symbol `STT_TLS` because of the section's flag `T`. A block-scope one has a
+      `.Ls` name like a block-scope static (item 19), but because the relocation names the
+      symbol, the assembler keeps that `.L` name in the symbol table. Alternatives: (a) as
+      now; (b) a name without `.L`.
+  25. **An `=` to an atomic object is `xchg` with memory**, which needs no `lock` prefix and
+      orders the store before every later load; a read is an ordinary `mov`. C17 6.2.6.1p9
+      makes both sequentially consistent. GCC 16 does the same at `-O2`. Alternatives: (a) as now;
+      (b) `mov` followed by `mfence`.
+  26. **The initializer of an automatic atomic object is stored with `mov`**: C17 7.17.2.1p2
+      says that initialization is not atomic, and GCC does the same. Alternatives: (a) as
+      now; (b) `xchg` there too.
+  27. **A structure with atomic members is copied like any other** (`rep movsb`), not
+      atomically and not member by member: its own type is not atomic, and C17 6.2.6.1p9
+      covers only accesses to objects of atomic type. The copy races (5.1.2.4p25) with
+      another thread that writes a member of the source, and with one that reads or writes
+      a member of the destination, also when that thread's own access is atomic. C17 gives
+      such a program no meaning with any compiler, but the effect differs: GCC 16.2.1 copies
+      a 24-byte structure with moves of 8 bytes (`-O0`) or 16 and 8 (`-O2`), so a member
+      happens to be moved by one instruction, while `rep movsb` promises nothing about the
+      size of its accesses: another thread may see a member half copied. (Nobody has
+      observed that here.) No source copies such a structure: the only one with an atomic
+      member in sloplibc, `struct slop_file`, is never copied whole (searched 2026-12-19).
+      Alternatives: (a) as now; (b) refuse to copy such a structure; (c) copy it member by
+      member, each atomic member with one access of its width.
 
 ## D-141 — slopld, the static linker, and sloparc, the archiver (Stage 8 #14h)
 
@@ -766,7 +825,10 @@ reserved for the compiler; D-113 explains).*
   named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
   is listed under "the agent's choices, awaiting the owners". Updated in the fix round
   after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
-  items 23 to 35 added.
+  items 23 to 35 added. Items 36 to 42 were added on 2026-12-19 with thread-local
+  storage (D-200), which changes item 17's list and item 14's
+  `_GLOBAL_OFFSET_TABLE_` (item 41). Item 10's rescan condition was corrected for issue #224
+  (2026-12-17).
 - **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
   its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
   The output must pass the ELF audit (ARCHITECTURE.md §4.1) and behave like the
@@ -829,15 +891,21 @@ reserved for the compiler; D-113 explains).*
       common symbol): a member is linked when its archive's index names a symbol that at
       that moment is undefined and strongly referenced, or common while the member
       defines it strongly (in a section or absolute; a weak or common definition in the
-      member does not link it); the index is scanned until a pass links nothing; earlier
-      archives are not scanned again; weak references pull nothing. `slopld-test` runs
-      each observed case against GNU ld (strong in `.data`, absolute, smaller, in a later
-      archive, in a rescan, common, weak, weak then strong). The rescans examine only
-      entries that can link a member (README §12), with the same result as scanning the
-      whole index each pass. Alternatives: rescan every archive until nothing changes
-      (`--start-group` semantics, or lld's order-independent rule), which could link
-      members GNU ld would not; the earlier rule (commons pull nothing), simpler but
-      unlike GNU ld.
+      member does not link it); the index is scanned again only when linking a member
+      adds a new undefined or common symbol to the linker's symbol table (GNU ld's
+      undefs-list rule: a new strong undefined reference, a strong undefined reference
+      upgrading a weak one, or a common definition of a name new to the table; a common
+      symbol that only replaces an existing weak undefined reference does not start a
+      pass, issue #224); earlier archives are not scanned again; weak references pull
+      nothing. `slopld-test` runs each observed case against GNU ld (strong in `.data`,
+      absolute, smaller, in a later archive, in a rescan, common, weak, weak then strong,
+      and the common-after-weak-reference case with its reversed-order, no-reference,
+      strong-undefined and new-common controls). The rescans examine only entries that
+      can link a member (README §12), with the same result as scanning the whole index
+      in each pass GNU ld starts. Alternatives: rescan every archive until nothing
+      changes (`--start-group` semantics, or lld's order-independent rule), which could
+      link members GNU ld would not; the earlier rule (commons pull nothing), simpler
+      but unlike GNU ld.
   11. **An archive without a symbol index is refused.** Alternative: read every
       member's symbol table instead.
   12. **Options:** exactly `-static` (accepted, no effect), `-Map=FILE`/`-Map FILE`,
@@ -943,6 +1011,71 @@ reserved for the compiler; D-113 explains).*
   35. **No warnings**: slopld and sloparc print only errors (GNU ld warns, for example,
       about a common symbol replaced by a smaller definition). Alternative: warnings
       on standard error that do not change the exit status.
+
+  Added 2026-12-19 with thread-local storage (D-200 says that the linker supports what
+  Slopinux sources use and slopcc's local-exec code needs; README §12, "Thread-local
+  storage"):
+
+  36. **Exactly `R_X86_64_TPOFF32` and `R_X86_64_GOTTPOFF`,** the two types the build's
+      objects contain. The 64-bit offset, the general-dynamic and local-dynamic types,
+      the TLS descriptors and the APX form of `GOTTPOFF` are refused by name.
+      Alternatives: relax general-dynamic and local-dynamic code to local-exec, as GNU
+      ld does; accept `R_X86_64_TPOFF64` in data. One source does contain an
+      `R_X86_64_DTPOFF64` in data (a table for `__tls_get_addr` in
+      `tests/rust/optional-init.c`), but only `rustc` links that object, in the opt-in
+      `rust-std-guest` (D-167), and no slopld suite of this branch or of 14i to 14m does.
+      Alternative: accept that relocation in data as the symbol's offset in the segment
+      plus the addend, as GNU ld resolves it in a static link.
+  37. **`R_X86_64_GOTTPOFF` is always rewritten to local-exec, for a 64-bit `mov` or `add`
+      to a register** and addend −4, with GNU ld's bytes (`add` becomes `lea`, or `add` with
+      an immediate for `%rsp` and `%r12`). The build contains only `mov`; GNU `as` accepts
+      no other instruction than these two. Everything else is refused, also the
+      relocation in a section without code, as GNU ld does. Alternatives:
+      only `mov`; a global offset table for what cannot be rewritten.
+  38. **Sections:** only `.tdata*` (PROGBITS) and `.tbss*` (NOBITS) with exactly
+      alloc+write+tls; no thread-local common symbols. Alternative: place every section
+      with the tls flag, whatever its name, as item 17's alternative.
+  39. **Place of the segment:** `.tdata` at the start of the writable LOAD segment, as GNU
+      ld places it, `.tbss` overlapping what follows, the segment's start aligned to the
+      larger alignment of the two. Alternative: the initial image in the read-only
+      segment (nothing writes it; GNU ld protects it with `PT_GNU_RELRO`).
+  40. **Strict typing:** a symbol must be `STT_TLS` in every object that names it or in
+      none, and a thread-local relocation must name the `STT_TLS` symbol, not its
+      section's symbol. GNU `as` and GCC always write it so. Alternative: accept an
+      untyped reference or a section symbol and check only the definition's section.
+  41. **An undefined `_GLOBAL_OFFSET_TABLE_` is ignored** (it links no archive member and
+      is not in the output); a relocation against it is refused. GNU `as` writes it into
+      every object with a thread-local relocation, and GNU ld drops it when nothing uses
+      it. Alternative: define the symbol and make an empty table when a relocation uses
+      it, as GNU ld does.
+  42. **An input with a thread-local section gives a `PT_TLS` segment also when the section
+      is empty,** so that a symbol in it has an offset and the thread pointer is set. An
+      empty section also counts with its alignment. **GNU ld 2.47 differs** in three
+      situations, none of which occurs in the build:
+      - only empty sections, `.tdata` aligned to 64: slopld writes a `PT_TLS` with file
+        size 0, memory size 0 and alignment 64, GNU ld none;
+      - an empty `.tdata` aligned to 8192 before a 4-byte `.tbss` aligned to 256: slopld's
+        segment has alignment 8192 and the symbol the offset -0x2000; GNU ld's has
+        alignment 256 and the code the offset -0xf00, outside the 0x100 bytes that
+        `static-tls.c` allocates for that segment;
+      - a 2-byte `.tdata` before an empty `.tbss` aligned to 256: slopld's memory size is
+        256, GNU ld's 2; alignment (256) and offsets are the same.
+      In each, slopld's offsets fit what `static-tls.c` computes from slopld's segment.
+      `slopld-test` pins the three results (`tls-empty-sections-aligned`,
+      `tls-empty-tdata-aligned`, `tls-empty-tbss-aligned`).
+      Alternatives: no segment when both sections are empty; ignore an empty section's
+      alignment.
+
+  **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
+  starts another pass only when linking a member changes `undefs_tail`, that is, adds a
+  name to its undefs list: a new strong undefined reference, a strong undefined
+  reference upgrading a weak undefined one, or a common definition of a name not yet in
+  the table. A common definition that only replaces an existing weak undefined symbol
+  does not add it again, so no pass starts and an earlier member that defines the symbol
+  strongly is not linked (observed with GNU ld 2.47). `slopld` records that condition
+  for each object added (`ld->undefs_grown` in `ldsym.c`, reset by `ld_add_symbols`)
+  and `ld_scan_next()` starts a queued pass only after `ld_scan_rescan()` was called for
+  one of them. `slopld-test` pins the case and controls against GNU ld.
 - **Why:** the survey bounds the work to what the build needs and makes every refusal a
   deliberate one; each layout and rule choice is the simplest one the ELF audit, the
   kernel's loader and the differential test against GNU ld accept; the arena and the
@@ -952,6 +1085,7 @@ reserved for the compiler; D-113 explains).*
   `slopld-fuzz`. The build still links with GNU ld and archives with GNU ar; 14i
   switches to slopld and sloparc. The assembler (14g, D-142) must produce objects within
   the survey (README §7 lists what slopld accepts) and can share `slopcc/elf.h`.
+
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
 *D-140 is 14d's (the code generator) and D-141 14h's (the linker and archiver), both on
@@ -959,39 +1093,53 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
-  §1 item 13; sloplibc's two `.S` files are accepted as they are, item 11; original C
+  §1 item 13; sloplibc's four `.S` files are accepted as they are, item 11; original C
   that slopcc can compile itself, items 3-4 and 24; deterministic output for the
   self-hosting fixed point, item 25). The numbered list at the end is the agent's
   choices, awaiting the owners.
 - **Problem:** sub-item 14g needs an assembler for everything slopcc emits and for
   sloplibc's `.S` files, whose objects GNU `ld` and `slopld` accept, that is byte-exact
   enough to be checked against GNU `as` and safe on hostile input.
-- **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64
-  subset that (1) sloplibc's two `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1
-  emits for every C source of every audited binary with the build's real options (511
-  `gcc -S` runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22
-  directives) and (3) the 14d code generator emits (its contract "What slopcc emits"
-  and its run-test programs). The instruction table (`slopcc/astab.c`, 423 rows) was
-  written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the mnemonics of
-  that survey, plus the forms of the same instructions with other operand sizes and
-  addressing; no table or code of another assembler was copied. Anything else is
-  refused with `FILE:LINE: error:` naming the construct, never assembled differently:
-  other mnemonics and operand combinations, segment registers and overrides, 32-bit
-  addressing, prefixes other than `rep` with `movs`/`stos` and `bsf` (the `tzcnt` encoding GCC writes
-  for `__builtin_ctz`, added when the merge with `main` brought the allocator), `.cfi_*`, `.loc`, `.file N`,
-  relocation operators (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), TLS and
-  other section flags and types, subsections, character constants, comparison and
-  logical operators, adding two symbols, a `.set` of a difference that is not known
-  when it is read, and a section's name used as a symbol or a label (choice 25).
+- **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64 subset
+  that (1) sloplibc's four `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1 emits for
+  every C source of every audited binary with the build's real options (511 `gcc -S`
+  runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22 directives;
+  surveyed again on 2026-12-19 for the thread features of D-200) and (3) the 14d code
+  generator emits (its contract "What slopcc emits" and its run-test programs). The
+  instruction table (`slopcc/astab.c`, 427 rows) was written from the Intel SDM Vol. 2
+  and the AMD APM Vol. 3 for exactly the mnemonics of that survey, plus the forms of the
+  same instructions with other operand sizes and addressing; no table or code of another
+  assembler was copied. Anything else is refused with `FILE:LINE: error:` naming the
+  construct, never assembled differently: other mnemonics and operand combinations,
+  segment registers and overrides other than `%fs:` (choice 27), 32-bit addressing,
+  prefixes other than `lock` (choice 28) and `rep` with `movs`/`stos` and `bsf` (the
+  `tzcnt` encoding GCC writes for `__builtin_ctz`, added when the merge with `main`
+  brought the allocator), `.cfi_*`, `.loc`, `.file N`, relocation operators other than
+  the three of choice 29 (`@PLT`, `@GOTPCREL`, …), section groups (`G`, COMDAT), other
+  section flags and types, subsections, character constants, comparison and logical
+  operators, adding two symbols, a `.set` of a difference that is not known when it is
+  read, and a section's name used as a symbol or a label (choice 25).
 - **Encoding:** byte-identical to GNU `as` 2.47 for every accepted form, including its
   choices where the manuals allow several encodings: the shortest immediate and
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
   register-register forms in GNU's direction, `xchg %eax,%eax` as `87 c0` (90 is `nop`
   in 64-bit mode) and `xchg %rax,%rax` as `90`, `R_X86_64_32` for the displacement of a
-  16- or 32-bit `lea`, `PLT32` for calls and jumps that name a symbol without an
-  addend, `PC32` with an addend and to sections. A `.set` alias of a label is resolved
+  16- or 32-bit `lea`, `PLT32` for a jump that names a symbol without an addend (`PC32`
+  if the symbol is a label of a mergeable section), `PLT32` for a call without an
+  addend unless its target was, at the call, a label or set to one and not yet global or
+  weak, `PC32` in every other case. A `.set` alias of a label is resolved
   as GNU resolves it: a local alias as the label's own position, a global or weak one
-  named in the relocation (review round of 2026-12-12).
+  named in the relocation (review round of 2026-12-12). A local alias of an undefined
+  symbol gives a relocation to that symbol with the alias's offset added; an alias of a
+  common symbol is an error, as in GNU `as` (review of 2026-12-19; before, the
+  relocation had no symbol).
+- **Relocations to labels:** against the section symbol plus offset, except where GNU
+  `as` names the symbol written in the operand: in thread-local sections always, in
+  mergeable ones for a PC-relative reference or one with a written addend (the offset of
+  a `.set` is none). A numeric label then has GNU's name, `.LN^BK` (the K-th label N),
+  and `.` has `L0^A`. A relocation to a symbol that is not written is an internal error
+  and gives no object (review of 2026-12-19; before, a numeric label and `.` lost their
+  symbol there, and a wrong object was written).
 - **Relaxation:** GNU `as`'s algorithm, so that the sizes agree: every jump to a label of
   the same section that is local starts short; passes go through the section in address
   order keeping the growth so far ("stretch"); a backward target uses its address of
@@ -1018,17 +1166,25 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   one `0x90` first when data came last in the section (also a data directive that
   writes no byte, `.skip 0` or `.ascii ""`, as GNU), and from 88 bytes of padding a
   `jmp` over the rest (rel8 up to 129 bytes, else rel32); zeros elsewhere; the maximum
-  skip as GNU.
+  skip as GNU. After the last line a mergeable section is filled in the same way up to
+  a multiple of the largest power of 2 that divides its entry size; its alignment does
+  not change, and an empty section stays empty.
 - **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
   in order of creation, each `.rela` after its section, `.note.gnu.property` with the
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
-  table when there are no symbols), symbols in GNU's order (file, locals by creation,
-  the section symbols that relocations use, the `.L` symbols that must be kept, then
-  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  table when there are no symbols), symbols in GNU's order (file, locals, then
+  globals; each by creation, the section symbols that relocations use with their section,
+  and a `.L` symbol or numeric label that a relocation names at the first directive that
+  names it, at the first `.set` or `=` with it on either side, the new symbol before its
+  target, or else at the first such relocation; in `.size f, .-g` the symbols of the
+  expression come before `f`), type and size of a `.set` alias copied from its
+  target as it is at the `.set`, and once more at the end of the input only for an alias
+  without an offset of a symbol that was undefined there, local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
   `.weak` symbol that nothing refers to is not written, also with `.type` or a
   visibility, while an undefined `.globl` one is written as a global undefined symbol,
   as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
-  one as well). The header
+  one as well). An undefined `.L` symbol that nothing relocates to is written only if
+  `.globl` or `.weak` names it. The header
   definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
@@ -1126,7 +1282,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       2.47, README §11 "Section names"): names whose type or flags GNU changes or
       completes (`.text`, `.data`, `.rodata`, `.bss` and their kin, `.note*`) are
       accepted only with the attributes GNU gives them, or without flags; names GNU
-      gives other types or uses for itself (`.init_array`, `.tdata`, `.rel*`, `.symtab`,
+      gives other types or uses for itself (`.init_array`, `.rel*`, `.symtab`,
       `.dynamic`, `.stab*`, `.gnu.lto_*`, …) are refused. Alternatives: GNU's behaviour
       (it completes the flags silently, warns about others, and changes the type).
   19. (new) Shift and rotate counts of 16-, 32- and 64-bit operands, `shld`/`shrd`,
@@ -1190,9 +1346,97 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       and with it an error; `.note.gnu.property`, written after the last line, is never
       one (an undefined symbol, as in GNU). No input of `slopas-diff`, no `.S` file of
       the tree and none of the captured 14i/14k assembly uses a section name this way.
+
+  Added on 2026-12-19 for the thread features (`_Thread_local` and the atomics, D-200).
+  Each takes what GCC's output for the build's own sources and sloplibc's `.S` files use
+  and refuses the rest; where a form is accepted, its bytes are GNU `as`'s:
+
+  26. (new) New instructions: `cmpxchg` and `xadd`, in the sizes `b w l q`. Refused:
+      `cmpxchg8b`, `cmpxchg16b`, `mfence` and the other fences, which no source
+      produces. Alternative: add their rows now.
+  27. (new) `%fs:` is the only segment override, and segment registers are no operands.
+      It is refused with a `%rip`-relative operand, with a symbol that has no `@tpoff`
+      (both would reach an address that is no thread-local variable), and with `lea`,
+      which ignores it (GNU `as` warns). Alternatives: `%gs:` and the other four
+      overrides; GNU's behaviour for the three refused uses.
+  28. (new) `lock` is accepted in the same statement before `adc`, `add`, `and`, `btc`,
+      `btr`, `bts`, `cmpxchg`, `dec`, `inc`, `neg`, `not`, `or`, `sbb`, `sub`, `xadd`,
+      `xchg` and `xor` with a memory destination (for `xchg` either operand), the
+      Intel SDM's list without `cmpxchg8b`/`cmpxchg16b`. `lock` alone in a statement
+      (`lock; xaddl …`) is refused. Alternative: GNU's behaviour, which accepts `lock`
+      as a statement of its own, before any instruction.
+  29. (new) Relocation operators, in lower case and directly after a symbol: `@tpoff` in
+      a sign-extended 32-bit field of an instruction (`R_X86_64_TPOFF32`); `@gottpoff`
+      in `movq` and `addq` from `x@gottpoff(%rip)` to a register (`R_X86_64_GOTTPOFF`,
+      the two forms of the psABI's initial-exec model); `@dtpoff` in `.quad` only
+      (`R_X86_64_DTPOFF64`), because the file-scope `__asm__` of
+      `tests/rust/optional-init.c` has it. Refused: `@dtpoff` everywhere else (also in
+      `.long`, which no source needs), `@tlsgd`, `@tlsld`, `@tpoff` in `.long`, `.quad`
+      and `movabsq`, `@PLT` and the rest, `x+4@tpoff`, upper case, and an operator on a
+      numeric label. Alternatives: the general-dynamic and local-dynamic models, which
+      a static executable never needs; GNU's other spellings.
+  30. (new) Symbol and operator must agree: a label of a TLS section used without an
+      operator is refused (GNU `as` writes an ordinary relocation to it), except as the
+      target of a `jmp` or conditional jump in the same section, if the label is not weak
+      (no relocation is needed; the bytes are GNU's). Refused is also an operator on a
+      constant, a common symbol, a function or a label outside the TLS
+      sections. `x@gottpoff(%rip)` inside the section that defines a local `x` is
+      refused too: GNU `as` writes the distance to `x` instead of the one to its GOT
+      slot, without a message. An undefined symbol may be used both with and without an
+      operator: nothing in the file says which is wrong, and the object is GNU's.
+      Alternative: GNU's behaviour.
+  31. (new) An input with one of the operators gives an object with the undefined global
+      symbol `_GLOBAL_OFFSET_TABLE_`, as GNU `as` writes it, although no relocation
+      refers to it; slopld ignores it when it is unused. Alternative: leave it out, which ends the
+      byte equality of the symbol table for every such object.
+  32. (new) `.tdata` and `.tbss` (or followed by `.…`) only with `"awT"` (`.tbss` with
+      `@nobits`); without flags, or with `"aw"`, they are refused, where GNU `as`
+      completes the flags silently. The flag `T` on any other name, `.tls_common` and
+      `.type x, @tls_object` are refused. Alternatives: GNU's behaviour; `T` on
+      any section name.
+  33. (new) `.pushsection` takes the arguments of `.section` without a subsection, at
+      most 64 deep; `.popsection` without a `.pushsection` is an error (GNU `as` warns).
+      `.previous` and `.subsection` stay refused. A file may end with sections pushed,
+      as with GNU `as`. Alternative: GNU's behaviour.
+  34. (new) A number may have one suffix `L`, because the system call numbers in
+      `slop_syscall.h` have it and `thread-start.S` uses them (`$11L`). Refused: `l`,
+      `U`, `UL`, `LL`, `ULL`, which GNU `as` ignores as well, and any suffix on the scale
+      factor of a memory operand (`(%rax,%rax,8L)`), which is no expression and where GNU
+      `as` accepts the `L`. Alternative: all of them.
+  35. (new, review of 2026-12-19; corrected in its second round) `_GLOBAL_OFFSET_TABLE_`
+      cannot be defined by the file: refused as a label, as the symbol of `.set`, `=` and
+      `.comm`, and in `.local`. A reference to it, also through a local `.set` alias, is
+      refused in a field of 4 or 8 bytes, where GNU `as` writes `R_X86_64_GOTPC32` or
+      `R_X86_64_GOTPC64`. Accepted, with GNU's ordinary relocations: the target of a
+      `call` or jump without an addend, a field of 1 or 2 bytes, and a TLS operator on
+      it. No input of `slopas-diff` names it. Alternative: write what GNU `as` writes
+      (the `GOTPC` relocations, which slopld then has to link, and the changed values and
+      types it gives a symbol of that name which the file defines).
+
+  Added in the second round of the review of 2026-12-19. No input of `slopas-diff` has
+  any of these forms. The alternative to each is to write what GNU `as` writes:
+
+  36. (new) A symbol set to another one that is only later set to a constant (`x = k`,
+      then `.set k, 1`) cannot be used in an expression after that: GNU `as` gives the
+      value in some places and in others a relocation to symbol 0.
+  37. (new) A global or weak constant, or a local symbol set to one, is refused in a
+      field that comes before the line giving its value (`.quad k` before `.set k, 1`
+      with `.globl k`): GNU `as` writes a relocation to the symbol. A local one is
+      accepted, and so is every constant after its value is known.
+  38. (new) Common symbols, also those of `.local` with `.comm`, in either order: no
+      `.size` (GNU `as` ignores it, except after a `.local` `.comm`, where it replaces
+      the size in the symbol table), no `.type` other than `@object` (GNU `as` refuses it after
+      `.comm`, ignores it before, and with `.local` writes it), no `.weak` (GNU `as`
+      refuses it too).
+  39. (new) A second visibility directive for a symbol with another visibility: GNU `as`
+      keeps the first one and warns.
+  40. (new) `#NO_APP` as the first line: GNU `as` then reads the file without removing
+      comments and spaces, for compilers that promise to write none. Elsewhere it is a
+      comment, as in GNU `as`.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
+
 ## D-143 — slopcc's floating point: constant expressions and code generation (Stage 8 #14e)
 
 *The number was given by the managing agent.*
@@ -1310,11 +1554,15 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       If it traps or differs from slopcc, the unit fails. If it gives exactly slopcc's
       output, every differing program must be in the fuzzer's table `KNOWN_GCC_O2`
       (seed, program, what is known), or the unit fails; `codegen_fuzz_selftest.py`
-      checks this. The table lists seed 14 programs 629 and 4570, the two disagreements
-      that 10,000 programs of seed 14 (CI's run) give locally under Rosetta; both
-      programs differ under Rosetta only and agree on native x86_64 with the same GCC
+      checks this. **The table is empty since 2026-12-19:** with `-frounding-math` (choice
+      13) all 10,000 programs of seed 14 agree under Rosetta too, so its two entries were
+      taken out. The check build and the table stay, so that the next disagreement shown
+      not to be slopcc's can be listed by name instead of weakening the comparison for
+      every program. Until then the table listed seed 14 programs 629 and 4570, the two
+      disagreements that 10,000 programs of seed 14 (CI's run) gave locally under Rosetta;
+      both programs differ under Rosetta only and agree on native x86_64 with the same GCC
       16.2.1 (issue #225), so this is an x86 emulator effect, not a confirmed GCC fault,
-      and the entries remain a Rosetta allowance. What is known (GCC 16.2.1; run-time
+      and the entries were a Rosetta allowance. What is known (GCC 16.2.1; run-time
       results from the dev container, x86-64 under Rosetta, and the native x86_64 run):
       - program 629: under Rosetta, removed by `-O1` or `-O2 -fno-inline`, not by
         `-fno-tree-vrp`, `-fno-thread-jumps` or both; the independent review derived the
@@ -1337,18 +1585,33 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       (or `-O1`) removes all three; (c) GCC `-O0` or `-O1` as the oracle (loses `-O2`'s
       sensitivity to undefined behaviour in the generator, which found a generator bug
       in 14d); (d) leave the run failing until Rosetta is fixed.
+  13. **The code generation fuzzer runs GCC with `-frounding-math`** (2026-12-19). GCC
+      16.2.1 otherwise folds `0.0 - x`, `0.0 + -x`, `-x - -0.0` and `0.0 + x * -1.0` into
+      `-x` when `x` comes from an integer, at every level, and gives `-0.0` for 0 where C17
+      F.9.2 requires `+0.0`. With the option it is right in all of 57,371 expressions tried
+      (1,669 wrong without it; README §13), and slopcc gets every constant as the program
+      writes it. The cost: GCC computes inexact constant operations at run time instead of
+      folding them, so the fuzzer compares slopcc's folding with the processor and no
+      longer with GCC's own (`slopcc-float-consts` still does that, bit for bit), and GCC's
+      documentation calls the option experimental. Alternatives: (a) as now; (b) the
+      earlier filter: constants left of `-`, and those added to or subtracted from an
+      operand with a minus sign, read from a volatile object, which kept 1,125
+      constants in 500 programs of seed 14 out of slopcc's sight;
+      (c) a filter for the faulty forms only: one that looked for a negation, or a product
+      or quotient with a negative constant, under casts and parentheses still missed 126 of
+      the wrong expressions, so it would have to imitate GCC's simplifier.
 - **Why:** exact arithmetic is the only way to match GCC's constants bit for bit without
   floating point in slopcc; SSE2 for `float` and `double` is what the ABI and GCC use, so
   calls cross between the compilers unchanged; one spelling per instruction keeps the
   assembler small.
 - **Consequences:** no real source is refused for floating point any more (README §10
   "Real sources"); the code is as slow as the integer code of D-140 (every value through
-  memory), which 14l is to improve. One GCC deviation from C17 was found and is avoided
-  by the fuzzer, not imitated: GCC 16.2.1 turns `0.0 - x` into `-x` even at `-O0` when `x`
-  comes from an integer (also when the zero is a constant expression), which gives `-0.0`
-  for `x == 0` where C17 F.9.2 requires `+0.0`; the fuzzer sends a subtraction with a
-  constant left operand through a volatile helper and otherwise observes the sign of
-  zeros (README §13 "Tests").
+  memory), which 14l is to improve. One GCC deviation from C17 was found and is not
+  imitated: GCC 16.2.1 turns `0.0 - x`, `0.0 + -x`, `-x - -0.0` and `0.0 + x * -1.0` into `-x`
+  even at `-O0` when `x` comes from an integer (also when the zero is a constant
+  expression), which gives `-0.0` for `x == 0` where C17 F.9.2 requires `+0.0`; the fuzzer
+  avoids it with `-frounding-math` (choice 13) and observes the sign of every zero, and
+  `run/float` states the right signs (README §13 "Tests").
 
 ## D-144 — slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f)
 
@@ -1356,8 +1619,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 
 - **Date:** 2026-12-13 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095, D-140 and D-143: the System V x86-64 ABI, no libgcc, no
-  `memcpy`/`memset` calls introduced by the compiler, `_Thread_local` unsupported,
-  function sizes unchanged, the contract with the assembler of README §10); the
+  `memcpy`/`memset` calls introduced by the compiler, `_Thread_local` unsupported
+  (replaced on 2026-12-19 by D-200: items 23-28 below), function sizes unchanged, the contract with the assembler of README §10); the
   numbered choices below are the agent's and await the owners.
 - **Problem:** sub-item 14f must compile variadic definitions and calls, structures and
   unions passed and returned by value (interoperating with GCC both ways), the rest of
@@ -1401,10 +1664,12 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   7. **Structures by value go through frame slots.** A register-class argument is
      copied into a slot of its size rounded up to eightbytes and loaded from it; a
      MEMORY argument is copied by the call sequence from the object to the stack with
-     `rep movsb` after every argument has been evaluated (C17 6.5.2.2p10 leaves the
+     `rep movsb` after every argument has been evaluated, **and since 2026-12-19 first
+     into a slot of its own where a later argument may change the object (the owners'
+     decision at the end of this choice)** (C17 6.5.2.2p10 leaves the
      order open: an argument that changes the object is unsequenced or indeterminately
      sequenced with its lvalue conversion); a result always lands in a fresh
-     temporary, never directly in the destination. Alternatives: (a) as now; (b) copy
+     temporary, never directly in the destination. Alternatives: (a) as it was; (b) copy
      MEMORY arguments into temporaries while evaluating them (one more copy); (c) pass
      the destination as the hidden pointer when it cannot alias (fewer copies, needs
      alias analysis, 14l).
@@ -1421,6 +1686,19 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      evaluation order in any of these, and GCC has the same deferral in the mirrored
      order, so the code is unchanged; alternative (b) is the fix if the owners want the
      assignment case to give the stored value.
+     **Decided by the owners (2026-12-19, relayed by the managing agent):** "Fix it in
+     the code-generation step: such an argument is copied when it is worked out (one more
+     copy)." So alternative (b), and the paragraph above is history: both
+     `f(x = mk(1), g())` and `h(g(), x = mk(2))` now pass the value stored. Built as: a
+     MEMORY (or X87) argument is copied into a frame slot right after it is evaluated,
+     unless the copy could not be seen: no later argument contains anything but names,
+     constants and operators that change nothing (a call, an assignment, `++`, a builtin,
+     `?:`, a comma or anything else counts as a change; there is no other analysis), or
+     the argument is a temporary already (a call's result, `va_arg`). Register-class
+     arguments were always copied when evaluated and were right. The same copy makes
+     `f(x, g())`, `f((0, x), g())` and `f(c ? x : y, g())` pass the value before `g`,
+     which is the left-to-right order of D-140 choice 13; C allows either value there, and
+     GCC 16.2.1 still gives 999 in them and in `h(g(), x = mk(2))`.
   8. **The `__asm__` subset** of README §14: the constraints `a c d S D r x t m`, a
      matching digit, `= + &`; the clobbers `memory`, `cc`, caller-saved registers;
      `%N`, `%[name]`, `%%`; operands written by size; no `#APP` comments; an empty
@@ -1531,6 +1809,44 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       (a) as now; (b) let a zero divisor run the long division (a quotient of all
       ones, no fault).
 
+  *Added 2026-12-19 for the thread features (D-200), the agent's choices, awaiting the
+  owners (the owners decided which features; these are the details left open):*
+
+  23. **The text of an `__asm__` outside a function starts in `.text`, is copied unchanged
+      at its place in the source, and slopcc names its section again after it.** So the
+      text does not depend on what stands before it, and a section it leaves open does not
+      catch later code. GCC 16.2.1 at `-O1` and `-O2` writes all such texts
+      first, before any function, the first one in `.text` and each later one in whatever
+      section the text before it left open, and puts the code after them there too. At
+      `-O0` it keeps the order of the source and writes each text into whatever section is
+      open there (after `int d = 1;` that is `.data`), with no `.text` line before it. A
+      character outside ASCII is refused, and a NUL (GCC ends the text at it without a
+      word). Alternatives: (a) as now; (b) GCC's order at `-O2`, all texts first, and no
+      section line between or after them; (c) GCC's way at `-O0`: the order of the source,
+      in the section that happens to be open.
+  24. **`__atomic_compare_exchange_n` finds its result by comparing** the value `cmpxchg`
+      left in `%rax` with the expected one, instead of reading the zero flag: the two
+      always agree, and the IR instruction has one result. Alternatives: (a) as now; (b) an
+      instruction with two results, `sete` directly after `cmpxchg` (two instructions
+      fewer).
+  25. **`__atomic_add_fetch` and `__atomic_sub_fetch` are always `lock xadd`**, also when
+      the result is not used. Alternatives: (a) as now; (b) `lock add` and `lock sub` for an
+      unused result, as GCC writes (one instruction, more forms in the contract; 14l can
+      still do it).
+  26. **`__builtin_trap` is `ud2`, and the code after it is generated like any other.**
+      The IR's `trap` does not end a block, so a function that ends in one still has its
+      return code. Alternatives: (a) as now; (b) end the block there, as GCC, which treats
+      the builtin as not returning.
+  27. **A thread-local `m` operand of an `__asm__` statement is written `%fs:x@tpoff+N`**,
+      as GCC writes it. A template that takes the operand's address instead of accessing it
+      gets a wrong value without a diagnostic, as with GCC; slopcc does not read templates.
+      No source has such an operand. Alternatives: (a) as now; (b) compute the address into
+      a register first, `(%rcx)`, which is right for such a template too; (c) refuse it.
+  28. **The same instructions for every accepted memory order**, because the x86-64 ones
+      are already as strong as `ACQ_REL` (README §14 "Atomic builtins"); the IR keeps the
+      order that was asked for, for 14l. GCC 16.2.1 writes the same. Alternatives: (a) as
+      now; (b) drop the order in the analysis.
+
   *Known property and open question for the owners (recorded 2026-12-13, from the
   review of the later sub-items; no code change):* **a 128-bit shift branches on its
   count.** `shift128` (`slopcc/l128.c`) compares the count with 0 and with 64 and
@@ -1577,7 +1893,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   2026-12-13 and implemented below this branch (14g and 14f). Revised the same day after
   the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
   command forms and a replay of the build instead of a word-by-word search of the
-  record), choices 5 and 7 revised, choices 8 to 12 and the observations added.
+  record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
+  2026-12-19 for sloplibc's thread library (D-200, D-201): choice 7, the
+  comparison of thread-local objects and the list `GCC_CALLS`; and for the owners'
+  decision on `slopcc -c` of the same day: choice 2.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
   default and the debug-allocator build, and libc-test against them, with slopcc's tools
   only, show that no other compiler, assembler, linker or archiver took part, run
@@ -1596,13 +1915,49 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      build of sloplibc, so that every component links the slopcc-built library (only
      after 14j and 14k, which build the rest and the UBSan builds); (c) one set of
      rules switched by a make variable (`TOOLCHAIN=slop`).
-  2. **Two commands per C file: `slopcc -S`, then `slopas`.** `slopcc -c` stays refused
-     (D-140 choice 1) and does not run `slopas`, although D-095 item 13 calls slopcc the
-     driver that invokes the other tools: how the driver finds `slopas` (its own
-     directory, `PATH`, an option like GCC's `-B`) is a design question of its own and
-     no sub-item of the plan names it. A `.S` file is `slopcc -E -P`, then `slopas`
-     (README §11). Alternatives: (a) as now; (b) `slopcc -c` running `slopas` from
-     slopcc's own directory; (c) the same from `PATH`; (d) an option naming it.
+  2. **`slopcc -c` starts the `slopas` beside `slopcc`: decided by the owners**
+     (2026-12-19, question 327, answer b, relayed by the project member who forwards the
+     owners' decisions): "`slopcc -c` starts the `slopas` that lies in the same directory
+     as `slopcc`." The question's reason: the owners' answer 305.a refused `-c` until
+     `slopas` and `slopld` exist; they exist, but every build called two commands per
+     file; "you decided on 6 December that slopcc drives the other tools, and this way no
+     other `slopas` can be picked up".
+     *History:* until then this was the agent's choice: `-c` stayed refused (D-140 choice
+     1), because how the driver finds `slopas` was a design question of its own.
+     Alternatives listed then: (a) refuse; (b) slopcc's own directory, the one chosen; (c)
+     `PATH`; (d) an option naming it.
+     *The slopcc build still runs two commands per C file* (`slopcc -S`, then `slopas`;
+     for a `.S` file `slopcc -E -P`, then `slopas`): the six recorded forms of choice 4
+     are unchanged, and using `-c` there is a question for the owners.
+     **What the decision leaves open, the agent's choices, awaiting the owners**
+     (README §15 "`slopcc -c`"):
+     1. *slopcc's directory* is that of its own file as the kernel names it in
+        `/proc/self/exe`, so a symbolic link to slopcc leads to the `slopas` beside the
+        real file; without `/proc` `-c` fails. Alternatives: the directory of the name
+        slopcc was started by (`argv[0]`, `AT_EXECFN`), which the caller controls.
+     2. *The assembly and the object are files in memory* (`memfd_create`), handed to
+        slopas as `/proc/self/fd/N`; nothing has a name in a directory, so nothing is to
+        be removed, however slopcc or slopas ends. slopcc writes the output itself after
+        slopas has succeeded, so a failing slopas leaves an existing output as it was and
+        creates none. slopas's messages name `/proc/self/fd/N:LINE`; `-S` gives the text to
+        look the line up in. Alternatives: a temporary file with a random name beside the
+        output or in `/tmp` (left behind after a `SIGKILL`); slopas writing the output
+        (a partly written file can stay when it is killed).
+     3. *The output* follows `-S`: `BASE.o` in the current directory without `-o`, mode
+        0644 less the umask, a device or an existing file written in place, `-o -` a file
+        named `-`. Alternative: slopas's rules (0666 less the umask, regular files only).
+     4. *Options:* what `-S` accepts (`-I`, `-D`, `-U`, `-o`); no other mode beside it, no
+        `-P`, one input. Alternative: several inputs, as GCC takes.
+     5. *`.S` and `.s` inputs are refused* (status 2): `.S` as in every mode but `-E`
+        (D-201), `.s` with a pointer to slopas. `-S` still reads a `.s` file as C, as
+        before. Alternative: `-c` assembles both.
+     6. *Exit status:* 1 whenever slopas is missing, cannot run, ends with any status but
+        0, is killed by a signal, or writes nothing, with a message naming it and the
+        status or the signal; 2 stays for slopcc's own usage errors. Alternative: slopas's
+        status passed on.
+     7. *slopas gets an empty environment*, and slopcc sets `SIGCHLD` back to its default
+        first (a caller that ignores it would hide slopas's status). Alternative: the
+        caller's environment (slopas reads none).
   3. **The GCC build's `-I`, `-D` and `-U` options and nothing else** (`$(filter -I%
      -D% -U%,$(CFLAGS))`, plus each rule's own `-DSLOP_MALLOC_DEBUG=1` and
      `-Isloplibc/src`). GCC's other options are refused by slopcc ("unknown option")
@@ -1709,7 +2064,23 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      the list `FOLDED` names them (2 today); slopcc's local functions GCC lacks, as
      either never referenced in slopcc's assembly (observation O1) or called there and
      inlined by GCC (which the comparison cannot tell from a function the source lacks,
-     code not being compared). Alternatives: (a) as now; (b) compare code too (only
+     code not being compared). **Added 2026-12-19 with the thread library** (the agent's
+     choice, awaiting the owners): thread-local objects (`.tdata`, `.tbss`) are compared
+     like the others, by size, section and contents; until then the comparison passed
+     over them. And one more difference is allowed, by name: GCC's object of
+     `sloplibc/src/netdb.c` calls `memset` to zero `struct slop_addr
+     addresses[MAX_ADDRS] = {0}`, which slopcc zeroes in place (D-140 choice 3: slopcc's
+     output calls nothing the source does not call). The list `GCC_CALLS` holds that
+     object and that name; the comparison fails if the same call appears in another
+     object, if another name is missing in this one, if the listed difference is no longer
+     there, or if the source's text names `memset` itself (a lost call could then hide
+     behind the entry); four cases of `slopcc-libc-compare-test` hold it to that.
+     Alternatives for it: (i) as now; (ii) accept `memset` and `memcpy` as GCC's own calls
+     in every object (a lost call of either would go unseen); (iii) slopcc calls `memset`
+     above some size (D-140 choice 3, alternative (b)). The other differences the thread
+     features bring (the initial-exec form GCC uses for an `extern` thread-local object,
+     `lock add` for `lock xadd`, where a file-scope `__asm__` stands) are in code, which is
+     not compared, and need no allowance. Alternatives: (a) as now; (b) compare code too (only
      meaningful once slopcc optimises, 14l); (c) pair block-scope statics by their
      order in the source and compare their contents.
   8. **What the record sees and what the check guarantees.** The record holds what
@@ -1750,7 +2121,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       directory passes; a source changed, a header read outside the source
       directories, and that header changed by the build fail), each
       required to fail with the message of the check meant for it and checked to have
-      really run) and `slopcc-libc-compare-test` (16 pairs of small builds of
+      really run) and `slopcc-libc-compare-test` (16 pairs, 23 since 2026-12-19, of small builds of
       `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
       (and `s.S.in`), like the run-test corpus, so the analyzer and the every-source
       suites (`slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`) do
@@ -2089,3 +2460,161 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   parser and resolver fuzz counts (the tests' unspecified evaluation order, README
   §17) and the timings; no bug of 14d to 14h was found and no component source
   needed a change.
+
+## D-200 — slopcc supports the thread features Slopinux's sources use
+
+- **Date:** 2026-12-19 · **Status:** the two owner decisions below are
+  **owner-approved**; how far each feature goes is the agents' choice where marked.
+- **Problem:** `main` gained a thread library (PRs #228 to #243). sloplibc, its tests and
+  the Rust port use `_Thread_local`, `_Atomic`, the `__atomic_*` builtins,
+  `__builtin_thread_pointer`, `__builtin_trap` and an `__asm__` outside a function. slopcc
+  refused all of them except the syntax of `_Thread_local`.
+- **Owner decisions:**
+  1. (2026-12-16, GitHub issue #283) The thread and Rust stack merges first; slopcc gains
+     `_Thread_local` support (static and external objects, local-exec model, enough for
+     static executables) before its own stack merges. This replaces the earlier decision
+     that `_Thread_local` stays unsupported.
+  2. (relayed by the project member who forwards the owners' decisions, 2026-12-19)
+     slopcc, slopas and slopld also gain support for the other thread features Slopinux's
+     sources now use: `_Atomic`, the `__atomic_*` builtins, `__asm__` outside a function,
+     `__builtin_thread_pointer`, `__builtin_trap` (used by `rust-port/platform.c`), and in
+     the assembler and linker the `%fs` register, the `lock` prefix, `@tpoff`/`@gottpoff`
+     and thread-local sections. sloplibc keeps using them. Each feature is added in the
+     pull request of the layer it belongs to and merged upward, so that every pull request
+     of the stack passes on its own.
+- **Parser (14b):**
+  - `_Atomic` is a qualifier in declaration specifiers: one more bit, `Q_ATOMIC`, in
+    `type->quals`, dumped as `_Atomic`. C17 6.2.5p27 and 6.7.3 keep atomic types apart
+    from the qualified ones; that difference is for semantic analysis.
+  - `__asm__ ( string-literal ) ;` at file scope is an `N_ASM` item of the translation
+    unit with only its template (GCC's "Basic Asm": no `%` substitution).
+  - `__builtin_trap`, `__builtin_thread_pointer`, `__atomic_load_n`, `__atomic_store_n`,
+    `__atomic_exchange_n`, `__atomic_compare_exchange_n`, `__atomic_add_fetch` and
+    `__atomic_sub_fetch` are entries of the builtin table (`slopcc/builtin.c`), parsed like
+    every other builtin with a fixed number of operands.
+  - `_Thread_local` already parsed; nothing changed.
+- **The agent's choices in the parser, awaiting the owners** (each the most conservative
+  reading: what the sources use is accepted, the rest is refused with a diagnostic):
+  - the `_Atomic ( type-name )` specifier (6.7.2.4) is refused; the alternative is to
+    accept it as the same atomic type;
+  - `_Atomic` after `*` or inside an array parameter's `[ ]` is refused; the alternative
+    is to accept atomic pointers;
+  - operands on an `__asm__` outside a function are refused; the alternative is to accept
+    them (GCC 16.2.1 does). Qualifiers there (`volatile`, `inline`, `goto`) are refused,
+    as in GCC;
+  - every other `__atomic_*` and `__sync_*` name stays undeclared; the alternative is the
+    whole family of GCC's documentation.
+- **Semantic analysis (14c):** the rules are in README §9. An atomic type keeps its
+  qualifier bit on the lvalue's type and differs from the plain type in every
+  compatibility check; a read or `=` needs no new node. The `__atomic_*` builtins are
+  type-generic in their first argument; `_Thread_local` needed only tests.
+- **The agent's choices in semantic analysis, awaiting the owners** (the same reading):
+  - `_Atomic` only on integer and enum types of at most 8 bytes, as objects, members,
+    array elements, pointees or compound literals, read, assigned with `=`, initialized
+    and addressed, and in casts (no source uses the casts and compound literals; the
+    alternative is to refuse them); refused as not supported yet: other types,
+    parameters and return types, members of packed structs, `++`, `--`, compound
+    assignment, asm operands and `va_arg`. The alternative is the whole of C17's
+    `_Atomic`, which needs locked read-modify-write code and, for larger types, a lock
+    or `cmpxchg16b`;
+  - an `_Atomic` bit-field is an error: C17 6.7.2.1p5 makes it implementation-defined
+    whether one is permitted, and GCC permits none. The alternative is to accept it;
+  - a string literal initializes no array of atomic characters, also inside another
+    array or a struct (6.7.9p14 is about arrays of character type). The alternative is
+    GCC 16.2.1's: it refuses `_Atomic char s[4] = "abc";` but accepts `_Atomic char
+    s[2][4] = { "abc", "def" };` and the same in a struct member;
+  - the object of an `__atomic_*` builtin is unqualified and an integer of at most 8
+    bytes other than `_Bool` and enum, or a pointer (not for add and sub). The
+    alternative is what GCC takes: also `volatile`, `_Atomic`, enum and `__int128`
+    objects, `_Bool` ones except for add and sub, `const` ones for a load, and pointers
+    for add and sub;
+  - memory orders must be constants valid for the operation, the failure order not
+    stronger than the success order, as GCC's documentation says, although GCC 16.2.1
+    accepts others with at most a warning; `__ATOMIC_SEQ_CST`, `__ATOMIC_CONSUME` (where
+    that documentation allows it: not for a store) and a weak compare-exchange are
+    refused as not supported yet. The alternative is to accept every documented order,
+    also one known only at run time;
+  - values given to the builtins convert as if by assignment, with its constraints; the
+    alternative is GCC's silent conversion between pointer types, also dropping
+    qualifiers, and between pointers and integers (`int i, *p; __atomic_store_n(&i, p,
+    3);`), which 6.5.16.1p1 does not allow without a cast;
+  - `__STDC_NO_ATOMICS__` stays defined, because there is no `<stdatomic.h>` and the
+    support is partial; the alternative is to leave it undefined.
+- **Why:** refusing what no source uses keeps code out of slopcc that nothing would test,
+  and each refusal names the construct, so a source that starts to need one shows up as
+  an exact error.
+- **Consequences:** `slopcc-parse` and `slopcc-sema` read every source again. Code generation for these
+  constructs belongs to the sub-items above (14d to 14h), which the second decision covers.
+
+---
+
+## D-201 — slopcc preprocesses assembly sources (`.S`)
+
+- **Date:** 2026-12-19 · **Status:** the three owner decisions below are
+  **owner-approved**; the rest is the agent's choice, awaiting the owners.
+- **Problem:** since the thread library on `main`, sloplibc's `sigreturn.S` and
+  `thread-start.S` write `$SLOP_SYS_clone`: the immediate sign directly before a macro.
+  `slopcc -E`, which prepares `.S` files for `slopas`, read every input as C and refused
+  that `$` (D-095 item 14). It also did not define `__ASSEMBLER__`, so `slop_syscall.h`,
+  which both files include, gave its C functions to the assembler. D-200, recorded in the
+  parser's pull request, is the general decision that the toolchain gains the
+  thread-related features Slopinux's sources use.
+- **Owner decisions** (relayed by the project member who forwards the owners' decisions,
+  2026-12-19):
+  1. slopcc recognises assembly input by the `.S` file ending, as GCC does, and not by a
+     command-line option.
+  2. slopcc predefines `__ASSEMBLER__` as 1 in that mode, and only in that mode.
+  3. In assembly input only, a `$` directly before an identifier is a token of its own
+     and the identifier is an ordinary identifier subject to macro expansion, with no
+     space inserted between `$` and the expansion in the `-E` output. `a$b`, `a$`, `1$`,
+     `x$N` and an invalid `$ ## x` paste stay refused there; in C input nothing changes.
+- **Relation to D-095 item 14:** this narrows "`$` in identifiers is an error" for
+  assembly input only. For C the item stays in force as it is.
+- **The agent's choices, awaiting the owners** (GCC is 16.2.1):
+  1. *Suffix:* exactly `.S`, compared with case. `.s`, `.sx` and everything else is C.
+     Alternative: also `.sx`, which GCC treats like `.S`.
+  2. *Includes:* the main file's name decides for the whole translation unit. A `.h`
+     included from a `.S` is read as assembly; a `.S` included from a `.c` is read as C.
+     This follows from "as GCC does" in decision 1, which does not mention includes.
+     Alternative: decide for each file by its own name.
+  3. *`$` before a number* (`$134`) is accepted in assembly input, because
+     `thread-start.S` has `mov $134, %edi`. It was refused like `$NAME`. There is no
+     alternative that leaves the source as it is.
+  4. *`$$N` and `$$1`* are accepted: the second `$` is directly before a name or number,
+     and `$$` alone was never refused. Alternative: refuse a `$` after a `$`.
+  5. *`$N$N` and `1$N`* are refused, because the second `$` follows an identifier or
+     number (decision 3's `x$N`). The same holds when macro replacement joins the two: with
+     `#define G(x) x`, `G(a)$N`, `G(1)$N` and `G(a)$` are errors at the `$`. Alternatives:
+     accept them, as GCC does (`a$56`), or write a space between them, which would give the
+     assembler two words where GCC gives one.
+  6. *`$` before a literal with a prefix* (`$L"x"`, also `u`, `U`, `u8` and character
+     constants) stays refused: what follows is not an identifier. That includes a literal
+     that macro replacement puts there (`$LS` with `#define LS L"x"`). Alternative: accept
+     it, as GCC does.
+  7. *`$` in `#if`, `#elif`, `#define`, `#undef` and `#ifdef` names* stays an error, as in
+     GCC; only the text differs from C input (`invalid token in #if expression`, `macro
+     names must be identifiers`). There was no reason to build anything else.
+  8. *Other predefined macros* are the same as for C. Alternative: follow GCC, which for a
+     `.S` file does not define `__STDC_VERSION__` and does define `linux` and `unix`.
+  9. *Not built*, because no Slopinux source needs them; GCC accepts all three in a `.S`
+     file: lines such as `# comment` that are not directives, a lone `'`, and `#y` in a
+     function-like macro where `y` is not a parameter. They are the same errors as in C.
+     Alternative: accept them in assembly input.
+  10. *Known limitation:* for choices 5 and 6, white space around an empty argument or
+      macro inside another macro is not seen. With `#define PAIR(x, y) x y`, `PAIR(a,)$N`
+      is refused, where GCC writes `a $56`. A space before the `$` avoids the error.
+      Alternative: carry that white space through argument substitution.
+  11. *Modes other than `-E`* (14b: `--dump-tree`; 14c: `-fsyntax-only`, `--dump-types`)
+      refuse a main file whose name ends in `.S` before they read it: `only -E reads
+      assembly source (.S): FILE` and the usage text, exit status 2. Assembly is not C,
+      and no mode assembles yet. Alternative: read the file as C, whatever its name. GCC
+      assembles a `.S` file even with `-fsyntax-only`.
+- **Why:** `$` is AT&T syntax for an immediate operand, so directly before a name it does
+  not belong to the name. After a name it could, and there item 14's reason holds: slopcc
+  reports it and does not split one word silently. The file name already says which
+  language it is.
+- **Consequences:** no build rule or command form changes. `pp->assembly` (`slopcc/pp.h`)
+  is set from the main file's name and reaches the lexer, the `##` check, the `-E` writer
+  and the predefined macros. The `-E` output of a `.S` file reads back as the same tokens
+  only as assembly, so under a `.S` name. `slopcc-diff` covers the `.S` files of
+  the build, tokens and objects (docs/slopcc/README.md §6).

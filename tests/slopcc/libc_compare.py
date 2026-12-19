@@ -13,15 +13,19 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
        - the same global and weak symbols defined, each with the same binding, type
          (function, object, untyped) and kind of section (text, data, bss, rodata,
          common),
-       - the same undefined symbols,
-       - the same sizes of the global objects,
+       - the same undefined symbols, except where GCC_CALLS lists a function GCC's object
+         calls although the source does not name it (memset, to zero a large automatic
+         object; slopcc zeroes in place, D-140 choice 3): the listed name must be missing
+         in slopcc's object, undefined in GCC's and absent from the source's text,
+       - the same sizes of the global objects, thread-local ones included (here and in
+         the next three points),
        - the same local objects with the same section kind (data, read-only data,
-         bss) and the same sizes, except GCC's names for block-scope statics (NAME.N)
+         bss, tdata, tbss) and the same sizes, except GCC's names for block-scope statics (NAME.N)
          and GCC's switch tables (CSWTCH.N, an optimisation slopcc does not make,
          counted);
-       - the same initial contents of every named object in data, read-only data and
-         bss, over the objects of both sides (global and local, block-scope statics
-         apart; an object in bss counts as zero bytes without relocations, so an
+       - the same initial contents of every named object in data, read-only data, tdata,
+         bss and tbss, over the objects of both sides (global and local, block-scope statics
+         apart; an object in bss or tbss counts as zero bytes without relocations, so an
          explicit `= 0` compares equal in either section and a lost or gained
          initialiser does not): the same bytes where no
          relocation applies, and at each relocation the same type and the same target,
@@ -30,7 +34,7 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
        - for the block-scope statics, which slopcc names `.LsN` (local labels, not in
          the symbol table; D-140): each of GCC's NAME.N objects has one in slopcc's
          assembly (X.s) of the same size in the same kind of section (data, bss,
-         rodata); slopcc may have more only where FOLDED lists them, read-only statics
+         rodata, tdata, tbss); slopcc may have more only where FOLDED lists them, read-only statics
          GCC folds away (a constant static it never needs in memory, such as a
          `static const char *const`), each counted. Their contents are not compared
          (the names do not pair them). The totals of .data and .bss are not compared:
@@ -94,6 +98,7 @@ import linkmap  # noqa: E402
 
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 SLOPB = os.path.join(BUILD, "slop")
+SOURCE_ROOT = os.environ.get("SOURCE_ROOT", ROOT)  # the negative test names another
 AS = os.environ.get("AS", "as")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare")
 # The C test programs the GCC build builds only with UBSan traps (14j, D-149 choice 3):
@@ -169,6 +174,15 @@ FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
 # data in GCC's object) and `static const char *system_part` (removed by GCC).
 MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
 REMOVED_STATICS = {("tests/slopuser/auth-test.o", 8): 1}
+# Functions GCC's object calls although its source does not, by object: memset for
+# `struct slop_addr addresses[MAX_ADDRS] = {0}` in getaddrinfo().
+GCC_CALLS = {"sloplibc/src/netdb.o": {"memset"}}
+OBJECT, FUNC, SECTION, FILE, TLS = 1, 2, 3, 4, 6  # STT_*
+# A block-scope static: GCC's NAME.N, slopcc's `.LsN` (a local label the assembler keeps in
+# the symbol table only when thread-local, D-140 item 24). block_statics() reads slopcc's.
+BLOCK_STATIC = re.compile(r"^(?:[A-Za-z_]\w*\.\d+|\.Ls\d+)$")
+ZERO_FILLED = ("bss", "tbss")
+STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
 FORMS_14F = [("leaq N(%rsp)", r"\bleaq\s+-?\d+\(%rsp\)"), ("mulq", r"\bmulq\b"),
              ("bsrl/bsfl", r"\bbs[rf]l\b"), ("bsrq/bsfq", r"\bbs[rf]q\b"),
              ("bswapl", r"\bbswapl\b"), ("bswapq", r"\bbswapq\b"), ("fsqrt", r"\bfsqrt\b"),
@@ -192,7 +206,7 @@ def load(path):
 def kind(secname):
     if secname in ("UNDEF", "ABS", "COMMON"):
         return secname
-    for k in ("text", "data", "bss", "rodata"):
+    for k in ("text",) + STATIC_DATA:
         if secname == "." + k or secname.startswith("." + k + "."):
             return k
     return secname
@@ -202,7 +216,7 @@ def summary(o):
     s = {"def": {}, "undef": set(), "gobj": {}, "lobj": {}, "lfunc": set(),
          "statics": collections.Counter()}
     for sym in o.symbols[1:]:
-        if sym["type"] in (3, 4):  # section, file
+        if sym["type"] in (SECTION, FILE):
             continue
         sec = o.secname(sym["shndx"])
         if sym["bind"] != 0:
@@ -210,14 +224,16 @@ def summary(o):
                 s["undef"].add(sym["name"])
                 continue
             s["def"][sym["name"]] = (sym["bind"], sym["type"], kind(sec))
-            if sym["type"] == 1:
+            if sym["type"] in (OBJECT, TLS):
                 s["gobj"][sym["name"]] = sym["size"]
-        elif sym["type"] == 1:
+        elif sym["type"] in (OBJECT, TLS):
+            if sym["name"].startswith(".Ls") and BLOCK_STATIC.match(sym["name"]):
+                continue
             s["lobj"][sym["name"]] = (kind(sec), sym["size"])
             if re.match(r"^[A-Za-z_]\w*\.\d+$", sym["name"]) and \
                     not sym["name"].startswith("CSWTCH."):
                 s["statics"][(kind(sec), sym["size"])] += 1
-        elif sym["type"] == 2:
+        elif sym["type"] == FUNC:
             s["lfunc"].add(sym["name"])
     return s
 
@@ -241,22 +257,22 @@ def reloc_target(o, symidx, addend):
 
 def named_contents(o):
     """name -> (bytes with relocated fields zeroed, relocations) of every named object in
-    data, read-only data or .bss, block-scope statics and switch tables apart. An object
-    in .bss is that many zero bytes without relocations, so `static int x = 0;` compares
+    data, read-only data, .tdata, .bss or .tbss, block-scope statics and switch tables
+    apart. An object in .bss or .tbss is that many zero bytes without relocations, so `static int x = 0;` compares
     equal whichever section a compiler puts it in, and a lost or gained initialiser
     shows as different bytes."""
     out = {}
     for sym in o.symbols[1:]:
-        if sym["type"] != 1 or not sym["name"] or \
-                re.match(r"^[A-Za-z_]\w*\.\d+$", sym["name"]) or \
+        if sym["type"] not in (OBJECT, TLS) or not sym["name"] or \
+                BLOCK_STATIC.match(sym["name"]) or \
                 sym["shndx"] == 0 or sym["shndx"] >= len(o.sections):
             continue
         sec = o.sections[sym["shndx"]]
         k = kind(sec.name)
-        if k == "bss":
+        if k in ZERO_FILLED:
             out[sym["name"]] = (bytes(sym["size"]), [])
             continue
-        if k not in ("data", "rodata"):
+        if k not in STATIC_DATA:
             continue
         lo, hi = sym["value"], sym["value"] + sym["size"]
         data = bytearray(sec.data[lo:hi])
@@ -292,7 +308,7 @@ def block_statics(asm):
 
     def end():
         nonlocal cur, size
-        if cur and sec in ("data", "bss", "rodata"):
+        if cur and sec in STATIC_DATA:
             out[(sec, size)] += 1
         cur, size = False, 0
 
@@ -420,6 +436,19 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
              (label, sorted(ka - kb)[:8], sorted(kb - ka)[:8],
               [(k, a["def"][k], b["def"][k]) for k in sorted(ka & kb)
                if a["def"][k] != b["def"][k]][:8]))
+    calls = GCC_CALLS.get(label, set())
+    if calls - a["undef"] or calls & b["undef"]:
+        fail("%s: GCC_CALLS expects %s undefined in GCC's object only" %
+             (label, sorted(calls)))
+    elif calls:
+        with open(os.path.join(SOURCE_ROOT, label[:-2] + ".c"), encoding="utf-8") as f:
+            text = f.read()
+        for n in sorted(calls):
+            if re.search(r"\b%s\b" % re.escape(n), text):
+                fail("%s: its source names %s itself, so GCC_CALLS must not allow the "
+                     "missing call" % (label, n))
+        a["undef"] -= calls
+        counts["functions only GCC calls"] += len(calls)
     if a["undef"] != b["undef"]:
         fail("%s: undefined symbols differ: only GCC %s, only slopcc %s" %
              (label, sorted(a["undef"] - b["undef"]), sorted(b["undef"] - a["undef"])))
@@ -641,10 +670,11 @@ def main():
            counts["file-scope statics only in slopcc's object"],
            counts["block-scope statics matched"]))
     print("slopcc-libc-compare: expected differences: %d constant statics GCC folded "
-          "away (FOLDED), %d GCC switch tables, %d GCC clones of local functions, %d local "
+          "away (FOLDED), %d functions only GCC calls (GCC_CALLS), %d GCC switch tables, %d GCC clones of local functions, %d local "
           "functions GCC inlined (called in slopcc's code), %d unused static functions "
           "slopcc emits (from headers, never referenced in the file)" %
-          (counts["constant statics GCC folded away"], counts["GCC switch tables"],
+          (counts["constant statics GCC folded away"], counts["functions only GCC calls"],
+           counts["GCC switch tables"],
            counts["GCC clones of local functions"], counts["local functions GCC inlined"],
            counts["unused static functions slopcc emits"]))
     print("slopcc-libc-compare: %d archives: the same %d members in the same order, %d "

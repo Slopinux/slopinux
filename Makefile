@@ -355,6 +355,10 @@ SLOPBOX_GUARD_TEST_AUDIT := $(BUILD)/.audit-slopbox-guard-test
 SLOPBOX_PS_RACE_TEST := $(BIN)/slopbox-ps-race-test
 SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
+SLOPBOX_FIND_RACE_TEST := $(BIN)/slopbox-find-race-test
+SLOPBOX_FIND_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/find-race-test.o
+SLOPBOX_FIND_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-find-race-test
+SLOPBOX_FIND_RACE_INITRAMFS := $(BUILD)/slopbox-find-race-initramfs.cpio
 
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o \
@@ -440,7 +444,7 @@ SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/sour
                    $(OBJ)/slopcc/ldata.o $(OBJ)/slopcc/x86.o $(OBJ)/slopcc/asmout.o \
                    $(OBJ)/slopcc/l128.o $(OBJ)/slopcc/abi.o $(OBJ)/slopcc/lbuiltin.o \
                    $(OBJ)/slopcc/lasm.o
-SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
+SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(OBJ)/slopcc/driver.o $(SLOPCC_LIB_OBJS)
 SLOPCC := $(BIN)/slopcc
 SLOPCC_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_OBJS))
 SLOPCC_UBSAN := $(BIN)/slopcc-ubsan
@@ -496,8 +500,10 @@ SLOPAS_FUZZ_GAS_CASES := 10000
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
 SLOPCC_SEMA_FUZZ_CASES := 12000
-# Real sources the fuzz test mutates, and the include path they need.
-SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c slopbox/*.c slopsh/*.c slopcc/*.c))
+# Real sources the fuzz test mutates, and the include path they need. The fuzz
+# tests of the parser and the semantic analysis take the C sources only.
+SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S \
+                                 slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
 # component object is compiled with UBSAN_FLAGS and linked against the UBSan sloplibc and
 # the original _start. The production binaries are exercised by the host suites where
@@ -856,6 +862,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
+        slopbox-find-race-test run-test-slopbox-find-race \
         slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run \
         slopgfx-test-ubsan-run \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
@@ -2633,7 +2640,7 @@ ubsan-components: $(UBSAN_COMPONENT_AUDITS)
 
 # Host suites run against the instrumented binaries where their path needs no root.
 slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
-                    $(SLOPBOX_PS_RACE_TEST_AUDIT)
+                    $(SLOPBOX_PS_RACE_TEST_AUDIT) $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 	@mkdir -p $(BUILD)/test/ubsan-bin
 	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
 	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" PYTHON="$(PYTHON)" \
@@ -2697,6 +2704,22 @@ $(SLOPBOX_PS_RACE_TEST_AUDIT): $(SLOPBOX_PS_RACE_TEST)
 	@echo "slopbox-ps-race-test: audited"
 
 slopbox-ps-race-test: $(SLOPBOX_PS_RACE_TEST_AUDIT)
+
+$(SLOPBOX_FIND_RACE_TEST): $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPLIBC_START) \
+                            $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopbox-find-race-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPBOX_FIND_RACE_TEST_AUDIT): $(SLOPBOX_FIND_RACE_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-slopbox-find-race-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_FIND_RACE_TEST).map \
+	    $(SLOPBOX_FIND_RACE_TEST)
+	@touch $@
+	@echo "slopbox-find-race-test: audited"
+
+slopbox-find-race-test: $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 slopctl: $(SLOPCTL_AUDIT)
 sloplogd: $(SLOPLOGD_AUDIT)
 sloplog: $(SLOPLOG_AUDIT)
@@ -3187,6 +3210,18 @@ run-test-slopsh: $(RUN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(RUN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
 	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
+$(SLOPBOX_FIND_RACE_INITRAMFS): $(SLOPBOX_FIND_RACE_TEST_AUDIT) $(SLOPBOX_AUDIT) \
+                                scripts/tests/slopbox-find-race-test.sh scripts/mkcpio.py
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopbox-find-race.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/tests/slopbox-find-race-test.sh "$(BUILD)" $@
+
+run-test-slopbox-find-race: $(SLOPBOX_FIND_RACE_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(SLOPBOX_FIND_RACE_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopbox find race)" BANNER="slopbox-find-race: PASS" \
+	    FAIL_PATTERN="slopbox-find-race: FAIL" scripts/run-qemu.sh test
+
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
@@ -3362,7 +3397,7 @@ run-test-stage6-crash: stage6-root-image
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here. The suites are
 # prerequisites, so `make -j4 run-tests` boots several guests at a time (D-189).
-run-tests: run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
+run-tests: run-test-slopbox-find-race run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
            run-test-slopinit-reboot run-test-slopinit-sigterm run-test-slopinit-sigint \
            run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell \
            run-test-gfx run-test-login run-test-slopnet run-test-slopnet-dhcp \
@@ -3470,7 +3505,8 @@ slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 logfwd-test-run: $(LOGFWD_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
 
-slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT)
+slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT) \
+              $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/slopbox-test.sh
 
 # The completion hook tests (D-137) also run the real spam.
@@ -3484,8 +3520,8 @@ slopsh-fuzz: slopsh-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
 # slopcc: directive and macro cases with exact expected output or diagnostics, run on
-# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C
-# source of sloplibc, slopbox, slopsh and slopcc; generated inputs (docs/slopcc/README.md).
+# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C and
+# assembly source the audited binaries compile; generated inputs (docs/slopcc/README.md).
 slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" $(PYTHON) tests/slopcc/test_slopcc.py
 
@@ -3527,17 +3563,18 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz/gcc
 	@timeout 900 $(SLOPCC_SEMA_FUZZ) $(SLOPCC_SEMA_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
 # slopcc code generation (14d, D-140; docs/slopcc/README.md §10 "Tests").
-# slopcc -S over every real C source: compiled and assembled, or refused by reason.
-slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+# slopcc -S over every real C source: compiled and assembled, or refused by reason; and
+# slopcc -c, whose object must be slopas's of that assembly.
+slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(BUILD)/.audit-slopas
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/codegen_sources.py
 
 # The IR dumps, every refusal of the border, the driver's output handling and the
 # limits, on slopcc and slopcc-ubsan.
-slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(BUILD)/.audit-slopas
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_codegen.py
 
 # Generated programs without undefined behaviour, built by slopcc and by GCC, the
@@ -3562,6 +3599,7 @@ slopcc-run-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
 	    $(PYTHON) tests/slopcc/test_run.py
+	@$(PYTHON) tests/slopcc/test_run_selftest.py
 
 # The ABI matrix (14f, README §14): generated calls covering every argument and
 # return class, by value and variadic, between slopcc- and GCC-compiled code in both
@@ -3823,8 +3861,10 @@ slopcc-components-images: $(SLOPCC_INITRAMFS) $(SLOPCC_SLOPINIT_INITRAMFS) \
 
 # slopld against GNU ld on every C link of the build (14h, D-141): both binaries audited,
 # the same members, sections and symbols, every relocation checked against the psABI,
-# harmless programs run from both.
-slopld-diff: all $(PROBE)
+# harmless programs run from both. Every ELF-audit stamp is a prerequisite: a second make
+# started by the test would build the same files beside this one (make -j check).
+slopld-diff: all $(PROBE) \
+             $(sort $(filter $(BUILD)/.audit-%,$(foreach v,$(filter %_AUDIT %_AUDITS,$(.VARIABLES)),$($(v)))))
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/ld_diff.py
 
 # slopld (14h, D-141): the cases of tests/slopcc/ld/ with exact results (each relocation
@@ -3847,11 +3887,13 @@ slopld-fuzz: $(BUILD)/.audit-slopld-fuzz $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLO
 
 # sloparc (14h, D-141): every archive of the build made again by sloparc and compared
 # with `ar rcsD`; hand-made archives read by ar t, nm -s, GNU ld and slopld;
-# determinism; every diagnostic; on sloparc and sloparc-ubsan.
-sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.audit-slopld
-	@BUILD="$(BUILD)" AR="$(AR)" MAKE="$(MAKE)" \
-	    SLOPARC_LIBS="$(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPLIBC_UBSAN_LIB) \
-	    $(SLOPLIBC_UBSAN_DEBUG_LIB) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB)" \
+# determinism; every diagnostic; on sloparc and sloparc-ubsan. The archives are
+# prerequisites: the test only reads them and never builds (make -j check).
+SLOPARC_LIBS := $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) $(SLOPLIBC_UBSAN_LIB) \
+                $(SLOPLIBC_UBSAN_DEBUG_LIB) $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB)
+sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.audit-slopld \
+              $(SLOPARC_LIBS)
+	@BUILD="$(BUILD)" AR="$(AR)" MAKE="$(MAKE)" SLOPARC_LIBS="$(SLOPARC_LIBS)" \
 	    $(PYTHON) tests/slopcc/test_arc.py
 
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
@@ -3859,7 +3901,7 @@ slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/parse-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/fuzz_gcc_check.py $(BUILD)/test/slopcc/parse-fuzz/gcc
 
 # slopas (14g, D-142): hand-written cases with exact expected bytes, objects,
@@ -3996,6 +4038,7 @@ clean:
          $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
          $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
+         $(SLOPBOX_FIND_RACE_TEST_OBJ:.o=.d) \
          $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
          $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)
 

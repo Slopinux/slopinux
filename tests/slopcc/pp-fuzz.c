@@ -14,7 +14,8 @@
  * expansions, deep nesting); one third are FILEs with one to eight random mutations
  * (byte flips, deleted, duplicated and inserted ranges, truncation). Each run has a
  * memory limit of 8 MiB. A crash or UBSan trap kills the program and a hang is caught
- * by the caller's timeout. For every input the program checks:
+ * by the caller's timeout. Half of the token soup and the FILEs named *.S are assembly
+ * source (pp->assembly, D-201), the rest is C. For every input the program checks:
  *
  *  - pp_write_text() fails (-1) exactly when errors were reported;
  *  - every diagnostic line is `FILE:LINE: error: MESSAGE`, one per reported error
@@ -115,6 +116,7 @@ static const char *const frags[] = {
     "\"\\\"\"", "u8\"x\"", "'", "\"", "<stdio.h>", "\"nofile.h\"", "/*", "*/", "/**/",
     "//", "\\\n", "\n", "\n", "\n", "\n", " ", "\t", "?\?=", "?\?/", "?\?/\n", "\r\n",
     "\r", "\x01", "\xff", "\xc3\xa9", "@", "$", "`", "\\", "\f", "\v", "\\u00e9", "#line 3 \"a\\\\b\"",
+    "$X", "$f(", "$1", "$$", "$L'x'",
     /* a splice that leaves "??" before a trigraph character after phase 1 */
     "\"?\\\n?=\"", "'?\\\n?/'", "\"a?\\\n?'\"", "?\\\n?(", "#line 9 \"?\\\n?-\""
 };
@@ -230,7 +232,7 @@ static void mutate(char *buf, size_t *len, const struct input *in)
 /* ------------------------------------------------------------ one run */
 
 struct job {
-    const char *name;      /* file name the preprocessor reports */
+    const char *name;      /* file name the preprocessor reports; *.S is assembly source */
     const char *text;
     size_t len;
     size_t limit;          /* arena cap */
@@ -349,6 +351,7 @@ static int run_job(const struct job *j, struct result *r)
     if (pp_init(&pp, j->limit, diag) == 0) {
         int ok = 1;
 
+        pp.assembly = pp_is_assembly(j->name);
         if (j->first_dir != NULL && pp_add_include_dir(&pp, j->first_dir) < 0)
             ok = 0;
         for (k = 0; ok && j->use_dirs && k < ndirs; k++) {
@@ -562,7 +565,8 @@ static int compare_binary(const char *text, size_t len, const char *orig_name, l
 
     if (r == NULL)
         return 0;
-    if (snprintf(path, sizeof path, "%s/sample.c", work_dir) >= (int)sizeof path ||
+    if (snprintf(path, sizeof path, "%s/sample.%s", work_dir,
+                 pp_is_assembly(orig_name) ? "S" : "c") >= (int)sizeof path ||
         write_file(path, text, len) != 0) {
         fail("cannot write the sample file", input);
         free(r);
@@ -797,7 +801,7 @@ int main(int argc, char **argv)
 
     for (i = 0; i < count; i++) {
         struct input *in = &files[(size_t)i % (size_t)nfiles];
-        const char *name = "fuzz.c";
+        const char *name = i % 3 == 1 ? "fuzz.S" : "fuzz.c";
         struct job j;
         double t0, took;
         size_t len;
@@ -841,7 +845,7 @@ int main(int argc, char **argv)
             struct job tj = j, bj;
 
             memset(&bj, 0, sizeof bj);
-            bj.name = "read-back.i";
+            bj.name = pp_is_assembly(name) ? "read-back.S" : "read-back.i";
             bj.text = r->out != NULL ? r->out : "";
             bj.len = r->out_len;
             bj.limit = FUZZ_MEMORY * 4;

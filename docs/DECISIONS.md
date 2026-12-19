@@ -202,6 +202,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
+| D-201 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

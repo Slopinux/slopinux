@@ -1,0 +1,326 @@
+asm 4
+typedef 5 uintptr_t: unsigned long
+typedef 6 atomic_int: _Atomic int
+enum state@7: unsigned int
+  enumerator 7 IDLE = 0
+  enumerator 7 READING = 1
+declaration 7: enum state@7
+var 8 tl: int [external, thread, definition]
+  init @0: int
+    int 42: int = 42
+var 9 tl: int [external, thread, declaration]
+struct (anonymous)@10: size 40, align 8
+  member 10 next: int @0
+  member 10 keys: array[4] of pointer to char @8
+var 10 slots: struct @10 [internal, thread, definition]
+var 11 image: array[2] of volatile unsigned char [internal, thread, definition, align 64]
+  init @0: volatile unsigned char
+    convert assign: unsigned char = 23
+      int 23: int = 23
+  init @1: volatile unsigned char
+    convert assign: unsigned char = 91
+      int 91: int = 91
+var 12 plain: int [internal, static, definition]
+var 13 where: pointer to int [internal, thread, definition]
+  init @0: pointer to int
+    address: pointer to int
+      name plain@12: int lvalue
+var 14 guard: _Atomic uintptr_t@5 [internal, static, definition]
+  init @0: _Atomic uintptr_t@5
+    convert assign: uintptr_t@5 = 7
+      int 7: int = 7
+struct file@15: size 16, align 4
+  member 15 tag: char @0
+  member 15 state: _Atomic enum state@7 @4
+  member 15 s: _Atomic short @8
+  member 15 lock: int @12
+declaration 15: struct file@15
+var 16 std: struct file@15 [internal, static, definition]
+  init @0: char
+    convert assign: char = 97
+      char: int = 97
+  init @4: _Atomic enum state@7
+    convert assign: enum state@7 = 1
+      name READING@7: int = 1
+  init @12: int
+    int 1: int = 1
+var 17 bytes: array[2] of _Atomic unsigned char [external, static, definition]
+  init @0: _Atomic unsigned char
+    convert assign: unsigned char = 1
+      int 1: int = 1
+  init @1: _Atomic unsigned char
+    convert assign: unsigned char = 44
+      int 300: int = 300
+var 18 counter: pointer to atomic_int@6 [external, static, definition]
+var 19 fixed: const atomic_int@6 [external, static, definition]
+  init @0: const atomic_int@6
+    int 3: int = 3
+var 20 hook: pointer to function(void) returning void [internal, static, definition]
+function 21 flush: function(void) returning void [external]
+static_assert 22
+  binary &&: int = 1
+    binary ==: int = 1
+      sizeof atomic_int@6: unsigned long = 4
+      convert arith: unsigned long = 4
+        int 4: int = 4
+    binary ==: int = 1
+      _Alignof _Atomic long: unsigned long = 8
+      convert arith: unsigned long = 8
+        int 8: int = 8
+var 23 selected: array[1] of int [external, static, definition]
+definition 25 objects: function(f: pointer to struct file@15, c: char) returning int [external]
+  param 25 f: pointer to struct file@15
+  param 25 c: char
+  block 26
+    implicit 26 __func__: array[8] of const char [none, static, definition]
+      init @0: array[8] of const char
+        string "objects": array[8] of char lvalue
+    var 27 next: pointer to char [none, thread, definition]
+    var 28 other: int [external, thread, declaration]
+    var 29 local: _Atomic int [none, automatic, definition]
+      init @0: _Atomic int
+        convert assign: int
+          name c@25: char lvalue
+    var 30 v: pointer to void [none, automatic, definition]
+      init @0: pointer to void
+        convert assign: pointer to void
+          address: pointer to _Atomic uintptr_t@5
+            name guard@14: _Atomic uintptr_t@5 lvalue
+    expr 32
+      assign =: pointer to char
+        index: pointer to char lvalue
+          convert decay: pointer to pointer to char
+            member .keys @8: array[4] of pointer to char lvalue
+              name slots@10: struct @10 lvalue
+          name tl@9: int lvalue
+        name next@27: pointer to char lvalue
+    expr 33
+      assign =: enum state@7
+        member ->state @4: _Atomic enum state@7 lvalue
+          name f@25: pointer to struct file@15 lvalue
+        convert assign: enum state@7 = 1
+          name READING@7: int = 1
+    expr 34
+      assign =: short
+        member ->s @8: _Atomic short lvalue
+          name f@25: pointer to struct file@15 lvalue
+        convert assign: short
+          name local@29: _Atomic int lvalue
+    expr 35
+      assign =: uintptr_t@5
+        name guard@14: _Atomic uintptr_t@5 lvalue
+        binary -: unsigned long
+          cast: uintptr_t@5
+            name next@27: pointer to char lvalue
+          name guard@14: _Atomic uintptr_t@5 lvalue
+    expr 36
+      assign =: unsigned char
+        index: _Atomic unsigned char lvalue
+          convert decay: pointer to _Atomic unsigned char
+            name bytes@17: array[2] of _Atomic unsigned char lvalue
+          name local@29: _Atomic int lvalue
+        convert assign: unsigned char
+          binary +: int
+            convert arith: int
+              member ->s @8: _Atomic short lvalue
+                name f@25: pointer to struct file@15 lvalue
+            int 1: int = 1
+    expr 37
+      assign =: pointer to atomic_int@6
+        name counter@18: pointer to atomic_int@6 lvalue
+        convert assign: pointer to atomic_int@6
+          name v@30: pointer to void lvalue
+    if 38
+      binary ||: int
+        binary ==: int
+          convert arith: unsigned int
+            member ->state @4: _Atomic enum state@7 lvalue
+              name f@25: pointer to struct file@15 lvalue
+          convert arith: unsigned int = 0
+            name IDLE@7: int = 0
+        not: int
+          name local@29: _Atomic int lvalue
+      then:
+        return 39
+          deref: atomic_int@6 lvalue
+            name counter@18: pointer to atomic_int@6 lvalue
+    switch 40
+      convert promote: unsigned int
+        member ->state @4: _Atomic enum state@7 lvalue
+          name f@25: pointer to struct file@15 lvalue
+      body:
+        block 40
+          case 41
+            convert arith: unsigned int = 1
+              name READING@7: int = 1
+            return 41
+              cond: int
+                name local@29: _Atomic int lvalue
+                name local@29: _Atomic int lvalue
+                negate: int
+                  name local@29: _Atomic int lvalue
+          default 42
+            return 42
+              binary +: int
+                binary +: int
+                  binary +: int
+                    cast: int
+                      name guard@14: _Atomic uintptr_t@5 lvalue
+                    name other@28: int lvalue
+                  binary ==: int
+                    convert pointer: pointer to void
+                      address: pointer to _Atomic int
+                        name local@29: _Atomic int lvalue
+                    name v@30: pointer to void lvalue
+                convert arith: int
+                  member .s @8: _Atomic short lvalue
+                    name std@16: struct file@15 lvalue
+definition 46 builtins: function(f: pointer to struct file@15, word: pointer to unsigned long, c: pointer to char, p: pointer to pointer to char) returning int [external]
+  param 46 f: pointer to struct file@15
+  param 46 word: pointer to unsigned long
+  param 46 c: pointer to char
+  param 46 p: pointer to pointer to char
+  block 47
+    implicit 47 __func__: array[9] of const char [none, static, definition]
+      init @0: array[9] of const char
+        string "builtins": array[9] of char lvalue
+    var 48 expected: int [none, automatic, definition]
+      init @0: int
+        int 0: int = 0
+    var 49 h: pointer to function(void) returning void [none, automatic, definition]
+      init @0: pointer to function(void) returning void
+        builtin __atomic_load_n: pointer to function(void) returning void
+          address: pointer to pointer to function(void) returning void
+            name hook@20: pointer to function(void) returning void lvalue
+          int 2: int = 2
+    expr 51
+      builtin __atomic_store_n: void
+        address: pointer to pointer to function(void) returning void
+          name hook@20: pointer to function(void) returning void lvalue
+        convert function: pointer to function(void) returning void
+          name flush@21: function(void) returning void
+        int 3: int = 3
+    expr 52
+      builtin __atomic_store_n: void
+        address: pointer to pointer to function(void) returning void
+          name hook@20: pointer to function(void) returning void lvalue
+        convert null: pointer to function(void) returning void
+          int 0: int = 0
+        int 0: int = 0
+    expr 53
+      builtin __atomic_store_n: void
+        name c@46: pointer to char lvalue
+        convert assign: char = 44
+          int 300: long = 300
+        int 3: int = 3
+    if 54
+      binary ||: int
+        builtin __atomic_compare_exchange_n: _Bool
+          address: pointer to int
+            member ->lock @12: int lvalue
+              name f@46: pointer to struct file@15 lvalue
+          address: pointer to int
+            name expected@48: int lvalue
+          convert assign: int = 1
+            int 1: unsigned int = 1
+          int 0: int = 0
+          int 2: int = 2
+          int 0: int = 0
+        builtin __atomic_compare_exchange_n: _Bool
+          name p@46: pointer to pointer to char lvalue
+          address: pointer to pointer to char
+            name c@46: pointer to char lvalue
+          binary +: pointer to char
+            name c@46: pointer to char lvalue
+            int 1: int = 1
+          int 0: int = 0
+          int 4: int = 4
+          int 2: int = 2
+      then:
+        return 56
+          binary +: int
+            builtin __atomic_exchange_n: int
+              address: pointer to int
+                member ->lock @12: int lvalue
+                  name f@46: pointer to struct file@15 lvalue
+              int 2: int = 2
+              int 2: int = 2
+            convert arith: int
+              builtin __atomic_load_n: char
+                name c@46: pointer to char lvalue
+                int 0: int = 0
+    while 57
+      binary !=: int
+        builtin __atomic_add_fetch: unsigned long
+          name word@46: pointer to unsigned long lvalue
+          convert assign: unsigned long = 1
+            int 1: int = 1
+          int 0: int = 0
+        builtin __atomic_sub_fetch: unsigned long
+          name word@46: pointer to unsigned long lvalue
+          int 1: unsigned long = 1
+          int 4: int = 4
+      body:
+        expr 58
+          cast: void
+            builtin __atomic_exchange_n: pointer to char
+              name p@46: pointer to pointer to char lvalue
+              convert null: pointer to char
+                int 0: int = 0
+              int 3: int = 3
+    if 59
+      binary ==: int
+        name h@49: pointer to function(void) returning void lvalue
+        convert null: pointer to function(void) returning void
+          int 0: int = 0
+      then:
+        expr 60
+          builtin __builtin_trap: void
+    return 61
+      binary !=: int
+        builtin __builtin_thread_pointer: pointer to void
+        cast: pointer to void
+          name word@46: pointer to unsigned long lvalue
+definition 64 literals: function(x: int) returning int [external]
+  param 64 x: int
+  block 65
+    implicit 65 __func__: array[9] of const char [none, static, definition]
+      init @0: array[9] of const char
+        string "literals": array[9] of char lvalue
+    var 66 p: pointer to _Atomic int [none, automatic, definition]
+      init @0: pointer to _Atomic int
+        address: pointer to _Atomic int
+          compound-literal: _Atomic int lvalue
+            init @0: _Atomic int
+              name x@64: int lvalue
+    expr 68
+      assign =: int
+        deref: _Atomic int lvalue
+          name p@66: pointer to _Atomic int lvalue
+        convert assign: int
+          cast: short
+            name x@64: int lvalue
+    expr 69
+      assign =: long
+        compound-literal: _Atomic long lvalue
+          init @0: _Atomic long
+            convert assign: long = 1
+              int 1: int = 1
+        convert assign: long
+          name x@64: int lvalue
+    return 70
+      convert assign: int
+        binary +: unsigned long
+          binary +: unsigned long
+            generic: _Atomic uintptr_t@5 lvalue
+              int 0: int = 0
+              selected:
+                name guard@14: _Atomic uintptr_t@5 lvalue
+            convert arith: unsigned long
+              compound-literal: _Atomic unsigned char lvalue
+                init @0: _Atomic unsigned char
+                  convert assign: unsigned char = 2
+                    int 2: int = 2
+          convert arith: unsigned long
+            deref: _Atomic int lvalue
+              name p@66: pointer to _Atomic int lvalue

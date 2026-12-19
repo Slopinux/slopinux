@@ -206,7 +206,7 @@ struct node *conditional_expr(struct sema *s, struct node *n)
     } else if (is_pointer(tt) && is_pointer(tf) &&
                ((is_void(tt->base) && tf->base->kind != TY_FUNC) ||
                 (is_void(tf->base) && tt->base->kind != TY_FUNC))) {
-        unsigned q = tt->base->quals | tf->base->quals;
+        unsigned q = (tt->base->quals | tf->base->quals) & ~Q_ATOMIC;
 
         n->ety = pointer_to(s, with_quals(s, basic_type(s, TY_VOID), q));
         n->b = convert(s, t, n->ety, CV_POINTER);
@@ -254,6 +254,11 @@ struct node *assignment_expr(struct sema *s, struct node *n)
     tb = b->ety;
     if (is_error(tb))
         return efail(s, n);
+    if (ta->quals & Q_ATOMIC) {
+        /* an atomic read-modify-write (6.5.16.2p3), which no source uses (D-200) */
+        sunsupported(s, n->file, n->line, "a compound assignment to an _Atomic object");
+        return efail(s, n);
+    }
     switch (op) {
     case P_ADD_ASSIGN: case P_SUB_ASSIGN:
         if (object_pointer(ta) && is_integer(tb)) {

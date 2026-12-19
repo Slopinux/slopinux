@@ -179,15 +179,16 @@ def compare_files(ref_path, new_path, limit=10):
 
 SHT_NAMES = {1: "PROGBITS", 2: "SYMTAB", 3: "STRTAB", 4: "RELA", 7: "NOTE", 8: "NOBITS"}
 BIND_NAMES = {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}
-TYPE_NAMES = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE"}
+TYPE_NAMES = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE", 6: "TLS"}
 VIS_NAMES = {0: "", 1: " INTERNAL", 2: " HIDDEN", 3: " PROTECTED"}
 RELOC_NAMES = {1: "R_X86_64_64", 2: "R_X86_64_PC32", 4: "R_X86_64_PLT32", 10: "R_X86_64_32",
-               11: "R_X86_64_32S", 12: "R_X86_64_16", 14: "R_X86_64_8"}
+               11: "R_X86_64_32S", 12: "R_X86_64_16", 14: "R_X86_64_8", 17: "R_X86_64_DTPOFF64",
+               22: "R_X86_64_GOTTPOFF", 23: "R_X86_64_TPOFF32"}
 
 
 def _flags(f):
     s = "".join(c for bit, c in ((2, "A"), (1, "W"), (4, "X"), (16, "M"), (32, "S"),
-                                  (64, "I")) if f & bit)
+                                  (64, "I"), (1024, "T")) if f & bit)
     return s or "-"
 
 

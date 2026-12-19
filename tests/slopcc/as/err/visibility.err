@@ -1,0 +1,2 @@
+FILE:3: error: symbol b: second, different visibility (not supported)
+FILE:6: error: symbol c: second, different visibility (not supported)

@@ -3,11 +3,12 @@
 
 Every C source of every component and C test program is compiled by `slopcc -S` with
 the -I, -D and -U options of its real compile command (the runs of `make slopcc-diff`,
-tests/slopcc/diff_gcc.py, plus the sources no audited binary compiles), by slopcc and
-by slopcc-ubsan. Each run is one of:
+tests/slopcc/diff_gcc.py, without those of assembly sources, which -S refuses (D-201),
+plus the C sources no audited binary compiles), by slopcc and by slopcc-ubsan. Each run is one of:
 
   compiled   status 0, nothing on standard error; the assembly is the same from both
-             builds and GNU as accepts it;
+             builds and GNU as accepts it; `slopcc -c` with the same options writes the
+             object, byte for byte, that slopas makes of that assembly (D-145 choice 2);
   refused    status 1 and only "not supported yet" diagnostics (what 14d leaves to 14e,
              14f, ...): counted by reason (a source can have several, one per function
              or object that needs something not supported);
@@ -30,6 +31,7 @@ import parse_sources  # noqa: E402
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
+SLOPAS = os.path.join(BUILD, "bin", "slopas")
 AS = os.environ.get("AS", "as")
 OUT = os.path.join(BUILD, "test", "slopcc", "codegen-sources")
 TIMEOUT = 300
@@ -43,13 +45,14 @@ def run(argv):
 
 
 def main():
-    for b in (SLOPCC, SLOPCC_UBSAN):
+    for b in (SLOPCC, SLOPCC_UBSAN, SLOPAS):
         if not os.access(b, os.X_OK):
             print("slopcc-codegen-sources: FAIL: %s is missing; run make slopcc" % b)
             return 1
-    runs = [(label, src, pp) for label, src, opts, pp in diff_gcc.jobs()]
+    jobs = diff_gcc.jobs()
+    runs = [(label, src, pp) for label, src, opts, pp in jobs if src.endswith(".c")]
     failures = 0
-    for problem in diff_gcc.coverage([(r[0], r[1], None, r[2]) for r in runs]):
+    for problem in diff_gcc.coverage(jobs):
         print("slopcc-codegen-sources: FAIL: " + problem)
         failures += 1
     for src in sorted(parse_sources.NOT_BUILT_OPTIONS):
@@ -76,9 +79,18 @@ def main():
                 print("slopcc-codegen-sources: FAIL %s: GNU as rejects the assembly\n%s" % (label, err3))
                 failures += 1
                 continue
+            rc4, _, err4 = run([SLOPAS, "-o", out + ".slop.o", out])
+            rc5, so5, err5 = run([SLOPCC, "-c", "-o", out + ".c.o"] + pp + [src])
+            if rc4 != 0 or rc5 != 0 or so5 != b"" or err5 != "" or \
+                    open(out + ".slop.o", "rb").read() != open(out + ".c.o", "rb").read():
+                print("slopcc-codegen-sources: FAIL %s: slopcc -c (status %d) does not give "
+                      "the object slopas (status %d) makes of the -S output\n%s%s" %
+                      (label, rc5, rc4, err4[:1000], err5[:1000]))
+                failures += 1
+                continue
             lines += sum(1 for _ in open(out))
             compiled += 1
-            for p in (out + ".ubsan.s", out + ".o"):
+            for p in (out + ".ubsan.s", out + ".o", out + ".slop.o", out + ".c.o"):
                 os.unlink(p)
             continue
         found = [REFUSAL.match(l) for l in err.splitlines()]
@@ -95,8 +107,9 @@ def main():
         print("slopcc-codegen-sources: FAIL %s: status %d (slopcc-ubsan %d)\n%s" %
               (label, rc, rc2, err[:3000]))
         failures += 1
-    print("slopcc-codegen-sources: %d runs: %d compiled and assembled (%d lines of assembly), "
-          "%d refused, %d failed" % (len(runs), compiled, lines, refused_runs, failures))
+    print("slopcc-codegen-sources: %d runs: %d compiled and assembled (%d lines of assembly; "
+          "slopcc -c writes slopas's object for each), %d refused, %d failed" %
+          (len(runs), compiled, lines, refused_runs, failures))
     for reason in sorted(reasons, key=lambda k: (-reasons[k][0], k)):
         print("    %5d runs %6d items  %s" % (reasons[reason][0], reasons[reason][1], reason))
     if failures:

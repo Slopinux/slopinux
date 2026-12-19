@@ -9,6 +9,10 @@
  *   - between weak definitions the first one wins;
  *   - a reference that stays undefined is an error, also a weak one (the ELF audit
  *     allows no undefined symbol in a binary);
+ *   - a symbol is thread-local (STT_TLS) in every object that names it or in none;
+ *   - an undefined _GLOBAL_OFFSET_TABLE_ is no reference: GNU as adds one to every object
+ *     with a thread-local relocation, though nothing uses it. There is no such table; a
+ *     relocation against the symbol is an error (ldreloc.c);
  *   - --wrap=S: an undefined reference to S resolves to __wrap_S, one to __real_S
  *     resolves to S; definitions are not renamed.
  */
@@ -140,12 +144,34 @@ int ld_add_symbols(struct ld *ld, struct ld_obj *o)
 {
     size_t i;
 
+    ld->undefs_grown = 0;
     for (i = o->e.first_global; i < o->e.nsym; i++) {
         const struct eobj_sym *s = &o->e.sym[i];
         struct ld_sym *g;
 
+        if (s->shndx == SHN_UNDEF && strcmp(s->name, "_GLOBAL_OFFSET_TABLE_") == 0) {
+            o->gsym[i] = NULL;
+            continue;
+        }
         if (s->shndx == SHN_UNDEF) {
-            g = ld_lookup(ld, ld_wrapped(ld, s->name), 1);
+            const char *name = ld_wrapped(ld, s->name);
+
+            /*
+             * GNU ld starts another archive pass only when linking a member appends
+             * to its undefs list (elf_link_add_archive_symbols compares undefs_tail
+             * with the link actions of _bfd_generic_link_add_one_symbol): a strong
+             * undefined reference appends a new name or upgrades a weak undefined
+             * one, while a common definition appends only a name new to the table.
+             * Weak undefined references append nothing, and a common symbol that
+             * replaces an existing undefined or weak undefined name is not appended
+             * again.
+             */
+            g = ld_lookup(ld, name, 0);
+            if (s->bind == STB_GLOBAL &&
+                (g == NULL || (g->state == GS_UNDEF && !g->strong_ref)))
+                ld->undefs_grown = 1;
+            if (g == NULL)
+                g = ld_lookup(ld, name, 1);
             if (g == NULL)
                 return 0;
             if (g->state == GS_UNDEF && g->ref == NULL)
@@ -153,7 +179,11 @@ int ld_add_symbols(struct ld *ld, struct ld_obj *o)
             if (s->bind == STB_GLOBAL)
                 g->strong_ref = 1;
         } else {
-            g = ld_lookup(ld, s->name, 1);
+            g = ld_lookup(ld, s->name, 0);
+            if (s->shndx == SHN_COMMON && g == NULL)
+                ld->undefs_grown = 1;
+            if (g == NULL)
+                g = ld_lookup(ld, s->name, 1);
             if (g == NULL || !define(ld, o, i, g))
                 return 0;
         }
@@ -180,6 +210,29 @@ int ld_check_undefined(struct ld *ld)
         else
             tool_error(ld->t, "%s: undefined weak symbol %s (an undefined symbol in the "
                        "output is not supported)", ld_where(g->ref), g->name);
+    }
+    return ok;
+}
+
+int ld_check_tls(struct ld *ld)
+{
+    size_t i, j;
+    int ok = 1;
+
+    for (i = 0; i < ld->nobj; i++) {
+        struct ld_obj *o = ld->obj[i];
+
+        for (j = o->e.first_global; j < o->e.nsym && !ld->t->fatal; j++) {
+            const struct ld_sym *g = o->gsym[j];
+            int here = o->e.sym[j].type == STT_TLS;
+
+            if (g == NULL || here == (g->def->e.sym[g->def_index].type == STT_TLS))
+                continue;
+            ok = 0;
+            tool_error(ld->t, "%s: symbol %s is %sthread-local here, but it is %sin %s, "
+                       "which defines it", ld_where(o), g->name, here ? "" : "not ",
+                       here ? "not " : "", ld_where(g->def));
+        }
     }
     return ok;
 }

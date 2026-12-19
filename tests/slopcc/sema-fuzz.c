@@ -16,8 +16,9 @@
  *    assertions and array sizes from random integer constant expressions (overflow,
  *    division by zero and shifts out of range included); functions whose statements
  *    use the declared names in expressions of every operator, casts, conditionals,
- *    assignments, calls, subscripts, members, compound literals, _Generic and the
- *    builtins, in switch statements (duplicate cases sometimes), loops, labels and
+ *    assignments, calls, subscripts, members, compound literals, _Generic, the
+ *    builtins and the thread features of D-200 (_Thread_local and _Atomic objects, the
+ *    __atomic_* calls, file-scope asm), in switch statements (duplicate cases sometimes), loops, labels and
  *    gotos (undefined labels sometimes). About one choice in twelve is deliberately
  *    ill-typed, so both the accepting and the rejecting paths run;
  *  - FILEs with one to eight random mutations (C fragments inserted, ranges deleted
@@ -138,6 +139,7 @@ static int wrong(void)
 static const char *const int_names[] = {
     "gi", "gu", "gc", "guc", "gs", "gl", "gul", "gll", "gb", "ge", "gi128", "st.a",
     "st.bf", "st.u.x", "ps->a", "arr[1]", "m2[1][0]", "*pi", "li", "pa", "E1", "E2",
+    "ga", "gal", "gae", "sa.s", "*pga", "gt", "gts",
     "sizeof(struct S)", "_Alignof(union U)"
 };
 static const char *const float_names[] = { "gf", "gd", "gld", "st.d", "ld" };
@@ -147,6 +149,7 @@ static const char *const lvalues[] = {
     "*pi", "li", "ld", "pi", "pc", "ge"
 };
 static const char *const types[] = {
+    "_Atomic int", "const _Atomic long", "_Atomic int *",
     "int", "unsigned", "char", "signed char", "unsigned char", "short", "unsigned short",
     "long", "unsigned long", "long long", "unsigned long long", "_Bool", "float", "double",
     "long double", "__int128", "unsigned __int128", "enum E", "T", "int *", "void *",
@@ -169,6 +172,19 @@ static const char *const binops[] = {
 static const char *const unops[] = { "-", "~", "!", "+" };
 static const char *const assignops[] = {
     "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="
+};
+
+/* For the __atomic_* builtins: objects and a pointer to an expected value of their type. */
+static const struct { const char *object, *expected; } atomic_objects[] = {
+    { "&gi", "&li" }, { "pi", "&gi" }, { "arr", "pi" }, { "&st.a", "arr" }, { "&gt", "&gi" },
+    { "&li", "&gi" }, { "&gu", "&gu" }, { "&gc", "pc" }, { "&guc", "&guc" }, { "&gs", "&gs" },
+    { "&gl", "&gl" }, { "&gul", "&gul" }, { "&gll", "&gll" }
+};
+static const char *const atomic_bad_objects[] = {
+    "&gb", "&ge", "&ga", "&gd", "&gi128", "cs", "pv", "ps", "gi", "&gts", "&pi"
+};
+static const char *const orders[] = {
+    "0", "2", "3", "4", "5", "1", "6", "gi", "K1", "__ATOMIC_ACQUIRE"
 };
 
 static void gen_iexpr(unsigned depth);
@@ -253,6 +269,86 @@ static void gen_ptr(unsigned depth)
     }
 }
 
+/* A memory order, valid for the operation unless wrong(). */
+static void gen_order(const char *valid)
+{
+    emit(wrong() ? PICK(orders) : valid);
+}
+
+/* The object; the result is a pointer to an expected value for it. */
+static const char *gen_atomic_object(void)
+{
+    unsigned i = below(sizeof atomic_objects / sizeof atomic_objects[0]);
+
+    emit(wrong() ? PICK(atomic_bad_objects) : atomic_objects[i].object);
+    return atomic_objects[i].expected;
+}
+
+/* An __atomic_* call with an integer result, or an assignment to an atomic object. */
+static void gen_atomic(unsigned depth)
+{
+    const char *expected;
+
+    switch (below(7)) {
+    case 0:
+        emit("__atomic_load_n(");
+        gen_atomic_object();
+        emit(", ");
+        gen_order(below(2) ? "0" : "2");
+        break;
+    case 1:
+        emit("__atomic_exchange_n(");
+        gen_atomic_object();
+        emit(", ");
+        gen_expr(depth);
+        emit(", ");
+        gen_order(below(2) ? "2" : "3");
+        break;
+    case 2:
+        emit("__atomic_compare_exchange_n(");
+        expected = gen_atomic_object();
+        emit(", ");
+        emit(wrong() ? PICK(ptr_names) : expected);
+        emit(", ");
+        gen_iexpr(depth);
+        emit(wrong() ? ", 1, " : ", 0, ");
+        gen_order("2");
+        emit(", ");
+        gen_order(below(2) ? "0" : "2");
+        break;
+    case 3:
+        emit(below(2) ? "__atomic_add_fetch(" : "__atomic_sub_fetch(");
+        gen_atomic_object();
+        emit(", ");
+        gen_iexpr(depth);
+        emit(", ");
+        gen_order(below(2) ? "0" : "4");
+        break;
+    case 4:
+        emit("(__atomic_store_n(");
+        gen_atomic_object();
+        emit(", ");
+        gen_iexpr(depth);
+        emit(", ");
+        gen_order("3");
+        emit("), 1");
+        break;
+    case 5:
+        emit("(__atomic_load_n(&pi, 2) == __builtin_thread_pointer()");
+        break;
+    default: {
+        static const char *const objects[] = { "ga", "gal", "gae", "sa.s", "*pga", "gt" };
+
+        emit("(");
+        emit(PICK(objects));
+        emit(wrong() ? " += " : " = ");
+        gen_iexpr(depth);
+        break;
+    }
+    }
+    emit(")");
+}
+
 /* An expression meant to have integer type. */
 static void gen_iexpr(unsigned depth)
 {
@@ -260,7 +356,10 @@ static void gen_iexpr(unsigned depth)
         emit(wrong() ? PICK(float_names) : PICK(int_names));
         return;
     }
-    switch (below(10)) {
+    switch (below(11)) {
+    case 10:
+        gen_atomic(depth - 1);
+        break;
     case 0:
         emit("(");
         emit(PICK(unops));
@@ -463,7 +562,10 @@ static void gen_prelude(void)
          "float gf; double gd; long double gld; struct S st, *ps; int *pi; char *pc;\n"
          "void *pv; const char *cs = \"str\"; int arr[4]; int m2[2][3]; int **pp;\n"
          "int f(int); double g(int, ...);\n"
-         "int li, pa; long double ld; /* hidden in f() by its own */\n");
+         "int li, pa; long double ld; /* hidden in f() by its own */\n"
+         "_Atomic int ga; static _Atomic unsigned long gal = 1; _Atomic enum E gae;\n"
+         "_Atomic int *pga; struct SA { int n; _Atomic short s; } sa = { .s = 2 };\n"
+         "_Thread_local int gt; static _Thread_local _Atomic int gts = 3;\n");
 }
 
 static void gen_initializer(unsigned depth, int braced_ok)
@@ -505,10 +607,16 @@ static void gen_global(unsigned k)
         emit("];\n");
         return;
     case 2:
-        emit("static ");
+        emit(below(3) == 0 ? "static _Thread_local " : "static ");
         break;
     case 3:
-        emit("extern ");
+        emit(below(3) == 0 ? "extern _Thread_local " : "extern ");
+        break;
+    case 4:
+        if (below(4) == 0) {
+            emit(wrong() ? "__asm__(L\"nop\");\n" : "__asm__(\"nop\");\n");
+            return;
+        }
         break;
     default:
         break;
@@ -655,6 +763,7 @@ static const char *const frags[] = {
     " int ", " struct S ", " (void *)", " sizeof ", " : 3", " case 1: ", " goto L; ",
     " 2147483647 + 1 ", " 1 << 40 ", " (char)1e9 ", " const ", " static ", " extern ",
     " _Alignas(3) ", " __attribute__((packed)) ", " [-1] ", " = { [5] = 1 } ", " \"s\" ",
+    " _Atomic ", " _Thread_local ", " __atomic_load_n(&x, 2) ", " __asm__(\"nop\"); ",
     " &", " *", " _Generic(1, int: 2) ", " (struct S){0} ", " return; ", " break; "
 };
 

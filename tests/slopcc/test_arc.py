@@ -17,6 +17,7 @@ All runs on sloparc and on its UBSan trap build sloparc-ubsan.
 """
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -104,10 +105,19 @@ def build_archives():
     if not LIBS:
         fail("build archives", "SLOPARC_LIBS is empty")
         return
-    p = subprocess.run([MAKE] + LIBS, cwd=ROOT, env=make_env(), stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, timeout=3600)
-    if p.returncode != 0:
-        fail("build archives", "make failed:\n" + p.stdout.decode("utf-8", "replace")[-3000:])
+    # They are built already, as prerequisites of sloparc-test: building them here would race
+    # with the make that runs this test beside other suites.
+    db = subprocess.run([MAKE, "-pq"], cwd=ROOT, env=make_env(), stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, timeout=600)
+    rules = re.findall(r"^sloparc-test: (.*)$", db.stdout.decode("utf-8", "replace"), re.M)
+    missing = set(LIBS) - {w for r in rules for w in r.split()}
+    if missing:
+        fail("build archives", "not prerequisites of the Makefile's sloparc-test: "
+             + " ".join(sorted(missing)))
+        return
+    missing = [x for x in LIBS if not os.path.isfile(os.path.join(ROOT, x))]
+    if missing:
+        fail("build archives", "not built: " + " ".join(missing))
         return
     dry = subprocess.run([MAKE, "-n", "-B"] + LIBS, cwd=ROOT, env=make_env(),
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)

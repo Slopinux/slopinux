@@ -44,11 +44,12 @@ BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "sl
 CASES = os.path.join("tests", "slopcc", "sema")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "sema-cases")
 TIMEOUT = 300
-USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
          "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 DEPTH = 1024
 
@@ -211,8 +212,8 @@ def generated(binary):
     ok_types = "var 2 v: int [external, static, definition]\n  init @0: int\n    int 7: int = 7\n"
     expect("no mode", [ok_c], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("-fsyntax-only", ["-fsyntax-only", ok_c], 0, out="", err="")
@@ -225,6 +226,12 @@ def generated(binary):
            err="slopcc: --dump-types and --dump-tree cannot be combined\n" + USAGE)
     expect("-P with --dump-types", ["--dump-types", "-P", ok_c], 2,
            err="slopcc: -P is only valid with -E\n" + USAGE)
+    # only -E reads assembly source, even where the file would also pass as C (D-201)
+    ok_s = os.path.join(d, "ok.S")
+    write(ok_s, "int v;\n")
+    for mode in ("-fsyntax-only", "--dump-types"):
+        expect("%s of a .S file" % mode, [mode, ok_s], 2, out="",
+               err="slopcc: only -E reads assembly source (.S): %s\n" % ok_s + USAGE)
     expect("no input", ["-fsyntax-only"], 2, err="slopcc: no input file\n" + USAGE)
     expect("-D", ["--dump-types", "-DV=8", source("d", "int v = V;\n")], 0,
            out="var 1 v: int [external, static, definition]\n  init @0: int\n    int 8: int = 8\n",
@@ -387,7 +394,7 @@ def main():
         print("slopcc-sema-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
     print("slopcc-sema-test: PASS (%d checks: %d analysed-tree cases, %d constraint cases, %d "
-          "valid programs, %d owner-decided differences from GCC and the generated cases, "
+          "valid programs, %d recorded differences from GCC and the generated cases, "
           "each on slopcc and slopcc-ubsan)" % (checks, ntypes, len(cases), len(good), len(diff)))
     return 0
 

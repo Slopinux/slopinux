@@ -8,7 +8,8 @@ unit, so a new one (slopcc's, the generator's or GCC's) stops the suite.
 
 This replaces the fuzzer's run() by scripted results, so no compiler is run: it checks
 the decision alone, for a listed program, an unlisted one, a listed program number under
-another seed, a listed program the check build does not agree on, and agreement.
+another seed, a listed program the check build does not agree on, and agreement. The
+fuzzer's own table is empty, so the test puts one program into it.
 
 Usage: codegen_fuzz_selftest.py
 """
@@ -39,6 +40,7 @@ def main():
     failures = 0
     with tempfile.TemporaryDirectory() as scratch:
         F.SCRATCH = scratch
+        F.KNOWN_GCC_O2 = {(14, 629): "listed by the self-test"}
         cases = [
             # seed, program, slopcc output, GCC -O2 output, check output, passes
             ("unlisted program", 3, 5, "p5=1\n", "p5=2\n", "p5=1\n", False),

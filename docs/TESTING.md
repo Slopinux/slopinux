@@ -55,7 +55,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
-  `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
+  `/proc/PID/stat` is skipped; the race is created deterministically with its own child),
+  `slopbox-find-race-test` (a victim tree with long-named directories is renamed away and
+  linked to a protected tree after find starts; find must not print the protected-only
+  name; issue #134) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
   `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
   follows a new service record and kills `sloplogd` mid-run: before PID 1 restarts the
@@ -403,9 +406,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 227-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 248-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
-  dispatcher uses `argv[0]`.
+  dispatcher uses `argv[0]`. `make run-test-slopbox-find-race` (part of `make run-tests`)
+  boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
+  `slopbox-find-race-test` as PID 1 and `slopbox` at `/bin/slopbox`; it also runs the
+  issue #134 swapped-directory race in the guest.
 - `make slopfetch-test` (part of `make check`) — 47 host checks for the second
   test program: `--help`, `--version`, an unknown option, plain/color output, a
   pipe defaulting to no color, pseudo-terminal default color, `NO_COLOR=1`,
@@ -498,11 +504,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
-  `tests/slopcc/cases/*.c.in` through `slopcc -E` and its UBSan trap build
+  `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-201) through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), reads the output of every accepted case
-  back (its `-E` output preprocessed again must give the same tokens), checks that the
+  back (its `-E` output preprocessed again must give the same tokens), compares the lines
+  of every accepted `*.S` case with `$(CC) -E -P`, checks that the
   `-E` output of the `trigraph-splice` and `trigraph-file-name` cases (the latter has every
   trigraph a line splice can leave in a `#line` file name and `__FILE__`) preprocessed again
   by slopcc and by `$(CC) -E` with the build's `CFLAGS` keeps every literal's value and the
@@ -515,16 +522,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   replacement-list overflow guard cannot be reached, docs/slopcc/README.md §4) and a FIFO and a
   directory as include files. docs/slopcc/README.md §6 maps every paragraph of C17 6.10 to its
   cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
-  every ELF-audit stamp gives the compile command of every C object of every audited
+  every ELF-audit stamp gives the compile command of every C and `.S` object of every audited
   binary; each source is preprocessed by `$(CC) -E` with that command's options and
   by `slopcc -E` with its `-I`/`-D`/`-U` options, and the token sequences must be
-  equal (white space and line markers ignored). It fails if a C source of a component
-  is compiled by no audited binary (four listed exceptions), or if there are fewer
+  equal (white space and line markers ignored); a `.S` file must also give the same object,
+  byte for byte, after `slopcc -E -P` as without it. It fails if a C or `.S` source of a
+  component is compiled by no audited binary (five listed exceptions), or if there are fewer
   runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
   in-process): interface checks (nesting limit of the push functions, the expansion
   limit with a 1 GiB arena), the sources unchanged without error, then 12,000
   generated inputs (token soup, splices that leave a trigraph in a literal, runaway
-  expansions, deep nesting, mutated sources)
+  expansions, deep nesting, mutated sources; half of the token soup is assembly source)
   under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
   when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
   their number equals the error count, a 30 s per-input budget, that the `-E` output
@@ -544,7 +552,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
   diagnostics (`.err`, status 1), every malformed translation unit of
   `tests/slopcc/parse/malformed.cases` against its exact diagnostics (status 1, no
-  output), and generated cases: the parse mode's command line, `-o`, and every parser
+  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-201), `-o`, and every parser
   limit (nesting of expressions, statements, declarators, parameter lists,
   initializers and struct definitions; expression and type tree depth; parameters,
   arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
@@ -556,18 +564,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   a cycle of calls does not pass through a counted nesting level (docs/slopcc/README.md §5,
   Limits).
   `slopcc-parse` parses every C source of every component and test program with the
-  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff`, plus
-  the four sources no audited binary compiles, with their own options); every run must
-  exit 0 without diagnostics, no "not supported yet" diagnostic is allowed, and the
-  run count has the floor `MIN_RUNS` + 4. GCC is the oracle for the declarations: the
-  type slopcc read for every file-scope declaration and typedef and every member of a
-  file-scope tagged struct or union is written back as C and checked with
-  `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))` on the
-  preprocessed source, so qualifiers and array element types are compared too;
+  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff` without the
+  assembly sources, plus the four C sources no audited binary compiles, with their own
+  options); every run must exit 0 without diagnostics, no "not supported yet" diagnostic is
+  allowed, and the run count has the floor `MIN_RUNS` + 4, less the assembly runs left out.
+  GCC is the oracle for the declarations: the type slopcc read for every file-scope
+  declaration and typedef and every member of a file-scope tagged struct or union is written
+  back as C and checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME)
+  *, CTYPE *))` on the preprocessed source, so qualifiers and array element types are
+  compared too;
   anonymous structs are reached through their typedef or parent (at least
   `MIN_ORACLE` checks; every declaration the oracle cannot check is counted by class
   and printed). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
-  preprocessor and parser in-process): the sources unchanged without error, then
+  preprocessor and parser in-process): the C sources unchanged without error, then
   12,000 generated inputs (grammar-directed random programs, a quarter of them damaged;
   C token soup with deep nesting; mutated sources) under a 64 MiB arena, checking that
   `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every
@@ -584,14 +593,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   and §9) — slopcc's semantic analysis. `slopcc-sema-test` runs every
   `tests/slopcc/sema/*.c.in` through `slopcc --dump-types` and `slopcc-ubsan` against the
   exact analysed tree (`.types`), every case of `sema/constraints.cases` against its exact
-  diagnostics (status 1), and generated cases: command line, `-o`, the 1024-level
+  diagnostics (status 1), and generated cases: command line (a `.S` file is refused), `-o`, the 1024-level
   aggregate nesting limit, size overflows, and every input-controlled sequence the
   analysis walks with 200,000 items (cases, case and label runs, `else if` arms,
   labels and gotos, typedef chains, redeclarations, statements, tentative definitions,
   initializer elements; 50,000 overriding initializers in scattered order) or at the
   parser's lower limit (16,384 enumerators and members, 1024 parameters). `slopcc-sema` analyses every C source of every
-  component and test program with its build's options (the `slopcc-diff` runs plus the
-  four `NOT_BUILT` sources), requiring no diagnostic and no node typed `<error>` or
+  component and test program with its build's options (the `slopcc-diff` runs without
+  those of `.S` files, plus the four C sources of `NOT_BUILT`), requiring no diagnostic and no node typed `<error>` or
   `<none>` in the dump (a listed exception would have to give exactly its listed
   diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
   checks on the preprocessed sources the layout of every file-scope struct and union
@@ -624,7 +633,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   does not compare is counted in its output: values GCC gives a bit-field type of its
   own (docs/slopcc/README.md §9) and layout items of anonymous tags no file-scope name reaches.
   `slopcc-sema-fuzz` runs `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser,
-  analysis and dump in-process): the sources unchanged without error, then 12,000
+  analysis and dump in-process): the C sources unchanged without error, then 12,000
   generated inputs (two thirds type-directed random programs, every other one with a
   deliberately ill-typed choice in about one place in twelve; one third mutated sources)
   under a 64 MiB arena, with the checks of `slopcc-parse-fuzz`; a hang fails by
@@ -635,7 +644,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   floating conversion in a constant expression, a static initializer that 6.6 does not
   make constant but GCC folds), where the owner decided against GCC (D-095 items 20 and
   22) or GCC is stricter than C17 (an integer constant expression with an out-of-range
-  conversion in an operand that is not evaluated); those are counted by class in its
+  conversion, or an undefined shift under a unary operator, in an operand that is not
+  evaluated); those are counted by class in its
   output.
 - `make slopcc-run-test`, `make slopcc-codegen-test`, `make slopcc-codegen-fuzz`, `make
   slopcc-codegen-sources` (all part of `make check`; Stage 8 #14d, D-140,
@@ -643,7 +653,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-run-test` builds every program of `tests/slopcc/run/` twice, by `slopcc -S`
   (slopcc-ubsan must give the same text) with GNU `as`, and by GCC with the project's
   CFLAGS, links both against sloplibc and passes both through the ELF audit; both must
-  print exactly `NAME.out` and exit with the status its first line states. `abi.c.in`
+  print exactly `NAME.out` and exit with the status its first line states. Every child runs
+  with core-size limit 0, and a program that does not end in 120 s is reported as timed out,
+  not with a status (`tests/slopcc/childrun.py`; a self-test, `test_run_selftest.py`, checks
+  both). `abi.c.in`
   calls and is called by `abi.gcc.c.in`, always compiled by GCC: 1 to 12 arguments of
   every integer and pointer type, extension of narrow arguments and return values,
   callee-saved registers, and the stack alignment at calls, read directly by functions
@@ -654,15 +667,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
   `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
   creates no output file and leaves an existing one alone), the driver (default output
-  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
-  name, unwritable output, a symbolic link, a write error part way through under
-  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
-  observable choices of D-140 ("choices") and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
+  name and directory, `-o`, `-o -`, the output equal to the input by any
+  name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
+  `RLIMIT_FSIZE`), `-c` (D-145 choice 2: the object equal to slopas's of the `-S` output,
+  the slopas of slopcc's own directory through a symbolic link, `PATH` and a relative name
+  with another slopas in reach, a missing, not executable, failing, killed and silent
+  slopas, each leaving an existing output as it was and no new file, `SIGCHLD` ignored, the
+  refusals), the frame limit (found before anything reaches a pipe), the agent's
+  observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
   `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
   100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
-  run of the `slopcc-diff` set with `slopcc -S` and its real options: each must compile
-  (same text from both builds, accepted by GNU `as`) or be refused with "not supported
+  run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
+  with `slopcc -S` and its real options: each must compile
+  (same text from both builds, accepted by GNU `as`, and `slopcc -c` giving byte for byte
+  the object slopas makes of it) or be refused with "not supported
   yet" only; the refusals are counted by reason. Since 14e (D-143, docs/slopcc/README.md
   §13) the run tests include `float`, `floatabi` (with `floatabi.gcc.c.in`: floating
   arguments and results in both directions), `floatinit` and `libcfloat` (sloplibc's
@@ -672,15 +691,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   values reach the output only through a hash of their bits in which every NaN counts
   as one value (zeros keep their sign), a division by zero and an out-of-range
   conversion to an integer type are guarded against, `signbit` is asked only of
-  values that are not NaNs, and a subtraction whose left operand is a constant
-  expression goes through a helper with a volatile object (GCC 16.2.1 turns `0.0 - x`
-  into `-x`, which gives the wrong zero). When slopcc and GCC `-O2` differ, the unit is
+  values that are not NaNs, and GCC runs with `-frounding-math` (without it GCC 16.2.1
+  turns `0.0 - x` and `0.0 + -x` into `-x`, which gives the wrong zero; D-143 choice 13;
+  `float` checks these forms with the sign stated in the test). When slopcc and GCC `-O2` differ, the unit is
   built again by GCC `-O0` with the undefined-behaviour sanitizer trapping: if it agrees
   with slopcc in every line and every differing program is in the fuzzer's table of
-  known GCC `-O2` disagreements (seed 14 programs 629 and 4570, a Rosetta-only
-  allowance: both differ under Rosetta and agree on native x86_64 with the same GCC
-  16.2.1), the unit passes and they are printed; any other disagreement fails it
-  (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
+  known GCC `-O2` disagreements (empty since 2026-12-19), the unit passes and they are
+  printed; any other disagreement fails it (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
   checks that rule with scripted results.
 - `make slopcc-float-consts` (part of `make check`; Stage 8 #14e, D-143,
   docs/slopcc/README.md §13) — slopcc's exact floating constant expressions against
@@ -714,7 +731,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   zero divisor faulting in a child process), `gnubuiltins` (with every constant copy
   size from 0 to 17 at odd alignments), `variadic`, `structval` and `asm`, and
   `slopcc-codegen-fuzz` an ABI section per program (structures by value, variadic
-  calls, `__int128`). Locally on the arm64 Mac,
+  calls, `__int128`). For the thread features (D-200) the run tests gain `atomics` (every
+  `__atomic_*` builtin, width and accepted order, then four contending threads, two of them
+  in GCC's code), `threadabi` (thread-local and atomic objects in calls, builtins and
+  `__asm__`, and `__asm__` outside functions) and `trap`; `slopcc-codegen-test` the exact
+  instruction of every builtin, width and order; and the fuzzer an atomic section per
+  program. A missing `lock` before `cmpxchg` shows only in the instruction check when the
+  x86-64 code is emulated. Locally on the arm64 Mac,
   libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
   slopcc builds give exactly the GCC build's output.
 - `make slopas-test`, `make slopas-diff`, `make slopas-fuzz` (all part of `make check`;
@@ -756,11 +779,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   relocation model and a second link, runs the linked programs that only compute and
   exit next to the same link made by GNU ld (a case's result must not depend on an
   address, since the two layouts differ; without running, GNU ld must also have linked
-  the same archive members and defined the same global symbols; a GNU-linked program
+  the same archive members and defined the same global symbols, and the same `PT_TLS` and
+  thread-local offsets; a GNU-linked program
   that cannot run here, under Rosetta one whose writable segment holds only `.bss`, is
   a counted `SKIP` naming the case, and only CI compares that run; as root the
-  unreadable-input case is a counted `SKIP` for both tools, 619 checks and 2 skipped
-  instead of 621), and adds generated malformed objects and
+  unreadable-input case is a counted `SKIP` for both tools, 831 checks and 2 skipped
+  instead of 833), and adds generated malformed objects and
   archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases (among them
   output or map naming an input or each other, a write failing under a file-size limit,
   and a time bound on archive rescans); all on
@@ -809,13 +833,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
   every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
   object) and compares each object with the GCC build's: global symbols and their
-  kinds, undefined symbols, the sizes of global and block-scope static objects,
+  kinds, undefined symbols (the one `memset` call GCC adds is listed in `GCC_CALLS`), the
+  sizes of global and block-scope static objects, thread-local ones included,
   file-scope statics by section kind and size, the initial contents of named objects
   (`.bss` as zeros, over both sides' names) with relocation targets resolved,
   local functions each accounted for; the archives' members and per-member indexes;
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
-  runs it on 16 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
+  runs it on 23 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
   difference each and requires a FAIL naming it (and no traceback).
   `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
   twice from clean directories and compares `start.o`, both libraries, both programs
@@ -1675,8 +1700,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-four: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
+  `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,

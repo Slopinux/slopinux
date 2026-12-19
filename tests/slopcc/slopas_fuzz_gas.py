@@ -9,11 +9,14 @@ instruction table (slopcc/astab.c, read as text): every row is used in turn, wit
 operands of its classes in every size the row allows -- registers including the ones
 that need REX (r8-r15, spl-dil, xmm8-xmm15), memory in every addressing form (base,
 base+disp8, base+disp32, rsp/r12 and rbp/r13 bases, base+index*scale, index*scale
-without base, absolute, RIP-relative, symbolic displacements), immediates at the
+without base, absolute, RIP-relative, symbolic displacements, with the %fs override and
+with @tpoff), `lock` where the instruction allows it, @gottpoff loads, immediates at the
 edges of every size class and symbolic ones -- mixed with labels, local and numeric
 labels, jumps over random distances (relaxation), calls, alignment with and without
 fill and maximum skip, data directives with symbols and label differences, several
-sections, .set, .comm, .local, .globl, .weak and visibility.
+sections (thread-local ones too, and mergeable ones that end inside an entry), .set (also
+written with `=`) with and without an offset, .comm, .local, .globl, .weak, visibility and
+comments after statements.
 
 Each program is assembled by GNU as and by slopas; the objects must match
 (tests/slopcc/as_elf.py). The report gives the table rows and addressing forms the
@@ -59,6 +62,12 @@ IMM = {"b": (-128, 255), "w": (-32768, 65535), "l": (-2 ** 31, 2 ** 32 - 1),
        "q": (-2 ** 31, 2 ** 31 - 1)}
 
 
+TLS = ["tloc", "tglob", "text", "tweak", "talias", ".Lt0", "tloc4", ".Ltg4", ".Ltext8"]
+# what `lock` may precede when the destination is memory (SDM, "LOCK")
+LOCK = ["adc", "add", "and", "btc", "btr", "bts", "cmpxchg", "dec", "inc", "neg", "not",
+        "or", "sbb", "sub", "xadd", "xchg", "xor"]
+
+
 class Gen:
     def __init__(self, rnd):
         self.r = rnd
@@ -68,6 +77,7 @@ class Gen:
         self.nlabel = 0
         self.long_names = 0
         self.long_lines = 0
+        self.lea = None  # the size of the lea being written (no %fs; @tpoff only with q)
 
     def edge(self, lo, hi):
         r = self.r
@@ -80,7 +90,7 @@ class Gen:
         return max(lo, min(hi, v))
 
     def sym(self):
-        return self.r.choice(["ext", "ext2", "gfun", "lfun", "gobj", "wk"])
+        return self.r.choice(["ext", "ext2", "gfun", "lfun", "gobj", "wk", "lcs1", ".Lext8"])
 
     def disp_expr(self):
         r = self.r
@@ -93,8 +103,29 @@ class Gen:
             return ".Ld%d" % r.randrange(3)
         return None
 
+    def tpoff(self):
+        self.forms.add("tpoff")
+        return "%s@tpoff%s" % (self.r.choice(TLS), self.r.choice(["", "", "+4", "-129"]))
+
+    def fs_mem(self):
+        """A thread-local access: %fs: with an absolute address or registers."""
+        r = self.r
+        self.forms.add("fs")
+        d = r.choice(["0", str(r.randint(-200, 200)), self.tpoff()])
+        k = r.randrange(4)
+        if k == 0:
+            return "%%fs:%s(%s)" % (d, r.choice(BASES))
+        if k == 1:
+            return "%%fs:%s(%s,%s,%d)" % (d, r.choice(BASES), r.choice(INDEXES),
+                                          r.choice([1, 2, 4, 8]))
+        return "%fs:" + d
+
     def mem(self):
         r = self.r
+        if self.lea is None and r.random() < 0.1:
+            return self.fs_mem()
+        if self.lea in (None, "q") and r.random() < 0.03:
+            return "%s(%s)" % (self.tpoff(), r.choice(BASES))
         k = r.randrange(10)
         if k == 0:
             self.forms.add("rip")
@@ -144,9 +175,14 @@ class Gen:
             return "$%d" % r.choice([2 ** 31, -2 ** 31 - 1, 2 ** 63 - 1, -2 ** 63,
                                      r.randint(2 ** 32, 2 ** 62)])
         lo, hi = IMM[size]
+        if size == "q" and r.random() < 0.03:
+            return "$" + self.tpoff()
         if size in "lq" and r.random() < 0.15:
             self.forms.add("imm-symbol")
             return "$" + r.choice([self.sym(), "gobj+4", ".Ld0", ".Lb0-.La0", ".LCs"])
+        if r.random() < 0.1:
+            self.forms.add("imm-L")
+            return "$%dL" % self.edge(lo, hi)
         return "$%d" % self.edge(lo, hi)
 
     def operand(self, cls, size):
@@ -208,7 +244,13 @@ class Gen:
         classes = [c for c in ops.split(",") if c]
         if classes == ["rel"]:
             return None  # jumps and calls are made by jumps()
+        self.lea = size if name == "lea" else None
         operands = [self.operand(c, size) for c in classes]
+        self.lea = None
+        if name in LOCK and r.random() < 0.5 and \
+                ("%" not in operands[-1][:1] or operands[-1].startswith("%fs:")):
+            self.forms.add("lock")
+            mn = "lock " + mn
         if name in ("movs", "stos") and r.random() < 0.5:
             mn = "rep " + mn
         self.rows.add(k)
@@ -274,6 +316,12 @@ class Gen:
             elif c == 17:
                 out.append("\t.long\t.Lb0-.La0")
             else:
+                if r.random() < 0.2:
+                    self.forms.add("gottpoff")
+                    out.append("\t%s\t%s@gottpoff%s(%%rip), %s" % (
+                        r.choice(["movq", "addq", "mov"]), r.choice(TLS),
+                        r.choice(["", "+8"]), r.choice(R64)))
+                    continue
                 out.append("\t" + r.choice(["movl\t$.Lb0-.La0, %eax", "addq\t$.Lb0-.La0, %rax",
                                              "leaq\t.Lb0-.La0(%rax), %rcx",
                                              "pushq\t$.Lb0-.La0", "imulq\t$.Lb0-.La0, %rcx, %rdx"]))
@@ -320,6 +368,15 @@ class Gen:
                 "\t.local\tlcm", "\t.comm\tlcm,%d,%d" % (r.randint(1, 64), 2 ** r.randrange(6)),
                 "\t.comm\tgcm,%d,%d" % (r.randint(1, 64), 2 ** r.randrange(6)),
                 "\t.set\tal1, gobj", "\t.set\tal2, lfun",
+                "\t.section\t.tbss,\"awT\",@nobits", "\t.align\t%d" % 2 ** r.randrange(6),
+                "tloc:", "\t.zero\t%d" % r.randint(1, 40), ".Lt0:", "\t.zero\t4",
+                "\t.section\t.tdata,\"awT\",@progbits", "\t.globl\ttglob",
+                "\t.type\ttglob, @%s" % r.choice(["object", "notype"]), "tglob:",
+                "\t.quad\text", "\t.size\ttglob, 8", "\t.weak\ttweak", "tweak:", "\t.byte\t1",
+                "\t.set\ttalias, tglob", "\t.set\ttloc4, tloc+4", "\t.set\t.Ltg4, tglob+4",
+                "\t.set\t.Ltext8, text+8", "\t.set\tlcs1, .LCs+1", "\t.set\t.Lext8, ext2+8",
+                "\t.pushsection\t.rodata", "\t.quad\t%s@dtpoff, 1" % r.choice(TLS),
+                "\t.popsection", "\t.byte\t2",
                 "\t.section\t.text.unlikely,\"ax\",@progbits", ".Lcold:", "\tud2",
                 "\tjmp\t.Lj1", "\t.section\t.note.GNU-stack,\"\",@progbits"]
         if r.random() < 0.3:
@@ -330,6 +387,17 @@ class Gen:
             out.insert(3, "\t.weak\tuw%d" % w)
             if r.random() < 0.5:
                 out.insert(4, "\t.type\tuw%d, @%s" % (w, r.choice(["function", "object"])))
+        # a mergeable section that does not end at a multiple of its entry size (GNU as
+        # fills it up)
+        if r.random() < 0.3:
+            out += ["\t.section\t.rodata.cst%d,\"aM\",@progbits,%d" % ((r.choice([4, 8, 16]),) * 2),
+                    "\t%s\t1" % r.choice([".byte", ".value", ".long", ".quad"])]
+        # the other spelling of .set, and comments after a statement
+        for i, line in enumerate(out):
+            if line.startswith("\t.set\t") and r.random() < 0.5:
+                out[i] = line[6:].replace(",", " =", 1)
+            if r.random() < 0.1:
+                out[i] += r.choice([" # c", "\t# c, (%rax)", "# \"c"])
         return "\n".join(out) + "\n", k
 
 
@@ -378,7 +446,8 @@ def main():
                     print("slopas-fuzz: FAIL: program %d (%s): %s" % (num, keep, problem))
     missing_rows = [i for i in range(len(ROWS)) if i not in gen.rows and ROWS[i][2] != "rel"]
     forms = ["register", "base", "disp8", "disp32", "disp-symbol", "base-index",
-             "base-rsp-r12", "base-rbp-r13", "index-no-base", "absolute", "rip", "imm-symbol"]
+             "base-rsp-r12", "base-rbp-r13", "index-no-base", "absolute", "rip", "imm-symbol",
+             "imm-L", "fs", "tpoff", "gottpoff", "lock"]
     missing_forms = [f for f in forms if f not in gen.forms]
     nrel = sum(1 for x in ROWS if x[2] == "rel")
     print("slopas-fuzz: %d programs compared with GNU as: %d the same (%d bytes of code and "

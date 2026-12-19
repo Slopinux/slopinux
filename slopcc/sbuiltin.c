@@ -13,6 +13,11 @@
  * __builtin_clz* and __builtin_ctz* of a constant into an integer constant expression;
  * C17 does not require that and no source needs it, so slopcc does not (owner decision
  * of 2026-12-06, docs/slopcc/README.md §1 item 14).
+ *
+ * The __atomic_* builtins take what the sources give them (D-200): an unqualified object
+ * of an integer type of 1, 2, 4 or 8 bytes or, except for add and sub, of pointer type,
+ * and constant memory orders. GCC accepts more and only warns about an order that is
+ * not valid for the operation.
  */
 
 #include "sema.h"
@@ -179,6 +184,175 @@ static struct node *offsetof_call(struct sema *s, struct node *n)
     return n;
 }
 
+/* ------------------------------------------------------------ __atomic_* */
+
+/* The values of GCC's __ATOMIC_* macros (directive.c). */
+enum { MO_RELAXED, MO_CONSUME, MO_ACQUIRE, MO_RELEASE, MO_ACQ_REL, MO_SEQ_CST };
+
+static const char *order_name(int order)
+{
+    static const char *const names[] = {
+        "__ATOMIC_RELAXED", "__ATOMIC_CONSUME", "__ATOMIC_ACQUIRE", "__ATOMIC_RELEASE",
+        "__ATOMIC_ACQ_REL", "__ATOMIC_SEQ_CST"
+    };
+
+    return names[order];
+}
+
+/* Analyses *link, argument i of n, as an integer constant expression: 0 and its value,
+ * or -1 after an error. */
+static int constant_arg(struct sema *s, struct node *n, struct node **link, unsigned i,
+                        struct cint *v)
+{
+    char what[64];
+
+    (void)snprintf(what, sizeof what, "argument %u of '%s'", i, n->name->name);
+    *link = rexpr(s, *link);
+    return const_int(s, *link, what, v);
+}
+
+#define ORDER(o) (1u << (o))
+#define ANY_ORDER ((1u << (MO_SEQ_CST + 1)) - 1)
+
+/*
+ * The memory order *link, argument i of n: a constant, and one of the orders in the
+ * bit set `valid` (GCC's documentation of each builtin). The order, or -1.
+ */
+static int valid_order(struct sema *s, struct node *n, struct node **link, unsigned i,
+                       unsigned valid)
+{
+    struct cint v;
+    int order;
+
+    if (constant_arg(s, n, link, i, &v) < 0)
+        return -1;
+    if (v.hi != 0 || v.lo > MO_SEQ_CST) {
+        serr(s, *link, "argument %u of '%s' is not a memory order (__ATOMIC_RELAXED to "
+             "__ATOMIC_SEQ_CST)", i, n->name->name);
+        return -1;
+    }
+    order = (int)v.lo;
+    if (!(valid >> order & 1)) {
+        serr(s, *link, "memory order %s is not valid for argument %u of '%s'",
+             order_name(order), i, n->name->name);
+        return -1;
+    }
+    return order;
+}
+
+/* The order of argument a of n if slopcc supports it, or -1 after an error. */
+static int supported_order(struct sema *s, const struct node *n, const struct node *a,
+                           int order)
+{
+    char what[96];
+
+    if (order != MO_CONSUME && order != MO_SEQ_CST)
+        return order;
+    (void)snprintf(what, sizeof what, "%s in a call to '%s'", order_name(order), n->name->name);
+    sunsupported(s, a->file, a->line, what);
+    return -1;
+}
+
+static int order_arg(struct sema *s, struct node *n, struct node **link, unsigned i,
+                     unsigned valid)
+{
+    int order = valid_order(s, n, link, i, valid);
+
+    return order < 0 ? -1 : supported_order(s, n, *link, order);
+}
+
+/* The object type of the first argument of n, or NULL after an error. */
+static struct type *atomic_object(struct sema *s, struct node *n, int pointers)
+{
+    const struct type *p;
+    uint64_t size;
+
+    n->a = rexpr(s, n->a);
+    p = n->a->ety;
+    if (is_error(p))
+        return NULL;
+    if (is_pointer(p) && p->base->quals == 0 &&
+        ((is_integer(p->base) && p->base->kind != TY_BOOL && p->base->kind != TY_ENUM &&
+          type_size(p->base, &size) == 0 && size <= 8) ||
+         (pointers && is_pointer(p->base))))
+        return p->base;
+    serr(s, n->a, "argument 1 of '%s' is not a pointer to an unqualified object of %san "
+         "integer type of at most 8 bytes other than _Bool and enum (has '%s')",
+         n->name->name, pointers ? "pointer type or of " : "", type_str(s, p));
+    return NULL;
+}
+
+/* *link, argument i of n, converted to `to` as if by assignment: 0 or -1. */
+static int value_arg(struct sema *s, struct node *n, struct node **link, unsigned i,
+                     struct type *to)
+{
+    char what[80];
+
+    (void)snprintf(what, sizeof what, "converting argument %u of '%s' to", i, n->name->name);
+    *link = assign_conv(s, expr(s, *link), to, what, *link);
+    return is_error((*link)->ety) ? -1 : 0;
+}
+
+static struct node *atomic_call(struct sema *s, struct node *n)
+{
+    const unsigned load = ORDER(MO_RELAXED) | ORDER(MO_CONSUME) | ORDER(MO_ACQUIRE) |
+                          ORDER(MO_SEQ_CST);
+    const unsigned store = ORDER(MO_RELAXED) | ORDER(MO_RELEASE) | ORDER(MO_SEQ_CST);
+    unsigned id = n->builtin;
+    struct type *t = atomic_object(s, n, id != B_ATOMIC_ADD_FETCH && id != B_ATOMIC_SUB_FETCH);
+    struct node **link = &n->a->next;
+    struct cint weak;
+    int success, failure;
+
+    if (t == NULL)
+        return bad(s, n);
+    if (id == B_ATOMIC_LOAD_N) {
+        if (order_arg(s, n, link, 2, load) < 0)
+            return bad(s, n);
+        n->ety = t;
+        return n;
+    }
+    if (id != B_ATOMIC_COMPARE_EXCHANGE_N) {
+        if (value_arg(s, n, link, 2, t) < 0 ||
+            order_arg(s, n, &(*link)->next, 3,
+                      id == B_ATOMIC_STORE_N ? store : ANY_ORDER) < 0)
+            return bad(s, n);
+        n->ety = id == B_ATOMIC_STORE_N ? basic_type(s, TY_VOID) : t;
+        return n;
+    }
+    /* (object, expected, desired, weak, success order, failure order) */
+    if (value_arg(s, n, link, 2, pointer_to(s, t)) < 0)
+        return bad(s, n);
+    link = &(*link)->next;
+    if (value_arg(s, n, link, 3, t) < 0)
+        return bad(s, n);
+    link = &(*link)->next;
+    if (constant_arg(s, n, link, 4, &weak) < 0)
+        return bad(s, n);
+    if (!ci_zero_p(weak)) {
+        sunsupported(s, (*link)->file, (*link)->line, "a weak '__atomic_compare_exchange_n'");
+        return bad(s, n);
+    }
+    link = &(*link)->next;
+    success = order_arg(s, n, link, 5, ANY_ORDER);
+    if (success < 0)
+        return bad(s, n);
+    link = &(*link)->next;
+    failure = valid_order(s, n, link, 6, load);
+    if (failure < 0)
+        return bad(s, n);
+    if (failure == MO_SEQ_CST || /* success is not: it is not supported */
+        (failure != MO_RELAXED && success != MO_ACQUIRE && success != MO_ACQ_REL)) {
+        serr(s, *link, "the failure memory order of '%s' is stronger than the success order",
+             n->name->name);
+        return bad(s, n);
+    }
+    if (supported_order(s, n, *link, failure) < 0)
+        return bad(s, n);
+    n->ety = basic_type(s, TY_BOOL);
+    return n;
+}
+
 static int result_kind(unsigned id)
 {
     switch (id) {
@@ -224,6 +398,10 @@ struct node *builtin_call(struct sema *s, struct node *n)
         if (!is_complete(n->type) || n->type->kind == TY_ARRAY) {
             serr(s, n, "'va_arg' of type '%s', not a complete non-array object type",
                  type_str(s, n->type));
+            return bad(s, n);
+        }
+        if (n->type->quals & Q_ATOMIC) {
+            sunsupported(s, n->file, n->line, "'va_arg' of an _Atomic type");
             return bad(s, n);
         }
         if (promotable(n->type)) {
@@ -299,7 +477,7 @@ struct node *builtin_call(struct sema *s, struct node *n)
             return bad(s, n);
         if (!is_pointer(r->ety) || !is_integer(r->ety->base) ||
             r->ety->base->kind == TY_BOOL || r->ety->base->kind == TY_ENUM ||
-            (r->ety->base->quals & Q_CONST)) {
+            (r->ety->base->quals & (Q_CONST | Q_ATOMIC))) {
             serr(s, r, "argument 3 of '%s' is not a pointer to a non-const integer type other "
                  "than _Bool and enum (has '%s')", n->name->name, type_str(s, r->ety));
             return bad(s, n);
@@ -324,8 +502,14 @@ struct node *builtin_call(struct sema *s, struct node *n)
         }
         return n;
     }
-    case B_UNREACHABLE:
+    case B_UNREACHABLE: case B_TRAP:
         return n;
+    case B_THREAD_POINTER:
+        n->ety = s->void_ptr;
+        return n;
+    case B_ATOMIC_LOAD_N: case B_ATOMIC_STORE_N: case B_ATOMIC_EXCHANGE_N:
+    case B_ATOMIC_COMPARE_EXCHANGE_N: case B_ATOMIC_ADD_FETCH: case B_ATOMIC_SUB_FETCH:
+        return atomic_call(s, n);
     default:
         serr(s, n, "internal error: no semantics for '%s'", n->name->name);
         return bad(s, n);
