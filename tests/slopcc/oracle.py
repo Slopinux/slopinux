@@ -425,7 +425,7 @@ def probes(dump, done, prefix):
         # struct __va_list_tag; in a parameter, __builtin_va_list is the same type.
         rest = rest.replace("pointer to struct __va_list_tag", "__builtin_va_list")
         try:
-            ctype = treetypes.c_type(rest)
+            ctype = pointer_to(rest)  # as in checks(): a pointer keeps the qualifiers
         except (treetypes.Unsupported, ValueError):
             skipped.append("%s %s: %s (type not expressible)" % (word, name, rest))
             continue
@@ -433,11 +433,7 @@ def probes(dump, done, prefix):
         if key in done:
             continue
         done.add(key)
-        if word != "typedef" and ATOMIC.match(rest):
-            # __typeof__ of an atomic object drops _Atomic; its address keeps it
-            expr, ctype = "__typeof__(&%s)" % name, pointer_to(rest)
-        else:
-            expr = name if word == "typedef" else "__typeof__(%s)" % name
+        expr = "%s *" % name if word == "typedef" else "__typeof__(%s) *" % name
         asserts.append("_Static_assert(__builtin_types_compatible_p(%s, %s), \"slopcc type of %s\");"
                        % (expr, ctype, name))
         checks += 1
