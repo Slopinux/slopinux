@@ -831,7 +831,8 @@ reserved for the compiler; D-113 explains).*
   named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
   is listed under "the agent's choices, awaiting the owners". Updated in the fix round
   after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
-  items 23 to 35 added. Items 36 to 42 were added on 2026-12-19 with thread-local
+  items 23 to 35 added. Item 43 was added on 2026-12-19 after the maintainer's review.
+  Items 36 to 42 were added on 2026-12-19 with thread-local
   storage (D-200), which changes item 17's list and item 14's
   `_GLOBAL_OFFSET_TABLE_` (item 41). Item 10's rescan condition was corrected for issue #224
   (2026-12-17).
@@ -1071,6 +1072,18 @@ reserved for the compiler; D-113 explains).*
       `tls-empty-tdata-aligned`, `tls-empty-tbss-aligned`).
       Alternatives: no segment when both sections are empty; ignore an empty section's
       alignment.
+
+  Added 2026-12-19 after the maintainer's review:
+
+  43. **The entry point must lie inside the executable segment** (the agent's choice
+      following the maintainer's review of 2026-12-19, awaiting the owners): `_start` in a
+      `.text` input section (item 13) may still be a label at the end of the last one,
+      one byte past the segment; such a link is refused. The segment is the output's
+      `.text`, which has no NOBITS part, so `p_filesz` and `p_memsz` are equal and either
+      is the bound. A label at the end of its section with more code after it is accepted:
+      its address is in the segment. Alternative: accept it as GNU ld 2.47 does, which
+      checks no entry address (it also accepts `_start` in data, absolute or common, and
+      without `_start` takes the start of `.text` with a warning; items 13 and 27).
 
   **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
   starts another pass only when linking a member changes `undefs_tail`, that is, adds a

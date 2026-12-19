@@ -3350,6 +3350,19 @@ slopld 321,003 relocations exact, 18,934,786 bytes; GNU ld 163,105 exact, 157,89
 content); `slopld-test` PASS (833 checks, 3 skipped); `slopcc-test` PASS (422);
 `slopcc-diff` PASS (365 runs of 324 sources, 3,609,530 tokens, 4 objects);
 `decisions-check` and `object-deps-test` (690 files) PASS.
+*Maintainer's review fix (2026-12-19, Claude Opus 5.5):* slopld accepted `_start` as a
+label one byte past the last one of the executable segment (`.space 4096` before it: entry
+0x402000, segment 0x401000 to 0x401fff). The entry address must now lie in the segment
+(D-141 item 43; GNU ld accepts such links). 15 new cases; five of them failed before the
+fix. `slopld-fuzz` now also puts `_start` at the end of `.text` and finds the old linker's
+fault. 14c at `1fd09fcb` is merged (`763e5b08`, no conflict). Dev container, one suite at a
+time: `slopld-test` PASS (848 checks, 3 skipped; 132 cases; as root 846 checks, 5
+skipped); `slopld-fuzz` PASS (12,000 inputs, 3,021 links and 2,992 archives accepted, 0
+failures; 400 saved links, 7,960 relocations exact); `slopld-diff` PASS (76 links, 75 with
+a `PT_TLS`, 26 runs identical; slopld 321,032 relocations exact, 18,936,052 bytes);
+`slopcc-sema-test` PASS (836); `slopcc-sema` PASS (365 runs of 324 sources, 8,167 items of
+the sources and 479 of the cases); `decisions-check` and `object-deps-test` (690 files)
+PASS.
 
 **Stage 8 #14 part 9 (slopcc 14i, D-145, [docs/slopcc/README.md](slopcc/README.md) §15):**
 sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone, on branch
