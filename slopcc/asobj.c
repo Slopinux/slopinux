@@ -523,6 +523,11 @@ int as_write_object(struct as *as, unsigned char **outp, size_t *outlen)
 
             unsigned char *q = rd + r * ELF_RELA_SIZE;
 
+            if (rel->sym->elf_index == 0) {
+                as_error_at(as, as->line, "internal error: relocation in %s to the symbol %s, "
+                            "which is not written", sec->name, rel->sym->name);
+                return -1;
+            }
             elf_wr64(q + RA_OFFSET, rel->offset);
             elf_wr64(q + RA_INFO, (uint64_t)rel->sym->elf_index << 32 | rel->type);
             elf_wr64(q + RA_ADDEND, (uint64_t)rel->addend);
