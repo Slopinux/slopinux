@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
@@ -22,10 +23,22 @@ static void run_shell(int slave)
 {
     char *args[] = {"slopsh", NULL};
     char *env[] = {"PATH=/bin", "TERM=slopterm", "HOME=/", "USER=nobody", NULL};
+    char home[4102], user[264];
+    if (getuid() != 65534) {
+        struct passwd *pw = getpwuid(getuid());
+        if (!pw || pw->pw_dir[0] != '/')
+            _exit(126);
+        int h = snprintf(home, sizeof home, "HOME=%s", pw->pw_dir);
+        int u = snprintf(user, sizeof user, "USER=%s", pw->pw_name);
+        if (h < 0 || (size_t)h >= sizeof home || u < 0 || (size_t)u >= sizeof user)
+            _exit(126);
+        env[2] = home;
+        env[3] = user;
+    }
     sigset_t empty;
     if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || setsid() < 0 ||
         ioctl_int(slave, TIOCSCTTY, 0) || sigemptyset(&empty) ||
-        sigprocmask(SIG_SETMASK, &empty, NULL) || chdir("/"))
+        sigprocmask(SIG_SETMASK, &empty, NULL) || chdir(env[2]+5))
         _exit(126);
     /* The master was opened first so the slave can never be fd 0.
      * Duplicate stdin for stdout/stderr to clear O_CLOEXEC even on fd 1. */

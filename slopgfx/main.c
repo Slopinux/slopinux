@@ -29,6 +29,7 @@
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
+                "       slopgfx login\n"
                 "       slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]\n"
                 "         N: 1 or 2; APP: counter, palette, bars, terminal, fields, files or pad\n"
                 "       slopgfx bench [--kms]\n"
@@ -424,6 +425,10 @@ int main(int argc, char **argv)
         struct session session = default_session;
         session.benchmark = 1;
         session.kms = argc == 3;
+        return desktop_session(&session);
+    }
+    if (!strcmp(argv[1], "login") && argc == 2 && !getuid() && !geteuid()) {
+        struct session session = {.login = 1, .apps = {app_find("terminal")}};
         return desktop_session(&session);
     }
     if (strcmp(argv[1], "desktop") == 0) {

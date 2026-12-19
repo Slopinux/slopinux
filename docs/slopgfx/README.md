@@ -245,6 +245,23 @@ receives a release and frame callback but sends no rectangle or extra
 click. This tests a Linux application in a separate process, not running
 Linux toolkit binaries inside the guest.
 
+## Graphical login
+
+Run `slopgfx login` at the root serial prompt of the dedicated QEMU
+graphics image. In the graphics window type `alice`, Enter, `secret`,
+Enter. The terminal starts as UID 1000 in `/home/alice`. Try `id -u`
+and `pwd`. Esc exits to the original development session.
+
+Enter moves from user to password, then submits. Tab switches fields
+and clears the password. Backspace removes one character. Use the US
+keyboard layout (printable ASCII, 27 username and 128 password bytes).
+An invalid login shows a generic error, delays and exits. Run the command
+again to retry. The greeter accepts no automation or clipboard input.
+
+This image includes public login test fixtures and a root serial shell.
+The prompt tests account handoff; it does not lock the development VM.
+`slopgfx desktop` continues to run the demo as UID 65534.
+
 ## Desktop appearance
 
 The desktop draws a sunset over three mountain ridges at the current

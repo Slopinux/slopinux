@@ -18,6 +18,7 @@ struct session {
     unsigned target;
     int invoke;
     int benchmark;
+    int login;
     int kms;
     const struct gfx_image *viewer;
 };

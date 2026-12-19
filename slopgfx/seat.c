@@ -17,13 +17,9 @@
 #include "ui.h"
 #include "terminal.h"
 #include "viewer.h"
+#include "greeter.h"
 
 /* Linux x86_64 evdev and vt_ioctl(4), D-006. */
-struct event {
-    long sec, usec;
-    unsigned short type, code;
-    int value;
-};
 struct vt_mode {
     unsigned char mode, wait;
     short release, acquire, force;
@@ -409,7 +405,10 @@ static int renderer(int parent, const struct session *session)
             return 1;
         (void)printf("slopgfx: KMS unavailable errno=%d; fallback fbdev (unsynchronised)\n", error);
     }
-    if (setgroups(0, NULL) || setgid(65534) || setuid(65534))
+    if (session->login) {
+        if (greeter_login(&s, keyboard))
+            return 1;
+    } else if (setgroups(0, NULL) || setgid(65534) || setuid(65534))
         return 1;
     if (session->viewer)
         return view_image(parent, keyboard, &s, session->viewer);

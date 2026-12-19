@@ -967,7 +967,10 @@ network drivers are requested (D-100).
   bounded parser and fuzz tests (G2), and text uses an original in-tree bitmap font
   with no font-file parser (G3). A future viewer of untrusted image files still needs
   a security review and more format fuzzing. G4b uses tty1 directly and drops
-  renderer credentials after device setup (D-174); only the supervisor retains root.
+  renderer credentials after device setup (D-174); only the supervisor retains root
+  during the desktop session. The optional `slopgfx login` path first runs
+  a short-lived root prompt and then drops to the verified account instead
+  of the demo UID (D-216, D-217). No SlopUI connection exists during login.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds

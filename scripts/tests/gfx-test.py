@@ -512,7 +512,8 @@ def desktop_test(console, qmp, width, height):
         shapes = {"Ł": [16, 18, 28, 24, 16, 31], "4": [2, 6, 10, 18, 31, 2],
                   "2": [14, 17, 1, 2, 4, 31], "é": [2, 4, 0, 14, 31, 16, 14],
                   "7": [31, 1, 2, 4, 8, 8], "6": [14, 16, 30, 17, 17, 14],
-                  "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30]}
+                  "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30],
+                  "0": [14, 17, 19, 21, 25, 14], "1": [4, 12, 4, 4, 4, 14]}
         deadline = min(console.deadline, time.monotonic()+4)
         while time.monotonic() < deadline:
             qmp.screendump(COUNTER)
@@ -529,6 +530,37 @@ def desktop_test(console, qmp, width, height):
             time.sleep(0.08)
         return False
 
+    for user, password, allowed in (("alice", "wrong", False), ("root", "rootpw", False),
+                                    ("alice", "secret", True)):
+        mark = len(console.output)
+        console.type(b"slopgfx login &\n")
+        check("login opens with the user field focused",
+              snapshot(COUNTER, [(x-175, y-53, (118,235,206))]))
+        type_keys(*user, "ret", *password)
+        check("password field shows masked cells",
+              snapshot(COUNTER, [(x-175, y+19, (118,235,206)),
+                                 (x-163, y+34, (255,255,255)),
+                                 (x-155, y+34, (11,22,43))]))
+        key("ret")
+        if not allowed:
+            check(f"login rejects {user} with a generic error",
+                  snapshot(COUNTER, [(x-195, y-129, (253,164,175))]))
+            finish(1)
+            check("denied login starts no desktop and never echoes a password",
+                  b"desktop ready" not in console.output[mark:] and
+                  password.encode() not in console.output[mark:])
+            continue
+        check("authenticated session starts its terminal",
+              console.wait_for(b"slopgfx: desktop ready renderer=", 10) and
+              console.wait_for(b"slopgfx: clients=", 3) and
+              password.encode() not in console.output[mark:])
+        key("alt", "f10")
+        check("authenticated terminal is visible",
+              snapshot(COUNTER, [(5, 74, (16,24,39))]))
+        type_keys(*"id", " ", "minus", "u", "ret")
+        check("authenticated terminal runs under Alice's uid", terminal_output(6, 76, "1000"))
+        key("esc")
+        finish(0)
     start_clients(b" counter palette")
     for slot in range(3, 7):
         key("alt", "t")

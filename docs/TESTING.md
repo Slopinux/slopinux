@@ -1130,6 +1130,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
+  In the graphics image, submit a wrong password and check rejection and
+  VT restoration. Log in as the Stage 6 Alice fixture, check password
+  markers and read the UID from actual terminal glyphs after `id -u`.
   Exercise SlopPad split/join and capacity on the host. In QEMU set a
   Polish line by script, type another, save with Ctrl+S and read the
   UTF-8 copy back from the guest shell.

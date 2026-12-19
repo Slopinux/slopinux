@@ -368,6 +368,7 @@ SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/pal
                 $(OBJ)/slopgfx/png.o $(OBJ)/slopgfx/inflate.o $(OBJ)/slopgfx/widgets.o \
                 $(OBJ)/slopgfx/fields.o $(OBJ)/slopgfx/files.o $(OBJ)/slopgfx/pad.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/greeter.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ) \
                 $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
                 $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \
                 $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/client.o $(SLOPGFX_APPS) \
@@ -2006,11 +2007,13 @@ $(OBJ)/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(OBJ)/slopgfx/greeter.o $(OBJ)/ubsan/slopgfx/greeter.o: CFLAGS += -Islopuser -Islopcrypto/include
+
+$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_AUDIT): $(SLOPGFX)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx.log \
@@ -2199,7 +2202,7 @@ $(OBJ)/ubsan/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
@@ -2781,10 +2784,10 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                   scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
                   $(wildcard $(GFX_CONFIG)/available/*.conf) \
                   $(wildcard $(GFX_CONFIG)/enabled/*.conf) \
-                  $(shell find $(GFX_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+                  $(shell find $(GFX_OVERLAY) $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-gfx.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY=$(GFX_OVERLAY) \
+	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY="$(LOGIN_OVERLAY) $(GFX_OVERLAY)" \
 	    SLOPINIT_KMODS=$(GPU_KMODS) \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(GFX_CONFIG) $@ $(ROOTFS_GFX)
 

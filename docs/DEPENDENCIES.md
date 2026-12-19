@@ -6,6 +6,10 @@ Every tool or component Slopinux uses, at build, test or run time.
 The optional publisher upload example in `docs/spam/LIVE-REPO.md` uses host
 Bash, tar, cp and mv. These are publisher tools only.
 
+The optional graphics image reuses the repository's Stage 6 login overlay
+and links `slopgfx` with the in-tree `slopuser` account verifier and
+`libslopcrypto` (D-217). No external authentication library is used.
+
 ## Build host (inspected 2026-12-01)
 
 | Item | Value |

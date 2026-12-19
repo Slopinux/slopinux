@@ -749,6 +749,7 @@ global keyboard injection from permission to press one button.
 | SlopFiles (D-212) | Read-only directory browser with named SlopUI path, selection and toolbar controls. File contents and mutations are outside this increment. |
 | SlopPad (D-213) | Multiline notes, active-line automation, desktop clipboard and UTF-8 save copies in guest `/tmp`. No file loading yet. |
 | Desktop appearance (D-214, D-215) | Seven app icons, adaptive task labels and a retained alpine landscape. |
+| Graphical login (D-216, D-217) | Opt-in keyboard login to a desktop session in the dedicated QEMU image. Uses local account policy and starts an unprivileged terminal. |
 | G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
 | G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 

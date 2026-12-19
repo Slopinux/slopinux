@@ -209,6 +209,31 @@ one and mark the old one `Superseded by D-NNN`.
 | D-214 | Shared launcher and taskbar icons | [slopgfx](slopgfx/DECISIONS.md) |
 | D-215 | Retained alpine desktop background | [slopgfx](slopgfx/DECISIONS.md) |
 | D-216 | Share local login verification across front ends | project (this file) |
+| D-217 | One-shot graphical login in the dedicated graphics image | project (this file) |
+
+---
+
+## D-217 — One-shot graphical login in the dedicated graphics image
+
+- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image.
+- **Scope:** `slopgfx login` starts from the root serial development shell.
+  The normal demo desktop still runs as 65534. Reuse the Stage 6 login
+  overlay in this image only; its public test passwords and open serial
+  shell make it unsuitable as a machine access boundary.
+- **Threats:** avoid credentials in application messages, clipboard, script
+  selectors, arguments and environment. The VT supervisor retains ownership
+  of tty1. After the keyboard grab, the renderer forks a dedicated root
+  prompt before starting clients. Its only inputs are fixed evdev events
+  and local trusted account files. A separate bounded ASCII buffer holds
+  each field. Paint password markers only. Abort on overflow, dropped
+  events or device loss. Use D-216, journal rejection and delay retries.
+- **Handoff:** require a clean prompt exit and exact UID/GID record on an
+  inherited private pipe. Reject root UID or GID, the demo UID and shells
+  other than `/bin/slopsh`. Clear supplementary groups and drop and verify
+  IDs before any client starts. The prompt's shadow memory dies with it.
+  No new setuid file, login script grant, listener or automatic boot service.
+  The first client opens a terminal in the user's home. This is not a
+  persistent login manager or session-wide process cleanup facility.
 
 ---
 
