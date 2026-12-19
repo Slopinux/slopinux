@@ -207,9 +207,10 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         p->waiting = 1;
         p->width = CLIENT_W;
         p->height = CLIENT_H;
-        if (p->terminal && d->scene.count == 2 && d->scene.stack[1].id == id) {
-            p->width = d->scene.stack[1].image.width-4;
-            p->height = d->scene.stack[1].image.height-38;
+        struct window *w = desktop_window(d, id);
+        if (p->terminal && w) {
+            p->width = w->image.width-4;
+            p->height = w->image.height-BAR-2;
         }
         if (!p->wanted_w) {
             p->wanted_w = p->width;

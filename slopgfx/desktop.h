@@ -11,6 +11,10 @@ struct history {
     int valid, x, y;
 };
 
+enum { WINDOWS = 6, BAR = 36 };
+enum placement { PAIR, CENTRE, CASCADE };
+enum { MENU_VT = APP_COUNT+1, MENU_EXIT };
+
 struct desktop {
     struct scene scene;
     struct plane display;
@@ -21,12 +25,23 @@ struct desktop {
     unsigned pressed, local_x, local_y, close_id;
     unsigned resize_id, resize_w, resize_h;
     unsigned toggle_id;
-    struct region restore[2];
-    const char *titles[2];
+    struct region restore[WINDOWS];
+    const char *titles[WINDOWS];
+    struct window hidden[WINDOWS];
+    unsigned grant, menu, action;
+    int invoke, launch_failed;
     uint32_t *storage;
 };
 
 int desktop_init(struct desktop *d, struct plane display, const struct session *session);
+int desktop_open(struct desktop *d, unsigned id, const struct application *app, enum placement where);
+struct window *desktop_window(struct desktop *d, unsigned id);
+void desktop_minimise(struct desktop *d);
+void desktop_task(struct desktop *d, unsigned id);
+void panel_draw(struct desktop *d);
+int panel_click(struct desktop *d);
+int panel_key(struct desktop *d, unsigned code);
+void desktop_compose(struct desktop *d);
 void desktop_destroy(struct desktop *d);
 int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                    int width, int height);

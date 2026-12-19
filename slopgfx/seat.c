@@ -64,20 +64,20 @@ static int device(int mouse)
     return -1;
 }
 
-static void disconnect(struct desktop *d, struct peer peers[2], unsigned id)
+static void disconnect(struct desktop *d, struct peer *peers, unsigned id)
 {
     desktop_disconnect(d, id);
     peer_stop(&peers[id-1]);
 }
 
-static void request_close(struct desktop *d, struct peer peers[2], unsigned id)
+static void request_close(struct desktop *d, struct peer *peers, unsigned id)
 {
     int64_t now = milliseconds();
     if (now < 0 || peer_close(&peers[id-1], now))
         disconnect(d, peers, id);
 }
 
-static void toggle_window(struct desktop *d, struct peer peers[2], unsigned id)
+static void toggle_window(struct desktop *d, struct peer *peers, unsigned id)
 {
     struct peer *p = &peers[id-1];
     if (peer_resizing(p) || p->close_by)
@@ -89,10 +89,10 @@ static void toggle_window(struct desktop *d, struct peer peers[2], unsigned id)
 
 /* After CLOSE, wait for exit rather than treating socket hangup as a
  * reason to kill a child that may still be cleaning up. */
-static int close_timeout(struct desktop *d, struct peer peers[2])
+static int close_timeout(struct desktop *d, struct peer *peers)
 {
     int timeout = -1;
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < WINDOWS; i++) {
         struct peer *p = &peers[i];
         if (!p->close_by)
             continue;
@@ -117,8 +117,31 @@ static int close_timeout(struct desktop *d, struct peer peers[2])
     return timeout;
 }
 
+static void start_app(struct desktop *d, struct peer *peers, struct automation *ui,
+                      const struct application *app)
+{
+    for (unsigned i = 0; i < WINDOWS; i++) {
+        if (peers[i].fd >= 0)
+            continue;
+        /* A disconnect and a launch may share a poll turn. Never carry a
+         * script's authority over to a replacement in the same slot. */
+        if (ui->target == &peers[i])
+            ui_revoke(ui);
+        if (!peer_start(&peers[i], app, -1)) {
+            if (!desktop_open(d, i+1, app, CASCADE))
+                return;
+            peer_stop(&peers[i]);
+        }
+        d->launch_failed = 1;
+        break;
+    }
+    d->menu = 1;
+    panel_draw(d);
+    (void)fputs("slopgfx: cannot open window\n", stderr);
+}
+
 static int interact(struct desktop *d, int parent, int keyboard, int mouse,
-                    struct peer peers[2], struct automation *ui, const struct session *session)
+                    struct peer peers[WINDOWS], struct automation *ui, const struct session *session)
 {
     sigset_t mask;
     if (sigemptyset(&mask) || sigaddset(&mask, SIGCHLD))
@@ -126,9 +149,10 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
     int children = signalfd(-1, &mask, SFD_CLOEXEC);
     if (children < 0)
         return 1;
-    struct pollfd fds[] = {{parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0},
-                           {-1,POLLIN,0}, {-1,POLLIN,0}, {children,POLLIN,0},
-                           {-1,POLLIN,0}, {-1,POLLIN,0}};
+    enum { CHILDREN = 3, SCRIPT, FLIP, CLIENTS };
+    struct pollfd fds[CLIENTS+WINDOWS] = {
+        {parent,POLLIN,0}, {keyboard,POLLIN,0}, {mouse,POLLIN,0},
+        {children,POLLIN,0}, {-1,POLLIN,0}, {-1,POLLIN,0}};
     int dropped = 0, alt = 0;
     unsigned mods = 0;
     int showing = 0;
@@ -139,21 +163,21 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
         return 1;
     for (;;) {
         int timeout = close_timeout(d, peers);
-        int next = ui_step(ui, fds[6].revents, milliseconds());
+        int next = ui_step(ui, fds[SCRIPT].revents, milliseconds());
         if (showing != (ui->fd >= 0)) {
             showing = ui->fd >= 0;
             desktop_grant(d, showing ? session->target : 0, session->invoke);
         }
-        fds[6].revents = 0;
+        fds[SCRIPT].revents = 0;
         if (next >= 0 && (timeout < 0 || next < timeout))
             timeout = next;
-        fds[6].fd = ui->fd;
-        fds[6].events = ui->request.op ? 0 : POLLIN;
+        fds[SCRIPT].fd = ui->fd;
+        fds[SCRIPT].events = ui->request.op ? 0 : POLLIN;
         struct kms *k = d->kms;
         if (k && !k->pending &&
             (d->scene.pending || d->old_x != d->x || d->old_y != d->y)) {
             unsigned n = d->scene.pending;
-            scene_render(&d->scene);
+            desktop_compose(d);
             desktop_scanout(d, n, k->next, k->buffers[k->next]);
             if (kms_submit(k)) {
                 if (k->serial || kms_close(k))
@@ -167,40 +191,40 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
         }
         if (!k)
             desktop_present(d);
-        fds[7].fd = k && k->pending ? k->fd : -1;
-        if (fds[7].fd >= 0) {
+        fds[FLIP].fd = k && k->pending ? k->fd : -1;
+        if (fds[FLIP].fd >= 0) {
             int64_t now = milliseconds();
             if (now < 0 || now >= k->deadline)
                 return 1;
             if (timeout < 0 || k->deadline-now < timeout)
                 timeout = (int)(k->deadline-now);
         }
-        for (unsigned i = 0; i < 2; i++)
-            fds[3+i].fd = peer_closing(&peers[i]) ? -1 : peers[i].fd;
-        if (poll(fds, 8, timeout) < 0) {
+        for (unsigned i = 0; i < WINDOWS; i++)
+            fds[CLIENTS+i] = (struct pollfd){peer_closing(&peers[i]) ? -1 : peers[i].fd, POLLIN, 0};
+        if (poll(fds, CLIENTS+WINDOWS, timeout) < 0) {
             if (errno == EINTR) {
-                fds[6].revents = 0;
+                fds[SCRIPT].revents = 0;
                 continue;
             }
             return 1;
         }
         if (fds[0].revents)
             return 1;
-        if (fds[7].revents) {
-            if (!k || fds[7].revents != POLLIN || kms_complete(k))
+        if (fds[FLIP].revents) {
+            if (!k || fds[FLIP].revents != POLLIN || kms_complete(k))
                 return 1;
             if (k->serial == 1 &&
                 (puts("slopgfx: KMS flip event received") < 0 || fflush(stdout)))
                 return 1;
         }
-        if (fds[5].revents) {
+        if (fds[CHILDREN].revents) {
             struct signalfd_siginfo info;
-            if (fds[5].revents != POLLIN || read(children, &info, sizeof info) != sizeof info)
+            if (fds[CHILDREN].revents != POLLIN || read(children, &info, sizeof info) != sizeof info)
                 return 1;
         }
         /* At most one packet per client per turn, even under a flood. */
-        for (unsigned i = 0; i < 2; i++) {
-            short events = fds[3+i].revents;
+        for (unsigned i = 0; i < WINDOWS; i++) {
+            short events = fds[CLIENTS+i].revents;
             if (events && (events != POLLIN || peer_dispatch(&peers[i], d, i+1)))
                 disconnect(d, peers, i+1);
         }
@@ -242,6 +266,14 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     unsigned bit = e.code == 42 ? 1 : e.code == 54 ? 2 : e.code == 29 ? 4 : 8;
                     mods = e.value ? mods | bit : mods & ~bit;
                 } else if (!dropped && e.type == 1 && (e.value == 1 || e.value == 2)) {
+                    if (e.value == 1 && e.code == 60)
+                        return SWITCH;
+                    if (e.value == 1 && e.code == 66)
+                        ui_revoke(ui);
+                    if (e.value == 2 && d->menu)
+                        continue;
+                    if (e.value == 1 && panel_key(d, e.code))
+                        goto action;
                     unsigned focus = desktop_focus(d);
                     if (!alt && focus && peers[focus-1].terminal &&
                         peer_key(&peers[focus-1], e.code, mods & 3, mods & 12))
@@ -250,10 +282,12 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                         continue;
                     if (e.code == 1)
                         return 0;
-                    if (e.code == 60)
-                        return SWITCH;
-                    if (e.code == 66)
-                        ui_revoke(ui);
+                    if (alt && e.code == 20 && !d->grab)
+                        start_app(d, peers, ui, app_find("terminal"));
+                    if (alt && e.code == 67)
+                        desktop_minimise(d);
+                    if (alt && e.code >= 2 && e.code < 2+WINDOWS)
+                        desktop_task(d, e.code-1);
                     if (alt && e.code == 15)
                         desktop_cycle(d);
                     unsigned id = desktop_focus(d);
@@ -264,6 +298,17 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     if (!alt && e.code == 28 && id && !peers[id-1].terminal &&
                         peer_activate(&peers[id-1]))
                         disconnect(d, peers, id);
+                }
+action:
+                if (d->action) {
+                    unsigned row = d->action;
+                    d->action = 0;
+                    if (row == MENU_EXIT)
+                        return 0;
+                    if (row == MENU_VT)
+                        return SWITCH;
+                    if (row <= APP_COUNT)
+                        start_app(d, peers, ui, &catalogue[row-1]);
                 }
             }
         }
@@ -319,7 +364,9 @@ static int renderer(int parent, const struct session *session)
     if (desktop_init(&d, p, session) < 0)
         return 1;
     d.kms = kms.fd >= 0 ? &kms : NULL;
-    struct peer peers[2] = {{.fd = -1}, {.fd = -1}};
+    struct peer peers[WINDOWS] = {0};
+    for (unsigned i = 0; i < WINDOWS; i++)
+        peers[i].fd = -1;
     int grant[2] = {-1,-1};
     if (session->invoke && pipe2(grant, O_CLOEXEC))
         return 1;
@@ -333,8 +380,8 @@ static int renderer(int parent, const struct session *session)
     ui_stop(&ui);
     if (grant[0] >= 0)
         (void)close(grant[0]);
-    peer_stop(&peers[0]);
-    peer_stop(&peers[1]);
+    for (unsigned i = 0; i < WINDOWS; i++)
+        peer_stop(&peers[i]);
     if (kms_close(&kms))
         result = 1;
     desktop_destroy(&d);

@@ -1122,6 +1122,75 @@ static void test_apps(void)
           "palette selection survives resize and wraps on Enter");
 }
 
+static void click_at(struct desktop *d, int x, int y)
+{
+    desktop_mouse(d, 2, 0, x-d->x);
+    desktop_mouse(d, 2, 1, y-d->y);
+    desktop_mouse(d, 1, 272, 1);
+    desktop_mouse(d, 0, 0, 0);
+    desktop_mouse(d, 1, 272, 0);
+    desktop_mouse(d, 0, 0, 0);
+}
+
+static void test_manager(void)
+{
+    static uint32_t pixels[640*480], frame[636*406];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){pixels,640*480,640,480,640}, &default_session)) {
+        check(0, "window manager desktop");
+        return;
+    }
+    click_at(&d, 540, 232);
+    check(desktop_focus(&d) == 1 && d.hidden[1].id == 2, "title minus minimises front client");
+    click_at(&d, 220, 16);
+    check(desktop_focus(&d) == 2 && !d.hidden[1].id, "task restores minimised window");
+    desktop_toggle(&d);
+    desktop_minimise(&d);
+    desktop_present(&d);
+    frame[0] = 0xff3344;
+    check(!desktop_commit(&d, 2, frame, 636, 406) && !d.scene.pending &&
+          desktop_focus(&d) == 1, "late resize commits offscreen without stealing focus");
+    click_at(&d, 220, 16);
+    desktop_present(&d);
+    check(pixels[72*640+2] == 0xff3344 && d.restore[1].right,
+          "restored maximised window shows retained client frame");
+    click_at(&d, 220, 16);
+    desktop_disconnect(&d, 2);
+    check(!desktop_window(&d, 2) && !d.restore[1].right &&
+          desktop_commit(&d, 2, frame, CLIENT_W, CLIENT_H) < 0,
+          "hidden disconnect retires geometry and rejects stale commits");
+    click_at(&d, 12, 12);
+    desktop_present(&d);
+    check(d.menu && pixels[80*640+8] == 0x087f85, "Apps opens above the scene");
+    click_at(&d, 48, 120);
+    check(!d.menu && d.action == 2 && !d.pressed && !d.grab,
+          "launcher chooses Palette without click-through");
+    d.action = 0;
+    for (unsigned id = 2; id <= WINDOWS; id++)
+        check(!desktop_open(&d, id, app_find("palette"), CASCADE) &&
+              desktop_focus(&d) == id, "fresh instance joins the stack");
+    check(desktop_open(&d, WINDOWS+1, app_find("palette"), CASCADE) < 0 &&
+          desktop_open(&d, 2, app_find("counter"), CASCADE) < 0 &&
+          d.scene.count == WINDOWS+1, "capacity and live slots are protected");
+    panel_key(&d, 59);
+    panel_key(&d, 28);
+    check(d.menu && !d.action, "launcher refuses extra windows at capacity");
+    panel_key(&d, 1);
+    desktop_grant(&d, 1, 1);
+    click_at(&d, 610, 12);
+    check(d.hidden[WINDOWS-1].id == WINDOWS, "last task fits beside grant at 640 pixels");
+    desktop_cycle(&d);
+    check(desktop_focus(&d) == 1, "cycle skips minimised clients");
+    for (unsigned id = 1; id <= WINDOWS; id++)
+        desktop_disconnect(&d, id);
+    check(!desktop_focus(&d) && d.scene.count == 1, "wallpaper survives all client exits");
+    panel_key(&d, 59);
+    panel_key(&d, 103);
+    panel_key(&d, 28);
+    check(d.action == MENU_EXIT && !d.menu, "system menu wraps to exit");
+    desktop_destroy(&d);
+}
+
 static void test_desktop(void)
 {
     static uint32_t pixels[641*480];
@@ -1263,6 +1332,7 @@ int main(int argc, char **argv)
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();
+    test_manager();
     test_scene();
     test_colors_and_fill();
     test_ppm();
