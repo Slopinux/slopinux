@@ -1210,6 +1210,8 @@ void h(void) {
 }
 _Bool o = __builtin_add_overflow(1, 2, &a);
 _Atomic char s[4] = "abc";
+_Atomic char t[2][4] = { "abc", "def" };
+struct u { _Atomic char c[4]; } u = { "abc" };
 >>>
 FILE:5: error: incompatible pointer types assigning to 'pointer to int' from 'pointer to _Atomic int' (C17 6.5.16.1p1)
 FILE:6: error: incompatible pointer types assigning to 'pointer to _Atomic int' from 'pointer to int' (C17 6.5.16.1p1)
@@ -1219,6 +1221,9 @@ FILE:9: error: invalid operands to binary - (have 'pointer to _Atomic int' and '
 FILE:10: error: type mismatch in conditional expression ('pointer to _Atomic int' and 'pointer to int', C17 6.5.15p3)
 FILE:13: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to _Atomic int')
 FILE:14: error: cannot initialize an array of '_Atomic char' from a string literal (C17 6.7.9p14-15)
+FILE:15: error: incompatible types initializing 'char' from 'pointer to char' (C17 6.5.16.1p1)
+FILE:15: error: incompatible types initializing 'char' from 'pointer to char' (C17 6.5.16.1p1)
+FILE:16: error: incompatible types initializing 'char' from 'pointer to char' (C17 6.5.16.1p1)
 ### atomic-va-arg
 int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); return __builtin_va_arg(ap, _Atomic int); }
 >>>
@@ -1232,7 +1237,7 @@ _Atomic int a;
 double d;
 __int128 q;
 struct s { int i; } s;
-int *p;
+int *p, *restrict rp;
 void f(void *vp, int i) {
     __atomic_load_n(&e, 0);
     __atomic_load_n(&b, 0);
@@ -1250,6 +1255,8 @@ void f(void *vp, int i) {
     __atomic_compare_exchange_n(&v, &i, 1, 0, 0, 0);
     __atomic_add_fetch(&p, 1, 0);
     __atomic_sub_fetch(&b, 1, 0);
+    __atomic_load_n(&rp, 0);
+    __atomic_exchange_n(&rp, p, 0);
 }
 >>>
 FILE:11: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to enum e@1')
@@ -1268,6 +1275,8 @@ FILE:23: error: argument 1 of '__atomic_exchange_n' is not a pointer to an unqua
 FILE:24: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile int')
 FILE:25: error: argument 1 of '__atomic_add_fetch' is not a pointer to an unqualified object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to pointer to int')
 FILE:26: error: argument 1 of '__atomic_sub_fetch' is not a pointer to an unqualified object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+FILE:27: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
+FILE:28: error: argument 1 of '__atomic_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
 ### atomic-builtin-values
 int i, *p;
 long l;
@@ -1318,6 +1327,7 @@ void f(int o) {
     __atomic_compare_exchange_n(&i, &e, 1, 0, 4, 4);
     __atomic_compare_exchange_n(&i, &e, 1, 0, 0, 2);
     __atomic_compare_exchange_n(&i, &e, 1, 0, 3, 2);
+    __atomic_load_n(&i, (unsigned __int128)1 << 100);
 }
 >>>
 FILE:4: error: argument 2 of '__atomic_load_n' is not an integer constant expression
@@ -1340,6 +1350,7 @@ FILE:20: error: memory order __ATOMIC_RELEASE is not valid for argument 6 of '__
 FILE:21: error: memory order __ATOMIC_ACQ_REL is not valid for argument 6 of '__atomic_compare_exchange_n'
 FILE:22: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
 FILE:23: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+FILE:24: error: argument 2 of '__atomic_load_n' is not a memory order (__ATOMIC_RELAXED to __ATOMIC_SEQ_CST)
 ### atomic-builtin-consume-and-seq-cst
 int i, e;
 void f(void) {
