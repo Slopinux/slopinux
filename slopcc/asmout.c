@@ -152,8 +152,9 @@ void out_symbol_head(struct cg *g, const struct ir_sym *sym, int global, int is_
 }
 
 /* The text of an __asm__ outside a function, as written (no % is special in GCC's
- * "Basic Asm"), on lines of its own. It starts in .text, as with GCC, and may leave
- * another section behind: the next item names its section again. */
+ * "Basic Asm"), on lines of its own. It starts in .text and may leave another
+ * section behind: the next item names its section again. GCC does neither at -O0 and
+ * collects the texts at the top of the file at -O1 and -O2 (D-144 choice 23). */
 void out_file_asm(struct cg *g, const struct strlit *s)
 {
     size_t k;

@@ -1153,10 +1153,15 @@ reserved for the compiler; D-113 explains).*
   23. **The text of an `__asm__` outside a function starts in `.text`, is copied unchanged
       at its place in the source, and slopcc names its section again after it.** So the
       text does not depend on what stands before it, and a section it leaves open does not
-      catch later code. GCC 16.2.1 at `-O2` writes all such texts first, before any
-      function, and puts later code into whatever section they leave open. A character
-      outside ASCII or a NUL is refused. Alternatives: (a) as now; (b) GCC's order and no
-      section line after the text.
+      catch later code. GCC 16.2.1 at `-O1` and `-O2` writes all such texts
+      first, before any function, the first one in `.text` and each later one in whatever
+      section the text before it left open, and puts the code after them there too. At
+      `-O0` it keeps the order of the source and writes each text into whatever section is
+      open there (after `int d = 1;` that is `.data`), with no `.text` line before it. A
+      character outside ASCII is refused, and a NUL (GCC ends the text at it without a
+      word). Alternatives: (a) as now; (b) GCC's order at `-O2`, all texts first, and no
+      section line between or after them; (c) GCC's way at `-O0`: the order of the source,
+      in the section that happens to be open.
   24. **`__atomic_compare_exchange_n` finds its result by comparing** the value `cmpxchg`
       left in `%rax` with the expected one, instead of reading the zero flag: the two
       always agree, and the IR instruction has one result. Alternatives: (a) as now; (b) an
