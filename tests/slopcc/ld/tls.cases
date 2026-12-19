@@ -559,8 +559,8 @@ status 1
 slopld: error: the output does not fit below address 0x80000000
 
 ### tls-other-models
-# The code sequences of the other TLS models and the 64-bit offset: no Slopinux object
-# contains them.
+# The code sequences of the other TLS models and the 64-bit offset: no object that slopld
+# links contains them.
 === a.s
 	.text
 	.globl _start
@@ -579,6 +579,26 @@ slopld: error: a.o: section .text, offset 0x3: R_X86_64_TLSGD against x: relocat
 slopld: error: a.o: section .text, offset 0xa: R_X86_64_TLSLD against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0x11: R_X86_64_DTPOFF32 against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0x17: R_X86_64_TPOFF64 against x: relocation type not supported
+
+### tls-module-offset-in-data
+# The table of tests/rust/optional-init.c for __tls_get_addr. Only rustc links that object,
+# in the opt-in rust-std-guest.
+=== a.s
+	.text
+	.globl _start
+_start:
+	ret
+	.section .rodata
+	.balign 8
+tls_index:
+	.quad 1, tls_probe@dtpoff
+	.section .tdata,"awT",@progbits
+tls_probe:
+	.long 42
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: section .rodata, offset 0x8: R_X86_64_DTPOFF64 against tls_probe: relocation type not supported
 
 ### tls-gottpoff-addend
 # The addend would choose another entry of the table (the instruction forms that have no
