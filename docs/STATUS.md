@@ -2630,6 +2630,24 @@ inputs, 3,014 links and 3,047 archives accepted, 0 failures; 400 saved links, 8,
 relocations exact); `slopld-diff` PASS (75 links, 74 with a `PT_TLS`, 26 runs identical;
 slopld 316,153 relocations exact, 18,757,938 bytes); `decisions-check` and
 `object-deps-test` PASS; `-fanalyzer` clean on `ldreloc.c`.
+*Merge of 14c with assembly input (2026-12-19, `3ca2b7e4` and `723c03d6`; 14c at
+`1ff66870`, then `4684e28b`; Claude Opus 5.5):* the only conflict, twice, was the slopcc
+row of the component table; it keeps this branch's text with 14c's `.S` note and has the
+table's eight columns again. No linker change was needed. Owner decision of 2026-12-19:
+`tests/slopcc/linkmap.py` reads the entries of GNU ld's map for members linked for
+`-u SYMBOL` (the symbol alone, no referring file), on which it stopped before; `slopld-test`
+checks it on a real map. slopld itself refuses `-u`. The other 813 maps of the build tree
+read as before. `MIN_RUNS` of `slopcc-diff` is 362. Dev container, one suite at a time:
+`slopld-test` PASS (833 checks, 3 skipped; 117 cases, 1,586 relocations; as root 831
+checks, 5 skipped); `sloparc-test` PASS (133); `slopld-diff` PASS (75 links, 74 with a
+`PT_TLS`, 26 runs identical; slopld 316,253 relocations exact, 18,767,711 bytes; GNU ld
+159,495 exact, 156,758 by content); `slopld-fuzz` PASS (12,000 inputs, 3,014 links and
+3,047 archives accepted, 0 failures; 400 saved links, 8,384 relocations exact);
+`slopcc-test` PASS (422); `slopcc-diff` PASS (362 runs of 322 sources, 3,574,779 tokens, 4
+objects); `slopcc-parse` PASS (362 runs, 75,596 declaration types); `slopcc-sema-test`
+PASS (812); `slopcc-sema` PASS (362 runs, 8,071 items of the sources and 478 of the
+cases); `slopcc-sema-fuzz` PASS (12,000 inputs, 2,000 programs checked by GCC);
+`decisions-check` and `object-deps-test` (685 files) PASS.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
