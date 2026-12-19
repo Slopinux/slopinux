@@ -1795,7 +1795,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
   and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
   name with its `Host` field, invalid concurrency, and no descriptor left open after
-  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  any run. Delayed loopback DNS tests cover a queued job and a second mirror
+  after another job expires, including job versus connect timeout priority (#191).
+  It needs only loopback, no root and no external network.
   Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
   bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
   After PR #111's review it also covers: jobs with a known size and SHA-256 (correct

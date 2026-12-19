@@ -238,6 +238,15 @@ an unprofiled object cannot be signature-checked (no accepted key is recorded; i
 archive digest/structure/checksum and extracted files are checked); `check` stops at
 the first damaged object; no command repairs or deletes store objects.
 
+**SPAM #191 / #327 (2026-12-19).** Refresh the DNS cap per mirror and
+before possible redirects, skipping expired deadlines. A silent lookup reaching
+another job's deadline no longer poisons either a queued job or a second mirror.
+Synchronous DNS can delay timeout reporting; job expiry takes priority over
+attempt timers (D-118). Before the review fix both mirrors returned `resolve`;
+without timeout priority the stalled job returned `connect-timeout`.
+Host HTTP suite passed 395 checks and unit suite 7,460. QEMU `run-test-spam-http`,
+Clippy (library, CLI, unit, HTTP) and `decisions-check` passed.
+
 **Slopbox `find` swapped-directory race (issue #134, 2026-12-17, branch
 `fix-134-slopbox-find-race`).** `slopbox/find.c` now walks with directory descriptors:
 children are examined with `fstatat(fd, name, AT_SYMLINK_NOFOLLOW)`, opened with
