@@ -19,8 +19,8 @@ compiled, every `-c` object byte-identical to slopas's of the `-S` output), `slo
 (422), `slopcc-parse-test` (450), `slopcc-sema-test` (828); `-fanalyzer` clean on `main.c`
 and `driver.c`. Under `qemu-x86_64` both slopcc-built libc-tests give byte for byte the
 output of GCC's builds (the same checks fail in both). CI on `afea35d4` (before `-c`)
-passed `make run-tests`. Not run locally: `slopld-diff`, `sloparc-test`,
-`slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
+passed `make run-tests`. Also PASS here: `slopld-diff` (78 links, 77 with a `PT_TLS`, 26
+runs identical; `MIN_LINKS` is 78) and `sloparc-test` (133). Not run locally: `slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six

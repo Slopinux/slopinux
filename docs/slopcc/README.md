@@ -4530,6 +4530,8 @@ four `.S` files, and no GCC takes part. Dev container, Rosetta unless said other
 | `slopcc-build-check-test` | PASS: 52 cases |
 | `slopcc-diff` | PASS: 390 runs of 350 sources, 4 `.S` objects |
 | `slopas-diff` | PASS: 713 of 713 objects the same (674 from `gcc -S`, 4 `.S` files, 35 code generator programs) |
+| `slopld-diff` | PASS: 78 links, 77 with a `PT_TLS`, 26 runs identical |
+| `sloparc-test` | PASS: 133 checks; the build's 6 archives, 328 members |
 | `slopcc-codegen-test` | PASS: 587 checks, `slopcc -c` among them |
 | `slopcc-codegen-sources` | PASS: 390 runs, all compiled; `slopcc -c` gives slopas's object for each |
 | libc-test under `qemu-x86_64`, default and debug | the slopcc and GCC builds give byte-identical standard output and error; the checks that fail (environment entries, `access` as that user, `RLIMIT` and `close_range` cases, a thread's stack allocation) fail in both |
@@ -4700,8 +4702,6 @@ build uses `-u`, and the negative test avoids it.
 
 ### Not done in 14i
 
-- Acceptance: CI has not yet run `slopcc-libc-test`, `slopcc-libc-compare` and the
-  negative tests; the first CI run on the head with A and B merged can.
 - The slopcc builds using `slopcc -c` instead of two commands per C file (D-145 choice
   2): the build check's forms, its replay (which would have to hash and place `slopas`
   beside `slopcc`) and everything that reads the kept `.s` files would change.
