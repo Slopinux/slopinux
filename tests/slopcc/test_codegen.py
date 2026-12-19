@@ -472,6 +472,41 @@ def atomics(binary, d):
     check(rc == 0, "%s atomics: GNU as accepts them" % b, e)
 
 
+# a call with a structure passed in memory, and how often it copies one before the call
+# (an assignment's own copy included)
+ARGUMENT_COPIES = [
+    ("f(x = mk(), g())", 2, "the value assigned, before g() can change x"),
+    ("f(x, g())", 1, "the value of x, before g() can change it"),
+    ("f(*(k ? &x : &y), k++)", 1, "before k++ (any later side effect)"),
+    ("f(mk(), g())", 0, "a call's result is a temporary of its own"),
+    ("f(x, k + y.a[1] - *p)", 0, "nothing later changes an object"),
+    ("h(g(), x)", 0, "nothing comes later"),
+    ("h(g(), x = mk())", 1, "nothing comes later than the assignment"),
+    ("two(x, y, k)", 0, "two objects, nothing changed"),
+    ("two(x, y = mk(), k)", 2, "x before the assignment, y not again"),
+]
+
+
+def argument_copies(binary, d):
+    """The copy of a structure argument whose object a later argument may change, and no
+    copy where none can (D-144 choice 7); run/argvalue checks the values."""
+    b = os.path.basename(binary)
+    src = os.path.join(d, "argcopies.c")
+    write(src, "struct s { long a[5]; };\nextern struct s x, y;\nstruct s mk(void);\n"
+               "int g(void);\nint f(struct s a, int k);\nint h(int k, struct s a);\n"
+               "int two(struct s a, struct s b, int k);\n" +
+          "".join("int t%d(int k, long *p) { (void)k; (void)p; return %s; }\n" % (n, call)
+                  for n, (call, _, _) in enumerate(ARGUMENT_COPIES)))
+    rc, o, e = run([binary, "--dump-ir", src])
+    if not check(rc == 0 and e == "", "%s argument copies: compiled" % b, e):
+        return
+    for n, (call, copies, why) in enumerate(ARGUMENT_COPIES):
+        m = re.search(r"^function t%d .*?(?=^function |\Z)" % n, o, re.M | re.S)
+        body = m.group(0) if m else ""
+        check(body.count("copymem") == copies, "%s argument copies: %s has %d: %s" %
+              (b, call, copies, why), body)
+
+
 def file_asm(binary, d):
     """An __asm__ outside a function: its text exactly, in .text, where it stands between
     the items of the source, and the section named again after it (D-144)."""
@@ -740,6 +775,7 @@ def main():
         choices(b, d)
         atomics(b, d)
         file_asm(b, d)
+        argument_copies(b, d)
         al_counts(b, d)
         atomic_stores(b, d)
     if failures:
