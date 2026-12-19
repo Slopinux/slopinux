@@ -72,8 +72,10 @@ traps, or its output is not exactly slopcc's, the unit fails. If it agrees with 
 every line, each program on which GCC -O2 differs is looked up in KNOWN_GCC_O2, a table of
 (seed, program) pairs: a listed one is printed as a known GCC -O2 disagreement and not
 counted, any other fails the unit (D-143 choice 12). The table holds the two programs on
-which GCC 16.2.1 -O2 is seen to differ from slopcc and from its own -O0 (README §13 has
-what is known of each). A sanitizer misses some undefined behaviour (unsequenced side
+which GCC 16.2.1 -O2 is seen to differ from slopcc and from its own -O0 under Rosetta
+only; both agree on native x86_64 with the same GCC, so this is an emulator effect, not
+a confirmed GCC fault, and the entries remain a Rosetta allowance (README §13 has what
+is known of each). A sanitizer misses some undefined behaviour (unsequenced side
 effects, uninitialised reads, aliasing), which -O2 can expose while slopcc and -O0 agree,
 so a disagreement that is not listed has to be looked into before it may be added.
 codegen_fuzz_selftest.py checks this decision.
@@ -147,16 +149,21 @@ AS = os.environ.get("AS", "as")
 CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
     "-O0", "-fsanitize=undefined,float-cast-overflow", "-fsanitize-undefined-trap-on-error"]
 # The GCC -O2 disagreements that are known and were looked into (D-143 choice 12, README
-# §13): (seed, program) and what is known. Only these may pass on the check build; any
-# other disagreement fails its unit. (Seed 7 program 303, a confirmed GCC bug with a
-# reproducer in README §13, no longer disagrees since its constant-left subtractions
-# go through fsub_l.)
+# §13; seed 14 programs 629 and 4570 differ under Rosetta only and agree on native
+# x86_64 with the same GCC 16.2.1, so the entries are a Rosetta allowance, not a
+# confirmed GCC fault): (seed, program) and what is known. Only these may pass on the
+# check build; any other disagreement fails its unit. (Seed 7 program 303, a confirmed
+# GCC bug with a reproducer in README §13, no longer disagrees since its constant-left
+# subtractions go through fsub_l.)
 KNOWN_GCC_O2 = {
-    (14, 629): "GCC fault with high confidence (the review derived the NaN result by "
-               "hand; slopcc and GCC -O0 give it); -O1 or -O2 -fno-inline removes it, "
-               "-fno-tree-vrp and -fno-thread-jumps do not; seen under Rosetta only",
-    (14, 4570): "undetermined; differs only in its unit of 100 programs; -fno-thread-jumps "
-                "or -fno-inline removes it, -fno-tree-vrp does not; seen under Rosetta only",
+    (14, 629): "Rosetta-only x86 emulation effect, not a confirmed GCC fault (agrees on "
+               "native x86_64 with the same GCC 16.2.1; the review derived the NaN result "
+               "by hand and slopcc and GCC -O0 give it); -O1 or -O2 -fno-inline removes "
+               "it under Rosetta, -fno-tree-vrp and -fno-thread-jumps do not",
+    (14, 4570): "Rosetta-only x86 emulation effect, not a confirmed GCC fault (agrees on "
+                "native x86_64 with the same GCC 16.2.1); differs only in its unit of 100 "
+                "programs; -fno-thread-jumps or -fno-inline removes it under Rosetta, "
+                "-fno-tree-vrp does not",
 }
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz-opt" if OPT_DIFF else "codegen-fuzz")
 PER_UNIT = 100

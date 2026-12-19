@@ -1,5 +1,12 @@
 # SPAM handoff — Stage 8 #9 parts 2 to 4, #10 part 2, #13 part 6
 
+## Live test repository
+
+`https://spam.piwo.ovh` serves the `main` test repository with `hello` 1.0.0
+and `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (targets/snapshot/timestamp version 5).
+Its root fingerprint, client commands, key location (no offline backup), expiry
+and the verified QEMU system install are in [LIVE-REPO.md](LIVE-REPO.md).
+
 ## Item 12 combined (`stage8-12-management`, 2026-12-12)
 
 The seven item-12 parts are merged onto `main` (5dd0e033) on `stage8-12-management`,
@@ -342,7 +349,8 @@ last refreshed for #8 on `stage8-8-profiles`.
 
 - Per scope: `STATE/repositories/list.json` (format 1, the only file ever replaced:
   the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
-  (immutable trusted states; superseded ones retained until #12),
+  (immutable trusted states; superseded files are deleted after each successful
+  update, D-114 round 2),
   `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use;
   a stale plain file is deleted and fetched again by a committing install).
   `list.json` is format 2 (`retained` states of removed repositories); format 1
@@ -506,8 +514,7 @@ CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-o
 that is not installed, and `install NAME[@SPEC]` from repositories. JSON and mutation dry-run are
 implemented. `--key` is required exactly when an archive (FILE or `--with`) is
 supplied; all supplied candidates use it, installed versions keep their accepted
-keys. Scopes and profiles: D-093. Repositories, rollback/history and cleanup
-are not implemented. Unsupported operations fail;
+keys. Scopes and profiles: D-093. Repositories: D-114. History, rollback and cleanup: D-131. Unsupported operations fail;
 there are no installation scripts.
 
 ## Settled architecture and invariants
@@ -549,7 +556,7 @@ Do not break these boundaries while adding the resolver:
   ordinary claim that the old state is still active.
 - Hold the checked nonblocking state lock. Retry reads the actual pointer and
   removes only a checked pending pointer. Unpublished/old objects are retained;
-  the core has no recursive cleanup or history/rollback UI.
+  `clean` removes old listed states, not arbitrary objects.
 - Protection is separate from the explicit/dependency base reason. Explicit
   reinstall promotes a dependency; replacement preserves protection. Explicit
   remove is allowed; future autoremove must preserve protected/explicit packages.
@@ -699,13 +706,16 @@ host. Separate BUILD directories when running full host and QEMU jobs concurrent
 never overlap two runners using the same scratch directory. The exhaustive unit
 image has `SPAM_UNIT_TIMEOUT=180`; the core image also has a 180-second budget.
 
-## Other open follow-ups
+## Other follow-ups
 
-#81 stays open and non-blocking: `-N` packaging revisions are interpreted as
-pre-releases (a new revision field needs owner approval). #79 (Ed25519 local
-signature wipe), #80 (`BadSemver` names its cause) and #82 (cross-style pre-release
-constraints documented and pinned in `spam-unit`) were fixed on `main` and came in
-when `main` was merged into this stack on 2026-12-06.
+#81 is resolved by the owners' decision of 2026-12-16 (Option 1): appending `-N`
+packaging revisions is not supported because SemVer reads `-N` as a pre-release
+identifier (`2.4.1-1` sorts before `2.4.1` and is not matched by `*`, `>=2.4` or
+`2.4.1`); no package revision field is added. docs/spam/README.md ("Formats and
+versions") documents this. #79 (Ed25519 local signature wipe), #80 (`BadSemver`
+names its cause) and #82 (cross-style pre-release constraints documented and pinned
+in `spam-unit`) were fixed on `main` and came in when `main` was merged into this
+stack on 2026-12-06.
 PR #78's competing C sloppkg is closed without merging and was not reused. Networking
 and resolver/TCP APIs from #67 are merged, as are #84–#88 fixes; do not duplicate
 that work. HTTP must set its own I/O time limits and heap-allocate the 64 KiB

@@ -1150,14 +1150,16 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   values to 14e, so 14d stopped with "internal error: initializer is not a constant the
   code generator knows"; 14e computes it (1; `tests/slopcc/run/float.c.in`, `si`). The
   three limits of §9 "Not done in 14c" that waited for floating values are gone (§13).
-- **GCC faults found in 14e** (not slopcc's bugs; §13 "Tests"): GCC 16.2.1 rewrites
-  `0.0 - x` into `-x` even at `-O0` when `x` comes from an integer, giving `-0.0` for
-  `x == +0.0` against C17 F.9.2 (confirmed from the assembly; the fuzzer routes a
-  subtraction with a constant left operand through a volatile helper and otherwise
-  sees a zero's sign); and its `-O2` computes generated floating programs unlike its
-  own `-O0`: seed 7 program 303 is a confirmed GCC bug with a 12-line reproducer, seed
-  14 programs 629 (high confidence) and 4570 (undetermined) are the two the fuzzer
-  lists as known (D-143 choice 12); any other such disagreement fails it.
+- **GCC faults and a Rosetta effect found in 14e** (neither slopcc's bugs; §13 "Tests"):
+  GCC 16.2.1 rewrites `0.0 - x` into `-x` even at `-O0` when `x` comes from an integer,
+  giving `-0.0` for `x == +0.0` against C17 F.9.2 (confirmed from the assembly; the
+  fuzzer routes a subtraction with a constant left operand through a volatile helper and
+  otherwise sees a zero's sign); and its `-O2` computes generated floating programs
+  unlike its own `-O0`: seed 7 program 303 is a confirmed GCC bug with a 12-line
+  reproducer, while seed 14 programs 629 and 4570 differ under Rosetta only and agree
+  on native x86_64 with the same GCC 16.2.1, so they are an emulator effect, not a
+  confirmed GCC fault; they are the two programs the fuzzer lists as a Rosetta
+  allowance (D-143 choice 12), and any other such disagreement fails it.
 - **A bug of 14e found and fixed in 14e:** a hexadecimal `long double` constant at the
   top of the range whose first hex digit has fewer than four significant bits
   (`0x1.fffffffffffffffep16383L`, the largest value, or `0x1p16383L`) was taken as
@@ -3299,23 +3301,26 @@ unit (D-143 choice 12). A sanitizer misses some undefined behaviour (unsequenced
 effects, uninitialised reads, aliasing), which `-O2` can expose while slopcc and `-O0`
 agree, so a new disagreement has to be looked into before it is listed. What is known,
 from this session's runs (GCC 16.2.1, the dev container: x86-64 code under Rosetta on an
-arm64 Mac) and from the independent review of the first round:
+arm64 Mac), from the independent review of the first round, and from a native x86_64
+Linux run with the same GCC 16.2.1 (issue #225: 10,000 programs of seed 14 agree; neither
+listed program differs):
 
-| Program | Flags that remove it (others do not) | Verdict |
+| Program | Flags that remove it under Rosetta (others do not) | Verdict |
 |---|---|---|
-| seed 14 program 629 | `-O1`, `-O2 -fno-inline`; not `-fno-tree-vrp`, `-fno-thread-jumps` or both together, in its unit or alone | GCC fault, high confidence (review): the correct value is a NaN, derived by hand and given by slopcc and GCC `-O0`; `-O2` gives a finite value. Seen at run time under Rosetta only. Listed |
-| seed 14 program 4570 | `-fno-thread-jumps`, `-fno-inline`; not `-fno-tree-vrp`. Differs only inside its unit of 100 programs | undetermined (review: probably GCC); the value was not derived by hand. Seen under Rosetta only. Listed |
+| seed 14 program 629 | `-O1`, `-O2 -fno-inline`; not `-fno-tree-vrp`, `-fno-thread-jumps` or both together, in its unit or alone | Rosetta-only x86 emulation effect, not a confirmed GCC fault: differs under Rosetta and agrees on native x86_64 with the same GCC 16.2.1. Under Rosetta the correct value is a NaN, derived by hand (review) and given by slopcc and GCC `-O0`; `-O2` gives a finite value. Listed as a Rosetta allowance |
+| seed 14 program 4570 | `-fno-thread-jumps`, `-fno-inline`; not `-fno-tree-vrp`. Differs only inside its unit of 100 programs | Rosetta-only x86 emulation effect, not a confirmed GCC fault: differs under Rosetta and agrees on native x86_64 with the same GCC 16.2.1; the value was not derived by hand. Listed as a Rosetta allowance |
 | seed 7 program 303 | `-fno-tree-vrp`, `-fno-thread-jumps`, `-fno-inline`; `-O1` | GCC bug, confirmed (review, and the reproducer below, from GCC's assembly, so not a Rosetta effect). Since its two subtractions with a constant left operand go through `fsub_l` (above), it no longer disagrees and is not listed |
 
 The first round's account was partly wrong and is corrected here: `-fno-thread-jumps`
-does not remove program 629's disagreement (so GCC `-O2 -fno-tree-vrp -fno-thread-jumps`
-as the oracle would not make seed 14 pass); program 303's wrong code is on the path that
-runs, not on a branch never taken (its output differs, so the wrong code ran); a small
-reproducer exists; and the statement that CI's seed 14 run fails without the check
-build was never seen in CI (the only CI run of this branch so far stopped earlier, at
-`slopcc-sema-fuzz`): it is an expectation from local runs, where 10,000 programs of
-seed 14 give the two listed disagreements. The reproducer, written in this session from
-the review's description of program 303:
+does not remove program 629's disagreement under Rosetta (so GCC `-O2 -fno-tree-vrp
+-fno-thread-jumps` as the oracle would not make seed 14 pass); program 303's wrong code
+is on the path that runs, not on a branch never taken (its output differs, so the wrong
+code ran); a small reproducer exists; and the statement that CI's seed 14 run fails
+without the check build was never seen in CI (the only CI run of this branch so far
+stopped earlier, at `slopcc-sema-fuzz`): it is an expectation from local runs under
+Rosetta, where 10,000 programs of seed 14 give the two listed disagreements, while a
+native x86_64 run with the same GCC gives none (issue #225). The reproducer, written in
+this session from the review's description of program 303:
 
 ```c
 long double a = 3.0L;

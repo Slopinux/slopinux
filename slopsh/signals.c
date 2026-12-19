@@ -107,7 +107,7 @@ int sh_signals_init(int is_interactive)
     /* With SIGCHLD ignored the kernel reaps children itself and waitpid fails, so
      * the shell could report no exit status at all: restore the default (D-030). */
     if (ignored_on_entry & bit(SIGCHLD)) {
-        struct sigaction defaults = {SIG_DFL, {0}, 0};
+        struct sigaction defaults = {.sa_handler = SIG_DFL};
         if (sigaction(SIGCHLD, &defaults, NULL) < 0) {
             (void)fprintf(stderr, "slopsh: sigaction: %s\n", strerror(errno));
             return -1;
@@ -122,7 +122,7 @@ int sh_signals_init(int is_interactive)
 
 static void set_disposition(int signum, void (*handler)(int))
 {
-    struct sigaction action = {handler, {0}, 0};
+    struct sigaction action = {.sa_handler = handler};
     if (signum != SIGKILL && signum != SIGSTOP)
         (void)sigaction(signum, &action, NULL);
 }

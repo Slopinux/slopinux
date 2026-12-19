@@ -36,9 +36,11 @@ int fcntl(int fd, int cmd, ...)
     switch (cmd) {
     case F_GETFD:
     case F_GETFL:
+    case F_GET_SEALS:
         break;
     case F_SETFD:
     case F_SETFL:
+    case F_ADD_SEALS:
     case F_DUPFD:
     case F_DUPFD_CLOEXEC:
         va_start(ap, cmd);

@@ -128,7 +128,61 @@ def main():
     check("a different epoch changes the archive",
           result.returncode == 0 and archive_a.read_bytes() != archive_c.read_bytes())
 
+    owner_a = WORK / "owner-a.cpio"
+    owner_b = WORK / "owner-b.cpio"
+    owner_options = [
+        "--device", "dev/console:600:5:1",
+        "--owner", "init:1000:1001",
+        "--owner", "data:4000000000:4294967295",
+        "--owner", "dev/console:0:5",
+    ]
+    result = run([str(tree), str(owner_a), *owner_options], env=env)
+    check("owner writer succeeds", result.returncode == 0,
+          result.stderr.decode(errors="replace"))
+    if result.returncode == 0:
+        owned = list_entries(owner_a)
+        check("owner sets uid and gid",
+              owned is not None and owned.get("init", [None] * 4)[1:3] ==
+              ["1000", "1001"], str(owned.get("init") if owned else None))
+        check("owner accepts the 32-bit maximum",
+              owned is not None and owned.get("data", [None] * 4)[1:3] ==
+              ["4000000000", "4294967295"],
+              str(owned.get("data") if owned else None))
+        check("owner can name a device entry",
+              owned is not None and owned.get("dev/console", [None] * 4)[1:3] ==
+              ["0", "5"], str(owned.get("dev/console") if owned else None))
+        check("unowned entries stay uid/gid 0",
+              owned is not None and
+              all(fields[1] == "0" and fields[2] == "0"
+                  for name, fields in owned.items()
+                  if name not in ("init", "data", "dev/console")))
+        check("owner entries keep their modes and mtimes",
+              owned is not None and
+              owned.get("init", [None])[0] == "100755" and
+              owned.get("init", [None] * 4)[3] == "1234")
+    result = run([str(tree), str(owner_b), *owner_options], env=env)
+    check("second owner build succeeds", result.returncode == 0)
+    check("owner archive is byte-reproducible",
+          owner_a.exists() and owner_b.exists() and
+          owner_a.read_bytes() == owner_b.read_bytes())
+
     bad = WORK / "bad.cpio"
+    for label, options in [
+        ("missing owner entry", ["--owner", "missing:1:1"]),
+        ("unsafe owner path", ["--owner", "../evil:1:1"]),
+        ("absolute owner path", ["--owner", "/init:1:1"]),
+        ("malformed owner", ["--owner", "init:1"]),
+        ("non-decimal owner uid", ["--owner", "init:x:1"]),
+        ("non-decimal owner gid", ["--owner", "init:1:y"]),
+        ("negative owner uid", ["--owner", "init:-1:1"]),
+        ("owner uid out of 32-bit range", ["--owner", "init:4294967296:1"]),
+        ("owner gid out of 32-bit range", ["--owner", "init:1:4294967296"]),
+        ("duplicate owner entry",
+         ["--owner", "init:1:1", "--owner", "init:2:2"]),
+        ("missing owner argument", ["--owner"]),
+    ]:
+        result = run([str(tree), str(bad), *options], env=env, expect=2)
+        check(f"{label} rejected", result.returncode == 2)
     result = run([str(tree), str(bad), "--device", "../evil:600:5:1"], env=env,
                  expect=2)
     check("unsafe device path rejected", result.returncode == 2)

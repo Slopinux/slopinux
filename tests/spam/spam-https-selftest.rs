@@ -175,7 +175,7 @@ fn spam_says(c: &mut Checks, uid: u32, args: &[&str], code: i32, texts: &[&str],
 
 /// Every entry below `dir` except `skip`: type, mode, owner, size, mtime, link.
 fn walk(dir: &Fd, prefix: &str, skip: &[&str], out: &mut Vec<String>) -> Result<()> {
-    for name in dir.children()? {
+    for name in dir.children(".")? {
         let path = format!("{}/{}", prefix, name);
         if skip.contains(&path.as_str()) {
             continue;

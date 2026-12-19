@@ -168,6 +168,24 @@ static const char *lookup_failure(char *buffer, size_t size, int error)
     return buffer;
 }
 
+/* The group list's primary gid stays first; sorting the rest keeps a definition
+ * comparison independent of the order of lines in /etc/group (D-052). */
+static void sort_supplementary_groups(struct service *svc)
+{
+    int i;
+
+    for (i = 2; i < svc->group_count; i++) {
+        gid_t value = svc->groups[i];
+        int j = i - 1;
+
+        while (j >= 1 && svc->groups[j] > value) {
+            svc->groups[j + 1] = svc->groups[j];
+            j--;
+        }
+        svc->groups[j + 1] = value;
+    }
+}
+
 /*
  * Resolve user/group names while the unit is loaded, before PID 1 forks anything.
  * A missing or malformed database entry is a unit error: the unit is marked failed
@@ -223,6 +241,21 @@ static int resolve_identity(struct service *svc, const char *path,
             return -1;
         }
         svc->gid = gr->gr_gid;
+    }
+    svc->group_count = slop_getgrouplist_checked_file(
+        "/etc/group", svc->user, svc->gid, svc->groups,
+        sizeof svc->groups / sizeof svc->groups[0]);
+    /* Preserve the per-unit failure path and its journal diagnostic (D-050). */
+    if (svc->group_count < 0) {
+        int error = errno;
+
+        svc->group_error = error;
+        if (slop_userdb_error(svc->group_error_reason,
+                              sizeof svc->group_error_reason) != 0)
+            (void)snprintf(svc->group_error_reason,
+                           sizeof svc->group_error_reason, "%s", strerror(error));
+    } else {
+        sort_supplementary_groups(svc);
     }
     return 0;
 }
@@ -806,6 +839,17 @@ int service_definition_equal(const struct service *a, const struct service *b)
         strcmp(a->description, b->description) != 0 ||
         strcmp(a->exec, b->exec) != 0 ||
         strcmp(a->workdir, b->workdir) != 0 ||
+        a->has_user != b->has_user ||
+        (a->has_user &&
+         (strcmp(a->user, b->user) != 0 ||
+          strcmp(a->home, b->home) != 0 ||
+          strcmp(a->shell, b->shell) != 0)) ||
+        a->has_group != b->has_group ||
+        (a->has_group && strcmp(a->group, b->group) != 0) ||
+        a->uid != b->uid || a->gid != b->gid ||
+        a->group_error != b->group_error || a->group_count != b->group_count ||
+        (a->group_count > 0 && memcmp(a->groups, b->groups,
+                                      (size_t)a->group_count * sizeof(gid_t)) != 0) ||
         a->type != b->type || a->restart != b->restart ||
         a->restart_delay_ms != b->restart_delay_ms ||
         a->stop_timeout_ms != b->stop_timeout_ms ||
