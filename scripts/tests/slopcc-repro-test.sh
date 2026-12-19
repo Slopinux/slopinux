@@ -79,8 +79,8 @@ for p in "$B1"/slop/bin/*; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
     slop_programs=$((slop_programs + 1))
 done
-# The 37 programs of the components (D-149); fewer means the build lost some.
-[ "$slop_programs" -ge 37 ] || fail "only $slop_programs component programs in $B1/slop/bin"
+# The 38 programs of the components (D-149); fewer means the build lost some.
+[ "$slop_programs" -ge 38 ] || fail "only $slop_programs component programs in $B1/slop/bin"
 for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
          slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img; do
     compare_pair "$f" "$B1/$f" "$B2/$f"

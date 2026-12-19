@@ -680,8 +680,8 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # GCC build's object of the same path (UBSan builds excepted: 14k). $(call slopb,X) maps
 # the GCC build's objects and archives to the slopcc build's.
 slopb = $(patsubst $(LIBDIR)/%,$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$(SLOPB_OBJ)/%,$(1)))
-SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser slophello slopfetch \
-                        tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
+SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser tests/login \
+                        slophello slopfetch tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
 # 14j (D-149): the components' sources, the headers their -I options reach and their
@@ -689,7 +689,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
 # directory and every -I directory, by top directory; slopcrypto for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
 SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopuser slopbox slopgfx slopnet slopsh \
-                     tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit \
+                     tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
                      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include,$(wildcard $(d)/*.h)))
 SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c))) \
@@ -703,7 +703,7 @@ SLOPB_RESOLV_TEST_OBJ  = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
 # $(BUILD)/.audit-NAME; thread-fault has the twin without a stamp), and for each its link inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: the GCC build's lists are defined further down.
 SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login \
-    passwd passwd-test slopuser-auth-test stage6-disk-test stage6-journal-record \
+    login-tty-survivor passwd passwd-test slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
     slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test \
@@ -718,6 +718,7 @@ SLOPB_LINK_slopuser = $(SLOPUSER_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_slopuser_test = $(SLOPUSER_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_getty = $(GETTY_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_login_tty_survivor = $(LOGIN_SURVIVOR_OBJ) $(SLOPB_SL)
 SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPB_CSL)
@@ -735,7 +736,7 @@ SLOPB_LINK_journal_fuzz_debug = $(JOURNAL_FUZZ_DEBUG_OBJ) $(JOURNAL_FUZZ_DEBUG_I
                                 $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 SLOPB_LINK_slopinit_test = $(SLOPINIT_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_logfwd_test = $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
-                         $(SLOPB_SL)
+                         $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o $(SLOPB_SL)
 SLOPB_LINK_slopinit_selftest = $(SLOPINIT_SELFTEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopinit_test_service = $(SLOPINIT_SERVICE_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopbox = $(SLOPBOX_OBJS) $(SLOPB_SL)

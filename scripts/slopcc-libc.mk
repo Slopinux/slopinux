@@ -86,6 +86,9 @@ $(O)/passwd-test/%.o: slopuser/%.c
 $(O)/tests/slopuser/%.o: tests/slopuser/%.c
 	$(call COMPILE,-S,-Islopuser)
 
+$(O)/tests/login/%.o: tests/login/%.c
+	$(call COMPILE,-S,)
+
 $(O)/slophello/%.o: slophello/%.c
 	$(call COMPILE,-S,)
 
