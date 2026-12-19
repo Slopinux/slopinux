@@ -14,7 +14,7 @@ file; the rules and the index of all decisions are in
   scanout within the desktop's 640×480 to 4096×2160 bounds. No extra
   image, allocation or per-frame rasterisation is needed.
 
-## D-214 — Shared launcher and taskbar icons
+## D-218 — Shared launcher and taskbar icons
 
 - **Date:** 2026-12-19 · **Status:** implemented.
 - The panel draws original 8×8 masks at double size for the seven

@@ -1,0 +1,1 @@
+tests/slopcc/cases/error.c.in:4: error: #error this is "a" message, don't stop

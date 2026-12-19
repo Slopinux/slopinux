@@ -1,0 +1,19 @@
+/* status: 0 */
+/* main reaching its closing brace returns 0 (C17 5.1.2.2.3), also when the call just
+ * before it left another value in the result register. */
+#include "runtest.h"
+
+int g;
+
+static int seven(void)
+{
+    return 7;
+}
+
+int main(void)
+{
+    p_i("start", 0);
+    g = seven();
+    p_i("g", g);
+    g = seven();
+}

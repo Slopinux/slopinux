@@ -1,0 +1,11 @@
+/* "defined" produced by macro replacement in #if, with and without parentheses (as
+   GCC; C17 6.10.1p4 leaves it undefined). */
+#define D defined X
+#define D2 defined(X) && !defined Y
+#define X
+#if D
+yes
+#endif
+#if D2
+yes2
+#endif
