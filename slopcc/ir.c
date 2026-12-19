@@ -165,7 +165,7 @@ void ir_place(struct cg *g, struct ir_block *b)
 
 static int is_terminator(int op)
 {
-    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET;
+    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET || op == IR_TRAP;
 }
 
 /* Whether the current block has ended (or there is none: unreachable code). */
@@ -461,7 +461,7 @@ const char *ir_op_name(int op)
         "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor",
         "shl", "sar", "shr", "neg", "not", "setcc", "ext", "trunc", "call", "zero",
         "copymem", "fdiv", "itof", "ftoi", "fconv", "pair", "hi", "umulw", "clz", "ctz",
-        "bswap", "copyn", "vastart", "asm", "jmp", "br", "brcmp", "ret"
+        "bswap", "copyn", "vastart", "asm", "jmp", "br", "brcmp", "ret", "trap"
     };
 
     return op >= 0 && op < IR_OP_COUNT ? names[op] : "?";
@@ -525,6 +525,10 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
 {
     int t = i->type;
 
+    if (i->trapv && !((i->op == IR_ADD || i->op == IR_SUB || i->op == IR_MUL ||
+                       i->op == IR_NEG) && is_int_type(t) && i->t != NULL &&
+                      i->t->head != NULL && i->t->head->op == IR_TRAP))
+        return "trapv";
     switch (i->op) {
     case IR_CONST:
         return vreg_ok(f, i->dst, t) ? NULL : "const";
@@ -663,6 +667,8 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
             return i->a == 0 && i->mem.base == MB_FRAME && mem_ok(f, &i->mem) &&
                    !i->agg->ret_memory ? NULL : "aggregate ret";
         return i->a == 0 || vreg_ok(f, i->a, t) ? NULL : "ret";
+    case IR_TRAP:
+        return NULL;
     default:
         return "unknown operation";
     }

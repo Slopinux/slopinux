@@ -13,7 +13,10 @@
 # SLOPB_LIBC_DEBUG_OBJS, SLOPB_LIBC_TEST_OBJS and SLOPB_LIBC_TEST_DEBUG_OBJS (the
 # objects, under SLOPB/obj); for 14j SLOPB_PROGRAMS (the components' programs, by name),
 # SLOPB_LINK_NAME for each (its link inputs, NAME with - as _), SLOPB_WRAP_NAME (the
-# symbols its link wraps, if any) and SLOPB_CRYPTO_OBJS (the members of libslopcrypto.a).
+# symbols its link wraps, if any) and SLOPB_CRYPTO_OBJS (the members of libslopcrypto.a);
+# for 14k SLOPB_UBSAN_FLAGS (the project's UBSAN_FLAGS) and SLOPB_LIBC_UBSAN_OBJS,
+# SLOPB_LIBC_UBSAN_DEBUG_OBJS and SLOPB_CRYPTO_UBSAN_OBJS (the members of the UBSan
+# archives), the UBSan programs being in SLOPB_PROGRAMS.
 # Each C file is compiled by `slopcc -S` and assembled by slopas; a .S file is
 # preprocessed by `slopcc -E -P` first.
 O     := $(SLOPB)/obj
@@ -146,10 +149,95 @@ $(SLOPB)/lib/libslopcrypto.a: $(SLOPB_CRYPTO_OBJS)
 
 # $(call PROGRAM,NAME): NAME linked from SLOPB_LINK_NAME, the GCC build's link inputs in
 # its order, mapped to this build's, with --wrap=SYM for each SYM of SLOPB_WRAP_NAME (the
-# symbols the GCC link wraps; slopsh-fault-test's only).
+# symbols the GCC link wraps; slopsh-fault-test's and its UBSan build's).
 define PROGRAM
 $(SLOPB)/bin/$(1): $(SLOPB_LINK_$(subst -,_,$(1)))
 	@mkdir -p $$(@D)
 	@slopld -static -Map=$$@.map $(addprefix --wrap=,$(SLOPB_WRAP_$(subst -,_,$(1)))) -o $$@ $(SLOPB_LINK_$(subst -,_,$(1)))
 endef
 $(foreach p,$(SLOPB_PROGRAMS),$(eval $(call PROGRAM,$(p))))
+
+# 14k (D-150, README §16): the UBSan builds. Each rule has the -I/-D options of the GCC
+# build's rule for the UBSan object of the same path, and compiles with the project's
+# UBSAN_FLAGS directly after -S, the one place slopcc-build.py takes them. A .S file is
+# preprocessed without them: they instrument C code only.
+UB := $(O)/ubsan
+UBS := -S $(SLOPB_UBSAN_FLAGS)
+
+$(UB)/sloplibc/%.o: sloplibc/%.c
+	$(call COMPILE,$(UBS),)
+
+$(UB)/sloplibc/%.o: sloplibc/%.S
+	$(call COMPILE,-E -P,)
+
+$(UB)/sloplibc/src/malloc-debug.o: sloplibc/src/malloc.c
+	$(call COMPILE,$(UBS),-DSLOP_MALLOC_DEBUG=1)
+
+$(UB)/tests/sloplibc/%.o: tests/sloplibc/%.c
+	$(call COMPILE,$(UBS),-Isloplibc/src)
+
+$(UB)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
+	$(call COMPILE,$(UBS),-DSLOP_MALLOC_DEBUG=1 -Isloplibc/src)
+
+$(UB)/slopcrypto/%.o: slopcrypto/%.c
+	$(call COMPILE,$(UBS),-Islopcrypto/include -Isloplibc/arch/x86_64)
+
+$(UB)/tests/slopcrypto/%.o: tests/slopcrypto/%.c
+	$(call COMPILE,$(UBS),-Islopcrypto/include)
+
+$(UB)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	$(call COMPILE,$(UBS),-DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include -Isloplibc/arch/x86_64)
+
+$(UB)/tests/sloplog/%.o: tests/sloplog/%.c
+	$(call COMPILE,$(UBS),-DSLOPLOG_TEST -Isloplog)
+
+$(UB)/tests/sloplog/journal-test-impl.o: sloplog/journal.c
+	$(call COMPILE,$(UBS),-DSLOPLOG_TEST -Isloplog)
+
+$(UB)/slopgfx/%.o: slopgfx/%.c
+	$(call COMPILE,$(UBS),-Islopgfx)
+
+$(UB)/tests/slopgfx/%.o: tests/slopgfx/%.c
+	$(call COMPILE,$(UBS),-Islopgfx)
+
+$(UB)/slopnet/%.o: slopnet/%.c
+	$(call COMPILE,$(UBS),-Islopnet)
+
+$(UB)/tests/slopnet/%.o: tests/slopnet/%.c
+	$(call COMPILE,$(UBS),-Islopnet)
+
+$(UB)/slopsh/%.o: slopsh/%.c
+	$(call COMPILE,$(UBS),)
+
+$(UB)/tests/slopsh/%.o: tests/slopsh/%.c
+	$(call COMPILE,$(UBS),)
+
+$(UB)/slopinit/%.o: slopinit/%.c
+	$(call COMPILE,$(UBS),-Islopinit -Isloplog)
+
+$(UB)/sloplog/%.o: sloplog/%.c
+	$(call COMPILE,$(UBS),-Isloplog)
+
+$(UB)/slopbox/%.o: slopbox/%.c
+	$(call COMPILE,$(UBS),-Islopbox)
+
+$(UB)/slopuser/%.o: slopuser/%.c
+	$(call COMPILE,$(UBS),-Islopuser -Islopcrypto/include)
+
+$(UB)/slopuser-test/%.o: slopuser/%.c
+	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopuser -Islopcrypto/include)
+
+$(UB)/passwd-test/%.o: slopuser/%.c
+	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include -Isloplibc/src)
+
+$(SLOPB)/lib/libsloplibc-ubsan.a: $(SLOPB_LIBC_UBSAN_OBJS)
+	@mkdir -p $(@D)
+	@sloparc rcs $@ $(SLOPB_LIBC_UBSAN_OBJS)
+
+$(SLOPB)/lib/libsloplibc-ubsan-debug.a: $(SLOPB_LIBC_UBSAN_DEBUG_OBJS)
+	@mkdir -p $(@D)
+	@sloparc rcs $@ $(SLOPB_LIBC_UBSAN_DEBUG_OBJS)
+
+$(SLOPB)/lib/libslopcrypto-ubsan.a: $(SLOPB_CRYPTO_UBSAN_OBJS)
+	@mkdir -p $(@D)
+	@sloparc rcs $@ $(SLOPB_CRYPTO_UBSAN_OBJS)

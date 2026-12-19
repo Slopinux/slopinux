@@ -1,0 +1,53 @@
+/* -fsanitize=alignment (C17 6.3.2.3p7, 6.5.3.2p4): an object accessed through a
+ * pointer that is not suitably aligned for the accessed type. Like GCC, slopcc checks
+ * the pointer an lvalue designates through when the object is accessed or a member's
+ * address is taken (against the alignment of the pointed-to type: the struct for
+ * p->m), not a conversion alone (6.3.2.3p7 makes even that undefined; GCC does not
+ * check it) or pointer arithmetic. Types of alignment 1 and packed structures are never
+ * misaligned. x86-64 itself does not fault on these accesses. */
+#include "ubcase.h"
+
+struct s2 { int a; int b; };
+struct pk { char c; int x; } __attribute__((packed));
+struct cs { char c; char d; };
+struct sl { long l; };
+
+static long words[8];
+
+static char *base(int off) { return (char *)vp(words) + vi(off); }
+
+CASE(int_load, trap, same, ok) { return *(int *)base(1); }
+CASE(int_store, trap, same, ok) { *(int *)base(2) = 1; return 0; }
+CASE(int_aligned_ok, ok, same, ok) { return *(int *)base(4); }
+CASE(long_load, trap, same, ok) { return *(long *)base(4); }
+CASE(long_aligned_ok, ok, same, ok) { return *(long *)base(8); }
+CASE(short_load, trap, same, ok) { return *(short *)base(3); }
+CASE(double_load, trap, same, ok) { return (long)*(double *)base(4); }
+CASE(float_load, trap, same, ok) { return (long)*(float *)base(2); }
+CASE(ld_load, trap, same, ok) { return (long)*(long double *)base(8); }
+CASE(ld_aligned_ok, ok, same, ok) { return (long)*(long double *)base(16); }
+CASE(i128_load, trap, same, ok) { return (long)*(__int128 *)base(8); }
+CASE(i128_aligned_ok, ok, same, ok) { return (long)*(__int128 *)base(16); }
+CASE(char_ok, ok, same, ok) { return *base(1); }
+CASE(inc, trap, same, ok) { (*(int *)base(1))++; return 0; }
+CASE(compound, trap, same, ok) { *(int *)base(1) += 1; return 0; }
+CASE(index, trap, same, ok) { int *p = (int *)base(1); return p[vi(0)]; }
+CASE(index_unaligned_elem, trap, same, ok) { int *p = (int *)base(0); return *(int *)((char *)&p[vi(1)] + 1); }
+CASE(arrow, trap, same, ok) { struct s2 *p = (struct s2 *)base(1); return p->b; }
+CASE(arrow_addr, trap, same, ok) { struct s2 *p = (struct s2 *)base(1); return (long)&p->b; }
+CASE(star_dot_addr, trap, same, ok) { struct s2 *p = (struct s2 *)base(1); return (long)&(*p).b; }
+CASE(index_dot, trap, same, ok) { struct s2 *p = (struct s2 *)base(1); return p[vi(0)].b; }
+CASE(index_dot_addr, trap, same, ok) { struct s2 *p = (struct s2 *)base(1); return (long)&p[vi(0)].b; }
+CASE(struct_offset4_ok, ok, same, ok) { struct s2 *p = (struct s2 *)base(4); return p->b; }
+CASE(struct_long_offset4, trap, same, ok) { struct sl *p = (struct sl *)base(4); return p->l; }
+CASE(struct_copy, trap, same, ok) { struct s2 *p = (struct s2 *)base(1); struct s2 t = *p; return t.a; }
+CASE(struct_store, trap, same, ok) { struct s2 t = {1, 2}; *(struct s2 *)base(2) = t; return 0; }
+CASE(packed_ok, ok, same, ok) { struct pk *p = (struct pk *)base(1); return p->x; }
+CASE(char_struct_ok, ok, same, ok) { struct cs *p = (struct cs *)base(1); return p->d; }
+CASE(ptr_to_array, trap, same, ok) { int (*p)[4] = (int (*)[4])base(1); return (*p)[vi(0)]; }
+CASE(ptr_to_array_addr, trap, same, ok) { int (*p)[4] = (int (*)[4])base(1); return (long)&(*p)[vi(0)]; }
+CASE(ptr_to_array_decay_ok, ok, same, ok) { int (*p)[4] = (int (*)[4])base(1); return (long)(int *)*p; }
+CASE(addr_star_ok, ok, same, ok) { struct s2 *p = (struct s2 *)base(1); return (long)&*p; }
+CASE(cast_only_ok, ok, same, ok) { int *p = (int *)base(1); return (long)p; }
+CASE(ptr_add_ok, ok, same, ok) { int *p = (int *)base(1); return (long)(p + 1); }
+CASE(memcpy_ok, ok, same, ok) { int x; memcpy(&x, base(1), sizeof x); return x; }

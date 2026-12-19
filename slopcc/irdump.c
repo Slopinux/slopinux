@@ -230,8 +230,20 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         else
             out_str(g, "ret\n");
         return;
+    case IR_TRAP:
+        out_str(g, "trap\n");
+        return;
     default:
         dst(g, f, i->dst);
+        if (i->trapv) {
+            /* 14k: the trap block when the signed result overflows */
+            if (i->b != 0)
+                out_fmt(g, "%s.trapv v%u, v%u -> B%u\n", ir_op_name(i->op), i->a, i->b,
+                        i->t->id);
+            else
+                out_fmt(g, "%s.trapv v%u -> B%u\n", ir_op_name(i->op), i->a, i->t->id);
+            return;
+        }
         if (i->b != 0)
             out_fmt(g, "%s v%u, v%u\n", ir_op_name(i->op), i->a, i->b);
         else

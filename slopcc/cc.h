@@ -575,8 +575,12 @@ int cc_dump_types(struct sema *s, struct cc_buf *out,
                   int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 /* cgen.c: code generation (14d) for an analysed translation unit without errors:
- * x86-64 assembly text, or the IR as text (ir.h). */
-int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+ * x86-64 assembly text, or the IR as text (ir.h). `sanitize` selects the checks that
+ * trap on undefined behaviour (14k, README §16, lcheck.c): SAN_UNDEFINED (the checks of
+ * -fsanitize=undefined) and SAN_FLOAT_CAST (-fsanitize=float-cast-overflow). */
+#define SAN_UNDEFINED  1u
+#define SAN_FLOAT_CAST 2u
+int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

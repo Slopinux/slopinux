@@ -11,6 +11,9 @@
  *   slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c
  *   slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *
+ * with -S and --dump-ir also (14k, docs/slopcc/README.md §16):
+ *   -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
+ *
  * -E   preprocess
  * --dump-tree  preprocess and parse, and write the syntax tree as text (dump.c)
  * -fsyntax-only  preprocess, parse and analyse (types, constraints); no output
@@ -24,6 +27,10 @@
  * -D   #define name value (value 1 without '='); name may be name(params)
  * -U   #undef name
  * -o   write the output to a file instead of standard output
+ * -fsanitize=LIST  trap on undefined behaviour: LIST is `undefined` (the checks of
+ *      GCC's -fsanitize=undefined that slopcc implements), `float-cast-overflow`, or
+ *      both separated by a comma; it requires -fsanitize-trap=all, since slopcc has no
+ *      sanitizer runtime library. Every other sanitizer option is refused.
  *
  * -D and -U act in command-line order after the predefined macros. Exit status: 0
  * success, 1 errors in the input (diagnostics on standard error, no output written),
@@ -44,7 +51,9 @@
               "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n" \
               "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
               "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n" \
-              "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+              "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+              "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: " \
+              "-S and --dump-ir add the checks\n"
 
 enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES, MODE_ASM,
        MODE_DUMP_IR };
@@ -187,7 +196,8 @@ static int sink_close(struct sink *k, int ok)
 
 /* Analysis succeeded: writes the --dump-types text, or compiles (-S, --dump-ir), to
  * standard output or `output`. */
-static int write_result(struct sema *sema, struct cc_buf *out, const char *output, int mode)
+static int write_result(struct sema *sema, struct cc_buf *out, const char *output, int mode,
+                        unsigned sanitize)
 {
     struct sink k;
     int rc;
@@ -199,7 +209,7 @@ static int write_result(struct sema *sema, struct cc_buf *out, const char *outpu
     if (mode == MODE_DUMP_TYPES)
         rc = cc_dump_types(sema, out, sink_write, &k);
     else
-        rc = cc_codegen(sema, mode == MODE_DUMP_IR, out, sink_write, &k);
+        rc = cc_codegen(sema, mode == MODE_DUMP_IR, sanitize, out, sink_write, &k);
     return sink_close(&k, rc == 0 && !sema_errors(sema));
 }
 
@@ -289,6 +299,33 @@ static int add_option_line(struct pp *pp, struct cc_buf *cmd, char opt, const ch
     return 0;
 }
 
+/* The sanitizers slopcc implements, as GCC names them (14k, README §16). */
+#define SAN_REFUSED "slopcc implements only -fsanitize=undefined and " \
+                    "-fsanitize=float-cast-overflow, with -fsanitize-trap=all " \
+                    "(docs/slopcc/README.md §16)"
+
+/* Adds the comma-separated sanitizer names of a -fsanitize= option to *mask; 0, or a
+ * usage error for an empty or unknown name. */
+static int sanitize_list(const char *option, const char *list, unsigned *mask)
+{
+    const char *p = list;
+
+    for (;;) {
+        const char *end = strchr(p, ',');
+        size_t n = end != NULL ? (size_t)(end - p) : strlen(p);
+
+        if (n == 9 && memcmp(p, "undefined", 9) == 0)
+            *mask |= SAN_UNDEFINED;
+        else if (n == 19 && memcmp(p, "float-cast-overflow", 19) == 0)
+            *mask |= SAN_FLOAT_CAST;
+        else
+            return usage("sanitizer not supported: " SAN_REFUSED, option);
+        if (end == NULL)
+            return 0;
+        p = end + 1;
+    }
+}
+
 /* The value of option `opt` at argv[*i] (attached or the next argument). */
 static const char *option_value(int argc, char **argv, int *i)
 {
@@ -305,7 +342,8 @@ static int run(struct pp *pp, int argc, char **argv)
     struct cc_buf cmd = { NULL, 0, 0 };
     struct cc_buf out = { NULL, 0, 0 };
     const char *input = NULL, *output = NULL;
-    int mode = MODE_NONE, markers = 1, i, rc;
+    int mode = MODE_NONE, markers = 1, trap = 0, i, rc;
+    unsigned sanitize = 0;
     struct parser parser;
     struct sema *sema;
 
@@ -352,6 +390,14 @@ static int run(struct pp *pp, int argc, char **argv)
                 if (rc != 0)
                     return rc;
             }
+        } else if (strncmp(a, "-fsanitize=", 11) == 0) {
+            rc = sanitize_list(a, a + 11, &sanitize);
+            if (rc != 0)
+                return rc;
+        } else if (strcmp(a, "-fsanitize-trap=all") == 0) {
+            trap = 1;
+        } else if (strncmp(a, "-fsanitize", 10) == 0 || strncmp(a, "-fno-sanitize", 13) == 0) {
+            return usage("sanitizer option not supported: " SAN_REFUSED, a);
         } else if (strcmp(a, "-c") == 0) {
             return usage("-c needs the assembler slopas (sub-item 14g), which does not "
                          "exist yet: compile with -S and assemble the output", NULL);
@@ -366,6 +412,9 @@ static int run(struct pp *pp, int argc, char **argv)
                      "do not exist yet (docs/slopcc/README.md)", NULL);
     if (mode != MODE_PREPROCESS && !markers)
         return usage("-P is only valid with -E", NULL);
+    if (sanitize != 0 && !trap)
+        return usage("-fsanitize needs -fsanitize-trap=all: slopcc has no sanitizer runtime "
+                     "library, its checks trap (docs/slopcc/README.md §16)", NULL);
     if (mode == MODE_SYNTAX && output != NULL)
         return usage("-o is not valid with -fsyntax-only (it writes no output)", NULL);
     if (input == NULL)
@@ -394,7 +443,7 @@ static int run(struct pp *pp, int argc, char **argv)
             return 1;
         if (mode == MODE_SYNTAX)
             return 0;
-        return write_result(sema, &out, output, mode);
+        return write_result(sema, &out, output, mode, sanitize);
     }
 
     {

@@ -74,6 +74,15 @@ CASES = [
       "['o2_name']"]),
     ("o2-moved", None, "o2:O2_MOVED", ["block-scope statics", "('rodata', 72)"]),
     ("o2-removed", None, "o2:O2_REMOVED", ["block-scope statics", "('data', 8)"]),
+    # 14k (D-150): UBSan objects of m2.c and main.c under obj/ubsan/, GCC's compiled with
+    # UBSAN_FLAGS. "ubsan" (slopcc with the flags too) must pass; an object slopcc
+    # compiled without them has no trap where GCC's has one, and a program of the slopcc
+    # build that links the plain main.o where GCC's links the UBSan one links other
+    # objects: both must fail.
+    ("ubsan", None, "ubsan", None),
+    ("ubsan-unchecked", None, "ubsan-unchecked",
+     ["GCC's UBSan object has trap instructions, slopcc's has none"]),
+    ("ubsan-linked-plain", None, "ubsan-linked-plain", ["linked objects differ"]),
     # 14j (D-149 choice 8): a file-scope static only in slopcc's object passes, and has
     # no initial contents to compare, only where FOLDED_GLOBAL names it for that object
     # with its section kind and size (`program`, ('data', 8), for slopuser/main.o). One
@@ -100,7 +109,21 @@ CASES = [
       "FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
     ("folded-missing", None, "o2:O2_NONE:slopuser/main.o",
      ["FOLDED_GLOBAL expects ('slopuser/main.o', 'program'), which no longer applies"]),
+    # 14k (D-150 choice 18): FOLDED_GLOBAL's entries are listed again for the UBSan twin
+    # of their object (ubsan/PATH) with the same section kind and size, so the contents
+    # rule above holds there too: the twin passes as listed and fails with another kind
+    # or size.
+    ("folded-ubsan-listed", None, "o2:O2_PROGRAM:ubsan/slopuser/main.o", None),
+    ("folded-ubsan-kind", None, "o2:O2_PROGRAM_CONST:ubsan/slopuser/main.o",
+     ["local objects differ", "('program', None, ('rodata', 8))",
+      "FOLDED_GLOBAL expects ('ubsan/slopuser/main.o', 'program'), which no longer "
+      "applies"]),
+    ("folded-ubsan-size", None, "o2:O2_PROGRAM_PAIR:ubsan/slopuser/main.o",
+     ["local objects differ", "('program', None, ('data', 16))",
+      "FOLDED_GLOBAL expects ('ubsan/slopuser/main.o', 'program'), which no longer "
+      "applies"]),
 ]
+UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 
 
 def run(argv, env=None):
@@ -170,6 +193,31 @@ def make_builds(t, mut, change):
         run([CC] + CFLAGS + [macro, "-DO2_GCC", "-c", "-o", gcc_obj, src])
         run([os.path.join(BIN, "slopcc"), "-S", macro, "-o", slop_obj[:-2] + ".s", src])
         run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+    if change and change.startswith("ubsan"):
+        for name, rel in OBJECTS[1:]:
+            src = "%s/%s.c" % (SRC, name)
+            gcc_obj = os.path.join(t, "obj", "ubsan", rel)
+            slop_obj = os.path.join(t, "slop", "obj", "ubsan", rel)
+            os.makedirs(os.path.dirname(gcc_obj), exist_ok=True)
+            os.makedirs(os.path.dirname(slop_obj), exist_ok=True)
+            run([CC] + CFLAGS + UBSAN + ["-c", "-o", gcc_obj, src])
+            flags = [] if change == "ubsan-unchecked" and name == "m2" else UBSAN
+            run([os.path.join(BIN, "slopcc"), "-S"] + flags +
+                ["-o", slop_obj[:-2] + ".s", src])
+            run([os.path.join(BIN, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])
+        prog, lib = PROGS[0]
+        main_rel = OBJECTS[2][1]
+        for side in ("", "slop"):
+            out = os.path.join(t, side, "bin", prog)
+            plain = side == "slop" and change == "ubsan-linked-plain"
+            main_obj = os.path.join(t, side, "obj", main_rel if plain else "ubsan/" + main_rel)
+            archive = os.path.join(t, side, "lib", lib)
+            if side == "":
+                run([CC] + LDFLAGS + ["-Wl,-Map=" + out + ".map", "-o", out, main_obj,
+                                      archive])
+            else:
+                run([os.path.join(BIN, "slopld"), "-static", "-Map=" + out + ".map",
+                     "-o", out, main_obj, archive])
     if change == "extra-program":
         for suffix in ("", ".map"):
             shutil.copy2(os.path.join(t, "slop", "bin", PROGS[0][0] + suffix),
