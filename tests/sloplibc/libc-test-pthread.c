@@ -258,6 +258,9 @@ void test_pthread(void)
     expect(pthread_create(&id, NULL, NULL, NULL) == EINVAL && id == 0 &&
            pthread_join(0, NULL) == ESRCH && pthread_join(pthread_self(), NULL) == EDEADLK &&
            __cxa_thread_atexit_impl(NULL, NULL, NULL) != 0, "reject invalid thread operations");
+    expect(pthread_getattr_np(pthread_self(), &attr) == EOPNOTSUPP &&
+           pthread_getattr_np(pthread_self(), NULL) == EINVAL,
+           "pthread_getattr_np rejects the initial thread with EOPNOTSUPP");
     expect(pthread_attr_init(&attr) == 0 && pthread_attr_getstacksize(&attr, &size) == 0 &&
            size == 2 * 1024 * 1024 && pthread_attr_getdetachstate(&attr, &state) == 0 &&
            state == PTHREAD_CREATE_JOINABLE && pthread_attr_setdetachstate(&attr, 3) == EINVAL &&

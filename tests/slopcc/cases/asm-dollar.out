@@ -1,0 +1,17 @@
+number: mov $56, %eax
+suffix: mov $56L, %eax
+tokens: mov $1 + 2, %eax
+empty: mov $, %eax
+plain: mov $nomacro, %eax
+digits: mov $134, %edi; and $-16, %rsp; mov $(56), %eax
+body: $56, $56, $nomacro, $12
+argument: $56, $56, $$56
+string: "$N" "$N" "$N"
+function: $56, $nomacro
+command line: $56
+twice: $$56 $$ $$1
+spaced: $ 56 $ 1 $
+splice: $56
+line: $27
+long: $7
+long plain: $long_name_long_name_long_name_long_name_long_name_long_name_long_name_long_name_long_name_long_name_long_name_long_name_long_name

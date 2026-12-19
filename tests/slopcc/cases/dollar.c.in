@@ -1,0 +1,11 @@
+/* '$' next to an identifier character is an error (GCC accepts it in identifiers;
+   slopcc stays strict, D-095). A '$' on its own is an "other" token. */
+#define a 1
+a$b
+$x
+x$
+1$
+$ a $
+#ifdef never
+a$b
+#endif

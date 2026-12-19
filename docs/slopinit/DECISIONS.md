@@ -25,7 +25,18 @@ decision file; the rules and the index of all decisions are in
   - **Separate tools:** `slopctl` is the control client. `sloplogd` is a separate journal
     daemon started and supervised as an ordinary service; `sloplog` queries it. If
     `sloplogd` is absent or dies, PID 1 keeps console logging and a bounded buffer, and
-    never blocks.
+    never blocks. **2026-12-17 (#287):** cap each service's queued frames at
+    16 KiB within the existing 64 KiB FIFO. This fits three maximum-sized
+    frames and stops a single writer from taking the whole queue. Track names,
+    not PIDs or unit pointers, across restart and reload; charge the full frame
+    through its last send or discard. Keep only 64 unit slots plus PID 1 and
+    count refusals when full. When a frame does not fit its service's share or
+    the queue, try one non-blocking flush and recheck before dropping, so an
+    ordinary single-service burst larger than 16 KiB still passes while
+    `sloplogd` is healthy. The loss note names the services whose records were
+    dropped, as a bounded list plus an `other` total when the table is full.
+    This is a burst cap, not guaranteed delivery: several busy units or a long
+    outage can still exhaust the shared queue.
   - **Units:** one `key = value` file per service. Definitions live in
     `/etc/slop/services/available/<name>.conf`; an enabled service has a symlink in
     `/etc/slop/services/enabled/<name>.conf` pointing at `../available/<name>.conf`.

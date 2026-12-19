@@ -1,0 +1,5 @@
+/* A function-like macro name at the end of an included file is not joined with a
+   parenthesis after the #include (as GCC). */
+#define f(x) [x]
+#include "inc/name-end.h"
+(1)

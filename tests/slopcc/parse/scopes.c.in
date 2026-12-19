@@ -1,0 +1,23 @@
+/* Scopes that have no item list of their own: a tag defined there is dumped where it
+ * is completed, with the scope it belongs to (C17 6.2.1, 6.8.4p3, 6.8.5p5). */
+void def(struct s { int x; } p)
+{
+    struct s q = p;
+}
+struct s r;
+void proto(struct t { int y; } *p);
+struct t *u;
+int stmts(int n)
+{
+    if (sizeof(enum { E1 = 1 }))
+        n = E1;
+    for (struct w { int z; } v = { 1 }; v.z; v.z = 0)
+        n = v.z;
+    while (n)
+        n = sizeof(struct x { char c; });
+    {
+        struct y { int b; } k;
+        k.b = n;
+    }
+    return n;
+}

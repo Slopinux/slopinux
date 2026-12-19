@@ -1,0 +1,26 @@
+struct row@5: size 16, align 4
+  member 5 a: int @0
+  member 5 c: array[6] of char @4
+  member 5 b: int @12
+declaration 5: struct row@5
+var 7 st1: array[10] of int [external, static, definition]
+  init @16: int
+    int 1: int = 1
+  init @20: int
+    int 2: int = 2
+var 8 st2: array[3] of struct row@5 [external, static, definition]
+  init @22: char
+    convert assign: char = 120
+      char: int = 120
+  init @23: char
+    convert assign: char = 121
+      char: int = 121
+  init @0: int
+    int 5: int = 5
+var 9 st3: array[4] of array[4] of int [external, static, definition]
+  init @24: int
+    int 7: int = 7
+  init @28: int
+    int 8: int = 8
+  init @32: int
+    int 9: int = 9
