@@ -1,0 +1,1 @@
+tests/slopcc/cases/std-6.10.9-pragma.c.in:5: error: #pragma "listing on "..\listing.dir"" is not supported (only GCC diagnostic push, pop and ignored "...")

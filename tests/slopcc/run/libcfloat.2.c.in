@@ -1,0 +1,2 @@
+/* The second translation unit of libcfloat.c.in: sloplibc's printf-float.c. */
+#include "../../../sloplibc/src/printf-float.c"

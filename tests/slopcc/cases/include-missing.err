@@ -1,0 +1,1 @@
+tests/slopcc/cases/include-missing.c.in:2: error: "nope.h": no such file in the include path

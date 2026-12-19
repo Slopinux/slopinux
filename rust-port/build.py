@@ -154,6 +154,7 @@ def guest(sysroot, archives):
     cmd = [rustc, "-Zunstable-options", "--edition=2024", "--sysroot", sysroot,
            "--target", spec, "-Copt-level=2", "-Cpanic=abort", "-Coverflow-checks=yes",
            f"--remap-path-prefix={root}=.", f"-Clink-arg=-Map={link_map}", "-Clink-arg=--wrap=main",
+           "-Clink-arg=--wrap=slop_std_next_dirent", "-Clink-arg=--wrap=slop_std_closedir",
            *(f"-Clink-arg={p}" for p in native), "tests/rust/optional-std.rs", "-o", binary]
     subprocess.run(cmd, cwd=root, env=env, check=True)
     audit = root / "scripts/elf-audit.py"
