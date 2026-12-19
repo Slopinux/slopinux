@@ -112,9 +112,8 @@ static int is_local(const struct as_sym *s)
 }
 
 /* The label a jump targets if it is resolved in its own section, else NULL. As GNU as
- * does: a jump through a local .set alias is local whatever the label's binding; a jump
- * to a weak symbol, or through a weak alias, is relocated; a jump to a global label (or
- * through a global alias) in its own section is resolved there. */
+ * does: only a jump that names a weak symbol is relocated; the binding of the label behind
+ * a .set alias does not matter. */
 static struct as_sym *local_target(struct as *as, uint32_t secidx, struct as_item *it,
                                    int64_t *addend)
 {
@@ -130,11 +129,7 @@ static struct as_sym *local_target(struct as *as, uint32_t secidx, struct as_ite
     }
     if (r.add->kind != SK_LABEL || r.add->pos.sec != secidx)
         return NULL;
-    if (w->kind == SK_EQU && is_local(w))
-        return r.add;
-    if (w->bind == BIND_WEAK || r.add->bind == BIND_WEAK)
-        return NULL;
-    return r.add;
+    return w->bind == BIND_WEAK ? NULL : r.add;
 }
 
 /* Fenwick tree over the item sizes: fw_sum(t, i) is the total size of items 0..i-1. */
