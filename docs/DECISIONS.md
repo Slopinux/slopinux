@@ -124,6 +124,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
+| D-111 | slopcc's parser and syntax tree (Stage 8 #14b) | [slopcc](slopcc/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
 | D-115 | sloptls part 3: X.509 parsing, chain validation and host names | [sloptls](sloptls/DECISIONS.md) |

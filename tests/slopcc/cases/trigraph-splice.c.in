@@ -47,8 +47,7 @@ const char *dv = DV;
 #line 100 "x?\
 ?=y.c"
 const char *f = __FILE__;
-#pragma msg("?\
-?=") ?\
-?(
-_Pragma("msg2(\"?\
-?)\")")
+#pragma GCC diagnostic ignored "?\
+?="
+_Pragma("GCC diagnostic ignored \"?\
+?)\"")

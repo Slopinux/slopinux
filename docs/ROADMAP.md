@@ -438,7 +438,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | merged: the build sandbox (D-112), source archives and patches (D-129), recipes with `spam build`/`spam package` and the build cache (D-133), build dependencies from repositories (D-139); not built: `install --build NAME`, `https://` recipe sources, seccomp in the sandbox, cross-compilation (`x86_64` only) |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | merged: history, rollback and clean D-131; `outdated`/`upgrade` D-134; lockfiles and export/import D-135; configuration D-132; `doctor` and `env shell` D-136; completion and metapackages D-137; `cache clean` D-138; `cache clean` does not remove build caches and `clean` keeps build-dependency store objects (agent's choices, D-138 and D-139); named groups postponed (D-137) |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | in progress: part 1, TLS primitives in slopcrypto, done 2026-12-06 (D-094); part 2, P-256 ECDH, ECDSA and RSA verification (D-110, PR #114); part 3, `sloptls/` X.509 parsing, chain validation and host names (D-115, stacked on #114); part 4, `sloptls/` TLS 1.3 record layer, key schedule and handshake against the RFC 8448 traces and `openssl s_server` (D-117, stacked on #123); part 5, `https://` in SPAM's download library (D-119, stacked on #125); part 6 implemented 2026-12-07 (D-120: `https://` repositories in the `spam repo` commands with `--ca FILE` stored per repository; criterion 11's system test `run-test-spam-https` and criterion 9 over HTTPS with results identical to local and `http://`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
-| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor) |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -486,7 +486,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 12. The compiler is original Slopinux code (D-064). Its criteria follow the owner's
     decisions and answers of 2026-12-06 (D-095, [docs/slopcc/README.md](slopcc/README.md) §1), which are
     **owner-approved**; wording marked *(proposed)* was added by the agents to make a
-    criterion testable and **awaits the owner's confirmation** (docs/slopcc/README.md §7).
+    criterion testable and **awaits the owner's confirmation** (docs/slopcc/README.md §8).
     1. *Originality and build.* `slopcc` (preprocessor, compiler and driver), `slopas`
        (assembler), `slopld` (static linker) and the archiver (its own command; name
        *(proposed)* `slopar`) are original C17 code in `slopcc/` without GCC
@@ -509,7 +509,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
        cannot match is listed with its reason in docs/slopcc/README.md and accepted by the owner.
        Every directive and every macro rule of C17 6.10, including the standard's
        examples, has a case with exact expected output (`make slopcc-test`); the table
-       in docs/slopcc/README.md §5 maps each paragraph of 6.10 to its cases.
+       in docs/slopcc/README.md §6 maps each paragraph of 6.10 to its cases.
     3. *Language and ABI.* Every C source of every component is accepted, including the
        GCC constructs they use — `__attribute__`, the `__builtin_*` functions,
        `__int128` and the subset of `__asm__` the sources need — with no source
@@ -559,7 +559,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | # | Sub-item | Acceptance test (summary) | State |
 |---|---|---|---|
 | 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test` (every C17 6.10 rule), `slopcc-diff` (token-identical to `gcc -E` with the build's options), `slopcc-fuzz` (12,000 inputs) | in review (PR #108) |
-| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | planned |
+| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | in review (stacked on PR #108) |
 | 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | planned |
 | 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | planned |
 | 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |

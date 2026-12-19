@@ -424,11 +424,16 @@ SLOPSH_UBSAN_FAULT := $(BIN)/slopsh-fault-test-ubsan
 SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault-test-ubsan
 
 # Stage 8 #14 (D-095, docs/slopcc/README.md): slopcc, the Slopinux C compiler. So far the
-# preprocessor (slopcc -E); slopcc-ubsan is its UBSan trap build and slopcc-pp-fuzz
-# runs generated inputs through the instrumented preprocessor in-process.
+# preprocessor (slopcc -E) and the parser (slopcc --dump-tree); slopcc-ubsan is its
+# UBSan trap build, slopcc-pp-fuzz and slopcc-parse-fuzz run generated inputs through
+# the instrumented preprocessor and parser in-process.
 SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/source.o \
                    $(OBJ)/slopcc/lex.o $(OBJ)/slopcc/macro.o $(OBJ)/slopcc/directive.o \
-                   $(OBJ)/slopcc/ppexpr.o $(OBJ)/slopcc/ppout.o
+                   $(OBJ)/slopcc/ppexpr.o $(OBJ)/slopcc/ppout.o \
+                   $(OBJ)/slopcc/parse.o $(OBJ)/slopcc/literal.o $(OBJ)/slopcc/type.o \
+                   $(OBJ)/slopcc/decl.o $(OBJ)/slopcc/tag.o $(OBJ)/slopcc/init.o \
+                   $(OBJ)/slopcc/expr.o $(OBJ)/slopcc/stmt.o \
+                   $(OBJ)/slopcc/gnu.o $(OBJ)/slopcc/builtin.o $(OBJ)/slopcc/dump.o
 SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
 SLOPCC := $(BIN)/slopcc
 SLOPCC_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_OBJS))
@@ -436,9 +441,13 @@ SLOPCC_UBSAN := $(BIN)/slopcc-ubsan
 SLOPCC_PP_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/pp-fuzz.o \
                        $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_LIB_OBJS))
 SLOPCC_PP_FUZZ := $(BIN)/slopcc-pp-fuzz
+SLOPCC_PARSE_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/parse-fuzz.o \
+                          $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_LIB_OBJS))
+SLOPCC_PARSE_FUZZ := $(BIN)/slopcc-parse-fuzz
 SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
-                 $(BUILD)/.audit-slopcc-pp-fuzz
+                 $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc-parse-fuzz
 SLOPCC_FUZZ_CASES := 12000
+SLOPCC_PARSE_FUZZ_CASES := 12000
 # Real sources the fuzz test mutates, and the include path they need.
 SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
@@ -693,7 +702,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         math-consts-check clean \
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
-        slopcc slopcc-test slopcc-diff slopcc-fuzz
+        slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
+        slopcc-parse-fuzz
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPFETCH) $(SLOPFETCH_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2239,6 +2249,11 @@ $(SLOPCC_PP_FUZZ): $(SLOPCC_PP_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBS
 	@$(BUILD_STEP) $(LOGS)/link-slopcc-pp-fuzz.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
+$(SLOPCC_PARSE_FUZZ): $(SLOPCC_PARSE_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopcc-parse-fuzz.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
 $(SLOPCC_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
 	@touch $@
@@ -3188,6 +3203,23 @@ slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
 	    -x$(SLOPCC) -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
 	    $(SLOPCC_FUZZ_SOURCES)
 
+# The parser (14b): syntax-tree cases and malformed inputs with exact expected output,
+# on slopcc and slopcc-ubsan; every C source of every component and test program parsed
+# with its build's options, the declared types checked by $(CC); generated inputs.
+slopcc-parse-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_parse.py
+
+slopcc-parse: $(BUILD)/.audit-slopcc
+	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/parse_sources.py
+
+slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
+	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
+	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
+	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
+	    -w$(BUILD)/test/slopcc/parse-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
+	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	@CC="$(CC)" $(PYTHON) tests/slopcc/fuzz_gcc_check.py $(BUILD)/test/slopcc/parse-fuzz/gcc
+
 userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
              tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/userdb-fuzz-test.sh
@@ -3255,7 +3287,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
        spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
        spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
-       slopcc-test slopcc-diff slopcc-fuzz \
+       slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 
@@ -3317,7 +3349,8 @@ clean:
          $(LOGIN_UBSAN_OBJS:.o=.d) $(PASSWD_UBSAN_OBJS:.o=.d) \
          $(PASSWD_TEST_UBSAN_OBJS:.o=.d)
 
--include $(SLOPCC_OBJS:.o=.d) $(SLOPCC_UBSAN_OBJS:.o=.d) $(SLOPCC_PP_FUZZ_OBJS:.o=.d)
+-include $(SLOPCC_OBJS:.o=.d) $(SLOPCC_UBSAN_OBJS:.o=.d) $(SLOPCC_PP_FUZZ_OBJS:.o=.d) \
+         $(SLOPCC_PARSE_FUZZ_OBJS:.o=.d)
 
 -include $(SLOPNET_OBJS:.o=.d) $(SLOPNET_PARSER_TEST_OBJS:.o=.d) $(RESOLV_TEST_OBJ:.o=.d)
 
