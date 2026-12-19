@@ -841,7 +841,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   of 14i's source directories, `SLOPB_SOURCE_DIRS` names every directory the components'
   recorded commands read (D-149 choice 10).
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
-  Makefile's `run-tests` recipe and fails if a slopcc QEMU suite runs before the last
+  Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
+  default suite and the first slopcc suite. No slopcc suite may precede a
   default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
   D-149 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's

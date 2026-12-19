@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**#217 integration (2026-12-19).** The order test now checks the `.WAIT`
+barrier in the parallel QEMU suite list. The optional native Rust guest has
+an explicit image target. Both checks failed after merging main and passed
+after the integration fixes (38 suites and 46 image references).
+
 **#108 integration (2026-12-19).** After merging main, `slopcc-diff` reported
 15 problems. The preprocessor now defines the GCC memory-order constants and
 the dry run includes the thread fault and optional Rust guest C commands.
