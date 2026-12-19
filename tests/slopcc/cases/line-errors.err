@@ -1,0 +1,10 @@
+tests/slopcc/cases/line-errors.c.in:1: error: line number out of range (1 to 2147483647)
+tests/slopcc/cases/line-errors.c.in:2: error: line number out of range (1 to 2147483647)
+tests/slopcc/cases/line-errors.c.in:3: error: #line requires a positive decimal line number
+tests/slopcc/cases/line-errors.c.in:4: error: invalid file name in #line directive
+tests/slopcc/cases/line-errors.c.in:5: error: extra tokens at end of #line directive
+tests/slopcc/cases/line-errors.c.in:6: error: "0x10" is not a decimal line number
+tests/slopcc/cases/line-errors.c.in:7: error: #line requires a positive decimal line number
+tests/slopcc/cases/line-errors.c.in:8: error: escape sequences other than \\, \" and octal ones in a #line file name are not supported
+tests/slopcc/cases/line-errors.c.in:9: error: invalid octal escape in a #line file name
+tests/slopcc/cases/line-errors.c.in:10: error: invalid octal escape in a #line file name

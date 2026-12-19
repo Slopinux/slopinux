@@ -1,0 +1,109 @@
+/* Overriding initializers (C17 6.7.9p19-21): a braced list or string for a subobject
+ * overrides every earlier initializer inside it; a later scalar overrides only its own
+ * subobject; selecting another union member drops what the old one initialized;
+ * brace elision initializes the members one by one. Overridden initializers are
+ * dropped (not evaluated); an earlier struct or union value stays around a later
+ * element, and a braced list inside one is zeroed by a zero-fill element. */
+struct in { int x, y, z; };
+struct out { struct in in; int w; };
+union u2 { struct { int a, b; } s; struct { int x, y; } t; long l; char c[8]; };
+struct bf { int a : 3, b : 5; int c; };
+struct hasu { int k; union u2 u; };
+struct str { char s[6]; int n; };
+struct a { struct in in; int k; };
+struct b { struct a a; int m; };
+union nest { int i; union { int p; long q; } v; };
+struct a2 { int k; struct in in; };
+struct c2 { struct a2 a; int m; };
+union u3 { struct { int a; struct in in; } s; long l; };
+union ow { union u2 u; char d[8]; };
+struct sw { struct str a; int m; };
+struct a8 { int k[8]; struct in in; };
+struct c8 { int p, q; struct a8 a; };
+
+/* a braced list for a subobject drops what it holds, also after a designator chain */
+struct out s1 = { .in.y = 2, .in = { 7 } };
+struct out s2 = { .in.y = 2, .in = { .z = 5 } };
+int s3[2][2] = { [0][1] = 4, [0] = { 1 } };
+int s26[2][3] = { [1][2] = 9, [1] = { [0] = 1 }, [1][1] = 5 };
+struct out s20 = { .w = 4, .in.x = 1, .in = { .y = 2 }, .in.z = 3 };
+/* a later scalar keeps its siblings; the same subobject twice keeps the last */
+struct out s4 = { .in = { 1, 2, 3 }, .in.y = 5 };
+int twice[2] = { [0] = 1, [1] = 2, [0] = 3 };
+/* unions: another member drops the old one even where they do not overlap */
+union u2 s5 = { .l = -1, .s.b = 2 };
+union u2 s6 = { .s.a = 1, .t.y = 2 };
+union u2 s7 = { .s.a = 1, .s.b = 2 };
+union u2 s8 = { .s.a = 1, .l = -1, .s.b = 2 };
+union u2 s10 = { .l = -1, .c[1] = 2 };
+union u2 s11 = { .c = "abcdefg", .s = { 9 } };
+union u2 s12 = { .s = { 9, 8 }, .c = "ab" };
+union u2 s24 = { .l = -1, .c = "ab" };
+union u2 s25 = { .s = { 1, 2 }, .s.a = 7 };
+union u2 u4 = { .t.y = 2, .t = { .x = 1 } };
+struct hasu s14 = { .u.l = -1, .u = { .t = { 5 } } };
+struct hasu s15 = { .u.l = -1, .u.t = { 5 } };
+union nest n2 = { .v.q = -1, .v.p = 1 };
+union nest n3 = { .v.q = -1, .i = 1 };
+/* a braced member that starts inside the union: the union's selection is no value */
+union u3 z1 = { .s.in = { 7 } };
+/* a union inside a union of the same size: each keeps its own member */
+union ow ow1 = { .u.s.a = 1, .u.s.b = 2 };
+union ow ow2 = { .u.s.a = 1, .u.t.y = 2 };
+/* bit-fields of one storage unit are separate subobjects */
+struct bf s13 = { .b = 1, .a = 2, .c = 3, .b = 3 };
+/* strings and the characters of the same array */
+struct str s16 = { .s[1] = 'x', .s = "ab" };
+struct str s17 = { .s = "abcde", .s[1] = 'x' };
+struct str s18[2] = { [0].s[4] = 'q', [0] = { "ab", 1 } };
+/* an array of unknown size keeps the length of its largest index */
+int s19[] = { [3] = 1, [1] = { 2 } };
+/* anonymous members */
+union { struct { int a, b; }; long l; } an1 = { .l = -1, .a = 1 };
+struct { int m; struct { int n, o; }; } an2 = { .n = 2, .o = 3, .m = 1, .n = 4 };
+/* brace elision does not override the subaggregate's other members */
+struct out e1 = { .in.y = 2, .in = 7 };
+int e2[2][2] = { [0][1] = 4, [0] = 1 };
+union u2 e3 = { .t.y = 2, .s = 5 };
+struct out e4 = { .in.z = 3, .in = 7, 8 };
+
+int f(int);
+
+void autos(struct in t, struct a av, union u2 v, struct a2 av2, struct str sv,
+           struct a8 av8)
+{
+    /* overridden initializers are not evaluated: f(1), f(3) and f(5) are dropped */
+    int a2[1] = { [0] = f(1), [0] = 2 };
+    struct out a3 = { .in.y = f(3), .in = { 7 } };
+    struct out a4 = { .in = { f(4) }, .in.y = 5 };
+    union u2 a5 = { .s.a = f(5), .t.y = 2 };
+    /* a struct value: a later member stays inside it, a later value replaces all */
+    struct out o1 = { .in = t, .in.y = 9 };
+    struct out o2 = { .in.y = 9, .in = t };
+    /* a braced list inside an earlier value: zeroed by a zero-fill element */
+    struct b b1 = { .a = av, .a.in = { 7 } };
+    struct b b2 = { .a = av, .a.in = { .z = 9 }, .a.in = { .y = 8 } };
+    /* the value begins before the braced list and ends with it */
+    struct c2 x1 = { .a = av2, .a.k = 5, .m = 9, .a.in = { 7 } };
+    /* the same with the value deep in the index's left subtrees (an AVL tree after 9
+     * insertions in order) */
+    struct c8 x8 = { .a = av8, .a.k[0] = 0, .a.k[1] = 1, .a.k[2] = 2,
+                     .a.k[3] = 3, .a.k[4] = 4, .a.k[5] = 5, .a.k[6] = 6, .a.k[7] = 7,
+                     .a.in = { 8 } };
+    /* a string inside a value is zeroed past its end too; a value inside a value is not */
+    struct sw x2 = { .a = sv, .a.s = "ab" };
+    struct b b3 = { .a = av, .a.in = t };
+    /* a braced list or string of the value's whole size replaces it */
+    struct { union u2 u; } w1 = { .u = v, .u.c = "ab" };
+    struct { union u2 u; } w2 = { .u = v, .u.s = { 1 } };
+    /* a union value stays when a member is designated after it */
+    struct hasu h1 = { .u = v, .u.t.y = 2 };
+    struct hasu h2 = { .u = v, .u.l = 5 };
+    /* and when the member changes: only what the old member initialized goes */
+    struct hasu h3 = { .u = v, .u.s.a = 1, .u.t.y = 2 };
+    /* compound literals are initialized the same way */
+    struct out c1 = (struct out){ .in.y = 2, .in = { 7 } };
+    /* also inside another initializer, whose frames are still on the stack */
+    struct hasu c2[2] = { [1].k = 1, [0] = (struct hasu){ .u = v, .u.s.a = 1, .u.t.y = 2 },
+                          [1] = (struct hasu){ .u.l = 5, .u.s.b = 2 } };
+}

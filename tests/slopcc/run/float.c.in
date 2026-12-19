@@ -1,0 +1,475 @@
+/* status: 0 */
+/* Floating-point code (sub-item 14e, docs/slopcc/README.md §13): arithmetic of float,
+ * double and long double, every conversion between them and the integer types (signed
+ * and unsigned of every width, _Bool, the unsigned 64-bit values above 2^63),
+ * comparisons with NaN operands, unary operators, compound assignment, ++ and --,
+ * floating conditions, static and automatic initializers, structure members and arrays.
+ * Values are printed as their bits (exact), integers in decimal. Every operand comes
+ * through a volatile object, so that GCC computes at run time too. */
+#include "runtest.h"
+
+static void p_f(const char *label, float x)
+{
+    union { float f; unsigned u; } b;
+
+    b.f = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.u);
+    put_s("\n");
+}
+
+static void p_d(const char *label, double x)
+{
+    union { double d; unsigned long long u; } b;
+
+    b.d = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.u);
+    put_s("\n");
+}
+
+/* the 10 bytes of a long double: sign and exponent, then the significand */
+static void p_ld(const char *label, long double x)
+{
+    union { long double l; struct { unsigned long long sig; unsigned short se; } p; } b;
+
+    b.p.sig = 0;
+    b.p.se = 0;
+    b.l = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.p.se);
+    put_s(":");
+    put_hex(b.p.sig);
+    put_s("\n");
+}
+
+static volatile float vf[] = { 1.5f, -2.25f, 0.1f, 3.0f, 1e30f, 0.0f };
+static volatile double vd[] = { 1.5, -2.25, 0.1, 3.0, 1e300, 0.0, 1e-310 };
+static volatile long double vl[] = { 1.5L, -2.25L, 0.1L, 3.0L, 1e4000L, 0.0L, 1e-4940L };
+
+static volatile int vi[] = { 7, -7, 2147483647, -2147483647 - 1, 0 };
+static volatile unsigned vu[] = { 7u, 4294967295u, 2147483648u };
+static volatile long long vll[] = { 7, -7, 9007199254740993LL, -9223372036854775807LL - 1,
+                                    9223372036854775807LL };
+static volatile unsigned long long vull[] = { 7, 9223372036854775808ULL,
+                                              18446744073709551615ULL,
+                                              9223372036854777856ULL,
+                                              9223372036854776833ULL, 0x8000000000000401ULL,
+                                              0 };
+static volatile signed char vsc = -100;
+static volatile unsigned char vuc = 200;
+static volatile short vs = -30000;
+static volatile unsigned short vus = 60000;
+static volatile _Bool vb = 1;
+
+/* static initializers: constants folded by slopcc */
+static float sf[] = { 1.0f / 3.0f, -0.0f, 1e-45f, 3.4028234663852886e38f };
+static double sd[] = { 1.0 / 3.0, 0.1 + 0.2, 2.2250738585072014e-308, 4.9e-324,
+                       (double)18446744073709551615ULL, (double)-9223372036854775807LL };
+static long double sl[] = { 1.0L / 3.0L, 0.1L, 1.18973149535723176502e+4932L,
+                            3.64519953188247460253e-4951L, (long double)18446744073709551615ULL };
+static int si[] = { (int)2.9, (int)-2.9, (unsigned char)255.5, (_Bool)0.5, (_Bool)-0.0,
+                    1.5 > 1.0, (int)(1e10 / 1e9), (_Bool)-1e40, (_Bool)-0x1p300 };
+
+struct mixed {
+    char c;
+    float f;
+    double d;
+    long double l;
+    short s;
+};
+
+static struct mixed sm = { 'x', 2.5f, -0.5, 7.0L, 3 };
+
+static void arithmetic(void)
+{
+    float a = vf[0], b = vf[1], c = vf[2];
+    double x = vd[0], y = vd[1], z = vd[2];
+    long double p = vl[0], q = vl[1], r = vl[2];
+
+    p_f("f+", a + b);
+    p_f("f-", a - b);
+    p_f("f*", a * c);
+    p_f("f/", a / vf[3]);
+    p_f("f/0", a / vf[5]);
+    p_f("fneg", -c);
+    p_f("fneg0", -vf[5]);
+    p_f("fplus", +b);
+    p_f("fover", vf[4] * vf[4]);
+    p_d("d+", x + y);
+    p_d("d-", x - z);
+    p_d("d*", z * z);
+    p_d("d/", x / vd[3]);
+    p_d("d/0", y / vd[5]);
+    p_d("dneg", -z);
+    p_d("dnan", vd[5] / vd[5]);
+    p_d("dsub", vd[6] * 0.5);
+    p_d("dover", vd[4] * vd[4]);
+    p_ld("l+", p + q);
+    p_ld("l-", p - r);
+    p_ld("l*", r * r);
+    p_ld("l/", p / vl[3]);
+    p_ld("l/0", q / vl[5]);
+    p_ld("lneg", -r);
+    p_ld("lsub", vl[6] / 2);
+    p_ld("lover", vl[4] * vl[4]);
+    p_ld("lmix", p * 2 - q / 4 + r);
+}
+
+static void conversions(void)
+{
+    p_f("i2f", (float)vi[2]);
+    p_d("i2d", vi[3]);
+    p_ld("i2l", vi[1]);
+    p_f("u2f", (float)vu[1]);
+    p_d("u2d", vu[2]);
+    p_ld("u2l", vu[1]);
+    p_f("ll2f", (float)vll[2]);
+    p_d("ll2d", (double)vll[2]);
+    p_d("ll2dmin", (double)vll[3]);
+    p_ld("ll2l", vll[4]);
+    p_f("ull2f", (float)vull[1]);
+    p_f("ull2fmax", (float)vull[2]);
+    p_d("ull2d", (double)vull[2]);
+    p_d("ull2dodd", (double)vull[3]);
+    p_d("ull2dhalf", (double)vull[4]);
+    p_d("ull2dsticky", (double)vull[5]);
+    p_d("ull2dsmall", (double)vull[0]);
+    p_ld("ull2l", vull[2]);
+    p_ld("ull2lbig", vull[3]);
+    p_f("ull2f0", (float)vull[6]);
+    p_d("ull2d0", (double)vull[6]);
+    p_ld("ull2l0", vull[6]);
+    p_d("ull2d63", (double)vull[1]);
+    p_ld("ull2l63", vull[1]);
+    p_f("sc2f", vsc);
+    p_d("uc2d", vuc);
+    p_ld("s2l", vs);
+    p_f("us2f", vus);
+    p_d("b2d", vb);
+    p_i("f2i", (int)vf[1]);
+    p_i("d2i", (int)vd[0]);
+    p_i("l2i", (int)vl[1]);
+    p_i("d2sc", (signed char)vd[1]);
+    p_i("d2uc", (unsigned char)(vd[3] * 80));
+    p_i("l2s", (short)(vl[1] * 1000));
+    p_i("f2us", (unsigned short)(vf[0] * 40000));
+    put_s("d2u=");
+    put_udec((unsigned)(vd[3] * 1e9));
+    put_s("\n");
+    p_i("f2ll", (long long)(vf[4] / 1e12f));
+    p_i("d2ll", (long long)-9.2e18);
+    p_i("l2ll", (long long)(vl[1] * 4e18L));
+    put_s("d2ull=");
+    put_udec((unsigned long long)(vd[3] * 6e18));
+    put_s("\nd2ullsmall=");
+    put_udec((unsigned long long)vd[0]);
+    put_s("\nf2ull=");
+    put_udec((unsigned long long)(vf[3] * 6e18f));
+    put_s("\nl2ull=");
+    put_udec((unsigned long long)(vl[3] * 6e18L));
+    put_s("\nl2ullmax=");
+    put_udec((unsigned long long)((long double)vull[2]));
+    put_s("\n");
+    p_i("f2b", (_Bool)vf[2]);
+    p_i("d2b0", (_Bool)vd[5]);
+    p_i("l2bnan", (_Bool)(vl[5] / vl[5]));
+    p_i("d2bneg0", (_Bool)-vd[5]);
+    p_d("f2d", vf[2]);
+    p_f("d2f", (float)vd[2]);
+    p_f("d2fover", (float)vd[4]);
+    p_ld("f2l", vf[2]);
+    p_ld("d2l", vd[2]);
+    p_f("l2f", (float)vl[2]);
+    p_d("l2d", (double)vl[2]);
+    p_d("l2dover", (double)vl[4]);
+    p_d("l2dsub", (double)vl[6]);
+}
+
+static void comparisons(void)
+{
+    double n = vd[5] / vd[5], one = vd[0];
+    float fn = vf[5] / vf[5];
+    long double ln = vl[5] / vl[5];
+    int k = 0;
+
+    p_i("lt", one < vd[3]);
+    p_i("le", one <= vd[0]);
+    p_i("gt", one > vd[3]);
+    p_i("ge", vd[3] >= one);
+    p_i("eq", one == vd[0]);
+    p_i("ne", one != vd[0]);
+    p_i("nlt", n < one);
+    p_i("nle", n <= one);
+    p_i("ngt", n > one);
+    p_i("nge", n >= one);
+    p_i("neq", n == n);
+    p_i("nne", n != n);
+    p_i("fnlt", fn < 1.0f);
+    p_i("fneq", fn == fn);
+    p_i("fnne", fn != fn);
+    p_i("lnlt", ln < 1.0L);
+    p_i("lnge", ln >= 1.0L);
+    p_i("lneq", ln == ln);
+    p_i("lnne", ln != ln);
+    p_i("llt", vl[1] < vl[0]);
+    p_i("lgt", vl[1] > vl[0]);
+    p_i("zeros", vd[5] == -vd[5]);
+    p_i("not", !n);
+    p_i("not0", !vd[5]);
+    p_i("lnot", !vl[0]);
+    if (n)
+        k |= 1;
+    if (vd[5])
+        k |= 2;
+    if (vf[0])
+        k |= 4;
+    if (vl[5])
+        k |= 8;
+    if (n < one || n > one)
+        k |= 16;
+    if (!(n < one))
+        k |= 32;
+    if (n != n && one == one)
+        k |= 64;
+    while (one < 10.0)
+        one = one * 2;
+    p_i("branches", k);
+    p_d("loop", one);
+    p_d("cond", vd[5] ? vd[0] : vd[1]);
+    p_ld("lcond", n == n ? vl[0] : vl[1]);
+    p_i("andand", vd[0] && vf[5]);
+    p_i("oror", vd[5] || vl[0]);
+}
+
+static void assignments(void)
+{
+    double d = vd[0];
+    float f = vf[0];
+    long double l = vl[0];
+    int i = vi[0];
+    unsigned char uc = 250;
+    long long ll = 100;
+
+    d += 2;
+    d *= vd[3];
+    d -= 0.5f;
+    d /= 4;
+    p_d("d op=", d);
+    f += vd[2];
+    f *= 3;
+    p_f("f op=", f);
+    l -= vd[2];
+    l /= 3;
+    p_ld("l op=", l);
+    i += 2.75;
+    p_i("i+=", i);
+    i *= vd[1];
+    p_i("i*=", i);
+    uc += 5.5f;
+    p_i("uc+=", uc);
+    ll /= 0.25L;
+    p_i("ll/=", ll);
+    p_d("d++", d++);
+    p_d("++d", ++d);
+    p_f("f--", f--);
+    p_f("--f", --f);
+    p_ld("l++", l++);
+    p_ld("--l", --l);
+    p_d("assign", d = vf[1]);
+}
+
+static void memory(void)
+{
+    struct mixed m = { 'a', vf[1], vd[1], vl[1], 9 };
+    struct mixed copy;
+    long double arr[3];
+    double *pd = &m.d;
+    long double *pl = arr;
+    int k;
+
+    p_f("sm.f", sm.f);
+    p_d("sm.d", sm.d);
+    p_ld("sm.l", sm.l);
+    p_i("sm.s", sm.s);
+    for (k = 0; k < 3; k++)
+        arr[k] = vl[k] * k;
+    m.l += arr[2];
+    *pd = *pd * 4;
+    copy = m;
+    p_f("m.f", copy.f);
+    p_d("m.d", copy.d);
+    p_ld("m.l", copy.l);
+    p_i("m.c", copy.c);
+    p_i("m.s", copy.s);
+    p_ld("pl[1]", pl[1]);
+    p_ld("pl[2]", *(pl + 2));
+    for (k = 0; k < 4; k++)
+        p_f("sf", sf[k]);
+    for (k = 0; k < 6; k++)
+        p_d("sd", sd[k]);
+    for (k = 0; k < 5; k++)
+        p_ld("sl", sl[k]);
+    for (k = 0; k < 9; k++)
+        p_i("si", si[k]);
+}
+
+/* the boundaries of the classes: smallest normal, largest subnormal, largest finite */
+static volatile float vfb[] = { 0x1p-126f, 0x1.fffffcp-127f, 0x1.fffffep127f };
+static volatile double vdb[] = { 0x1p-1022, 0x1.ffffffffffffep-1023, 0x1.fffffffffffffp1023 };
+static volatile long double vlb[] = { 0x1p-16382L, 0x1.fffffffffffffffcp-16383L,
+                                      0x1.fffffffffffffffep16383L };
+
+static void builtins(void)
+{
+    double n = vd[5] / vd[5], inf = vd[4] * vd[4];
+    float fi = vf[4] * vf[4];
+    long double li = vl[4] * vl[4];
+    int k;
+
+    p_i("isnan", __builtin_isnan(n) != 0);
+    p_i("isnan1", __builtin_isnan(vd[0]) != 0);
+    p_i("isnanf", __builtin_isnan(vf[5] / vf[5]) != 0);
+    p_i("isnanl", __builtin_isnan(vl[5] / vl[5]) != 0);
+    p_i("isinf", __builtin_isinf(inf) != 0);
+    p_i("isinf-", __builtin_isinf(-inf) != 0);
+    p_i("isinfn", __builtin_isinf(n) != 0);
+    p_i("isinff", __builtin_isinf(fi) != 0);
+    p_i("isinfl", __builtin_isinf(li) != 0);
+    p_i("isinf1", __builtin_isinf(vd[0]) != 0);
+    p_i("isfinite", __builtin_isfinite(vd[4]) != 0);
+    p_i("isfiniteinf", __builtin_isfinite(inf) != 0);
+    p_i("isfiniten", __builtin_isfinite(n) != 0);
+    p_i("isfinitel", __builtin_isfinite(vl[4]) != 0);
+    p_i("isnormal", __builtin_isnormal(vd[2]) != 0);
+    p_i("isnormalsub", __builtin_isnormal(vd[6]) != 0);
+    p_i("isnormal0", __builtin_isnormal(vd[5]) != 0);
+    p_i("isnormalneg", __builtin_isnormal(vd[1]) != 0);
+    p_i("isnormallsub", __builtin_isnormal(vl[6]) != 0);
+    p_i("isnormalf", __builtin_isnormal(vf[2]) != 0);
+    for (k = 0; k < 3; k++) {
+        p_i("bound-normalf", __builtin_isnormal(vfb[k]) != 0);
+        p_i("bound-normalf-", __builtin_isnormal(-vfb[k]) != 0);
+        p_i("bound-normal", __builtin_isnormal(vdb[k]) != 0);
+        p_i("bound-normal-", __builtin_isnormal(-vdb[k]) != 0);
+        p_i("bound-normall", __builtin_isnormal(vlb[k]) != 0);
+        p_i("bound-normall-", __builtin_isnormal(-vlb[k]) != 0);
+        p_i("bound-finitef", __builtin_isfinite(-vfb[k]) != 0);
+        p_i("bound-finite", __builtin_isfinite(vdb[k]) != 0);
+        p_i("bound-finitel", __builtin_isfinite(-vlb[k]) != 0);
+        p_i("bound-inf", __builtin_isinf(vdb[k]) != 0);
+        p_i("bound-class", __builtin_fpclassify(10, 20, 30, 40, 50, vdb[k]));
+        p_i("bound-classl", __builtin_fpclassify(10, 20, 30, 40, 50, -vlb[k]));
+    }
+    p_i("signbit", __builtin_signbit(vd[1]) != 0);
+    p_i("signbit+", __builtin_signbit(vd[0]) != 0);
+    p_i("signbit-0", __builtin_signbit(-vd[5]) != 0);
+    p_i("signbitf", __builtin_signbit(-vf[5]) != 0);
+    p_i("signbitl", __builtin_signbit(vl[1]) != 0);
+    p_i("signbitl+", __builtin_signbit(vl[0]) != 0);
+    p_i("fpclassify", __builtin_fpclassify(10, 20, 30, 40, 50, vd[0]));
+    p_i("fpclassifyn", __builtin_fpclassify(10, 20, 30, 40, 50, n));
+    p_i("fpclassifyi", __builtin_fpclassify(10, 20, 30, 40, 50, inf));
+    p_i("fpclassifys", __builtin_fpclassify(10, 20, 30, 40, 50, vd[6]));
+    p_i("fpclassifyz", __builtin_fpclassify(10, 20, 30, 40, 50, -vd[5]));
+    p_i("fpclassifyl", __builtin_fpclassify(10, 20, 30, 40, 50, vl[6]));
+    p_i("fpclassifyf", __builtin_fpclassify(10, 20, 30, 40, 50, vf[2]));
+    p_d("huge_val", __builtin_huge_val());
+    p_f("inff", __builtin_inff());
+    p_ld("nanl", __builtin_nanl(""));
+    p_d("nan", __builtin_nan(""));
+}
+
+/* The sign of a zero result of a constant and a value that is 0 from an integer. The
+ * expected sign is IEEE 754's (6.3, round to nearest; C17 F.9.2), written with each case
+ * and not taken from GCC: GCC 16.2.1 folds `0.0 - x`, `0.0 + -x`, `-x - -0.0` and
+ * `0.0 + x * -1.0` into `-x` at every optimization level and gives -0.0, so its build
+ * reads the constant from a volatile object (README §13). A sum is -0.0 only when both
+ * operands are -0.0; a - b is a + -b. */
+#ifdef RUNTEST_SLOPCC
+#define K(T, c) (c)
+#else
+#define K(T, c) (*(volatile T *)&(T){ c })
+#endif
+/* Z is the type's literal 0.0; (T)0.0, a comparison and 0 are zeros of other trees */
+#define ZERO(want, e) zero(want, __builtin_signbit(e) != 0, (e) == 0, __LINE__)
+#define ZEROS(T, name, Z) \
+static void name(void) \
+{ \
+    ZERO(0, K(T, Z) + -(T)vi[4]); \
+    ZERO(0, -(T)vi[4] + K(T, Z)); \
+    ZERO(1, K(T, -Z) + -(T)vi[4]); \
+    ZERO(1, -(T)vi[4] + K(T, -Z)); \
+    ZERO(0, K(T, Z) - (T)vi[4]); \
+    ZERO(1, K(T, -Z) - (T)vi[4]); \
+    ZERO(0, K(T, Z) - -(T)vi[4]); \
+    ZERO(1, -(T)vi[4] - K(T, Z)); \
+    ZERO(0, -(T)vi[4] - K(T, -Z)); \
+    ZERO(0, (T)vi[4] - K(T, Z)); \
+    ZERO(0, K(T, Z) + (T)vi[4] * (T)-1.0); \
+    ZERO(0, (T)-1.5 * (T)vi[4] + K(T, Z)); \
+    ZERO(0, K(T, Z) + (T)vi[4] / (T)-2.0); \
+    ZERO(0, K(T, (T)0.0) + -(T)vi[4]); \
+    ZERO(0, K(T, (T)0.0) - (T)vi[4]); \
+    ZERO(0, K(T, 1.0 < 0.5) + -(T)vi[4]); \
+    ZERO(0, K(T, 0) - (T)vi[4]); \
+    ZERO(0, K(T, Z) + (T)-vi[4]); \
+    ZERO(1, -(K(T, Z) + -(T)vi[4])); \
+}
+
+static int zeros, bad_zeros;
+
+static void zero(int want, int sign, int is_zero, int line)
+{
+    zeros++;
+    if (sign != want || !is_zero) {
+        bad_zeros++;
+        p_i("wrong zero at line", line);
+        p_i("case", zeros);
+    }
+}
+
+ZEROS(float, zeros_f, 0.0f)
+ZEROS(double, zeros_d, 0.0)
+ZEROS(long double, zeros_l, 0.0L)
+
+/* frame homes are 16 bytes in a function with a long double vreg: here the only one,
+ * and the last one after integer vregs (a 10-byte fstpt into an 8-byte home at -8(%rbp)
+ * would overwrite the saved %rbp) */
+static long double l_only(void)
+{
+    static long double s = -1.25L;
+
+    return s;
+}
+
+static long double l_last(int n)
+{
+    return vl[(n * 3 + 1) & 3];
+}
+
+static void homes(void)
+{
+    p_ld("lonly", l_only());
+    p_ld("llast", l_last(vi[0]));
+}
+
+int main(void)
+{
+    arithmetic();
+    conversions();
+    comparisons();
+    assignments();
+    memory();
+    builtins();
+    homes();
+    zeros_f();
+    zeros_d();
+    zeros_l();
+    p_i("zeros checked", zeros);
+    p_i("wrong zeros", bad_zeros);
+    return 0;
+}

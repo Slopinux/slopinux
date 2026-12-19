@@ -1,0 +1,50 @@
+static_assert 4: 1, "at file scope"
+definition 5 f: function(n: int) returning void
+  block 6
+    implicit 6 __func__: static array[2] of const char
+      = "f"
+    static_assert 7: 1, "in a block"
+    for 8
+      init:
+        static_assert 8: 1, "all three"
+      cond: n@5
+      step: (n@5--)
+      body:
+        null 9
+    for 10
+      init:
+        static_assert 10: (sizeof(int) == 4), "neither"
+      cond: -
+      step: -
+      body:
+        break 11
+    for 12
+      init:
+        static_assert 12: 1, "only a condition"
+      cond: n@5
+      step: -
+      body:
+        break 13
+    for 14
+      init:
+        static_assert 14: 1, "only a step"
+      cond: -
+      step: (n@5++)
+      body:
+        break 15
+    for 16
+      init:
+        static_assert 16: 1, ""
+      cond: 0
+      step: -
+      body:
+        block 16
+    for 17
+      init:
+        static_assert 17: 1, "two pieces"
+      cond: -
+      step: -
+      body:
+        block 17
+          static_assert 18: 1, "in the body"
+          break 19

@@ -1,0 +1,4 @@
+/* C17 6.10.3p5: __VA_ARGS__ in #pragma and _Pragma operands is an error; the pragma
+ * itself is refused too, as every pragma but the three GCC diagnostic forms (D-111). */
+#pragma p __VA_ARGS__
+_Pragma("p __VA_ARGS__")

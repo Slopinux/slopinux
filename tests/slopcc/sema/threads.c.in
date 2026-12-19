@@ -1,0 +1,83 @@
+/* The thread features of D-200 analysed: thread-local objects, atomic objects read and
+ * assigned, the type-generic __atomic_* builtins (also on volatile and const objects: the
+ * values have the unqualified type), the thread pointer, a trap and file-scope asm. */
+__asm__(".globl tls_index\n" "tls_index = 0");
+typedef unsigned long uintptr_t;
+typedef _Atomic int atomic_int;
+enum state { IDLE, READING };
+_Thread_local int tl = 42;
+extern _Thread_local int tl;
+static _Thread_local struct { int next; char *keys[4]; } slots;
+_Alignas(64) static _Thread_local volatile unsigned char image[] = { 23, 91 };
+static int plain;
+static _Thread_local int *where = &plain;
+static _Atomic uintptr_t guard = 7;
+struct file { char tag; _Atomic enum state state; _Atomic short s; int lock; };
+static struct file std = { 'a', READING, .lock = 1 };
+_Atomic unsigned char bytes[2] = { 1, 300 };
+atomic_int *counter;
+const atomic_int fixed = 3;
+static void (*hook)(void);
+void flush(void);
+_Static_assert(sizeof(atomic_int) == 4 && _Alignof(_Atomic long) == 8, "");
+int selected[_Generic(guard, unsigned long: 1, _Atomic unsigned long: -1)];
+
+int objects(struct file *f, char c)
+{
+    static _Thread_local char *next;
+    extern _Thread_local int other;
+    _Atomic int local = c;
+    void *v = &guard;
+
+    slots.keys[tl] = next;
+    f->state = READING;
+    f->s = local;
+    guard = (uintptr_t)next - guard;
+    bytes[local] = f->s + 1;
+    counter = v;
+    if (f->state == IDLE || !local)
+        return *counter;
+    switch (f->state) {
+    case READING: return local ? local : -local;
+    default: return (int)guard + other + (&local == v) + std.s;
+    }
+}
+
+int builtins(struct file *f, unsigned long *word, char *c, char **p)
+{
+    int expected = 0;
+    void (*h)(void) = __atomic_load_n(&hook, 2);
+
+    __atomic_store_n(&hook, flush, 3);
+    __atomic_store_n(&hook, 0, 0);
+    __atomic_store_n(c, 300L, 3);
+    if (__atomic_compare_exchange_n(&f->lock, &expected, 1u, 0, 2, 0) ||
+        __atomic_compare_exchange_n(p, &c, c + 1, 0, 4, 2))
+        return __atomic_exchange_n(&f->lock, 2, 2) + __atomic_load_n(c, 0);
+    while (__atomic_add_fetch(word, 1, 0) != __atomic_sub_fetch(word, 1UL, 4))
+        (void)__atomic_exchange_n(p, 0, 3);
+    if (h == 0)
+        __builtin_trap();
+    return __builtin_thread_pointer() != (void *)word;
+}
+
+int literals(int x)
+{
+    _Atomic int *p = &(_Atomic int){ x };
+
+    *p = (_Atomic short)x;
+    (_Atomic long){ 1 } = x;
+    return _Generic(0, int: guard) + (_Atomic unsigned char){ 2 } + *p;
+}
+
+int qualified(volatile int *flag, const long *limit, char *volatile *next)
+{
+    int seen = 0;
+    long most = __atomic_load_n(limit, 0);
+
+    __atomic_store_n(flag, 1L, 3);
+    __atomic_exchange_n(next, __atomic_load_n(next, 2) + 1, 4);
+    if (__atomic_compare_exchange_n(flag, &seen, 2, 0, 2, 0))
+        return __atomic_add_fetch(flag, most, 0);
+    return __atomic_load_n(flag, 2) - __atomic_sub_fetch(flag, 1, 3);
+}

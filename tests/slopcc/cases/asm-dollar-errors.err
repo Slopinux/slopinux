@@ -1,0 +1,13 @@
+tests/slopcc/cases/asm-dollar-errors.S:4: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:5: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:6: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:7: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:8: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:9: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:10: error: pasting "$" and "N" does not give a valid preprocessing token
+tests/slopcc/cases/asm-dollar-errors.S:11: error: '$' in an identifier is not supported
+tests/slopcc/cases/asm-dollar-errors.S:12: error: invalid token in #if expression
+tests/slopcc/cases/asm-dollar-errors.S:15: error: invalid token in #if expression
+tests/slopcc/cases/asm-dollar-errors.S:17: error: macro names must be identifiers
+tests/slopcc/cases/asm-dollar-errors.S:18: error: macro names must be identifiers
+tests/slopcc/cases/asm-dollar-errors.S:19: error: macro names must be identifiers

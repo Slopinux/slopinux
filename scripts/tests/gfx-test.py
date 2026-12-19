@@ -215,6 +215,29 @@ def ppm_red(path):
     return True, width, height, red
 
 
+def capture_frame(qmp, path, expected, deadline):
+    while time.monotonic() < deadline:
+        qmp.screendump(path)
+        if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
+            return True
+        time.sleep(0.08)
+    return False
+
+
+def test_delayed_frame():
+    # Serial readiness can precede the QMP scanout by one or more frames.
+    frames = iter((b"\0\0\0"*2, b"\xff\0\0\0\0\0", b"\xff\0\0\0\x80\x7f"))
+
+    class Display:
+        def screendump(self, path):
+            path.write_bytes(b"P6\n2 1\n255\n" + next(frames))
+
+    path = QMP_DIR / "delayed.ppm"
+    expected = [(0, 0, (255, 0, 0)), (1, 0, (0, 128, 127))]
+    check("capture waits through stale and partially updated frames",
+          capture_frame(Display(), path, expected, time.monotonic()+1))
+
+
 def desktop_test(console, qmp, width, height):
     def start(apps=b""):
         console.type(b"slopgfx desktop" + apps + b" &\n")
@@ -234,12 +257,7 @@ def desktop_test(console, qmp, width, height):
 
     def snapshot(path, expected):
         deadline = min(console.deadline, time.monotonic() + 4)
-        while time.monotonic() < deadline:
-            qmp.screendump(path)
-            if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
-                return True
-            time.sleep(0.08)
-        return False
+        return capture_frame(qmp, path, expected, deadline)
 
     def finish(status):
         console.type(b"wait $!; echo desktop-status=$?; slopgfx mode\n")
@@ -904,13 +922,13 @@ def run(make):
         top = (screen_height-fit_h)//2
         check("fit reports the centred 2:1 image",
               console.wait_for(f"slopgfx: image {screen_width}x{fit_h} at 0,{top}".encode(), 5))
-        qmp.screendump(FIT_SCREENSHOT)
         check("fit preserves black bars, colour boundaries and the second row",
-              ppm_pixel(FIT_SCREENSHOT, 0, top-1) == (0, 0, 0) and
-              ppm_pixel(FIT_SCREENSHOT, screen_width//4-1, top) == (255, 0, 0) and
-              ppm_pixel(FIT_SCREENSHOT, screen_width//4, top) == (0, 255, 0) and
-              ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h-1) == (255, 255, 0) and
-              ppm_pixel(FIT_SCREENSHOT, 0, top+fit_h) == (0, 0, 0))
+              capture_frame(qmp, FIT_SCREENSHOT, [
+                  (0, top-1, (0, 0, 0)),
+                  (screen_width//4-1, top, (255, 0, 0)),
+                  (screen_width//4, top, (0, 255, 0)),
+                  (0, top+fit_h-1, (255, 255, 0)),
+                  (0, top+fit_h, (0, 0, 0))], min(console.deadline, time.monotonic()+2)))
         console.type(b"slopgfx mode\n")
         check("fit releases the VT", console.wait_for(b"slopgfx: mode text", 10))
         console.type(b"slopgfx image /etc/slop/alpha.bmp --background abc; echo bad-bg=$?\n")
@@ -919,11 +937,11 @@ def run(make):
         left, top = (screen_width-48)//2, (screen_height-16)//2
         check("BMP zoom reports the centred 48x16 rectangle",
               console.wait_for(f"slopgfx: image 48x16 at {left},{top}".encode(), 5))
-        qmp.screendump(BMP_SCREENSHOT)
         check("BMP alpha blends over blue and matches the surrounding background",
-              all(ppm_pixel(BMP_SCREENSHOT, left+dx, top+8) == rgb for dx, rgb in (
+              capture_frame(qmp, BMP_SCREENSHOT, [(left+dx, top+8, rgb) for dx, rgb in (
                   (-1, (0, 0, 255)), (15, (255, 0, 0)), (16, (0, 128, 127)),
-                  (31, (0, 128, 127)), (32, (0, 0, 255)), (48, (0, 0, 255)))))
+                  (31, (0, 128, 127)), (32, (0, 0, 255)), (48, (0, 0, 255)))],
+                  min(console.deadline, time.monotonic()+2)))
         console.type(b"slopgfx mode\n")
         check("BMP releases the VT", console.wait_for(b"slopgfx: mode text", 10))
 
@@ -1065,6 +1083,7 @@ def run(make):
 
 
 def main():
+    test_delayed_frame()
     result = run(sys.argv[1] if len(sys.argv) > 1 else "make")
     try:
         kernel_version = subprocess.check_output(
