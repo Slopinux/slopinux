@@ -1,7 +1,7 @@
 /*
  * Boot-time rescue shell (D-077).
  *
- * With the word `slop.rescue` on the kernel command line, PID 1 starts a root Slopsh
+ * With the word `slop.rescue` on the kernel command line, PID 1 starts a root slopsh
  * on the console after it has mounted /dev, /proc, /sys, /run and /tmp and before it
  * reads any unit or account database. The shell needs no login, so a broken
  * /etc/passwd, /etc/group or /etc/shadow can be repaired with the tools in the image.

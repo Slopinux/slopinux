@@ -1481,7 +1481,7 @@ decision file; the rules and the index of all decisions are in
     `waitpid(-1)` elsewhere, or a SIGCHLD handler that reaps): the result then still
     comes from the init's report, but the time-limit kill could in theory reach a
     reused PID in the moment between the init's end and the report pipe's end of
-    file. Sloplibc supports signal handlers since D-165, so a Slopinux caller can
+    file. sloplibc supports signal handlers since D-165, so a Slopinux caller can
     do this deliberately or by accident; callers must avoid it. Only the robustness
     is tested (`conclude`, host suite).
 - **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
@@ -1489,7 +1489,7 @@ decision file; the rules and the index of all decisions are in
   generated specifications and 12,000 paths against an independent oracle, the uid-0
   refusal as root, real runs where user namespaces exist, otherwise SKIP with the
   reason); `make run-test-spam-sandbox` (QEMU PID 1, the user 1000, real `/bin/slopsh`,
-  Slopbox and the `sandbox-probe` helper; every property above as a named check).
+  slopbox and the `sandbox-probe` helper; every property above as a named check).
   Evidence and mutants: STATUS.md.
 - **CI containers (2026-12-07, PR #121's first CI run):** Docker's default seccomp
   profile refuses `unshare` (any flags, `unshare(0)` included) and namespace `clone`
@@ -5788,7 +5788,7 @@ raised, its exit status and its class are unchanged. Host case
 - **Follow-up — issue #199 (2026-12-16):** choice 14(a)'s unset/empty PATH case
   originally gave only the profile's bin, dropping `/bin:/usr/bin` and leaving a
   default shell unable to find system commands such as `ls`. It now gives
-  `profile-bin:/bin:/usr/bin`: Slopsh's default path (`SH_DEFAULT_PATH` in
+  `profile-bin:/bin:/usr/bin`: slopsh's default path (`SH_DEFAULT_PATH` in
   `slopsh/shell.h`) follows the profile's bin, matching answer 10 (the profile's
   programs first, nothing else isolated). A set, non-empty PATH is unchanged
   (`profile-bin:<caller PATH>`). Tests: `tests/spam/env-cases.rs` (no PATH, empty
@@ -5814,14 +5814,14 @@ raised, its exit status and its class are unchanged. Host case
   changes none of them.
 - **Evidence:** STATUS.md (Stage 8 #12 part 5) and TESTING.md.
 
-## D-137 — `spam completion`, the Slopsh completion hook, and metapackages
+## D-137 — `spam completion`, the slopsh completion hook, and metapackages
 
 - **Date:** 2026-12-12. **Status:** implemented on `stage8-12f-completion` (Stage 8
-  #12 part 6), stacked on `stage8-10b-http-repos` (PR #129, D-118). The Slopsh half
+  #12 part 6), stacked on `stage8-10b-http-repos` (PR #129, D-118). The slopsh half
   of the hook is described here too; `docs/slopsh/DECISIONS.md` points here.
 - **Owner answers** (relayed by the project member who forwards the owners'
   decisions, 2026-12-06):
-  - Answer 13: "`spam completion`: add a completion hook to Slopsh as part of this
+  - Answer 13: "`spam completion`: add a completion hook to slopsh as part of this
     item."
   - Answer 14: "Metapackages only (a package with no files that depends on
     others); named groups postponed with a decision record."
@@ -5829,7 +5829,7 @@ raised, its exit status and its class are unchanged. Host case
   point below is the agent's choice, built in its most conservative reading and
   listed at the end for the owners.
 - **Problem:** the specification (§14) lists `spam completion`, "Shell completion"
-  and "Package groups and metapackages". Slopsh's Tab completed only program and
+  and "Package groups and metapackages". slopsh's Tab completed only program and
   file names (D-040), so `spam` commands, options and names could not be completed.
 - **What is built:**
   1. `spam completion WORD...` prints the completions of the last WORD of the
@@ -5858,7 +5858,7 @@ raised, its exit status and its class are unchanged. Host case
      of `spam --help` and the command words of specification §14 and §15) is not in
      the table, while a table command or option is refused by the parser, or while
      a value option is not refused without its value.
-  3. **The Slopsh hook** (`slopsh/complete-hook.c`, the scanner in
+  3. **The slopsh hook** (`slopsh/complete-hook.c`, the scanner in
      `slopsh/complete.c`). The hook runs when Tab completes an argument of a simple
      command whose command word is literally `spam`, and:
      - that command is the first on the line: no `;`, `&`, `|`, `&&`, `||`, `)`
@@ -5868,7 +5868,7 @@ raised, its exit status and its class are unchanged. Host case
        64 words after `spam`, the word being completed included;
      - no shell function named `spam` exists.
 
-     Slopsh then runs the `spam` that the shell's *current* `PATH` gives, found as
+     slopsh then runs the `spam` that the shell's *current* `PATH` gives, found as
      for a command (with `PATH` unset, the built-in default path; a relative or
      empty entry is taken from the current directory, as for a command), as
      `FILE completion WORD... PREFIX`, with the backslashes of the words removed.
@@ -5892,7 +5892,7 @@ raised, its exit status and its class are unchanged. Host case
      treated like file names: a unique one is inserted with a space, several extend
      to their common prefix, and inserted shell syntax is escaped. With no
      candidate the usual file completion applies (file and directory operands such
-     as `install ./x.slpkg` keep working). Nothing runs where Slopsh did not complete
+     as `install ./x.slpkg` keep working). Nothing runs where slopsh did not complete
      before: in quotes, expansions and here-documents `completion_word` stops as it
      did (D-040).
   4. **Metapackages need no change.** A `.slpkg` v1 archive with an empty `files`
@@ -5918,7 +5918,7 @@ raised, its exit status and its class are unchanged. Host case
   between repository releases is updated. A metapackage already covers "install
   this set together" without any of these.
 - **First question for the owners (a design decision: a protocol between the shell
-  and a program).** Built: Slopsh knows one command name, `spam`, and asks it with
+  and a program).** Built: slopsh knows one command name, `spam`, and asks it with
   `spam completion WORD... PREFIX`; the answer is one candidate per line.
   Changing it later costs little today: both sides are in this repository and no
   other program speaks the protocol, so a change is one PR to `slopsh/complete*.c`
@@ -5926,7 +5926,7 @@ raised, its exit status and its class are unchanged. Host case
   programs or packages answer `completion` the same way, it becomes an interface
   they must keep. Alternatives:
   - (a) as built: a fixed name in the shell, the program answers at Tab;
-  - (b) a list of command names in the Slopsh configuration file
+  - (b) a list of command names in the slopsh configuration file
     (`.slopsh.conf`), each asked the same way, so other programs can join without
     a shell change;
   - (c) no program runs at Tab: packages install a completion description file
@@ -5936,7 +5936,7 @@ raised, its exit status and its class are unchanged. Host case
     files".
 
   Two points from the independent review:
-  - Once `spam` and Slopsh are updated separately (SPAM updating itself in an
+  - Once `spam` and slopsh are updated separately (SPAM updating itself in an
     installed system), a change to the protocol must cope with an old shell
     asking a new `spam` and a new shell asking an old one.
   - Only (c) means Tab never runs a program. In (a), (b) and (d) pressing Tab

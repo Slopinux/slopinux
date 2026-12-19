@@ -1,6 +1,6 @@
 //! `spam completion WORD...` (Stage 8 #12 part 6, D-137): the completions of
 //! the last WORD of the command line `spam WORD...`, one per line, for a shell's
-//! Tab key (Slopsh asks it, docs/slopsh/README.md). The last WORD is the prefix
+//! Tab key (slopsh asks it, docs/slopsh/README.md). The last WORD is the prefix
 //! being completed and may be empty; the earlier ones are taken verbatim.
 //!
 //! Candidates are the commands, subcommands and options below and, read from
@@ -8,7 +8,7 @@
 //! names and the repository names of the scope the earlier words select
 //! (`--user`, `--system`, `--root DIR`, `--profile NAME`). Nothing is created,
 //! locked, repaired or downloaded; a state that cannot be read contributes no
-//! names. An empty answer means "SPAM has nothing to offer here"; Slopsh then
+//! names. An empty answer means "SPAM has nothing to offer here"; slopsh then
 //! completes file names, which is what file and directory operands need.
 //!
 //! **Adding a command:** add one line to `COMMANDS` (and, if it has an option

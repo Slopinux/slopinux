@@ -320,7 +320,7 @@ def main():
         print(line)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
-        "test: interactive Slopsh on the QEMU console (make run)\n"
+        "test: interactive slopsh on the QEMU console (make run)\n"
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"

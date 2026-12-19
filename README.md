@@ -30,7 +30,7 @@ wrappers, memory, strings, stdio with exact floating-point printf, environment, 
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopfetch, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
-QEMU and opens the Slopsh prompt on the serial console; `make run-vga` shows the
+QEMU and opens the slopsh prompt on the serial console; `make run-vga` shows the
 kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
 login on both consoles (D-123, D-124). `make run-gfx` goes further: it loads QEMU's
 `bochs-drm` module, exposes `/dev/fb0` and runs `slopgfx info/clear/image/text/demo`
@@ -39,7 +39,7 @@ for colours, rectangles, lines, bounded P6 PPM images and an original bitmap fon
 counter processes, or `slopgfx desktop counter palette` to try the colour
 picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
 framebuffer demo in a resizable window. Run `slopgfx desktop terminal` for
-an [interactive Slopsh window](docs/slopgfx/README.md#terminal) or
+an [interactive slopsh window](docs/slopgfx/README.md#terminal) or
 `slopgfx desktop terminal terminal` for two independent sessions.
 The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
 tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
@@ -48,7 +48,7 @@ Left Alt-Tab switches focus (white square); Enter increments the counter
 or cycles colours. Try `slopgfx desktop --kms` for event-driven DRM page
 flips and `slopgfx bench --kms` for a 10-second drag benchmark (D-182, D-183).
 Use `slopgfx desktop --control 1 'slopui press counter/main/increment'`
-to increment the rear counter from Slopsh without changing focus
+to increment the rear counter from slopsh without changing focus
 ([script controls](docs/slopgfx/README.md#script-a-counter)).
 Click X to close a demo, press Esc to exit or F2 to
 exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
@@ -57,12 +57,12 @@ exit to tty2 (Alt-F1 returns to tty1). slopinit mounts `/proc`,
 disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
 (`/var/log/slop/`, checksummed and rotated; `/dev/log` carries kernel credentials).
 The Stage 6 root image boots from a writable ext4 disk on virtio with `getty`/`login`,
-Slopbox/Slopsh, two users and a per-user service; `make run-test-stage6-system` proves
+slopbox/slopsh, two users and a per-user service; `make run-test-stage6-system` proves
 that a user and a journal record created in boot 1 survive into boot 2.
 `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep`) in one audited
-multi-call binary. [Slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
+multi-call binary. [slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
 [slopnet](docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
@@ -88,7 +88,7 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
                  # sloplogd/journal-test, slopbox, slopsh), static analysis, initramfs
                  # contents, audit, reproducibility
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
-make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
+make run         # boot to the slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run
 make run-vga     # VGA shell image (tty1) in a QEMU window; serial keeps the kernel log
 make run-vga-login  # login on ttyS0 (terminal) and tty1 (VGA window)
@@ -98,14 +98,14 @@ make run-gfx QEMU_DISPLAY=gtk  # then type slopgfx desktop at the serial prompt
 make run-test-gfx   # headless: info, red fill, PPM fixture and text screenshots, poweroff
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
-make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
+make slopsh-test         # shell syntax, slopbox integration, and PTY tests
 make slopsh-bench        # shell startup, script and RSS measurements
 make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
 make slopnet-test        # slopnet commands against a scripted DNS server on loopback
 make run-test-slopnet    # boot with a virtio card: addresses, routes, ping, TCP, DNS
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
-                 # poweroff/reboot/signals/no journal, the Slopsh console, console
+                 # poweroff/reboot/signals/no journal, the slopsh console, console
                  # login, the #1 disk probe, the two-boot Stage 6 root, the
                  # unclean power-off suite, account recovery and slopnet with a
                  # static configuration and with DHCP, plus Rust/SPAM unit and core images)
@@ -158,7 +158,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
-| spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/spam/README.md |
+| spam | SPAM (Slop PAckage Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
 

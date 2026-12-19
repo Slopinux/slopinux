@@ -6,7 +6,7 @@ starts it headless (`QEMU_DISPLAY=none`) with a QMP socket, logs in as root over
 serial console, reads /dev/vcs1 (the kernel's snapshot of tty1), types the VGA login
 with QMP send-key, and finally drives both consoles to a clean poweroff.
 
-RUN_TARGET=run-vga: Slopsh pinned to tty1 and no serial shell. Commands are typed on
+RUN_TARGET=run-vga: slopsh pinned to tty1 and no serial shell. Commands are typed on
 tty1 with QMP send-key and redirect their output to /dev/ttyS0, where the test reads
 it. The shell must stay on tty1 after the foreground VT changes and it restarts.
 No graphics stack is involved: this is the kernel's vgacon text console.
@@ -322,7 +322,7 @@ def serial_command(console, qmp, command, marker, seconds=20.0):
 
 
 def run_shell(console, qmp):
-    """run-vga: Slopsh on tty1, output read back through /dev/ttyS0."""
+    """run-vga: slopsh on tty1, output read back through /dev/ttyS0."""
     # The shell may still be starting; keystrokes typed earlier can be discarded
     # when it sets up the line editor, so retry until the first command answers.
     # The marker is typed as "vga\ok": only a shell that runs the command prints

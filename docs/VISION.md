@@ -11,7 +11,7 @@ and honest about what works.
 **Primary**
 - Boot a Linux kernel into Slopinux's own PID 1 in QEMU.
 - An original C library (sloplibc) sufficient for all Slopinux C components.
-- A usable interactive command-line environment: slopinit, Slopsh, slopbox.
+- A usable interactive command-line environment: slopinit, slopsh, slopbox.
 - A build system that produces auditable static binaries and a bootable image from one command.
 
 **Secondary**
@@ -47,8 +47,8 @@ and honest about what works.
 ## The finished system
 
 - **Boot:** firmware → bootloader (existing, outside userspace) → Linux → slopinit as PID 1 →
-  early setup (`/proc`, `/sys`, `/dev`, `/run`) → services → login or Slopsh.
-- **Command line:** Slopsh with Unix pipes, structured pipelines, redirection, job
+  early setup (`/proc`, `/sys`, `/dev`, `/run`) → services → login or slopsh.
+- **Command line:** slopsh with Unix pipes, structured pipelines, redirection, job
   control, history, and scripts;
   slopbox providing the familiar core commands, each as a standalone binary or via a
   multi-call `slopbox` binary.
@@ -68,7 +68,7 @@ and honest about what works.
 | slopinit | PID 1 | Mounts, env, service supervision, control socket, orphan reaping, signals, shutdown/reboot |
 | sloplog | Journal | `sloplogd` persistent checksummed files under `/var/log/slop/`, rotating with `keep_files`, plus the `sloplog` query client and credential-checked `/dev/log` (D-048) |
 | slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg. Narrow command subsets are recorded in D-022. |
-| [Slopsh](slopsh/README.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
+| [slopsh](slopsh/README.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
 | [SPAM](spam/README.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
@@ -82,7 +82,7 @@ signatures, never from the transport.
 
 ## Measurable success criteria
 
-1. `make run` boots to a Slopsh prompt in QEMU, with every binary in the image passing
+1. `make run` boots to a slopsh prompt in QEMU, with every binary in the image passing
    the ELF audit (static, no interpreter, no dynamic dependencies).
 2. All slopbox commands listed above pass their test suites inside the booted system.
 3. SPAM installs and removes a signed package inside the booted system, and refuses a

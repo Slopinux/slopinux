@@ -1,4 +1,4 @@
-"""Shell language, process, and terminal checks with the real Slopbox."""
+"""Shell language, process, and terminal checks with the real slopbox."""
 
 import errno
 import fcntl
@@ -52,7 +52,7 @@ def visible(data):
 
 
 class Terminal:
-    """Slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
+    """slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
 
     def __init__(self, test, env, cwd, columns=0, shell=SHELL):
         self.test = test
@@ -983,13 +983,13 @@ printf '<%s>' "${alias}" """)
         result = self.run_shell("--", script.name)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, b"")
-        self.assertIn(b":2:1: unsupported Slopsh language version", result.stderr)
+        self.assertIn(b":2:1: unsupported slopsh language version", result.stderr)
         self.command("# slopsh-version: 1x\nprintf unexpected", status=2, output=b"",
-                     diagnostic=b"unsupported Slopsh language version")
-        for marker in ("#slopsh-version: 2", "# slopsh-version 2", "# Slopsh-version: 2"):
+                     diagnostic=b"unsupported slopsh language version")
+        for marker in ("#slopsh-version: 2", "# slopsh-version 2", "# slopsh-version: 2"):
             with self.subTest(marker=marker):
                 self.command(f"{marker}\nprintf unexpected", status=2, output=b"",
-                             diagnostic=b"unsupported Slopsh language version")
+                             diagnostic=b"unsupported slopsh language version")
         self.command("#\tSLOPSH-VERSION 1\nprintf allowed", output=b"allowed")
 
     def test_script_file_is_closed_on_exec(self):
@@ -1416,7 +1416,7 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
 
 
     # Stage 5 #5: compound commands, functions, cd and here-documents.
-    # Slopbox has no true/false; these functions stand in for them.
+    # slopbox has no true/false; these functions stand in for them.
     BOOLS = "true() { :; }; false() { ! :; }\n"
 
     def script(self, text, *args, **kwargs):
@@ -2091,7 +2091,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertIn(b"[1] + Stopped (SIGTTIN) cat\r\n", session.run(b""))
         session.send(b"fg %1\n")
         session.read_until(b"fg %1\r\ncat\r\n")
-        # Slopbox cat writes what it read at end of input (Ctrl-D).
+        # slopbox cat writes what it read at end of input (Ctrl-D).
         session.send(b"typed\n")
         session.read_until(b"typed\r\n")       # the terminal's echo
         session.send(b"\x04")
@@ -2159,7 +2159,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"35", b""))
 
     def test_trap_chld_action_with_a_command_runs_once(self):
-        # The action's own commands (cat, and printf, which is Slopbox here) raise
+        # The action's own commands (cat, and printf, which is slopbox here) raise
         # SIGCHLD; that must not queue the trap again. Each child of the script does.
         self.command("trap 'cat </dev/null; printf c' CHLD; (exit 0)", output=b"c")
         self.command("trap 'cat </dev/null; printf c' CHLD; (exit 0); (exit 0); : ",
@@ -2219,7 +2219,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.command(fn + 'f a "b c" ""; f; f "$@"', "sh", "x", "y z",
                      output=b"[3][a][b c][]|[0]|[2][x][y z]|")
         # Regression (PR #29 review): an empty first parameter kept every field, and
-        # an only parameter that is empty is still one field, quoted or not (Slopsh
+        # an only parameter that is empty is still one field, quoted or not (slopsh
         # never deletes empty fields, D-027).
         self.command(fn + 'f "$@"; f "$@" "$@"; f $@ $*', "sh", "", "x",
                      output=b"[2][][x]|[4][][x][][x]|[4][][x][][x]|")
