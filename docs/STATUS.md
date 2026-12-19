@@ -26,14 +26,19 @@ themselves (choice 15). PASS in the `slopinux-dev:latest` container: `slopcc-lib
 `slopcc-libc-compare`, `slopcc-libc-compare-test` (37 cases), `slopcrypto-test-run` (GCC's
 table, the script having changed), `slopcrypto-test-slopcc` (95 s), `slopgfx-test-slopcc`
 (170 checks), `thread-fault-test-slopcc`, `decisions-check`, `object-deps-test`,
-`run-tests-order-test` (39 suites), `run-test-images-test` (47),
-`slopcc-diff` (390 runs, 350 sources). Seven wrong
-lists (one missing) and a mutant of `ec_scalarmult` with a branch on the scalar's bit
-each failed the branch audit. On the container's case-insensitive file system `slopfetch-test` stops on
-two directory names that differ only in case, with both builds (47 of 47 checks on a
-tmpfs), and `slopsh-test-slopcc` fails the six tests that also fail there with GCC's build
-(docs/slopcc/README.md §17). Not run locally: the other suites of the slopcc build,
-`slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
+`run-tests-order-test` (39 suites), `run-test-images-test` (47), `slopcc-diff` (390 runs,
+350 sources), `slopcc-build-check-test` (56), `slopld-diff` (78 links, 26 runs
+identical) and `slopas-diff` (715 of 715); the floors `MIN_RUNS` 390 and `MIN_LINKS` 78
+are this branch's counts too. Seven wrong lists (one missing) and a
+mutant of `ec_scalarmult` with a branch on the scalar's bit each failed the branch audit.
+On the container's case-insensitive file system `slopfetch-test` stops on two directory
+names that differ only in case, with both builds (47 of 47 checks on a tmpfs), and
+`slopsh-test-slopcc` fails the six tests that also fail there with GCC's build
+(docs/slopcc/README.md §17). CI on `8f140d5e` (run 50546714513): the first run of `make
+slopcc-components-test` passed, every suite, `slopsh-test` with 180 tests and the three
+left out, in 8 min 24 s (6 min 37 s for the target); `make run-tests` passed. Not run
+locally: the other suites of the slopcc build, `slopcc-libc-repro`, the full `make check`
+and `make run-tests` (CI).
 
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**

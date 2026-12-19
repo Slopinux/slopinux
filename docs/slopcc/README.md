@@ -4915,6 +4915,11 @@ After the merge of 14i at `b7cd2e63` and the owners' decisions, dev container:
   builds (two directory names that differ only in case); on a tmpfs the slopcc build
   passes its 47 checks. `thread-fault-test-slopcc` and `slopgfx-test-slopcc` (170 checks)
   PASS. The other suites were not run again here; the CI job runs them all.
+- **The first run of the CI job** `make slopcc-components-test` (run 50546714513 on
+  `8f140d5e`) passed: every suite, `slopsh-test` with 180 tests (three left out),
+  `slopfetch-test` and `passwd-test` without the container's failures. The job took 8 min
+  24 s, the target 6 min 37 s, of which `passwd-test` about 5 min beside the other
+  suites and `slopsh-test` alone about 30 s. `make run-tests` passed in the same run.
 
 ### Results (2026-12-13)
 

@@ -2252,6 +2252,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      out three Slopsh tests, named with the reason in one list, `SLOPSH_SLOPCC_LEFT_OUT`
      in the Makefile (open question A); the suite prints each one as `LEFT OUT`, and a
      name in the list that is no test of the suite fails it. `make check` is as it was.
+     The first run passed in 8 min 24 s (2026-12-19, README §17).
      *As first recorded, the agent's choice until then:* the components' suites are not
      part of `make check`. Run once more on the
      slopcc build they take about 16 minutes in the emulated dev container (README §17
