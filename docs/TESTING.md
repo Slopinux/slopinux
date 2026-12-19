@@ -1131,6 +1131,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
   selection pixels, cut/paste, replacement and read-only rejection. Host
   tests cover editing at capacity, malformed UTF-8 and field packets.
+  Verify the next desktop has no clipboard, cut Polish text, close the
+  source and paste into the remaining window. Host checks include invalid
+  selection ranges and a paste that loses focus before dispatch.
   Check Counter focus borders and disabled-button skipping using Tab,
   Space, Shift+Tab and Enter. G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
   clicks and read the committed label and value. Verify read-only denial

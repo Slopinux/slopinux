@@ -1,6 +1,7 @@
 /* Shared unprivileged client loop. Only the two inherited fds are required. */
 #include <fcntl.h>
 #include <poll.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 
@@ -44,6 +45,9 @@ static int client_loop(const struct application *app)
             s.width = m.x;
             s.height = m.y;
             s.stride = m.x*4;
+        } else if (editor && m.op == FIELD_PASTE && !m.x && !m.y) {
+            memcpy(editor->clip, input.line[0], sizeof editor->clip);
+            m = (struct message){FIELD_KEY, serial, 47, LEFT_CTRL};
         } else if (m.op == BUTTON_TAB && app->frame == counter_frame && m.x <= 1 && !m.y) {
             focus = counter_focus(focus, state, m.x);
         } else if ((m.op >= INVOKE && m.op <= INVOKE_LANGUAGE && app->frame == counter_frame) ||
@@ -86,6 +90,7 @@ static int client_loop(const struct application *app)
                 ui_focus_ring(&s, &b);
         }
         struct message commit = {editor ? FIELD_COMMIT : COMMIT, serial, writable,
+                                 editor ? fields_selection(editor) :
                                  app->frame == counter_frame ? state : 0};
         if (channel_write(CHANNEL_FD, commit, editor ? &editor->text : NULL))
             return 1;

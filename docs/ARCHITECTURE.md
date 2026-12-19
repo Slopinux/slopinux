@@ -233,13 +233,17 @@ The client treats a revoked or expired invoke as an unchanged frame.
 F8 closes the grant and the script channel; no grant survives session exit.
 
 The `fields` client receives FIELD_KEY (evdev code and modifier mask).
-FIELD_COMMIT replaces COMMIT for this client. FIELD_COMMIT, FIELD_SET_FIRST,
+FIELD_COMMIT replaces COMMIT for this client. FIELD_PASTE, FIELD_COMMIT, FIELD_SET_FIRST,
 FIELD_SET_LAST, UI_SET_FIRST, UI_SET_LAST and the two UI_FIELDS inspection
 replies are exactly 284 bytes: append two lines of 65 little-endian 16-bit
 cells, each terminated and padded with zeros. Reject unsupported characters
 and nonzero padding. Only accepted frames publish text. SET uses the same
 generation, deadline and grant checks as a press. It changes one line without
-switching focus. Cursor, selection, scroll and clipboard remain client-local.
+switching focus. FIELD_COMMIT's second argument packs the selection start and
+exclusive end in bits 0–6 and 7–13, with row in bit 14. Reject higher bits
+and ranges outside the committed line. Physical Ctrl+C/X copies from that
+snapshot; Ctrl+V sends the desktop clipboard in FIELD_PASTE's first line,
+with zero second line and arguments. Recheck focus on dispatch (D-211).
 
 ### G7 presentation
 

@@ -16,6 +16,7 @@ enum placement { PAIR, CENTRE, CASCADE };
 enum { MENU_VT = APP_COUNT+1, MENU_EXIT };
 
 struct desktop {
+    uint16_t clipboard[TEXT_LIMIT+1];
     struct scene scene;
     struct plane display;
     struct history history[2];

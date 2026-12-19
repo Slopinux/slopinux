@@ -116,7 +116,21 @@ static int next_request(struct peer *p)
     else
         return 0;
     m.serial = ++p->serial;
-    if (!m.serial || channel_send(p->fd, m))
+    struct field_text paste;
+    if (p->fields && m.op == FIELD_KEY && (m.y & CTRL_MASK) &&
+        (m.x == 45 || m.x == 46 || m.x == 47)) {
+        /* Recheck focus after queued input. Never deliver a later clipboard
+         * to a background client, or delete a selection on a skipped cut. */
+        if (!p->owner || desktop_focus(p->owner) != p->window) {
+            m.x = m.y = 0;
+        } else if (m.x == 47) {
+            paste = (struct field_text){0};
+            memcpy(paste.line[0], p->owner->clipboard, sizeof paste.line[0]);
+            m = (struct message){FIELD_PASTE, m.serial, 0, 0};
+        } else if (fields_copy(&p->text, p->selection, p->owner->clipboard))
+            return -1;
+    }
+    if (!m.serial || channel_write(p->fd, m, m.op == FIELD_PASTE ? &paste : NULL))
         return -1;
     if (p->close_by)
         return 0;
@@ -213,6 +227,8 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         if (m.op != HELLO || m.serial != 1 || m.x != 3 || m.y != 3)
             return -1;
         p->serial = 1;
+        p->owner = d;
+        p->window = id;
         p->waiting = 1;
         p->width = CLIENT_W;
         p->height = CLIENT_H;
@@ -234,7 +250,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         return next_request(p);
     }
     if (!p->waiting || m.op != (p->fields ? FIELD_COMMIT : COMMIT) || m.serial != p->serial ||
-        m.x != p->writable || (!p->counter && m.y))
+        m.x != p->writable || (p->fields ? fields_copy(&text, m.y, NULL) : !p->counter && m.y))
         return -1;
     /* A newer drag target supersedes an unlatched configure. Release
      * the old serial without exposing an intermediate window size. */
@@ -249,9 +265,11 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
             channel_send(p->fd, (struct message){RELEASE, p->front_serial, p->writable, 0}))
             return -1;
         p->front_serial = m.serial;
-        p->snapshot = m.y;
-        if (p->fields)
+        if (p->fields) {
             p->text = text;
+            p->selection = m.y;
+        } else
+            p->snapshot = m.y;
     }
     p->configuring = 0;
     p->waiting = 0;

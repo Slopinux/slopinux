@@ -52,6 +52,25 @@ static unsigned length(const uint16_t *s)
     return n;
 }
 
+/* Two seven-bit cell offsets and one row bit, bound to the committed text. */
+unsigned fields_selection(const struct fields *f)
+{
+    unsigned r = f->active, a = f->anchor[r], b = f->cursor[r];
+    return (r<<14) | ((a < b ? b : a)<<7) | (a < b ? a : b);
+}
+
+int fields_copy(const struct field_text *text, unsigned selection, uint16_t *out)
+{
+    unsigned row = selection>>14, hi = (selection>>7)&127, lo = selection&127;
+    if (row > 1 || lo > hi || hi > length(text->line[row]))
+        return -1;
+    if (out && lo != hi) {
+        memset(out, 0, sizeof text->line[0]);
+        memcpy(out, text->line[row]+lo, (hi-lo)*sizeof *out);
+    }
+    return 0;
+}
+
 void fields_set(struct fields *f, unsigned row, const uint16_t *text)
 {
     memcpy(f->text.line[row], text, sizeof f->text.line[row]);

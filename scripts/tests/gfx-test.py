@@ -670,6 +670,24 @@ def desktop_test(console, qmp, width, height):
     check("typing replaces selection", snapshot(COUNTER, [(x-106, y+28, green)]))
     key("esc")
     finish(0)
+    start_clients(b" fields fields")
+    key("ctrl", "v")
+    check("new desktop starts with an empty clipboard",
+          snapshot(COUNTER, [(x-24, y+58, green)]))
+    key("a")
+    key("alt_r", "l")
+    key("ctrl", "a")
+    key("ctrl", "x")
+    check("cut clears the focused source window",
+          snapshot(COUNTER, [(x-24, y+58, green)]))
+    key("alt", "f4")
+    check("closing source exposes destination",
+          snapshot(COUNTER, [(x-284, y-94, green), (x-24, y+58, (11,22,43))]))
+    key("ctrl", "v")
+    check("desktop clipboard pastes two cells after source closes",
+          snapshot(COUNTER, [(x-260, y-94, green)]))
+    key("esc")
+    finish(0)
     start_clients(b" --observe 1 'slopui inspect; slopui set fields/main/first oops; "
                   b"echo write=$?' fields", 1)
     check("read-only Text Fields grant rejects writes",

@@ -1457,6 +1457,34 @@ static void test_fields(void)
     check(!channel_write(pair[0], m, &f.text) &&
           channel_receive(pair[1], &m, MSG_DONTWAIT, &result) < 0 &&
           channel_send(pair[0], m) < 0, "reject nonzero tail and missing field payload");
+    struct desktop d = {0};
+    d.scene.count = 2;
+    d.scene.stack[1].id = 2;
+    struct peer p = {.serial=1, .fields=1, .fd=pair[0], .owner=&d, .window=2};
+    field_decode(p.text.line[1], "AŁódźZ");
+    f.active = 1;
+    f.anchor[1] = 5;
+    f.cursor[1] = 1;
+    p.selection = fields_selection(&f);
+    check(!peer_key(&p, 46, LEFT_CTRL) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == FIELD_KEY && m.x == 46 && d.clipboard[0] == 0x141 &&
+          d.clipboard[3] == 0x17a && !d.clipboard[4],
+          "Ctrl+C publishes just the reverse selection in the focused window");
+    check(fields_copy(&p.text, 2<<14, d.clipboard) < 0 &&
+          fields_copy(&p.text, 10<<7, d.clipboard) < 0 &&
+          fields_copy(&p.text, 1, d.clipboard) < 0 &&
+          !fields_copy(&p.text, 0, d.clipboard) && d.clipboard[0] == 0x141,
+          "bad offsets, unknown rows and empty selections cannot replace clipboard");
+    p.waiting = 0;
+    d.scene.stack[1].id = 1;
+    check(!peer_key(&p, 47, LEFT_CTRL) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == FIELD_KEY && !m.x && !m.y,
+          "a paste dispatched after focus loss carries neither text nor shortcut");
+    p.waiting = 0;
+    p.window = 1;
+    check(!peer_key(&p, 47, RIGHT_CTRL) && !channel_receive(pair[1], &m, MSG_DONTWAIT, &result) &&
+          m.op == FIELD_PASTE && !memcmp(result.line[0], d.clipboard, sizeof d.clipboard) &&
+          !result.line[1][0], "focused paste receives only the desktop clipboard");
     check(!close(pair[0]) && !close(pair[1]), "close field sockets");
 }
 

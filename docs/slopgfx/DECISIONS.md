@@ -6,6 +6,19 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-211 — Desktop text clipboard on physical shortcuts
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-210.
+- **Choice:** share one 64-cell line across Text Fields instances for
+  the life of a desktop. The renderer extracts the selected range from the
+  last accepted text frame when dispatching physical Ctrl+C or Ctrl+X.
+  Ctrl+V delivers one bounded FIELD_PASTE packet to the selected client.
+- **Why:** the source can exit without losing copied text. The renderer
+  rechecks keyboard focus when queued shortcuts reach dispatch. A background
+  client gets neither clipboard contents nor an unintended cut. Validate
+  ranges before committing frames. Empty selections preserve the clipboard.
+  No new script operations, listener, files or host clipboard bridge.
+
 ## D-210 — Single-line text fields and atomic script snapshots
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-181 and D-208.
