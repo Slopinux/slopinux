@@ -3,10 +3,11 @@
  * memory references `disp(base,index,scale)`, branch targets, `*` indirect operands), the
  * rows of the mnemonic in the instruction table (astab.c) are tried in order and the
  * first that matches is encoded: prefixes (66 for 16-bit operands or as a mandatory
- * prefix, f2/f3, rep), REX (W for 64-bit operands, R/X/B for registers 8-15, and an
- * empty REX for %spl %bpl %sil %dil), the opcode, ModRM, SIB, displacement and
- * immediate, as the Intel manual (Vol. 2, ch. 2) defines them. Fields whose value is
- * not a constant become fixups; jmp and jcc to a label become relaxable items.
+ * prefix, f0 for lock, f2/f3, rep -- in this order, GNU as's), REX (W for
+ * 64-bit operands, R/X/B for registers 8-15, and an empty REX for %spl %bpl %sil %dil),
+ * the opcode, ModRM, SIB, displacement and immediate, as the Intel manual (Vol. 2, ch. 2)
+ * defines them. Fields whose value is not a constant become fixups; jmp and jcc to a
+ * label become relaxable items.
  */
 
 #include <string.h>
@@ -33,6 +34,8 @@ static const struct {
     { "x", K_X }, { "xm", K_XM }, { "st0", K_ST0 }, { "sti", K_STI }, { "rel", K_REL },
     { "*rm64", K_IND },
 };
+
+enum { PREFIX_LOCK = 0xf0, PREFIX_REP = 0xf3 };
 
 #define SZ_B 1u
 #define SZ_W 2u
@@ -529,7 +532,7 @@ static int imm_class(unsigned char cls)
 }
 
 static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
-                  unsigned size, int cc, int rep)
+                  unsigned size, int cc, int prefix)
 {
     struct enc e;
     struct as_sec *sec = as_sec(as, as->cur);
@@ -588,8 +591,8 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
     /* prefixes */
     if (c->p66 || (c->sizes && size == 2))
         put(&e, 0x66);
-    if (rep)
-        put(&e, 0xf3);
+    if (prefix)
+        put(&e, (unsigned char)prefix);
     if (c->prep)
         put(&e, c->prep);
     w = c->rexw || (c->sizes && size == 8 && !c->def64);
@@ -709,10 +712,31 @@ static unsigned suffix_size(char c)
     return c == 'b' ? 1u : c == 'w' ? 2u : c == 'l' ? 4u : c == 'q' ? 8u : 0u;
 }
 
+/* May `lock` precede this instruction? The SDM's list ("LOCK"): a read-modify-write
+ * instruction whose destination is memory; for xchg, either operand. cmpxchg8b and
+ * cmpxchg16b, also on the list, have no row. */
+static int lockable(const struct crow *c, const struct opnd *ops)
+{
+    static const char *const names[] = {
+        "adc", "add", "and", "btc", "btr", "bts", "cmpxchg", "dec", "inc", "neg", "not",
+        "or", "sbb", "sub", "xadd", "xchg", "xor",
+    };
+    size_t i;
+
+    if (c->nops == 0 || !(is_mem(&ops[c->nops - 1]) ||
+                          (is_mem(&ops[0]) && as_name_eq(c->name, c->nlen, "xchg"))))
+        return 0;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        if (as_name_eq(c->name, c->nlen, names[i]))
+            return 1;
+    }
+    return 0;
+}
+
 /* Tries the rows named [name, name+nlen) with the given suffix/condition. Returns 1
  * when one was encoded, 0 when none matched, -1 on error. */
 static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, int cc,
-                    unsigned suffix, const struct opnd *ops, unsigned nops, int rep,
+                    unsigned suffix, const struct opnd *ops, unsigned nops, int prefix,
                     int *known, int *nosize)
 {
     int i;
@@ -730,9 +754,16 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
             continue;
         /* rep bsf is the tzcnt encoding (f3 0f bc), which GCC writes for __builtin_ctz:
          * CPUs without tzcnt run it as bsf */
-        if (rep && !(as_name_eq(name, nlen, "movs") || as_name_eq(name, nlen, "stos") ||
-                     as_name_eq(name, nlen, "bsf"))) {
+        if (prefix == PREFIX_REP &&
+            !(as_name_eq(name, nlen, "movs") || as_name_eq(name, nlen, "stos") ||
+              as_name_eq(name, nlen, "bsf"))) {
             as_error(as, "rep is only supported with movs, stos and bsf");
+            return -1;
+        }
+        if (prefix == PREFIX_LOCK && !lockable(c, ops)) {
+            as_error(as, "lock needs an instruction that reads and writes a memory "
+                     "destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb "
+                     "sub xadd xchg xor)");
             return -1;
         }
         if (c->ops[0] == K_REL && nops == 1 && c->opc[0] != 0xe8)
@@ -751,9 +782,9 @@ static int try_rows(struct as *as, const char *name, size_t nlen, int want_cc, i
             if (size == 4)
                 continue;
             same.def64 = 1;
-            return encode(as, &same, ops, size, cc, rep) < 0 ? -1 : 1;
+            return encode(as, &same, ops, size, cc, prefix) < 0 ? -1 : 1;
         }
-        return encode(as, c, ops, size, cc, rep) < 0 ? -1 : 1;
+        return encode(as, c, ops, size, cc, prefix) < 0 ? -1 : 1;
     }
     return 0;
 }
@@ -762,7 +793,7 @@ int as_instruction(struct as *as, const char *mnem, size_t len, const char *args
 {
     struct opnd ops[3];
     unsigned nops = 0, i;
-    int rep = 0, known = 0, nosize = 0, rc;
+    int prefix = 0, known = 0, nosize = 0, rc;
     static const char *const ccpre[3] = { "j", "set", "cmov" };
     const char *p;
 
@@ -771,16 +802,16 @@ int as_instruction(struct as *as, const char *mnem, size_t len, const char *args
         return -1;
     }
     if (as_name_eq(mnem, len, "rep") || as_name_eq(mnem, len, "repe") ||
-        as_name_eq(mnem, len, "repz")) {
+        as_name_eq(mnem, len, "repz") || as_name_eq(mnem, len, "lock")) {
         const char *e = args;
 
         while ((*e >= 'a' && *e <= 'z') || (*e >= '0' && *e <= '9'))
             e++;
         if (e == args) {
-            as_error(as, "rep without an instruction");
+            as_error(as, "%.*s without an instruction", (int)len, mnem);
             return -1;
         }
-        rep = 1;
+        prefix = *mnem == 'l' ? PREFIX_LOCK : PREFIX_REP;
         mnem = args;
         len = (size_t)(e - args);
         args = as_skip_space(e);
@@ -820,9 +851,9 @@ int as_instruction(struct as *as, const char *mnem, size_t len, const char *args
         }
     }
     /* explicit name, then name + size suffix, then condition families */
-    rc = try_rows(as, mnem, len, 0, 0, 0, ops, nops, rep, &known, &nosize);
+    rc = try_rows(as, mnem, len, 0, 0, 0, ops, nops, prefix, &known, &nosize);
     if (rc == 0 && len > 1 && suffix_size(mnem[len - 1]))
-        rc = try_rows(as, mnem, len - 1, 0, 0, suffix_size(mnem[len - 1]), ops, nops, rep,
+        rc = try_rows(as, mnem, len - 1, 0, 0, suffix_size(mnem[len - 1]), ops, nops, prefix,
                       &known, &nosize);
     for (i = 0; rc == 0 && i < 3; i++) {
         size_t pl = strlen(ccpre[i]);
@@ -832,12 +863,12 @@ int as_instruction(struct as *as, const char *mnem, size_t len, const char *args
             continue;
         cc = cc_index(mnem + pl, len - pl);
         if (cc >= 0)
-            rc = try_rows(as, ccpre[i], pl, 1, cc, 0, ops, nops, rep, &known, &nosize);
+            rc = try_rows(as, ccpre[i], pl, 1, cc, 0, ops, nops, prefix, &known, &nosize);
         if (rc == 0 && len > pl + 1 && suffix_size(mnem[len - 1])) {
             cc = cc_index(mnem + pl, len - pl - 1);
             if (cc >= 0)
                 rc = try_rows(as, ccpre[i], pl, 1, cc, suffix_size(mnem[len - 1]), ops, nops,
-                              rep, &known, &nosize);
+                              prefix, &known, &nosize);
         }
     }
     if (rc < 0)

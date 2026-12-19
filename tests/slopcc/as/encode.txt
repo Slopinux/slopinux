@@ -335,6 +335,60 @@ shlb $-1, %cl                | c0 e1 ff
 shufps $-1, %xmm1, %xmm2     | 0f c6 d1 ff
 pshufd $-128, %xmm1, %xmm2   | 66 0f 70 d1 80
 
+# cmpxchg (0f b0/b1 /r) and xadd (0f c0/c1 /r): the register operand is the source
+cmpxchgb %cl, (%rdx)         | 0f b0 0a
+cmpxchgb %sil, (%r9)         | 41 0f b0 31
+cmpxchgb %bh, %al            | 0f b0 f8
+cmpxchgw %cx, 8(%rbx)        | 66 0f b1 4b 08
+cmpxchgl %edx, (%rdi)        | 0f b1 17
+cmpxchgl %r10d, (%rsp)       | 44 0f b1 14 24
+cmpxchgq %rcx, -8(%rbp)      | 48 0f b1 4d f8
+cmpxchgq %r15, (%r13,%r12,8) | 4f 0f b1 7c e5 00
+cmpxchg %ecx, %edx           | 0f b1 ca
+cmpxchg %r8, (%rax)          | 4c 0f b1 00
+xaddb %cl, (%rdx)            | 0f c0 0a
+xaddb %dil, (%r12)           | 41 0f c0 3c 24
+xaddw %r9w, (%rdx)           | 66 44 0f c1 0a
+xaddl %eax, (%rdi)           | 0f c1 07
+xaddq %rax, 16(%r14)         | 49 0f c1 46 10
+xadd %eax, %r9d              | 41 0f c1 c1
+xadd %cx, (%rax)             | 66 0f c1 08
+
+# lock (f0): after 66, before REX; every instruction the SDM allows, memory destination
+lock addl $1, (%rax)         | f0 83 00 01
+lock addb $1, (%rdx)         | f0 80 02 01
+lock addw $1, 4(%rax)        | 66 f0 83 40 04 01
+lock addq $-1, (%r9)         | f0 49 83 01 ff
+lock addl %ecx, (%rax)       | f0 01 08
+lock adcl $1, (%rax)         | f0 83 10 01
+lock andl $-2, (%rax)        | f0 83 20 fe
+lock btcw $3, (%rcx)         | 66 f0 0f ba 39 03
+lock btrq %rax, (%rcx)       | f0 48 0f b3 01
+lock btsl $1, (%rax)         | f0 0f ba 28 01
+lock cmpxchgb %cl, (%rdx)    | f0 0f b0 0a
+lock cmpxchgw %cx, (%rdx)    | 66 f0 0f b1 0a
+lock cmpxchgl %edx, (%rdi)   | f0 0f b1 17
+lock cmpxchgq %r8, 8(%rsi)   | f0 4c 0f b1 46 08
+lock cmpxchg %ecx, (%rdx)    | f0 0f b1 0a
+lock decq (%rax)             | f0 48 ff 08
+lock incl (%r12)             | f0 41 ff 04 24
+lock negb (%rax)             | f0 f6 18
+lock notw (%rax)             | 66 f0 f7 10
+lock orq $0, (%rsp)          | f0 48 83 0c 24 00
+lock sbbq $300, (%rcx)       | f0 48 81 19 2c 01 00 00
+lock subl $1, 4(%r9,%r10,4)  | f0 43 83 6c 91 04 01
+lock xaddb %sil, (%rdx)      | f0 40 0f c0 32
+lock xaddw %cx, (%rdx)       | 66 f0 0f c1 0a
+lock xaddl %eax, (%rdi)      | f0 0f c1 07
+lock xaddq %rax, (%rdi)      | f0 48 0f c1 07
+lock xorl %eax, (%rcx)       | f0 31 01
+lock xchgl %eax, (%rcx)      | f0 87 01
+lock xchgq (%rcx), %rax      | f0 48 87 01
+xchgb %al, (%rdx)            | 86 02
+xchgw %cx, (%rdx)            | 66 87 0a
+xchgl (%r12), %eax           | 41 87 04 24
+xchgq %rdi, 8(%rbx)          | 48 87 7b 08
+
 # the integer suffix L, which the system call numbers of slop_syscall.h have
 mov $11L, %eax               | b8 0b 00 00 00
 movl $0x1fL, %ecx            | b9 1f 00 00 00
