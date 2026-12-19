@@ -1,0 +1,4 @@
+mode: assembly 1
+mov $56, %eax
+mov $56, %ebx
+mode: C

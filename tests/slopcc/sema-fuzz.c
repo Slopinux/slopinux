@@ -174,8 +174,12 @@ static const char *const assignops[] = {
     "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="
 };
 
-/* For the __atomic_* builtins: objects and, matching, the expected-value pointers. */
-static const char *const atomic_int_objects[] = { "&gi", "pi", "arr", "&st.a", "&gt", "&li" };
+/* For the __atomic_* builtins: objects and a pointer to an expected value of their type. */
+static const struct { const char *object, *expected; } atomic_objects[] = {
+    { "&gi", "&li" }, { "pi", "&gi" }, { "arr", "pi" }, { "&st.a", "arr" }, { "&gt", "&gi" },
+    { "&li", "&gi" }, { "&gu", "&gu" }, { "&gc", "pc" }, { "&guc", "&guc" }, { "&gs", "&gs" },
+    { "&gl", "&gl" }, { "&gul", "&gul" }, { "&gll", "&gll" }
+};
 static const char *const atomic_bad_objects[] = {
     "&gb", "&ge", "&ga", "&gd", "&gi128", "cs", "pv", "ps", "gi", "&gts", "&pi"
 };
@@ -271,14 +275,20 @@ static void gen_order(const char *valid)
     emit(wrong() ? PICK(orders) : valid);
 }
 
-static void gen_atomic_object(void)
+/* The object; the result is a pointer to an expected value for it. */
+static const char *gen_atomic_object(void)
 {
-    emit(wrong() ? PICK(atomic_bad_objects) : PICK(atomic_int_objects));
+    unsigned i = below(sizeof atomic_objects / sizeof atomic_objects[0]);
+
+    emit(wrong() ? PICK(atomic_bad_objects) : atomic_objects[i].object);
+    return atomic_objects[i].expected;
 }
 
-/* An __atomic_* call with an int result, or an assignment to an atomic object. */
+/* An __atomic_* call with an integer result, or an assignment to an atomic object. */
 static void gen_atomic(unsigned depth)
 {
+    const char *expected;
+
     switch (below(7)) {
     case 0:
         emit("__atomic_load_n(");
@@ -296,9 +306,9 @@ static void gen_atomic(unsigned depth)
         break;
     case 2:
         emit("__atomic_compare_exchange_n(");
-        gen_atomic_object();
+        expected = gen_atomic_object();
         emit(", ");
-        emit(wrong() ? PICK(ptr_names) : "&gi");
+        emit(wrong() ? PICK(ptr_names) : expected);
         emit(", ");
         gen_iexpr(depth);
         emit(wrong() ? ", 1, " : ", 0, ");

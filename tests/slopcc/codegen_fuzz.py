@@ -123,6 +123,7 @@ Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 import concurrent.futures
 import os
 import random
+import resource
 import shlex
 import subprocess
 import sys
@@ -130,6 +131,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import childrun  # noqa: E402
+
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
@@ -1495,11 +1499,14 @@ class AtomicSection:
 
 
 def run(argv, cwd=ROOT, timeout=TIMEOUT):
+    """(status, stdout, stderr) of a child; childrun.TIMED_OUT, which is no status, on a
+    time-out. main() limits core dumps for every child at once: the units run in
+    threads, where the preexec_fn of childrun.run_program() is not safe."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=timeout)
     except subprocess.TimeoutExpired:
-        return -999, b"", b"timeout"
+        return childrun.TIMED_OUT, b"", b"timed out (limit %d s)" % timeout
     return p.returncode, p.stdout, p.stderr
 
 
@@ -1557,6 +1564,8 @@ def build_unit(seed, first, count):
             return ("link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines,
                     [])
         rc, so, se = run([exe], timeout=60)
+        if rc == childrun.TIMED_OUT:
+            return "%s: %s" % (os.path.basename(exe), se.decode("utf-8")), lines
         outs.append((rc, so))
     if outs[1][0] != 0:
         return "the GCC build exits with status %d" % outs[1][0], lines, []
@@ -1605,6 +1614,7 @@ def main():
             print("slopcc-codegen-fuzz: FAIL: %s is missing; run make slopcc" % b)
             return 1
     os.makedirs(SCRATCH, exist_ok=True)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     start = time.time()
     units = [(f, min(PER_UNIT, total - f)) for f in range(0, total, PER_UNIT)]
     failures = 0

@@ -3,8 +3,8 @@
 
 Every C source of every component and C test program is compiled by `slopcc -S` with
 the -I, -D and -U options of its real compile command (the runs of `make slopcc-diff`,
-tests/slopcc/diff_gcc.py, plus the sources no audited binary compiles), by slopcc and
-by slopcc-ubsan. Each run is one of:
+tests/slopcc/diff_gcc.py, without those of assembly sources, which -S refuses (D-201),
+plus the C sources no audited binary compiles), by slopcc and by slopcc-ubsan. Each run is one of:
 
   compiled   status 0, nothing on standard error; the assembly is the same from both
              builds and GNU as accepts it;
@@ -47,9 +47,10 @@ def main():
         if not os.access(b, os.X_OK):
             print("slopcc-codegen-sources: FAIL: %s is missing; run make slopcc" % b)
             return 1
-    runs = [(label, src, pp) for label, src, opts, pp in diff_gcc.jobs()]
+    jobs = diff_gcc.jobs()
+    runs = [(label, src, pp) for label, src, opts, pp in jobs if src.endswith(".c")]
     failures = 0
-    for problem in diff_gcc.coverage([(r[0], r[1], None, r[2]) for r in runs]):
+    for problem in diff_gcc.coverage(jobs):
         print("slopcc-codegen-sources: FAIL: " + problem)
         failures += 1
     for src in sorted(parse_sources.NOT_BUILT_OPTIONS):

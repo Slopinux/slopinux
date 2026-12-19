@@ -176,6 +176,15 @@ def generated(binary, d):
                 "compile with -S and assemble the output\n"
     expect("-c refused", ["-c", src], 2, err_contains=usage_err)
     expect("-S with --dump-ir", ["-S", "--dump-ir", src], 2, err_contains="slopcc: ")
+    # only -E reads assembly source, even where the file would also compile as C (D-201);
+    # nothing is written, also not to the default output
+    write(os.path.join(cwd, "ok.S"), "int v;\n")
+    before = os.listdir(cwd)
+    for args in (["-S"], ["-S", "-o", "out.s"], ["--dump-ir"]):
+        expect("%s of a .S file" % " ".join(args), args + ["ok.S"], 2, out="",
+               err_contains="slopcc: only -E reads assembly source (.S): ok.S\n", cwd=cwd)
+    check(sorted(os.listdir(cwd)) == sorted(before), "%s no output from a .S file" % b,
+          " ".join(os.listdir(cwd)))
     expect("-o is the input", ["-S", "-o", src, src], 2,
            err_contains="slopcc: the output file is the input file: %s\n" % src)
     same = os.path.join(d, "same.s")
