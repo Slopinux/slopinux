@@ -16,6 +16,7 @@
 #include "fb.h"
 #include "ui.h"
 #include "terminal.h"
+#include "viewer.h"
 
 /* Linux x86_64 evdev and vt_ioctl(4), D-006. */
 struct event {
@@ -337,6 +338,51 @@ int bench_cancelled(int parent, int keyboard, int ms)
     return 0;
 }
 
+static int view_image(int parent, int keyboard, struct gfx_surface *s,
+                      const struct gfx_image *image)
+{
+    struct viewer v;
+    if (viewer_init(&v, s, image) || viewer_draw(&v))
+        return 1;
+    (void)printf("slopgfx: viewer ready %ux%u\n", image->width, image->height);
+    (void)fflush(stdout);
+    int dropped = 0;
+    for (;;) {
+        struct pollfd fds[] = {{parent, POLLIN, 0}, {keyboard, POLLIN, 0}};
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            return 1;
+        }
+        if (fds[0].revents || fds[1].revents != POLLIN)
+            return 1;
+        struct event batch[64];
+        ssize_t n = read(keyboard, batch, sizeof batch);
+        if (n < 0 && (errno == EAGAIN || errno == EINTR))
+            continue;
+        if (n <= 0 || (size_t)n % sizeof batch[0])
+            return 1;
+        int redraw = 0;
+        for (size_t i = 0; i < (size_t)n / sizeof batch[0]; i++) {
+            struct event e = batch[i];
+            if (!e.type && (!e.code || e.code == 3))
+                dropped = e.code == 3;
+            if (dropped || e.type != 1 || (e.value != 1 && e.value != 2))
+                continue;
+            if (e.value == 2 && e.code != 103 && e.code != 105 &&
+                e.code != 106 && e.code != 108)
+                continue;
+            if (e.code == 1 || e.code == 16) /* Escape or Q */
+                return 0;
+            if (e.code == 60)
+                return SWITCH;
+            redraw |= viewer_key(&v, e.code);
+        }
+        if (redraw && viewer_draw(&v))
+            return 1;
+    }
+}
+
 static int renderer(int parent, const struct session *session)
 {
     struct fbdev fb;
@@ -344,8 +390,8 @@ static int renderer(int parent, const struct session *session)
     int keyboard = device(0);
     if (keyboard < 0)
         return 1;
-    int mouse = device(1);
-    if (mouse < 0 || fbdev_open(&fb, "/dev/fb0") < 0)
+    int mouse = session->viewer ? -1 : device(1);
+    if ((!session->viewer && mouse < 0) || fbdev_open(&fb, "/dev/fb0") < 0)
         return 1;
     struct gfx_surface s = fb.surface;
     if (s.red.offset != 16 || s.green.offset != 8 || s.blue.offset || s.stride % 4 ||
@@ -363,6 +409,8 @@ static int renderer(int parent, const struct session *session)
     }
     if (setgroups(0, NULL) || setgid(65534) || setuid(65534))
         return 1;
+    if (session->viewer)
+        return view_image(parent, keyboard, &s, session->viewer);
     if (desktop_init(&d, p, session) < 0)
         return 1;
     d.kms = kms.fd >= 0 ? &kms : NULL;
@@ -468,6 +516,11 @@ int desktop_session(const struct session *session)
     if (result != 1)
         return result;
 failed:
+    if (session->viewer) {
+        (void)fputs("slopgfx: viewer requires free active tty1, keyboard and XRGB fb0 (640x480 to 4096x2160)\n",
+                    stderr);
+        return 1;
+    }
     (void)fputs("slopgfx: desktop requires free active tty1, keyboard, mouse and XRGB fb0 (640x480 to 4096x2160)\n",
                 stderr);
     return 1;

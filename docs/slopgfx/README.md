@@ -13,6 +13,7 @@ slopgfx info
 slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
 slopgfx image FILE [--fit | --scale 1..16] [--background RRGGBB] [--hold SECONDS]
+slopgfx view FILE [--background RRGGBB]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]
@@ -51,6 +52,27 @@ slopgfx bench [--kms]
   wider than the screen is clipped. The font is original Slopinux code, not a font file (D-128).
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
+
+## Keyboard image viewer
+
+Run `slopgfx view /etc/slop/alpha.bmp --background 0000ff` at the graphics
+guest's serial prompt. Click the QEMU display to send keys. The viewer opens
+one BMP or P6 PPM fitted to the screen. It needs a free active tty1, keyboard
+and XRGB fb0 (640×480 through 4096×2160), like the desktop but without a mouse.
+
+| Key | Action |
+|---|---|
+| `F` or `0` | Fit the whole image and reset zoom |
+| `1` | Centre the image at one screen pixel per source pixel |
+| `+` / `=` and `-` | Double or halve zoom from 1× to 16× relative to fit or actual size |
+| Arrows | Move the viewport by one eighth of the screen; hold to repeat |
+| Home | Centre without changing zoom |
+| `H` | Hide or show dimensions, zoom and controls |
+| Esc or `Q` | Exit to text mode |
+| F2 | Exit and switch to tty2 |
+
+Use `image` instead for a timed display. `view` accepts no `--hold`, `--fit`
+or `--scale` options.
 
 ## Desktop
 
@@ -337,14 +359,14 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   printable ASCII, is centered and does not wrap.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- PNG and a key-driven viewer are later.
+- PNG is not supported.
 
 ## Tests
 
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM and BMP decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (230 checks, including image alpha, fitting and zoom, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (239 checks, including image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

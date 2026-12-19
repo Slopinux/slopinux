@@ -107,6 +107,8 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   `--fit` and `--scale 1..16` with direct nearest-neighbour sampling into
   the framebuffer (D-204). G2c decodes 24/32-bit Windows BMP and resolves
   explicit V4/V5 alpha over a solid background before scaling (D-205).
+  G2d `view` uses the tty1 supervisor with a keyboard-only renderer. It
+  samples a bounded viewport of the decoded bitmap on input (D-206).
   G3 adds an original
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]

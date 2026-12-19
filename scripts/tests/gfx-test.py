@@ -260,6 +260,36 @@ def desktop_test(console, qmp, width, height):
             raise OSError("invalid client pids")
         return clients
 
+    console.type(b"slopgfx view /etc/slop/test.ppm --hold 1; echo bad-view=$?\n")
+    check("viewer rejects timed display options", console.wait_for(b"bad-view=2", 5))
+    console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
+    if not console.wait_for(b"slopgfx: viewer ready 4x2", 8):
+        raise OSError("viewer did not start")
+    x, y = width//2, height//2
+    bg, red, lime, sky = (17,34,51), (255,0,0), (0,255,0), (0,0,255)
+    check("viewer opens fitted with controls",
+          snapshot(COUNTER, [(1, 1, bg), (1, y-1, red), (1, height-1, (16,24,39))]))
+    key("h")
+    check("viewer can hide controls", snapshot(COUNTER, [(1, height-1, bg)]))
+    key("equal")
+    check("viewer zooms about the image centre", snapshot(COUNTER, [(1, 1, lime), (x, 1, sky)]))
+    key("right")
+    check("viewer pans right", snapshot(COUNTER, [(x-width//8, 1, sky)]))
+    key("home")
+    check("viewer recentres", snapshot(COUNTER, [(x-width//8, 1, lime)]))
+    key("1")
+    check("viewer actual size preserves the background",
+          snapshot(COUNTER, [(x-3, y-1, bg), (x-2, y-1, red), (x-1, y-1, lime)]))
+    key("f")
+    check("viewer returns to fit", snapshot(COUNTER, [(1, y-1, red)]))
+    key("esc")
+    finish(0)
+    console.type(b"slopgfx view /etc/slop/alpha.bmp --background 0000ff &\n")
+    check("viewer presents the blended BMP", console.wait_for(b"slopgfx: viewer ready 3x1", 8)
+          and snapshot(COUNTER, [(x, y, (0,128,127))]))
+    console.type(b"slopbox kill -TERM $!\n")
+    finish(143)
+
     clients = start_clients()
     x, y = width//2, height//2
     purple = (0x96, 0x52, 0xdf)

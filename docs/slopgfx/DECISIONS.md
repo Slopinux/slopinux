@@ -6,6 +6,23 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-206 — Supervised keyboard image viewer
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-174, D-204 and D-205.
+- **Problem:** a timed image display cannot inspect detail interactively.
+  An indefinite keyboard grab needs VT recovery on signal and renderer exit.
+- **Choice:** `view` decodes one local image before taking tty1. Reuse the
+  desktop supervisor, passing the decoded bitmap to the forked child. The
+  child grabs only the keyboard, maps fb0 and drops groups, gid and uid
+  before drawing. It starts no applications. Poll the keyboard and supervisor
+  pipe, coalescing redraws per batch and allowing repeat only for arrows.
+  Ignore events after SYN_DROPPED through the following SYN_REPORT.
+- **Why:** the existing parent handles VT release and reaps a failed renderer.
+  Fit and native size are independent zoom bases. Doubling up to 16× keeps
+  dimensions within 32 bits for the D-127 pixel bound. Pan in scaled pixels,
+  checking the viewport before sampling. The existing nearest-neighbour
+  blitter reads only visible pixels. No zoom buffer or idle refresh.
+
 ## D-205 — Bounded BMP decoding and image alpha
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-127 and D-204.

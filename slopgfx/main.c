@@ -34,6 +34,7 @@ static void usage(void)
                 "       slopgfx bench [--kms]\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
+                "       slopgfx view FILE [--background RRGGBB]\n"
                 "       slopgfx image FILE [--fit | --scale 1..16] [--background RRGGBB] "
                 "[--hold SECONDS]\n"
                 "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
@@ -299,7 +300,7 @@ static int command_text(int argc, char **argv)
     return interrupted > 0 ? 128 + interrupted : 0;
 }
 
-static int command_image(int argc, char **argv)
+static int command_image(int argc, char **argv, int interactive)
 {
     struct gfx_image image;
     struct fbdev fb;
@@ -307,7 +308,7 @@ static int command_image(int argc, char **argv)
     unsigned int hold = 0;
     unsigned int scale = 1;
     unsigned background = 0;
-    int sized = 0, held = 0, colored = 0;
+    int sized = interactive, held = interactive, colored = 0;
     int tty = -1;
     int interrupted;
 
@@ -339,6 +340,12 @@ static int command_image(int argc, char **argv)
     if (gfx_image_load(argv[2], background, &image, error, sizeof error) != 0) {
         (void)fprintf(stderr, "slopgfx: %s\n", error);
         return 1;
+    }
+    if (interactive) {
+        struct session session = {.viewer = &image};
+        int result = desktop_session(&session);
+        gfx_image_free(&image);
+        return result;
     }
     if (open_fb(&fb) != 0) {
         gfx_image_free(&image);
@@ -437,7 +444,9 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "clear") == 0)
         return command_clear(argc, argv);
     if (strcmp(argv[1], "image") == 0)
-        return command_image(argc, argv);
+        return command_image(argc, argv, 0);
+    if (strcmp(argv[1], "view") == 0)
+        return command_image(argc, argv, 1);
     if (strcmp(argv[1], "text") == 0)
         return command_text(argc, argv);
     if (strcmp(argv[1], "demo") == 0)

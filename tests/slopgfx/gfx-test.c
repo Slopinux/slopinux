@@ -21,6 +21,7 @@
 #include "ui.h"
 #include "surface.h"
 #include "terminal.h"
+#include "viewer.h"
 
 static int failures;
 static int checks;
@@ -375,6 +376,48 @@ static void test_image_scaling(void)
     image.length--;
     check(!gfx_draw_image(&s, &image, 0).width && pixels[0][0] == 0xff,
           "a short RGB buffer is rejected before clearing the screen");
+}
+
+static void test_viewer(void)
+{
+    unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
+    struct gfx_image image = {2, 2, rgb, sizeof rgb, 0x112233};
+    unsigned pixels[8][9];
+    struct gfx_surface s = {(unsigned char *)pixels, 8, 8, sizeof pixels[0], 32,
+                            {16,8}, {8,8}, {0,8}};
+    struct viewer v;
+    pixels[7][8] = 0xabcdef;
+    check(!viewer_init(&v, &s, &image) && !viewer_draw(&v) &&
+          pixels[0][0] == 0xff0000 && pixels[7][7] == 0xffff00 &&
+          pixels[7][8] == 0xabcdef, "viewer starts fitted and respects stride padding");
+    check(!viewer_key(&v, 105) && !viewer_key(&v, 108) && !viewer_key(&v, 12),
+          "fitted image cannot pan or shrink below its base");
+    check(viewer_key(&v, 13) && v.x == 4 && v.y == 4 && v.zoom == 2 &&
+          viewer_key(&v, 106) && viewer_key(&v, 108) && !viewer_draw(&v) &&
+          pixels[2][2] == 0xff0000 && pixels[3][3] == 0xffff00,
+          "zoom and diagonal pan move the colour boundary in both axes");
+    check(viewer_key(&v, 78) && v.x == 14 && v.y == 14 &&
+          viewer_key(&v, 74) && v.x == 5 && v.y == 5,
+          "keypad zoom preserves the centre of a panned crop");
+    for (unsigned i = 0; i < 10; i++) {
+        viewer_key(&v, 106);
+        viewer_key(&v, 108);
+    }
+    check(v.x == 8 && v.y == 8 && !viewer_key(&v, 106) && !viewer_draw(&v) &&
+          pixels[0][0] == 0xffff00, "viewer clamps at the bottom right source edge");
+    check(viewer_key(&v, 102) && v.x == 4 && v.y == 4 && v.zoom == 2,
+          "Home centres without changing magnification");
+    check(viewer_key(&v, 2) && v.native && v.width == 2 && !viewer_draw(&v) &&
+          pixels[3][3] == 0xff0000 && pixels[3][2] == 0x112233,
+          "actual size centres native pixels on the chosen background");
+    for (unsigned i = 0; i < 10; i++)
+        viewer_key(&v, 13);
+    check(v.zoom == 16 && !viewer_key(&v, 13) && viewer_key(&v, 33) &&
+          !v.native && v.zoom == 1 && !v.x && !v.y, "zoom is bounded and F resets fit");
+    check(gfx_image_crop(&s, &image, 16, 16, 9, 0) < 0 &&
+          gfx_image_crop(&s, &image, 8, 8, 0, ~0u) < 0 &&
+          gfx_image_crop(&s, &image, 0, 1, 0, 0) < 0,
+          "reject invalid viewport offsets and empty extents");
 }
 
 static void test_font(void)
@@ -1636,6 +1679,7 @@ int main(int argc, char **argv)
     test_bmp();
     test_blit();
     test_image_scaling();
+    test_viewer();
     test_font();
     test_hold();
     test_fuzz();

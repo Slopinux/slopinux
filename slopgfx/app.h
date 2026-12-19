@@ -19,6 +19,7 @@ struct session {
     int invoke;
     int benchmark;
     int kms;
+    const struct gfx_image *viewer;
 };
 
 extern const struct session default_session;

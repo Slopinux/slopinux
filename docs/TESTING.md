@@ -1097,7 +1097,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   Reject conflicting or invalid scale options, check 3× zoom geometry, then inspect
   the fitted image's black bars and colour boundaries in a QMP screenshot.
   Zoom the three-pixel V4 BMP 16× over blue and check the margins, opaque red,
-  half-alpha green blended to `(0,128,127)`, transparent white and VT release;
+  half-alpha green blended to `(0,128,127)`, transparent white and VT release.
+  Drive `view` with QMP keys and inspect the controls, zoom, pan, recentre,
+  actual size and fit. Verify VT restoration after Esc and SIGTERM;
   it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph

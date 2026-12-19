@@ -244,7 +244,7 @@ static int drawable(const struct gfx_surface *s, const struct gfx_image *image)
 }
 
 static void blit(struct gfx_surface *surface, const struct gfx_image *image,
-                 struct image_rect dest)
+                 struct image_rect dest, unsigned pan_x, unsigned pan_y)
 {
     unsigned width = dest.width, height = dest.height;
     if (dest.x >= surface->width || dest.y >= surface->height)
@@ -256,12 +256,12 @@ static void blit(struct gfx_surface *surface, const struct gfx_image *image,
     /* Sample pixel centres relative to the original, unclipped rectangle.
      * The decoder caps each source dimension at 2^24, so products fit u64. */
     for (unsigned row = 0; row < height; row++) {
-        size_t sy = ((uint64_t)row * image->height + image->height/2) / dest.height;
+        size_t sy = ((uint64_t)(row+pan_y) * image->height + image->height/2) / dest.height;
         const unsigned char *source = image->rgb + sy * image->width * 3;
         unsigned *target = (unsigned *)(surface->pixels +
                             (size_t)(dest.y + row) * surface->stride) + dest.x;
         for (unsigned col = 0; col < width; col++) {
-            size_t sx = ((uint64_t)col * image->width + image->width/2) / dest.width;
+            size_t sx = ((uint64_t)(col+pan_x) * image->width + image->width/2) / dest.width;
             const unsigned char *p = source + sx*3;
             target[col] = gfx_pack(surface, (p[0] << 16) | (p[1] << 8) | p[2]);
         }
@@ -272,10 +272,16 @@ void gfx_blit_rgb(struct gfx_surface *surface, const struct gfx_image *image,
                   unsigned int x, unsigned int y)
 {
     if (drawable(surface, image))
-        blit(surface, image, (struct image_rect){x, y, image->width, image->height});
+        blit(surface, image, (struct image_rect){x, y, image->width, image->height}, 0, 0);
 }
 
-struct image_rect gfx_draw_image(struct gfx_surface *s, const struct gfx_image *image,
+static struct image_rect centred(const struct gfx_surface *s, unsigned w, unsigned h)
+{
+    return (struct image_rect){w < s->width ? (s->width-w)/2 : 0,
+                               h < s->height ? (s->height-h)/2 : 0, w, h};
+}
+
+struct image_rect gfx_image_rect(const struct gfx_surface *s, const struct gfx_image *image,
                                  unsigned scale)
 {
     if (!drawable(s, image) || scale > 16)
@@ -294,9 +300,26 @@ struct image_rect gfx_draw_image(struct gfx_surface *s, const struct gfx_image *
         if (!w) w = 1;
         if (!h) h = 1;
     }
-    struct image_rect dest = {w < s->width ? (s->width-w)/2 : 0,
-                              h < s->height ? (s->height-h)/2 : 0, w, h};
+    return centred(s, w, h);
+}
+
+int gfx_image_crop(struct gfx_surface *s, const struct gfx_image *image,
+                   unsigned width, unsigned height, unsigned pan_x, unsigned pan_y)
+{
+    if (!drawable(s, image) || !width || !height ||
+        pan_x > (width > s->width ? width-s->width : 0) ||
+        pan_y > (height > s->height ? height-s->height : 0))
+        return -1;
     gfx_fill(s, gfx_pack(s, image->background));
-    blit(s, image, dest);
+    blit(s, image, centred(s, width, height), pan_x, pan_y);
+    return 0;
+}
+
+struct image_rect gfx_draw_image(struct gfx_surface *s, const struct gfx_image *image,
+                                 unsigned scale)
+{
+    struct image_rect dest = gfx_image_rect(s, image, scale);
+    if (dest.width && gfx_image_crop(s, image, dest.width, dest.height, 0, 0))
+        return (struct image_rect){0};
     return dest;
 }

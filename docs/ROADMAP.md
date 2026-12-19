@@ -580,7 +580,8 @@ Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
    blits, Bresenham lines, a 10,000-input host corpus and a QMP fixture screenshot.
    **G2b (D-204)** adds aspect-preserving fit and integer zoom.
    **G2c (D-205)** adds Windows BMP and explicit image alpha over a solid
-   colour. A key-driven viewer is later; PNG needs an original inflate
+   colour. **G2d (D-206)** adds a keyboard viewer with zoom and panning.
+   PNG needs an original inflate
    and a separate decision (likely Rust).
 4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
    `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
