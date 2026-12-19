@@ -55,7 +55,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   stdout failures against `/dev/full` with exactly one diagnostic), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
-  `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
+  `/proc/PID/stat` is skipped; the race is created deterministically with its own child),
+  `slopbox-find-race-test` (a victim tree with long-named directories is renamed away and
+  linked to a protected tree after find starts; find must not print the protected-only
+  name; issue #134) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
   `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
   follows a new service record and kills `sloplogd` mid-run: before PID 1 restarts the
@@ -393,9 +396,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 227-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 248-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
-  dispatcher uses `argv[0]`.
+  dispatcher uses `argv[0]`. `make run-test-slopbox-find-race` (part of `make run-tests`)
+  boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
+  `slopbox-find-race-test` as PID 1 and `slopbox` at `/bin/slopbox`; it also runs the
+  issue #134 swapped-directory race in the guest.
 - `make slopfetch-test` (part of `make check`) — 47 host checks for the second
   test program: `--help`, `--version`, an unknown option, plain/color output, a
   pipe defaulting to no color, pseudo-terminal default color, `NO_COLOR=1`,
@@ -1301,8 +1307,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-one: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
+  `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
   `run-test-login-termios`, the two
   slopnet suites, `run-test-stage6-disk`,
