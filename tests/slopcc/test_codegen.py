@@ -903,15 +903,15 @@ def objects(binary, d):
     # refused: assembly sources, other modes, the input as the output
     before = sorted(os.listdir(d))
     write(os.path.join(d, "a.S"), "int v;\n")
-    write(os.path.join(d, "a.s"), "int v;\n")
+    write(os.path.join(d, "b.s"), "int v;\n")
     write(os.path.join(d, "same.o"), "int v;\n")
     go("a .S file", ["-c", "a.S"], 2, has=["slopcc: only -E reads assembly source (.S): a.S\n"])
-    go("a .s file", ["-c", "a.s"], 2, has=["slopcc: -c compiles C; assemble a .s file with slopas: a.s\n"])
+    go("a .s file", ["-c", "b.s"], 2, has=["slopcc: -c compiles C; assemble a .s file with slopas: b.s\n"])
     go("with -S", ["-S", "-c", "unit.c"], 2, has=["slopcc: -S and -c cannot be combined\n"])
     go("with -P", ["-c", "-P", "unit.c"], 2, has=["slopcc: -P is only valid with -E\n"])
     go("the default output is the input", ["-c", "same.o"], 2,
        has=["slopcc: the output file is the input file: same.o\n"])
-    check(sorted(os.listdir(d)) == sorted(before + ["a.S", "a.s", "same.o"]) and
+    check(sorted(os.listdir(d)) == sorted(before + ["a.S", "b.s", "same.o"]) and
           read(os.path.join(d, "same.o")) == "int v;\n", "%s -c: a refusal writes nothing" % b)
 
 

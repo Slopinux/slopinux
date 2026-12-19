@@ -142,8 +142,8 @@ def generated(binary):
     write(ok_c, "#define V 7\nint v = V;\n")
     expect("no mode", [ok_c], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("-P with --dump-tree", ["--dump-tree", "-P", ok_c], 2,
