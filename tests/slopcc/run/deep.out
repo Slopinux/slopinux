@@ -1,0 +1,9 @@
+wide=0x6d3a06f00
+nested=71
+chain=189548762935
+sparse hits=256
+sparse misses=-4
+dense=69856
+blocks=2016064
+loops=131070
+live=-3800586245241212672

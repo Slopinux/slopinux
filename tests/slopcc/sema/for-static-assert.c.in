@@ -1,0 +1,8 @@
+/* A static assertion as the declaration of a for statement (C17 6.8.5p1, 6.7.10): it
+ * declares nothing, is checked like every other static assertion, and leaves the
+ * loop's own scope empty. */
+void f(int n)
+{
+    for (_Static_assert(sizeof(int) == 4, "int"); n > 0; n--)
+        ;
+}
