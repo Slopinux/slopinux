@@ -3307,6 +3307,15 @@ objects); `slopcc-parse` PASS (362 runs, 75,596 declaration types); `slopcc-sema
 PASS (812); `slopcc-sema` PASS (362 runs, 8,071 items of the sources and 478 of the
 cases); `slopcc-sema-fuzz` PASS (12,000 inputs, 2,000 programs checked by GCC);
 `decisions-check` and `object-deps-test` (685 files) PASS.
+*Merge of 14c with `main` at `76f6967a` (2026-12-19, `c35a3f5a`; 14c at `ac94fe12`; Claude
+Opus 5.5):* conflicts in the slopcc row and the README's run counts, this branch's kept. The
+assembly-input decision is now D-214. `main` adds one link, `login-tty-survivor`, and links
+`libc-test` with `--wrap=free`; no linker change was needed. `MIN_LINKS` is 76, `MIN_RUNS`
+365. Dev container: `slopld-diff` PASS (76 links, 75 with a `PT_TLS`, 26 runs identical;
+slopld 321,003 relocations exact, 18,934,786 bytes; GNU ld 163,105 exact, 157,898 by
+content); `slopld-test` PASS (833 checks, 3 skipped); `slopcc-test` PASS (422);
+`slopcc-diff` PASS (365 runs of 324 sources, 3,609,530 tokens, 4 objects);
+`decisions-check` and `object-deps-test` (690 files) PASS.
 
 **Stage 8 #14 part 9 (slopcc 14i, D-145, [docs/slopcc/README.md](slopcc/README.md) §15):**
 sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone, on branch
