@@ -723,7 +723,8 @@ the two allocator variants built with UBSan traps (D-017), also used only by tes
 binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
-multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
+multi-call `slopbox` (filesystem, text/data, system, process, disk and kernel-log
+commands)
 and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
 `slopsh-initramfs.cpio` image; the default interactive boot uses
 `run-initramfs.cpio` with slopnet, virtio modules and static QEMU NAT configuration

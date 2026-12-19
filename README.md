@@ -61,8 +61,9 @@ Slopbox/Slopsh, two users and a per-user service; `make run-test-stage6-system` 
 that a user and a journal record created in boot 1 survive into boot 2.
 `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
-uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep`) in one audited
-multi-call binary. [Slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
+uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep
+strings xxd hexdump base64 tee cut seq uniq`) in one audited multi-call binary.
+[Slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
 [slopnet](docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
@@ -156,7 +157,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | slopfetch | System-information tool with an original slop-bowl logo; installable through SPAM |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
-| slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
+| slopbox | Multi-call core utilities (filesystem, text/data, system, process, disk and kernel-log commands) |
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
 | spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |

@@ -393,9 +393,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 227-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the 402-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
-  dispatcher uses `argv[0]`.
+  dispatcher uses `argv[0]`. Since D-198 it also covers the formats, options, binary
+  data and write failures of `strings`, `xxd`, `hexdump`, `base64`, `tee`, `cut`,
+  `seq` and `uniq`.
 - `make slopfetch-test` (part of `make check`) — 47 host checks for the second
   test program: `--help`, `--version`, an unknown option, plain/color output, a
   pipe defaulting to no color, pseudo-terminal default color, `NO_COLOR=1`,
