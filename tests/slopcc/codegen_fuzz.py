@@ -108,6 +108,15 @@ because GCC compiles them into libgcc calls that no Slopinux program may link: _
 division and remainder, and conversions between __int128 and floating types (the run
 test tests/slopcc/run/int128.c.in checks those against reference code).
 
+The atomic section (D-200, README §14): a third text per program (class AtomicSection,
+its own random stream, entry pN_xrun, output line xN): objects of every integer type but
+_Bool, arrays, structure members and an object pointer, a third of them thread-local,
+and 10 to 40 calls of the six __atomic_* builtins with every memory order the analysis
+accepts, through names, pointers, subscripts and members; results, expected values
+(equal to the object's half the time) and the objects themselves are hashed. One thread
+runs it: what the orders and the lock prefix are for is checked by
+tests/slopcc/run/atomics.c.in and by test_codegen.py.
+
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 """
 
@@ -1417,6 +1426,97 @@ class AbiSection:
         return "\n".join(self.out) + "\n"
 
 
+class AtomicSection:
+    CAS_ORDERS = [("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
+                  ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")]
+
+    def __init__(self, rng, n):
+        self.rng = rng
+        self.p = "p%d_x" % n
+        self.objects = []       # (lvalue, type)
+        self.out = []
+
+    def value(self):
+        """An operand: unsigned arithmetic, so no overflow is undefined; the builtin
+        converts it to the object's type (modulo 2^N)."""
+        rng = self.rng
+        k = rng.random()
+        if k < 0.4:
+            return const(rng, rng.choice(VAR_TYPES))
+        if k < 0.6:
+            return "r"
+        if k < 0.8:
+            return "(r ^ %s)" % const(rng, "unsigned long")
+        return "(r * 3 + %s)" % rng.choice(self.objects)[0]
+
+    def operation(self):
+        rng = self.rng
+        lv, t = rng.choice(self.objects)
+        p = "&" + lv if rng.random() < 0.6 else "(%sid(&%s) ? &%s : 0)" % (self.p, lv, lv)
+        rmw = rng.choice(["RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"])
+        k = rng.random()
+        o = self.out
+        if k < 0.15:
+            o.append("    r = __atomic_load_n(%s, __ATOMIC_%s);" %
+                     (p, rng.choice(["RELAXED", "ACQUIRE"])))
+        elif k < 0.3:
+            o.append("    __atomic_store_n(%s, %s, __ATOMIC_%s);" %
+                     (p, self.value(), rng.choice(["RELAXED", "RELEASE"])))
+        elif k < 0.45:
+            o.append("    r = __atomic_exchange_n(%s, %s, __ATOMIC_%s);" % (p, self.value(), rmw))
+        elif k < 0.75:
+            call = "__atomic_%s_fetch(%s, %s, __ATOMIC_%s)" % (rng.choice(["add", "sub"]), p,
+                                                               self.value(), rmw)
+            o.append("    %s%s;" % ("r = " if rng.random() < 0.8 else "(void)", call))
+        else:
+            new = self.value()
+            o.append("    { %s e = %s;" % (t, lv if rng.random() < 0.5 else self.value()))
+            o.append("      if (__atomic_compare_exchange_n(%s, &e, %s, 0, __ATOMIC_%s, "
+                     "__ATOMIC_%s))" % ((p, new) + rng.choice(self.CAS_ORDERS)))
+            o.append("          h = hmix(h, 1);")
+            o.append("      r = e; }")
+        o.append("    h = hmix(h, r);")
+
+    def generate(self):
+        rng = self.rng
+        o = self.out
+
+        def storage():
+            return "static _Thread_local" if rng.random() < 0.33 else "static"
+
+        for i in range(rng.randint(2, 5)):
+            t = rng.choice(VAR_TYPES)
+            o.append("%s %s %sg%d = %s;" % (storage(), t, self.p, i, const(rng, t)))
+            self.objects.append(("%sg%d" % (self.p, i), t))
+        t, n = rng.choice(VAR_TYPES), rng.randint(2, 5)
+        o.append("%s %s %sa[%d];" % (storage(), t, self.p, n))
+        self.objects += [("%sa[%d]" % (self.p, i), t) for i in range(n)]
+        members = [(rng.choice(VAR_TYPES), "m%d" % i) for i in range(rng.randint(2, 5))]
+        o.append("%s struct { %s } %ss;" % (storage(), " ".join("%s %s;" % m for m in members),
+                                           self.p))
+        self.objects += [("%ss.%s" % (self.p, m), t) for t, m in members]
+        o.append("%s int *%sq;" % (storage(), self.p))
+        o.append("static int %sid(const void *p) { return p != 0; }" % self.p)
+        o.append("static unsigned long long %srun(void)" % self.p)
+        o.append("{")
+        o.append("    static int two[2];")
+        o.append("    unsigned long long h = 0, r = %s;" % const(rng, "unsigned long"))
+        o.append("    int *was = 0;")
+        for i in range(rng.randint(10, 40)):
+            self.operation()
+        o.append("    __atomic_store_n(&%sq, &two[r & 1], __ATOMIC_RELEASE);" % self.p)
+        o.append("    h = hmix(h, __atomic_compare_exchange_n(&%sq, &was, &two[1], 0, "
+                 "__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));" % self.p)
+        o.append("    h = hmix(h, (unsigned long long)(was - two));")
+        o.append("    h = hmix(h, (unsigned long long)(__atomic_exchange_n(&%sq, 0, "
+                 "__ATOMIC_RELAXED) - two));" % self.p)
+        for lv, t in self.objects:
+            o.append("    h = hmix(h, (unsigned long long)%s);" % lv)
+        o.append("    return h;")
+        o.append("}")
+        return "\n".join(o) + "\n"
+
+
 def run(argv, cwd=ROOT, timeout=TIMEOUT):
     try:
         p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1434,10 +1534,12 @@ def unit(seed, first, count):
         trng = random.Random(seed * 1000003 + n + 0x715)
         parts.append(Prog(rng, n, frng, trng).generate())
         parts.append(AbiSection(random.Random(seed * 1000003 + n + 0xab114f), n).generate())
+        parts.append(AtomicSection(random.Random(seed * 1000003 + n + 0xa70311c), n).generate())
     parts.append("int main(void)\n{")
     for n in range(first, first + count):
         parts.append("    p_x(\"p%d\", p%d_run());" % (n, n))
         parts.append("    p_x(\"a%d\", p%d_arun());" % (n, n))
+        parts.append("    p_x(\"x%d\", p%d_xrun());" % (n, n))
     parts.append("    return 0;\n}\n")
     return "\n".join(parts)
 
