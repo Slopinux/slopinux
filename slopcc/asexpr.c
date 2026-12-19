@@ -230,6 +230,12 @@ static int symbol_value(struct as *as, struct as_sym *sym, struct as_value *out)
     if (sym->kind == SK_ABS || sym->kind == SK_EQU) {
         if (as_resolve_sym(as, sym, &r, as->line) < 0)
             return -1;
+        if (r.add == NULL && sym->kind == SK_EQU) {
+            /* GNU as would write a relocation in a PC-relative operand */
+            as_error(as, "symbol %s is set to a constant defined after it (not supported)",
+                     sym->name);
+            return -1;
+        }
         if (r.add == NULL) {
             *out = r;
             return 0;

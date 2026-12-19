@@ -509,6 +509,14 @@ static int check_tls(struct as *as, const struct as_fix *f, const struct as_sym 
     return 0;
 }
 
+/* Is the symbol, or one it is set to, global or weak? */
+static int reaches_global(const struct as_sym *s)
+{
+    while (s->kind == SK_EQU && is_local(s))
+        s = s->equ.add;
+    return !is_local(s);
+}
+
 /* Resolves one fixup of section `sec` (its bytes in `out`). */
 static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const struct as_fix *f)
 {
@@ -544,6 +552,12 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         if (pcrel) {
             as_error_at(as, f->line, "PC-relative reference to an absolute value (not "
                         "supported)");
+            return -1;
+        }
+        if (f->val.add != NULL && f->val.sub == NULL && reaches_global(f->val.add)) {
+            /* GNU as writes a relocation */
+            as_error_at(as, f->line, "global constant %s used before its value is known (not "
+                        "supported)", f->val.add->name);
             return -1;
         }
         if (!field_fits(v, f->size, f->kind, 0)) {
