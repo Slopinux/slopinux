@@ -44,7 +44,12 @@ SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
 CC = os.environ.get("CC", "gcc")
 CFLAGS = os.environ.get("CFLAGS", "-std=c17")
-USAGE = "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
+         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
+         "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 
 checks = 0
 failures = 0
@@ -262,11 +267,16 @@ def generated(binary):
 
     # Command line.
     expect("no arguments", [], 2,
-           err="slopcc: only preprocessing (-E) is implemented; compiling, assembling and "
-               "linking are not (docs/slopcc/README.md)\n" + USAGE)
-    expect("no -E", [ok_c], 2, err_contains="only preprocessing (-E) is implemented")
+           err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
+               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
+               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "(docs/slopcc/README.md)\n" +
+               USAGE)
+    expect("no -E", [ok_c], 2, err_contains="one of -E (preprocess), --dump-tree (parse), "
+           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly) and --dump-ir is "
+           "required")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
-    expect("unknown option", ["-E", "-c", ok_c], 2, err="slopcc: unknown option: -c\n" + USAGE)
+    expect("unknown option", ["-E", "-q", ok_c], 2, err="slopcc: unknown option: -q\n" + USAGE)
     expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")
     expect("two inputs", ["-E", ok_c, ok_c], 2, err_contains="more than one input file")
     expect("two -o", ["-E", "-o", "a", "-o", "b", ok_c], 2, err_contains="more than one -o")
@@ -411,7 +421,7 @@ def main():
             print("slopcc-test: FAIL: %s is missing; run make slopcc" % b)
             return 1
     # Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the
-    # tree as a program source, and this runner would skip the file (docs/slopcc/README.md §5).
+    # tree as a program source, and this runner would skip the file (docs/slopcc/README.md §6).
     for dirpath, _, files in sorted(os.walk(os.path.join(ROOT, CASES))):
         for n in sorted(f for f in files if f.endswith(".c")):
             check(False, "case input named *.c",

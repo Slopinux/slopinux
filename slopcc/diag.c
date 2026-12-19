@@ -12,7 +12,10 @@
 
 #include "pp.h"
 
-static void report(struct pp *pp, const char *file, unsigned line, int fatal,
+/* Kinds of report(). */
+enum { R_ERROR, R_FATAL, R_UNSUPPORTED };
+
+static void report(struct pp *pp, const char *file, unsigned line, int kind,
                    const char *fmt, va_list ap)
 {
     char msg[512];
@@ -21,18 +24,33 @@ static void report(struct pp *pp, const char *file, unsigned line, int fatal,
         return; /* the first fatal error ends the output */
     (void)vsnprintf(msg, sizeof msg, fmt, ap);
     if (pp->diag != NULL) {
+        const char *what = kind == R_UNSUPPORTED ? "error: not supported yet" : "error";
+
         if (file != NULL)
-            (void)fprintf(pp->diag, "%s:%u: error: %s\n", file, line, msg);
+            (void)fprintf(pp->diag, "%s:%u: %s: %s\n", file, line, what, msg);
         else
-            (void)fprintf(pp->diag, "slopcc: error: %s\n", msg);
+            (void)fprintf(pp->diag, "slopcc: %s: %s\n", what, msg);
+    }
+    if (kind == R_UNSUPPORTED) {
+        /* Recovery after these is exact, so they do not count towards PP_MAX_ERRORS;
+         * they have their own limit. */
+        pp->errors++;
+        pp->unsupported++;
+        if (pp->unsupported >= PP_MAX_UNSUPPORTED) {
+            if (pp->diag != NULL)
+                (void)fprintf(pp->diag, "slopcc: error: too many unsupported constructs "
+                              "(%d), stopping\n", pp->unsupported);
+            pp->fatal = 1;
+        }
+        return;
     }
     pp->errors++;
-    if (fatal) {
+    if (kind == R_FATAL) {
         pp->fatal = 1;
-    } else if (pp->errors >= PP_MAX_ERRORS) {
+    } else if (pp->errors - pp->unsupported >= PP_MAX_ERRORS) {
         if (pp->diag != NULL)
             (void)fprintf(pp->diag, "slopcc: error: too many errors (%d), stopping\n",
-                          pp->errors);
+                          pp->errors - pp->unsupported);
         pp->fatal = 1;
     }
 }
@@ -55,7 +73,7 @@ void pp_error_at(struct pp *pp, const char *file, unsigned line, const char *fmt
     va_list ap;
 
     va_start(ap, fmt);
-    report(pp, file, line, 0, fmt, ap);
+    report(pp, file, line, R_ERROR, fmt, ap);
     va_end(ap);
 }
 
@@ -64,7 +82,7 @@ void pp_fatal_at(struct pp *pp, const char *file, unsigned line, const char *fmt
     va_list ap;
 
     va_start(ap, fmt);
-    report(pp, file, line, 1, fmt, ap);
+    report(pp, file, line, R_FATAL, fmt, ap);
     va_end(ap);
 }
 
@@ -73,7 +91,7 @@ void pp_error_tok(struct pp *pp, const struct tok *t, const char *fmt, ...)
     va_list ap;
 
     va_start(ap, fmt);
-    report(pp, t->file, t->line, 0, fmt, ap);
+    report(pp, t->file, t->line, R_ERROR, fmt, ap);
     va_end(ap);
 }
 
@@ -82,7 +100,16 @@ void pp_fatal_tok(struct pp *pp, const struct tok *t, const char *fmt, ...)
     va_list ap;
 
     va_start(ap, fmt);
-    report(pp, t->file, t->line, 1, fmt, ap);
+    report(pp, t->file, t->line, R_FATAL, fmt, ap);
+    va_end(ap);
+}
+
+void pp_unsupported_tok(struct pp *pp, const struct tok *t, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    report(pp, t->file, t->line, R_UNSUPPORTED, fmt, ap);
     va_end(ap);
 }
 
@@ -94,7 +121,7 @@ void pp_error_here(struct pp *pp, const char *fmt, ...)
 
     here(pp, &file, &line);
     va_start(ap, fmt);
-    report(pp, file, line, 0, fmt, ap);
+    report(pp, file, line, R_ERROR, fmt, ap);
     va_end(ap);
 }
 
@@ -106,7 +133,7 @@ void pp_fatal_here(struct pp *pp, const char *fmt, ...)
 
     here(pp, &file, &line);
     va_start(ap, fmt);
-    report(pp, file, line, 1, fmt, ap);
+    report(pp, file, line, R_FATAL, fmt, ap);
     va_end(ap);
 }
 

@@ -124,7 +124,9 @@ one and mark the old one `Superseded by D-NNN`.
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
+| D-111 | slopcc's parser and syntax tree (Stage 8 #14b) | [slopcc](slopcc/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
+| D-113 | slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c) | [slopcc](slopcc/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
 | D-115 | sloptls part 3: X.509 parsing, chain validation and host names | [sloptls](sloptls/DECISIONS.md) |
 | D-116 | Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate` | [spam](spam/DECISIONS.md) |
@@ -151,6 +153,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
+| D-140 | slopcc's code generation for integer and pointer code (Stage 8 #14d) | [slopcc](slopcc/DECISIONS.md) |
 | D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
 | D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
@@ -195,6 +198,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
 | D-196 | Protect the passwd database transaction from caller signals | [slopuser](slopuser/DECISIONS.md) |
+| D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 
 ---

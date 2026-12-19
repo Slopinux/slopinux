@@ -544,7 +544,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
-  Stage 8 #14a, docs/slopcc/README.md §5) — the slopcc preprocessor. `slopcc-test` runs every
+  Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
   `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-214) through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
@@ -561,7 +561,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   argument nesting 256, expression depth 256, runaway expansion against the 256 MiB
   arena, 20 errors; the expansion limit is tested in `slopcc-fuzz`, and the
   replacement-list overflow guard cannot be reached, docs/slopcc/README.md §4) and a FIFO and a
-  directory as include files. docs/slopcc/README.md §5 maps every paragraph of C17 6.10 to its
+  directory as include files. docs/slopcc/README.md §6 maps every paragraph of C17 6.10 to its
   cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
   every ELF-audit stamp gives the compile command of every C and `.S` object of every audited
   binary; each source is preprocessed by `$(CC) -E` with that command's options and
@@ -581,11 +581,144 @@ never end up in a runtime image, and the ELF audit enforces that.
   source), that every 97th input gives the same result again, and for every 40th
   input that the real `slopcc` binary gives the same output, status and
   diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. On the arm64 Mac
-  of D-070 the three targets ran directly in the x86-64 `slopinux-dev:latest` container
-  on 2026-12-12 (earlier sessions used the test VM). C files that
+  of D-070 the slopcc suites run in the x86-64 `slopinux-dev:latest` dev container
+  (Docker's emulation runs slopcc; all of them ran there on 2026-12-12) or in the test
+  VM, with the same results. C files that
   are test data (cases, parser and code-generator inputs) are named `NAME.c.in`, never
   `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
   fails on a `*.c` under `tests/slopcc/cases/`.
+- `make slopcc-parse-test`, `make slopcc-parse`, `make slopcc-parse-fuzz` (all part of
+  `make check`; Stage 8 #14b, docs/slopcc/README.md §5-§6) — the slopcc parser.
+  `slopcc-parse-test` runs every `tests/slopcc/parse/*.c.in` through
+  `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
+  diagnostics (`.err`, status 1), every malformed translation unit of
+  `tests/slopcc/parse/malformed.cases` against its exact diagnostics (status 1, no
+  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-214), `-o`, and every parser
+  limit (nesting of expressions, statements, declarators, parameter lists,
+  initializers and struct definitions; expression and type tree depth; parameters,
+  arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
+  recursive constructs each 200,000 levels deep (one located "nested too deeply"
+  error, no crash); `else if` chains, `case` labels and labels 100,000 long (accepted,
+  flat in the tree); the tree-depth boundary (accepted at 1024, refused at 1025) for
+  every kind of tree; 200,000-item `_Alignas` and attribute lists in linear time.
+  Before any binary runs it reads the call graph of the parser's sources and fails if
+  a cycle of calls does not pass through a counted nesting level (docs/slopcc/README.md §5,
+  Limits).
+  `slopcc-parse` parses every C source of every component and test program with the
+  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff` without the
+  assembly sources, plus the four C sources no audited binary compiles, with their own
+  options); every run must exit 0 without diagnostics, no "not supported yet" diagnostic is
+  allowed, and the run count has the floor `MIN_RUNS` + 4, less the assembly runs left out.
+  GCC is the oracle for the declarations: the type slopcc read for every file-scope
+  declaration and typedef and every member of a file-scope tagged struct or union is written
+  back as C and checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME)
+  *, CTYPE *))` on the preprocessed source, so qualifiers and array element types are
+  compared too;
+  anonymous structs are reached through their typedef or parent (at least
+  `MIN_ORACLE` checks; every declaration the oracle cannot check is counted by class
+  and printed). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
+  preprocessor and parser in-process): the C sources unchanged without error, then
+  12,000 generated inputs (grammar-directed random programs, a quarter of them damaged;
+  C token soup with deep nesting; mutated sources) under a 64 MiB arena, checking that
+  `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every
+  diagnostic is `FILE:LINE: error: ...` and their number equals the error count, a
+  30 s per-input budget, and that every 97th input gives the same tree and diagnostics
+  again; a hang fails by `timeout 900`. A quarter of the inputs are well-formed
+  standard C programs (typedef names hidden in inner blocks, every statement kind,
+  labels, expressions) that slopcc must accept, parser and (from 14c) semantic
+  analysis both; every fourth of them is saved and
+  `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors
+  -fsyntax-only` to accept it too (at least 500), so a wrong acceptance is found.
+- `make slopcc-sema-test`, `make slopcc-sema`, `make slopcc-sema-diff`, `make
+  slopcc-sema-fuzz` (all part of `make check`; Stage 8 #14c, D-113, docs/slopcc/README.md §6
+  and §9) — slopcc's semantic analysis. `slopcc-sema-test` runs every
+  `tests/slopcc/sema/*.c.in` through `slopcc --dump-types` and `slopcc-ubsan` against the
+  exact analysed tree (`.types`), every case of `sema/constraints.cases` against its exact
+  diagnostics (status 1), and generated cases: command line (a `.S` file is refused), `-o`, the 1024-level
+  aggregate nesting limit, size overflows, and every input-controlled sequence the
+  analysis walks with 200,000 items (cases, case and label runs, `else if` arms,
+  labels and gotos, typedef chains, redeclarations, statements, tentative definitions,
+  initializer elements; 50,000 overriding initializers in scattered order) or at the
+  parser's lower limit (16,384 enumerators and members, 1024 parameters). `slopcc-sema` analyses every C source of every
+  component and test program with its build's options (the `slopcc-diff` runs without
+  those of `.S` files, plus the four C sources of `NOT_BUILT`), requiring no diagnostic and no node typed `<error>` or
+  `<none>` in the dump (a listed exception would have to give exactly its listed
+  diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
+  checks on the preprocessed sources the layout of every file-scope struct and union
+  (sizes, alignments, offsets, bit-field positions read from an object file with
+  `objcopy`/`readelf`), every enumerator, every enum's compatible type, every
+  file-scope declaration's type and the value of every `sizeof`, `_Alignof` and
+  `offsetof` of a type name file scope can name (at least 5,400 checks), the same for
+  the case files, and every program of
+  `sema/wrong.cases` must be rejected by `gcc -std=c17 -pedantic-errors` and by slopcc on
+  the given line, every program of `sema/valid.cases` (mostly regression cases of wrong
+  rejections) accepted by both, and every program of `sema/gcc-differences.cases` (where
+  slopcc differs from GCC by the owner's decisions of 2026-12-07, D-095 items 20-22)
+  given slopcc's stated verdict and the opposite one by GCC. `slopcc-sema-diff` generates (fixed seed) 3,000
+  expressions, 3,000 integer constant expressions, 600 structs and unions, 1,500
+  combinations of function declarator forms (prototypes, `()`, old-style definitions,
+  calls and function pointers) and 1,200 static objects of nested struct, union, array
+  and bit-field types with initializers that override one another (designators into
+  what braced lists, strings or scalars initialized, braced lists and strings over
+  designated members, other union members, brace elision, positional items after
+  array designators whose index expressions analyse compound literals nested up to 100
+  levels). Each object's bytes,
+  computed from slopcc's flattened initializer, must equal the bytes GCC puts in its
+  object file. GCC must also agree on which lines are rejected
+  (except the two named classes the owner decided against GCC, counted: a prototype
+  pointer to a function defined without one, a `...` prototype after an old-style
+  definition), on
+  every type (`__builtin_types_compatible_p`), every constant value and every
+  undefined evaluation (each compiled on its own and rejected by GCC with overflow and
+  shift warnings as errors), and on every layout item that file scope can name; what it
+  does not compare is counted in its output: values GCC gives a bit-field type of its
+  own (docs/slopcc/README.md §9) and layout items of anonymous tags no file-scope name reaches.
+  `slopcc-sema-fuzz` runs `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser,
+  analysis and dump in-process): the C sources unchanged without error, then 12,000
+  generated inputs (two thirds type-directed random programs, every other one with a
+  deliberately ill-typed choice in about one place in twelve; one third mutated sources)
+  under a 64 MiB arena, with the checks of `slopcc-parse-fuzz`; a hang fails by
+  `timeout 900`. Every fourth type-directed program is saved with slopcc's verdict, and
+  `tests/slopcc/sema_fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors` to give
+  the same verdict (at least 2,000 programs), except where slopcc is strict by the
+  owner's decision (a bit-field of another integer type, an evaluated out-of-range
+  floating conversion in a constant expression, a static initializer that 6.6 does not
+  make constant but GCC folds), where the owner decided against GCC (D-095 items 20 and
+  22) or GCC is stricter than C17 (an integer constant expression with an out-of-range
+  conversion, or an undefined shift under a unary operator, in an operand that is not
+  evaluated); those are counted by class in its
+  output.
+- `make slopcc-run-test`, `make slopcc-codegen-test`, `make slopcc-codegen-fuzz`, `make
+  slopcc-codegen-sources` (all part of `make check`; Stage 8 #14d, D-140,
+  docs/slopcc/README.md §10) — slopcc's code generator for integer and pointer code.
+  `slopcc-run-test` builds every program of `tests/slopcc/run/` twice, by `slopcc -S`
+  (slopcc-ubsan must give the same text) with GNU `as`, and by GCC with the project's
+  CFLAGS, links both against sloplibc and passes both through the ELF audit; both must
+  print exactly `NAME.out` and exit with the status its first line states. Every child runs
+  with core-size limit 0, and a program that does not end in 120 s is reported as timed out,
+  not with a status (`tests/slopcc/childrun.py`; a self-test, `test_run_selftest.py`, checks
+  both). `abi.c.in`
+  calls and is called by `abi.gcc.c.in`, always compiled by GCC: 1 to 12 arguments of
+  every integer and pointer type, extension of narrow arguments and return values,
+  callee-saved registers, and the stack alignment at calls, read directly by functions
+  written in assembly (Rosetta 2 does not fault on a misaligned `movaps`). slopcc
+  compiles with `RUNTEST_SLOPCC` defined, so a program can check a result where
+  slopcc's documented behaviour differs from GCC's against each compiler's own rule.
+  `slopcc-codegen-test` checks the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`
+  against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
+  `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
+  creates no output file and leaves an existing one alone), the driver (default output
+  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
+  name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
+  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
+  observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
+  `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
+  100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
+  with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
+  run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
+  with `slopcc -S` and its real options: each must compile
+  (same text from both builds, accepted by GNU `as`) or be refused with "not supported
+  yet" only; the refusals are counted by reason.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also

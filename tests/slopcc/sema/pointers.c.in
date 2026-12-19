@@ -1,0 +1,56 @@
+/* Pointer arithmetic, decay, comparisons, null pointer constants and the conditional
+ * operator's composite pointer types (C17 6.3.2, 6.5.6, 6.5.8, 6.5.9, 6.5.15). */
+int a[10];
+int m[2][3];
+int (*pa)[3];
+const int *cp;
+volatile int *vp;
+int *p;
+void *v;
+const void *cv;
+char *s;
+int f(int);
+int (*fp)(int);
+long diff;
+
+void ptr(int k)
+{
+    p = a;
+    p = a + 3;
+    p = 2 + a;
+    p = p - k;
+    diff = p - a;
+    pa = m;
+    pa = m + 1;
+    k = m[1][2];
+    k = 2[a];
+    k = *(a + k);
+    k = p == a;
+    k = p != 0;
+    k = 0 == p;
+    k = p == v;
+    k = cp < p;
+    k = p >= a;
+    fp = f;
+    fp = &f;
+    k = fp == f;
+    k = (*fp)(1) + fp(2) + f(3);
+    v = k ? p : 0;
+    cp = k ? p : cp;
+    v = k ? p : v;
+    cv = k ? cp : v;
+    v = k ? (void *)0 : s;
+    vp = k ? vp : p;
+    p = (int *)v;
+    s = (char *)p + 1;
+    k = !p;
+    k = p && s;
+    k = (int)(long)p;
+    p = &a[k];
+    p = &*p;
+    k = sizeof a / sizeof a[0];
+    k = sizeof m[0];
+    k = sizeof "abc";
+    k = sizeof &a;
+    k = sizeof(int (*)[4]);
+}
