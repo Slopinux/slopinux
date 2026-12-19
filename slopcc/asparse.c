@@ -248,6 +248,12 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
         start = end + 1;
     }
     start = 0;
+    if (len >= 8 && memcmp(text, "#NO_APP\n", 8) == 0) {
+        /* GNU as then reads the text without its comment and space handling */
+        as->line = 1;
+        as_error(as, "#NO_APP on the first line is not supported");
+        return -1;
+    }
     buf = as_alloc(as, as->maxline + 1u);
     if (buf == NULL)
         return -1;
