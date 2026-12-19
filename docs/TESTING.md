@@ -1111,6 +1111,50 @@ never end up in a runtime image, and the ELF audit enforces that.
   A corner drag grows a client and tests a click beyond its old bounds.
   Maximise via the title control and restore via Alt-F10 check panel bounds,
   the resized geometry and counter state. Shrink to minimum verifies exposure.
+  Reject an app path before leaving text mode, then run Counter beside Palette.
+  Check keyboard and swatch selection, close Palette and activate the surviving
+  counter. A single-app session must report just one client and centre its window.
+  Pause a single counter, try Enter, change language, resume and verify
+  both the unchanged value and the next enabled activation.
+  G6 runs `slopui` from Slopsh against the partially covered counter and
+  checks the focused sibling's marker and value before closing it. Test
+  stale generation, read-only denial, wait timeout, translation while paused,
+  disabled press, wake on resume and F8 revocation including the panel marker.
+  Stop the script at a barrier and then the client to force an unknown
+  outcome after dispatch. Resume the client and verify only one physical
+  Enter is counted. Socket-pair host tests use an explicit clock to check
+  expiry, no retries and timeout before versus after dispatch.
+  G7a runs `slopgfx bench` in the same VM and checks Esc interruption, frame count,
+  metric fields, successful exit and text restoration. Timings are not
+  pass/fail thresholds. Host tests check the exact area and visible pixels
+  after a diagonal drag and a shrink.
+  G7b checks 32 alternating, padded scanouts against full redraws and
+  rejects stale or wrong-CRTC completion records. On bochs-drm, QMP checks
+  a KMS client update, cursor-only flip, drag, normal restoration, reacquiring
+  DRM, renderer death and a subsequent fbdev session. Holding card0 in the
+  serial shell forces fallback. After releasing it the benchmark must report
+  `input_to_event_us`, not just the fbdev metrics.
+  G8a compares every scaled Bars pixel, gutters and row padding against
+  the full-screen drawing routine. QMP checks Enter, click and maximise.
+  G8b `slopgfx-test-run` also sends malformed records and a complete
+  Wayland lifecycle over private streams to a separate host adapter.
+  The raw client uses padded rows and checks deliberate rejection (66 for
+  headers, 65 for requests), including pool and buffer limits, extra fds and
+  unaligned sizes. An adapter crash, transport failure or timeout fails the test.
+  Optional `make gfx-wayland-test` uses an external libwayland-client
+  process and compares both complete composed frames against the expected
+  patterns, checking pointer coordinates, releases and callback counts.
+  G8c checks malformed X11 lengths and IDs, bridge death, a fresh resource
+  namespace and partial image upload on the same desktop. `make gfx-x11-test`
+  exercises expose, button events and WM_DELETE_WINDOW via Linux XCB.
+  G8d compares complete images and exact transmitted bounds for one-pixel
+  corner updates, disjoint changes and identical snapshots. The external
+  Wayland test expects a 3×3 response to the click, then no third upload.
+  The terminal tests cover grid bounds, split escapes, scrollback,
+  keyboard bytes and asynchronous readiness during a pending frame.
+  QMP reads rendered glyphs for edited commands, uid 65534, delayed
+  output and recovery from Ctrl-C. Also check maximise, focus changes,
+  shell exit and closing a terminal beside a working counter.
   Other sessions test Esc, renderer death (status 137), Ctrl-Z and F2
   followed by a switch back from tty2. Each must return to text
   before poweroff. No window is needed.
