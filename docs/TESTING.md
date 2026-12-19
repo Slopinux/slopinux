@@ -1352,7 +1352,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`.
   Reject conflicting or invalid scale options, check 3× zoom geometry, then inspect
   the fitted image's black bars and colour boundaries in a QMP screenshot.
-  Zoom the three-pixel V4 BMP 16× over blue and check the margins, opaque red,
+  Replay a stale, partial and complete scanout to test screenshot timing.
+  For the three-pixel V4 BMP at 16× wait up to the two-second hold for
+  all six samples in one QMP frame. Check the margins, opaque red,
   half-alpha green blended to `(0,128,127)`, transparent white and VT release;
   it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
