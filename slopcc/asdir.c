@@ -835,6 +835,11 @@ static int symbol_list(struct as *as, const char *p, int bind, int vis)
             }
             sym->bind = (unsigned char)bind;
         } else {
+            if (sym->vis != STV_DEFAULT && sym->vis != vis) {
+                as_error(as, "symbol %s: second, different visibility (not supported)",
+                         sym->name);
+                return -1;
+            }
             sym->vis = (unsigned char)vis;
         }
         p = as_skip_space(p);
