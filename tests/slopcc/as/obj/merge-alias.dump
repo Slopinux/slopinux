@@ -1,10 +1,11 @@
-section .text PROGBITS AX align=1 entsize=0 size=87
+section .text PROGBITS AX align=1 entsize=0 size=97
   0000: 48 8d 05 00 00 00 00 48 8d 05 00 00 00 00 48 8d
   0010: 05 00 00 00 00 48 8d 05 00 00 00 00 48 c7 c0 00
   0020: 00 00 00 48 c7 c0 00 00 00 00 48 c7 c0 00 00 00
   0030: 00 48 c7 c0 00 00 00 00 e8 00 00 00 00 e8 00 00
-  0040: 00 00 e8 00 00 00 00 e8 00 00 00 00 e9 00 00 00
-  0050: 00 0f 84 00 00 00 00
+  0040: 00 00 e8 00 00 00 00 e8 00 00 00 00 e8 00 00 00
+  0050: 00 e8 00 00 00 00 e9 00 00 00 00 0f 84 00 00 00
+  0060: 00
 section .data PROGBITS AW align=1 entsize=0 size=64
   0000: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
   0010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -26,9 +27,11 @@ symbol 4: a4 LOCAL NOTYPE .rodata.cst8 value=0xc size=0
 symbol 5: .Lb LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
 symbol 6: .Lb4 LOCAL NOTYPE .rodata.cst8 value=0xc size=0
 symbol 7: av LOCAL NOTYPE .rodata.cst8 value=0x20 size=0
-symbol 8: late LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
-symbol 9: .Llate LOCAL NOTYPE .rodata.cst8 value=0x18 size=0
-first global: 10
+symbol 8: aa LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+symbol 9: aaa LOCAL NOTYPE .rodata.cst8 value=0x10 size=0
+symbol 10: late LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+symbol 11: .Llate LOCAL NOTYPE .rodata.cst8 value=0x18 size=0
+first global: 12
 .rela.data 0x0 R_X86_64_64 [section .rodata.cst8]+8
 .rela.data 0x8 R_X86_64_64 [section .rodata.cst8]+12
 .rela.data 0x10 R_X86_64_64 [section .rodata.cst8]+8
@@ -47,7 +50,9 @@ first global: 10
 .rela.text 0x34 R_X86_64_32S [section .rodata.cst8]+12
 .rela.text 0x39 R_X86_64_PC32 a-4
 .rela.text 0x3e R_X86_64_PC32 .Lb-4
-.rela.text 0x43 R_X86_64_PLT32 late-4
-.rela.text 0x48 R_X86_64_PLT32 .Llate-4
-.rela.text 0x4d R_X86_64_PC32 av-4
-.rela.text 0x53 R_X86_64_PC32 a4+0
+.rela.text 0x43 R_X86_64_PC32 aa-4
+.rela.text 0x48 R_X86_64_PC32 aaa-4
+.rela.text 0x4d R_X86_64_PLT32 late-4
+.rela.text 0x52 R_X86_64_PLT32 .Llate-4
+.rela.text 0x57 R_X86_64_PC32 av-4
+.rela.text 0x5d R_X86_64_PC32 a4+0

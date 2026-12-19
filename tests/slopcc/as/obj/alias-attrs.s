@@ -19,6 +19,17 @@ u:	.quad	1
 	.type	u, @object
 	.size	u, 8
 	.set	last4, u+4
+	.set	far3, far2
+	.set	far2, far1
+	.set	far1, v
+	.type	v, @object
+	.size	v, 4
+v:	.long	1
+	.size	zero, 0
+	.set	zero, v
+	.set	retyped, v
+	.type	retyped, @function
+	.size	retyped, 2
 	.section	.tdata,"awT",@progbits
 	.set	tearly, tt
 	.set	tearly4, tt+4

@@ -34,10 +34,12 @@
 3:	.quad	1
 3:	.quad	1
 3:	.quad	3b-8
+10:	.quad	1
 	.data
 	.quad	3b, 3b+8
 	.text
 	movsd	1b(%rip), %xmm0
 	movsd	3b(%rip), %xmm0
+	movsd	10b(%rip), %xmm0
 	call	2b
 	jmp	2b

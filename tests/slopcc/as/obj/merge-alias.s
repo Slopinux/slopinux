@@ -11,6 +11,8 @@ v:	.quad	3, 4
 	.set	.Lb4, .Lq+4
 	.set	av, v+8
 	.set	.Lunused, .Lq
+	.set	aa, a
+	.set	aaa, aa+8
 	.text
 	lea	a(%rip), %rax
 	lea	a4(%rip), %rax
@@ -22,6 +24,8 @@ v:	.quad	3, 4
 	movq	$.Lb4, %rax
 	call	a
 	call	.Lb
+	call	aa
+	call	aaa
 	call	late
 	call	.Llate
 	jmp	av
