@@ -1,0 +1,17 @@
+tests/slopcc/cases/va-args-reserved.c.in:2: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:3: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:4: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:5: error: expected a parameter name in the parameter list of macro "f"
+tests/slopcc/cases/va-args-reserved.c.in:6: error: expected a parameter name in the parameter list of macro "g"
+tests/slopcc/cases/va-args-reserved.c.in:7: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:9: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:11: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:13: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:15: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:17: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:18: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:20: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:24: error: pasting "__VA_" and "ARGS__" gives __VA_ARGS__, which can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:26: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:28: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-reserved.c.in:28: error: #include expects "FILENAME" or <FILENAME>

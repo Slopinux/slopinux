@@ -1,0 +1,29 @@
+/* The unit of threads.c.in that GCC compiles in both builds: thread-local objects defined
+ * here and used by slopcc's code, and slopcc's objects used here (GCC reaches an external
+ * one through the initial-exec model, which the linker turns into local-exec). */
+#include "threads.h"
+
+_Thread_local int gcc_int = 300;
+_Thread_local int gcc_zero;
+_Thread_local int gcc_array[3] = { 11, 22, 33 };
+
+int gcc_sum(void)
+{
+    return gcc_int * 100 + gcc_zero * 10 + gcc_array[2];
+}
+
+int gcc_reads(void)
+{
+    return tl_int + tl_uchar;
+}
+
+void gcc_writes(int v)
+{
+    tl_int = v;
+    tl_uchar = (unsigned char)v;
+}
+
+int *gcc_address(void)
+{
+    return &tl_int;
+}

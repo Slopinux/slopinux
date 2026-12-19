@@ -331,6 +331,7 @@ pub fn check() -> bool {
     layout!(net::SlopResolveConfig, hosts_path, resolv_path, port);
     layout!(net::SlopResolveResult, count, canonical, error);
     layout!(net::SlopResolveBuffer, message);
+    layout!(ffi::Sha256Ctx, state, bit_length, block, used);
     compare!(ffi::AT_PAGESZ as usize);
     compare!(ffi::PROT_NONE as usize);
     compare!(ffi::PROT_READ as usize);

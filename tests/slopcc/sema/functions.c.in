@@ -1,0 +1,28 @@
+/* Functions without a prototype (C17 6.5.2.2p6, 6.7.6.3p15, 6.9.1; owner, 2026-12-06)
+ * and qualifiers of array types (6.7.3p10). */
+enum e { E0 };
+int empty();
+int proto(int, double);
+int old(a, b, c, d) char a; float b; int c[]; enum e d; { return a + (int)b + c[0] + d; }
+int later(c) char c; { return c; }
+int later(int);
+int before(long, ...);
+int before(l) long l; { return (int)l; }
+int (*fp)() = proto;
+int none() { return empty(); }
+void calls(char c, short s, float f, _Bool b, enum e v)
+{
+    empty(c, s, f, b, v, 1.0L, "x");
+    old(c, f, 0, v);
+    later(c);
+    before(1L, f);
+    fp(c);
+}
+struct s { int m[2]; };
+typedef int A[2];
+const A ca = { 1, 2 };
+int deps(const int a[][2]);
+int qual(const struct s *p, const struct s (*q)[3])
+{
+    return *p->m + ca[1] + deps(&p->m) + (*q)[0].m[1];
+}

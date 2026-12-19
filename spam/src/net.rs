@@ -104,8 +104,8 @@ impl Resolver {
     }
 
     /// Cuts every later lookup short at `deadline` (`None`: no cap): the download
-    /// scheduler sets it to the earliest overall limit of the running downloads,
-    /// so that no file runs over its limit while a lookup blocks them all
+    /// scheduler refreshes it for every mirror and redirect using the next
+    /// future job deadline. Synchronous lookups pause all transfers
     /// (owners' answer 192.b, D-118). A lookup cut this way fails as unanswered;
     /// numeric addresses and hosts-file names are found at once regardless.
     pub fn cap_at(&mut self, deadline: Option<u64>) {

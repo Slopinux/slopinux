@@ -1,0 +1,12 @@
+/* The three forms of a function declarator (C17 6.7.6.3, 6.9.1; owner, 2026-12-06):
+ * a prototype, () without parameter information, and an old-style definition. */
+typedef int T;
+int proto(int);
+int empty();
+int (*fp)();
+int main() { return empty(1, 2) + proto(3); }
+int old(a, b, c) int a; char *b; register double c; { return a + *b + (int)c; }
+int (*getter(n))(int) int n; { return n ? proto : 0; }
+int structs(s) struct pt { int x; } s; { return s.x; }
+int typed(T x) { return x; }
+void ambiguous(int (T));
