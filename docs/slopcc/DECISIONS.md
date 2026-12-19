@@ -603,8 +603,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   displacement, `rbp`/`r13` bases with a zero `disp8`, `rsp`/`r12` bases with a SIB,
   register-register forms in GNU's direction, `xchg %eax,%eax` as `87 c0` (90 is `nop`
   in 64-bit mode) and `xchg %rax,%rax` as `90`, `R_X86_64_32` for the displacement of a
-  16- or 32-bit `lea`, `PLT32` for calls and jumps that name a symbol without an
-  addend, `PC32` with an addend and to sections. A `.set` alias of a label is resolved
+  16- or 32-bit `lea`, `PLT32` for a jump that names a symbol without an addend (`PC32`
+  if the symbol is a label of a mergeable section), `PLT32` for a call without an
+  addend unless its target was, at the call, a label or set to one and not yet global or
+  weak, `PC32` in every other case. A `.set` alias of a label is resolved
   as GNU resolves it: a local alias as the label's own position, a global or weak one
   named in the relocation (review round of 2026-12-12). A local alias of an undefined
   symbol gives a relocation to that symbol with the alias's offset added; an alias of a
@@ -643,15 +645,18 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   one `0x90` first when data came last in the section (also a data directive that
   writes no byte, `.skip 0` or `.ascii ""`, as GNU), and from 88 bytes of padding a
   `jmp` over the rest (rel8 up to 129 bytes, else rel32); zeros elsewhere; the maximum
-  skip as GNU.
+  skip as GNU. After the last line a mergeable section is filled in the same way up to
+  a multiple of the largest power of 2 that divides its entry size; its alignment does
+  not change, and an empty section stays empty.
 - **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
   in order of creation, each `.rela` after its section, `.note.gnu.property` with the
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
   table when there are no symbols), symbols in GNU's order (file, locals, then
   globals; each by creation, the section symbols that relocations use with their section,
   and a `.L` symbol or numeric label that a relocation names at the first directive that
-  names it, at the first `.set` with it on either side, the new symbol before its target,
-  or else at the first such relocation), type and size of a `.set` alias copied from its
+  names it, at the first `.set` or `=` with it on either side, the new symbol before its
+  target, or else at the first such relocation; in `.size f, .-g` the symbols of the
+  expression come before `f`), type and size of a `.set` alias copied from its
   target as it is at the `.set`, and once more at the end of the input only for an alias
   without an offset of a symbol that was undefined there, local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
   `.weak` symbol that nothing refers to is not written, also with `.type` or a
@@ -877,15 +882,36 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       `U`, `UL`, `LL`, `ULL`, which GNU `as` ignores as well, and any suffix on the scale
       factor of a memory operand (`(%rax,%rax,8L)`), which is no expression and where GNU
       `as` accepts the `L`. Alternative: all of them.
-  35. (new, review of 2026-12-19) `_GLOBAL_OFFSET_TABLE_` named in the input is refused
-      where GNU `as` treats it specially (`R_X86_64_GOTPC32`, `R_X86_64_GOTPC64`, or a
-      value adjusted for them): in a field of 4 or 8 bytes without a TLS operator.
-      Accepted, with GNU's ordinary relocations: the target of a `call` or jump without
-      an addend, a field of 1 or 2 bytes, a TLS operator on it, and the name as a local
-      label of the file (in an instruction: defined before it). Before, slopas wrote
-      `PC32`, `32` and `64`. No input of `slopas-diff` names it so.
-      Alternative: write GNU's `GOTPC32` and `GOTPC64` relocations, which slopld then has
-      to link.
+  35. (new, review of 2026-12-19; corrected in its second round) `_GLOBAL_OFFSET_TABLE_`
+      cannot be defined by the file: refused as a label, as the symbol of `.set`, `=` and
+      `.comm`, and in `.local`. A reference to it, also through a local `.set` alias, is
+      refused in a field of 4 or 8 bytes, where GNU `as` writes `R_X86_64_GOTPC32` or
+      `R_X86_64_GOTPC64`. Accepted, with GNU's ordinary relocations: the target of a
+      `call` or jump without an addend, a field of 1 or 2 bytes, and a TLS operator on
+      it. No input of `slopas-diff` names it. Alternative: write what GNU `as` writes
+      (the `GOTPC` relocations, which slopld then has to link, and the changed values and
+      types it gives a symbol of that name which the file defines).
+
+  Added in the second round of the review of 2026-12-19. No input of `slopas-diff` has
+  any of these forms. The alternative to each is to write what GNU `as` writes:
+
+  36. (new) A symbol set to another one that is only later set to a constant (`x = k`,
+      then `.set k, 1`) cannot be used in an expression after that: GNU `as` gives the
+      value in some places and in others a relocation to symbol 0.
+  37. (new) A global or weak constant, or a local symbol set to one, is refused in a
+      field that comes before the line giving its value (`.quad k` before `.set k, 1`
+      with `.globl k`): GNU `as` writes a relocation to the symbol. A local one is
+      accepted, and so is every constant after its value is known.
+  38. (new) Common symbols, also those of `.local` with `.comm`, in either order: no
+      `.size` (GNU `as` ignores it, except after a `.local` `.comm`, where it replaces
+      the size in the symbol table), no `.type` other than `@object` (GNU `as` refuses it after
+      `.comm`, ignores it before, and with `.local` writes it), no `.weak` (GNU `as`
+      refuses it too).
+  39. (new) A second visibility directive for a symbol with another visibility: GNU `as`
+      keeps the first one and warns.
+  40. (new) `#NO_APP` as the first line: GNU `as` then reads the file without removing
+      comments and spaces, for compilers that promise to write none. Elsewhere it is a
+      comment, as in GNU `as`.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).

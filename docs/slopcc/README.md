@@ -1034,8 +1034,9 @@ build). Nothing of 14d exists yet: no IR, no code generator, no `tests/slopcc/ru
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
 most conservative reading and recorded with its alternatives; none blocks 14d:
 
-- 14g (D-142, 35 numbered choices with alternatives; 12-23 added by the review round
-  of 2026-12-12, 24 and 25 on 2026-12-13, 26-34, the thread features, and 35 on 2026-12-19): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
+- 14g (D-142, 40 numbered choices with alternatives; 12-23 added by the review round
+  of 2026-12-12, 24 and 25 on 2026-12-13, 26-34, the thread features, and 35-40, the review
+  of these, on 2026-12-19): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
   no DWARF); `-o` required, one input file, standard input not read; values that do
   not fit their field are errors, `.fill` values included (GNU `as` warns and
   truncates); a symbol defined twice and an undefined `.L` symbol are errors; numeric
@@ -1053,7 +1054,11 @@ most conservative reading and recorded with its alternatives; none blocks 14d:
   `lea` or a symbol without `@tpoff`; `lock` only in the same statement as one of 17
   instructions with a memory destination; `@tpoff`, `@gottpoff` and `@dtpoff` only where
   the sources use them; symbol and operator must agree; `.tdata` and `.tbss` only with
-  their flags written out; `.pushsection` without subsections; the suffix `L` only.
+  their flags written out; `.pushsection` without subsections; the suffix `L` only;
+  (its review) `_GLOBAL_OFFSET_TABLE_` not defined by the file and not named where GNU `as`
+  writes `GOTPC` relocations; constants used before their value, where GNU `as` writes
+  relocations; `.size`, `.weak` and other types on common symbols; a second, different
+  visibility; `#NO_APP` as the first line.
   Decided by the owners on 2026-12-13: no line limit (lines of any length within the
   64 MiB input, choice 22); 32-bit address registers stay refused by slopas, and slopcc
   refuses them in `__asm__`.
@@ -1537,7 +1542,9 @@ and `xadd` (`0f c0`, `0f c1`), in every operand size.
 
 ### Syntax
 
-- A line is statements separated by `;`; `#` starts a comment (both outside strings).
+- A line is statements separated by `;`; `#` starts a comment (both outside strings),
+  also directly after a label or an operand of any kind (`obj/comments.s`). `#NO_APP` as
+  the first line is refused (D-142 choice 40).
   A statement is labels (`name:`, numeric `0:` to `99:` referred to as `Nb`/`Nf`),
   then a directive, an instruction, `name = expression`, or nothing. A line may be as
   long as the input (the owners' decision of 2026-12-13, D-142 choice 22).
@@ -1620,11 +1627,11 @@ operand class or marked `XMM`, whatever the operands (`cvttsd2si (%rax), %eax` s
 | `.text`, `.data`, `.bss` | no argument (subsections refused) |
 | `.section` | `NAME`, `NAME,"FLAGS"`, `NAME,"FLAGS",@TYPE`, `NAME,"FLAGS",@TYPE,ENTSIZE` with flags `a w x M S T` (`S` only with `M`, an entry size only with `M`, `T` only for `.tdata` and `.tbss`) and types `@progbits @nobits @note`; a name without flags only for `.text*`, `.data*`, `.rodata*`, `.bss*` and `.note.GNU-stack`, with GNU's default attributes; names GNU treats specially only as "Section names" below says |
 | `.pushsection`, `.popsection` | the arguments of `.section`, at most 64 deep (no subsection); `.popsection` goes back to the section before, an error without a `.pushsection` (D-142 choice 33) |
-| `.globl`/`.global`, `.weak`, `.local`, `.hidden`, `.protected`, `.internal` | a list of names; an undefined `.weak` name that nothing refers to is not written (an undefined `.globl` one is), as in GNU `as` |
-| `.type` | `NAME, @function`, `@object`, `@notype` |
-| `.size` | `NAME, EXPRESSION` (once per symbol) |
+| `.globl`/`.global`, `.weak`, `.local`, `.hidden`, `.protected`, `.internal` | a list of names; an undefined `.weak` name that nothing refers to is not written (an undefined `.globl` one is), as in GNU `as`; a second, different visibility is refused (D-142 choice 39) |
+| `.type` | `NAME, @function`, `@object`, `@notype`; only `@object` for a common symbol |
+| `.size` | `NAME, EXPRESSION` (once per symbol; checked also for a symbol that is not written; not for a common symbol, D-142 choice 38) |
 | `.comm` | `NAME, SIZE, ALIGNMENT`; after `.local` the symbol is allocated at the end of `.bss` |
-| `.set`, `.equ`, `NAME = EXPRESSION` | a constant or `symbol ± constant` (the symbol takes its target's type and size, as in GNU `as`); a difference only if it folds |
+| `.set`, `.equ`, `NAME = EXPRESSION` | a constant or `symbol ± constant` (the symbol takes its target's type and size, as in GNU `as`); a difference only if it folds; constants used before their value is known are refused where D-142 choices 36 and 37 say |
 | `.byte`, `.value`/`.short`/`.word`, `.long`/`.int`, `.quad` | expressions; values must fit (signed or unsigned); `x@dtpoff` in `.quad` only |
 | `.zero`, `.skip`/`.space` (`SIZE[, FILL]`), `.fill` (`REPEAT[, SIZE[, VALUE]]`) | constants; `.fill` writes at most 4 bytes of the value, then zeros, as GNU `as`, and the value must fit those bytes |
 | `.string`/`.asciz`, `.ascii`, `.base64` | string literals |
@@ -1688,11 +1695,11 @@ writes the distance to `x` itself there, not to its GOT slot, without a message.
 
 As GNU `as` does, an object whose input uses one of the operators also has the undefined
 global symbol `_GLOBAL_OFFSET_TABLE_` (no type), created before the first symbol with an
-operator. No relocation refers to it (D-142 choice 31). An input that names the symbol
-itself is refused where GNU `as` would write a `GOTPC32` or `GOTPC64` relocation or adjust
-the value for one: in a field of 4 or 8 bytes, unless it is the target of a call or jump
-without an addend, has a TLS operator, or is a local label of the file (D-142 choice 35;
-`err/got-*.s`, `obj/got-*.s`).
+operator. No relocation refers to it (D-142 choice 31). An input may name the
+symbol itself, but not define it (a label, `.set`, `=`, `.comm`, `.local`), and a reference
+to it is refused in a field of 4 or 8 bytes, where GNU `as` would write a `GOTPC32` or
+`GOTPC64` relocation, unless it is the target of a call or jump without an addend or has a
+TLS operator (D-142 choice 35; `err/got-*.s`, `obj/got-*.s`).
 
 ### Layout and relaxation
 
@@ -1719,22 +1726,29 @@ pass the growth on (D-142 choice 22). Then the total size of the sections is che
 again with the padding and jumps, at the first alignment or jump that ends beyond the
 limit. Then fixups are filled in or become relocations: `R_X86_64_PC32` against a
 section symbol for local targets in other sections, `PLT32` for calls and jumps that
-name a symbol without an addend (`PC32` with an addend, as GNU), `32S` for sign-extended
+name a symbol without an addend, `PC32` for those with one and, as in GNU `as`, for a
+call whose target was then already a label (or set to one) that was made global or weak
+only later (`obj/call-binding.s`; a `.local` common symbol counts as a label there,
+`obj/call-common.s`), `32S` for sign-extended
 32-bit fields, `32` for zero-extended ones (`movl $sym`, `.long sym`, 16- and 32-bit
 `lea`), `64`, `16`, `8`, and the three of "Thread-local storage". In a mergeable section a
 PC-relative reference and one with a written addend name the label and not the section: a
 numeric label is then written as `.LN^BK` (the K-th definition of N) and `.` as `L0^A`,
-GNU's names (`obj/merge-numeric.s`, `obj/merge-alias.s`); a `call` there is `PLT32` only if
-its target was not yet a label. The object writer refuses a relocation whose symbol is not
+GNU's names (`obj/merge-numeric.s`, `obj/merge-alias.s`); a jump to a label there is
+`PC32`, and a `call` follows the rule above. The object writer refuses a relocation whose symbol is not
 in the symbol table as an internal error, so none can refer to symbol 0. A `.set` alias of a label is local when the alias is local,
 whatever the label's binding (a jump through it is resolved in place); a global or weak
 alias is named in the relocation, and a jump through a weak alias, or to a weak label, is
-relocated (`obj/alias-local.s`, `obj/alias-global.s`). A local alias of an undefined symbol
+relocated, while one through a global alias of a weak label is resolved in place
+(`obj/alias-local.s`, `obj/alias-global.s`, `obj/jump-alias.s`). A local alias of an undefined symbol
 gives a relocation to that symbol with the alias's offset added (`obj/alias-undef.s`); an
 alias of a common symbol is an error, as in GNU `as` (`err/alias-common.s`). A near jump whose local target is
 more than 2 GiB away is an error. Alignment fill in code is GNU's NOP sequences, with one
 `0x90` first after data (also after a data directive that writes no byte, `.skip 0` or
-`.ascii ""`, as GNU does) and a jump over padding of 88 bytes or more.
+`.ascii ""`, as GNU does) and a jump over padding of 88 bytes or more. After the last line
+a mergeable section is filled, as `.balign` would, to a multiple of the largest power of 2
+that divides its entry size (8 for 24, 4 for 12, nothing for 3); its alignment does not
+change (`obj/merge-pad.s`).
 
 ### Objects
 
@@ -1742,9 +1756,11 @@ Section order, symbol order, local commons, `.comment`, `.note.gnu.property` and
 omitted symbol table follow GNU `as` (D-142, "Objects"); so does leaving out an undefined
 `.weak` symbol that nothing refers to, also with `.type` or a visibility (`obj/weak-unused.s`;
 review of 2026-12-13). A `.L` symbol or numeric label that a relocation names gets its
-place in the table at the first directive that names it, at the first `.set` with it on either
-side (the new symbol, then its target), or else at that relocation; every other symbol
-when it is first mentioned (`obj/temp-order.s`, `obj/temp-order2.s`, `obj/temp-undef.s`). A
+place in the table at the first directive that names it, at the first `.set` or `=` with it
+on either side (the new symbol, then its target), or else at that relocation; every other
+symbol when it is first mentioned. In `.size f, .-g` the symbols of the expression count as
+mentioned before `f` (`obj/temp-order.s`, `obj/temp-order2.s`, `obj/temp-undef.s`,
+`obj/place-equ.s`, `obj/place-size.s`). A
 `.set` alias takes the type and size its target has at that line, a function type before any
 other; only an alias without an offset of a symbol that was still undefined takes them once
 more at the end (`obj/alias-attrs.s`). The ELF definitions are
@@ -1827,9 +1843,9 @@ diagnostics are cut at 1,024 bytes.
 
 | Target | What |
 |---|---|
-| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,482 instances of all 427 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code, undefined `.weak` symbols with and without references, section-like names that name no section, thread-local sections, symbols and relocations, `.pushsection`, numeric labels, `.` and aliases in mergeable and thread-local sections, the place of `.L` symbols in the symbol table, aliases of undefined symbols, type and size of aliases, `_GLOBAL_OFFSET_TABLE_` by name); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
+| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,482 instances of all 427 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code, undefined `.weak` symbols with and without references, section-like names that name no section, thread-local sections, symbols and relocations, `.pushsection`, numeric labels, `.` and aliases in mergeable and thread-local sections, the place of `.L` symbols in the symbol table, aliases of undefined symbols, type and size of aliases, `_GLOBAL_OFFSET_TABLE_` by name, calls to labels made global before and after them, jumps through aliases of weak labels, the fill at the end of mergeable sections, comments after every kind of operand; every case with a `.set` also runs with `=` in its place, against the same dump); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
 | `slopas-diff` | `tests/slopcc/slopas_diff.py`: `gcc -S` of every compile command of the build (as `slopcc-diff` finds them) and sloplibc's four `.S` files through `slopcc -E -P` (a fifth one fails the test until it is listed), each assembled by GNU `as` and `slopas`, objects compared with `tests/slopcc/as_elf.py`; also the code generator's run-test programs when `tests/slopcc/run/` exists. Reports files, instructions and bytes; exceptions only for deliberately refused constructs (none) |
-| `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set` (with and without an offset, of labels in ordinary, mergeable and thread-local sections and of undefined symbols), `.comm`, `.local`, `.weak` (also undefined names nothing refers to, with and without `.type`), visibility, `%fs:`, `lock`, the relocation operators, `.tdata` and `.tbss`, `.pushsection`) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
+| `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set` and `=` (with and without an offset, of labels in ordinary, mergeable and thread-local sections and of undefined symbols), mergeable sections that end inside an entry, comments after statements, `.comm`, `.local`, `.weak` (also undefined names nothing refers to, with and without `.type`), visibility, `%fs:`, `lock`, the relocation operators, `.tdata` and `.tbss`, `.pushsection`) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
 
 Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
 - `slopas-test` PASS: 674 checks, 0 failures (15 s): 273 instruction lines of
@@ -1846,14 +1862,16 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   failures (36 s).
   With the thread features (2026-12-19): 6,862 checks, 0 failures with
   `SLOPAS_TEST_GAS=1` (40 s); with the fixes of their review, after the merge of 14c at
-  `8f817d1e`: 6,468 checks, 6,962 with `SLOPAS_TEST_GAS=1`, 0 failures (34 s).
+  `8f817d1e`: 6,468 checks, 6,962 with `SLOPAS_TEST_GAS=1`, 0 failures (34 s); with the
+  fixes of the second round: 6,600 checks, 7,142 with `SLOPAS_TEST_GAS=1`, 0 failures.
 - `slopas-diff` after the merge with `main` that brought threads (2026-12-19): before the
   thread features 616 inputs (614 `gcc -S` runs, 2 `.S` files), 37 of them refused; with
   them PASS, 618 inputs (614 `gcc -S` runs, the 4 `.S` files), all the same, 595,644
   instructions, 8,667,031 bytes (207 s); after the merge of 14c at `0a2ea394`: 619
   inputs, all the same, 599,851 instructions, 8,691,800 bytes (194 s); with the review
   fixes, after the merge of 14c at `8f817d1e`: 619 inputs, all the same, 601,053
-  instructions, 8,698,203 bytes (270 s). `sigreturn.S` and `thread-start.S` go through
+  instructions, 8,698,203 bytes (270 s); with those of the second round: 619 inputs, all
+  the same, 601,446 instructions, 8,701,211 bytes. `sigreturn.S` and `thread-start.S` go through
   `gcc -E` there, not `slopcc -E`: they write `$SLOP_SYS_clone`, and slopcc refuses a `$`
   next to an identifier (§1 item 14). The test says so in a `NOTE` line and takes
   slopcc's output once slopcc accepts them.
@@ -1903,7 +1921,14 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   arena 590,384 bytes) (361 s). With the review fixes and aliases with an offset in the
   generator: 10,000 of 10,000 the same (37,405,467 bytes), 424 of 424 rows, 17 of 17
   forms; 43 files and 12,000 inputs (944 accepted, 11,056 rejected; peak arena 491,776
-  bytes) (336 s).
+  bytes) (336 s). With the second round's fixes, and `=`, comments and unfilled mergeable
+  sections in the generator: 10,000 of 10,000 the same (44,558,529 bytes), 424 of 424
+  rows, 17 of 17 forms; 50 files and 12,000 inputs (1,015 accepted, 10,985 rejected; peak
+  arena 8,753,344 bytes).
+- The generators of the second review round (random combinations of target, section, order,
+  use and addend, and random sequences of symbol directives), and copies of them with more
+  forms, with the final sources: 7,466 files and 15,800 programs; no object different from
+  GNU `as`'s, none accepted that GNU `as` refuses.
 - 14d's own suites with `AS` set to a wrapper that also assembles every file with
   `slopas` and compares the objects (14d branch at `18b1a2c1`, scratch checkout):
   `slopcc-run-test` (14 assemblies, 58,470 lines) and `slopcc-codegen-sources` (83 real
@@ -2041,6 +2066,24 @@ mergeable section, `PLT32` there, `_GLOBAL_OFFSET_TABLE_`, type and size of alia
 fail at least one case. Two of them passed at first; `obj/temp-order2.s` (`.Leq = .Ln`)
 and `obj/got-tls.s` are the cases for them. The two that drop a symbol a relocation needs
 stop at the object writer's internal error.
+
+**Second round of that review (2026-12-19).** Eight more planted bugs passed every case.
+Each now fails one:
+
+| Mutant | Killed by |
+|---|---|
+| numeric label 10 named `.L0…` | `obj/merge-numeric.s` (`10:`) |
+| an alias of an alias of a label not known as a label | `obj/merge-alias.s` (`call aa`) |
+| late type and size not taken through a chain of aliases | `obj/alias-attrs.s` (`far3`) |
+| size 0 not replaced by the target's | `obj/alias-attrs.s` (`zero`) |
+| a copied type conflicts with a later `.type` | `obj/alias-attrs.s` (`retyped`) |
+| a copied size conflicts with a later `.size` | `obj/alias-attrs.s` (`retyped`) |
+| an undefined `.L` symbol with a `.size` skipped | `err/size-undef.s` |
+| a `.local` common symbol not told apart from other labels | `err/common.s` (`type4`) |
+
+Forty-three mutants of the lines this round changed, and the earlier ones that still apply:
+all fail at least one case. One of them passed at first (`.type x, @object` refused on a
+common symbol); `obj/common-type.s` is the case for it.
 
 ### Handoff
 

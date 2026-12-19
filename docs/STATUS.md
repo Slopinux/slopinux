@@ -2453,8 +2453,8 @@ of a survey (sloplibc's `.S` files, `gcc -S` of every C source of the build, the
 contract and output) into ELF64 objects with GNU `as` 2.47's section contents, symbols
 and relocations: a 427-row instruction table written from the Intel and AMD manuals,
 GNU's encoding choices, its relaxation algorithm and NOP padding; everything else is
-refused with `FILE:LINE`. Thirty-five choices await the owners (D-142, README §8; twelve
-added in the review round, two on 2026-12-13, ten on 2026-12-19), among them five differences from what slopld accepts (`R_X86_64_8`/`16`, alignments above 65,536,
+refused with `FILE:LINE`. Forty choices await the owners (D-142, README §8; twelve
+added in the review round, two on 2026-12-13, fifteen on 2026-12-19), among them five differences from what slopld accepts (`R_X86_64_8`/`16`, alignments above 65,536,
 sections outside its whitelist). Local evidence, 2026-12-12, in the
 `slopinux-dev:latest` container: `slopas-test` PASS (674 checks on `slopas` and
 `slopas-ubsan`; 971 with every case also checked against GNU `as`); `slopas-diff` PASS
@@ -2543,7 +2543,7 @@ an undefined `.weak` symbol that nothing refers to is no longer written, as in G
 `slopas-fuzz` PASS (10,000 programs the same as GNU, 420 of 420 rows; 12,000 UBSan
 inputs); the analyzer clean on `slopcc/assym.c`, `slopcc/asparse.c` and
 `slopcc/asobj.c`.
-Thread features (2026-12-19, D-200; D-142 choices 26-35 await the owners): after the
+Thread features (2026-12-19, D-200; D-142 choices 26-40 await the owners): after the
 merge with `main` that brought threads, `slopas-diff` refused 37 of 616 inputs. slopas
 now accepts `%fs:`, `lock`, `cmpxchg`, `xadd`, `@tpoff`, `@gottpoff`, `@dtpoff` (in
 `.quad`), `.tdata`/`.tbss` with the flag `T`, `.pushsection`/`.popsection` and the number
@@ -2569,8 +2569,20 @@ checks, 6,962 with GNU `as`), `slopas-diff` PASS (619 inputs, 601,053 instructio
 8,698,203 bytes, all the same), `slopas-fuzz` PASS (10,000 programs the same as GNU `as`;
 12,000 UBSan inputs), `decisions-check` and `object-deps-test` PASS, the analyzer clean on
 the 8 changed slopas sources.
-Known issue: in a mergeable section whose size is no multiple of its entry size, GNU `as`
-pads the end with zeros and slopas does not; no source or compiler output does that.
+A second review round then compared random inputs of names, sections, aliases and
+directives with GNU `as`. Matched now: the fill at the end of a mergeable section, the
+symbol order after `=` and `.size`, `PC32` for a call to a label made global later, a
+jump through a global alias of a weak label, a comment after a register operand. Refused now: defining `_GLOBAL_OFFSET_TABLE_`,
+constants used before their value where GNU `as` writes relocations, `.size`, `.weak` and
+types other than `@object` on common symbols, a second, different visibility, the `.size`
+of an unwritten `.L` symbol that GNU `as` refuses, `#NO_APP` as the first line (choices
+35-40). No source or compiler output uses any of the refused forms.
+Results: `slopas-test` PASS (6,600 checks, 7,142 with GNU `as`), `slopas-diff` PASS (619
+inputs, 601,446 instructions, 8,701,211 bytes, all the same), `slopas-fuzz` PASS (10,000
+programs the same as GNU `as`; 12,000 UBSan inputs), `decisions-check` and
+`object-deps-test` PASS, the analyzer clean on the changed sources; 7,466 files and
+15,800 directive programs of the reviewer's generators (and wider copies of them): no
+object different from GNU `as`'s and none accepted that GNU `as` refuses.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
