@@ -408,7 +408,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   change with stdout, stderr or both closed that must not write into the lock file
   (D-059), and a missing user or uid reported as "does not exist", not as an `errno`
   text (D-075); that no prompt holds the lock, the lock wait limit, the stored hash
-  re-checked under the lock, the two-second delay after a wrong old password (measured
+  re-checked under the lock, another edit commits while the changed-hash diagnostic
+  is blocked on a full stderr pipe, the two-second delay after a wrong old password (measured
   against a right one), stale-temporary-file removal and SIGTERM deferral, and the
   test-only stops of scratch `passwd` at each transaction stage (issue #119, D-083): at
   the first prompt (no lock, another edit succeeds, SIGCONT completes, SIGKILL leaves

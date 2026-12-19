@@ -500,7 +500,9 @@ D-161 scopes the last database diagnostic to the calling thread.
   authentication and prompts. After hashing, before opening the database lock,
   ignore TSTP, TTIN, TTOU, INT and QUIT and set all three uids to 0. Abort on
   failure. Keep using the saved identity for authorization, hash recheck and the
-  final privilege drop after unlocking. No exec or prompts in the protected phase.
+  final privilege drop after unlocking. No exec, prompts or diagnostic writes in
+  the transaction: the caller can block stderr indefinitely. Capture errors
+  (including lookup details) in memory, unlock and wipe hashes before reporting.
   Signal dispositions last until exit. The scratch build skips setresuid; only
   QEMU tests the real installed binary. The existing lock timeout still applies
   to root-controlled stops and genuine contention.

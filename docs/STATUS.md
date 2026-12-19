@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+
+**PR #338 review (2026-12-20, D-196).** `passwd` captures transaction
+errors, including account and shadow lookup details, then unlocks and wipes
+hashes before writing to stderr. With the changed-hash diagnostic blocked
+on a full pipe, a second edit timed out before the fix and succeeded after it.
+Full `make check` passed (both passwd builds and reproducibility), as did
+`make run-tests` on KVM, including 218 passwd lock checks.
 
 **PR #338, #119 (2026-12-19, D-196).** D-083 now marks the caller-stopped
 holder as historical throughout. Protect the passwd transaction after
