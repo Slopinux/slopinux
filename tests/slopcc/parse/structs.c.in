@@ -1,0 +1,31 @@
+/* struct, union and enum specifiers and tag scopes (C17 6.7.2.1-6.7.2.3). */
+struct S {
+    int a, *b;
+    unsigned c : 3, : 0, d : 5;
+    struct S *next;
+    struct inner { char x; } in;
+    union { int u1; float u2; };
+    struct { int s1; };
+    _Static_assert(1, "in a member list");
+    char flex[];
+};
+union U { int i; double d; } u1, *u2;
+enum E { A, B = 5, C, D = B + C, };
+enum { ANON = 1 } anon;
+struct S s;
+struct inner in;
+struct Fwd *fp;
+struct Fwd { int z; };
+void tags(void)
+{
+    struct S *p1;          /* the file-scope S */
+    struct S;              /* declares a new, incomplete S in this block */
+    struct S *p2;
+    struct S { long q; } s2;
+    enum E e = C;
+    {
+        enum E { X } e2;   /* a new E hides the outer one */
+        union U;
+    }
+}
+struct Later *later(void);

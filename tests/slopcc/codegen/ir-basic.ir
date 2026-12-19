@@ -1,0 +1,33 @@
+function f [global] params 2 vregs 16
+  slot 1 c: size 1, align 1
+  slot 2 n: size 8, align 8
+  slot 3 s: size 4, align 4
+  B0:
+    v1:i32 = param 0
+    v2:i64 = param 1
+    v3:i32 = ext.1s v1
+    store.1 [slot1+0], v3
+    store.8 [slot2+0], v2
+    v4:i32 = const 0
+    store.4 [slot3+0], v4
+    jmp B1
+  B1:
+    v5:i64 = load.8 [slot2+0]
+    v6:i64 = const 0
+    brcmp gt.i64 v5, v6 ? B2 : B3
+  B2:
+    v7:i32 = load.4s [slot3+0]
+    v8:i32 = load.1s [slot1+0]
+    v9:i32 = add v7, v8
+    store.4 [slot3+0], v9
+    v10:i64 = load.8 [slot2+0]
+    v11:i64 = const 1
+    v12:i64 = sub v10, v11
+    store.8 [slot2+0], v12
+    jmp B1
+  B3:
+    v13:i32 = load.4s [slot3+0]
+    v14:i32 = call g(v13)
+    v15:i32 = const 1
+    v16:i32 = add v14, v15
+    ret.i32 v16
