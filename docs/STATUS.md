@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
 **slopcc generates code for thread-local and atomic objects (branch
 `stage8-14d-slopcc-codegen`, D-200, 2026-12-19, owner request, Claude Opus 5.5).** With
@@ -2998,6 +2998,21 @@ a `PT_TLS`, 26 runs identical; slopld 321,032 relocations exact, 18,936,052 byte
 `slopcc-sema-test` PASS (836); `slopcc-sema` PASS (365 runs of 324 sources, 8,167 items of
 the sources and 479 of the cases); `decisions-check` and `object-deps-test` (690 files)
 PASS.
+*Merge of `main` with 14a to 14d (2026-12-20, `19ea3acf`; `main` at `3b1759ac`; Claude
+Opus 5.5):* conflicts in the `Makefile` (suite rules and the `check` list), `MIN_RUNS`,
+the decisions index and entries (D-140, then D-141), ROADMAP item 14, TESTING, the slopcc
+README (§10, then §12) and STATUS, all resolved by keeping both sides; no linker or code
+generator source changed. `MIN_RUNS` is 374 (from 365), `MIN_LINKS` stays 76. `slopcc`
+still has no `-c` and does not call `slopld`. Dev container, one suite at a time:
+`slopcc-test` PASS (422 checks); `slopcc-sema` PASS (374 runs of 333 sources, 8,569 items
+of the sources and 479 of the cases); `slopcc-codegen-test` PASS (645 checks);
+`slopcc-codegen-sources` PASS (374 runs: 98 compiled, 276 refused, 0 failed);
+`slopld-test` PASS (848 checks, 3 skipped); `slopld-diff` PASS (76 links, 26 runs
+identical; slopld 329,687 relocations exact, 19,286,396 bytes); `slopld-fuzz` PASS (12,000
+inputs, 3,021 links and 2,992 archives accepted, 0 failures; 400 saved links, 7,960
+relocations exact); `sloparc-test` PASS (133 checks); `decisions-check` and
+`object-deps-test` (708 files) PASS. Not run: `slopcc-run-test`, `slopcc-codegen-fuzz`,
+`slopcc-diff` and the other suites; CI runs them.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
@@ -6431,16 +6446,11 @@ audit intact.
    agent's choices for them, L–S, await the owners). Item #13 is
    complete once #123, #125, #127, #129 and part 6 are merged and CI is green.
 3. Stage 8 #14, slopcc ([docs/slopcc/README.md](slopcc/README.md) §2, §7): the compiler work
-   resumed on 2026-12-12 after the pause of 2026-12-07. 14a (lexer and preprocessor)
-   is in review (PR #108: `main` merged, the two findings of the second review round
-   fixed); 14b (the parser, D-111, PR #112 on `stage8-14b-slopcc-parser`) is stacked on
-   it, with its 2026-12-12 finding fixed and the updated 14a branch merged; 14c
-   (semantic analysis, D-113, PR #122 on `stage8-14c-slopcc-sema`) is stacked on 14b,
-   with its review rounds fixed and the 14b branch with `main` merged (2026-12-13); 14d
-   (code generation for integer and pointer code, D-140, PR #185 on
-   `stage8-14d-slopcc-codegen`) is stacked on 14c; 14h (the static linker `slopld` and
-   the archiver `sloparc`, D-141, branch `stage8-14h-slopld`) is stacked on 14c and in
-   review. Next are 14e (floating point) and 14f
+   resumed on 2026-12-12 after the pause of 2026-12-07. Merged to `main`: 14a (lexer and
+   preprocessor, PR #108), 14b (the parser, D-111, PR #112), 14c (semantic analysis,
+   D-113, PR #122) and 14d (code generation for integer and pointer code, D-140, PR
+   #185). In review: 14h (the static linker `slopld` and the archiver `sloparc`, D-141,
+   PR #186). Next are 14e (floating point) and 14f
    (variadic functions, structures by value, `__int128`, builtins, `__asm__`); handoff
    in docs/slopcc/README.md §7. The owner answered
    every compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the
