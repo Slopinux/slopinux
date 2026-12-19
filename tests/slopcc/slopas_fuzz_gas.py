@@ -14,7 +14,9 @@ with @tpoff), `lock` where the instruction allows it, @gottpoff loads, immediate
 edges of every size class and symbolic ones -- mixed with labels, local and numeric
 labels, jumps over random distances (relaxation), calls, alignment with and without
 fill and maximum skip, data directives with symbols and label differences, several
-sections (thread-local ones too), .set with and without an offset, .comm, .local, .globl, .weak and visibility.
+sections (thread-local ones too, and mergeable ones that end inside an entry), .set (also
+written with `=`) with and without an offset, .comm, .local, .globl, .weak, visibility and
+comments after statements.
 
 Each program is assembled by GNU as and by slopas; the objects must match
 (tests/slopcc/as_elf.py). The report gives the table rows and addressing forms the
@@ -385,6 +387,17 @@ class Gen:
             out.insert(3, "\t.weak\tuw%d" % w)
             if r.random() < 0.5:
                 out.insert(4, "\t.type\tuw%d, @%s" % (w, r.choice(["function", "object"])))
+        # a mergeable section that does not end at a multiple of its entry size (GNU as
+        # fills it up)
+        if r.random() < 0.3:
+            out += ["\t.section\t.rodata.cst%d,\"aM\",@progbits,%d" % ((r.choice([4, 8, 16]),) * 2),
+                    "\t%s\t1" % r.choice([".byte", ".value", ".long", ".quad"])]
+        # the other spelling of .set, and comments after a statement
+        for i, line in enumerate(out):
+            if line.startswith("\t.set\t") and r.random() < 0.5:
+                out[i] = line[6:].replace(",", " =", 1)
+            if r.random() < 0.1:
+                out[i] += r.choice([" # c", "\t# c, (%rax)", "# \"c"])
         return "\n".join(out) + "\n", k
 
 
