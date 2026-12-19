@@ -249,7 +249,7 @@ fn fresh_client(dir: &str, anchor: &[u8; 32], now: u64, sequence: u64, step: usi
 /// changed anything.
 fn tamper(rng: &mut Rng, top: &spam::fs::Fd) -> bool {
     let Ok(pending) = top.dir("repo/pending") else { return false };
-    let files: Vec<String> = pending.children().unwrap_or_default().into_iter().filter(|f| f != "plan.json").collect();
+    let files: Vec<String> = pending.children(".").unwrap_or_default().into_iter().filter(|f| f != "plan.json").collect();
     let rewrite = |name: &str, bytes: &[u8]| pending.unlink(name).is_ok() && pending.write_new_mode(name, bytes, 0o644).is_ok();
     match rng.below(4) {
         0 => {

@@ -216,7 +216,14 @@ jobs:
                   *) echo "qemu_accel must be kvm or tcg, got '$REQUESTED_ACCEL'" >&2; exit 1 ;;
               esac
           fi
-          "${as_user[@]}" env "${accel[@]}" make ${{ matrix.target }}
+          # The suites run side by side (D-189): -k so one failure does not hide the
+          # others, -Otarget so each suite's output stays in one piece. A TCG run stays
+          # serial: its times are what the QEMU deadlines are derived from (D-081).
+          parallel=(-j"$(nproc)" -k -Otarget)
+          if [ "$REQUESTED_ACCEL" = tcg ] && [ "${{ matrix.target }}" = run-tests ]; then
+              parallel=(-k)
+          fi
+          "${as_user[@]}" env "${accel[@]}" make "${parallel[@]}" ${{ matrix.target }}
 
       - name: Upload reports and logs
         if: always()

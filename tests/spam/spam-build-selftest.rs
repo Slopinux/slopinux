@@ -181,7 +181,7 @@ fn mount(source: &str, target: &str, fstype: &str, flags: u64) -> Result<(), Str
 }
 
 fn children(path: &str) -> Vec<String> {
-    spam::fs::Fd(ffi::AT_FDCWD).dir(path).and_then(|d| d.children()).unwrap_or_default()
+    spam::fs::Fd(ffi::AT_FDCWD).dir(path).and_then(|d| d.children(".")).unwrap_or_default()
 }
 
 /// Moves the root from the initramfs onto a tmpfs (pivot_root(2) refuses the

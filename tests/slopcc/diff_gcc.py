@@ -83,7 +83,11 @@ def compile_commands(suffixes=(".c",)):
     stamps = sorted(set(stamp.findall(db.stdout.decode("utf-8", "replace"))))
     if not stamps:
         raise SystemExit("slopcc-diff: FAIL: make -pq lists no ELF-audit stamps under %s" % BUILD)
-    dry = subprocess.run([MAKE, "-n", "-B"] + stamps, cwd=ROOT,
+    # These recipes do not have individual audit stamps. Only inspect the
+    # commands; no optional Rust inputs are needed for preprocessing.
+    extra = [os.path.join(BUILD, "bin/thread-fault"),
+             os.path.join(BUILD, "obj/tests/rust/native-init.o"), "rust-std-guest"]
+    dry = subprocess.run([MAKE, "-n", "-B"] + stamps + extra, cwd=ROOT,
                          env=make_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          timeout=TIMEOUT)
     if dry.returncode != 0:
@@ -92,6 +96,9 @@ def compile_commands(suffixes=(".c",)):
     text = dry.stdout.decode("utf-8", "replace").replace("\\\n", " ")
     cmds = []
     for line in text.splitlines():
+        # Guest and test rules also use `-c source.c -o object`.
+        if " -c " in line and ".c -o " in line:
+            line = line.rsplit(" -o ", 1)[0]
         if " -c " not in line or not line.rstrip().endswith(suffixes):
             continue
         words = shlex.split(line)

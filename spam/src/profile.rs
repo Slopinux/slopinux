@@ -7,8 +7,9 @@
 //! Create and remove each have one commit point, a rename inside `profiles/`:
 //! a staged `.create-HEX` directory becomes `NAME`, and a removed `NAME`
 //! becomes `.removed-NAME-HEX`. Nothing is deleted recursively; a removed
-//! profile's data stays on disk until cleanup exists (#12). Names starting with
-//! `.` are such staging or retired directories and are never profiles.
+//! profile's data stays on disk, and no command removes it (`spam clean` removes
+//! only old listed generations; D-131). Names starting with `.` are such staging
+//! or retired directories and are never profiles.
 use crate::{
     fs::{self, Error, Fd, Result},
     scope::{self, Target},
@@ -51,9 +52,10 @@ pub fn list(target: &Target) -> Result<Vec<Summary>> {
                 } else {
                     Some(store::lock(&root, false)?)
                 };
+                let shown = format!("{}/profiles", target.shown_state());
                 let profiles = root.managed_dir("profiles", false, target.policy())?;
                 let mut names = Vec::new();
-                for name in profiles.children()? {
+                for name in profiles.children(&shown)? {
                     if name.starts_with('.') {
                         continue;
                     }

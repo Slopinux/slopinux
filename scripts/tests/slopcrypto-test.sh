@@ -89,6 +89,7 @@ branch_table='
     poly1305.o   block                 0         helper  -
     poly1305.o   carry_all             0         helper  -
     poly1305.o   store_le32            0         helper  -
+    errno.o      __errno_location      0         main    -
     p256.o       slop_p256_public_key  5         root    ec_curve_init,memcpy,memset,slop_wipe
     p256.o       slop_p256_ecdh        6         root    ec_curve_init,ec_point_decode,memcpy,memset,slop_wipe
     p256.o       check_private_key     0         main    slop_wipe
@@ -220,10 +221,14 @@ END {
 }
 '
 
-obj=$BUILD/obj/slopcrypto/src
 scan=$LOGS/slopcrypto-branches-$stamp.txt
 : >"$scan"
 for object in $(printf '%s\n' "$branch_table" | awk 'NF == 5 { print $1 }' | sort -u); do
+    # D-155: the P-256 error paths call the actual sloplibc TLS accessor.
+    case "$object" in
+        errno.o) obj=$BUILD/obj/sloplibc/src ;;
+        *)       obj=$BUILD/obj/slopcrypto/src ;;
+    esac
     if [ ! -f "$obj/$object" ]; then
         fail "missing object $obj/$object"
         continue
