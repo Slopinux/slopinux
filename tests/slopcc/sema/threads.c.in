@@ -1,6 +1,6 @@
-/* The thread features of D-200 analysed: objects of thread storage duration, atomic
- * objects read and assigned, the type-generic __atomic_* builtins, the thread pointer, a
- * trap and file-scope asm. */
+/* The thread features of D-200 analysed: thread-local objects, atomic objects read and
+ * assigned, the type-generic __atomic_* builtins (also on volatile and const objects: the
+ * values have the unqualified type), the thread pointer, a trap and file-scope asm. */
 __asm__(".globl tls_index\n" "tls_index = 0");
 typedef unsigned long uintptr_t;
 typedef _Atomic int atomic_int;
@@ -68,4 +68,16 @@ int literals(int x)
     *p = (_Atomic short)x;
     (_Atomic long){ 1 } = x;
     return _Generic(0, int: guard) + (_Atomic unsigned char){ 2 } + *p;
+}
+
+int qualified(volatile int *flag, const long *limit, char *volatile *next)
+{
+    int seen = 0;
+    long most = __atomic_load_n(limit, 0);
+
+    __atomic_store_n(flag, 1L, 3);
+    __atomic_exchange_n(next, __atomic_load_n(next, 2) + 1, 4);
+    if (__atomic_compare_exchange_n(flag, &seen, 2, 0, 2, 0))
+        return __atomic_add_fetch(flag, most, 0);
+    return __atomic_load_n(flag, 2) - __atomic_sub_fetch(flag, 1, 3);
 }

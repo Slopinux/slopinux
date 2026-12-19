@@ -77,11 +77,12 @@ AWAITING = [
     (r"^not supported yet: (?:__ATOMIC_(?:CONSUME|SEQ_CST) in a call to '__atomic_\w+'$|"
      r"a weak '__atomic_compare_exchange_n'$)",
      "an __atomic_* memory order or a weak exchange that no source uses (D-200)"),
-    (r"^argument 1 of '__atomic_\w+' is not a pointer to .*\(has 'pointer to (?:"
-     r"(?:const|volatile|_Atomic) .*|_Bool|enum .*|(?:unsigned )?__int128)'\)$|"
-     r"^argument 1 of '__atomic_(?:add|sub)_fetch' is .*\(has 'pointer to pointer to .*'\)$",
-     "an __atomic_* object that is qualified, a _Bool, an enum or an __int128, or a "
-     "pointer to add to (D-200)"),
+    (r"^argument 1 of '__atomic_\w+' is not a pointer to .*\(has 'pointer to (?:const |volatile )*"
+     r"(?:_Atomic .*|_Bool|enum .*|(?:unsigned )?__int128)'\)$|"
+     r"^argument 1 of '__atomic_(?:add|sub)_fetch' is .*\(has 'pointer to (?:volatile )?pointer "
+     r"to .*'\)$",
+     "an __atomic_* object that is _Atomic, a _Bool, an enum or an __int128, or a pointer "
+     "to add to (D-200)"),
     (r"^incompatible pointer types converting argument [23] of '__atomic_\w+' to ('[^']*') "
      r"from (?!\1)|"
      r"^incompatible types converting argument [23] of '__atomic_\w+' to (?:'pointer to [^']*' "
