@@ -2834,7 +2834,7 @@ relaxed one: both are the same `mov`.
 ### Real sources
 
 On 2026-12-19, with `main`'s thread library merged: **362 runs, 362 compiled and assembled
-(2,183,706 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
+(2,183,779 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
 
 `slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
 `main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the

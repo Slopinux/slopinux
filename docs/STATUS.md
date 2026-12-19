@@ -10,11 +10,12 @@ a function; every C source of Slopinux compiles again (docs/slopcc/README.md §1
 builtins"; six choices await the owners, D-144 items 23-28). PASS in the
 `slopinux-dev:latest` container: `slopcc-codegen-sources` (362 runs, all compiled),
 `slopcc-run-test` (30 programs, 475 checks; new `atomics`, `trap`, `threadabi`),
-`slopcc-codegen-test` (369 checks), `slopcc-abi-matrix` (795 signatures),
+`slopcc-codegen-test` (459 checks), `slopcc-abi-matrix` (795 signatures),
 `slopcc-sema-test` (804 checks), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
 10,000 of seed 14 one differed, program 643's atomic section: GCC `-O2` reads the operand of
-`__atomic_add_fetch(&c, c, ...)` again after the `lock xadd`, README §14, so the generator
-no longer lets it, its unit of 100 passes and the whole run is CI's),
+`__atomic_add_fetch(&c, c, ...)` again after the `lock xadd`, at every width, README §14, so
+the generator reads that operand as `volatile`; the whole run then passed in CI, and 800
+programs of seed 21 here with GCC's `-frounding-math`),
 `decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. A probe outside
 the suites: libc-test with all 68 C sources of sloplibc and all its 24 parts compiled by
 slopcc, the thread tests among them, gives under `qemu-x86_64` exactly the output of the GCC
