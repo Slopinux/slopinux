@@ -348,6 +348,7 @@ static _Thread_local const int tconst = 3;
 static _Thread_local const int tcz;
 extern _Thread_local int text;
 static _Thread_local struct mem { long a; int c, b[2]; } tmem;
+static _Thread_local struct far { char pad[5000]; int c, b[3]; } tfar;
 static _Thread_local _Atomic char tatom;
 _Atomic int atom;
 int tl1(void) { return tdef + tconst + tcz; }
@@ -356,6 +357,10 @@ void tl3(int x) { tmem.c = x; }
 int *tl4(void) { return &text; }
 int *tl5(void) { return tmem.b; }
 void tl6(const struct mem *p) { tmem = *p; }
+int tl7(void) { return tfar.c; }
+void tl8(int x) { tfar.c = x; }
+int *tl9(void) { return &tfar.c; }
+int *tl10(void) { return tfar.b; }
 int at1(void) { return atom; }
 void at2(int x) { atom = x; }
 void at3(int x) { tatom = x; }
@@ -382,6 +387,52 @@ def section_of(text, name):
         elif line == name + ":":
             return sec
     return None
+
+
+# C type, xchg with the register that holds a value of its width
+ATOMIC_WIDTHS = [("char", "xchgb", "%al"), ("unsigned short", "xchgw", "%ax"),
+                 ("int", "xchgl", "%eax"), ("long", "xchgq", "%rax")]
+# how the object is reached: parameters besides the value, lvalue, memory operand (%d:
+# the size of the type, which is also the offset of member m)
+ATOMIC_LVALUES = [("named", "", "o%d", r"o%d\(%%rip\)"),
+                  ("tls", "", "t%d", r"%%fs:t%d@tpoff"),
+                  ("member", "", "s%d.m", r"s%d\+%d\(%%rip\)"),
+                  ("pointer", "_Atomic T *p, ", "*p", r"\(%%rcx\)"),
+                  ("arrow", "struct s%d *p, ", "p->m", r"%d\(%%rcx\)"),
+                  ("element", "_Atomic T *p, long i, ", "p[i]", r"\(%%rcx\)"),
+                  ("array", "long i, ", "a%d[i]", r"\(%%rcx\)"),
+                  ("members", "struct s%d *p, long i, ", "p[i].m", r"%d\(%%rcx\)")]
+
+
+def atomic_stores(binary, d):
+    """An `=` to an atomic object is one xchg with memory, whatever the width and however
+    the object is reached (D-200, D-140 item 25). The run tests cannot show it: only the
+    store-buffering test of run/threads depends on it, for one width and one form."""
+    b = os.path.basename(binary)
+    src, out = os.path.join(d, "stores.c"), os.path.join(d, "stores.s")
+    lines, cases = [], []
+
+    def fill(s):
+        return s % ((n,) * len(re.findall("(?<!%)%d", s)))
+
+    for n, (t, mn, reg) in zip((1, 2, 4, 8), ATOMIC_WIDTHS):
+        lines.append("_Atomic %s o%d, a%d[4]; _Thread_local _Atomic %s t%d;" % (t, n, n, t, n))
+        lines.append("struct s%d { %s before; _Atomic %s m; } s%d;" % (n, t, t, n))
+        for form, params, lv, mem in ATOMIC_LVALUES:
+            name = "%s%d" % (form, n)
+            lines.append("void %s(%s%s v) { %s = v; }" %
+                         (name, fill(params.replace("T", t)), t, fill(lv)))
+            cases.append((name, mn, reg, fill(mem)))
+    write(src, "\n".join(lines) + "\n")
+    rc, o, e = run([binary, "-S", "-o", out, src])
+    if not check(rc == 0 and o == "" and e == "", "%s atomic stores: compiled" % b, e):
+        return
+    t = read(out)
+    for name, mn, reg, mem in cases:
+        body = asm_body(t, name)
+        stores = re.findall(r"^\t(\S+)\t(%%\w+), %s$" % mem, body, re.M)
+        check(stores == [(mn, reg)], "%s atomic stores: %s is one %s" % (b, name, mn),
+              repr(stores) + "\n" + body)
 
 
 def choices(binary, d):
@@ -450,6 +501,10 @@ def choices(binary, d):
                        ("tl4", tp + "text@tpoff, %rax\n"),
                        ("tl5", tp + "tmem@tpoff+12, %rax\n"),
                        ("tl6", "\tmovq\t%fs:0, %rdi\n\taddq\t$tmem@tpoff, %rdi\n"),
+                       ("tl7", "\tmovl\t%fs:tfar@tpoff+5000, %eax\n"),
+                       ("tl8", "\tmovl\t%eax, %fs:tfar@tpoff+5000\n"),
+                       ("tl9", tp + "tfar@tpoff+5000, %rax\n"),
+                       ("tl10", tp + "tfar@tpoff+5004, %rax\n"),
                        ("at1", "\tmovl\tatom(%rip), %eax\n"),
                        ("at2", "\txchgl\t%eax, atom(%rip)\n"),
                        ("at3", "\txchgb\t%al, %fs:tatom@tpoff\n"),
@@ -496,6 +551,7 @@ def main():
         refused(b, d, cases)
         generated(b, d)
         choices(b, d)
+        atomic_stores(b, d)
     if failures:
         print("slopcc-codegen-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
