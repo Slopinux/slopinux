@@ -680,6 +680,8 @@ def desktop_test(console, qmp, width, height):
     check("SlopFiles Down moves the selection",
           snapshot(COUNTER, [(x-172, y-10, (8,127,133)), (x-172, y-32, (11,22,43))]))
     key("backspace")
+    check("SlopFiles first Backspace returns to /etc with Up still enabled",
+          snapshot(COUNTER, [(x-172, y-32, (8,127,133)), (x-170, y-67, (52,73,104))]))
     key("backspace")
     check("SlopFiles disables Up at root", snapshot(COUNTER, [(x-170, y-67, (100,116,139))]))
     key("esc")
