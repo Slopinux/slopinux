@@ -283,6 +283,7 @@ int as_numeric_label_ref(struct as *as, const char *p, size_t len, struct as_sym
 int as_directive(struct as *as, const char *name, size_t len, const char *args);
 int as_parse_string(struct as *as, const char **p, struct as_bytes *out);
 int as_lcomm_finish(struct as *as);
+int as_merge_finish(struct as *as);
 
 /* asinsn.c */
 int as_instruction(struct as *as, const char *mnem, size_t len, const char *args);

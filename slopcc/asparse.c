@@ -270,8 +270,8 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
     }
     if (as->stop)
         return -1;
-    if (finish_numeric(as) < 0 || as_lcomm_finish(as) < 0 || as_check_symbols(as) < 0 ||
-        as->errors)
+    if (finish_numeric(as) < 0 || as_lcomm_finish(as) < 0 || as_merge_finish(as) < 0 ||
+        as_check_symbols(as) < 0 || as->errors)
         return -1;
     return as_layout(as);
 }

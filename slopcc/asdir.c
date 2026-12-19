@@ -1021,6 +1021,29 @@ int as_lcomm_finish(struct as *as)
     return 0;
 }
 
+/* GNU as pads a mergeable section at its end, as .balign would, to the largest power of 2
+ * that divides its entry size; the alignment of the section stays. */
+int as_merge_finish(struct as *as)
+{
+    size_t i;
+
+    for (i = 0; i < as->secs.count; i++) {
+        struct as_sec *sec = as_sec(as, (uint32_t)i);
+        uint64_t align = sec->align;
+        unsigned p2 = 0;
+
+        if (sec->entsize == 0)
+            continue;
+        while (((sec->entsize >> p2) & 1u) == 0)
+            p2++;
+        as->cur = (uint32_t)i;
+        if (align_to(as, p2, -1, 0) < 0)
+            return -1;
+        sec->align = align;
+    }
+    return 0;
+}
+
 static int file_directive(struct as *as, const char *p)
 {
     struct as_bytes b;
