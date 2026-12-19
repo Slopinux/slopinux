@@ -20,7 +20,8 @@
  *     addr .Lstr0+0
  *
  * Block numbers are the labels the assembly uses (.LB3). Memory operands are
- * [slotN+OFF], [SYMBOL+OFF] or [vN+OFF], OFF signed.
+ * [slotN+OFF], [SYMBOL+OFF], [SYMBOL@tpoff+OFF] (a thread-local object) or [vN+OFF],
+ * OFF signed. A read or `=` of an atomic object is `load.4s seq_cst`, `store.4 seq_cst`.
  */
 
 #include <stdio.h>
@@ -64,9 +65,17 @@ static void mem(struct cg *g, const struct ir_mem *m)
 {
     switch (m->base) {
     case MB_FRAME: out_fmt(g, "[slot%u%+lld]", m->v, (long long)m->off); break;
-    case MB_SYMBOL: out_fmt(g, "[%s%+lld]", m->sym->name, (long long)m->off); break;
+    case MB_SYMBOL:
+        out_fmt(g, "[%s%s%+lld]", m->sym->name, m->sym->is_tls ? "@tpoff" : "",
+                (long long)m->off);
+        break;
     default: out_fmt(g, "[v%u%+lld]", m->v, (long long)m->off); break;
     }
+}
+
+static const char *order_name(int order)
+{
+    return order == MO_SEQ_CST ? " seq_cst" : "";
 }
 
 static void dst(struct cg *g, const struct ir_func *f, unsigned v)
@@ -107,14 +116,15 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         return;
     case IR_LOAD:
         dst(g, f, i->dst);
-        out_fmt(g, "load.%u%s%s ", (unsigned)i->size,
+        out_fmt(g, "load.%u%s%s%s ", (unsigned)i->size,
                 i->size < 8 && !IT_FLOATING(i->type) ? (i->sign ? "s" : "z") : "",
-                i->is_volatile ? " volatile" : "");
+                i->is_volatile ? " volatile" : "", order_name(i->order));
         mem(g, &i->mem);
         out_str(g, "\n");
         return;
     case IR_STORE:
-        out_fmt(g, "store.%u%s ", (unsigned)i->size, i->is_volatile ? " volatile" : "");
+        out_fmt(g, "store.%u%s%s ", (unsigned)i->size, i->is_volatile ? " volatile" : "",
+                order_name(i->order));
         mem(g, &i->mem);
         out_fmt(g, ", v%u\n", i->a);
         return;
@@ -267,7 +277,8 @@ void dump_function(struct cg *g, struct ir_func *f)
 
 void dump_data(struct cg *g, const struct ir_data *d)
 {
-    static const char *const sec[] = { ".text", ".data", ".rodata", ".bss" };
+    static const char *const sec[] = { ".text", ".data", ".rodata", ".bss", ".tdata",
+                                       ".tbss" };
     const struct ir_item *it;
 
     out_fmt(g, "data %s%s %s size %llu align %llu\n", d->sym->name, d->global ? " [global]" : "",

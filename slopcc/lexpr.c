@@ -945,8 +945,10 @@ void lower_effect(struct cg *g, struct node *e)
         (void)lower_assign(g, e);
         return;
     case N_IDENT: case N_STRING: case N_SIZEOF_EXPR: case N_SIZEOF_TYPE: case N_ALIGNOF:
-        /* nothing to evaluate, unless a volatile object is read (C17 5.1.2.3p2) */
-        if (e->kind != N_IDENT || e->ety == NULL || !(e->ety->quals & Q_VOLATILE) ||
+        /* nothing to evaluate, unless a volatile (C17 5.1.2.3p2) or atomic object is
+         * read */
+        if (e->kind != N_IDENT || e->ety == NULL ||
+            !(e->ety->quals & (Q_VOLATILE | Q_ATOMIC)) ||
             !is_scalar(e->ety))
             return;
         break;

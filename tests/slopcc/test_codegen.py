@@ -358,6 +358,24 @@ void cpn(void *d, const void *s, unsigned long n) { __builtin_memcpy(d, s, n); }
 struct s16 { char c[16]; }; struct s17 { char c[17]; };
 void sc16(struct s16 *d, struct s16 *s) { *d = *s; }
 void sc17(struct s17 *d, struct s17 *s) { *d = *s; }
+_Thread_local int tdef = 4;
+static _Thread_local const int tconst = 3;
+static _Thread_local const int tcz;
+extern _Thread_local int text;
+static _Thread_local struct mem { long a; int c, b[2]; } tmem;
+static _Thread_local _Atomic char tatom;
+_Atomic int atom;
+int tl1(void) { return tdef + tconst + tcz; }
+int tl2(void) { return text; }
+void tl3(int x) { tmem.c = x; }
+int *tl4(void) { return &text; }
+int *tl5(void) { return tmem.b; }
+void tl6(const struct mem *p) { tmem = *p; }
+int at1(void) { return atom; }
+void at2(int x) { atom = x; }
+void at3(int x) { tatom = x; }
+int at4(void) { _Atomic int l = 5; return l; }
+void at5(void) { atom; }
 """
 
 
@@ -480,6 +498,34 @@ def choices(binary, d):
           and "rep movsb" in sc17,
           "%s choices: a structure copy of up to 16 bytes is loads and stores, above that "
           "rep movsb" % b, sc16 + sc17)
+    # thread-local objects: local-exec for every one, also external ones (D-200)
+    tp = "\tmovq\t%fs:0, %rax\n\taddq\t$"
+    for name, text in (("tl1", "\tmovl\t%fs:tdef@tpoff, %eax\n"),
+                       ("tl2", "\tmovl\t%fs:text@tpoff, %eax\n"),
+                       ("tl3", "%eax, %fs:tmem@tpoff+8\n"),
+                       ("tl4", tp + "text@tpoff, %rax\n"),
+                       ("tl5", tp + "tmem@tpoff+12, %rax\n"),
+                       ("tl6", "\tmovq\t%fs:0, %rdi\n\taddq\t$tmem@tpoff, %rdi\n"),
+                       ("at1", "\tmovl\tatom(%rip), %eax\n"),
+                       ("at2", "\txchgl\t%eax, atom(%rip)\n"),
+                       ("at3", "\txchgb\t%al, %fs:tatom@tpoff\n"),
+                       ("at4", "\tmovl\t$5, -16(%rbp)\n"),
+                       ("at5", "\tmovl\tatom(%rip), %eax\n")):
+        check(text in asm_body(t, name), "%s threads: %s has %s" % (b, name, repr(text)),
+              asm_body(t, name))
+    check("xchg" not in asm_body(t, "at1") and "xchg" not in asm_body(t, "at4"),
+          "%s threads: neither a read nor an initialization is an xchg" % b)
+    want = {"tdef": "tdata", "tconst": "tdata", "tmem": "tbss", "tcz": "tbss", "tatom": "tbss"}
+    got = {n: section_of(t, n) for n in want}
+    check(got == want, "%s threads: sections of thread-local objects" % b, repr(got))
+    check('\t.section\t.tdata,"awT",@progbits\n' in t and
+          '\t.section\t.tbss,"awT",@nobits\n' in t and "gottpoff" not in t,
+          "%s threads: section flags, and no initial-exec access" % b)
+    rc, o, e = run(["readelf", "-sW", out + ".o"]) if run([AS, "--64", "-o", out + ".o", out])[
+        0] == 0 else (1, "", "as failed")
+    kinds = {l.split()[7]: l.split()[3] for l in o.split("\n") if len(l.split()) == 8}
+    check(rc == 0 and all(kinds.get(n) == "TLS" for n in ("tdef", "text", "tmem", "tatom")),
+          "%s threads: the symbols are STT_TLS, also the undefined one" % b, o + e)
     # -o - names a file called "-", not standard output
     dash = os.path.join(d, "-")
     rc, o, e = run([binary, "-S", "-o", "-", "choices.c"], cwd=os.path.join(ROOT, d))

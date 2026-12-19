@@ -13,7 +13,8 @@
  *    declarators with pointers, arrays and functions, functions with every kind of
  *    statement, expressions of every operator with casts, sizeof, compound literals,
  *    _Generic, initializers with designators, labels, the GCC attributes, builtins
- *    and asm; one in four is then damaged by deleting, repeating or inserting tokens;
+ *    and asm, the thread features (_Thread_local, _Atomic, __atomic_*, file-scope
+ *    asm); one in four is then damaged by deleting, repeating or inserting tokens;
  *  - token soup built from C fragments (keywords, punctuators, typedef names,
  *    constants of every kind, broken constants and literals, unbalanced brackets),
  *    and one in ten inputs a single recursive construct (each of the parser's, see
@@ -172,6 +173,34 @@ static void gen_type(unsigned depth)
         gen_abstract(depth);
 }
 
+/* an __atomic_* call (D-200) */
+static void gen_atomic(unsigned depth)
+{
+    static const char *const order[] = { "0", "2", "3", "__ATOMIC_ACQ_REL" };
+    static const char *const call[] = {
+        "__atomic_load_n(&", "__atomic_store_n(&", "__atomic_exchange_n(&",
+        "__atomic_add_fetch(&", "__atomic_sub_fetch(&", "__atomic_compare_exchange_n(&"
+    };
+    size_t which = below(sizeof call / sizeof call[0]);
+
+    emit(call[which]);
+    emit(PICK(names));
+    if (which == 5)
+        emit(", &a");
+    if (which != 0) {
+        emit(", ");
+        if (depth > 6)
+            emit("1");
+        else
+            gen_expr(depth + 2);
+    }
+    if (which == 5)
+        emit(", 0, 2");
+    emit(", ");
+    emit(PICK(order));
+    emit(")");
+}
+
 static void gen_primary(unsigned depth)
 {
     switch (below(9)) {
@@ -196,11 +225,13 @@ static void gen_primary(unsigned depth)
         emit(" }");
         break;
     default:
-        switch (below(5)) {
+        switch (below(7)) {
         case 0: emit("__builtin_huge_vall()"); break;
         case 1: emit("__builtin_offsetof(struct S, m.n[1])"); break;
         case 2: emit("__builtin_va_arg(ap, int *)"); break;
         case 3: emit("__builtin_clzl(x)"); break;
+        case 4: gen_atomic(depth); break;
+        case 5: emit("__builtin_thread_pointer()"); break;
         default: emit("__builtin_add_overflow(a, b, &c)"); break;
         }
         break;
@@ -305,7 +336,7 @@ static void gen_static_assert(unsigned depth)
 
 static void gen_declaration(unsigned depth, int file_scope)
 {
-    switch (below(9)) {
+    switch (below(10)) {
     case 0:
         emit("typedef ");
         gen_type(depth + 1);
@@ -330,13 +361,24 @@ static void gen_declaration(unsigned depth, int file_scope)
             return;
         }
         break;
+    case 5:
+        if (file_scope) {
+            emit(below(2) ? "__asm__(\"nop\");\n" : "__asm__(\".balign 8\\n\" \"nop\");\n");
+            return;
+        }
+        break;
     default:
         break;
     }
-    if (below(4) == 0)
+    if (below(4) == 0) {
         emit(below(2) ? "static " : "extern ");
+        if (below(2))
+            emit("_Thread_local ");
+    }
     if (below(5) == 0)
         emit("const ");
+    if (below(5) == 0)
+        emit("_Atomic ");
     gen_type(depth + 1);
     emit(" ");
     gen_declarator(depth + 1);
@@ -454,7 +496,8 @@ static const char *const frags[] = {
     "do", "for", "switch", "case", "default", "break", "continue", "return", "goto",
     "__attribute__", "((", "))", "noreturn", "format", "__asm__", "__int128",
     "__builtin_va_list", "__builtin_va_arg", "__builtin_offsetof", "__builtin_nan",
-    "__builtin_foo", "__func__", "T", "U", "x", "y", "f", "S", "(", ")", "(", ")", "[",
+    "__builtin_foo", "__func__", "__atomic_load_n", "__atomic_compare_exchange_n",
+    "__builtin_trap", "T", "U", "x", "y", "f", "S", "(", ")", "(", ")", "[",
     "]", "{", "}", "{", "}", ";", ";", ",", ":", "?", "...", ".", "->", "*", "&", "+",
     "-", "!", "~", "/", "%", "<<", ">>", "<", ">", "==", "=", "+=", "&&", "||", "++",
     "--", "0", "1", "08", "0x", "1lul", "99999999999999999999", "1e", "0x1p", "1.5f",
@@ -742,11 +785,12 @@ static double seconds(void)
 
 /*
  * Well-formed standard C17 (no GCC extensions): typedef names hidden and redeclared in
- * inner blocks, every statement kind, labels, int expressions over declared lvalues.
+ * inner blocks, _Atomic and _Thread_local objects read and assigned, every statement
+ * kind, labels, int expressions over declared lvalues.
  * slopcc must accept every one (parser and semantic analysis), and every SAVE_EVERY-th
- * is written to WORKDIR/gcc for
- * tests/slopcc/fuzz_gcc_check.py, which requires `gcc -std=c17 -pedantic-errors` to
- * accept it too, so that a wrong acceptance by slopcc is found.
+ * is written to WORKDIR/gcc for tests/slopcc/fuzz_gcc_check.py, which requires `gcc
+ * -std=c17 -pedantic-errors` to accept it too, so that a wrong acceptance by slopcc is
+ * found.
  */
 #define SAVE_EVERY 4
 #define MAX_VARS 64
@@ -758,14 +802,18 @@ static char var_names[MAX_VARS][16];
 
 static void v_expr(unsigned depth);
 
-static void v_lvalue(void)
+/* An int lvalue; an atomic one only if `atomic`: semantic analysis refuses a compound
+ * assignment to it (D-200). */
+static void v_lvalue(int atomic)
 {
-    static const char *const globals[] = { "ga", "gb", "garr[1]", "gs.m", "gs.n[0]", "*gp" };
+    static const char *const globals[] = { "ga", "gb", "garr[1]", "gs.m", "gs.n[0]", "*gp",
+                                          "gtl", "gat", "gsa.state" };
+    size_t n = sizeof globals / sizeof globals[0];
 
     if (nvars != 0 && below(2))
         emit(vars[below(nvars)]);
     else
-        emit(PICK(globals));
+        emit(globals[below(atomic ? n : n - 2)]);
 }
 
 static void v_expr(unsigned depth)
@@ -777,7 +825,7 @@ static void v_expr(unsigned depth)
 
     if (depth > 4) {
         if (below(2))
-            v_lvalue();
+            v_lvalue(1);
         else
             emitf("%lu", (unsigned long)below(1000));
         return;
@@ -805,7 +853,7 @@ static void v_expr(unsigned depth)
     case 11: emit("(int){ "); v_expr(depth + 1); emit(" }"); break;
     case 12: emit("(EA + EC)"); break;
     case 13: emit(t_hidden ? "(int)_Alignof(int)" : "(int)_Alignof(T)"); break;
-    case 14: emit("("); v_lvalue(); emit(" = "); v_expr(depth + 1); emit(")"); break;
+    case 14: emit("("); v_lvalue(1); emit(" = "); v_expr(depth + 1); emit(")"); break;
     default: emit("(("); v_expr(depth + 1); emit("), "); v_expr(depth + 1); emit(")"); break;
     }
 }
@@ -848,7 +896,7 @@ static void v_block(unsigned depth)
 static void v_stmt(unsigned depth)
 {
     if (depth > 4) {
-        v_lvalue();
+        v_lvalue(0);
         emit(" += 1;\n");
         return;
     }
@@ -884,12 +932,15 @@ static void v_stmt(unsigned depth)
     case 8: emit("{ TP q = &ga; T *r = q; (void)r; }\n"); break;
     case 9: emit("(void)("); v_expr(1); emit(");\n"); break;
     case 10: emit("{ struct S t = { 1, { 2, 3 }, 0 }; t.m = "); v_expr(2); emit("; }\n"); break;
-    default:
-        v_lvalue();
-        emit(below(2) ? " = " : " += ");
+    default: {
+        int compound = (int)below(2);
+
+        v_lvalue(!compound);
+        emit(compound ? " += " : " = ");
         v_expr(1);
         emit(";\n");
         break;
+    }
     }
 }
 
@@ -901,6 +952,8 @@ static void valid_program(void)
     label_no = 0;
     emit("typedef int T;\ntypedef T *TP;\nstruct S { int m; int n[2]; struct S *next; };\n"
          "enum E { EA, EB = 2, EC };\nint ga, gb, garr[4], *gp = &ga;\nstruct S gs;\n"
+         "static _Atomic int gat;\nstruct SA { int m; _Atomic enum E state; } gsa;\n"
+         "static _Thread_local int gtl = 1;\n"
          "int gf(int u, int v) { return u + v; }\n");
     for (i = 0; i < n; i++) {
         nvars = 0;

@@ -1175,3 +1175,247 @@ static struct { unsigned b : 1; } s2 = { (0, 0.5) };
 >>>
 FILE:1: error: division by zero in a constant expression
 FILE:2: error: comma operator in a constant expression (C17 6.6p3)
+### atomic-types
+typedef int A[2];
+typedef int F(void);
+_Atomic A a;
+_Atomic F f;
+struct s { _Atomic int b : 3; _Atomic unsigned : 2; };
+_Atomic float fl;
+_Atomic __int128 q;
+_Atomic struct t { int a; } st;
+typedef int *P;
+_Atomic P p;
+_Atomic void *v;
+_Atomic long double *ld[2];
+unsigned long n = sizeof(_Atomic double);
+>>>
+FILE:3: error: _Atomic applied to an array type (C17 6.7.3p3)
+FILE:4: error: _Atomic applied to a function type (C17 6.7.3p3)
+FILE:5: error: bit-field 'b' has the atomic type '_Atomic int' (C17 6.7.2.1p5)
+FILE:5: error: bit-field has the atomic type '_Atomic unsigned int' (C17 6.7.2.1p5)
+FILE:6: error: not supported yet: the type '_Atomic float' (only integers of at most 8 bytes may be _Atomic)
+FILE:7: error: not supported yet: the type '_Atomic __int128' (only integers of at most 8 bytes may be _Atomic)
+FILE:8: error: not supported yet: the type '_Atomic struct t@8' (only integers of at most 8 bytes may be _Atomic)
+FILE:10: error: not supported yet: the type '_Atomic P@9' (only integers of at most 8 bytes may be _Atomic)
+FILE:11: error: not supported yet: the type '_Atomic void' (only integers of at most 8 bytes may be _Atomic)
+FILE:12: error: not supported yet: the type '_Atomic long double' (only integers of at most 8 bytes may be _Atomic)
+FILE:13: error: not supported yet: the type '_Atomic double' (only integers of at most 8 bytes may be _Atomic)
+### atomic-function-types
+int f(_Atomic int x);
+_Atomic int g(void);
+int h(int, _Atomic enum e { A } e);
+int k(a) _Atomic int a; { return a; }
+int ok(_Atomic int *p, _Atomic int a[2]);
+>>>
+FILE:1: error: not supported yet: an _Atomic parameter
+FILE:2: error: not supported yet: a function returning an _Atomic type
+FILE:3: error: not supported yet: an _Atomic parameter
+FILE:4: error: not supported yet: an _Atomic parameter
+### atomic-in-packed-struct
+struct __attribute__((packed)) a { char c; _Atomic int x; };
+struct b { char c; _Atomic int x __attribute__((packed)); };
+struct in { _Atomic int x[2]; };
+struct __attribute__((packed)) d { char c; struct in i[2]; };
+union __attribute__((packed)) u { char c; _Atomic short x; };
+struct __attribute__((packed)) f { int n; _Atomic int x[]; };
+struct __attribute__((packed)) ok { _Atomic int *p; };
+>>>
+FILE:1: error: not supported yet: an _Atomic object in a packed struct or member
+FILE:2: error: not supported yet: an _Atomic object in a packed struct or member
+FILE:4: error: not supported yet: an _Atomic object in a packed struct or member
+FILE:5: error: not supported yet: an _Atomic object in a packed struct or member
+FILE:6: error: not supported yet: an _Atomic object in a packed struct or member
+### atomic-read-modify-write
+_Atomic int a;
+struct s { _Atomic unsigned char c; } s;
+void f(struct s *p) { a++; --a; p->c--; a += 1; s.c |= 2; a <<= 1; a = a + 1; }
+>>>
+FILE:3: error: not supported yet: '++' on an _Atomic object
+FILE:3: error: not supported yet: '--' on an _Atomic object
+FILE:3: error: not supported yet: '--' on an _Atomic object
+FILE:3: error: not supported yet: a compound assignment to an _Atomic object
+FILE:3: error: not supported yet: a compound assignment to an _Atomic object
+FILE:3: error: not supported yet: a compound assignment to an _Atomic object
+### atomic-asm-operands
+_Atomic int a;
+void f(void) {
+    __asm__ volatile("nop" : "=m"(a));
+    __asm__ volatile("nop" : "+r"(a) : "m"(a), "r"(a));
+    __asm__ volatile("nop" : : "r"(&a), "r"(a + 0));
+}
+>>>
+FILE:3: error: not supported yet: an _Atomic object as an asm operand
+FILE:4: error: not supported yet: an _Atomic object as an asm operand
+FILE:4: error: not supported yet: an _Atomic object as an asm operand
+FILE:4: error: not supported yet: an _Atomic object as an asm operand
+### atomic-pointers
+_Atomic int a, *pa;
+int b, *pb;
+void g(int *);
+void h(void) {
+    pb = &a;
+    pa = &b;
+    g(pa);
+    b = pa == pb;
+    b = pa - pb;
+    pb = b ? pa : pb;
+    pb = (int *)pa;
+}
+_Bool o = __builtin_add_overflow(1, 2, &a);
+_Atomic char s[4] = "abc";
+>>>
+FILE:5: error: incompatible pointer types assigning to 'pointer to int' from 'pointer to _Atomic int' (C17 6.5.16.1p1)
+FILE:6: error: incompatible pointer types assigning to 'pointer to _Atomic int' from 'pointer to int' (C17 6.5.16.1p1)
+FILE:7: error: incompatible pointer types passing argument 1 of 'pointer to int' from 'pointer to _Atomic int' (C17 6.5.16.1p1)
+FILE:8: error: invalid operands to binary == (have 'pointer to _Atomic int' and 'pointer to int')
+FILE:9: error: invalid operands to binary - (have 'pointer to _Atomic int' and 'pointer to int')
+FILE:10: error: type mismatch in conditional expression ('pointer to _Atomic int' and 'pointer to int', C17 6.5.15p3)
+FILE:13: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:14: error: cannot initialize an array of '_Atomic char' from a string literal (C17 6.7.9p14-15)
+### atomic-va-arg
+int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); return __builtin_va_arg(ap, _Atomic int); }
+>>>
+FILE:1: error: not supported yet: 'va_arg' of an _Atomic type
+### atomic-builtin-objects
+enum e { A } e;
+_Bool b;
+const int c = 1;
+volatile int v;
+_Atomic int a;
+double d;
+__int128 q;
+struct s { int i; } s;
+int *p;
+void f(void *vp, int i) {
+    __atomic_load_n(&e, 0);
+    __atomic_load_n(&b, 0);
+    __atomic_load_n(&c, 0);
+    __atomic_load_n(&v, 0);
+    __atomic_load_n(&a, 0);
+    __atomic_load_n(&d, 0);
+    __atomic_load_n(&q, 0);
+    __atomic_load_n(&s, 0);
+    __atomic_load_n(vp, 0);
+    __atomic_load_n(i, 0);
+    __atomic_load_n(f, 0);
+    __atomic_store_n(&b, 1, 0);
+    __atomic_exchange_n(&c, 1, 0);
+    __atomic_compare_exchange_n(&v, &i, 1, 0, 0, 0);
+    __atomic_add_fetch(&p, 1, 0);
+    __atomic_sub_fetch(&b, 1, 0);
+}
+>>>
+FILE:11: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to enum e@1')
+FILE:12: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+FILE:13: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:14: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile int')
+FILE:15: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:16: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to double')
+FILE:17: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to __int128')
+FILE:18: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to struct s@8')
+FILE:19: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to void')
+FILE:20: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'int')
+FILE:21: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to function(vp: pointer to void, i: int) returning void')
+FILE:22: error: argument 1 of '__atomic_store_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+FILE:23: error: argument 1 of '__atomic_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:24: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile int')
+FILE:25: error: argument 1 of '__atomic_add_fetch' is not a pointer to an unqualified object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to pointer to int')
+FILE:26: error: argument 1 of '__atomic_sub_fetch' is not a pointer to an unqualified object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+### atomic-builtin-values
+int i, *p;
+long l;
+const int c = 1;
+struct s { int i; } s;
+void f(void) {
+    __atomic_store_n(&i, p, 0);
+    __atomic_store_n(&p, &l, 0);
+    __atomic_store_n(&p, &c, 0);
+    __atomic_exchange_n(&p, 1, 0);
+    __atomic_add_fetch(&i, s, 0);
+    __atomic_compare_exchange_n(&i, &l, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, i, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, &i, p, 0, 0, 0);
+    i = __atomic_store_n(&i, 1, 0);
+}
+>>>
+FILE:6: error: incompatible types converting argument 2 of '__atomic_store_n' to 'int' from 'pointer to int' (C17 6.5.16.1p1)
+FILE:7: error: incompatible pointer types converting argument 2 of '__atomic_store_n' to 'pointer to int' from 'pointer to long' (C17 6.5.16.1p1)
+FILE:8: error: converting argument 2 of '__atomic_store_n' to 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:9: error: incompatible types converting argument 2 of '__atomic_exchange_n' to 'pointer to int' from 'int' (C17 6.5.16.1p1)
+FILE:10: error: incompatible types converting argument 2 of '__atomic_add_fetch' to 'int' from 'struct s@4' (C17 6.5.16.1p1)
+FILE:11: error: incompatible pointer types converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to long' (C17 6.5.16.1p1)
+FILE:12: error: incompatible types converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'int' (C17 6.5.16.1p1)
+FILE:13: error: incompatible types converting argument 3 of '__atomic_compare_exchange_n' to 'int' from 'pointer to int' (C17 6.5.16.1p1)
+FILE:14: error: incompatible types assigning to 'int' from 'void' (C17 6.5.16.1p1)
+### atomic-builtin-orders
+int i, e;
+double d;
+void f(int o) {
+    __atomic_load_n(&i, o);
+    __atomic_load_n(&i, d);
+    __atomic_load_n(&i, 6);
+    __atomic_load_n(&i, -1);
+    __atomic_load_n(&i, __ATOMIC_RELEASE);
+    __atomic_load_n(&i, __ATOMIC_ACQ_REL);
+    __atomic_load_n(&i, __ATOMIC_SEQ_CST);
+    __atomic_load_n(&i, __ATOMIC_CONSUME);
+    __atomic_store_n(&i, 1, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&i, 1, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&i, 1, __ATOMIC_SEQ_CST);
+    __atomic_exchange_n(&i, 1, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&i, 1, 1 / 0);
+    __atomic_compare_exchange_n(&i, &e, 1, 1, 2, 0);
+    __atomic_compare_exchange_n(&i, &e, 1, o, 2, 0);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, 5, 0);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, 4, 3);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, 4, 4);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, 0, 2);
+    __atomic_compare_exchange_n(&i, &e, 1, 0, 3, 2);
+}
+>>>
+FILE:4: error: argument 2 of '__atomic_load_n' is not an integer constant expression
+FILE:5: error: argument 2 of '__atomic_load_n' is not an integer constant expression
+FILE:6: error: argument 2 of '__atomic_load_n' is not a memory order (__ATOMIC_RELAXED to __ATOMIC_SEQ_CST)
+FILE:7: error: argument 2 of '__atomic_load_n' is not a memory order (__ATOMIC_RELAXED to __ATOMIC_SEQ_CST)
+FILE:8: error: memory order __ATOMIC_RELEASE is not valid for argument 2 of '__atomic_load_n'
+FILE:9: error: memory order __ATOMIC_ACQ_REL is not valid for argument 2 of '__atomic_load_n'
+FILE:10: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_load_n'
+FILE:11: error: not supported yet: __ATOMIC_CONSUME in a call to '__atomic_load_n'
+FILE:12: error: memory order __ATOMIC_ACQUIRE is not valid for argument 3 of '__atomic_store_n'
+FILE:13: error: memory order __ATOMIC_ACQ_REL is not valid for argument 3 of '__atomic_store_n'
+FILE:14: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_store_n'
+FILE:15: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_exchange_n'
+FILE:16: error: division by zero in a constant expression
+FILE:17: error: not supported yet: a weak '__atomic_compare_exchange_n'
+FILE:18: error: argument 4 of '__atomic_compare_exchange_n' is not an integer constant expression
+FILE:19: error: not supported yet: __ATOMIC_SEQ_CST in a call to '__atomic_compare_exchange_n'
+FILE:20: error: memory order __ATOMIC_RELEASE is not valid for argument 6 of '__atomic_compare_exchange_n'
+FILE:21: error: memory order __ATOMIC_ACQ_REL is not valid for argument 6 of '__atomic_compare_exchange_n'
+FILE:22: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+FILE:23: error: the failure memory order of '__atomic_compare_exchange_n' is stronger than the success order
+### thread-builtins-and-asm
+__asm__(L"nop");
+void *t = __builtin_thread_pointer();
+int f(void) { int i = __builtin_thread_pointer(); return __builtin_trap(); }
+>>>
+FILE:1: error: asm template is not a plain string literal
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:3: error: incompatible types initializing 'int' from 'pointer to void' (C17 6.5.16.1p1)
+FILE:3: error: incompatible types returning 'int' from 'void' (C17 6.5.16.1p1)
+### thread-local-objects
+_Thread_local int t;
+static _Thread_local struct { int a[2]; } r;
+int *p = &t;
+static int *q = r.a;
+static _Thread_local int *v = &r.a[1];
+_Bool b = &t;
+static inline void g(void) { for (static _Thread_local int i = 0; i < 1; ) ; }
+void f(int n) { static _Thread_local int s = 1, u = s; (void)(n + u); }
+>>>
+FILE:3: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:4: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:5: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:6: error: initializer element is not a constant expression (C17 6.7.9p4)
+FILE:7: error: a for statement may only declare objects with storage class auto or register ('i', C17 6.8.5p3)
+FILE:8: error: initializer element is not a constant expression (C17 6.7.9p4)

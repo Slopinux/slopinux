@@ -19,6 +19,8 @@
  *       14k is to trap there).
  */
 
+#include <stdio.h>
+
 #include "ir.h"
 
 static int signed_type(const struct type *t)
@@ -361,6 +363,15 @@ unsigned lower_builtin(struct cg *g, struct node *e)
     }
     case B_UNREACHABLE:
         return 0;
+    case B_TRAP: case B_THREAD_POINTER: case B_ATOMIC_LOAD_N: case B_ATOMIC_STORE_N:
+    case B_ATOMIC_EXCHANGE_N: case B_ATOMIC_COMPARE_EXCHANGE_N: case B_ATOMIC_ADD_FETCH:
+    case B_ATOMIC_SUB_FETCH: {
+        char what[80];
+
+        (void)snprintf(what, sizeof what, "%s (sub-item 14f)", builtin_info(e->builtin)->name);
+        cg_unsupported(g, e->file, e->line, what);
+        return 0;
+    }
     default:
         cg_error(g, e->file, e->line, "internal error: builtin %s",
                  builtin_info(e->builtin) != NULL ? builtin_info(e->builtin)->name : "?");

@@ -12,9 +12,9 @@
  * in 14c.
  *
  * __asm__ [volatile|__volatile__|inline] ( template [: outputs [: inputs [: clobbers]]] )
- * as a statement, operands `[name] "constraint" ( expression )`. `asm goto`, asm
- * labels on declarations and file-scope asm are not used by the sources and are
- * diagnosed as not supported yet.
+ * as a statement, operands `[name] "constraint" ( expression )`; at file scope only
+ * `__asm__ ( template ) ;` (a basic asm, D-200). `asm goto` and asm labels on
+ * declarations are not used by the sources and are diagnosed as not supported yet.
  */
 
 #include <string.h>
@@ -308,6 +308,40 @@ struct node *parse_asm_statement(struct parser *p)
     }
     if (expect(p, P_RPAREN, "')' after the asm operands") < 0 ||
         expect(p, P_SEMI, "';' after an asm statement") < 0)
+        return NULL;
+    return n;
+}
+
+/*
+ * __asm__ ( template ) ; at file scope; at the keyword. GCC's documentation ("Basic
+ * Asm"): outside a function only a basic asm, whose template is copied to the assembler
+ * output without `%` substitution. Qualifiers and operands are refused.
+ */
+struct node *parse_file_asm(struct parser *p)
+{
+    struct tok *kw = next(p), *t = peek(p, 0);
+    struct node *n = new_node(p, N_ASM, kw);
+    int q = tok_keyword(t);
+    char buf[48];
+
+    if (n == NULL)
+        return NULL;
+    if (q == KW_VOLATILE || q == KW_VOLATILE_GNU || q == KW_INLINE || q == KW_GOTO) {
+        syntax(p, t, "%s is not allowed on an __asm__ outside a function",
+               tok_spell(t, buf, sizeof buf));
+        return NULL;
+    }
+    if (expect(p, P_LPAREN, "'(' after '__asm__'") < 0)
+        return NULL;
+    n->b = asm_string(p, "an assembler template");
+    if (n->b == NULL)
+        return NULL;
+    if (is_punct(p, P_COLON)) {
+        syntax(p, peek(p, 0), "an __asm__ outside a function cannot have operands");
+        return NULL;
+    }
+    if (expect(p, P_RPAREN, "')' after the assembler template") < 0 ||
+        expect(p, P_SEMI, "';' after an __asm__ outside a function") < 0)
         return NULL;
     return n;
 }

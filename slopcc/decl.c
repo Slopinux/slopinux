@@ -142,8 +142,14 @@ int parse_specifiers(struct parser *p, struct specs *s, int ctx)
         case KW_VOLATILE: s->quals |= Q_VOLATILE; break;
         case KW_RESTRICT: s->quals |= Q_RESTRICT; break;
         case KW_ATOMIC:
-            syntax(p, t, "_Atomic is not supported (an optional feature of C17)");
-            return -1;
+            /* followed by '(' it is the type specifier, not the qualifier (6.7.2.4p4) */
+            if (is_punct_tok(peek(p, 1), P_LPAREN)) {
+                syntax(p, t, "the _Atomic(type-name) specifier is not supported (no Slopinux "
+                       "source uses it)");
+                return -1;
+            }
+            s->quals |= Q_ATOMIC;
+            break;
         case KW_COMPLEX: case KW_IMAGINARY:
             syntax(p, t, "%s is not supported (an optional feature of C17)",
                    tok_spell(t, buf, sizeof buf));
@@ -222,7 +228,8 @@ static int pointer_quals(struct parser *p, unsigned *quals)
         else if (kw == KW_RESTRICT)
             *quals |= Q_RESTRICT;
         else if (kw == KW_ATOMIC) {
-            syntax(p, peek(p, 0), "_Atomic is not supported (an optional feature of C17)");
+            syntax(p, peek(p, 0), "_Atomic in a declarator is not supported (no Slopinux "
+                   "source uses it)");
             return -1;
         } else if (kw == KW_ATTRIBUTE) {
             /* no source writes one; its target (the pointer) has no place in the tree */
@@ -758,9 +765,10 @@ static struct node *function_definition(struct parser *p, struct node *n, struct
 }
 
 /*
- * A declaration (C17 6.7), or at file scope also a function definition (6.9.1) or a
- * static assertion. `pre` holds __attribute__ lists already read in front of it.
- * Returns an N_DECL, N_FUNCDEF or N_STATIC_ASSERT node; NULL after a fatal error.
+ * A declaration (C17 6.7) or static assertion, or at file scope also a function
+ * definition (6.9.1) or an __asm__ (gnu.c). `pre` holds __attribute__ lists already
+ * read in front of it.
+ * Returns an N_DECL, N_FUNCDEF, N_STATIC_ASSERT or N_ASM node; NULL after a fatal error.
  */
 struct node *parse_declaration(struct parser *p, int file_scope, struct attr *pre)
 {
@@ -774,7 +782,9 @@ struct node *parse_declaration(struct parser *p, int file_scope, struct attr *pr
     if (is_keyword(p, KW_STATIC_ASSERT) && pre == NULL)
         return parse_static_assert(p);
     if (is_keyword(p, KW_ASM)) {
-        unsupported(p, at, "__asm__ outside a function");
+        if (file_scope)
+            return parse_file_asm(p);
+        syntax(p, at, "an attribute before an asm statement"); /* only with `pre` */
         return NULL;
     }
     memset(&s, 0, sizeof s);

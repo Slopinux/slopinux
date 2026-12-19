@@ -128,8 +128,10 @@ void out_fmt(struct cg *g, const char *fmt, ...)
 
 void out_section(struct cg *g, int section)
 {
-    static const char *const names[] = { "\t.text\n", "\t.data\n", "\t.section\t.rodata\n",
-                                         "\t.bss\n" };
+    static const char *const names[] = {
+        "\t.text\n", "\t.data\n", "\t.section\t.rodata\n", "\t.bss\n",
+        "\t.section\t.tdata,\"awT\",@progbits\n", "\t.section\t.tbss,\"awT\",@nobits\n"
+    };
 
     if (g->section == section)
         return;
@@ -138,7 +140,8 @@ void out_section(struct cg *g, int section)
 }
 
 /* The lines that start a symbol's definition (after its section): .globl for external
- * linkage, .type, and the label. */
+ * linkage, .type, and the label. A thread-local object is @object too, as GCC writes it:
+ * the assembler makes every symbol of a section with the flag T an STT_TLS one. */
 void out_symbol_head(struct cg *g, const struct ir_sym *sym, int global, int is_func)
 {
     if (global)
@@ -174,7 +177,7 @@ void out_data(struct cg *g, const struct ir_data *d)
     out_symbol_head(g, d->sym, d->global, 0);
     if (d->sym->name[0] != '.' || d->sym->name[1] != 'L')
         out_fmt(g, "\t.size\t%s, %llu\n", d->sym->name, (unsigned long long)d->size);
-    if (d->section == SEC_BSS || d->items == NULL) {
+    if (d->items == NULL) {
         if (d->size != 0)
             out_fmt(g, "\t.zero\t%llu\n", (unsigned long long)d->size);
         return;
