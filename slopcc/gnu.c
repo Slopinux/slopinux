@@ -313,9 +313,10 @@ struct node *parse_asm_statement(struct parser *p)
 }
 
 /*
- * __asm__ ( template ) ; at file scope; at the keyword. GCC's documentation ("Basic
- * Asm"): outside a function only a basic asm, whose template is copied to the assembler
- * output without `%` substitution. Qualifiers and operands are refused.
+ * __asm__ ( template ) ; at file scope; at the keyword. A basic asm: its template is
+ * copied to the assembler output without `%` substitution (GCC's documentation, "Basic
+ * Asm"). Qualifiers are refused, as in GCC. Operands are refused too, although GCC 16
+ * accepts them here; no source uses them (D-200).
  */
 struct node *parse_file_asm(struct parser *p)
 {
