@@ -387,11 +387,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   (D-059), and a missing user or uid reported as "does not exist", not as an `errno`
   text (D-075); that no prompt holds the lock, the lock wait limit, the stored hash
   re-checked under the lock, the two-second delay after a wrong old password (measured
-  against a right one), stale-temporary-file removal and SIGTERM deferral, and a
-  `passwd` stopped while it holds the lock (`SLOPUSER_TEST_STOP_AT=staged:shadow`):
-  another change gives up after the lock wait and writes nothing, the caller kills it
-  and the next change removes its staged file, or continues it and the change
-  completes (D-083). D-194 checks SIGKILL after verification preserves the charge and adds six parallel wrong old-password attempts bounded to
+  against a right one), stale-temporary-file removal and SIGTERM deferral, and the
+  test-only stops of scratch `passwd` at each transaction stage (issue #119, D-083): at
+  the first prompt (no lock, another edit succeeds, SIGCONT completes, SIGKILL leaves
+  the hash and no temp), at `SLOPUSER_TEST_STOP_AT=staged:shadow` (lock held, another
+  change times out and writes nothing, the staged file is 0600 and holds no plaintext
+  password, SIGKILL leaves the old hash and staged file for the next edit to remove,
+  SIGCONT completes), and at `SLOPUSER_TEST_STOP_AT=renamed:shadow` (new hash active,
+  no temp, another change times out, SIGKILL keeps the new hash, SIGCONT completes).
+  D-194 checks SIGKILL after verification preserves the charge and adds six parallel wrong old-password attempts bounded to
   one recorded failure after a seeded count of four, cooldown refusal of a correct
   password with unchanged state, the 30 s/60 s expiry boundaries, success reset,
   15-minute reset, root reset, and symlink/malformed/mode/hard-link/oversize/lock
@@ -1133,7 +1137,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   wrong-old-password refusals, a password change, logout back to the login prompt,
   old/new password verification, root login, `/etc/shadow` read as root (every hash,
   the fixtures and the one `passwd` just wrote, carries `$pbkdf2-sha256$600000$`; the
-  shipped count, D-045), a wrong old password refused only after at least 1.8 s and,
+  shipped count, D-045), a wrong old password refused only after at least 1.8 s and
+  not echoed, the new password not echoed, and,
   after alice's `passwd`, `/etc/shadow` root:root, mode 0600, one link, with no
   temporary file or intent record left in `/etc` (D-083), the `login` failure records
   in `sloplog`, and a clean poweroff (D-048). D-194 adds checks through the real
@@ -1144,6 +1149,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   accelerator, the deadlines and the time of each PBKDF2 step (D-081), and the
   requested and booted image; the first check is that they are the same file
   (72 checks).
+- `make run-test-passwd-lock` (part of `run-tests`) — boots the test-only
+  `passwd-lock-initramfs.cpio` (the console-login image plus `slopuser` and the audited
+  `passwd-lock-probe` test helper, two QEMU CPUs) and drives
+  `scripts/tests/passwd-lock-console-test.py`. The probe runs the unmodified
+  production `/bin/passwd` (asserted mode 4755, root:root) as alice, uses the
+  caller's permission to SIGSTOP it at the prompt, then root to freeze it while
+  locked, staged and renamed. After dropping to alice the probe must receive EPERM
+  for SIGSTOP at all three protected stages. A waiting root group edit must finish
+  after root resumes the holder. The test also checks:
+  at the prompt a concurrent edit succeeds without waiting for the lock;
+  at the three lock-holding stages a concurrent edit gives up after the real 10 s
+  timeout with the exact message and writes nothing; readers (`id`, `whoami`,
+  `/etc/passwd`), a stopped-holder root inspection (the staged file is root:root
+  0600, readable by root only, and contains no plaintext password) and the real
+  `/bin/login` work while the lock is held; alice cannot read `/etc/shadow` or
+  `/proc/PID/mem` or the staged file, and cannot change root's password; SIGCONT and
+  SIGKILL recover to the documented state and cleanup at every stage; the new hash is
+  active at the rename and the old password is rejected afterwards; final
+  `/etc/shadow` metadata is root:root 0600 one link with no temp files; clean poweroff
+  (issue #119, D-196). The report and log are
+  `build/reports/passwd-lock-*.txt` and `build/logs/passwd-lock-*.log`.
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
@@ -1263,9 +1289,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-one: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
+  `run-test-passwd-lock`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,

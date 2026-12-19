@@ -9,13 +9,9 @@
  * before the lock is taken; under the lock the account and the stored hash are read
  * again and must be unchanged (D-083). No external command is ever run.
  *
- * Privileges: the ids stay as exec set them (real uid the caller's, effective and
- * saved uid 0) until the shadow file is written. Only the success path then drops them
- * (supplementary groups, gid, uid, each checked by auth_drop_privileges) before it
- * prints the result. Every failure path, including a failed or partial drop, returns
- * from main at once without dropping: nothing runs after that, so dropping first would
- * gain nothing (D-083). The real uid is never changed, so the caller can signal the
- * process at any time, as with any setuid program.
+ * Privileges (D-196): keep the caller's real uid through authentication and
+ * prompts. Protect the transaction before locking. On success drop to the saved
+ * caller identity before reporting; failures wipe secrets and exit directly.
  *
  * The test build (SLOPPASSWD_TEST) accepts --root DIR on a scratch database and can
  * simulate the real/effective IDs. It is never installed in an image.
@@ -425,6 +421,26 @@ static int new_password_hash(char *hash, size_t size)
     }
 }
 
+/* No caller-controlled input after this point. A terminal may generate job
+ * control signals independently of kill(2) permissions. Ignore them before
+ * taking the lock; this single-purpose process exits after the transaction. */
+static int protect_transaction(void)
+{
+    static const int signals[] = {SIGTSTP, SIGTTIN, SIGTTOU, SIGINT, SIGQUIT};
+    struct sigaction ignore = {.sa_handler = SIG_IGN};
+
+    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; i++) {
+        if (sigaction(signals[i], &ignore, NULL) != 0)
+            return -1;
+    }
+#ifndef SLOPPASSWD_TEST
+    /* The scratch-root test is unprivileged. QEMU exercises the installed 4755 binary. */
+    if (setresuid(0, 0, 0) != 0)
+        return -1;
+#endif
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     char names[AUTH_NAME_MAX + 1];
@@ -624,6 +640,11 @@ int main(int argc, char **argv)
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
 
+    if (protect_transaction() != 0) {
+        (void)fprintf(stderr, "%s: cannot protect the password update: %s\n",
+                      program, strerror(errno));
+        goto done;
+    }
     if (db_lock(root, NULL) != 0) {
         (void)fprintf(stderr, "%s: cannot lock the database: %s\n", program,
                       db_strerror(errno));

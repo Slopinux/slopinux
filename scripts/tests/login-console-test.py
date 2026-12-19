@@ -355,6 +355,8 @@ def run(make):
         check("a wrong old password is refused", refused)
         check("a wrong old password takes at least two seconds to fail (D-083)",
               refused and elapsed >= 1.8)
+        check("passwd does not echo the wrong old password",
+              b"wrong-old" not in console.output)
         check("the shell survives the wrong old password",
               console.wait_for(SHELL_PROMPT))
         console.type(b"passwd\n")
@@ -377,6 +379,8 @@ def run(make):
             timings.append(("passwd new hash and write", time.monotonic() - sent,
                             LOGIN_TIMEOUT))
         check("passwd updates the password", updated)
+        check("passwd does not echo the new password",
+              b"newsecret" not in console.output)
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
@@ -613,7 +617,7 @@ def main():
         "locked account, correct login environment and passwd-backed id/whoami, "
         "home writable by its owner and private from another account, "
         "terminal, setuid passwd and cross-user refusal, two-second wrong-old-password "
-        "delay, password change, root:root 0600 single-link "
+        "delay, no password echo, password change, root:root 0600 single-link "
         "shadow after passwd, logout, "
         "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
         "failure journal, root:root 0600 /etc/.slopuser.attempts, six parallel "

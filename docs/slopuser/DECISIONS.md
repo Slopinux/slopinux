@@ -427,7 +427,7 @@ D-161 scopes the last database diagnostic to the calling thread.
      - `run-test-login` (after alice's `passwd`) and `run-test-stage6-system` (after bob's `passwd` on the persistent root, a new step) assert as root that `/etc/shadow` is `Uid: 0 Gid: 0`, mode 0600, one link, and that no temporary file or intent record is left in `/etc`. A setuid `passwd` that forgot the `fchown` would leave the file owned by the caller's group and fail this check.
   6. **Test-only hooks.** The test builds alone (`-DSLOPUSER_TEST`, `-DSLOPPASSWD_TEST`) read `SLOPUSER_TEST_KILL_AT`, `_TERM_AT` and `_STOP_AT` (`staged:FILE` or `renamed:FILE`: SIGKILL, SIGTERM or SIGSTOP at that step), `_LOCK_WAIT=SECONDS`, `_FAIL_WRITE=N` and `_FAIL_SYNC=FILE|staged` (the directory fsync after that rename, or after staging, fails with EIO), and `passwd-test` accepts `--euid` and `--fail-drop`. Since the review this is checked, not assumed: the audit step of `slopuser`, `passwd`, `login` and their UBSan builds also runs `scripts/check-no-test-hooks.sh`, which fails the build if any of those names is in the binary, and `slopuser-auth-test` requires the same check to fail on `slopuser-test`, `passwd-test` and their UBSan builds.
 - **The shield (on PR #90, removed after its review).** PR #90's `passwd` raised a "shield" before taking the lock and around the old-password check: `setresuid(0, 0, 0)` so the real uid became 0 and the caller could no longer signal the process (kill(2) needs the sender's real or effective uid to match the target's real or saved uid), the terminal signals blocked, and the real uid lowered again before the new-password prompts. It argued that the caller must not stop `passwd` while it holds the lock, and must not skip the wrong-password delay. The review rejected both: the first is already handled by reading every password before the lock, a lock section of bounded I/O and the 10 s waiter limit; the second gains nothing, because the delay does not slow a guesser (parallel runs; the result is visible when PBKDF2 ends). In return the shield added uid switching back and forth in the only setuid binary, signal-mask juggling, and moved the process's per-user accounting (RLIMIT_NPROC) to root. It is gone completely (code, the QEMU "unstoppable delay"/`kill -STOP` check and the host SIGHUP check); this branch never contained it. `passwd`'s real uid stays the caller's for its whole life, and its header now says which exit paths drop privileges: only the success path drops them, after the write; every failure path exits at once with the ids exec gave it, which gains nothing for anyone because nothing runs after exit.
-- **Residual: a caller can stop its own `passwd` while it holds the lock.** Without the shield the invoking user may send any signal to `passwd`, including SIGSTOP and SIGKILL, also during the short locked write. What then happens, exactly:
+- **Historical residual (superseded by D-196): a caller could stop its own `passwd` while it held the lock.** Without the shield the invoking user may send any signal to `passwd`, including SIGSTOP and SIGKILL, also during the short locked write. What then happens, exactly:
   - The lock is an advisory `flock` on the open lock file; it belongs to the stopped process's open file description, so it stays held for as long as the process is stopped, however long that is.
   - Every other account edit (`passwd` of any user, `slopuser add/del/passwd/lock/unlock/groupadd/groupdel/repair`, `slopuser check`) waits 10 s and then fails with the message of choice 1, writing nothing. Logins, `id`/`whoami`, slopinit's unit users and every other reader take no lock and are unaffected. The stopped process holds at most one staged `shadow.tmp.*` file; `/etc/shadow` itself is either the old file or the new one, never partial.
   - The caller can continue it (`kill -CONT`: the change completes and the lock is released) or kill it. Root can do the same; the holder's pid is in `/proc/locks` (readable by everyone) or visible as a stopped `passwd` in `ps`.
@@ -608,3 +608,27 @@ D-161 scopes the last database diagnostic to the calling thread.
   suite. The normal and UBSan console suites each passed 72 checks, including
   root:root state creation by the installed setuid binary, uncounted parallel login
   failures and successful console access despite malformed attempt state.
+
+---
+
+## D-196 — Protect the passwd database transaction from caller signals
+
+- **Date:** 2026-12-18 · **Status:** implemented (#119). Supersedes the real-uid
+  and stopped-holder parts of D-083 by owner decision.
+- **Problem:** a caller could stop the holder indefinitely. Every other edit,
+  including root's, would fail after 10 s for as long as it stayed stopped.
+  A timeout alone does not ensure progress.
+- **Choice:** save caller uid/gid at startup. Keep normal signal permissions during
+  authentication and prompts. After hashing, before opening the database lock,
+  ignore TSTP, TTIN, TTOU, INT and QUIT and set all three uids to 0. Abort on
+  failure. Keep using the saved identity for authorization, hash recheck and the
+  final privilege drop after unlocking. No exec or prompts in the protected phase.
+  Signal dispositions last until exit. The scratch build skips setresuid; only
+  QEMU tests the real installed binary. The existing lock timeout still applies
+  to root-controlled stops and genuine contention.
+- **Validation:** the original binary allowed SIGSTOP in all six locked, staged
+  and renamed cases. Root now freezes each stage for deterministic inspection;
+  the probe then drops to alice and requires EPERM on SIGSTOP. Root can resume
+  or kill the process to test cleanup, and a waiting root edit must complete.
+  The tests check access denial and plaintext absence in the staged file; they
+  do not claim a privileged scan of process memory.
