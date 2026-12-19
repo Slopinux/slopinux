@@ -389,12 +389,25 @@ static int check_seasons(void)
            mktime(&a) == winter && mktime(&b) == summer;
 }
 
+struct zone_worker {
+    int started;
+    int stop;
+    int failed;
+};
+
 static void *reload_zone(void *arg)
 {
-    for (int i = 0; i < 64; i++) {
+    struct zone_worker *w = arg;
+
+    for (;;) {
         tzset();
-        if (!check_seasons())
-            return NULL;
+        if (!check_seasons()) {
+            __atomic_store_n(&w->failed, 1, __ATOMIC_RELEASE);
+            break;
+        }
+        __atomic_store_n(&w->started, 1, __ATOMIC_RELEASE);
+        if (__atomic_load_n(&w->stop, __ATOMIC_ACQUIRE))
+            break;
     }
     return arg;
 }
@@ -402,6 +415,7 @@ static void *reload_zone(void *arg)
 static void test_zone_workers(void)
 {
     struct slop_thread thread = {0};
+    struct zone_worker worker = {0};
     void *result = NULL;
     int ok = 1;
 
@@ -412,15 +426,35 @@ static void test_zone_workers(void)
            zone_is(1700000000L, 0, 0, "UTC") &&
            setenv("TZDIR", ".", 1) == 0 && check_seasons(),
            "TZDIR changes invalidate the zone cache even with unchanged TZ");
-    if (slop_thread_start(&thread, reload_zone, &thread) != 0) {
+    if (slop_thread_start(&thread, reload_zone, &worker) != 0) {
         expect(0, "start TZif reload worker");
         return;
     }
-    for (int i = 0; i < 128; i++)
+    for (int i = 0; i < 3000; i++) {
+        const struct timespec tick = {0, 1000000};
+
+        if (__atomic_load_n(&worker.started, __ATOMIC_ACQUIRE))
+            break;
+        if (nanosleep(&tick, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    /* Keep both threads active together: the worker reloads until stop, and the
+     * creator yields the CPU periodically so a one-CPU run still interleaves. */
+    for (int i = 0; i < 4096 && ok; i++) {
         ok &= check_seasons();
+        if ((i & 63) == 63) {
+            const struct timespec tick = {0, 100000};
+
+            (void)nanosleep(&tick, NULL);
+        }
+    }
+    __atomic_store_n(&worker.stop, 1, __ATOMIC_RELEASE);
     if (slop_thread_join(&thread, &result) != 0)
         _exit(1);
-    expect(ok && result == &thread, "localtime_r and mktime during TZif reloads");
+    expect(ok && result == &worker &&
+           !__atomic_load_n(&worker.failed, __ATOMIC_ACQUIRE) &&
+           __atomic_load_n(&worker.started, __ATOMIC_ACQUIRE),
+           "localtime_r and mktime during TZif reloads");
 }
 
 /* RFC 8536 behaviour where glibc differs (D-016). */
