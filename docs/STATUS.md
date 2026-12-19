@@ -1646,7 +1646,8 @@ before (no helper), PASS after; the servers module of `spam-http-repo-test.py` P
 review round, the two cases for a file named `-` FAIL (2 problems) before their fix
 and the suite PASS after: on a tmpfs 0 skipped, on the bind mount 1 skipped (it had
 failed there with 1 problem); `httpfixture-test` PASS 103 checks, FAIL 1 with one call
-site put back to `"404" not in`;
+site put back to `"404" not in`; PASS 109 checks after the 2026-12-19 merge of main
+(one check per scanned Python test, so the count grows with the tests);
 `slopnet-parser-test unit`/`fuzz 12000`, `resolv-test unit`/`fuzz 12000`,
 `slopgfx-test` and `slopgfx-test-ubsan` output byte-identical before and after;
 `-fanalyzer` PASS on the three C files. **Not run locally:** the full
