@@ -9,9 +9,9 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 a function; every C source of Slopinux compiles again (docs/slopcc/README.md §14 "Atomic
 builtins"; six choices await the owners, D-144 items 23-28). PASS in the
 `slopinux-dev:latest` container: `slopcc-codegen-sources` (362 runs, all compiled),
-`slopcc-run-test` (30 programs, 475 checks; new `atomics`, `trap`, `threadabi`),
-`slopcc-codegen-test` (459 checks), `slopcc-abi-matrix` (795 signatures),
-`slopcc-sema-test` (804 checks), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
+`slopcc-run-test` (31 programs, 490 checks; new `atomics`, `trap`, `threadabi`,
+`argvalue`), `slopcc-codegen-test` (487 checks), `slopcc-abi-matrix` (795 signatures),
+`slopcc-sema-test` (828 checks), `slopcc-codegen-fuzz` (1,500 programs of seed 21; of
 10,000 of seed 14 one differed, program 643's atomic section: GCC `-O2` reads the operand of
 `__atomic_add_fetch(&c, c, ...)` again after the `lock xadd`, at every width, README §14, so
 the generator reads that operand as `volatile`; the whole run then passed in CI, and 800
@@ -19,7 +19,17 @@ programs of seed 21 here with GCC's `-frounding-math`),
 `decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. A probe outside
 the suites: libc-test with all 68 C sources of sloplibc and all its 24 parts compiled by
 slopcc, the thread tests among them, gives under `qemu-x86_64` exactly the output of the GCC
-build (the same 8 checks fail in both; not looked into, GCC's build has them too). Not run
+build (the same 8 checks fail in both; not looked into, GCC's build has them too).
+**The owners' decision on structure arguments (2026-12-19, D-144 choice 7):** an argument
+passed in memory is copied when it is evaluated if a later argument may change its object, so
+`f(x = mk(1), g())` passes the value assigned whatever `g` does to `x`. `run/argvalue` gave 75
+wrong values of 153 before the fix; the assembly of 9 of Slopinux's sources changed (one
+copy more where a structure is named before a call in the argument list; none passes an
+assignment). The ABI matrix and
+`slopcc-libc-math` now run their programs without core dumps and report a time-out as one.
+After the merge of the 14e branch with assembly input (D-201) all the suites above again (800
+fuzz programs of seed 35), `slopcc-diff` (362 runs, 322 sources), `slopcc-test` (422),
+`slopcc-sema-fuzz` (12,000 inputs) and `slopcc-float-consts`. Not run
 locally: `slopcc-libc-math` (fails under Rosetta, also with GCC), the full `make check` and
 `make run-tests` (CI).
 
