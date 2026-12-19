@@ -6,12 +6,13 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the 14d branch merged in,
 thread-local `float`, `double` and `long double` objects compile without code of their
 own. PASS in the `slopinux-dev:latest` container: `slopcc-run-test` (22 programs, 352
-checks; the new `floatthreads` uses them across both compilers and in real threads),
-`slopcc-codegen-test` (391 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
+checks; the new `floatthreads` uses them across both compilers and in real threads, and
+`float` states the sign of 57 zero results, the forms GCC folds wrongly among them,
+README §13),
+`slopcc-codegen-test` (465 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
 refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
-(400 programs of seed 99; of 10,000 of seed 14 one differed, program 5702: GCC folds
-`0.0 + -x` wrongly for `x` 0, README §13, so the generator no longer lets it, its unit of 100
-passes and the whole run is CI's), `slopcc-sema-test` (800),
+(the generated programs of seed 14, all 10,000, and 400 of seed 99; GCC now runs with
+`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (800),
 `decisions-check`, `object-deps-test`. Not run locally: the full `make check` and `make
 run-tests` (CI).
 
@@ -2590,7 +2591,7 @@ GCC's; this also closes three limits 14c left to 14e (`static int u = 0.0 && 1 /
 valid, `static int i = 1e300 + 0;` an error, `(_Bool)1e-400` = 0). `__STDC_NO_COMPLEX__`
 is defined. Refused: a NaN with a payload (`__builtin_nan("1")`; no source uses one);
 `_Complex` as before. The assembler contract gains SSE and x87 instructions only, no
-directive (README §13). Twelve choices of the agent await the owners (D-143, README §8),
+directive (README §13). Thirteen choices of the agent await the owners (D-143, README §8),
 among them the owners' open point that `1e400` and `1e39f` are accepted as infinities as
 GCC accepts them. The second acceptance test of 14e (libc-test's float, math and
 printf-float parts with sloplibc's maths compiled by slopcc) waits for 14f: every

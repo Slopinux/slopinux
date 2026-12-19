@@ -1024,9 +1024,9 @@ compiled by slopcc, §2) waits for 14f.
   three limits of §9 "Not done in 14c" that waited for floating values are gone (§13).
 - **GCC faults and a Rosetta effect found in 14e** (neither slopcc's bugs; §13 "Tests"):
   GCC 16.2.1 rewrites `0.0 - x` into `-x` even at `-O0` when `x` comes from an integer,
-  giving `-0.0` for `x == +0.0` against C17 F.9.2 (confirmed from the assembly; the
-  fuzzer routes a subtraction with a constant left operand through a volatile helper and
-  otherwise sees a zero's sign); and its `-O2` computes generated floating programs
+  giving `-0.0` for `x == +0.0` against C17 F.9.2 (confirmed from the assembly), and does
+  the same to `0.0 + -x` and its like; the fuzzer runs GCC with `-frounding-math`, which
+  stops it; and its `-O2` computes generated floating programs
   unlike its own `-O0`: seed 7 program 303 is a confirmed GCC bug with a 12-line
   reproducer, while seed 14 programs 629 and 4570 differ under Rosetta only and agree
   on native x86_64 with the same GCC 16.2.1, so they are an emulator effect, not a
@@ -1250,7 +1250,7 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   owners' decision): sections and names of thread-local objects, `xchg` for a store to an atomic
   object, no atomic store for an initializer, and structures with atomic members copied
   as bytes.
-- 14e (D-143): twelve choices — floating constants and constant expressions out of range
+- 14e (D-143): thirteen choices — floating constants and constant expressions out of range
   accepted as infinities (`1e400`, `1e39f`; the owners' open point: C17 6.4.4p2 asks
   for a representable value, GCC only warns), NaNs folded as GCC folds them, a NaN
   payload refused, quiet comparisons, `signbit` giving 0 or 1, the x87 rounding mode
@@ -1260,7 +1260,7 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   out-of-range floating conversion an error in every required constant expression, and
   the code generation fuzzer passing a GCC `-O2` disagreement only for a program in its
   table of known ones, and only when GCC `-O0` with the undefined-behaviour sanitizer
-  agrees with slopcc.
+  agrees with slopcc, and that fuzzer's GCC running with `-frounding-math`.
 
 **No other question is open.** The owner's answers of 2026-12-07 settled the three questions of the 14c
 review (§1 items 20-22) and approved every proposal the agents had made to make the
@@ -2297,7 +2297,7 @@ feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
 | Suite | What it checks |
 |---|---|
 | `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
-| `slopcc-run-test` | gains `float` (233 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
+| `slopcc-run-test` | gains `float` (242 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg, and since 2026-12-19 the sign of 57 zero results of a constant and a converted 0, 19 for each type, stated in the test and not taken from GCC), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
 | `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
 | `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
 | `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
@@ -2316,14 +2316,21 @@ asked of a value that is not a NaN. **GCC 16.2.1 rewrites `0.0 - x` into `-x` ev
 C17 F.9.2 and IEEE 754 require `+0.0` (slopcc gives `+0.0`; found by seed 7, program 1630;
 confirmed from GCC's `-O0` assembly, an `xorpd` sign flip, for `float`, `double` and
 `long double`, while `0.0 - x` with a `double` parameter is right). It does so also when
-the zero is a constant expression (`-(double)-0.0L - k`, seen in the same program). So a
-subtraction whose left operand is a constant expression (no identifier but type names
-and builtins) goes through a helper, `fsub_f`, `fsub_d` or `fsub_l`, that reads it back
-from a volatile object, which GCC cannot fold. It also folds `0.0 + -x`, `-x - -0.0` and
-`0.0 + x * -1.0` with such an `x` that way, at `-O0` and `-O2` (found 2026-12-19 by seed 14,
-program 5702, `(0xfa.4e801fp9 < 2.0f) + (-((double)x6))` with `x6` 0: GCC `-0.0`, slopcc
-`+0.0`, right for rounding to nearest), so a constant added, or subtracted, is read through
-`fvol_f`, `fvol_d` or `fvol_l` when the other operand contains a minus sign. Until the
+the zero is a constant expression (`-(double)-0.0L - k`, seen in the same program), and
+it folds `0.0 + -x`, `-x - -0.0` and `0.0 + x * -1.0` with such an `x` the same way, at `-O0`
+and `-O2` (found 2026-12-19 by seed 14, program 5702, `(0xfa.4e801fp9 < 2.0f) +
+(-((double)x6))` with `x6` 0: GCC `-0.0`, slopcc `+0.0`, right for rounding to nearest; the
+fold is in GCC's `-fdump-tree-original`). **The fuzzer gives GCC `-frounding-math`**, with
+which it folds none of them (D-143 choice 13), and generates the forms like any other.
+Measured on 57,371 expressions (a constant zero added to or subtracted from every
+expression of up to two operators over a zero converted from an integer, in both orders,
+and the expressions alone; the right sign computed outside GCC): GCC is wrong in 1,669 of
+them at `-O0` and at `-O2`, and in none with the option. The forms are pinned for slopcc by
+`run/float` ("zeros checked"), with the sign written in the test; it is the guard, as
+random programs rarely meet them (a mutant making `0.0 + -x` into `-x` for a literal zero
+fails `run/float` and passes 600 programs of seed 14). Until 2026-12-19 the
+generator instead read such constants from volatile objects through helpers, which kept
+slopcc from ever seeing them. Until the
 second review round zeros were
 hashed as one value and `signbit` was not asked of a zero, which hid every zero-sign
 error: a mutant whose `double` negation of ±0 gives +0 passes 1,000 programs (seed 14)
@@ -2349,7 +2356,7 @@ listed program differs):
 |---|---|---|
 | seed 14 program 629 | `-O1`, `-O2 -fno-inline`; not `-fno-tree-vrp`, `-fno-thread-jumps` or both together, in its unit or alone | Rosetta-only x86 emulation effect, not a confirmed GCC fault: differs under Rosetta and agrees on native x86_64 with the same GCC 16.2.1. Under Rosetta the correct value is a NaN, derived by hand (review) and given by slopcc and GCC `-O0`; `-O2` gives a finite value. Listed as a Rosetta allowance |
 | seed 14 program 4570 | `-fno-thread-jumps`, `-fno-inline`; not `-fno-tree-vrp`. Differs only inside its unit of 100 programs | Rosetta-only x86 emulation effect, not a confirmed GCC fault: differs under Rosetta and agrees on native x86_64 with the same GCC 16.2.1; the value was not derived by hand. Listed as a Rosetta allowance |
-| seed 7 program 303 | `-fno-tree-vrp`, `-fno-thread-jumps`, `-fno-inline`; `-O1` | GCC bug, confirmed (review, and the reproducer below, from GCC's assembly, so not a Rosetta effect). Since its two subtractions with a constant left operand go through `fsub_l` (above), it no longer disagrees and is not listed |
+| seed 7 program 303 | `-fno-tree-vrp`, `-fno-thread-jumps`, `-fno-inline`; `-O1` | GCC bug, confirmed (review, and the reproducer below, from GCC's assembly, so not a Rosetta effect). It does not disagree with `-frounding-math` (above) and is not listed |
 
 The first round's account was partly wrong and is corrected here: `-fno-thread-jumps`
 does not remove program 629's disagreement under Rosetta (so GCC `-O2 -fno-tree-vrp
@@ -2383,7 +2390,10 @@ the edge on which `v > -1.0L` is false, the one taken since `v` is a NaN, return
 constant `0xfff0000000000000` (minus infinity) whenever `r` is not a NaN: GCC treats the
 false edge as `v <= -1`, forgetting the unordered case. A failing unit is reproduced with
 `python3 tests/slopcc/codegen_fuzz.py PROGRAMS SEED`, which writes it to
-`build/test/slopcc/codegen-fuzz/`.
+`build/test/slopcc/codegen-fuzz/`. All of this was seen without `-frounding-math`. With it
+(2026-12-19, under Rosetta) all 10,000 programs of seed 14 agree, 629 and 4570 among them,
+and so does program 303's unit: no run uses the two entries of the table any more. They
+are left in place as part of D-143 choice 12; taking them out would make the test stricter.
 
 **Mutation check** (2026-12-12): eighteen deliberate bugs, each built and run against
 `slopcc-float-consts`, `slopcc-run-test` and `slopcc-codegen-test` (then
