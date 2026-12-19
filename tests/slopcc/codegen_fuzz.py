@@ -58,17 +58,14 @@ is exact). How the rest is kept defined or unobservable:
     folding and the hardware: objects are hashed with every NaN replaced by one value,
     and __builtin_signbit is only asked of a value that is not a NaN;
   - the sign of a zero is observed: objects are hashed with a zero's bits and
-    __builtin_signbit is asked of zeros too. But GCC computes `0.0 - x`, x converted
-    from an integer, as `-x` (even at -O0), which is -0.0 for x = 0 where IEEE 754 and
-    C17 F.9.2 give +0.0 (slopcc does; README §13), also when the zero is a constant
-    expression such as `-(double)-0.0L`: a subtraction whose left operand is a
-    constant expression goes through a helper (fsub_f, fsub_d, fsub_l) that reads that
-    operand back from a volatile object, which GCC cannot fold. It computes `0.0 + -x`,
-    `-x - -0.0` and `0.0 + x * -1.0` the same way, so the constant operand of an
-    addition, or the constant subtracted, is read from a volatile object (fvol_f, fvol_d,
-    fvol_l) when the other operand contains a minus sign. A division goes through a helper that does not divide by zero (`/=`
-    only when the divisor is not zero), so the sign of an infinity does not depend on
-    the sign of a zero.
+    __builtin_signbit is asked of zeros too. GCC folds `0.0 - x`, `0.0 + -x`, `-x - -0.0`
+    and `0.0 + x * -1.0`, x converted from an integer, into `-x` (even at -O0), which is
+    -0.0 for x = 0 where IEEE 754 and C17 F.9.2 give +0.0 (slopcc does; README §13). With
+    -frounding-math it does not, so GCC gets that option and the programs hold these forms
+    like any other (D-143 choice 13). run/float checks the forms themselves;
+  - a division goes through a helper that does not divide by zero (`/=` only when the
+    divisor is not zero), so the sign of an infinity does not depend on the sign of a
+    zero.
 
 When the outputs differ, the unit is built again by GCC at -O0 with the undefined-
 behaviour sanitizer trapping (-fsanitize=undefined,float-cast-overflow). If that build
@@ -111,10 +108,12 @@ BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
+# -frounding-math: without it GCC folds a constant zero and a negated +0 to -0 (D-143
+# choice 13)
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "-std=c17 -O2 -ffreestanding "
                                                 "-fno-builtin -nostdinc -fno-stack-protector "
                                                 "-fno-pie -fno-asynchronous-unwind-tables"))
-          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + ["-w"]
+          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + ["-w", "-frounding-math"]
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
 START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj", "sloplibc", "arch",
@@ -129,8 +128,8 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
 # x86_64 with the same GCC 16.2.1, so the entries are a Rosetta allowance, not a
 # confirmed GCC fault): (seed, program) and what is known. Only these may pass on the
 # check build; any other disagreement fails its unit. (Seed 7 program 303, a confirmed
-# GCC bug with a reproducer in README §13, no longer disagrees since its constant-left
-# subtractions go through fsub_l.)
+# GCC bug with a reproducer in README §13, does not disagree with -frounding-math; neither
+# do the two listed ones where this was tried, under Rosetta.)
 KNOWN_GCC_O2 = {
     (14, 629): "Rosetta-only x86 emulation effect, not a confirmed GCC fault (agrees on "
                "native x86_64 with the same GCC 16.2.1; the review derived the NaN result "
@@ -247,22 +246,6 @@ static float fdiv_f(float a, float b) { return b != 0 ? a / b : a; }
 static double fdiv_d(double a, double b) { return b != 0 ? a / b : a; }
 static long double fdiv_l(long double a, long double b) { return b != 0 ? a / b : a; }
 
-/* a constant minus b, the constant read from a volatile object: GCC folds 0 - x into -x,
- * which is wrong for x = +0 (README §13) */
-static float fsub_f(float a, float b) { volatile float v = a; return v - b; }
-static double fsub_d(double a, double b) { volatile double v = a; return v - b; }
-static long double fsub_l(long double a, long double b)
-{
-    volatile long double v = a;
-
-    return v - b;
-}
-
-/* a constant added to or subtracted from a value that may be a negated +0 */
-static float fvol_f(float a) { volatile float v = a; return v; }
-static double fvol_d(double a) { volatile double v = a; return v; }
-static long double fvol_l(long double a) { volatile long double v = a; return v; }
-
 /* a floating value converted to an integer type when its integral part is in range */
 #define F2I(NAME, FT, IT, LO, HI) \
 static IT NAME(FT x) { return x > LO && x < HI ? (IT)x : 0; }
@@ -299,22 +282,6 @@ def fcommon(a, b):
     if fa and fb:
         return a if FRANK[a] >= FRANK[b] else b
     return a if fa else b
-
-
-TOKEN = re.compile(r'"[^"]*"|0[xX][0-9a-fA-F.]*(?:[pP][-+]?[0-9]+)?[uUlLfF]*|'
-                   r'[0-9.][0-9.]*(?:[eE][-+]?[0-9]+)?[uUlLfF]*|[A-Za-z_][A-Za-z0-9_]*|.')
-CONSTANT_WORDS = {"_Bool", "char", "signed", "unsigned", "short", "int", "long", "float",
-                  "double"}
-
-
-def constant(text):
-    """Whether text has no identifier but type names and builtins: an expression GCC
-    computes while compiling, which may be a zero however it is written."""
-    for tok in TOKEN.findall(text):
-        if (tok[0].isalpha() or tok[0] == "_") and tok not in CONSTANT_WORDS and \
-                not tok.startswith("__builtin_"):
-            return False
-    return True
 
 
 def fconst(rng, t):
@@ -841,12 +808,6 @@ class Prog:
             t = fcommon(ta, tb)
             if op == "/":
                 return "fdiv_%s(%s, %s)" % (FLETTER[t], a, b), t
-            if op == "-" and constant(a):
-                return "fsub_%s(%s, %s)" % (FLETTER[t], a, b), t
-            if op == "+" and constant(a) and not constant(b) and "-" in b:
-                a = "fvol_%s(%s)" % (FLETTER[t], a)
-            elif op in "+-" and constant(b) and not constant(a) and "-" in a:
-                b = "fvol_%s(%s)" % (FLETTER[t], b)
             return "(%s %s %s)" % (a, op, b), t
         if k < 0.55:
             a, ta = self.fexpr(env, depth - 1)
