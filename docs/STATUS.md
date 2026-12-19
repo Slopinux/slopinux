@@ -1,6 +1,15 @@
 # Status
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+
+**Five reviewed PRs combined (2026-12-19, Codex GPT-6).** Branch
+`merge-reviewed-prs-5` integrates #294 (journal fairness), #327 (DNS deadlines),
+#333 (console reset), #334 (SPAM output escaping) and #339 (thread and Rust
+tests) on `4e47f405`. Only this file conflicted. Both sides' entries are retained.
+Local PASS on the combined tree for `make all` with ELF audits, `decisions-check`,
+`object-deps-test` (590 files) and `make -j8 -k -Otarget run-tests` with KVM.
+The PR tracks the full host suite and root CI results.
+
 **#294 review (2026-12-19).** Queue pressure may reconnect once per supervisor
 pass even when a previous outage left a loss note pending. The recovery burst
 failed before the fix. `logfwd-test-run` (10), both `sloplog-test` variants
@@ -4610,7 +4619,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Codex / GPT-6 | 2026-12-19 | Integrate reviewed PRs #294, #327, #333, #334 and #339 |
 
 
 ## Components
