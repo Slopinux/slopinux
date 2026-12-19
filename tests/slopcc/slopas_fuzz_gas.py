@@ -14,7 +14,7 @@ with @tpoff), `lock` where the instruction allows it, @gottpoff loads, immediate
 edges of every size class and symbolic ones -- mixed with labels, local and numeric
 labels, jumps over random distances (relaxation), calls, alignment with and without
 fill and maximum skip, data directives with symbols and label differences, several
-sections (thread-local ones too), .set, .comm, .local, .globl, .weak and visibility.
+sections (thread-local ones too), .set with and without an offset, .comm, .local, .globl, .weak and visibility.
 
 Each program is assembled by GNU as and by slopas; the objects must match
 (tests/slopcc/as_elf.py). The report gives the table rows and addressing forms the
@@ -60,7 +60,7 @@ IMM = {"b": (-128, 255), "w": (-32768, 65535), "l": (-2 ** 31, 2 ** 32 - 1),
        "q": (-2 ** 31, 2 ** 31 - 1)}
 
 
-TLS = ["tloc", "tglob", "text", "tweak", "talias", ".Lt0"]
+TLS = ["tloc", "tglob", "text", "tweak", "talias", ".Lt0", "tloc4", ".Ltg4", ".Ltext8"]
 # what `lock` may precede when the destination is memory (SDM, "LOCK")
 LOCK = ["adc", "add", "and", "btc", "btr", "bts", "cmpxchg", "dec", "inc", "neg", "not",
         "or", "sbb", "sub", "xadd", "xchg", "xor"]
@@ -88,7 +88,7 @@ class Gen:
         return max(lo, min(hi, v))
 
     def sym(self):
-        return self.r.choice(["ext", "ext2", "gfun", "lfun", "gobj", "wk"])
+        return self.r.choice(["ext", "ext2", "gfun", "lfun", "gobj", "wk", "lcs1", ".Lext8"])
 
     def disp_expr(self):
         r = self.r
@@ -371,7 +371,8 @@ class Gen:
                 "\t.section\t.tdata,\"awT\",@progbits", "\t.globl\ttglob",
                 "\t.type\ttglob, @%s" % r.choice(["object", "notype"]), "tglob:",
                 "\t.quad\text", "\t.size\ttglob, 8", "\t.weak\ttweak", "tweak:", "\t.byte\t1",
-                "\t.set\ttalias, tglob",
+                "\t.set\ttalias, tglob", "\t.set\ttloc4, tloc+4", "\t.set\t.Ltg4, tglob+4",
+                "\t.set\t.Ltext8, text+8", "\t.set\tlcs1, .LCs+1", "\t.set\t.Lext8, ext2+8",
                 "\t.pushsection\t.rodata", "\t.quad\t%s@dtpoff, 1" % r.choice(TLS),
                 "\t.popsection", "\t.byte\t2",
                 "\t.section\t.text.unlikely,\"ax\",@progbits", ".Lcold:", "\tud2",
