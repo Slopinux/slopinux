@@ -458,17 +458,18 @@ drops an older dependency version once a newer one serves the same requirement.
 A package may conflict with other versions of its own name (`conflicts =
 ['xyz@<2.0.0']`); such versions are never selected together.
 
-**Removal and the claimed-name rule (D-114, D-185).** Explicit `remove` (also
-`--dry-run`) validates the remaining graph under the same strict claimed-name
-rule as `install`: a requirement on a name a configured repository lists as a
-package for `x86_64` is satisfied only by a package of that name, never by
-another package's `provides`; a capability no repository lists as a package
-keeps the plain rule. The claimed names are the usable package entries of each
-repository's current targets (or of its last trusted targets while it is
-unavailable). A configured repository whose metadata cannot be read (damaged or
-never updated, with no last trusted targets) makes every requirement name
-claimed, like its blocking of every name in selection. With no repositories
-configured the claimed set is empty and the plain rule applies as before.
+**Removal and the claimed-name rule (D-114, D-197).** Explicit `remove` (also
+`--dry-run`) checks the entire remaining dependency graph. Only requirements
+that the removed version could satisfy (its name or a `provides` entry, at a
+matching version) use the strict rule: if a configured repository lists the
+name as a package for this platform, only a real package of that name counts.
+Other requirements keep normal provider matching, including local `--with`
+installs and requirements whose name was claimed after installation.
+
+`remove` and `upgrade` use the scope's current or last trusted targets for
+this check. A repository with unknown names conservatively claims all affected
+names. With no affected requirements `remove` skips repository metadata;
+otherwise a damaged repository list stops it with `invalid` before any change.
 
 **Limits.** 256 installed versions in total, 4,096 manifest entries across them.
 Alias trees: at most 4,096 entries below one exact alias (implied by the manifest
@@ -2813,7 +2814,7 @@ one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
 protect`), or it is still needed: another remaining package requires the name at a
 version only it satisfies among the packages *of that name* (a package that
 merely provides the name does not count, install's claimed-name rule,
-D-114/D-185), or the dependency graph of the rest cannot be built without it
+D-114/D-197), or the dependency graph of the rest cannot be built without it
 under that same rule (`resolver::graph_claimed`, which `spam remove` also uses).
 With several installed versions the newest is the one
 replaced. The default moves to the new version when the replaced version was the

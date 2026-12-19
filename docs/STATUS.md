@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
@@ -223,7 +223,15 @@ an unprofiled object cannot be signature-checked (no accepted key is recorded; i
 archive digest/structure/checksum and extracted files are checked); `check` stops at
 the first damaged object; no command repairs or deletes store objects.
 
-**Issue #180: `spam remove` and `upgrade` still-needed use install's claimed-name rule (2026-12-17, branch `spam-remove-claimed-name`).** `resolver::graph_claimed` applies `satisfies_claimed` to every requirement; `plan_remove` reads configured repository claims through `repo_cli::claims`/`Loaded::claims` and validates the remaining database under the strict rule (also `--dry-run`); `upgrade::removals` uses discovery's claimed set for `needed_by_name` and its graph fallback. A capability no repository lists keeps the plain provider rule; unreadable repository metadata makes every requirement name claimed. D-185 records the owner decision and supersedes D-134 (h) and open question 2; `docs/spam/README.md` states the common rule. New `spam-repo-rules-test.py::remove_claimed_name` (provider case plus unclaimed capability) failed before the fix: pre-fix `remove foo@1.0.0` exited 0; after it both real and `--dry-run` removal refuse `dependency` naming `xuser@1.0.0 requires foo@<2.0.0` with the state unchanged. Four new pure checks in `tests/spam/resolver-cases.rs`; existing `spam-upgrade-test.py::needed_by_name` still passes. Evidence on the host (x86_64, rustc/Clippy 1.100.1): `make spam-core-run` PASS 11,623 commands; `make spam-http-repo-run` PASS 866 commands; `make spam-https-repo-run` PASS 766 commands; `make spam-unit-run` PASS 7,461 checks; Clippy PASS for `clippy-spam-library`, `clippy-spam` and `clippy-spam-unit`; `make decisions-check` PASS. Not run locally: `make check`, `make run-tests`, the QEMU suites, root-only cases; CI runs them. After merging `origin/main` (`ea584399`) and renumbering the decision to D-185, targeted re-checks pass: `spam-repo-rules-test.py` 281 commands, `make spam-unit-run` 7,461 checks, Clippy for `clippy-spam-library`, `clippy-spam` and `clippy-spam-unit`, `make decisions-check` and `make decisions-check-test` (9 checks).
+**SPAM #180 / #330 (2026-12-19, D-197).** `remove` and `upgrade` apply
+strict repository claims only to requirements the removed version could
+satisfy, including provided versions. Other installed requirements keep normal
+provider matching. Unrelated removal skips the repository list. Regression
+fixtures reproduced failures for local `--with`, later claims and a missing
+second state. Using discovery alone also lost a needed provider during upgrade.
+Host tests passed: unit 7,465 checks, core 11,689 commands, HTTP repository 868,
+HTTPS repository 766, Clippy (library, CLI, unit) and decision checks. QEMU
+`run-test-spam-unit`, `run-test-spam-core` and `run-test-spam-repo` passed.
 
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and

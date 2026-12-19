@@ -112,6 +112,48 @@ def provides_rule(s):
     s.value(st, "install", local, "--with", b_foo, "--key", s.c["key"])
     assert s.names(st) == {("localapp", "1.0.0"), ("libfoo", "9.0.0")}, sorted(s.names(st))
 
+    other = s.archive("other")
+    s.value(st, "install", other, "--key", s.c["key"])
+    assert s.value(st, "remove", "other")["changed"]
+    assert s.value(st, "check")["ok"]
+
+
+def remove_unrelated(s):
+    # A new claim or unreadable second repository cannot retroactively
+    # invalidate capuser's existing, unrelated provider binding.
+    user = s.archive("capuser", dependency="vcap")
+    provider = s.archive("capone", provides="vcap@1.0.0")
+    packages = [(user, "p/user"), (provider, "p/provider")]
+    first = repo(s, "existing", packages)
+    second = repo(s, "unrelated", [])
+    st = s.state("remove-unrelated")
+    add(s, st, "existing", *first)
+    add(s, st, "unrelated", *second)
+    s.value(st, "install", "capone")
+    s.value(st, "install", "capuser")
+    for name in ("zed", "zed2"):
+        s.value(st, "install", s.archive(name), "--key", s.c["key"])
+    entry = listing(st)["repositories"][1]
+    path = st / "repositories" / (entry["state"] + ".json")
+    saved = path.read_bytes()
+    path.unlink()
+    assert s.value(st, "remove", "zed2")["changed"]
+    path.write_bytes(saved)
+    path.chmod(0o600)
+    s.publish(first[0], "existing", packages=packages + [(s.archive("vcap"), "p/vcap")], version=2)
+    s.value(st, "update")
+    assert s.value(st, "check")["ok"]
+    s.value(st, "remove", "zed", "--dry-run")
+    # A broken repository list is needed only for a potentially affected edge.
+    repo_list = st / "repositories/list.json"
+    original = repo_list.read_bytes()
+    repo_list.write_bytes(b"not JSON")
+    assert s.value(st, "remove", "zed")["changed"]
+    error = s.error(st, "remove", "capone")
+    assert error["code"] == "invalid" and "repository list is damaged" in error["message"], error
+    repo_list.write_bytes(original)
+    assert s.value(st, "check")["ok"]
+
 
 def remove_claimed_name(s):
     """Issue #180 (owner decision 2026-12-16): "still needed" for `spam remove`
@@ -862,6 +904,7 @@ def forget(s):
 def test(s):
     provides_rule(s)
     remove_claimed_name(s)
+    remove_unrelated(s)
     dependency_rules(s)
     manifest_mismatch(s)
     cache_rules(s)

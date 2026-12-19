@@ -9,24 +9,30 @@ use crate::{
     store::Store,
     versions::{self, Bare, Spec},
 };
-use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
+use alloc::{format, vec::Vec};
 
 impl Store {
     /// The new merged tree (default versions only), bounds, dependency graph and
     /// every alias tree with its bounds, all before anything is staged.
     pub(crate) fn validated(&self, db: Database) -> Result<Database> {
-        self.validated_claimed(db, &BTreeSet::new())
+        self.validated_removal(db, None)
     }
-    fn validated_claimed(&self, db: Database, claimed: &BTreeSet<String>) -> Result<Database> {
+    fn validated_removal(&self, db: Database, removed: Option<&resolver::Package>) -> Result<Database> {
         db.owners()?;
         db.check_limits()?;
-        let graph = resolver::graph_claimed(&self.packages(&db)?, claimed)?;
+        let packages = self.packages(&db)?;
+        let graph = match removed {
+            Some(old) if packages.iter().any(|p| p.requirements().any(|r| old.satisfies(r))) => {
+                resolver::graph_claimed(&packages, old, &crate::repo_cli::claims(&self.target)?)?
+            }
+            _ => resolver::graph(&packages)?,
+        };
         aliases::layout(&db, &graph)?;
         Ok(db)
     }
     /// Remove one record. A bare NAME must name the only installed version; a
     /// pinned version is refused; a removed default moves to the newest remaining
-    /// version, release preferred. The remaining graph is checked under the
+    /// version, release preferred. Only requirements the removed record could satisfy use the
     /// claimed-name rule of `install` (D-114; issue #180): a requirement on a
     /// name a configured repository lists as a package is satisfied only by a
     /// package of that name, never by another package's `provides`.
@@ -34,18 +40,9 @@ impl Store {
         self.audit()?;
         let at = versions::find(&self.db, spec, Bare::Unique)?;
         let mut db = self.db.clone();
-        db.packages.remove(at);
+        let removed = db.packages.remove(at);
         db.selections = versions::reselect(&self.db.selections, &db.packages, None)?;
-        let claims = crate::repo_cli::claims(&self.target)?;
-        let mut claimed = claims.names;
-        if claims.all {
-            for package in self.packages(&db)? {
-                for r in package.requirements() {
-                    claimed.insert(r.name.clone());
-                }
-            }
-        }
-        self.validated_claimed(db, &claimed)
+        self.validated_removal(db, Some(&self.metadata(&removed)?))
     }
     /// Remove every dependency record unreachable from an explicit, protected or
     /// pinned record, all in one generation.

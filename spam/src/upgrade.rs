@@ -700,7 +700,7 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             &lock_path,
         )
     })?;
-    let kept = removals(&s.db, &candidates, &mut selected, &roots_at, &claimed).map_err(limit)?;
+    let kept = removals(&s.db, &candidates, &mut selected, &roots_at, &loaded.claims()).map_err(limit)?;
     let lengths: Vec<u64> = selected
         .iter()
         .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
@@ -765,7 +765,7 @@ fn needed_by_name(
     candidates: &[Candidate],
     selected: &[usize],
     old: usize,
-    claimed: &BTreeSet<String>,
+    claimed: &repos::Claims,
 ) -> Option<String> {
     let o = &candidates[old].metadata;
     if !claimed.contains(&o.name) {
@@ -808,7 +808,7 @@ fn removals(
     candidates: &[Candidate],
     selected: &mut Vec<usize>,
     roots: &[(usize, usize)],
-    claimed: &BTreeSet<String>,
+    claimed: &repos::Claims,
 ) -> Result<Vec<Kept>> {
     let mut pending: Vec<usize> = roots.iter().map(|&(_, old)| old).collect();
     let mut kept: Vec<Kept> = Vec::new();
@@ -845,7 +845,7 @@ fn removals(
                 .filter(|&&i| i != old)
                 .map(|&i| candidates[i].metadata.clone())
                 .collect();
-            match resolver::graph_claimed(&rest, claimed) {
+            match resolver::graph_claimed(&rest, &candidates[old].metadata, claimed) {
                 Ok(_) => {
                     selected.retain(|&i| i != old);
                     progress = true;

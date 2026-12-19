@@ -320,7 +320,10 @@ fn would_cycle(edges: &[Edge], from: usize, to: usize, count: usize) -> bool {
 /// a name a repository lists as a package only a package of that very name
 /// matches, never another package's `provides`.
 pub fn satisfies_claimed(package: &Package, req: &Requirement, claimed: &BTreeSet<String>) -> bool {
-    if claimed.contains(&req.name) {
+    matches_requirement(package, req, claimed.contains(&req.name))
+}
+fn matches_requirement(package: &Package, req: &Requirement, strict: bool) -> bool {
+    if strict {
         package.name == req.name && req.constraint.matches(&package.version)
     } else {
         package.satisfies(req)
@@ -329,15 +332,19 @@ pub fn satisfies_claimed(package: &Package, req: &Requirement, claimed: &BTreeSe
 /// Select a deterministic acyclic provider for every requirement. Backtracking
 /// can choose another virtual provider when the first one would create a cycle.
 pub fn graph(packages: &[Package]) -> Result<Graph> {
-    graph_with_budget(packages, &BTreeSet::new(), &mut 0)
+    graph_with_budget(packages, None, &mut 0)
 }
-/// `graph` with the claimed-name rule applied to every requirement (D-114;
-/// issue #180: the still-needed checks of `remove` and `upgrade` use the same
-/// strict rule as `install`).
-pub fn graph_claimed(packages: &[Package], claimed: &BTreeSet<String>) -> Result<Graph> {
-    graph_with_budget(packages, claimed, &mut 0)
+/// Apply the strict rule only where removing this particular version can
+/// change the choice of provider. Other installed requirements keep their
+/// original semantics even if a repository has since claimed the name.
+pub fn graph_claimed(packages: &[Package], removed: &Package, claims: &crate::repos::Claims) -> Result<Graph> {
+    graph_with_budget(packages, Some((removed, claims)), &mut 0)
 }
-fn graph_with_budget(packages: &[Package], claimed: &BTreeSet<String>, steps: &mut usize) -> Result<Graph> {
+fn graph_with_budget(
+    packages: &[Package],
+    removal: Option<(&Package, &crate::repos::Claims)>,
+    steps: &mut usize,
+) -> Result<Graph> {
     bounded(packages)?;
     if packages.len() > database::MAX_PACKAGES {
         return Err(Error::Invalid("package limit"));
@@ -349,10 +356,11 @@ fn graph_with_budget(packages: &[Package], claimed: &BTreeSet<String>, steps: &m
     let mut tasks: Vec<(usize, &Requirement, Vec<usize>)> = Vec::new();
     for (from, p) in packages.iter().enumerate() {
         for r in p.requirements() {
+            let strict = removal.is_some_and(|(old, claims)| claims.contains(&r.name) && old.satisfies(r));
             let mut providers: Vec<_> = packages
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| satisfies_claimed(p, r, claimed))
+                .filter(|(_, p)| matches_requirement(p, r, strict))
                 .map(|(i, _)| i)
                 .collect();
             // Real names before virtual providers, then by name; among versions
@@ -498,7 +506,7 @@ fn search(
     });
     let Some((from, req)) = missing else {
         let active: Vec<_> = selected.iter().map(|&i| packages[i].clone()).collect();
-        match graph_with_budget(&active, &BTreeSet::new(), steps) {
+        match graph_with_budget(&active, None, steps) {
             Ok(_) => return Ok(true),
             Err(Error::Dependency(message)) => *last = message,
             Err(e) => return Err(e),

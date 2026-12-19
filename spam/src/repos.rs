@@ -565,10 +565,16 @@ fn uncertain(e: Error) -> Error {
 /// Names claimed by a scope's configured repositories, for `spam remove`'s
 /// still-needed check (D-114; issue #180). `all`: a configured repository's
 /// names are unknown (damaged, or unavailable with no last trusted targets),
-/// so every requirement name is treated as claimed.
+/// so every affected requirement name is treated as claimed.
 pub struct Claims {
     pub names: BTreeSet<String>,
     pub all: bool,
+}
+
+impl Claims {
+    pub fn contains(&self, name: &str) -> bool {
+        self.all || self.names.contains(name)
+    }
 }
 
 /// The repositories of a scope as selection sees them at `now`. A repository
