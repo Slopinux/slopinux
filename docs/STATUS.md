@@ -5,10 +5,12 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 **slopcc: assembly sources (2026-12-19, D-201, Claude Opus 5.5).** `slopcc -E` on a
 `.S` file predefines `__ASSEMBLER__` and accepts `$` directly before a name or number, so
 sloplibc's four `.S` files preprocess as with GCC; C input is unchanged. Local, in the
-x86-64 container: `slopcc-test` PASS (374 checks, 84 case files), `slopcc-diff` PASS (320
-runs, 280 sources, 3,246,922 tokens; the 4 `.S` runs also give GCC's object),
+x86-64 container: `slopcc-test` PASS (420 checks, 88 case files), `slopcc-diff` PASS (320
+runs, 280 sources, 3,247,374 tokens; the 4 `.S` runs also give GCC's object),
 `slopcc-fuzz` PASS (12,000 inputs, 129 unmodified files), `analyze.sh` on slopcc PASS.
-Nine choices await the owners (D-201).
+After a review, a `$` that macro replacement joins to a name or number is an error, and the
+`-E` writer's spacing no longer depends on the length of the tokens. Ten choices await the
+owners (D-201).
 
 **#108 integration (2026-12-19).** After merging main, `slopcc-diff` reported
 15 problems. The preprocessor now defines the GCC memory-order constants and
