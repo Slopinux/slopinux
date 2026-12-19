@@ -247,6 +247,13 @@ enum { E = 2147483647 + 1 };
 ### ice-division-by-zero
 enum { E = 1 / 0 };
 >>> 1
+### array-size-object-beside-an-unevaluated-out-of-range-conversion
+int n;
+char b[1 ? 32 : n + (char)1e3];
+>>> 2
+### array-size-evaluated-out-of-range-conversion
+char b[(char)1e3 ? 32 : 33];
+>>> 1
 ### ice-shift-too-far
 enum { E = 1 << 32 };
 >>> 1

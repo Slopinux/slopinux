@@ -383,7 +383,7 @@ def main():
         print("slopcc-sema-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
     print("slopcc-sema-test: PASS (%d checks: %d analysed-tree cases, %d constraint cases, %d "
-          "valid programs, %d owner-decided differences from GCC and the generated cases, "
+          "valid programs, %d recorded differences from GCC and the generated cases, "
           "each on slopcc and slopcc-ubsan)" % (checks, ntypes, len(cases), len(good), len(diff)))
     return 0
 

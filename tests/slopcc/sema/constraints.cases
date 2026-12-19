@@ -341,6 +341,17 @@ FILE:8: error: integer overflow in a constant expression
 FILE:9: error: integer overflow in a constant expression
 FILE:10: error: enumerator value for 'E9' is not an integer constant expression
 FILE:11: error: integer overflow in a constant expression
+### initializer-undefined-shift-under-a-unary-operator
+static int a = +(1 << 32);
+static long b = -(1L >> 64);
+static unsigned c = ~(1u << 127);
+static double d = +(1 << 127);
+static int ok = 1 ? 2 : +(1 << 127);
+>>>
+FILE:1: error: shift count negative or not less than the width of the type in a constant expression
+FILE:2: error: shift count negative or not less than the width of the type in a constant expression
+FILE:3: error: shift count negative or not less than the width of the type in a constant expression
+FILE:4: error: shift count negative or not less than the width of the type in a constant expression
 ### flexible-array-after-a-refused-member
 struct a { _Atomic int m; char t[]; } __attribute__((packed));
 struct b { int f(void); char t[]; };

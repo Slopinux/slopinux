@@ -28,7 +28,7 @@
    one rule; $CC -std=c17 -pedantic-errors must reject it and slopcc must reject it with
    its first diagnostic on the given line. Every program of sema/valid.cases (mostly
    regression cases of wrong rejections) must be accepted by both, and every program of
-   sema/gcc-differences.cases (where slopcc differs from GCC by the owner's decision)
+   sema/gcc-differences.cases (the recorded differences from GCC)
    must get slopcc's stated verdict and the opposite one from GCC.
 """
 
@@ -226,7 +226,7 @@ def main():
         if rc != 0 or err != "":
             print("slopcc-sema: FAIL valid program %s: slopcc status %d:\n%s" % (name, rc, err))
             failures += 1
-    # owner-decided differences: slopcc gives the stated verdict, GCC the other one
+    # recorded differences: slopcc gives the stated verdict, GCC the other one
     diffs = difference_cases(os.path.join(HERE, "sema", "gcc-differences.cases"))
     ddir = os.path.join(OUT, "differences")
     os.makedirs(ddir, exist_ok=True)
@@ -264,7 +264,7 @@ def main():
     print("slopcc-sema: PASS (%d runs of %d sources analysed without diagnostics, %d listed "
           "exception%s; %d items of the sources and %d of the cases equal to %s's; %d not "
           "compared; %d wrong programs rejected by %s and slopcc, %d valid programs accepted by "
-          "both, %d owner-decided differences from %s confirmed)" %
+          "both, %d recorded differences from %s confirmed)" %
           (analysed, len({r[1] for r in runs}), len(exceptions_seen),
            "" if len(exceptions_seen) == 1 else "s", checked, case_checks, CC, len(skipped),
            len(wrong), CC, len(good), len(diffs), CC))

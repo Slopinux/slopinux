@@ -1,7 +1,8 @@
 # Programs where slopcc deliberately differs from `gcc -std=c17 -pedantic-errors` (GCC
-# 16) by the owner's decisions of 2026-12-07 (D-095, D-113): `>>> accept` means slopcc
-# accepts and GCC rejects, `>>> reject LINE` that slopcc rejects (first error on LINE)
-# and GCC accepts. slopcc-sema-test checks slopcc's side, slopcc-sema GCC's.
+# 16), by the owner's decisions of 2026-12-07 (D-095, D-113) unless a section says
+# otherwise: `>>> accept` means slopcc accepts and GCC rejects, `>>> reject LINE` that
+# slopcc rejects (first error on LINE) and GCC accepts. slopcc-sema-test checks slopcc's
+# side, slopcc-sema GCC's.
 #
 # Answer 1: a prototype against the type of a function defined with an identifier list
 # (or `()`) needs as many parameters, each compatible with the promoted type of the
@@ -61,3 +62,17 @@ const F g;
 ### void-main
 void main(void) { }
 >>> accept
+# Required by C17, not a choice: an operand that is not evaluated has no value to be out
+# of range (6.6p4, p6, p11 and footnote 118: `2 || 1 / 0` is an integer constant
+# expression). GCC follows that for integer operands, not for a floating constant cast to
+# an integer type, and takes the array for a variable length one.
+### array-size-with-an-unevaluated-out-of-range-conversion
+enum K { K1 = 3 };
+char buf[((K1 || 64) ? ((1 ^ 1ul) + 32) : ((!0x7fffffff) << (+(char)1e3)))];
+_Static_assert(sizeof buf == 32, "the size is the evaluated operand's value");
+>>> accept
+# The agent's choice, awaiting the owners (D-113): a shift by the width or more is
+# undefined (6.5.7p3), so it gives no constant (6.6p4); 6.6p10 lets GCC fold it.
+### undefined-shift-under-a-unary-operator
+int v = (+((int)-1 << 127));
+>>> reject 1
