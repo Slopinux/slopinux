@@ -132,16 +132,53 @@ FILE:1: error: not supported yet: __builtin_unreachable (sub-item 14f)
 void f(void) { __asm__("nop"); }
 >>>
 FILE:1: error: not supported yet: __asm__ statements (sub-item 14f)
-### thread-local-file-scope
+### asm-outside-a-function
+int x;
+__asm__("nop");
+int f(void) { return x; }
+__asm__(".globl g\n" "g:\tret");
+>>>
+FILE:2: error: not supported yet: __asm__ outside a function (sub-item 14f)
+FILE:4: error: not supported yet: __asm__ outside a function (sub-item 14f)
+### atomic-builtins
+int l(int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+void s(int *p) { __atomic_store_n(p, 1, __ATOMIC_RELEASE); }
+int x(int *p) { return __atomic_exchange_n(p, 1, __ATOMIC_ACQ_REL); }
+_Bool c(int *p, int *e) { return __atomic_compare_exchange_n(p, e, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED); }
+int a(int *p) { return __atomic_add_fetch(p, 1, __ATOMIC_RELAXED); }
+int d(int *p) { return __atomic_sub_fetch(p, 1, __ATOMIC_RELAXED); }
+>>>
+FILE:1: error: not supported yet: __atomic_load_n (sub-item 14f)
+FILE:2: error: not supported yet: __atomic_store_n (sub-item 14f)
+FILE:3: error: not supported yet: __atomic_exchange_n (sub-item 14f)
+FILE:4: error: not supported yet: __atomic_compare_exchange_n (sub-item 14f)
+FILE:5: error: not supported yet: __atomic_add_fetch (sub-item 14f)
+FILE:6: error: not supported yet: __atomic_sub_fetch (sub-item 14f)
+### thread-pointer-and-trap
+void *tp(void) { return __builtin_thread_pointer(); }
+void trap(void) { __builtin_trap(); }
+>>>
+FILE:1: error: not supported yet: __builtin_thread_pointer (sub-item 14f)
+FILE:2: error: not supported yet: __builtin_trap (sub-item 14f)
+### atomic-read-modify-write
+_Atomic int a;
+void f(void) { a += 1; }
+void g(void) { a++; }
+>>>
+FILE:2: error: not supported yet: a compound assignment to an _Atomic object
+FILE:3: error: not supported yet: '++' on an _Atomic object
+### thread-local-floating
+_Thread_local double d = 1.5;
+static _Thread_local float z;
+int f(void) { return z > 0; }
+>>>
+FILE:1: error: not supported yet: floating-point initializers (sub-item 14e)
+FILE:3: error: not supported yet: floating-point code (sub-item 14e)
+### thread-local-address-in-thread-local-initializer
 _Thread_local int t;
-int f(void) { return t; }
+_Thread_local int *p = &t;
 >>>
-FILE:2: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
-FILE:1: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
-### thread-local-block-scope
-int f(void) { static _Thread_local int t = 1; return t; }
->>>
-FILE:1: error: not supported yet: _Thread_local objects (no Slopinux source uses them)
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
 ### thread-local-address
 _Thread_local int t;
 int *p = &t;

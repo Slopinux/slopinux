@@ -22,6 +22,16 @@
  * binaries, ARCHITECTURE.md §4): symbols are addressed %rip-relative (`sym+off(%rip)`,
  * R_X86_64_PC32, |off| < 2^24), direct calls are `call sym` (R_X86_64_PLT32, resolved
  * statically by the linker), indirect calls `call *%r11`.
+ *
+ * Thread-local objects (D-200): the local-exec model of "ELF Handling For Thread-Local
+ * Storage" for every one, also an external one defined in another unit, because the
+ * program is a static executable: `%fs:sym@tpoff+off` (R_X86_64_TPOFF32, a negative
+ * offset from the thread pointer), and their address as the thread pointer, which the
+ * ABI keeps at %fs:0, plus `$sym@tpoff+off`.
+ *
+ * Atomic objects: a load is an ordinary `mov` of the whole object, a sequentially
+ * consistent store is `xchg`, which locks by itself and orders the store before every
+ * later load (Intel SDM Vol. 3 "Memory Ordering"; README §10 "Thread features").
  */
 
 #include <stdarg.h>
@@ -128,10 +138,14 @@ static const char *mem_text(const struct frame *fr, const struct ir_mem *m, cons
             }
             to = g->scratch.data;
         }
+        const char *pre = m->sym->is_tls ? "%fs:" : "";
+        const char *op = m->sym->is_tls ? "@tpoff" : "", *post = m->sym->is_tls ? "" : "(%rip)";
+
         if (m->off == 0)
-            (void)snprintf(to, need, "%s(%%rip)", m->sym->name);
+            (void)snprintf(to, need, "%s%s%s%s", pre, m->sym->name, op, post);
         else
-            (void)snprintf(to, need, "%s%+lld(%%rip)", m->sym->name, (long long)m->off);
+            (void)snprintf(to, need, "%s%s%s%+lld%s", pre, m->sym->name, op,
+                           (long long)m->off, post);
         return to;
     }
     default: {
@@ -146,6 +160,24 @@ static const char *mem_text(const struct frame *fr, const struct ir_mem *m, cons
         return buf;
     }
     }
+}
+
+/* The address of memory operand m in the 64-bit scratch register `to`, which also serves
+ * as the operand's base. */
+static void address(const struct frame *fr, const struct ir_mem *m, const char *to)
+{
+    struct cg *g = fr->g;
+    char buf[MEM_TEXT];
+
+    if (m->base == MB_SYMBOL && m->sym->is_tls) {
+        ins_fmt(g, "movq", "%%fs:0, %s", to);
+        if (m->off == 0)
+            ins_fmt(g, "addq", "$%s@tpoff, %s", m->sym->name, to);
+        else
+            ins_fmt(g, "addq", "$%s@tpoff%+lld, %s", m->sym->name, (long long)m->off, to);
+        return;
+    }
+    ins_fmt(g, "leaq", "%s, %s", mem_text(fr, m, to, buf), to);
 }
 
 static const char *cc_suffix(int cc)
@@ -248,6 +280,8 @@ static void store(const struct frame *fr, const struct ir_ins *i)
 {
     static const char *const mn[] = { NULL, "movb", "movw", NULL, "movl", NULL, NULL, NULL,
                                       "movq" };
+    static const char *const xchg[] = { NULL, "xchgb", "xchgw", NULL, "xchgl", NULL, NULL,
+                                        NULL, "xchgq" };
     static const char *const reg[] = { NULL, "%al", "%ax", NULL, "%eax", NULL, NULL, NULL,
                                        "%rax" };
     char buf[MEM_TEXT];
@@ -255,7 +289,8 @@ static void store(const struct frame *fr, const struct ir_ins *i)
 
     load_reg(fr, i->a, "%eax", "%rax");
     m = mem_text(fr, &i->mem, "%rcx", buf);
-    ins_fmt(fr->g, mn[i->size], "%s, %s", reg[i->size], m);
+    ins_fmt(fr->g, i->order == MO_SEQ_CST ? xchg[i->size] : mn[i->size], "%s, %s",
+            reg[i->size], m);
 }
 
 static void ext(const struct frame *fr, const struct ir_ins *i)
@@ -323,7 +358,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
                         const struct ir_block *next)
 {
     struct cg *g = fr->g;
-    char h[48], buf[MEM_TEXT];
+    char h[48];
 
     switch (i->op) {
     case IR_CONST:
@@ -338,7 +373,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         }
         return;
     case IR_ADDR:
-        ins_fmt(g, "leaq", "%s, %%rax", mem_text(fr, &i->mem, "%rcx", buf));
+        address(fr, &i->mem, "%rax");
         store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_PARAM:
@@ -399,13 +434,13 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         call(fr, i);
         return;
     case IR_ZERO:
-        ins_fmt(g, "leaq", "%s, %%rdi", mem_text(fr, &i->mem, "%rdi", buf));
+        address(fr, &i->mem, "%rdi");
         count_to_rcx(g, i->imm);
         ins(g, "xorl", "%eax, %eax");
         ins(g, "rep stosb", NULL);
         return;
     case IR_COPYMEM:
-        ins_fmt(g, "leaq", "%s, %%rdi", mem_text(fr, &i->mem, "%rdi", buf));
+        address(fr, &i->mem, "%rdi");
         home(fr, i->b, h, sizeof h);
         ins_fmt(g, "movq", "%s, %%rsi", h);
         count_to_rcx(g, i->imm);

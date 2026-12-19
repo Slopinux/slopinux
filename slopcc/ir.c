@@ -338,6 +338,25 @@ void ir_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vo
     i->is_volatile = (unsigned char)vol;
 }
 
+/* A load or store with a memory order (enum ir_order): the same instruction, marked. */
+unsigned ir_atomic_load(struct cg *g, int type, const struct ir_mem *m, int size, int sign,
+                        int vol, int order)
+{
+    unsigned d = ir_load(g, type, m, size, sign, vol);
+
+    if (d != 0)
+        g->fn->cur->tail->order = (unsigned char)order;
+    return d;
+}
+
+void ir_atomic_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vol,
+                     int order)
+{
+    ir_store(g, m, v, size, vol);
+    if (!g->failed)
+        g->fn->cur->tail->order = (unsigned char)order;
+}
+
 unsigned ir_addr(struct cg *g, const struct ir_mem *m)
 {
     unsigned d;

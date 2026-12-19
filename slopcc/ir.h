@@ -54,6 +54,12 @@
 /* IR types. 14e adds the floating types, 14f the 128-bit integer. */
 enum ir_type { IT_NONE, IT_I32, IT_I64 };
 
+/* The memory order of a load or store: none for an ordinary access, sequentially
+ * consistent for a read or `=` of an _Atomic object (C17 6.2.6.1p9, D-200). The access
+ * is one instruction of the object's whole size; 14l must neither remove, split, merge
+ * nor move it across another memory access. */
+enum ir_order { MO_NONE, MO_SEQ_CST };
+
 /* Conditions of setcc and brcmp, on two operands of one type. */
 enum ir_cc { CC_EQ, CC_NE, CC_LT, CC_LE, CC_GT, CC_GE, CC_ULT, CC_ULE, CC_UGT, CC_UGE };
 
@@ -89,6 +95,7 @@ enum ir_base { MB_NOBASE, MB_FRAME, MB_SYMBOL, MB_REG };
 struct ir_sym {
     const char *name;
     unsigned char is_func;
+    unsigned char is_tls;    /* a thread-local object: addressed from %fs, not %rip */
 };
 
 struct ir_mem {
@@ -110,6 +117,7 @@ struct ir_ins {
     unsigned char sign;      /* load, ext: sign extension (else zero extension) */
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
     unsigned char is_volatile; /* load, store: a volatile access (14l keeps it) */
+    unsigned char order;     /* load, store: enum ir_order */
     unsigned dst, a, b;      /* vregs (0: none) */
     int64_t imm;
     struct ir_mem mem;
@@ -160,14 +168,14 @@ struct ir_item {
     int64_t addend;
 };
 
-enum ir_section { SEC_TEXT, SEC_DATA, SEC_RODATA, SEC_BSS };
+enum ir_section { SEC_TEXT, SEC_DATA, SEC_RODATA, SEC_BSS, SEC_TDATA, SEC_TBSS };
 
 struct ir_data {
     struct ir_sym *sym;
     unsigned char global;    /* external linkage */
     unsigned char section;   /* enum ir_section */
     uint64_t size, align;
-    struct ir_item *items;   /* NULL in .bss */
+    struct ir_item *items;   /* NULL in .bss and .tbss */
 };
 
 /* The code generator's state for one translation unit (cgen.c). */
@@ -225,6 +233,10 @@ unsigned ir_trunc(struct cg *g, unsigned a);
 unsigned ir_load(struct cg *g, int type, const struct ir_mem *m, int size, int sign,
                  int vol);
 void ir_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vol);
+unsigned ir_atomic_load(struct cg *g, int type, const struct ir_mem *m, int size, int sign,
+                        int vol, int order);
+void ir_atomic_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vol,
+                     int order);
 unsigned ir_addr(struct cg *g, const struct ir_mem *m);
 void ir_copy_to(struct cg *g, unsigned dst, unsigned src);
 struct ir_sym *ir_sym(struct cg *g, const char *name, int is_func, int persistent);

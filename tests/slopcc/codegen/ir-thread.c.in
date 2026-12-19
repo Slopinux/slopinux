@@ -1,0 +1,36 @@
+/* IR of thread-local and atomic objects (D-200): .tdata and .tbss, also for const and
+ * block-scope objects; loads, stores and addresses at @tpoff; a read and an `=` of an
+ * atomic object marked seq_cst, its initialization not; a structure copy. */
+_Thread_local int set = 5;
+static _Thread_local const char fixed = 1;
+extern _Thread_local long elsewhere[4];
+_Atomic short flag;
+static _Thread_local _Atomic int both;
+static _Thread_local struct s { int a; long b; } pair;
+
+long *address(void)
+{
+    return &elsewhere[1];
+}
+
+int scalars(void)
+{
+    static _Thread_local int calls;
+
+    set = calls;
+    pair.b = fixed;
+    return set;
+}
+
+void copy(struct s *to)
+{
+    *to = pair;
+}
+
+int atomics(void)
+{
+    _Atomic int local = 3;
+
+    both = flag;
+    return flag = local;
+}

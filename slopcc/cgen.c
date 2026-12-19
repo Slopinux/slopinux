@@ -19,8 +19,8 @@
  * holding one and floating static initializers (14e); variadic function definitions,
  * calls to variadic functions, structures and unions passed or returned by value,
  * __int128 values, automatic objects holding one and __int128 static initializers,
- * __asm__ and the __builtin_* calls (14f); _Thread_local objects and automatic objects
- * aligned to more than 16 bytes (no source uses them).
+ * __asm__, in a function and outside, and the __builtin_* and __atomic_* calls (14f);
+ * automatic objects aligned to more than 16 bytes (no source uses them).
  */
 
 #include <stdarg.h>
@@ -160,8 +160,8 @@ int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
     return 0;
 }
 
-/* A block-scope static object of the function being lowered: a `.Ls` symbol, and its
- * data, written after the function. */
+/* A block-scope static or thread-local object of the function being lowered: a `.Ls`
+ * symbol, and its data, written after the function. */
 struct ir_sym *cg_block_static(struct cg *g, struct decl *d)
 {
     struct ir_sym *s = ir_gen_sym(g, "s", 0);
@@ -169,6 +169,7 @@ struct ir_sym *cg_block_static(struct cg *g, struct decl *d)
 
     if (s == NULL)
         return NULL;
+    s->is_tls = d->duration == SD_THREAD;
     d->cg = s;
     d->cg_gen = g->gen;
     data = data_object(g, d, s, d->type, 0, 1);
@@ -185,8 +186,13 @@ struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d)
     if (d->kind == D_FUNC || d->linkage != L_NONE) {
         struct decl *e = d->entity != NULL ? d->entity : d;
 
-        if (e->cg == NULL)
-            e->cg = ir_sym(g, d->name->name, d->kind == D_FUNC, 1);
+        if (e->cg == NULL) {
+            struct ir_sym *s = ir_sym(g, d->name->name, d->kind == D_FUNC, 1);
+
+            if (s != NULL)
+                s->is_tls = d->kind == D_VAR && d->duration == SD_THREAD;
+            e->cg = s;
+        }
         return e->cg;
     }
     if (d->cg_gen == g->gen && d->cg != NULL)
@@ -448,10 +454,7 @@ static void lower_object(struct cg *g, struct decl *d, struct decl *e)
     if (e->latest != NULL && e->latest->oalign > align)
         align = e->latest->oalign;
     begin_item(g);
-    if (d->duration == SD_THREAD) {
-        cg_unsupported(g, d->file, d->line, "_Thread_local objects (no Slopinux source "
-                       "uses them)");
-    } else if ((sym = cg_decl_sym(g, d)) != NULL) {
+    if ((sym = cg_decl_sym(g, d)) != NULL) {
         data = data_object(g, d, sym, e->etype, e->linkage == L_EXTERNAL, align);
         if (data != NULL && !g->failed && g->emit) {
             if (g->dump_ir)
@@ -479,6 +482,11 @@ static void pass(struct cg *g)
         if (n->kind == N_FUNCDEF) {
             lower_function(g, n);
             continue;
+        }
+        if (n->kind == N_ASM) {
+            begin_item(g);
+            cg_unsupported(g, n->file, n->line, "__asm__ outside a function (sub-item 14f)");
+            end_item(g);
         }
         if (n->kind != N_DECL)
             continue;

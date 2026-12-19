@@ -411,10 +411,14 @@ void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
             lower_copy(g, &m, src, cg_size(e->type));
         } else {
             unsigned v = lower_rvalue(g, x);
+            struct type plain = *e->type;
             struct lval lv;
 
+            /* initializing an atomic object is no atomic store: no other thread can
+             * know the new object yet (C17 5.1.2.4, 7.17.2.1p2) */
+            plain.quals &= ~Q_ATOMIC;
             lv.mem = m;
-            lv.type = e->type;
+            lv.type = &plain;
             lv.field = NULL;
             (void)lower_store(g, &lv, v);
         }
@@ -432,12 +436,7 @@ void lower_local_decl(struct cg *g, struct decl *d)
     if (d->kind != D_VAR || d->storage == SC_EXTERN || d->linkage != L_NONE)
         return;
     t = d->type;
-    if (d->duration == SD_THREAD) {
-        cg_unsupported(g, d->file, d->line, "_Thread_local objects (no Slopinux source "
-                       "uses them)");
-        return;
-    }
-    if (d->duration == SD_STATIC) {
+    if (d->duration == SD_STATIC || d->duration == SD_THREAD) {
         /* __func__ (C17 6.4.2.2) is written only if it is used (cg_decl_sym) */
         if (!d->implicit)
             (void)cg_block_static(g, d);
