@@ -1,6 +1,7 @@
 /* Server-owned panel. Menu pixels are composited last, never sent to a client. */
 #include "desktop.h"
 #include "font.h"
+#include <string.h>
 
 enum { APPS = 120, MENU_W = 272, ROW = 40, HEADER = 36,
        MENU_H = HEADER + MENU_EXIT*ROW + 4 };
@@ -14,6 +15,33 @@ static struct gfx_surface surface(struct plane p)
 static void text(struct gfx_surface *s, int x, int y, const char *str, int scale)
 {
     gfx_draw_text(s, &gfx_font_5x7, str, x, y, 0xf3f8ff, scale);
+}
+
+/* Original eight-cell silhouettes, shared by launcher and task buttons. */
+static void icon(struct gfx_surface *s, int x, int y, const char *title)
+{
+    static const struct {
+        const char *title;
+        uint32_t colour;
+        uint8_t rows[8];
+    } icons[] = {
+        {"Counter",     0x76ebce, {0x00,0x18,0x18,0x7e,0x7e,0x18,0x18,0x00}},
+        {"Palette",     0xf9a8d4, {0x3c,0x7e,0xdb,0xff,0xaf,0xfc,0x70,0x30}},
+        {"Color Bars",  0xc4b5fd, {0x03,0x03,0x1b,0x1b,0xdb,0xdb,0xdb,0xdb}},
+        {"Slopsh",      0x93c5fd, {0x00,0x60,0x30,0x18,0x30,0x60,0x0f,0x00}},
+        {"Text Fields", 0xfda4af, {0xff,0x81,0xff,0x00,0x00,0xff,0x81,0xff}},
+        {"SlopFiles",   0xfcd373, {0x70,0xf8,0xff,0x00,0xff,0xff,0xff,0x7e}},
+        {"SlopPad",     0xbae6fd, {0x7c,0x7e,0x42,0x7e,0x42,0x7e,0x46,0x7e}},
+    };
+    for (unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++) {
+        if (strcmp(title, icons[i].title))
+            continue;
+        for (unsigned r = 0; r < 8; r++)
+            for (unsigned c = 0; c < 8; c++)
+                if (icons[i].rows[r] & (128U >> c))
+                    gfx_fill_rect(s, x+2*c, y+2*r, 2, 2, icons[i].colour);
+        return;
+    }
 }
 
 static int origin(const struct desktop *d)
@@ -52,8 +80,12 @@ void panel_draw(struct desktop *d)
         char number[] = "1";
         number[0] += i;
         text(&s, x+8, 11, number, 2);
-        if (width >= 94)
-            text(&s, x+26, width >= 156 ? 11 : 15, d->titles[i], width >= 156 ? 2 : 1);
+        if (width >= 46)
+            icon(&s, x+24, 9, d->titles[i]);
+        if (width >= 52 && gfx_text_width(&gfx_font_5x7, d->titles[i], 1) <= (unsigned)width-52) {
+            int large = gfx_text_width(&gfx_font_5x7, d->titles[i], 2) <= (unsigned)width-52;
+            text(&s, x+46, large ? 11 : 14, d->titles[i], large ? 2 : 1);
+        }
         gfx_fill_rect(&s, x+5, BAR-4, hidden ? 12 : width-12, 3,
                       hidden ? 0x92a6bd : focus ? 0x76ebce : 0x739ddd);
     }
@@ -90,7 +122,9 @@ void desktop_compose(struct desktop *d)
             gfx_fill_rect(&s, x+4, y, MENU_W-8, ROW, 0x087f85);
         else if (i == MENU_VT)
             gfx_fill_rect(&s, x+10, y, MENU_W-20, 1, 0x354e6b);
-        text(&s, x+16, y+13, name, 2);
+        if (i <= APP_COUNT)
+            icon(&s, x+16, y+12, name);
+        text(&s, x+44, y+13, name, 2);
         if (i >= MENU_VT || &catalogue[i-1] == app_find("terminal"))
             text(&s, x+216, y+16, i == MENU_VT ? "F2" : i == MENU_EXIT ? "Esc" : "Alt+T", 1);
     }

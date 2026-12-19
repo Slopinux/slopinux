@@ -1775,6 +1775,11 @@ static void test_manager(void)
     click_at(&d, 12, 12);
     desktop_present(&d);
     check(d.menu && pixels[80*640+8] == 0x087f85, "Apps opens above the scene");
+    check(pixels[11*640+150] == 0x76ebce && pixels[86*640+22] == 0x76ebce,
+          "compact task and launcher share the Counter plus");
+    check(pixels[284*640+18] == 0xfcd373 && pixels[324*640+18] == 0xbae6fd &&
+          pixels[290*640+18] == 0x14233b && pixels[328*640+20] == 0x14233b,
+          "folder and note silhouettes preserve their negative space");
     click_at(&d, 48, 120);
     check(!d.menu && d.action == 2 && !d.pressed && !d.grab,
           "launcher chooses Palette without click-through");

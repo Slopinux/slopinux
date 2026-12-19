@@ -2,6 +2,10 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**Desktop icons (2026-12-19, D-214).** All seven applications have
+matching launcher and taskbar icons. Task titles scale to fit. Normal
+and UBSan graphics builds passed 282 checks each and the ELF audits.
+
 **SlopPad (2026-12-19, D-213).** `slopgfx desktop pad` edits notes up to
 128 lines of 64 cells. Reuse the text field editor, desktop clipboard
 and scoped automation for the active line. Save copy writes a new UTF-8
@@ -5378,7 +5382,8 @@ audit intact.
    buttons with stable Counter IDs. D-209 added keyboard focus, D-210 added
    scriptable text fields and D-211 added cross-window copy/paste.
    D-212 added read-only SlopFiles with scriptable navigation. D-213
-   added SlopPad notes. Next: desktop polish, graphical login and settings
+   added SlopPad notes. D-214 added application icons. Next: wallpaper,
+   graphical login and settings
    (owner sequence).
    A killed `slopgfx` process can leave the VT in graphics mode. The default
    images do not load graphics modules or include `slopgfx`.

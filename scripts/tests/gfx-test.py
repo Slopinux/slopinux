@@ -405,6 +405,9 @@ def desktop_test(console, qmp, width, height):
     key("f1")
     check("launcher highlights the first application",
           snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    check("launcher shows the folder and note icons alongside the active Counter task",
+          snapshot(COUNTER, [(18, 284, (252, 211, 115)), (18, 324, (186, 230, 253)),
+                             (150, 11, (118, 235, 206))]))
     key("ret")
     third = (3*(width-360)//7+40, 36+3*(height-256)//7+146)
     check("a third concurrent client commits its frame",

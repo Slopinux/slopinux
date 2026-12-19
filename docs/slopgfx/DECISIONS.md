@@ -6,6 +6,15 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-214 — Shared launcher and taskbar icons
+
+- **Date:** 2026-12-19 · **Status:** implemented.
+- The panel draws original 8×8 masks at double size for the seven
+  built-in titles. This keeps icon data server-owned and independent
+  of filesystem access or client-supplied pixels. Keep the task number
+  at every width, adding the icon and then the largest title that fits.
+  Hit areas, shortcuts and grant indicators retain their geometry.
+
 ## D-213 — SlopPad multiline notes and exclusive UTF-8 copies
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-210 and D-211.
