@@ -6,6 +6,26 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-201 — Terminal UTF-8 output and bounded line reflow
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-186.
+- **Problem:** a PTY can split a character between reads, and resizing a
+  terminal used to discard the right side of a line.
+- **Choice:** decode UTF-8 incrementally in text mode. Keep a 16-bit character
+  and two colour bytes per cell. Add original bitmaps for the 18 precomposed
+  Polish letters. Unsupported characters occupy one `?` cell. Right Alt
+  selects Polish letters, Shift selects capitals and Ctrl retains priority.
+  Pack the two UTF-8 bytes in the existing TERM_KEY message. Left Alt still
+  controls the desktop. The standalone `text` command retains its ASCII font.
+- **Reflow:** record the used length and automatic wrap flag on each row,
+  including scrollback. Map logical lines and the cursor to new positions
+  before copying cells into a fixed scratch grid per terminal process.
+  Keep the cursor visible, retaining up to 256 rows above the live grid.
+  A shrink can discard rows below the cursor when they no longer fit.
+- **Why:** at one column the old grid could expand to over 100,000 rows.
+  The scratch grid stays bounded at `(256+130) × 341 × 4` bytes. No external
+  font, dynamic allocation, Unicode width tables or shaping engine.
+
 ## D-199 — Dynamic desktop windows, taskbar and application menu
 
 - **Date:** 2026-12-19 · **Status:** implemented (WM1–WM3, extends D-179).

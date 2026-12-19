@@ -1074,6 +1074,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   libc filesystem suite checks that sealed buffers resist both changes of size.
   WM1–WM3 exercise hidden resize commits, restoration, taskbar clicks at
   640 pixels with a script grant, window limits, menu input and slot reuse.
+  Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
+  soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
@@ -1104,6 +1106,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   WM1–WM3 open a third counter and check focus on close, relaunch after
   the last exit, minimise and restore by number, fill the remaining four
   slots with PTYs and verify shell output survives a refused seventh launch.
+  Read a UTF-8 file in a 29-column PTY and check the wrapped `Ł2` pixels
+  before and after maximising the terminal. Send Shift+right Alt+L and
+  check the shell echoes `Ł` in its output.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
   G6 runs `slopui` from Slopsh against the partially covered counter and

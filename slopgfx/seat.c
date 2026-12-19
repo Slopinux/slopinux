@@ -262,8 +262,10 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                 } else if (!dropped && e.type == 1 && e.code == 56) {
                     alt = e.value != 0;
                 } else if (!dropped && e.type == 1 &&
-                           (e.code == 42 || e.code == 54 || e.code == 29 || e.code == 97)) {
-                    unsigned bit = e.code == 42 ? 1 : e.code == 54 ? 2 : e.code == 29 ? 4 : 8;
+                           (e.code == 42 || e.code == 54 || e.code == 29 ||
+                            e.code == 97 || e.code == 100)) {
+                    unsigned bit = e.code == 42 ? LEFT_SHIFT : e.code == 54 ? RIGHT_SHIFT :
+                                   e.code == 29 ? LEFT_CTRL : e.code == 97 ? RIGHT_CTRL : ALTGR;
                     mods = e.value ? mods | bit : mods & ~bit;
                 } else if (!dropped && e.type == 1 && (e.value == 1 || e.value == 2)) {
                     if (e.value == 1 && e.code == 60)
@@ -276,7 +278,7 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                         goto action;
                     unsigned focus = desktop_focus(d);
                     if (!alt && focus && peers[focus-1].terminal &&
-                        peer_key(&peers[focus-1], e.code, mods & 3, mods & 12))
+                        peer_key(&peers[focus-1], e.code, mods))
                         disconnect(d, peers, focus);
                     if (e.value == 2)
                         continue;

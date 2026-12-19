@@ -447,7 +447,8 @@ def desktop_test(console, qmp, width, height):
             time.sleep(0.045)
 
     def terminal_output(left, top, digits):
-        shapes = {"4": [2, 6, 10, 18, 31, 2], "2": [14, 17, 1, 2, 4, 31],
+        shapes = {"Ł": [16, 18, 28, 24, 16, 31], "4": [2, 6, 10, 18, 31, 2],
+                  "2": [14, 17, 1, 2, 4, 31],
                   "7": [31, 1, 2, 4, 8, 8], "6": [14, 16, 30, 17, 17, 14],
                   "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30]}
         deadline = min(console.deadline, time.monotonic()+4)
@@ -509,6 +510,7 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
     key("esc")
     finish(0)
+    console.type(b"echo " + b"4"*29 + "Ł2".encode() + b" >/gfxtext; chmod 644 /gfxtext\n")
     start_clients(b" counter terminal")
     check("terminal shares a desktop with a counter",
           snapshot(COUNTER, [(x-45, y+20, (16, 24, 39)), (x-270, y-24, blue)]))
@@ -520,6 +522,16 @@ def desktop_test(console, qmp, width, height):
     type_keys(*"echo 4", "left", "2", "ret")
     check("refocused terminal edits with Left and prints 24",
           terminal_output(x-44, y+22, "24"))
+    type_keys(*"cat ", "slash", *"gfxtext", "ret")
+    check("UTF-8 output wraps after 29 columns", terminal_output(x-44, y+22, "Ł2"))
+    key("alt", "f10")
+    check("maximise rejoins the wrapped Polish output",
+          terminal_output(6, 76, "4"*29 + "Ł2"))
+    type_keys(*"echo ")
+    key("shift", "alt_r", "l")
+    time.sleep(0.06)
+    type_keys("7", "ret")
+    check("Shift-AltGr-L reaches Slopsh as Ł", terminal_output(6, 76, "Ł7"))
     key("alt", "f4")
     check("closing a live terminal leaves its sibling",
           snapshot(COUNTER, [(x-270, y-24, green), (x+90, y+50, (11, 22, 43))]))

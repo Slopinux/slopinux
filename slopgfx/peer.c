@@ -184,12 +184,12 @@ int peer_activate(struct peer *p)
     return enqueue(p, (struct message){ACTIVATE, 0, 0, 0});
 }
 
-int peer_key(struct peer *p, unsigned code, int shift, int ctrl)
+int peer_key(struct peer *p, unsigned code, unsigned mods)
 {
-    if (p->terminal && shift && (code == 104 || code == 109))
+    if (p->terminal && (mods & SHIFT_MASK) && (code == 104 || code == 109))
         return enqueue(p, (struct message){TERM_SCROLL,0,code == 104,0});
     uint32_t bytes;
-    unsigned n = term_key(code, shift, ctrl, &bytes);
+    unsigned n = term_key(code, mods, &bytes);
     if (!p->terminal || !n)
         return 0;
     return enqueue(p, (struct message){TERM_KEY,0,n,bytes});

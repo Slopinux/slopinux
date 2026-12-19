@@ -193,6 +193,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-199 | Dynamic desktop windows, taskbar and application menu | [slopgfx](slopgfx/DECISIONS.md) |
+| D-201 | Terminal UTF-8 output and bounded line reflow | [slopgfx](slopgfx/DECISIONS.md) |
 
 ---
 

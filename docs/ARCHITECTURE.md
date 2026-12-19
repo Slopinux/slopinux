@@ -173,7 +173,7 @@ than the proposed public v1.
    without a COMMIT. Repeated requests do not extend the deadline. The server
    watches for exit via signalfd and forces termination on timeout.
 
-### Terminal client (D-186)
+### Terminal client (D-186, D-201)
 
 The graphics boot service mounts devpts at `/dev/pts`. The unprivileged
 client opens `/dev/pts/ptmx`, unlocks its slave and sets `TIOCSWINSZ`.
@@ -191,6 +191,10 @@ zero, following queued input and pending resizes. Like TERM_KEY and
 TERM_SCROLL, it consumes a display serial and requires a COMMIT. The
 terminal polls the PTY only when no notice is outstanding. With no
 output or input the renderer and client both sleep.
+Right Alt selects Polish letters sent as two UTF-8 bytes. The client decodes
+PTY output across reads and reflows automatically wrapped lines across the live
+grid and its 256-row history on resize. The terminal font extends printable
+ASCII with the 18 precomposed Polish letters.
 
 ### G6 private Counter automation
 

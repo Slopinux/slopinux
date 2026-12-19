@@ -881,13 +881,67 @@ static void test_terminal(void)
     term_scroll(&t, 0);
     term_scroll(&t, 0);
     check(!t.offset, "terminal Page Down stops at live output");
+    FEED("\033[2J\033[H\xc5");
+    check(!t.x, "terminal waits for a split UTF-8 character");
+    FEED("\x81" "ódź🙂");
+    check(t.x == 5 && t.grid[0][0].ch == 0x141 && t.grid[0][1].ch == 0xf3 &&
+          t.grid[0][3].ch == 0x17a && t.grid[0][4].ch == '?',
+          "terminal decodes Polish text and counts a four-byte fallback once");
+    uint32_t pixels[24][20];
+    struct gfx_surface screen = {(unsigned char *)pixels, 20, 24, 80, 32,
+                                 {16,8}, {8,8}, {0,8}};
+    term_draw(&t, &screen);
+    check(pixels[4][4] == 0xdbeafe && pixels[4][6] == 0x101827 &&
+          pixels[8][8] == 0xdbeafe, "terminal draws stroked L");
+    FEED("\r\xe0\x80\xaf\xed\xa0\x80\xf4\x90\x80\x80\x80\xc4\033[31mA");
+    check(t.x == 6 && t.grid[0][0].ch == '?' && t.grid[0][1].ch == '?' &&
+          t.grid[0][2].ch == '?' && t.grid[0][3].ch == '?' && t.grid[0][4].ch == '?' &&
+          t.grid[0][5].ch == 'A' && t.grid[0][5].fg == 1,
+          "invalid UTF-8 cannot swallow the following style escape");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
+    FEED("a \033[32młbcdef\r\nXY");
+    term_resize(&t, 104, 56);
+    check(t.grid[0][2].ch == 0x142 && t.grid[0][2].fg == 2 &&
+          t.grid[0][7].ch == 'f' && t.grid[1][0].ch == 'X' && t.y == 1 && t.x == 2,
+          "widen joins soft wraps across history but preserves CRLF and colour");
+    term_resize(&t, 32, 40);
+    check(t.retained == 3 && t.grid[0][0].ch == 'e' && t.grid[1][1].ch == 'Y' &&
+          t.x == 2 && t.y == 1, "narrow reflow preserves pending wrap");
+    FEED("Z");
+    term_resize(&t, 80, 56);
+    check(t.grid[0][2].ch == 'Z' && t.x == 3 && !t.y,
+          "writing past a resized margin appends without overwriting");
+    FEED("\033[H\033[2J123456\r\n\r\nabcdef\033[3;3H");
+    term_resize(&t, 44, 104);
+    FEED("!");
+    check(t.grid[2][0].ch == ' ' && t.grid[3][2].ch == '!' && t.grid[4][0].ch == 'd',
+          "reflow preserves empty lines and an interior editing cursor");
+    FEED("\033[2J\033[Habcdefg\r\nZ\033[3;1H\033[K");
+    term_resize(&t, 80, 104);
+    FEED("!");
+    check(t.grid[1][0].ch == '!' && t.grid[2][0].ch == 'Z',
+          "an erased continuation at the margin cannot overwrite the next hard line");
+    term_resize(&t, MAX_W, MAX_H);
+    for (unsigned i = 0; i < HISTORY+ROWS; i++)
+        FEED("\r\n0123456789");
+    term_scroll(&t, 1);
+    term_resize(&t, 1, 1);
+    check(t.cols == 1 && t.rows == 1 && t.retained == HISTORY && t.offset == HISTORY &&
+          t.grid[0][0].ch == '9' && t.history[HISTORY-1][0].ch == '8',
+          "one-cell resize bounds history and clamps an evicted scroll anchor");
 #undef FEED
     uint32_t b;
-    check(term_key(46, 0, 1, &b) == 1 && b == 3 && term_key(2, 1, 0, &b) == 1 &&
-          b == '!' && term_key(57, 0, 0, &b) == 1 && b == ' ' &&
-          term_key(105, 0, 0, &b) == 3 && b == 0x445b1b &&
-          term_key(111, 0, 0, &b) == 4 && b == 0x7e335b1b && !term_key(60,0,0,&b),
+    check(term_key(46, LEFT_CTRL, &b) == 1 && b == 3 && term_key(2, LEFT_SHIFT, &b) == 1 &&
+          b == '!' && term_key(57, 0, &b) == 1 && b == ' ' &&
+          term_key(105, 0, &b) == 3 && b == 0x445b1b &&
+          term_key(111, 0, &b) == 4 && b == 0x7e335b1b && !term_key(60,0,&b),
           "terminal keyboard maps Ctrl-C, Shift, Space, Left and Delete but not F2");
+    check(term_key(45, ALTGR, &b) == 2 && b == 0xbac5 &&
+          term_key(44, ALTGR, &b) == 2 && b == 0xbcc5 &&
+          term_key(38, ALTGR | RIGHT_SHIFT, &b) == 2 && b == 0x81c5 &&
+          term_key(46, ALTGR | RIGHT_CTRL, &b) == 1 && b == 3,
+          "AltGr distinguishes ź and ż, supports Shift and preserves Ctrl-C");
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
         check(0, "terminal fixture");
@@ -898,7 +952,7 @@ static void test_terminal(void)
     check(!channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
           peer_dispatch(&p, NULL, 1) < 0, "ordinary client cannot request PTY reads");
     p.terminal = 1;
-    check(!peer_key(&p, 30, 0, 0) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+    check(!peer_key(&p, 30, 0) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == TERM_KEY && m.y == 'a' && m.x == 1 &&
           !channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
           !peer_dispatch(&p, NULL, 1) && p.readable && p.waiting &&

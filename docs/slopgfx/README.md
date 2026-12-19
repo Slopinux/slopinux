@@ -120,14 +120,20 @@ separate PTYs. Use left Alt-Tab to switch between them.
 - A single window starts at 80×24 cells if space permits. With a sibling
   each starts at 29×10. Drag a corner or use left Alt-F10 to resize.
   The terminal updates the PTY size, keeping the cursor line on shrink.
-  Existing lines do not reflow.
+  Automatic wraps reflow across the screen and scrollback. Explicit newlines
+  stay separate. Rows below the cursor can be lost when shrinking.
 - US keyboard, Shift, Ctrl, arrows, Home/End, Insert/Delete, Tab and
   Backspace. Shift-Page Up and Shift-Page Down browse up to 256 lines.
   Typing returns to live output. Desktop shortcuts remain reserved.
-- Printable ASCII, wrapping, tab stops, line and screen erase, cursor
+- UTF-8 output with printable ASCII and precomposed Polish letters
+  (`ĄĆĘŁŃÓŚŹŻ ąćęłńóśźż`). Other characters use one `?` cell each;
+  no combining marks or double-width layout. Hold right Alt (AltGr) with
+  `a c e l n o s x z` for `ą ć ę ł ń ó ś ź ż`. Add Shift for capitals.
+  For example, type `echo Łódź` and press Enter. Left Alt remains reserved
+  for desktop shortcuts.
+- Wrapping, tab stops, line and screen erase, cursor
   movement, visibility and 16 colours. This is a subset of ANSI terminal
-  behaviour for Slopsh, not a full xterm. No Unicode, clipboard or mouse
-  reporting. Unrecognised non-ASCII bytes appear as `?`.
+  behaviour for Slopsh, not a full xterm. No clipboard or mouse reporting.
 
 ## Application compatibility
 
