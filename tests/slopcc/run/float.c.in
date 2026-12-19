@@ -383,6 +383,59 @@ static void builtins(void)
     p_d("nan", __builtin_nan(""));
 }
 
+/* The sign of a zero result of a constant and a value that is 0 from an integer. The
+ * expected sign is IEEE 754's (6.3, round to nearest; C17 F.9.2), written with each case
+ * and not taken from GCC: GCC 16.2.1 folds `0.0 - x`, `0.0 + -x`, `-x - -0.0` and
+ * `0.0 + x * -1.0` into `-x` at every optimization level and gives -0.0, so its build
+ * reads the constant from a volatile object (README §13). A sum is -0.0 only when both
+ * operands are -0.0; a - b is a + -b. */
+#ifdef RUNTEST_SLOPCC
+#define K(T, c) (c)
+#else
+#define K(T, c) (*(volatile T *)&(T){ c })
+#endif
+/* Z is the type's literal 0.0; (T)0.0, a comparison and 0 are zeros of other trees */
+#define ZERO(want, e) zero(want, __builtin_signbit(e) != 0, (e) == 0, __LINE__)
+#define ZEROS(T, name, Z) \
+static void name(void) \
+{ \
+    ZERO(0, K(T, Z) + -(T)vi[4]); \
+    ZERO(0, -(T)vi[4] + K(T, Z)); \
+    ZERO(1, K(T, -Z) + -(T)vi[4]); \
+    ZERO(1, -(T)vi[4] + K(T, -Z)); \
+    ZERO(0, K(T, Z) - (T)vi[4]); \
+    ZERO(1, K(T, -Z) - (T)vi[4]); \
+    ZERO(0, K(T, Z) - -(T)vi[4]); \
+    ZERO(1, -(T)vi[4] - K(T, Z)); \
+    ZERO(0, -(T)vi[4] - K(T, -Z)); \
+    ZERO(0, (T)vi[4] - K(T, Z)); \
+    ZERO(0, K(T, Z) + (T)vi[4] * (T)-1.0); \
+    ZERO(0, (T)-1.5 * (T)vi[4] + K(T, Z)); \
+    ZERO(0, K(T, Z) + (T)vi[4] / (T)-2.0); \
+    ZERO(0, K(T, (T)0.0) + -(T)vi[4]); \
+    ZERO(0, K(T, (T)0.0) - (T)vi[4]); \
+    ZERO(0, K(T, 1.0 < 0.5) + -(T)vi[4]); \
+    ZERO(0, K(T, 0) - (T)vi[4]); \
+    ZERO(0, K(T, Z) + (T)-vi[4]); \
+    ZERO(1, -(K(T, Z) + -(T)vi[4])); \
+}
+
+static int zeros, bad_zeros;
+
+static void zero(int want, int sign, int is_zero, int line)
+{
+    zeros++;
+    if (sign != want || !is_zero) {
+        bad_zeros++;
+        p_i("wrong zero at line", line);
+        p_i("case", zeros);
+    }
+}
+
+ZEROS(float, zeros_f, 0.0f)
+ZEROS(double, zeros_d, 0.0)
+ZEROS(long double, zeros_l, 0.0L)
+
 /* frame homes are 16 bytes in a function with a long double vreg: here the only one,
  * and the last one after integer vregs (a 10-byte fstpt into an 8-byte home at -8(%rbp)
  * would overwrite the saved %rbp) */
@@ -413,5 +466,10 @@ int main(void)
     memory();
     builtins();
     homes();
+    zeros_f();
+    zeros_d();
+    zeros_l();
+    p_i("zeros checked", zeros);
+    p_i("wrong zeros", bad_zeros);
     return 0;
 }

@@ -659,7 +659,8 @@ reserved for the compiler; D-113 explains).*
      compound literals alike (the frame is aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
      frame in such functions (`andq $-N, %rsp` after the frame pointer).
   8. **`_Thread_local` objects were refused** until 2026-12-19, when no Slopinux source
-     used them. The owners' decision in D-200 replaces this choice: items 23 to 27.
+     used them. The owners' decision in D-200 replaces this choice: items 23 to 27
+     below.
   9. **Functions get no `.size` and no alignment directive**: `.size f, .-f` needs
      symbol arithmetic and `.p2align` needs NOP fill in the assembler (14g), and
      neither changes what a program does (symbol sizes matter to debuggers and
@@ -756,15 +757,15 @@ reserved for the compiler; D-113 explains).*
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
   "What slopcc emits".
 - **The agent's choices for the thread features (D-200), awaiting the owners** (the
-  owners decided the local-exec model and which features; these are the details left
-  open, each built in its most conservative reading):
-  23. **Every thread-local object is accessed with the local-exec model**, an external
-      one defined in another translation unit included (`%fs:x@tpoff`,
-      `R_X86_64_TPOFF32`). That is right in a static executable, the only kind
-      Slopinux links, and it is what D-200 says. GCC's non-PIC code uses the initial-exec
-      model (`x@gottpoff(%rip)`) for an object it sees only declared, so the two outputs
-      differ there. Alternatives: (a) as now; (b) initial-exec for undefined objects, as
-      GCC, which would also work in a dynamically linked program.
+  owners decided the local-exec model and which features; items 24 to 27 are the details
+  left open, each built in its most conservative reading):
+  23. *Not a choice, decided by the owners (2026-12-16, D-200 owner decision 1); the number
+      is kept.* **Every thread-local object is accessed with the local-exec model**, static
+      or external, so also one defined in another translation unit (`%fs:x@tpoff`,
+      `R_X86_64_TPOFF32`). Nothing of it is open. For comparison: GCC's non-PIC code uses
+      the initial-exec model (`x@gottpoff(%rip)`) for an object it sees only declared, so
+      the two outputs differ there; both are right in a static executable, the only kind
+      Slopinux links.
   24. **Thread-local objects go to `.tdata` or, without nonzero contents, to `.tbss`**,
       `const` or not, and a tentative-looking definition is an ordinary one there, never a
       COMMON symbol. They are written `.type x, @object` as GCC writes them; the assembler
@@ -781,9 +782,17 @@ reserved for the compiler; D-113 explains).*
       now; (b) `xchg` there too.
   27. **A structure with atomic members is copied like any other** (`rep movsb`), not
       atomically and not member by member: its own type is not atomic, and C17 6.2.6.1p9
-      covers only accesses to objects of atomic type. A program that copies one while
-      another thread writes a member has a data race (5.1.2.4p25), as with GCC.
-      Alternatives: (a) as now; (b) refuse to copy such a structure.
+      covers only accesses to objects of atomic type. The copy races (5.1.2.4p25) with
+      another thread that writes a member of the source, and with one that reads or writes
+      a member of the destination, also when that thread's own access is atomic. C17 gives
+      such a program no meaning with any compiler, but the effect differs: GCC 16.2.1 copies
+      a 24-byte structure with moves of 8 bytes (`-O0`) or 16 and 8 (`-O2`), so a member
+      happens to be moved by one instruction, while `rep movsb` promises nothing about the
+      size of its accesses: another thread may see a member half copied. (Nobody has
+      observed that here.) No source copies such a structure: the only one with an atomic
+      member in sloplibc, `struct slop_file`, is never copied whole (searched 2026-12-19).
+      Alternatives: (a) as now; (b) refuse to copy such a structure; (c) copy it member by
+      member, each atomic member with one access of its width.
 
 ## D-143 — slopcc's floating point: constant expressions and code generation (Stage 8 #14e)
 
@@ -929,18 +938,33 @@ reserved for the compiler; D-113 explains).*
       (or `-O1`) removes all three; (c) GCC `-O0` or `-O1` as the oracle (loses `-O2`'s
       sensitivity to undefined behaviour in the generator, which found a generator bug
       in 14d); (d) leave the run failing until Rosetta is fixed.
+  13. **The code generation fuzzer runs GCC with `-frounding-math`** (2026-12-19). GCC
+      16.2.1 otherwise folds `0.0 - x`, `0.0 + -x`, `-x - -0.0` and `0.0 + x * -1.0` into
+      `-x` when `x` comes from an integer, at every level, and gives `-0.0` for 0 where C17
+      F.9.2 requires `+0.0`. With the option it is right in all of 57,371 expressions tried
+      (1,669 wrong without it; README §13), and slopcc gets every constant as the program
+      writes it. The cost: GCC computes inexact constant operations at run time instead of
+      folding them, so the fuzzer compares slopcc's folding with the processor and no
+      longer with GCC's own (`slopcc-float-consts` still does that, bit for bit), and GCC's
+      documentation calls the option experimental. Alternatives: (a) as now; (b) the
+      earlier filter: constants left of `-`, and those added to or subtracted from an
+      operand with a minus sign, read from a volatile object, which kept 1,125
+      constants in 500 programs of seed 14 out of slopcc's sight;
+      (c) a filter for the faulty forms only: one that looked for a negation, or a product
+      or quotient with a negative constant, under casts and parentheses still missed 126 of
+      the wrong expressions, so it would have to imitate GCC's simplifier.
 - **Why:** exact arithmetic is the only way to match GCC's constants bit for bit without
   floating point in slopcc; SSE2 for `float` and `double` is what the ABI and GCC use, so
   calls cross between the compilers unchanged; one spelling per instruction keeps the
   assembler small.
 - **Consequences:** no real source is refused for floating point any more (README §10
   "Real sources"); the code is as slow as the integer code of D-140 (every value through
-  memory), which 14l is to improve. One GCC deviation from C17 was found and is avoided
-  by the fuzzer, not imitated: GCC 16.2.1 turns `0.0 - x` into `-x` even at `-O0` when `x`
-  comes from an integer (also when the zero is a constant expression), which gives `-0.0`
-  for `x == 0` where C17 F.9.2 requires `+0.0`; the fuzzer sends a subtraction with a
-  constant left operand through a volatile helper and otherwise observes the sign of
-  zeros (README §13 "Tests").
+  memory), which 14l is to improve. One GCC deviation from C17 was found and is not
+  imitated: GCC 16.2.1 turns `0.0 - x`, `0.0 + -x`, `-x - -0.0` and `0.0 + x * -1.0` into `-x`
+  even at `-O0` when `x` comes from an integer (also when the zero is a constant
+  expression), which gives `-0.0` for `x == 0` where C17 F.9.2 requires `+0.0`; the fuzzer
+  avoids it with `-frounding-math` (choice 13) and observes the sign of every zero, and
+  `run/float` states the right signs (README §13 "Tests").
 
 ## D-144 — slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f)
 

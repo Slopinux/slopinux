@@ -37,6 +37,7 @@ static _Thread_local struct bits { unsigned a : 3; int b : 9; unsigned c : 20; }
     { 5, -100, 0xabcde };
 _Thread_local struct pair tl_pair = { 1, { 2, 3 }, 4 };
 static _Thread_local char tl_huge[(1 << 24) + 32];
+static _Thread_local struct far { char pad[5000]; int n, v[3]; } tl_far;
 extern _Thread_local int tl_int;                       /* declared again */
 
 static int counter(void)
@@ -140,6 +141,14 @@ static void one_thread(void)
     tl_huge[(1 << 24) + 5] = 42;
     p_i("huge", tl_huge[(1 << 24) + 5] + tl_huge[0]);
     p_i("huge offset", &tl_huge[(1 << 24) + 5] - tl_huge);
+    tl_far.n = 51;
+    tl_far.v[1] = 52;
+    bump(&tl_far.n, 100);
+    bump(&tl_far.v[1], 100);
+    p_i("far member", tl_far.n);
+    p_i("far element", tl_far.v[1]);
+    p_i("far address", (char *)&tl_far.n - (char *)&tl_far);
+    p_i("near member", tl_far.pad[0] + tl_far.pad[1000]);
 
     (void)counter();
     (void)counter();
