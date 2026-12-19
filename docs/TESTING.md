@@ -1600,7 +1600,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish` and the three UBSan images); it fails
   if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
