@@ -60,10 +60,26 @@ FILE:3: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "
 int x;
 __asm__("nop # \303\244");
 int f(void) { return x; }
-__asm__("nop\0nop");
 >>>
 FILE:2: error: not supported yet: an __asm__ template with characters outside ASCII
-FILE:4: error: not supported yet: an __asm__ template with characters outside ASCII
+### asm-outside-a-function-nul
+int x;
+__asm__("no\0p");
+int f(void) { return x; }
+__asm__("nop\0");
+__asm__("\0\303");
+>>>
+FILE:2: error: not supported yet: an __asm__ template with a NUL character
+FILE:4: error: not supported yet: an __asm__ template with a NUL character
+FILE:5: error: not supported yet: an __asm__ template with a NUL character
+### asm-statement-character
+void f(void) { __asm__("no\0p"); }
+void g(void) { __asm__("no\1p"); }
+void h(void) { __asm__("nop # \303\244"); }
+>>>
+FILE:1: error: not supported yet: an __asm__ template with a NUL character
+FILE:2: error: not supported yet: an __asm__ template with a \1 character
+FILE:3: error: not supported yet: an __asm__ template with characters outside ASCII
 ### atomic-asm-operand
 _Atomic int a;
 void f(void) { __asm__("incl %0" : "+m"(a)); }

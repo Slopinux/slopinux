@@ -449,6 +449,7 @@ unsigned l128_from_float(struct cg *g, unsigned v, int sign);
 
 /* lasm.c */
 void lower_asm(struct cg *g, struct node *n);
+void refuse_asm_char(struct cg *g, struct node *n, uint32_t c);
 const char *asm_reg_name(unsigned reg, unsigned size);
 
 /* lbuiltin.c */

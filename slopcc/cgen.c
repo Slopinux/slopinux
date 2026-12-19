@@ -523,8 +523,7 @@ static void lower_file_asm(struct cg *g, struct node *n)
     begin_item(g);
     for (k = 0; k < s->count && !g->failed; k++) {
         if (s->units[k] >= 128 || s->units[k] == 0)
-            cg_unsupported(g, n->file, n->line, "an __asm__ template with characters "
-                           "outside ASCII");
+            refuse_asm_char(g, n, s->units[k]);
     }
     if (!g->failed && g->emit) {
         if (g->dump_ir)
