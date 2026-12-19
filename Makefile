@@ -440,7 +440,8 @@ SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
                  $(BUILD)/.audit-slopcc-pp-fuzz
 SLOPCC_FUZZ_CASES := 12000
 # Real sources the fuzz test mutates, and the include path they need.
-SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c slopbox/*.c slopsh/*.c slopcc/*.c))
+SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S \
+                                 slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
 # component object is compiled with UBSAN_FLAGS and linked against the UBSan sloplibc and
 # the original _start. The production binaries are exercised by the host suites where
@@ -3174,8 +3175,8 @@ slopsh-fuzz: slopsh-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
 # slopcc: directive and macro cases with exact expected output or diagnostics, run on
-# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C
-# source of sloplibc, slopbox, slopsh and slopcc; generated inputs (docs/slopcc/README.md).
+# slopcc and slopcc-ubsan; the token-by-token comparison with $(CC) -E on every C and
+# assembly source the audited binaries compile; generated inputs (docs/slopcc/README.md).
 slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" $(PYTHON) tests/slopcc/test_slopcc.py
 
