@@ -9,10 +9,10 @@ own. PASS in the `slopinux-dev:latest` container: `slopcc-run-test` (22 programs
 checks; the new `floatthreads` uses them across both compilers and in real threads, and
 `float` states the sign of 57 zero results, the forms GCC folds wrongly among them,
 README §13),
-`slopcc-codegen-test` (473 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
-refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
+`slopcc-codegen-test` (561 checks), `slopcc-codegen-sources` (361 runs with `main` merged:
+101 compiled, 260 refused, 0 failed), `slopcc-sema` (361 runs of 320 sources), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
 (the generated programs of seed 14, all 10,000, and 400 of seed 99; GCC now runs with
-`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (824),
+`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (848),
 `decisions-check`, `object-deps-test`. After the merge of the 14d branch with assembly input
 (D-214) all of these again (400 fuzz programs, seed 34) and `slopcc-test` (422),
 `slopcc-diff` (361 runs, 320 sources, with `main` merged) and `slopcc-sema-fuzz` (12,000 inputs). The fuzzer's
