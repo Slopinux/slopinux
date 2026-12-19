@@ -116,6 +116,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-092 | SPAM's HTTP/1.1 client: redirects, mirrors and parallel downloads in one process | [spam](spam/DECISIONS.md) |
 | D-093 | SPAM scopes, named profiles and executable integration | [spam](spam/DECISIONS.md) |
 | D-094 | HTTPS: TLS 1.3 scope, and its primitives in C slopcrypto | [slopcrypto](slopcrypto/DECISIONS.md) |
+| D-095 | slopcc: the original Slopinux C compiler (Stage 8 #14) | [slopcc](slopcc/DECISIONS.md) |
 | D-096 | SPAM's native indexed `.slpkg` v1 container and bounded gzip | [spam](spam/DECISIONS.md) |
 | D-097 | SPAM core uses a store and one atomic generation pointer | [spam](spam/DECISIONS.md) |
 | D-098 | Internet access in the default development boot | project (this file) |
@@ -123,7 +124,9 @@ one and mark the old one `Superseded by D-NNN`.
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
+| D-111 | slopcc's parser and syntax tree (Stage 8 #14b) | [slopcc](slopcc/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
+| D-113 | slopcc's semantic analysis: types, conversions, constants and layout (Stage 8 #14c) | [slopcc](slopcc/DECISIONS.md) |
 | D-114 | SPAM repository commands and install by name from signed local repositories | [spam](spam/DECISIONS.md) |
 | D-115 | sloptls part 3: X.509 parsing, chain validation and host names | [sloptls](sloptls/DECISIONS.md) |
 | D-116 | Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate` | [spam](spam/DECISIONS.md) |
@@ -150,6 +153,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-137 | `spam completion`, the Slopsh completion hook, and metapackages | [spam](spam/DECISIONS.md) |
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
+| D-140 | slopcc's code generation for integer and pointer code (Stage 8 #14d) | [slopcc](slopcc/DECISIONS.md) |
+| D-143 | slopcc's floating point: constant expressions and code generation (Stage 8 #14e) | [slopcc](slopcc/DECISIONS.md) |
 | D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
 | D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
@@ -192,7 +197,9 @@ one and mark the old one `Superseded by D-NNN`.
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-195 | Console login resets the complete terminal baseline | project (this file) |
 | D-199 | Dynamic desktop windows, taskbar and application menu | [slopgfx](slopgfx/DECISIONS.md) |
+| D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-201 | Terminal UTF-8 output and bounded line reflow | [slopgfx](slopgfx/DECISIONS.md) |
 | D-202 | Terminal bitmaps and full-cell graphics | [slopgfx](slopgfx/DECISIONS.md) |
 | D-203 | Compose supported Latin accents in terminal output | [slopgfx](slopgfx/DECISIONS.md) |
@@ -200,6 +207,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-205 | Bounded BMP decoding and image alpha | [slopgfx](slopgfx/DECISIONS.md) |
 | D-206 | Supervised keyboard image viewer | [slopgfx](slopgfx/DECISIONS.md) |
 | D-207 | PNG with fixed-workspace DEFLATE | [slopgfx](slopgfx/DECISIONS.md) |
+| D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 
@@ -234,6 +242,85 @@ one and mark the old one `Superseded by D-NNN`.
   `RUN_TIMEOUT=abc scripts/tests/libc-test.sh` exits 2 with the refusal before running.
   No slow-host run was repeated here (the 79-86 s and 213-216 s figures are the recorded
   D-070 measurements).
+
+
+## D-195 — Console login resets the complete terminal baseline
+
+- **Date:** 2026-12-17 · **Status:** implemented (issue #135).
+- **Problem:** terminal line-discipline state belongs to the tty, not the session, and
+  survives logout, process exit, vhangup and reopening. A previous session (or a
+  `login` killed by Ctrl-C at `Password:`, while `ECHO` is off) can change any
+  `c_iflag`, `c_oflag`, `c_cflag`, `c_lflag` or `c_cc` entry and lock out the next
+  user: clearing `ICRNL` or `CREAD` denies every account until reboot, `IUCLC` folds
+  password case, redefining erase/kill/intr keys mangles or kills the next prompt, and
+  `TCOOFF`/Ctrl-S suspends output separately from the termios flags so a new getty can
+  block writing its prompt. `auth_read_line()` also discarded CR and waited for LF,
+  which only works while ICRNL is set.
+- **Choices:**
+  - `getty` calls `reset_terminal()` before every prompt. It installs the complete
+    baseline: `BRKINT|IGNPAR|ICRNL|IXON|IMAXBEL` input flags (all other input flags
+    off), `OPOST|ONLCR` output flags (others off), `ISIG|ICANON|ECHO|ECHOE|ECHOK|
+    IEXTEN|ECHOCTL|ECHOKE` local flags (others off), `CS8|CREAD|HUPCL|CLOCAL` control
+    flags (line-size, stop-bit, parity and hardware-flow bits off), the configured
+    baud unless it is `B0` or `BOTHER` (normalized to `B9600`), and the standard
+    `c_cc` array (`VINTR` ^C, `VQUIT` ^\, `VERASE` DEL, `VKILL` ^U, `VEOF` ^D,
+    `VSTART` ^Q, `VSTOP` ^S, `VSUSP` ^Z, `VEOL` 0, `VREPRINT` ^R, `VDISCARD` ^O,
+    `VWERASE` ^W, `VLNEXT` ^V, `VMIN` 1, `VTIME` 0, unused entries 0). `tcflow(fd,
+    TCOON)` clears TCOOFF. Apply the baseline with IXON temporarily disabled
+    using TCSANOW to resume Ctrl-S and clear CRTSCTS. Where termios works, do
+    this before restoring N_TTY (TIOCSETD can itself wait for output), and
+    repeat the IXON-off setting under N_TTY. If another discipline rejects
+    TCGETS (e.g. N_NULL), restore N_TTY first, then read the speed and run
+    the full reset. TCSAFLUSH drains output,
+    restores IXON and flushes stale input. A failure is reported and
+    retried rather than prompting in an unknown state.
+  - `sloplibc` gains the complete termios flag, `c_cc` and flow-control constants for
+    the x86_64 ABI and `tcflow()` over the `TCXONC` ioctl (`TCOOFF`..`TCION`,
+    `EINVAL` for an unknown action, `ENOTTY`/`EBADF` from the kernel).
+  - `auth_read_line()` ends a line at either CR or LF, so it no longer depends on
+    ICRNL translating typed CR. A following LF on the same stream is skipped.
+  - The test-only helper `tests/login/tty-survivor.c` is packed into
+    `build/login-survivor-initramfs.cpio`; `scripts/tests/login-termios-test.py`
+    (`make run-test-login-termios`) drives each surviving-state case over the serial
+    console, including a `check-baseline` comparison of every field.
+- **Why:** resetting at the one point that starts every console session covers every
+  field and flow-control state without changing `login`'s normal restore path or
+  trusting the previous session to clean up. Keeping the line speed preserves a
+  boot-loader-selected console speed; choosing `B9600` for `B0`/`BOTHER` avoids a
+  hung or undefined speed.
+- **Evidence (2026-12-17, x86_64 host and KVM, kernel 7.3.7-zen1-1-zen):** before the
+  fix the new QEMU suite failed 11 of 19 checks (ECHO not restored after Ctrl-C, CR
+  did not end the user name, the baseline check failed, then setup logins could not
+  continue; report `build/reports/login-termios-20261217T175615Z-1672014.txt`) and the
+  new host CR line-reader check failed `slopuser-auth-test-run`
+  (`slopuser-auth-20261217T175549Z-1669834.txt`). During development, calling
+  `tcsetattr(TCSAFLUSH)` before `tcflow(TCOON)` left the next prompt blocked after a
+  `tcooff` session on the serial console; restarting flow first made the prompt
+  appear in the same test. After the final order: `make run-test-login-termios` PASS
+  34 checks (`login-termios-20261217T181310Z-1857161.txt`); `run-test-login` PASS 51
+  checks; `run-test-login-ubsan` PASS 51 checks; `console-image-test` PASS 7 cases;
+  `slopuser-auth-test-run` PASS 74 checks (`slopuser-auth-20261217T181232Z-1849333.txt`);
+  `libc-test-run` PASS (four host variants); `login-initramfs-test` PASS 59;
+  `initramfs-deps-test` PASS 28; `decisions-check` and `decisions-check-test` PASS;
+  `make analyze` PASS (258 C sources, 30 Rust crates;
+  `analyze-20261217T180945Z-1825565.txt`). After merging `origin/main` 982035f8 the
+  decision was renumbered (now D-195) and `slopuser-auth-test-run`, `libc-test-run`,
+  `login-initramfs-test`, `decisions-check`, `decisions-check-test` and
+  `run-test-login-termios` (34 checks) passed again.
+- **Review evidence (2026-12-19):** The private pty test stops output with
+  Ctrl-S, switches to N_NULL and requires N_TTY and a successful prompt write.
+  It failed before the fix and with only the second IXON-off call: N_NULL
+  rejected TCGETS. With the fallback all 77 host auth checks passed, including
+  plain Ctrl-S and consecutive CRLF lines. `run-test-login-termios` passed
+  37 QEMU checks including serial Ctrl-S recovery.
+- **Consequences and residuals:** a Ctrl-S sent while a program still owns IXON and
+  blocks writing can stop the predecessor before it exits, so getty never runs and
+  only Ctrl-Q recovers; once getty runs, the reset restarts output. A leftover process
+  that keeps a usable console descriptor across logout and changes termios later is a
+  separate issue (#117, whose vhangup hardening is not in this tree); this reset
+  protects state left at session end, not a concurrently writing survivor. The
+  baseline intentionally clears `IUTF8` and baud-selection leaks; real serial hardware
+  still has no configured console-speed option.
 
 ## D-175 — Private display channels and fixed-size client buffers
 

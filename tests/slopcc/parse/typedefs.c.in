@@ -1,0 +1,36 @@
+/* Typedef names versus identifiers and their scopes (C17 6.2.1, 6.7.8). */
+typedef int T;
+typedef T *TP, TA[2];
+typedef int F(int);
+T t1;
+TP t2;
+const T t3;
+TA t4;
+F f1;
+unsigned T1;
+void scopes(void)
+{
+    T a = 1;
+    {
+        int T = 2;      /* hides the typedef in this block */
+        T * a;          /* a multiplication now */
+        {
+            typedef char T;  /* a typedef again */
+            T * b;           /* a declaration */
+        }
+        T = 3;
+    }
+    T * c;          /* the typedef is visible again: a declaration */
+    T T = sizeof(T);  /* the new T is in scope in its initializer */
+    T * 4;
+}
+void enum_hides_typedef(void)
+{
+    enum { T = 7 };
+    int x = T * 2;
+}
+void params(T T);
+void params2(T, int (T));
+void params3(int (U));
+typedef long U;
+void params4(int (U));

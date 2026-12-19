@@ -1,0 +1,2 @@
+tests/slopcc/cases/va-args-line.c.in:2: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/va-args-line.c.in:2: error: invalid file name in #line directive

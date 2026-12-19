@@ -1,0 +1,2 @@
+/* The third translation unit of libcfloat.c.in: sloplibc's time.c (difftime). */
+#include "../../../sloplibc/src/time.c"

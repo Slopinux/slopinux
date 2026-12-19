@@ -1,6 +1,6 @@
 /*
- * Terminal attributes and foreground process groups through ioctl(2) (D-030):
- * tcgetattr, tcsetattr, tcgetpgrp and tcsetpgrp.
+ * Terminal attributes, output flow control and foreground process groups through
+ * ioctl(2) (D-030): tcgetattr, tcsetattr, tcflow, tcgetpgrp and tcsetpgrp.
  */
 
 #include <errno.h>
@@ -15,6 +15,7 @@
 #define SLOP_TCSETS    0x5402L
 #define SLOP_TCSETSW   0x5403L
 #define SLOP_TCSETSF   0x5404L
+#define SLOP_TCXONC    0x540AL
 #define SLOP_TIOCGPGRP 0x540FL
 #define SLOP_TIOCSPGRP 0x5410L
 
@@ -45,6 +46,16 @@ int tcsetattr(int fd, int optional_actions, const struct termios *termios_p)
     }
     return (int)result(slop_syscall3(SLOP_SYS_ioctl, fd, requests[optional_actions],
                                      (long)termios_p));
+}
+
+int tcflow(int fd, int action)
+{
+    if (action < TCOOFF || action > TCION) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)result(slop_syscall3(SLOP_SYS_ioctl, fd, SLOP_TCXONC,
+                                     (long)action));
 }
 
 pid_t tcgetpgrp(int fd)

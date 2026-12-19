@@ -1,9 +1,10 @@
 #!/bin/sh
 # The console suites boot the image they claim to test (#101 review). Each of
-# run-test-login, run-test-login-ubsan and run-test-slopsh runs through its real make
-# target and harness, which start QEMU through a nested make (run-login,
-# run-login-ubsan, run); a fake qemu-system-x86_64 on PATH records its arguments and
-# exits at once, so no guest boots. The -initrd argument QEMU really got must be the
+# run-test-login, run-test-login-ubsan, run-test-login-termios and run-test-slopsh
+# run through their real make targets and harnesses, which start QEMU through a
+# nested make (run-login, run-login-ubsan, run-login-survivor, run); a fake
+# qemu-system-x86_64 on PATH records its arguments and exits at once, so no guest
+# boots. The -initrd argument QEMU really got must be the
 # suite's own image, the UBSan login suite's image must differ from the normal one,
 # and each harness report must record the booted image and pass its own check of it.
 # The harness itself fails (there is no login prompt); only the image is checked here.
@@ -83,6 +84,7 @@ check_target() {
 
 check_target run-test-login "$BUILD/login-initramfs.cpio" login-console
 check_target run-test-login-ubsan "$BUILD/login-ubsan-initramfs.cpio" login-console
+check_target run-test-login-termios "$BUILD/login-survivor-initramfs.cpio" login-termios
 check_target run-test-slopsh "$BUILD/slopsh-initramfs.cpio" slopsh-console
 check_target run-test-vga "$BUILD/vga-login-initramfs.cpio" vga-console
 check_target run-test-vga-shell "$BUILD/vga-initramfs.cpio" vga-console
@@ -99,11 +101,11 @@ parallel=$TMP/parallel.out
 env PATH="$TMP/bin:$PATH" FAKE_QEMU_ARGS="$TMP/parallel.args" FAKE_QEMU_HOLD=40 \
     CONSOLE_TEST_OUT="$TMP/out-parallel" QEMU_ACCEL=tcg TIMEOUT=15 \
     "$MAKE" --no-print-directory -k -j3 -Otarget \
-    run-test-login run-test-slopsh run-test-vga KERNEL="$kernel" \
+    run-test-login run-test-login-termios run-test-slopsh run-test-vga KERNEL="$kernel" \
     RUN_INITRAMFS="$BUILD/slopsh-initramfs.cpio" </dev/null >"$parallel" 2>&1
 echo "parallel: make exit $? (a failure is expected: no guest)" >>"$log"
 sed 's/^/    /' "$parallel" >>"$log"
-for target in run-login run run-vga-login; do
+for target in run-login run-login-survivor run run-vga-login; do
     cases=$((cases + 1))
     grep -q "PASS: make $target boots the requested image" "$parallel" ||
         fail "make -j -Otarget: the harness of make $target saw no console output while QEMU ran"
@@ -117,7 +119,7 @@ fi
 {
     echo "test: console suites boot their own image (no guest; fake QEMU)"
     echo "when: $stamp"
-    echo "checks: the -initrd argument QEMU got from make run-test-login, run-test-login-ubsan, run-test-slopsh, run-test-vga and run-test-vga-shell; normal and UBSan login images differ; each report records the booted image and its booted-image check passes; under make -j3 -Otarget the login, slopsh and VGA harnesses see the console while QEMU still runs"
+    echo "checks: the -initrd argument QEMU got from make run-test-login, run-test-login-ubsan, run-test-login-termios, run-test-slopsh, run-test-vga and run-test-vga-shell; normal and UBSan login images differ; each report records the booted image and its booted-image check passes; under make -j3 -Otarget the login, slopsh and VGA harnesses see the console while QEMU still runs"
     echo "cases: $cases"
     echo "result: $result"
     echo "log: $log"
