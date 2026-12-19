@@ -251,6 +251,45 @@ void f(void)
     OBJECT(long) OBJECT(unsigned long) OBJECT(long long) OBJECT(unsigned long long)
     OBJECT(word)
 }
+### atomic-builtin-qualified-integer-objects
+#define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)
+#define OBJECT(T) { \
+    volatile T o = 1; \
+    const T c = 1; \
+    const volatile T cv = 1; \
+    T e = 1; \
+    IS(__atomic_load_n(&o, 2), T); \
+    IS(__atomic_load_n(&c, 0), T); \
+    IS(__atomic_load_n(&cv, 2), T); \
+    IS(__atomic_exchange_n(&o, o, 2), T); \
+    IS(__atomic_add_fetch(&o, cv, 3), T); \
+    IS(__atomic_sub_fetch(&o, 1, 4), T); \
+    IS(__atomic_compare_exchange_n(&o, &e, 1, 0, 4, 2), _Bool); \
+    1 ? __atomic_store_n(&o, 1, 3) : (void)0; \
+}
+typedef unsigned long word;
+typedef volatile int flag;
+typedef int row[2];
+struct s { int m, a[2]; };
+flag running;
+volatile row r;
+volatile struct s x;
+const struct s cx;
+void f(volatile int *const p, void *expected)
+{
+    OBJECT(char) OBJECT(signed char) OBJECT(unsigned char)
+    OBJECT(short) OBJECT(unsigned short) OBJECT(int) OBJECT(unsigned int)
+    OBJECT(long) OBJECT(unsigned long) OBJECT(long long) OBJECT(unsigned long long)
+    OBJECT(word)
+    IS(__atomic_load_n(&running, 2), int);
+    IS(__atomic_add_fetch(r, 1, 0), int);
+    IS(__atomic_sub_fetch(&r[1], 1, 0), int);
+    IS(__atomic_exchange_n(&x.m, 1, 0), int);
+    IS(__atomic_load_n(x.a, 0), int);
+    IS(__atomic_load_n(&cx.a[1], 0), int);
+    __atomic_store_n(p, 1, 3);
+    __atomic_compare_exchange_n(p, expected, 1, 0, 2, 0);
+}
 ### atomic-builtin-pointer-objects
 #define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)
 #define OBJECT(T, V) { \
@@ -271,6 +310,27 @@ void f(struct incomplete *s, char *c, void *v)
     OBJECT(const char *, c) OBJECT(const char *, "s") OBJECT(char **, &c)
     OBJECT(void *, c) OBJECT(void *, (void *)0) OBJECT(struct incomplete *, s)
     OBJECT(hook, (hook)0) OBJECT(row, &a)
+}
+### atomic-builtin-qualified-pointer-objects
+#define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)
+#define OBJECT(T, V) { \
+    T volatile o = V; \
+    T const c = V; \
+    T const volatile cv = V; \
+    T e = V; \
+    IS(__atomic_load_n(&o, 2), T); \
+    IS(__atomic_load_n(&c, 2), T); \
+    IS(__atomic_load_n(&cv, 0), T); \
+    IS(__atomic_exchange_n(&o, c, 4), T); \
+    IS(__atomic_compare_exchange_n(&o, &e, V, 0, 2, 0), _Bool); \
+    1 ? __atomic_store_n(&o, V, 0) : (void)0; \
+}
+typedef void (*hook)(void);
+volatile int a[2];
+void f(void *v)
+{
+    OBJECT(volatile int *, a) OBJECT(int *, v) OBJECT(const char *, "s") OBJECT(void *, v)
+    OBJECT(hook, (hook)0)
 }
 ### atomic-builtin-arithmetic-values
 #define IS(E, T) _Static_assert(_Generic((E), T: 1, default: 0), #E " is a " #T)

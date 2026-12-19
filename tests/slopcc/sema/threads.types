@@ -324,3 +324,59 @@ definition 64 literals: function(x: int) returning int [external]
           convert arith: unsigned long
             deref: _Atomic int lvalue
               name p@66: pointer to _Atomic int lvalue
+definition 73 qualified: function(flag: pointer to volatile int, limit: pointer to const long, next: pointer to volatile pointer to char) returning int [external]
+  param 73 flag: pointer to volatile int
+  param 73 limit: pointer to const long
+  param 73 next: pointer to volatile pointer to char
+  block 74
+    implicit 74 __func__: array[10] of const char [none, static, definition]
+      init @0: array[10] of const char
+        string "qualified": array[10] of char lvalue
+    var 75 seen: int [none, automatic, definition]
+      init @0: int
+        int 0: int = 0
+    var 76 most: long [none, automatic, definition]
+      init @0: long
+        builtin __atomic_load_n: long
+          name limit@73: pointer to const long lvalue
+          int 0: int = 0
+    expr 78
+      builtin __atomic_store_n: void
+        name flag@73: pointer to volatile int lvalue
+        convert assign: int = 1
+          int 1: long = 1
+        int 3: int = 3
+    expr 79
+      builtin __atomic_exchange_n: pointer to char
+        name next@73: pointer to volatile pointer to char lvalue
+        binary +: pointer to char
+          builtin __atomic_load_n: pointer to char
+            name next@73: pointer to volatile pointer to char lvalue
+            int 2: int = 2
+          int 1: int = 1
+        int 4: int = 4
+    if 80
+      builtin __atomic_compare_exchange_n: _Bool
+        name flag@73: pointer to volatile int lvalue
+        address: pointer to int
+          name seen@75: int lvalue
+        int 2: int = 2
+        int 0: int = 0
+        int 2: int = 2
+        int 0: int = 0
+      then:
+        return 81
+          builtin __atomic_add_fetch: int
+            name flag@73: pointer to volatile int lvalue
+            convert assign: int
+              name most@76: long lvalue
+            int 0: int = 0
+    return 82
+      binary -: int
+        builtin __atomic_load_n: int
+          name flag@73: pointer to volatile int lvalue
+          int 2: int = 2
+        builtin __atomic_sub_fetch: int
+          name flag@73: pointer to volatile int lvalue
+          int 1: int = 1
+          int 3: int = 3

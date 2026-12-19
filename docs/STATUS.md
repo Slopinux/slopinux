@@ -6,15 +6,18 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 `stage8-14c-slopcc-sema`, D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the
 14b branch merged in: `_Atomic` constraints and conversions, the type-generic
 `__atomic_*` builtins with constant memory orders, `__builtin_thread_pointer`,
-`__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. PASS in the
-`slopinux-dev:latest` container: `slopcc-sema-test` (812 checks: 115 constraint cases, 44
-valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,620 items
-of the sources and 478 of the cases equal to GCC's, 222 wrong programs rejected by both),
-`slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
-`slopcc-parse-test` (450), `slopcc-parse` (347 runs, 71,781 types), `slopcc-parse-fuzz`
-(12,000 inputs), `slopcc-test` (422), `slopcc-diff` (350 runs with `main` merged, 4 objects),
-`slopcc-fuzz`, `object-deps-test` and `decisions-check`, all after 14a's assembly input
-(D-214) came in; `-fanalyzer` on the changed analysis sources before that.
+`__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. After `main`
+came in, `slopcc-sema` failed on `tests/rust/optional-init.c`, which uses
+`__atomic_load_n` and `__atomic_store_n` on a `volatile int`: the builtins now take
+`volatile` objects and, for a load, `const` ones, with values of the unqualified type.
+PASS in the `slopinux-dev:latest` container with that change: `slopcc-sema-test` (836
+checks: 119 constraint cases, 46 valid programs), `slopcc-sema` (350 runs of 309 sources
+without diagnostics, 7,716 items of the sources and 479 of the cases equal to GCC's, 235
+wrong programs rejected by both), `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs;
+GCC check of 2,000), `slopcc-parse-test` (450), `slopcc-parse` (350 runs, 72,783 types),
+`slopcc-parse-fuzz` (12,000 inputs), `slopcc-test` (422), `slopcc-fuzz` and
+`decisions-check`; before it, with `main` merged: `slopcc-diff` (350 runs, 4 objects) and
+`object-deps-test`. `-fanalyzer` on the analysis sources as of the thread features only.
 `-fsyntax-only` and `--dump-types` refuse a `.S` file. `slopcc-sema-fuzz` also found a
 third difference from GCC, an overflow in the condition of `?:` in a constant expression
 (D-113, awaiting the owners), and a fourth where GCC is stricter than C17: an undefined
