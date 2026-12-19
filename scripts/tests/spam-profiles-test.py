@@ -565,10 +565,21 @@ def line_breaks(c):
     installed = h.install(c["package"]("linebreak"))
     state_text = str(h.state)
     assert installed["path"] == f"{state_text}/profiles/default/current/tree", installed
-    out = h.run("lock", json_output=False).stdout.decode()
     escaped = state_text.replace("\n", "\\u{a}")
-    assert f"{escaped}/profiles/default/lock.json" in out, out
-    assert not any(line.startswith("check: PASS") for line in out.splitlines()), out
+    listing = h.home / "packages"
+    for args, expected in [
+        (("doctor",), escaped),
+        (("search", "absent\ncheck: PASS"), "no package matches absent\\u{a}check: PASS"),
+        (("cache", "clean", "--yes"), f"{escaped}/cache"),
+        (("export", listing), str(listing).replace("\n", "\\u{a}")),
+        (("lock", "--dry-run"), f"{escaped}/profiles/default/lock.json"),
+        (("lock",), f"{escaped}/profiles/default/lock.json"),
+    ]:
+        result = h.run(*args, json_output=False)
+        out = result.stdout.decode()
+        assert expected in out, (args, out)
+        for stream in (out, result.stderr.decode()):
+            assert not any(line.startswith("check: PASS") for line in stream.splitlines()), (args, stream)
     # An unmanaged profile entry with a line break in its name is escaped on
     # standard error; --json decodes to the exact name.
     unmanaged = h.state / "profiles" / "x\ncheck: PASS"

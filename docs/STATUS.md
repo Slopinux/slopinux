@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
 with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
@@ -340,8 +340,9 @@ embedded name, path or message with `display::line` before joining SPAM's own li
 `display::lines` remains only for line breaks SPAM itself adds. `--json` values and
 error messages are unchanged (raw text, JSON-escaped by the encoder). `display.rs`,
 docs/spam/README.md and D-114 state the rule. Regression tests: `line_breaks` in
-`scripts/tests/spam-profiles-test.py` (a HOME with a line break in `lock`'s human
-output and the exact `--json` path, an unmanaged profile entry `x<LF>check: PASS` on
+`scripts/tests/spam-profiles-test.py` (a table of `doctor`, `search`, `cache clean`,
+`export` and `lock` with line breaks in paths or arguments, the exact `--json`
+install path, an unmanaged profile entry `x<LF>check: PASS` on
 stderr and exact JSON error, and a state path with a line break in the old-layout
 error), and newline unmanaged entries in `repositories/` and `cache/` in
 `terminal_text` of `scripts/tests/spam-repo-rules-test.py`. Fail-before: the pre-fix
