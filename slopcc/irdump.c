@@ -130,8 +130,9 @@ static void instruction(struct cg *g, const struct ir_func *f, const struct ir_i
         return;
     case IR_XCHG: case IR_XADD: case IR_CMPXCHG:
         dst(g, f, i->dst);
-        out_fmt(g, "%s.%u%s%s%s ", ir_op_name(i->op), (unsigned)i->size,
-                i->size < 8 ? (i->sign ? "s" : "z") : "", order_name(i->order),
+        out_fmt(g, "%s.%u%s%s%s%s ", ir_op_name(i->op), (unsigned)i->size,
+                i->size < 8 ? (i->sign ? "s" : "z") : "", i->is_volatile ? " volatile" : "",
+                order_name(i->order),
                 i->op == IR_CMPXCHG ? order_name(i->fail_order) : "");
         mem(g, &i->mem);
         out_fmt(g, ", v%u", i->a);

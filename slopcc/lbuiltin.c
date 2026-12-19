@@ -331,6 +331,7 @@ static unsigned atomic_rmw(struct cg *g, int op, const struct type *t, const str
     i->b = b;
     i->size = (unsigned char)cg_size(t);
     i->sign = (unsigned char)signed_type(t);
+    i->is_volatile = (unsigned char)(lower_is_volatile(t) != 0);
     i->order = (unsigned char)order;
     i->fail_order = (unsigned char)fail_order;
     return d;
@@ -339,7 +340,8 @@ static unsigned atomic_rmw(struct cg *g, int op, const struct type *t, const str
 /*
  * The six __atomic_* builtins (GCC's documentation), on an integer of 1, 2, 4 or 8 bytes
  * or a pointer; the analysis converted the values to the object's type. The operands are
- * evaluated in order, then the object is accessed once.
+ * evaluated in order, then the object is accessed once. The object may be volatile (the
+ * values and *expected are not): the access is marked so in the IR.
  */
 static unsigned atomic_builtin(struct cg *g, struct node *e)
 {
@@ -349,20 +351,21 @@ static unsigned atomic_builtin(struct cg *g, struct node *e)
     struct ir_mem m, me;
     struct ir_block *fail, *end;
     int order, fail_order, it = cg_ir_type(g, t, e->file, e->line), size = (int)cg_size(t);
+    int vol = lower_is_volatile(t);
 
     p = lower_rvalue(g, e->a);
     if (p == 0 || g->failed)
         return 0;
     mem_of_vreg(&m, p);
     if (e->builtin == B_ATOMIC_LOAD_N)
-        return ir_atomic_load(g, it, &m, size, signed_type(t), 0, order_of(g, arg));
+        return ir_atomic_load(g, it, &m, size, signed_type(t), vol, order_of(g, arg));
     v = lower_rvalue(g, arg);
     arg = arg->next;
     if (v == 0 || g->failed)
         return 0;
     switch (e->builtin) {
     case B_ATOMIC_STORE_N:
-        ir_atomic_store(g, &m, v, size, 0, order_of(g, arg));
+        ir_atomic_store(g, &m, v, size, vol, order_of(g, arg));
         return 0;
     case B_ATOMIC_EXCHANGE_N:
         return atomic_rmw(g, IR_XCHG, t, &m, v, 0, order_of(g, arg), MO_NONE);

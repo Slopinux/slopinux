@@ -444,24 +444,28 @@ def atomics(binary, d):
         src.append("%s f%d(%s) { return %s; }" % (result, len(want), args, expr))
         want.append(text)
 
-    for t, s, ax, dx, widen in BUILTIN_WIDTHS:
+    widths = [(t, t) + tuple(r) for t, *r in BUILTIN_WIDTHS]
+    # the same on volatile objects: not one access more or less
+    widths += [(t, t + "volatile" if "*" in t else "volatile " + t) + tuple(r)
+               for t, *r in BUILTIN_WIDTHS]
+    for t, obj, s, ax, dx, widen in widths:
         for o in ("RELAXED", "ACQUIRE"):
-            case(t, "%s *p" % t, "__atomic_load_n(p, __ATOMIC_%s)" % o,
+            case(t, "%s *p" % obj, "__atomic_load_n(p, __ATOMIC_%s)" % o,
                  "\t%s\n" % ATOMIC_LOADS.get(t, "movq\t(%rcx), %rax"))
         for o in ("RELAXED", "RELEASE"):
             src.append("void f%d(%s *p, %s v) { __atomic_store_n(p, v, __ATOMIC_%s); }" %
-                       (len(want), t, t, o))
+                       (len(want), obj, t, o))
             want.append("\tmov%s\t%s, (%%rcx)\n" % (s, ax))
         for o in ("RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"):
-            case(t, "%s *p, %s v" % (t, t), "__atomic_exchange_n(p, v, __ATOMIC_%s)" % o,
+            case(t, "%s *p, %s v" % (obj, t), "__atomic_exchange_n(p, v, __ATOMIC_%s)" % o,
                  "\txchg%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
             if "*" not in t:
                 for op in ("add", "sub"):
-                    case(t, "%s *p, %s v" % (t, t), "__atomic_%s_fetch(p, v, __ATOMIC_%s)" %
+                    case(t, "%s *p, %s v" % (obj, t), "__atomic_%s_fetch(p, v, __ATOMIC_%s)" %
                          (op, o), "\tlock xadd%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
         for o, f in (("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
                      ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")):
-            case("_Bool", "%s *p, %s *e, %s v" % (t, t, t),
+            case("_Bool", "%s *p, %s *e, %s v" % (obj, t, t),
                  "__atomic_compare_exchange_n(p, e, v, 0, __ATOMIC_%s, __ATOMIC_%s)" % (o, f),
                  "\tlock cmpxchg%s\t%s, (%%rcx)\n%s" % (s, dx, widen))
     path = os.path.join(d, "atomics.c")
