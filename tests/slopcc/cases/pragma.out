@@ -1,8 +1,7 @@
-#pragma STDC FP_CONTRACT ON
 #pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-malloc-leak"
 a
 #pragma GCC diagnostic pop
 b
-#pragma message("q")
+#pragma GCC diagnostic push
 after
-#pragma 

@@ -1,0 +1,8 @@
+tests/slopcc/cases/pragma-refused.c.in:3: error: #pragma "STDC FP_CONTRACT ON" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:4: error: #pragma "pack(1)" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:5: error: #pragma "" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:6: error: #pragma "GCC diagnostic warning "-Wall"" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:7: error: #pragma "GCC diagnostic ignored" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:8: error: #pragma "GCC diagnostic push extra" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:9: error: #pragma "message("q")" is not supported (only GCC diagnostic push, pop and ignored "...")
+tests/slopcc/cases/pragma-refused.c.in:11: error: #pragma "GCC poison x" is not supported (only GCC diagnostic push, pop and ignored "...")

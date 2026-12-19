@@ -1,0 +1,43 @@
+/* Operator precedence and associativity (C17 6.5). */
+int a, b, c, d, *p, **pp, arr[4], (*fp)(int, int);
+struct M { int m; struct M *next; } s, *sp;
+void f(void)
+{
+    a = b + c * d;
+    a = (b + c) * d;
+    a = b - c - d;
+    a = b / c % d;
+    a = b << c + d;
+    a = b < c == c > d;
+    a = b & c ^ d | a;
+    a = b && c || d && a;
+    a = b || c && d;
+    a = b ? c : d ? a : b;
+    a = b = c += d;
+    a -= b *= c /= d %= 2;
+    a <<= b >>= c &= d ^= a |= 1;
+    a = (b, c), d;
+    a = -b + !c - ~d;
+    a = - -b;
+    a = !!c;
+    a = *p + **pp;
+    p = &arr[1];
+    a = *p++ + *--p;
+    a = ++*p;
+    a = p[1] + 2[p];
+    a = arr[b ? c : d];
+    a = fp(b, c)(1, 2) ? 1 : 0;
+    a = fp((b, c), d);
+    a = s.m + sp->m + sp->next->next->m + (&s)->m;
+    a++;
+    a--;
+    ++a;
+    --a;
+    a = b++ + ++c;
+    a = b+++c;
+    a = (int)b + (char)(long)c;
+    a = sizeof a * b;
+    a = b < c < d;
+    a = b > c ? b : c;
+    a = (a = b) ? (c = d) : (d = c);
+}
