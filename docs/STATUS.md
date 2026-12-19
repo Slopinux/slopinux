@@ -1938,7 +1938,7 @@ supported, the `.S` files assembled as they are, slopcc's own UBSan instrumentat
 `slopas`/`slopld`/archiver commands, strictness, fixed `__DATE__`, no default include
 directories, C-only sloplibc) are recorded in D-095 as owner-approved; ROADMAP
 criterion 12 and sub-items 14a–14n follow them, and the wording the agents added to
-make them testable is **proposed** (docs/slopcc/README.md §8). Sub-item 14a is
+make them testable was approved by the owner on 2026-12-07 (D-095 items 24-29). Sub-item 14a is
 implemented on branch `stage8-14a-slopcc-preprocessor`: `slopcc -E`, a C17
 preprocessor (phases 1-4). Local evidence, 2026-12-06, emulated setup of D-070 (built
 in the x86_64 container, run in the TCG test VM): `make -j8 all` builds and audits
@@ -2145,6 +2145,280 @@ diagnostics, 50,715 declaration types equal to GCC's), `slopcc-parse-fuzz` PASS 
 inputs: 4,076 accepted; GCC accepts all 750 saved programs), `decisions-check` PASS,
 `analyze.sh` on `slopcc/builtin.c` PASS; no intermittent failure. Not run locally:
 `make check`, `make analyze`, `repro-check`, `make run-tests`; CI runs them.
+**Stage 8 #14 part 3 (slopcc 14c, D-113, [docs/slopcc/README.md](slopcc/README.md) §9):** semantic
+analysis on branch `stage8-14c-slopcc-sema` (stacked on the 14b branch, whose fix round
+at `e6bc228` is merged): `slopcc -fsyntax-only` and `--dump-types` type every
+expression with explicit conversion nodes, evaluate integer constant expressions
+exactly in 128 bits, lay out structs, unions and enums as the SysV ABI and GCC, connect
+redeclarations (linkage, composite types, tentative definitions), flatten initializers
+and check the constraints of C17 6.5-6.9; functions without a prototype and old-style
+definitions (owner, 2026-12-06) and qualified array types (6.7.3p10) included. The
+earlier open question about `slopinit/service.c` was a slopcc bug (a member of array
+type of a const struct must have const elements) and is withdrawn. **The compiler work
+was paused after 14c at the user's request (2026-12-07) and resumed on 2026-12-12 with
+the second review round of PR #122 (below); 14d is next (handoff: docs/slopcc/README.md
+§7).** Evidence, 2026-12-07, TCG test VM, code at `2d77258`:
+`slopcc-sema-test` PASS (408 checks: 9 analysed-tree cases, 76 constraint cases, the
+generated cases with 200,000-item sequences, both builds; 155 s); `slopcc-sema` PASS
+(253 runs of 223 sources analysed without diagnostics, no exception; 5,430 items of the
+sources and 301 of the cases equal to GCC's: layouts, bit-field positions, enumerators,
+declaration types, `sizeof`/`_Alignof`/`offsetof` values; 143 wrong programs rejected
+by GCC and slopcc; 145 s); `slopcc-sema-diff` PASS (5,796 expression types and 3,260
+constant values equal to GCC's, 40 undefined evaluations also rejected by GCC, 3,653
+layout items of 600 generated structs, 1,500 function-form cases: 620 accepted and 880
+rejected by both; 16 s); `slopcc-sema-fuzz` PASS (12,000 inputs, 93 s); the 14a/14b
+suites still pass: `slopcc-test` 306 checks, `slopcc-parse-test` 388, `slopcc-diff` 249
+runs (3,022,973 tokens identical to `gcc -E`), `slopcc-parse` 253 runs (52,021
+declaration types equal to GCC's), `slopcc-fuzz` 12,000 inputs, `slopcc-parse-fuzz`
+12,000 inputs (its 3,000 standard C programs now also accepted by semantic analysis).
+`analyze.sh` over `slopcc` and `tests/slopcc` PASS (37 C files, in the container).
+Six deliberate mutants in isolated copies (never committed) were each caught:
+`char` not promoted (`slopcc-sema-test` 6 of 408 checks failed, `slopcc-sema-diff` 9
+problems), alignment taken from the first member only (6; 43 problems in `slopcc-sema`;
+1), bit-fields allowed to straddle their unit (4; 2; 8), unchecked addition overflow in
+constants (4; 1; 4), calls without a prototype checked like prototype calls (6;
+`slopcc-sema-diff` 18), array qualifiers not moved to the element type (8; 3; the last
+one in the container, the VM's tmpfs ran out after five copies). After merging the
+14b branch at `544ada0` (it brings in `main` at `00927f7`), the slopcc suites rerun in
+the container pass: `slopcc-sema` 268 runs of 238 sources (5,691 items equal to GCC's),
+`slopcc-sema-test` 408, `slopcc-parse-test` 388, `slopcc-test` 306 checks,
+`slopcc-sema-diff`, `slopcc-sema-fuzz`, `slopcc-parse-fuzz`, `slopcc-diff` (264 runs, 3,080,620 tokens identical to `gcc -E`) and `slopcc-parse` (268 runs, 53,986 declaration types equal to GCC's). Full `make check`, `make run-tests` and `repro-check` were not run
+locally; CI runs them (PR #122: all three jobs passed at `a5b3b91`).
+*Review fix round (2026-12-07, PR #122):* a hidden declaration's type no longer leaks
+into a later declaration (6.2.7p4: the entity keeps the composite of all declarations,
+`etype`, a declaration only what was visible), `va_start` checks the parameters the
+body sees, the initializer frame stack doubles instead of reallocating, `_Generic` has
+at most 1024 associations, designators use the member index and enumerators resume where
+evaluation stopped (100,000 designators 6.0 s → 0.25 s, 16,384 struct-sized enumerators
+3.9 s → 0.09 s), the missed constraints of 6.7.1p3, 6.7p3, 6.8.5p3, 6.7.4p4 and
+6.7.2.3p3 are diagnosed, 6.7.4p3 is checked at the end of the translation unit (an
+inline definition made external later is no error), and four false rejections are fixed
+(a static assertion after a flexible array member, `_Bool b = &x;`, a comma in an
+unevaluated `?:` arm, `extern void v;`); `sexpr.c` is split in three. New tests: 13 valid
+programs GCC and slopcc must accept (`sema/valid.cases`), 22 more wrong programs, 8
+constraint cases, the frame, designator, enumerator and `_Generic` sizes, and a GCC
+comparison of 2,000 saved `slopcc-sema-fuzz` programs (it found the enum constraint).
+Before the fixes 10 of the 13 valid programs were rejected and 16 of the new wrong ones
+were not rejected on their line; after, none. Three owner questions were open (D-113,
+docs/slopcc/README.md §8); work is paused after 14c at the user's request, 14d next. Evidence,
+2026-12-07, in the dev container (x86-64 emulation; the review showed slopcc runs there):
+`slopcc-sema-test` PASS (502 checks; 32 s), `slopcc-sema` PASS (270 runs of 240 sources,
+5,717 items equal to GCC's, 165 wrong programs rejected and 13 valid ones accepted by
+both; 92 s), `slopcc-sema-diff` PASS (5,796 types and 3,260 values equal to GCC's, all
+278 undefined evaluations also rejected by GCC, 1,500 function-form cases; 42 s),
+`slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of 2,000 programs: 35 accepted by
+slopcc, 34 also by GCC and 1 refused by GCC only for `(char)1e3` in an operand not
+evaluated; 1,965 rejected, 1,962 also by GCC and 3 only by slopcc's strict rules;
+262 s), `slopcc-parse-fuzz` PASS (94 s), `slopcc-test` 306, `slopcc-parse-test` 388,
+`slopcc-diff` 266 runs (3,098,479 tokens), `slopcc-parse` 270 runs (55,600 types),
+`slopcc-fuzz` 12,000 inputs, all PASS; `analyze.sh` over `slopcc` and `tests/slopcc` PASS
+(39 C files). Seven deliberate mutants in isolated copies were each caught (the six
+above and the reviewer's `has_const` one: `slopcc-sema-test` 4 of 502, `slopcc-sema` 2).
+*The owner's answers (2026-12-07, D-095 items 20-29):* functions defined without a
+prototype follow C17 6.7.6.3p15 as the text reads: a prototype must fit the definition's
+parameters (as many, each compatible with the promoted one) in redeclarations,
+conversions, comparisons and arguments, so an old-style or `()` definition no longer
+converts to a pointer to a prototype it does not fit (GCC accepts that), and a `...`
+prototype with the same named parameters is compatible in both orders (GCC refuses it
+after the definition); what GCC `-pedantic-errors` refuses but C17 does not forbid is
+accepted (function pointer and `void *` casts, a qualified function type through a
+typedef, `void main(void)`, a `_Noreturn` function that returns). Every such case is a
+named, counted difference from GCC: 12 cases in `sema/gcc-differences.cases` (GCC must
+give the opposite verdict), two classes in `slopcc-sema-diff` (its own run: 20 and 1 of
+1,500; the generator alone over 12 seeds: 263 and 20 of 18,000 cases changed side, no
+other difference) and three in the `slopcc-sema-fuzz` GCC check. The archiver is
+`sloparc`; §8 has no open question. `fuzz_gcc_check.py` no longer passes `-w` (it hid
+`-pedantic-errors`): GCC accepts all 750 saved programs before and after. Evidence,
+2026-12-07, in the dev container, code at `f5cf47a`: `slopcc-sema-test` PASS (546
+checks: 84 constraint cases, 18 valid programs, 12 owner-decided differences; 33 s),
+`slopcc-sema` PASS (270 runs of 240 sources, 5,718 items equal to GCC's, 167 wrong and
+18 valid programs, 12 differences confirmed; 99 s), `slopcc-sema-diff` PASS (40 s),
+`slopcc-sema-fuzz` PASS (274 s), `slopcc-parse-fuzz` PASS (96 s), `slopcc-test` 306,
+`slopcc-parse-test` 388, `slopcc-diff` 266 runs (3,098,650 tokens), `slopcc-parse` 270
+runs (55,628 types), `slopcc-fuzz` 12,000 inputs, all PASS; `analyze.sh` over `slopcc`
+and `tests/slopcc` PASS (39 C files). The seven mutants are still caught (`slopcc-sema-test`
+4 to 8 of 546), and an eighth, the definition's parameters ignored, fails 28 of 546
+checks and 10 `slopcc-sema` problems.
+*Second review round (2026-12-12, PR #122; the work resumed):* two maintainer findings
+are fixed, each with a regression test committed first and seen to fail. (1) The error
+of a constant evaluation (`cerr`: overflow, division by zero, bad shift, a comma
+operator) is passed on through every conversion and operator whatever the constant
+class, and checked for arithmetic constant expressions: `static double x = 1 / 0;` and
+`static double y = 1.0 + 1 / 0;` were accepted and are now errors, as in GCC; a comma
+with arithmetic constant operands now has its right operand's class, so `static double
+d = 1 ? 2.0 : (0, 3.0);` (valid, GCC accepts) is no longer refused. An erroneous operand
+skipped or not by a floating condition (`static int u = 0.0 && 1 / 0;`) is refused as
+not supported yet until 14e computes floating values (the agent's choice, awaiting the
+owners, D-113). (2) Only one cast of a zero integer constant expression to `void *` is a
+null pointer constant: `f == (void *)(void *)0` for a function `f` and the same in
+initialization, assignment, arguments, `return` and `?:` were accepted and are now
+refused, as by GCC; `c ? ip : (void *)(void *)0` has type `void *`. Before the fixes the
+new tests failed 14 of 566, 12 of 574 and 10 of 590 `slopcc-sema-test` checks. Evidence,
+2026-12-12, in the dev container (`slopinux-dev:latest`), code at `ec509a51`: `slopcc-sema-test`
+PASS (590 checks: 11 analysed-tree cases, 89 constraint cases, 22 valid programs, 12
+owner-decided differences; 36 s), `slopcc-sema` PASS (281 runs of 250 sources, 5,964
+items of the sources and 319 of the cases equal to GCC's, 178 wrong programs rejected
+and 22 valid ones accepted by both, 12 differences confirmed; 109 s),
+`slopcc-sema-diff` PASS (5,796 types and 3,260 values equal to GCC's, 278 undefined
+evaluations also rejected by GCC; function forms 600 and 879 by both, 20 and 1 by the
+owner's decision, unchanged; 42 s), `slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of
+2,000: 29 accepted by both, 1,967 rejected by both, 4 only by slopcc's strict rules;
+286 s), `slopcc-parse-fuzz` PASS (12,000 inputs, 3,000 standard programs accepted by the
+analysis, GCC accepts all 750 saved; 115 s). Not run in this round: `slopcc-test`,
+`slopcc-parse-test`, `slopcc-diff`, `slopcc-parse`, `slopcc-fuzz` (no preprocessor or
+parser code changed), `analyze.sh`, `make check`, `make run-tests`; CI runs them.
+*After the merge of the final 14b branch (2026-12-12, PR #122; base at `7e007da9`,
+merge `2431be30` only resolves conflicts in docs and the `N_FOR` comment of `cc.h`;
+no input needed adapting):* (1) a static assertion as a `for` statement's declaration,
+new in 14b, was accepted unchecked (`for (_Static_assert(0, "false"); 0; ) {}`, `1 /
+0`, a variable, `1.0` there); it is now checked like every other one, and 6.8.5p3's
+other cases were already diagnosed as GCC does. (2) A floating constant converted
+implicitly to an integer type in a required constant expression was not range-checked
+(`static int i = 1e300;` accepted, GCC rejects); it now is, also under unary `+` and
+`-` and in casts (`static unsigned u = -1.0;`, `(int)-1e300`), with exact boundaries;
+`_Bool` has no range. Other floating expressions converted to an integer type
+(`1e300 + 0`, `(double)1e300`, `1 ? 1e300 : 0`) stay unchecked until 14e (the agent's
+choice, awaiting the owners, D-113). Before the fixes the new tests failed 4 of 602
+and 8 of 618 `slopcc-sema-test` checks. Evidence, 2026-12-12, dev container, code at
+`d86f7bcd`, one suite at a time: `decisions-check` PASS; `slopcc-test` PASS (330
+checks, 79 case files); `slopcc-diff` PASS (287 runs of 255 sources, 3,193,805 tokens
+identical to `gcc -E`); `slopcc-fuzz` PASS (12,000 inputs); `slopcc-parse-test` PASS
+(398 checks); `slopcc-parse` PASS (291 runs of 259 sources, 58,728 declaration types
+equal to GCC's); `slopcc-parse-fuzz` PASS (GCC accepts all 750 saved programs);
+`slopcc-sema-test` PASS (618 checks: 12 analysed-tree cases, 92 constraint cases, 25
+valid programs, 12 owner-decided differences); `slopcc-sema` PASS (291 runs of 259
+sources, 6,138 items of the sources and 321 of the cases equal to GCC's, 183 wrong
+programs rejected and 25 valid ones accepted by both, 12 differences confirmed);
+`slopcc-sema-diff` PASS (5,796 types and 3,260 values, 278 undefined evaluations also
+rejected by GCC, function forms 600 and 879 by both, 20 and 1 by the owner's decision);
+`slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of 2,000: 35 accepted by both, 2
+refused by GCC only for `(char)1e3` not evaluated, 1,957 rejected by both, 6 only by
+slopcc's strict rules). Not run: `analyze.sh`, `make check`, `make run-tests`; CI runs
+them.
+*Third review round (2026-12-12, PR #122, after an independent review of the second;
+final 14b branch `738e4bd0` merged as `b2036deb`, which only resolves conflicts in
+STATUS and D-095):* each fix with a regression test committed first and seen to fail.
+(1) A tag or enumeration constant declared inside a `for` declaration's expressions or
+inside a static assertion there (`for (int i = sizeof(struct U { int a; }); ;)`,
+`for (_Static_assert(sizeof(enum { E1 }) == 4, ""); ;)`) was accepted and is now
+refused under 6.8.5p3, as by GCC; the other clauses and a first clause that is an
+expression may still declare tags (before: 4 of 626 checks failed; a duplicate error
+for an enum without a tag around a nested struct was found by a mutant and fixed). (2)
+A floating constant initializing a bit-field is checked against the bit-field's width
+(`{ 7.0 }` for an `int b : 3`; before: 4 of 634). (3) `(_Bool)1e300` and other `_Bool`
+casts of floating constants of 10^40 or more give 1 instead of a range error (before:
+4 of 638). A conditional in an address constant (`static int *p = 1 ? a : 0;`) stays
+refused, now pinned by a case and recorded as the agent's choice, awaiting the owners
+(D-113). Mutation pass over the changed lines: 22 mutants, 20 killed, 1 did not
+compile, 1 survives (not restoring the `for` scope's binding list after the check:
+nothing reads it after analysis). Evidence, 2026-12-12, dev container, code at
+`b2036deb`, one suite at a time: `decisions-check` PASS; `slopcc-test` PASS (340
+checks, 80 case files); `slopcc-diff` PASS (287 runs of 255 sources, 3,194,227 tokens
+identical to `gcc -E`); `slopcc-fuzz` PASS (12,000 inputs); `slopcc-parse-test` PASS
+(398 checks); `slopcc-parse` PASS (291 runs of 259 sources, 58,769 declaration types
+equal to GCC's); `slopcc-parse-fuzz` PASS (GCC accepts all 750 saved programs);
+`slopcc-sema-test` PASS (658 checks: 12 analysed-tree cases, 98 constraint cases, 29
+valid programs, 12 owner-decided differences); `slopcc-sema` PASS (291 runs, 6,139
+items of the sources and 321 of the cases equal to GCC's, 190 wrong programs rejected
+and 29 valid ones accepted by both, 12 differences confirmed); `slopcc-sema-diff` PASS
+(5,796 types, 3,260 values, 278 undefined evaluations, function forms unchanged: 20
+and 1 by the owner's decision); `slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of
+2,000: 35 accepted by both, 1,957 rejected by both, 6 only by slopcc's strict rules, 2
+refused by GCC only for `(char)1e3` not evaluated). Not run: `analyze.sh`, `make
+check`, `make run-tests`; CI runs them.
+*Fourth review round (2026-12-12, PR #122; finding P1-1 of the independent review of
+14d, PR #185):* the flattened initializer did not let a braced list override what
+earlier designators had put inside its subobject (`{ .in.y = 2, .in = { 7 } }` kept
+`y` 2; `int a[2][2] = { [0][1] = 4, [0] = { 1 } };` kept 4). Choosing another union
+member did not drop what the old member had initialized either (`{ .s.a = 1, .t.y = 2 }`
+kept `s.a`). Fixed in `slopcc/sinit.c`: every initializer of a subobject drops the
+earlier elements inside it, and selecting another union member drops what the old
+member initialized. Overridden initializers are therefore not evaluated, as in GCC.
+The elements are indexed by bit range in an AVL tree. Tests came first: the new
+`init-override` tree case failed on the old code, and in the new `slopcc-sema-diff`
+comparison 307 of 1,200 generated static objects differed from GCC's bytes. **New in
+the interface to 14d:** an element with `expr == NULL` zeroes its subobject. It occurs
+only in automatic objects, for a braced list or string inside an earlier struct or
+union value. 14d's `lower_auto_init` must handle it (D-113, README §7). An earlier
+value under a later designator keeps its other bytes (GCC drops them): the agent's
+choice, awaiting the owners (D-113, README §9). Mutation pass over the changed lines:
+24 mutants. 3 did not compile (an unused parameter or variable under `-Werror`). 11
+were killed by the first tests and 9 by cases added after the pass. 1 survives: no
+double rotation in the AVL balance, which changes only the tree's height, never the
+elements. Evidence, 2026-12-12, dev container, code at `679f7071`, one suite at a
+time: `slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (398 checks);
+`slopcc-parse` PASS (291 runs, 58,809 declaration types equal to GCC's);
+`slopcc-sema-test` PASS (664 checks: 13 analysed-tree cases, 98 constraint cases, 29
+valid programs, 12 owner-decided differences); `slopcc-sema` PASS (6,183 items of the
+sources and 438 of the cases equal to GCC's, 190 wrong and 29 valid programs, 12
+differences confirmed); `slopcc-sema-diff` PASS (5,796 types, 3,260 values, 278
+undefined evaluations, function forms 20 and 1 by the owner's decision, 1,200
+initialized objects byte-for-byte equal to GCC's from 3,961 elements);
+`slopcc-sema-fuzz` PASS (12,000 inputs; GCC check of 2,000: 35 accepted by both, 1,957
+rejected by both, 6 only by slopcc's strict rules, 2 refused by GCC only for
+`(char)1e3` not evaluated); `decisions-check` PASS. The preprocessor's diff and fuzz
+suites were not run (nothing they cover changed). Not run: `analyze.sh`, `make check`,
+`make run-tests`; CI runs them. An older bug found in this round is fixed in the
+fifth.
+*Fifth review round (2026-12-12, PR #122):* an array designator whose expression held a
+compound literal nested deeply enough to grow the initializer frame stack wrote its index
+into the old copy of the stack (a pointer kept across the expression's analysis), so the
+next positional item went to the wrong element (`int a[10] = { [sizeof((char[1]…[1]){…})
++ 3] = 1, 2 };` with 20 levels put the `2` at index 1, GCC at 5). Wrong results only:
+the arena never frees, so the old copy was valid memory. No tool of the project could
+have caught it (UBSan does not check heap lifetimes); only the differential tests can.
+Fixed in `slopcc/sinit.c` (the frame is fetched again). The audit of every pointer into
+a growable buffer kept across a call that can grow it found no other case (D-113). Tests
+came first: `tests/slopcc/sema/init-frames` (3 objects, the stack grown to 32, 64 and
+128 frames) failed on the old code. The `slopcc-sema-diff` generator now also writes
+array designators whose index expressions analyse compound literals; on the old code it
+failed (`init03.c` `g612`: GCC's bytes differ). D-113 now says plainly that the struct
+value choice of the fourth round rests only on the agent's unverified memory of DR 413.
+The element interface is unchanged.
+Evidence, 2026-12-12, dev container, code and tests at `5505993f`, one suite at a time:
+`slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (398 checks); `slopcc-parse`
+PASS (58,809 declaration types equal to GCC's); `slopcc-sema-test` PASS (668 checks: 14
+analysed-tree cases, 98 constraint cases, 29 valid programs, 12 owner-decided
+differences); `slopcc-sema` PASS (6,183 items of the sources and 446 of the cases equal
+to GCC's); `slopcc-sema-diff` PASS (5,796 types, 3,260 values, 278 undefined
+evaluations, function forms 20 and 1 by the owner's decision, 1,200 initialized objects
+byte-for-byte equal to GCC's from 4,321 elements); `slopcc-sema-fuzz` PASS (12,000
+inputs); `decisions-check` PASS (again after this paragraph). Not run: the
+preprocessor's diff and fuzz suites (nothing they cover changed), `analyze.sh`, `make
+check`, `make run-tests`; CI runs them.
+*Merge with `main` through the 14b branch (2026-12-13, `8d59cf13`; 14b at `03e06aa1`,
+which carries `main` at `4ab90c05` through the 14a branch):* conflicts in the
+`Makefile` check list, the `repro-test.sh` "checks:" line, the decisions index and the
+docs, all resolved by keeping both sides. 14b added `__builtin_ctz`, `ctzl`, `ctzll`
+and `__builtin_memcpy` to the builtin table (for `sloplibc/src/malloc.c` and
+`malloc-debug.h`), but 14c's `builtin_call` had no case for them: its default gave the
+call an error type with no diagnostic, so `slopcc -fsyntax-only` accepted every use,
+also wrong ones, with status 0, and `--dump-types` of `malloc.c` showed
+`builtin __builtin_memcpy: <error>` with unanalysed (`<none>`) operands. `slopcc-sema`
+did not notice: it checked the status, the diagnostics and the declarations GCC can
+compare, not the expression types. Fixed in `slopcc/sbuiltin.c`: the `ctz` family is
+typed and checked as the `clz` family (an integer argument converted to the parameter
+type, result `int`, no constant expression although GCC folds both families of a
+constant: stricter than GCC under the owner's rule, README §9), `__builtin_memcpy`
+converts its arguments as for `void *memcpy(void *, const void *, size_t)` and is never
+constant, and a builtin without a case is now an internal error. Tests came first: the
+`builtins` tree case, the constraint case `builtin-bit-counts-and-memcpy` and four
+`wrong.cases` programs (`memcpy-*`) failed before the fix (the constraint case got only
+the two `clz` errors, the wrong programs status 0); `slopcc-sema` now also fails a
+source whose dump has a node typed `<error>` or `<none>`, which on the merge's code
+fails all four `malloc.c` runs. The sema fuzzer's fixed function calls `__builtin_ctzl`
+and `__builtin_memcpy`. No other new or changed source showed a refusal or a wrong
+type, layout or constant. Evidence, 2026-12-13, dev container, one suite at a time on
+`82e46a97`: `slopcc-test` PASS (340 checks); `slopcc-parse-test` PASS (400 checks);
+`slopcc-parse` PASS (305 runs of 268 sources, 60,907 declaration types equal to GCC's);
+`slopcc-sema-test` PASS (672 checks: 14 analysed-tree cases, 99 constraint cases, 29
+valid programs, 12 owner-decided differences); `slopcc-sema` PASS (305 runs of 268
+sources, 6,409 items of the sources and 446 of the cases equal to GCC's, 194 wrong and
+29 valid programs, 12 differences); `slopcc-sema-diff` PASS (5,796 types, 3,260 values,
+1,200 initialized objects from 4,321 elements); `slopcc-sema-fuzz` PASS (12,000 inputs,
+GCC check of 2,000); `decisions-check` PASS; `analyze.sh` on `slopcc/sbuiltin.c` and
+`tests/slopcc/sema-fuzz.c` PASS. Not run: the preprocessor's diff and fuzz suites,
+`slopcc-parse-fuzz`, the full `analyze`, `make check`, `make run-tests`; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
@@ -4679,7 +4953,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-096); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); TLS 1.3 primitives (Stage 8 #13 part 1, D-094): SHA-384, HKDF-SHA256, ChaCha20-Poly1305 and AES-128-GCM seal/open (tag checked before decryption, zeroed output on failure), X25519 refusing all-zero secrets (EBADMSG); public-key primitives (Stage 8 #13 part 2, D-110): P-256 key pairs and ECDH (EBADMSG for bad peer keys, zeroed output), ECDSA P-256/SHA-256 and P-384/SHA-384 verification, RSA PKCS#1 v1.5 and PSS verification (2,048–4,096 bits, e = 65537) on a bounded Montgomery bignum; `slopcrypto-test` and its UBSan-trap build pass the ELF audit | P-384 ECDH, signing, RSA outside the D-110 policy (by design) | ok 2026-12-06 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt`; TLS primitives (D-094): the published vectors of FIPS 180-4, RFC 5869, RFC 8439, FIPS 197, the GCM specification and RFC 7748 (5.2 to 1,000 iterations, 6.1), OpenSSL/hashlib cross-checks (`tls-cases.h`, HKDF from OpenSSL's own HKDF), AEAD single-bit rejections, small-order X25519 values, streaming/round-trip/limit/overlap checks, untouched buffers after EINVAL, branch and call checks of 25 functions (ladder, scalar multiplication, field functions, S-box and helpers, AES encryption, GHASH, Poly1305 final, D-094); informational AEAD throughput lines; public-key primitives (D-110): RFC 5903 8.1/8.2 and RFC 6979 A.2.5/A.2.6 vectors, OpenSSL and exact-integer-model cross-checks (`pubkey-cases.h`) with the failure reason of every negative case, single-bit changes of signatures, messages and keys, the group law, and the ECDH path in the branch table; local VM run only so far, `make check` in CI | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 and TLS-primitive timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly for the listed functions only, not measured (D-094 "Not guaranteed"); table-free AES-128-GCM is slow (about 6 MB/s, D-094); the P-256 ECDH path is constant time by construction only (D-110), ECDSA/RSA verification are not constant time (public data); the generic limb loops are slow (about 8 ms per P-384 verification under TCG) | `sloptls/` (Stage 8 #13 part 3) |
 | sloptls | UNIT-TESTED | Stage 8 #13 part 3 (D-115): strict DER reader; X.509 parser (RFC 5280 §4.1, profile checks); signature algorithms RSA PKCS#1 v1.5/PSS (SHA-256/384/512), ECDSA P-256/SHA-256 and P-384/SHA-384, Ed25519 through slopcrypto; key policy of D-110; path building in the server's order and RFC 5280 §6 validation (no revocation, name constraints and policy extensions refused); host names (RFC 9525, subjectAltName only, IPv4/IPv6); PEM trust-anchor files (unparseable certificates skipped with warnings); `ServerKey` for CertificateVerify; limits in `limits.rs`; Stage 8 #13 part 4 (D-117): TLS 1.3 client, sans-I/O `Client`: record layer (RFC 8446 §5), key schedule (§7), handshake state machine with HelloRetryRequest, CertificateRequest (empty Certificate), KeyUpdate, ignored tickets, close_notify; X25519/P-256, ChaCha20-Poly1305/AES-128-GCM, SNI, ALPN http/1.1 (a server that does not confirm it is refused, T-3 as answered 2026-12-11); every failure with its RFC alert; bounded buffers; data kept across EOF and failures, call-order independent; test-hooks build for the RFC 8448 replays and the scripted-server tests | `spam` integration and the QEMU HTTPS test (part 5); D-115 answers implemented in fix round 2; email entries with a quoted local part holding a space or `@` refuse the certificate by the owners' decision (question 189, 2026-12-11); D-117 questions all answered 2026-12-07, T-3 again and T-7/T-8/receive limit confirmed 2026-12-11 | ok 2026-12-11 (container build, ELF audits, Clippy on 6 targets) | `sloptls-test` 1,281 checks (part 3, codec, key schedule, records; 2026-12-11, after merging PR #123's fix round 3) and `sloptls-trace` 858 checks (RFC 8448 §3/§5 replayed byte for byte; scripted server: successes, every fatal path, buffers, call order, close, every limit at its boundary), each in normal and UBSan-trap builds; hooks compile probe; `sloptls-fuzz` 5 families incl. TLS over 12 setups (part 3: signature, accepted-chain and anchor-file oracles, counted, with minimums; 200,000 × 5 seeds PASS); 168 OpenSSL-checked chains (125 agree), RFC 5280/8448 certificates; OpenSSL `s_server` loopback 13 of 13 scenarios; mutants (D-115, D-117 fix round 1: 32 of 32 caught); `make check` on CI pending | — | part 5: `https://` in `spam` |
 | slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK, stop/exit cleanup removes its route, address and resolver and restores configured nameservers; D-073, D-187); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [docs/slopnet/README.md](slopnet/README.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-17 (ELF audit; `analyze` PASS) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS; 2026-12-06 after #95/#96 (D-086): `slopnet-unit` 94 checks PASS (9 new: the directory the writer syncs) and `slopnet-test`'s writer cases alone 16 PASS (2 new: a name without a directory; a failed directory sync is reported with the new file in place), the QEMU stub moved to `/run/stub/resolve` (not run locally; CI); 2026-12-17 issue #138 (D-187): `slopnet-test` 162 checks, `slopnet-unit` 94 checks and `slopnet-fuzz` 24,000 checks PASS, `run-test-slopnet-dhcp` PASS including stopping `dhcp` and restoring the configured nameserver, `run-test-slopnet` PASS, under KVM with kernel 7.3.7-zen1-1-zen | the network images need the booting kernel's modules (D-071); SIGKILL or a crash leaves DHCP lease state behind (D-187) | Stage 10 |
-| slopcc | UNIT-TESTED (preprocessor and parser) | `slopcc -E [-P] [-I] [-D] [-U] [-o]`: C17 translation phases 1-4 (trigraphs, splices, all pp-tokens, every directive, macros with `#`/`##`/variadics and hide sets, `#if` in intmax/uintmax with overflow checks, `#include` search and guard detection, `#line`, `_Pragma`), the predefined macros Slopinux's headers use, explicit limits and a 256 MiB arena, `-E` output that reads back as the same tokens (D-095); `slopcc --dump-tree`: the C17 parser (phases 5-7, declarations, declarators, typedef and tag scopes, statements, expressions, initializers, constants and string literals) and the GCC syntax the sources use, typed declarations, a syntax tree with resolved names, explicit limits (D-111, [docs/slopcc/README.md](slopcc/README.md) §5) | everything after parsing (sub-items 14c–14n): semantic analysis, code generation, `slopas`, `slopld`, archiver, UBSan instrumentation, optimisation, self-hosting, SPAM package; refused by design (strictness, D-095, docs/slopcc/README.md §5): every pragma but `GCC diagnostic` push, pop and ignored (and `#pragma once`), universal character names and `$` in identifiers, wide/multi-character constants in `#if`, implicit `int`, `_Atomic`, `_Complex`, `[*]`; not supported yet (no source uses them): `asm goto`, asm labels, file-scope `__asm__` | ok 2026-12-13 (`make -j4` of the slopcc suites in the x86-64 container, ELF audits of `slopcc`, `slopcc-ubsan`, `slopcc-pp-fuzz`, `slopcc-parse-fuzz`) | local 2026-12-07 in the TCG test VM: `slopcc-test` 306 checks, `slopcc-diff` 236 runs identical to `gcc -E`, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 388 checks, `slopcc-parse` 240 runs (every C source, 43,589 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, all PASS; local 2026-12-13 in the `slopinux-dev:latest` container after merging `main` through the 14a branch: `slopcc-test` 340 checks, `slopcc-diff` 286 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 400 checks, `slopcc-parse` 290 runs (50,715 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, all PASS; full `make check` from CI pending | the agents' proposals in the criteria await the owner's confirmation (docs/slopcc/README.md §8); three choices of the 14a review round of 2026-12-12 await the owners (D-095): `\?` in `-E` literals where a splice leaves a trigraph (spelled unlike `gcc -E`), a `##` result `__VA_ARGS__` refused, and `__VA_ARGS__` in `#error` text not diagnosed | 14c, semantic analysis |
+| slopcc | UNIT-TESTED (preprocessor, parser, semantic analysis) | `slopcc -E [-P] [-I] [-D] [-U] [-o]`: C17 translation phases 1-4 (trigraphs, splices, all pp-tokens, every directive, macros with `#`/`##`/variadics and hide sets, `#if` in intmax/uintmax with overflow checks, `#include` search and guard detection, `#line`, `_Pragma`), the predefined macros Slopinux's headers use, explicit limits and a 256 MiB arena, `-E` output that reads back as the same tokens (D-095); `slopcc --dump-tree`: the C17 parser (phases 5-7, declarations, declarators, typedef and tag scopes, statements, expressions, initializers, constants and string literals) and the GCC syntax the sources use, typed declarations, a syntax tree with resolved names, explicit limits (D-111, [docs/slopcc/README.md](slopcc/README.md) §5); `slopcc -fsyntax-only` and `--dump-types`: semantic analysis — expression types with explicit conversion nodes, exact 128-bit integer constant expressions, SysV/GCC struct, union, bit-field and enum layout, linkage, composite types, tentative definitions, flattened initializers, the constraints of C17 6.5-6.9, functions without a prototype as the C17 text reads and the owner-decided differences from GCC (D-113, docs/slopcc/README.md §9) | code generation and everything after it (sub-items 14d–14n: code generation, floating point, the rest of the ABI, `slopas`, `slopld`, archiver, UBSan instrumentation, optimisation, self-hosting, SPAM package) — paused after 14c at the user's request (2026-12-07), resumed 2026-12-12; in 14c: format strings at call sites, floating constant values (14e) and so a required constant expression whose erroneous operand a floating condition may skip (not supported yet) and the range of a floating expression other than a floating constant converted to an integer type (accepted unchecked), `aligned` on typedefs/functions/parameters and `packed`/`aligned` on enums and bit-fields (not supported yet); refused by design (strictness, D-095, docs/slopcc/README.md §5, §9): every pragma but `GCC diagnostic` push, pop and ignored (and `#pragma once`), universal character names and `$` in identifiers, wide/multi-character constants in `#if`, implicit `int`, `_Atomic`, `_Complex`, VLAs, `[*]`, the GCC laxities of docs/slopcc/README.md §9; not supported yet (no source uses them): `asm goto`, asm labels, file-scope `__asm__` | ok 2026-12-12 (`make -j6 slopcc` in the x86-64 container, ELF audits of `slopcc`, `slopcc-ubsan`, `slopcc-pp-fuzz`, `slopcc-parse-fuzz`, `slopcc-sema-fuzz`) | local 2026-12-12 in the `slopinux-dev:latest` container on the 14b branch after its `for` static-assertion fix and the second merge of the updated 14a branch: `slopcc-test` 340 checks, `slopcc-diff` 272 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 398 checks, `slopcc-parse` 276 runs (48,620 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, all PASS; | slopcc<br>local 2026-12-13 in the dev container on the 14c branch after merging the 14b branch with `main` (`82e46a97`): `slopcc-test` 340 checks, `slopcc-parse-test` 400 checks, `slopcc-parse` 305 runs (60,907 types checked by GCC), `slopcc-sema-test` 672 checks, `slopcc-sema` 305 runs (6,409 items checked by GCC, 194 wrong and 29 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs, all PASS<br>local 2026-12-13 in the `slopinux-dev:latest` container on the 14b branch after merging `main` through the 14a branch: `slopcc-test` 340 checks, `slopcc-diff` 286 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 400 checks, `slopcc-parse` 290 runs (50,715 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, all PASS<br>local 2026-12-12 in the dev container on the 14c branch after its third review round and the merge of the final 14b branch (`738e4bd0`): `slopcc-test` 340 checks, `slopcc-diff` 287 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 398 checks, `slopcc-parse` 291 runs (58,769 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, `slopcc-sema-test` 658 checks, `slopcc-sema` 291 runs (6,139 items checked by GCC, 190 wrong and 29 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; local 2026-12-12 in the dev container on the 14c branch after the merge of the earlier 14b head and the `for` static-assertion and floating-range fixes: `slopcc-test` 330 checks, `slopcc-diff` 287 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 398 checks, `slopcc-parse` 291 runs (58,728 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, `slopcc-sema-test` 618 checks, `slopcc-sema` 291 runs (6,138 items checked by GCC, 183 wrong and 25 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; local 2026-12-12 in the dev container after 14c's second review round: `slopcc-sema-test` 590 checks, `slopcc-sema` 281 runs (5,964 items checked by GCC, 178 wrong and 22 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, `slopcc-parse-fuzz` 12,000 inputs, all PASS; local 2026-12-07 in the dev container after the owner's answers: `slopcc-test` 306 checks, `slopcc-diff` 266 runs identical to `gcc -E`, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 388 checks, `slopcc-parse` 270 runs (55,628 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, `slopcc-sema-test` 546 checks, `slopcc-sema` 270 runs (5,718 items checked by GCC), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; CI passed at `a5b3b91` | choices of the 2026-12-12 review rounds await the owners (docs/slopcc/README.md §8): `\?` in `-E` literals where a splice leaves a trigraph (spelled unlike `gcc -E`), a `##` result `__VA_ARGS__` refused and `__VA_ARGS__` in `#error` text not diagnosed (D-095), a `for` static assertion kept as `N_STATIC_ASSERT` (D-111), a required constant whose erroneous operand a floating condition may skip refused as not supported, floating expressions other than a floating constant converted to an integer type not range-checked before 14e, a conditional operator in an address constant refused (`static int *p = 1 ? a : 0;`, GCC accepts), and whether `_Generic(1, int: (void *)0)` is a null pointer constant (slopcc: no, GCC: yes) (D-113) | 14d, integer code generation |
 | slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
 | getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, expired/inactive refusal after a correct password via the shared rule (D-170), root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, the rest of the password-aging policy (#116), independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 73 checks (including 13 aging-rule boundary cases and the 14 login `PATH` checks, D-093); `run-test-login` 47 QEMU checks (2026-12-16, 2026-12-05: unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats them with the UBSan login/passwd/shell (it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see the top of this file); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot; `run-test-vga` 11 checks on the dual-console image (2026-12-10): serial root login, VGA tty1 prompt in `/dev/vcs1`, alice login and command on tty1 through QMP keys, screenshot, clean poweroff (D-123/D-124) | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
 | passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, expired/inactive refusal after old-password verification (D-170), safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification after a successful write, no external commands (D-048, D-057); every password read before the lock, account and stored hash re-checked under it, 10 s waiter limit, two-second delay after a wrong old password, stale temporary files removed by the next edit, passwords and hashes wiped (D-082, D-083); installed 4755 in the Stage 6 #9 ext4 image | the caller can stop it while it holds the lock, blocking other account edits (not logins) until it is continued or killed (D-083 residual); no per-account failure counter; no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, expired/inactive accounts (wrong old password stays authentication failure with no state leak, correct old password refused with the exact reason and unchanged hash/mode/no temporary file, root can still reset), symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures, no lock while prompting, lock wait limit, stored hash re-checked under the lock, the 2 s delay, a stopped lock holder; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change and assert root:root 0600 shadow afterwards (`run-test-login-ubsan` booted the normal image until 2026-12-06, D-056 correction); `run-test-stage6-system` has bob change his own password on ext4 and asserts the same | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); attributed partial independent review D-059; a full review is required before calling it production-ready (D-048) | Stage 7 for the residuals |
@@ -5547,13 +5821,13 @@ audit intact.
    is in review (PR #108: `main` merged, the two findings of the second review round
    fixed); 14b (the parser, D-111, PR #112 on `stage8-14b-slopcc-parser`) is stacked on
    it, with its 2026-12-12 finding fixed and the updated 14a branch merged; 14c
-   (semantic analysis, PR #122; handoff in docs/slopcc/README.md §7) is stacked on 14b
-   and must merge the updated 14b branch. The owner answered every
-   compiler question on 2026-12-06 (D-095). Awaiting the owner's confirmation: the
-   archiver's name (`slopar` proposed) and the wording the agents added to the
-   criteria (docs/slopcc/README.md §8: how "built with slopcc alone" is shown, which
-   `libsloplibc.a` the self-hosting stages link, how the optimisation gain is measured,
-   unlocated diagnostics, the C17 6.10.8.3 feature macros, the order of sub-items).
+   (semantic analysis, D-113, PR #122 on `stage8-14c-slopcc-sema`) is stacked on 14b,
+   with its review rounds fixed and the 14b branch with `main` merged (2026-12-13). Next is 14d
+   (integer code generation; handoff in docs/slopcc/README.md §7). The owner answered
+   every compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the
+   archiver is `sloparc` and the criteria wording the agents added is approved; the
+   choices of the 2026-12-12 review rounds marked "awaiting the owners" are in D-095,
+   D-111 and D-113.
 4. Make slopinit allocation-free in PID 1 (owner rule, D-121; the owners' answer of
    2026-12-11: "Do it now", a separate pull request; not started): a fixed-size queue for
    forwarded journal records instead of `malloc`, the default environment without

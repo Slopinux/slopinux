@@ -1,0 +1,63 @@
+# Programs where slopcc deliberately differs from `gcc -std=c17 -pedantic-errors` (GCC
+# 16) by the owner's decisions of 2026-12-07 (D-095, D-113): `>>> accept` means slopcc
+# accepts and GCC rejects, `>>> reject LINE` that slopcc rejects (first error on LINE)
+# and GCC accepts. slopcc-sema-test checks slopcc's side, slopcc-sema GCC's.
+#
+# Answer 1: a prototype against the type of a function defined with an identifier list
+# (or `()`) needs as many parameters, each compatible with the promoted type of the
+# definition's (C17 6.7.6.3p15, third sentence); GCC treats the type as `()`.
+### old-style-definition-to-unpromoted-prototype-pointer
+int f(a) short a; { return a; }
+int (*p)(double) = f;
+>>> reject 2
+### old-style-definition-assigned-to-unpromoted-prototype-pointer
+int f(a) short a; { return a; }
+int (*p)(double);
+void g(void) { p = f; }
+>>> reject 3
+### old-style-definition-compared-with-prototype-pointer
+int f(a) short a; { return a; }
+int (*p)(double);
+int c(void) { return p == f; }
+>>> reject 3
+### empty-definition-to-prototype-pointer
+int f() { return 0; }
+int (*p)(int) = f;
+>>> reject 2
+### old-style-definition-to-prototype-pointer-other-count
+int f(a, b) int a, b; { return a + b; }
+int (*p)(int) = f;
+>>> reject 2
+### old-style-definition-as-prototype-argument
+int f(a) short a; { return a; }
+void take(int (*)(double));
+void g(void) { take(f); }
+>>> reject 3
+# Answer 2: a prototype with `...` fits an old-style definition with the same named
+# parameters in both orders (the third sentence of 6.7.6.3p15 does not mention `...`);
+# GCC refuses it after the definition.
+### variadic-prototype-after-old-style-definition
+int f(a) int a; { return a; }
+int f(int, ...);
+int g(void) { return f(1, 2.0); }
+>>> accept
+### old-style-definition-to-variadic-prototype-pointer
+int f(a) int a; { return a; }
+int (*p)(int, ...) = f;
+>>> accept
+# Answer 3: what GCC -pedantic-errors refuses although C17 makes it no constraint.
+### function-pointer-to-void-pointer
+int f(void);
+void *v = (void *)f;
+>>> accept
+### void-pointer-to-function-pointer
+void *p;
+void g(void) { void (*q)(void) = (void (*)(void))p; (void)q; }
+>>> accept
+### qualified-function-type-through-typedef
+typedef int F(void);
+const F g;
+>>> accept
+### void-main
+void main(void) { }
+>>> accept
