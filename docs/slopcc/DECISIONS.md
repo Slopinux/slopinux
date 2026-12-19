@@ -606,7 +606,17 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   16- or 32-bit `lea`, `PLT32` for calls and jumps that name a symbol without an
   addend, `PC32` with an addend and to sections. A `.set` alias of a label is resolved
   as GNU resolves it: a local alias as the label's own position, a global or weak one
-  named in the relocation (review round of 2026-12-12).
+  named in the relocation (review round of 2026-12-12). A local alias of an undefined
+  symbol gives a relocation to that symbol with the alias's offset added; an alias of a
+  common symbol is an error, as in GNU `as` (review of 2026-12-19; before, the
+  relocation had no symbol).
+- **Relocations to labels:** against the section symbol plus offset, except where GNU
+  `as` names the symbol written in the operand: in thread-local sections always, in
+  mergeable ones for a PC-relative reference or one with a written addend (the offset of
+  a `.set` is none). A numeric label then has GNU's name, `.LN^BK` (the K-th label N),
+  and `.` has `L0^A`. A relocation to a symbol that is not written is an internal error
+  and gives no object (review of 2026-12-19; before, a numeric label and `.` lost their
+  symbol there, and a wrong object was written).
 - **Relaxation:** GNU `as`'s algorithm, so that the sizes agree: every jump to a label of
   the same section that is local starts short; passes go through the section in address
   order keeping the growth so far ("stretch"); a backward target uses its address of
@@ -637,13 +647,18 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 - **Objects:** ELF64 `ET_REL`, sections in GNU's order (`.text`, `.data`, `.bss`, then
   in order of creation, each `.rela` after its section, `.note.gnu.property` with the
   x86 ISA and feature bits GNU writes, then `.symtab`, `.strtab`, `.shstrtab`; no symbol
-  table when there are no symbols), symbols in GNU's order (file, locals by creation,
-  the section symbols that relocations use, the `.L` symbols that must be kept, then
-  globals), local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
+  table when there are no symbols), symbols in GNU's order (file, locals, then
+  globals; each by creation, the section symbols that relocations use with their section,
+  and a `.L` symbol or numeric label that a relocation names at the first directive that
+  names it, at the first `.set` with it on either side, the new symbol before its target,
+  or else at the first such relocation), type and size of a `.set` alias copied from its
+  target as it is at the `.set`, and once more at the end of the input only for an alias
+  without an offset of a symbol that was undefined there, local commons at the end of `.bss`, `.ident` in `.comment`. An undefined
   `.weak` symbol that nothing refers to is not written, also with `.type` or a
   visibility, while an undefined `.globl` one is written as a global undefined symbol,
   as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
-  one as well). The header
+  one as well). An undefined `.L` symbol that nothing relocates to is written only if
+  `.globl` or `.weak` names it. The header
   definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
@@ -835,11 +850,15 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       numeric label. Alternatives: the general-dynamic and local-dynamic models, which
       a static executable never needs; GNU's other spellings.
   30. (new) Symbol and operator must agree: a label of a TLS section used without an
-      operator is refused (GNU `as` writes an ordinary relocation to it), and so is an
-      operator on a constant, a common symbol, a function or a label outside the TLS
+      operator is refused (GNU `as` writes an ordinary relocation to it), except as the
+      target of a `jmp` or conditional jump in the same section, if the label is not weak
+      (no relocation is needed; the bytes are GNU's). Refused is also an operator on a
+      constant, a common symbol, a function or a label outside the TLS
       sections. `x@gottpoff(%rip)` inside the section that defines a local `x` is
       refused too: GNU `as` writes the distance to `x` instead of the one to its GOT
-      slot, without a message. Alternative: GNU's behaviour.
+      slot, without a message. An undefined symbol may be used both with and without an
+      operator: nothing in the file says which is wrong, and the object is GNU's.
+      Alternative: GNU's behaviour.
   31. (new) An input with one of the operators gives an object with the undefined global
       symbol `_GLOBAL_OFFSET_TABLE_`, as GNU `as` writes it, although no relocation
       refers to it; slopld ignores it when it is unused. Alternative: leave it out, which ends the
@@ -855,8 +874,18 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       as with GNU `as`. Alternative: GNU's behaviour.
   34. (new) A number may have one suffix `L`, because the system call numbers in
       `slop_syscall.h` have it and `thread-start.S` uses them (`$11L`). Refused: `l`,
-      `U`, `UL`, `LL`, `ULL`, which GNU `as` ignores as well. Alternative: all of
-      them.
+      `U`, `UL`, `LL`, `ULL`, which GNU `as` ignores as well, and any suffix on the scale
+      factor of a memory operand (`(%rax,%rax,8L)`), which is no expression and where GNU
+      `as` accepts the `L`. Alternative: all of them.
+  35. (new, review of 2026-12-19) `_GLOBAL_OFFSET_TABLE_` named in the input is refused
+      where GNU `as` treats it specially (`R_X86_64_GOTPC32`, `R_X86_64_GOTPC64`, or a
+      value adjusted for them): in a field of 4 or 8 bytes without a TLS operator.
+      Accepted, with GNU's ordinary relocations: the target of a `call` or jump without
+      an addend, a field of 1 or 2 bytes, a TLS operator on it, and the name as a local
+      label of the file (in an instruction: defined before it). Before, slopas wrote
+      `PC32`, `32` and `64`. No input of `slopas-diff` names it so.
+      Alternative: write GNU's `GOTPC32` and `GOTPC64` relocations, which slopld then has
+      to link.
 - **Consequences:** `make check` gains `slopas-test`, `slopas-diff` and `slopas-fuzz`;
   14i can assemble sloplibc with `slopas`; the code generator must keep to the
   accepted subset (README §11 handoff).
