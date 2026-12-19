@@ -1,0 +1,39 @@
+/* Statements (C17 6.8): conditions, switch with case conversion to the promoted
+ * type, labels and goto, loops, return conversions. */
+int g;
+long ret_long(char c) { return c; }
+double ret_double(int i) { return i; }
+void *ret_ptr(void) { return 0; }
+void sw(unsigned char uc, long long l, int *p)
+{
+    switch (uc) {
+    case 1:
+        g = 1;
+        /* fall through */
+    case 'a':
+        __attribute__((fallthrough));
+    case 300:
+        break;
+    default:
+        break;
+    }
+    switch (l) {
+    case -1:
+    case 0x100000000:
+        break;
+    }
+    if (p)
+        goto out;
+    while (g)
+        if (g > 3)
+            break;
+        else
+            continue;
+    do g--; while (g > 0);
+    for (int i = 0, j = 1; i < j; i++)
+        ;
+    for (;;)
+        break;
+out:
+    return;
+}

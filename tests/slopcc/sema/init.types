@@ -1,0 +1,228 @@
+struct pt@3: size 8, align 4
+  member 3 x: int @0
+  member 3 y: int @4
+declaration 3: struct pt@3
+struct line@4: size 20, align 4
+  member 4 a: struct pt@3 @0
+  member 4 b: struct pt@3 @8
+  member 4 w: int @16
+declaration 4: struct line@4
+union num@5: size 8, align 8
+  member 5 i: int @0
+  member 5 d: double @0
+declaration 5: union num@5
+struct (anonymous)@6: size 8, align 4
+  member 6 b: int @0
+  member 6 c: int @4
+struct anon@6: size 16, align 4
+  member 6 a: int @0
+  member 6 (anonymous): struct @6 @4
+  member 6 d: int @12
+declaration 6: struct anon@6
+var 8 arr: array[8] of int [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+  init @24: int
+    int 7: int = 7
+  init @28: int
+    int 8: int = 8
+var 9 mat: array[2] of array[3] of int [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+  init @8: int
+    int 3: int = 3
+  init @12: int
+    int 4: int = 4
+var 10 mat2: array[5] of array[2] of int [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @8: int
+    int 2: int = 2
+  init @12: int
+    int 3: int = 3
+  init @32: int
+    int 5: int = 5
+var 11 ln: struct line@4 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+  init @8: int
+    int 3: int = 3
+  init @12: int
+    int 4: int = 4
+  init @16: int
+    int 5: int = 5
+var 12 ln2: struct line@4 [external, static, definition]
+  init @12: int
+    int 9: int = 9
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 6: int = 6
+var 13 un: union num@5 [external, static, definition]
+  init @0: int
+    int 5: int = 5
+var 14 un2: union num@5 [external, static, definition]
+  init @0: double
+    float 1.5: double constant
+var 15 s1: array[4] of char [external, static, definition]
+  init @0: array[4] of char
+    string "abc": array[4] of char lvalue
+var 16 s2: array[3] of char [external, static, definition]
+  init @0: array[3] of char
+    string "abc": array[4] of char lvalue
+var 17 s3: array[8] of char [external, static, definition]
+  init @0: array[8] of char
+    string "hi": array[3] of char lvalue
+var 18 msgs: array[3] of pointer to const char [external, static, definition]
+  init @0: pointer to const char
+    convert assign: pointer to const char
+      convert decay: pointer to char
+        string "x": array[2] of char lvalue
+  init @8: pointer to const char
+    convert assign: pointer to const char
+      convert decay: pointer to char
+        string "yz": array[3] of char lvalue
+  init @16: pointer to const char
+    convert null: pointer to const char
+      int 0: int = 0
+var 19 wide: array[3] of int [external, static, definition]
+  init @0: array[3] of int
+    string L"wi": array[3] of int lvalue
+var 20 u16: array[2] of unsigned short [external, static, definition]
+  init @0: array[2] of unsigned short
+    string u"u": array[2] of unsigned short lvalue
+var 21 u32: array[2] of unsigned int [external, static, definition]
+  init @0: array[2] of unsigned int
+    string U"U": array[2] of unsigned int lvalue
+var 22 an: struct anon@6 [external, static, definition]
+  init @0: int
+    int 1: int = 1
+  init @4: int
+    int 2: int = 2
+  init @8: int
+    int 3: int = 3
+  init @12: int
+    int 4: int = 4
+var 23 an2: struct anon@6 [external, static, definition]
+  init @8: int
+    int 7: int = 7
+  init @12: int
+    int 8: int = 8
+var 24 ptr: pointer to int [external, static, definition]
+  init @0: pointer to int
+    address: pointer to int
+      index: int lvalue
+        convert decay: pointer to int
+          name arr@8: array[8] of int lvalue
+        int 2: int = 2
+var 25 ptr2: pointer to int [external, static, definition]
+  init @0: pointer to int
+    binary +: pointer to int
+      convert decay: pointer to int
+        name arr@8: array[8] of int lvalue
+      int 1: int = 1
+var 26 sp: pointer to char [external, static, definition]
+  init @0: pointer to char
+    convert decay: pointer to char
+      string "lit": array[4] of char lvalue
+var 27 addr_null: long [external, static, definition]
+  init @0: long
+    convert assign: long = 0
+      int 0: int = 0
+var 28 pnull: pointer to int [external, static, definition]
+  init @0: pointer to int
+    convert null: pointer to int
+      int 0: int = 0
+var 29 pv: pointer to void [external, static, definition]
+  init @0: pointer to void
+    convert null: pointer to void
+      cast: pointer to void
+        int 0: int = 0
+var 30 scalar: int [external, static, definition]
+  init @0: int
+    int 3: int = 3
+var 31 cl: pointer to struct pt@3 [external, static, definition]
+  init @0: pointer to struct pt@3
+    address: pointer to struct pt@3
+      compound-literal: struct pt@3 lvalue
+        init @0: int
+          int 1: int = 1
+        init @4: int
+          int 2: int = 2
+var 32 fptr: pointer to function(void) returning int [external, static, definition]
+definition 33 f: function(void) returning int [external]
+  block 33
+    implicit 33 __func__: array[2] of const char [none, static, definition]
+      init @0: array[2] of const char
+        string "f": array[2] of char lvalue
+    return 33
+      int 0: int = 0
+var 34 fptr2: pointer to function(void) returning int [external, static, definition]
+  init @0: pointer to function(void) returning int
+    convert function: pointer to function(void) returning int
+      name f@33: function(void) returning int
+var 35 fptr3: pointer to function(void) returning int [external, static, definition]
+  init @0: pointer to function(void) returning int
+    address: pointer to function(void) returning int
+      name f@33: function(void) returning int
+var 36 dbl: double [external, static, definition]
+  init @0: double
+    binary /: double constant
+      convert arith: double constant
+        int 1: int = 1
+      float 3.0: double constant
+var 37 truth: _Bool [external, static, definition]
+  init @0: _Bool
+    convert assign: _Bool constant
+      float 0.5: double constant
+definition 39 local: function(k: int) returning void [external]
+  param 39 k: int
+  block 40
+    implicit 40 __func__: array[6] of const char [none, static, definition]
+      init @0: array[6] of const char
+        string "local": array[6] of char lvalue
+    var 41 p: struct pt@3 [none, automatic, definition]
+      init @0: int
+        name k@39: int lvalue
+      init @4: int
+        binary +: int
+          name k@39: int lvalue
+          int 1: int = 1
+    var 42 q: struct pt@3 [none, automatic, definition]
+      init @0: struct pt@3
+        name p@41: struct pt@3 lvalue
+    var 43 a: array[3] of int [none, automatic, definition]
+      init @8: int
+        name k@39: int lvalue
+    var 44 t: array[3] of char [none, automatic, definition]
+      init @0: array[3] of char
+        string "xy": array[3] of char lvalue
+    var 45 st: int [none, static, definition]
+      init @0: int
+        convert assign: int = 3
+          sizeof: unsigned long = 3
+            name t@44: array[3] of char lvalue
+    var 46 l: struct line@4 [none, automatic, definition]
+      init @0: struct pt@3
+        name p@41: struct pt@3 lvalue
+      init @8: int
+        name k@39: int lvalue
+    expr 47
+      cast: void
+        name q@42: struct pt@3 lvalue
+    expr 47
+      cast: void
+        convert decay: pointer to int
+          name a@43: array[3] of int lvalue
+    expr 47
+      cast: void
+        name st@45: int lvalue
+    expr 47
+      cast: void
+        name l@46: struct line@4 lvalue

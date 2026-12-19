@@ -22,7 +22,7 @@
  *  - FILEs with one to eight random mutations (C fragments inserted, ranges deleted
  *    or duplicated, bytes changed, truncation);
  *  - well-formed standard C programs (valid_program): slopcc must accept each one,
- *    and every fourth is saved under WORKDIR/gcc for `gcc -std=c17 -pedantic-errors`
+ *    parser and semantic analysis (14c) both, and every fourth is saved under WORKDIR/gcc for `gcc -std=c17 -pedantic-errors`
  *    (tests/slopcc/fuzz_gcc_check.py), so that what slopcc accepts is checked too.
  *
  * Each run has a memory limit of 64 MiB. A crash or UBSan trap kills the program and
@@ -621,6 +621,8 @@ static void mutate(const struct input *in)
 
 struct result {
     int errors;
+    int parse_errors;
+    int sema_rc; /* semantic analysis of a well-formed program: 0, or -1 if rejected */
     int parse_rc;
     int dump_rc;
     uint64_t digest;
@@ -662,7 +664,9 @@ static int read_diag(char *buf, size_t cap, size_t *len)
     return 0;
 }
 
-static int run_one(const char *name, const char *text, size_t len, struct result *r)
+/* Parses (and with `analyse` also analyses, 14c) one input. */
+static int run_one(const char *name, const char *text, size_t len, int analyse,
+                   struct result *r)
 {
     struct cc_buf out = { NULL, 0, 0 };
     struct parser parser;
@@ -689,6 +693,12 @@ static int run_one(const char *name, const char *text, size_t len, struct result
             r->parse_rc = cc_parse(&pp, &parser);
             if (r->parse_rc == 0)
                 r->dump_rc = cc_dump(&parser, &out);
+        }
+        r->parse_errors = pp.errors;
+        if (r->parse_rc == 0 && r->dump_rc == 0 && analyse) {
+            struct sema *sema;
+
+            r->sema_rc = cc_sema(&parser, &sema) < 0 || sema_errors(sema) ? -1 : 0;
         }
     }
     if (pp.arena.used > peak)
@@ -755,7 +765,7 @@ static void check_result(const struct result *r, long input)
                      r->errors, lines);
         failures++;
     }
-    if ((r->parse_rc < 0) != (r->errors != 0))
+    if ((r->parse_rc < 0) != (r->parse_errors != 0))
         fail("cc_parse result disagrees with the error count", input);
     if (r->errors == 0 && r->dump_rc != 0)
         fail("an accepted input was not dumped", input);
@@ -777,9 +787,10 @@ static double seconds(void)
  * Well-formed standard C17 (no GCC extensions): typedef names hidden and redeclared in
  * inner blocks, _Atomic and _Thread_local objects read and assigned, every statement
  * kind, labels, int expressions over declared lvalues.
- * slopcc must accept every one, and every SAVE_EVERY-th is written to WORKDIR/gcc for
- * tests/slopcc/fuzz_gcc_check.py, which requires `gcc -std=c17 -pedantic-errors` to
- * accept it too, so that a wrong acceptance by slopcc is found.
+ * slopcc must accept every one (parser and semantic analysis), and every SAVE_EVERY-th
+ * is written to WORKDIR/gcc for tests/slopcc/fuzz_gcc_check.py, which requires `gcc
+ * -std=c17 -pedantic-errors` to accept it too, so that a wrong acceptance by slopcc is
+ * found.
  */
 #define SAVE_EVERY 4
 #define MAX_VARS 64
@@ -791,15 +802,18 @@ static char var_names[MAX_VARS][16];
 
 static void v_expr(unsigned depth);
 
-static void v_lvalue(void)
+/* An int lvalue; an atomic one only if `atomic`: semantic analysis refuses a compound
+ * assignment to it (D-200). */
+static void v_lvalue(int atomic)
 {
     static const char *const globals[] = { "ga", "gb", "garr[1]", "gs.m", "gs.n[0]", "*gp",
-                                          "gat", "gsa.state", "gtl" };
+                                          "gtl", "gat", "gsa.state" };
+    size_t n = sizeof globals / sizeof globals[0];
 
     if (nvars != 0 && below(2))
         emit(vars[below(nvars)]);
     else
-        emit(PICK(globals));
+        emit(globals[below(atomic ? n : n - 2)]);
 }
 
 static void v_expr(unsigned depth)
@@ -811,7 +825,7 @@ static void v_expr(unsigned depth)
 
     if (depth > 4) {
         if (below(2))
-            v_lvalue();
+            v_lvalue(1);
         else
             emitf("%lu", (unsigned long)below(1000));
         return;
@@ -839,7 +853,7 @@ static void v_expr(unsigned depth)
     case 11: emit("(int){ "); v_expr(depth + 1); emit(" }"); break;
     case 12: emit("(EA + EC)"); break;
     case 13: emit(t_hidden ? "(int)_Alignof(int)" : "(int)_Alignof(T)"); break;
-    case 14: emit("("); v_lvalue(); emit(" = "); v_expr(depth + 1); emit(")"); break;
+    case 14: emit("("); v_lvalue(1); emit(" = "); v_expr(depth + 1); emit(")"); break;
     default: emit("(("); v_expr(depth + 1); emit("), "); v_expr(depth + 1); emit(")"); break;
     }
 }
@@ -882,7 +896,7 @@ static void v_block(unsigned depth)
 static void v_stmt(unsigned depth)
 {
     if (depth > 4) {
-        v_lvalue();
+        v_lvalue(0);
         emit(" += 1;\n");
         return;
     }
@@ -918,12 +932,15 @@ static void v_stmt(unsigned depth)
     case 8: emit("{ TP q = &ga; T *r = q; (void)r; }\n"); break;
     case 9: emit("(void)("); v_expr(1); emit(");\n"); break;
     case 10: emit("{ struct S t = { 1, { 2, 3 }, 0 }; t.m = "); v_expr(2); emit("; }\n"); break;
-    default:
-        v_lvalue();
-        emit(below(2) ? " = " : " += ");
+    default: {
+        int compound = (int)below(2);
+
+        v_lvalue(!compound);
+        emit(compound ? " += " : " = ");
         v_expr(1);
         emit(";\n");
         break;
+    }
     }
 }
 
@@ -1034,7 +1051,7 @@ int main(int argc, char **argv)
         return 1;
 
     for (a = 0; a < nfiles; a++) {
-        if (run_one(files[a].path, files[a].data, files[a].len, &first) < 0)
+        if (run_one(files[a].path, files[a].data, files[a].len, 0, &first) < 0)
             return 1;
         if (first.errors != 0 || first.dump_rc != 0) {
             (void)printf("%s: FAIL: unmodified %s gives %d errors:\n%s", NAME, files[a].path,
@@ -1066,7 +1083,7 @@ int main(int argc, char **argv)
             break;
         }
         start = seconds();
-        if (run_one(name, gen, gen_len, &first) < 0)
+        if (run_one(name, gen, gen_len, i % 4 == 3, &first) < 0)
             return 1;
         if (seconds() - start > INPUT_BUDGET)
             fail("took longer than the time budget", i);
@@ -1076,7 +1093,7 @@ int main(int argc, char **argv)
         else
             rejected++;
         if (i % 4 == 3) {
-            if (first.errors != 0) {
+            if (first.errors != 0 || first.sema_rc != 0) {
                 (void)printf("%s: FAIL: input %ld: a standard C program was rejected:\n%s"
                              "%.*s\n", NAME, i, first.diag, (int)gen_len, gen);
                 failures++;
@@ -1090,7 +1107,7 @@ int main(int argc, char **argv)
         }
         if (i % 97 == 0) {
             repeats++;
-            if (run_one(name, gen, gen_len, &again) < 0)
+            if (run_one(name, gen, gen_len, i % 4 == 3, &again) < 0)
                 return 1;
             if (again.errors != first.errors || again.digest != first.digest ||
                 again.diag_len != first.diag_len ||
@@ -1105,7 +1122,7 @@ int main(int argc, char **argv)
     }
     (void)printf("%s: PASS (%d unmodified files parsed; %ld generated inputs: %ld accepted, "
                  "%ld rejected with located diagnostics; %ld standard C programs all "
-                 "accepted, %ld saved for the GCC check; %ld repeated runs equal; peak "
+                 "accepted by the parser and the semantic analysis, %ld saved for the GCC check; %ld repeated runs equal; peak "
                  "arena %lu bytes, limit %lu)\n",
                  NAME, nfiles, count, accepted, rejected, valid, saved, repeats,
                  (unsigned long)peak, (unsigned long)FUZZ_MEMORY);

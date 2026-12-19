@@ -226,6 +226,7 @@ static struct tag *enum_body(struct parser *p, struct tag *tag, struct tok *lbra
         if (d == NULL)
             return NULL;
         d->kind = D_ENUMCONST;
+        d->deftag = tag;
         d->name = name->id;
         d->file = name->file;
         d->line = name->line;
