@@ -1311,26 +1311,32 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       output, every differing program must be in the fuzzer's table `KNOWN_GCC_O2`
       (seed, program, what is known), or the unit fails; `codegen_fuzz_selftest.py`
       checks this. The table lists seed 14 programs 629 and 4570, the two disagreements
-      that 10,000 programs of seed 14 (CI's run) give locally. What is known (GCC
-      16.2.1; run-time results from the dev container, x86-64 under Rosetta):
-      - program 629: removed by `-O1` or `-O2 -fno-inline`, not by `-fno-tree-vrp`,
-        `-fno-thread-jumps` or both; the independent review derived the correct value
-        (a NaN, which slopcc and `-O0` give) by hand and calls it a GCC fault with high
-        confidence;
-      - program 4570: differs only inside its unit of 100 programs; removed by
-        `-fno-thread-jumps` or `-fno-inline`, not by `-fno-tree-vrp`; undetermined;
+      that 10,000 programs of seed 14 (CI's run) give locally under Rosetta; both
+      programs differ under Rosetta only and agree on native x86_64 with the same GCC
+      16.2.1 (issue #225), so this is an x86 emulator effect, not a confirmed GCC fault,
+      and the entries remain a Rosetta allowance. What is known (GCC 16.2.1; run-time
+      results from the dev container, x86-64 under Rosetta, and the native x86_64 run):
+      - program 629: under Rosetta, removed by `-O1` or `-O2 -fno-inline`, not by
+        `-fno-tree-vrp`, `-fno-thread-jumps` or both; the independent review derived the
+        correct value (a NaN, which slopcc and `-O0` give) by hand and called it a GCC
+        fault with high confidence, but from Rosetta runs only; it does not differ on
+        native x86_64;
+      - program 4570: under Rosetta, differs only inside its unit of 100 programs;
+        removed by `-fno-thread-jumps` or `-fno-inline`, not by `-fno-tree-vrp`; does
+        not differ on native x86_64;
       - seed 7 program 303 (no longer generated in its old form, so not listed): a GCC
         bug, confirmed from GCC's assembly by the review and by a 12-line reproducer
         (README §13) whose `-O2` code returns minus infinity, on the edge that runs, for
         any value that is not a NaN; removed by `-fno-tree-vrp`, `-fno-thread-jumps` or
         `-fno-inline`.
       That CI's seed 14 run would fail without the check build is an expectation from
-      these local runs; CI has not reached `slopcc-codegen-fuzz` on this branch yet.
-      Alternatives: (a) as now; (b) GCC `-O2` with optimisation flags turned off for the
-      oracle: `-fno-tree-vrp -fno-thread-jumps` does not remove program 629, only
-      `-fno-inline` (or `-O1`) removes all three; (c) GCC `-O0` or `-O1` as the oracle
-      (loses `-O2`'s sensitivity to undefined behaviour in the generator, which found a
-      generator bug in 14d); (d) leave the run failing until GCC is fixed.
+      these local runs under Rosetta; CI has not reached `slopcc-codegen-fuzz` on this
+      branch yet, and a native x86_64 run with the same GCC agrees. Alternatives: (a) as
+      now; (b) GCC `-O2` with optimisation flags turned off for the oracle:
+      `-fno-tree-vrp -fno-thread-jumps` does not remove program 629, only `-fno-inline`
+      (or `-O1`) removes all three; (c) GCC `-O0` or `-O1` as the oracle (loses `-O2`'s
+      sensitivity to undefined behaviour in the generator, which found a generator bug
+      in 14d); (d) leave the run failing until Rosetta is fixed.
 - **Why:** exact arithmetic is the only way to match GCC's constants bit for bit without
   floating point in slopcc; SSE2 for `float` and `double` is what the ABI and GCC use, so
   calls cross between the compilers unchanged; one spelling per instruction keeps the

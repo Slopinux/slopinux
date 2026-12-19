@@ -16,14 +16,22 @@
 #include <unistd.h>
 
 #include "fb.h"
+#include "desktop.h"
+#include "app.h"
+#include "channel.h"
 #include "font.h"
 #include "gfx.h"
 #include "hold.h"
 #include "image.h"
+#include "ui.h"
+#include "surface.h"
 
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
+                "       slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]\n"
+                "         N: 1 or 2; APP: counter, palette, bars or terminal\n"
+                "       slopgfx bench [--kms]\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
                 "       slopgfx image FILE.ppm [--hold SECONDS]\n"
@@ -341,14 +349,8 @@ static int command_image(int argc, char **argv)
 
 static int command_demo(int argc, char **argv)
 {
-    static const unsigned int colors[] = {
-        0xffffff, 0xffff00, 0x00ffff, 0x00ff00,
-        0xff00ff, 0xff0000, 0x0000ff, 0x000000
-    };
     struct fbdev fb;
     unsigned int hold = 0;
-    unsigned int bar;
-    unsigned int count = (unsigned int)(sizeof colors / sizeof colors[0]);
     int tty = -1;
     int interrupted;
 
@@ -370,17 +372,7 @@ static int command_demo(int argc, char **argv)
         unblock_hold_signals();
         return 1;
     }
-    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
-    for (bar = 0; bar < count; bar++) {
-        unsigned int x = (unsigned int)((unsigned long)fb.surface.width * bar / count);
-        unsigned int next = (unsigned int)((unsigned long)fb.surface.width * (bar + 1) /
-                                           count);
-
-        gfx_fill_rect(&fb.surface, x, 0, next - x, fb.surface.height,
-                      gfx_pack(&fb.surface, colors[bar]));
-    }
-    gfx_line(&fb.surface, 0, 0, (int)fb.surface.width - 1,
-             (int)fb.surface.height - 1, gfx_pack(&fb.surface, 0xffffff));
+    demo_draw(&fb.surface, 0);
     (void)printf("slopgfx: drew %ux%u\n", fb.surface.width, fb.surface.height);
     (void)fflush(stdout);
     interrupted = hold > 0 ? hold_seconds(hold) : 0;
@@ -392,12 +384,33 @@ static int command_demo(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (argc && (!strcmp(argv[0], "slopui") || !strcmp(argv[0], "/bin/slopui")))
+        return slopui_main(argc, argv);
     if (argc < 2) {
         usage();
         return 2;
     }
     if (strcmp(argv[1], "info") == 0 && argc == 2)
         return command_info();
+    if (!strcmp(argv[1], "bench") && (argc == 2 || (argc == 3 && !strcmp(argv[2], "--kms")))) {
+        struct session session = default_session;
+        session.benchmark = 1;
+        session.kms = argc == 3;
+        return desktop_session(&session);
+    }
+    if (strcmp(argv[1], "desktop") == 0) {
+        struct session session;
+        if (session_parse(&session, argc-2, argv+2)) {
+            usage();
+            return 2;
+        }
+        return desktop_session(&session);
+    }
+    if (argc == 2 && geteuid() != 0) {
+        const struct application *app = app_find(argv[1]);
+        if (app)
+            return client_main(app);
+    }
     if (strcmp(argv[1], "mode") == 0 && argc == 2)
         return command_mode();
     if (strcmp(argv[1], "clear") == 0)

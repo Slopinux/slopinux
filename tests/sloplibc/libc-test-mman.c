@@ -2,10 +2,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -25,6 +28,46 @@ static void test_anonymous(void)
     expect(p[0] == 0x5a && p[MMAN_PAGE - 1] == 0x5a,
            "an anonymous mapping is readable and writable");
     expect(munmap(p, MMAN_PAGE) == 0, "munmap releases the anonymous mapping");
+}
+
+static void test_guard_page(void)
+{
+    size_t page = getauxval(AT_PAGESZ);
+    unsigned char *p;
+
+    expect(page == MMAN_PAGE, "x86_64 base page size");
+    if (page != MMAN_PAGE)
+        return;
+    p = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    expect(p != MAP_FAILED, "map guard and data pages");
+    if (p == MAP_FAILED)
+        return;
+    p[0] = 17;
+    errno = 0;
+    expect(mprotect(p + 1, page, PROT_NONE) == -1 && errno == EINVAL,
+           "mprotect rejects an unaligned base");
+    expect(mprotect(p, page, PROT_NONE) == 0, "protect first page");
+    *(volatile unsigned char *)(p + page) = 42;
+    /* Deliberate fault only in the VM, never on the host. */
+    if (libc_test_is_init) {
+        int status;
+        pid_t child = fork();
+
+        if (child == 0) {
+            *(volatile unsigned char *)p = 1;
+            _exit(1);
+        }
+        expect(child > 0 && waitpid(child, &status, 0) == child &&
+               WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV,
+               "guard page stops the child with SIGSEGV");
+    }
+    if (mprotect(p, page, PROT_READ | PROT_WRITE) == 0) {
+        expect(p[0] == 17 && p[page] == 42, "mprotect preserves contents and adjacent page");
+        *(volatile unsigned char *)p = 23;
+    } else {
+        expect(0, "restore guard page permissions");
+    }
+    expect(munmap(p, 2 * page) == 0, "release guarded mapping");
 }
 
 static void test_file(void)
@@ -102,6 +145,7 @@ static void test_ioctl_int(void)
 void test_mman(void)
 {
     test_anonymous();
+    test_guard_page();
     test_file();
     test_errors();
     test_ioctl_int();

@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "libc-test.h"
+#include "thread.h"
 #include "userdb.h"
 
 #define PASSWD_FILE "slop-userdb-passwd"
@@ -663,6 +664,75 @@ static int error_is(const char *expected)
     return slop_userdb_error(text, sizeof text) == 0 && strcmp(text, expected) == 0;
 }
 
+static int run_reader(void *(*read_db)(void *))
+{
+    struct slop_thread t = {0};
+    void *result = NULL;
+    if (slop_thread_start(&t, read_db, &t) != 0)
+        return 0;
+    if (slop_thread_join(&t, &result) != 0)
+        _exit(1);
+    return result == &t;
+}
+
+static void *read_bob(void *arg)
+{
+    char text[128];
+    int fresh = slop_userdb_error(text, sizeof text) == -1 && text[0] == '\0';
+    struct passwd *pw = slop_getpwuid_file(PASSWD_FILE, 1002);
+    struct group *gr = slop_getgrgid_file(GROUP_FILE, 102);
+    struct spwd *sp = slop_getspnam_file(SHADOW_FILE, "bob");
+    if (pw == NULL || gr == NULL || sp == NULL || strcmp(pw->pw_name, "bob") != 0 ||
+        strcmp(gr->gr_name, "other") != 0 || gr->gr_mem[0] == NULL ||
+        strcmp(gr->gr_mem[0], "bob") != 0 || gr->gr_mem[1] != NULL ||
+        strcmp(sp->sp_namp, "bob") != 0)
+        return NULL;
+    if (slop_userdb_validate(SLOP_USERDB_PASSWD, "worker", "bad", 3, NULL, NULL) != 1 ||
+        !error_is("worker:1: expected 7 colon-separated fields"))
+        return NULL;
+    return fresh ? arg : NULL;
+}
+
+static void *read_oversized_line(void *arg)
+{
+    return slop_getpwnam_file(PASSWD_FILE, "alice") == NULL && errno == EOVERFLOW
+               ? arg : NULL;
+}
+
+static void test_reader_isolation(void)
+{
+    if (write_text(PASSWD_FILE, "alice:x:1001:101::/:/bin/sh\nbob:x:1002:102::/:/bin/sh\n") ||
+        write_text(GROUP_FILE, "users:x:101:alice,bob\nother:x:102:bob\n") ||
+        write_text(SHADOW_FILE, "alice:!:19000::::::\nbob:!:19001::::::\n")) {
+        expect(0, "userdb: write worker fixtures");
+        return;
+    }
+    struct passwd *pw = slop_getpwnam_file(PASSWD_FILE, "alice");
+    struct group *gr = slop_getgrnam_file(GROUP_FILE, "users");
+    struct spwd *sp = slop_getspnam_file(SHADOW_FILE, "alice");
+    expect(slop_userdb_validate(SLOP_USERDB_PASSWD, "creator", "bad", 3, NULL, NULL) == 1,
+           "userdb: seed creator diagnostic");
+    expect(run_reader(read_bob), "userdb: worker starts without inherited diagnostics");
+    expect(pw != NULL && pw->pw_uid == 1001 && strcmp(pw->pw_name, "alice") == 0,
+           "userdb: worker preserves creator passwd");
+    expect(gr != NULL && gr->gr_gid == 101 && gr->gr_mem[0] != NULL &&
+           strcmp(gr->gr_mem[0], "alice") == 0 && gr->gr_mem[1] != NULL &&
+           strcmp(gr->gr_mem[1], "bob") == 0 && gr->gr_mem[2] == NULL,
+           "userdb: worker preserves creator group members");
+    expect(sp != NULL && sp->sp_lstchg == 19000 && strcmp(sp->sp_namp, "alice") == 0,
+           "userdb: worker preserves creator shadow");
+    expect(error_is("creator:1: expected 7 colon-separated fields"),
+           "userdb: worker preserves creator diagnostic");
+
+    if (libc_test_malloc_limited) {
+        /* More than the 32 MiB address-space limit if failed lookups leak. */
+        int ok = write_repeated(PASSWD_FILE, 'x', 1024 * 1024) == 0;
+        for (int i = 0; ok && i < 40; i++)
+            ok = run_reader(read_oversized_line);
+        expect(ok, "userdb: worker exit releases file storage even after parse failure");
+    }
+}
+
 /* D-077: the location of the first problem, the validator and the file check. */
 static void test_diagnostics(void)
 {
@@ -889,6 +959,15 @@ static void test_trust_as_root(void)
  * in; then the same rules apply with its own uid as the owner. Run in a child because
  * the switch is process-wide and cannot be turned off. Root can never relax the owner.
  */
+static void *check_trust(void *arg)
+{
+    errno = 0;
+    if (slop_getpwuid_file(PASSWD_FILE, 0) != NULL || errno != EPERM ||
+        !error_is(PASSWD_FILE ": untrusted file: writable by group or others"))
+        return NULL;
+    return arg;
+}
+
 static void test_trust_switch(void)
 {
     pid_t pid;
@@ -917,6 +996,8 @@ static void test_trust_switch(void)
     if (pid == 0) {
         if (slop_userdb_require_trusted(geteuid()) != 0)
             _exit(1);
+        if (!run_reader(check_trust))
+            _exit(15);
         errno = 0;
         if (slop_getpwnam_file(PASSWD_FILE, "root") != NULL || errno != EPERM)
             _exit(2);
@@ -974,6 +1055,7 @@ void test_userdb(void)
     test_parser_bounds();
     test_grouplist();
     test_diagnostics();
+    test_reader_isolation();
     test_trust_as_root();
     test_trust_switch();
     remove_files();

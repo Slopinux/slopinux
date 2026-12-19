@@ -12,6 +12,7 @@ script that prints its argv, environment and exit status, so the environment the
 shell receives is observed without a seam in spam. Every path is under
 BUILD/test/spam-core; HOME always points there.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -258,6 +259,34 @@ def damaged_profiles(c):
     assert [(p["area"], p["code"]) for p in report["problems"]] == [("state", "unsupported-layout")], report
     (d.state / "current").unlink()
     assert d.snap() == before
+
+
+def store_object(c):
+    """Issue #181: doctor reports a damaged store object no profile uses once,
+    with its digest and path, and leaves it alone with --fix."""
+    d = Doctor(c, "store-object")
+    d.install("dgkeep")
+    d.install("dgdrop")
+    db = json.loads((d.profile("default") / "current/database.json").read_text())
+    digest = next(p["archive"] for p in db["packages"] if p["name"] == "dgdrop")
+    d.val("remove", "dgdrop")
+    obj = d.state / "store" / digest
+    target = obj / "root/bin/dgdrop"
+    rewrite(target, lambda b: b + b"x")
+    before = d.snap()
+    report, err = d.doctor(status=1)
+    p = one(report, area="store")
+    assert p["code"] == "modified" and digest in p["message"], p
+    assert f"store/{digest}/root/bin/dgdrop" in p["message"], p
+    assert p["fix"] is None and p["remedy"] and not p["fixed"], p
+    assert report["remaining"] == len(report["problems"]) == 1 and err["code"] == "problems", report
+    error = d.error("check")
+    assert error["code"] == "modified" and digest in error["message"], error
+    report, _ = d.doctor("--fix", "--yes", status=1)
+    assert d.snap() == before and one(report, area="store")["fix"] is None, report
+    shutil.rmtree(obj)
+    report, _ = d.doctor()
+    assert report["ok"] and report["problems"] == [], report
 
 
 def links(c):
@@ -509,6 +538,41 @@ def repositories(c):
     d.val("install", "hello")
     report, _ = d.doctor()
     assert report["ok"] and report["repositories"] == ["main", "other"], report
+    # A damaged stored CA file is told apart from a damaged trusted state:
+    # the remedy names repo set-ca, not a fresh re-add.
+    lst_path = d.state / "repositories/list.json"
+    original_list = lst_path.read_text()
+    lst = json.loads(original_list)
+    entry = lst["repositories"][1]
+    assert entry["name"] == "other", entry
+    ca_name = "c-" + "2" * 32
+    ca_file = d.state / "repositories" / (ca_name + ".pem")
+    ca_bytes = b"-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n"
+    ca_file.write_bytes(ca_bytes)
+    ca_file.chmod(d.file_mode)
+    entry.update(url="https://example.test/r", mirrors=[],
+                 ca={"file": ca_name, "sha256": hashlib.sha256(ca_bytes).hexdigest()})
+    lst_path.write_text(json.dumps(lst, separators=(",", ":")))
+    report, _ = d.doctor()
+    assert report["ok"] and report["repositories"] == ["main", "other"], report
+    rewrite(ca_file, lambda b: b[:-1] + b"X")
+    before = d.snap()
+    report, err = d.doctor("--fix", "--yes", status=1)
+    ca = one(report, area="repository", name="other")
+    assert ca["code"] == "state" and "spam repo set-ca other FILE" in ca["message"], ca
+    assert ca["remedy"].startswith("spam repo set-ca other FILE") and "--ca FILE" in ca["remedy"], ca
+    assert len(report["problems"]) == 1 and d.snap() == before, report
+    ca_file.write_bytes(ca_bytes)
+    metadata = d.state / "repositories" / (entry["state"] + ".json")
+    saved = metadata.read_bytes()
+    metadata.write_bytes(saved + b" ")
+    report, _ = d.doctor(status=1)
+    broken = one(report, area="repository", name="other")
+    assert "--ca FILE" in broken["message"] and "--ca FILE" in broken["remedy"], broken
+    assert "rollback protection" in broken["message"] and "set-ca" not in broken["remedy"], broken
+    metadata.write_bytes(saved)
+    ca_file.unlink()
+    lst_path.write_text(original_list)
     # A failed update makes "main" unavailable.
     (directory / "repository.json").rename(directory / "repository.away")
     d.spam("repo", "update", "main", status=1)
@@ -523,6 +587,7 @@ def repositories(c):
     assert main["remedy"].startswith("spam repo update main") and main["fix"] is None, main
     other_p = one(report, area="repository", name="other")
     assert other_p["code"] == "state" and other_p["remedy"].startswith("spam repo remove other"), other_p
+    assert "--ca FILE" not in other_p["remedy"] and "--ca FILE" not in other_p["message"], other_p
     assert len(report["problems"]) == 2, report  # the damaged state is not reported twice
     assert d.snap() == before, "doctor fetched or changed repository state"
     # A retained state that cannot be used fails the repository check.
@@ -659,10 +724,10 @@ def env_shell(c):
     # The shell's exit status is the command's.
     r, got = shell("work", status=7, environment=dict(base, DOCTOR_SHELL_STATUS="7"))
     assert got is not None
-    # No PATH: only the profile's directory.
+    # No PATH: the profile's directory, then the shell's default /bin:/usr/bin.
     without = {k: v for k, v in base.items() if k != "PATH"}
     r, got = shell("work", environment=without)
-    assert got["env"]["PATH"] == bin_dir, got
+    assert got["env"]["PATH"] == f"{bin_dir}:/bin:/usr/bin", got
     # The dry run shows the same and runs nothing.
     r, got = shell("work", "--dry-run", "--json")
     assert got is None and json.loads(r.stdout) == {
@@ -770,6 +835,7 @@ def test(c):
     other_parts(c)
     pending_pointers(c)
     damaged_profiles(c)
+    store_object(c)
     links(c)
     hostile_pointer_links(c)
     leftovers(c)
