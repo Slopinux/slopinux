@@ -9,7 +9,9 @@ own. PASS in the `slopinux-dev:latest` container: `slopcc-run-test` (22 programs
 checks; the new `floatthreads` uses them across both compilers and in real threads),
 `slopcc-codegen-test` (391 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
 refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
-(400 programs of seed 99; the 10,000 of seed 14 in CI), `slopcc-sema-test` (768),
+(400 programs of seed 99; of 10,000 of seed 14 one differed, program 5702: GCC folds
+`0.0 + -x` wrongly for `x` 0, README §13, so the generator no longer lets it, its unit of 100
+passes and the whole run is CI's), `slopcc-sema-test` (768),
 `decisions-check`, `object-deps-test`. Not run locally: the full `make check` and `make
 run-tests` (CI).
 
