@@ -974,8 +974,8 @@ compiled by slopcc, §2) waits for 14f.
   generation change (§13 gives the encodings of the x87 register forms, whose AT&T
   operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
-  `fnstsw`. The run-test corpus (20 programs, `float`, `floatabi`, `floatinit` and
-  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (92 real source runs compiled, 137,422
+  `fnstsw`. The run-test corpus (22 programs, `float`, `floatabi`, `floatinit`, `floatthreads` and
+  `libcfloat` among them), the IR cases, `slopcc-codegen-sources` (103 real source runs compiled, 154,618
   lines of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating code
   since 14e) and
   `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
@@ -2046,34 +2046,42 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 
 ### Real sources
 
-`make slopcc-codegen-sources` (2026-12-13, after 14e and the merge of the 14d branch
-with `main`, x86-64 container, 38 s): of the 316 runs of the `slopcc-diff` set, 92
-compile and assemble (137,422 lines of assembly), 224 are refused, none fails, and none
-is refused for floating point (14d on the same sources: 25 runs refused for
-floating-point code and 2 for floating initializers). Of the compiled runs, only those of
-`sloplibc/src/printf-float.c` and `sloplibc/src/time.c` contain floating instructions;
-`run/libcfloat` runs both. A refused run reports every construct it meets, one per
-function; the reasons (runs, then constructs):
+`make slopcc-codegen-sources` (2026-12-19, after 14e and `main`'s thread library,
+x86-64 container): of the 358 runs of the `slopcc-diff` set, 103 compile and assemble
+(154,618 lines of assembly), 255 are refused, none fails, and none is refused for
+floating point (2026-12-13, before the thread library, 316 runs: 92 / 224 / 0; 14d
+refused 25 of those for floating-point code and 2 for floating initializers). Of the 92,
+only the runs of `sloplibc/src/printf-float.c` and `sloplibc/src/time.c` contained
+floating instructions; `run/libcfloat` runs both. A refused run reports every construct
+it meets, one per function; the reasons (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 192 | 923 | call of a variadic function (14f) |
-| 24 | 228 | structure or union returned by value (14f) |
-| 21 | 37 | definition of a variadic function (14f) |
-| 14 | 65 | structure or union passed by value (14f) |
-| 12 | 14 | `__asm__` (14f) |
+| 208 | 1004 | call of a variadic function (14f) |
+| 29 | 112 | structure or union passed by value (14f) |
+| 26 | 234 | structure or union returned by value (14f) |
+| 22 | 38 | definition of a variadic function (14f) |
+| 12 | 14 | `__asm__` statement (14f) |
+| 11 | 15 | `__atomic_load_n` (14f) |
+| 8 | 12 | `__atomic_add_fetch` (14f) |
+| 6 | 12 | `__atomic_store_n` (14f) |
 | 5 | 5 | `__builtin_clzl` (14f) |
 | 4 | 4 | `__builtin_ctzl` (14f) |
 | 4 | 10 | `__builtin_memcpy` (14f) |
 | 3 | 6 | `__int128` arithmetic (14f) |
 | 1 | 2 | `__int128` object (14f) |
+| 1 | 1 | `__asm__` outside a function (14f) |
+| 1 | 1 | `__atomic_compare_exchange_n` (14f) |
+| 1 | 2 | `__atomic_exchange_n` (14f) |
+| 1 | 1 | `__atomic_sub_fetch` (14f) |
 | 1 | 2 | `__builtin_bswap16` (14f) |
 | 1 | 2 | `__builtin_bswap32` (14f) |
 | 1 | 1 | `__builtin_mul_overflow` (14f) |
+| 1 | 1 | `__builtin_thread_pointer` (14f) |
+| 1 | 1 | `__builtin_trap` (14f) |
 | 1 | 1 | `__builtin_unreachable` (14f) |
 | 1 | 1 | `__builtin_va_arg` (14f) |
 | 1 | 1 | `__builtin_va_copy` (14f) |
-| 1 | 2 | `__int128` object (14f) |
 
 The floating functions that 14d refused now reach their other constructs, which is why
 the `__asm__` and structure counts grew: sloplibc's maths (`sloplibc/src/math*.c`) uses
@@ -2087,8 +2095,8 @@ branches.*
 ## 13. Floating point (14e)
 
 `float`, `double` and `long double` are compiled everywhere the integer types are:
-objects of every storage duration, structure and union members, arrays, pointers to
-them, every arithmetic, comparison, logical, conditional, assignment and compound
+objects of every storage duration (thread storage included, below), structure and union
+members, arrays, pointers to them, every arithmetic, comparison, logical, conditional, assignment and compound
 assignment operator, `++` and `--`, every conversion to and from every integer type and
 `_Bool`, parameters and results (also of old-style definitions and of calls without a
 prototype), static initializers, and the floating builtins of §5's table. Floating
@@ -2197,6 +2205,14 @@ between two IR instructions.
   (`movl`, `movq`, `movabsq`, and `movw` for a `long double`'s sign and exponent; D-143
   choice 9); there is no constant pool.
 
+**Thread-local floating objects** (D-200) need no code of their own: every load and store
+of a floating object takes the memory operand of §10, so a thread-local one is read and
+written with `movl`/`movq` (`float`, `double`) or `fldt`/`fstpt` (`long double`) and the
+operand `%fs:x@tpoff+N`, and its address is the same two instructions. Arithmetic reads
+homes, never `%fs:` memory. A zero object, `-0.0` excepted, goes to `.tbss`. `_Atomic`
+floating types are refused by the analysis (§9), so no floating access has a memory
+order.
+
 ### Calling convention (System V ABI 3.2.3, floating scalars)
 
 - `float` and `double` arguments go in `%xmm0`-`%xmm7` in order, independently of the
@@ -2265,13 +2281,14 @@ feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
 | Suite | What it checks |
 |---|---|
 | `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
-| `slopcc-run-test` | gains `float` (233 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
+| `slopcc-run-test` | gains `float` (233 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
 | `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
 | `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
 | `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
 
 **The fuzzer's floating code** (`tests/slopcc/codegen_fuzz.py`, its docstring): each
-program gets floating globals, a structure with floating members, and functions taking
+program gets floating globals and a structure with floating members (a quarter of both
+thread-local since 2026-12-19, from a random stream of their own), and functions taking
 and returning `float`, `double` and `long double` (up to 12 parameters, so the stack is
 used), with every operator, compound assignment, the builtins and conversions between
 all types. It keeps the oracle sound under Annex F: a floating value reaches the output

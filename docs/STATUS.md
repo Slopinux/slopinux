@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,
+D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the 14d branch merged in,
+thread-local `float`, `double` and `long double` objects compile without code of their
+own. PASS in the `slopinux-dev:latest` container: `slopcc-run-test` (22 programs, 352
+checks; the new `floatthreads` uses them across both compilers and in real threads),
+`slopcc-codegen-test` (391 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
+refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
+(400 programs of seed 99; the 10,000 of seed 14 in CI), `slopcc-sema-test` (768),
+`decisions-check`, `object-deps-test`. Not run locally: the full `make check` and `make
+run-tests` (CI).
+
 **slopcc generates code for thread-local and atomic objects (branch
 `stage8-14d-slopcc-codegen`, D-200, 2026-12-19, owner request, Claude Opus 5.5).** With
 the 14c branch merged in: `_Thread_local` objects with the local-exec model (`.tdata`,
