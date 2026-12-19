@@ -803,10 +803,16 @@ static int popsection(struct as *as, const char *p)
     return 0;
 }
 
-/* A common symbol, or a .local one, which becomes a label after the last line. */
+/* A common symbol, or a .local one, whose label gets its address after the last line. */
 static int is_common(const struct as *as, const struct as_sym *sym)
 {
-    return sym->kind == SK_COMMON || (sym->kind == SK_LABEL && !as_is_label(as, sym));
+    size_t i;
+
+    for (i = 0; sym->kind == SK_LABEL && i < as->lcomms.count; i++) {
+        if (((struct as_lcomm *)as_vec_at(&as->lcomms, i))->sym == sym)
+            return 1;
+    }
+    return sym->kind == SK_COMMON;
 }
 
 static int symbol_list(struct as *as, const char *p, int bind, int vis)

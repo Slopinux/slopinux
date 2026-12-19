@@ -153,7 +153,7 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
         sym->kind = SK_EQU;
         sym->equ = v;
         as_copy_attrs(sym, v.add);
-        sym->on_label = v.add->on_label || as_is_label(as, v.add);
+        sym->on_label = v.add->on_label || v.add->kind == SK_LABEL;
         sym->late = v.c == 0 && (v.add->kind == SK_UNDEF ||
                                  (v.add->kind == SK_EQU && v.add->late));
     }

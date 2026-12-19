@@ -256,7 +256,6 @@ struct as_sym *as_sym_dot(struct as *as);
 int as_sym_place(struct as *as, struct as_sym *sym);
 int as_is_got(const struct as_sym *sym);
 int as_check_defined(struct as *as, const struct as_sym *sym);
-int as_is_label(const struct as *as, const struct as_sym *sym);
 struct as_sec *as_sec(const struct as *as, uint32_t i);
 int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint32_t type,
                uint64_t flags, uint64_t entsize);

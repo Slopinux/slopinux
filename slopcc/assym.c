@@ -167,18 +167,6 @@ struct as_sym *as_sym_dot(struct as *as)
     return s;
 }
 
-/* A label defined so far; a local common symbol becomes one only after the last line. */
-int as_is_label(const struct as *as, const struct as_sym *sym)
-{
-    size_t i;
-
-    for (i = 0; i < as->lcomms.count; i++) {
-        if (((struct as_lcomm *)as_vec_at(&as->lcomms, i))->sym == sym)
-            return 0;
-    }
-    return sym->kind == SK_LABEL;
-}
-
 int as_is_got(const struct as_sym *sym)
 {
     return sym->len == 21 && memcmp(sym->name, "_GLOBAL_OFFSET_TABLE_", 21) == 0;

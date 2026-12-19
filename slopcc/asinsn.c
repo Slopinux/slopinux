@@ -702,7 +702,7 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
             const struct as_sym *t = e.fix_val[i].add;
             struct as_fix *f = as_vec_at(&sec->fixes, sec->fixes.count - 1u);
 
-            f->fwd = (!as_is_label(as, t) && !t->on_label) || t->bind == BIND_GLOBAL ||
+            f->fwd = (t->kind != SK_LABEL && !t->on_label) || t->bind == BIND_GLOBAL ||
                      t->bind == BIND_WEAK;
         }
     }
