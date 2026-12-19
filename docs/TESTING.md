@@ -1130,6 +1130,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
+  Drive `/etc/slop/files.sl` to select `alpha.png`, refresh and go up.
+  Check keyboard navigation, disabled Up at root and read-only rejection.
+  Host checks cover invalid paths, wrong target and mismatched commits.
   Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
   selection pixels, cut/paste, replacement and read-only rejection. Host
   tests cover editing at capacity, malformed UTF-8 and field packets.

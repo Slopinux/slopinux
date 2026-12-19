@@ -668,6 +668,29 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
     key("esc")
     finish(0)
+    start_clients(b" --control 1 'slopsh /etc/slop/files.sl' files", 1)
+    check("SlopFiles selects the PNG and clicks Up by stable ID",
+          console.wait_for(b"selected=alpha.png", 5) and
+          console.wait_for(b"parent=/etc\r", 4) and console.wait_for(b"files-ready", 4))
+    key("ret")
+    key("home")
+    check("SlopFiles Enter opens the selected folder and highlights the first row",
+          snapshot(COUNTER, [(x-172, y-32, (8,127,133)), (x-172, y-10, (11,22,43))]))
+    key("down")
+    check("SlopFiles Down moves the selection",
+          snapshot(COUNTER, [(x-172, y-10, (8,127,133)), (x-172, y-32, (11,22,43))]))
+    key("backspace")
+    key("backspace")
+    check("SlopFiles disables Up at root", snapshot(COUNTER, [(x-170, y-67, (100,116,139))]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 1 'slopui inspect; slopui set files/main/path /etc; "
+                  b"echo denied=$?; echo here=$(slopui get files/main/path)' files", 1)
+    check("SlopFiles read-only inspection rejects navigation",
+          console.wait_for(b"files/main/up role=button enabled=0", 5) and
+          console.wait_for(b"denied=1", 3) and console.wait_for(b"here=/", 3))
+    key("esc")
+    finish(0)
     start_clients(b" --control 1 'slopsh /etc/slop/fields.sl' fields", 1)
     check("script writes and reads Polish text in both fields without moving focus",
           console.wait_for("second=Miasto: Łódź".encode(), 6) and

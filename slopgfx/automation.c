@@ -85,7 +85,8 @@ static void reply(struct automation *ui, unsigned op)
     struct message response = {op, ui->request.serial, p->front_serial, p->snapshot};
     ui->request.op = ui->sent = 0;
     if (channel_write(ui->fd, response,
-                      op == UI_FIELDS || op == UI_FIELDS_READ ? &p->text : NULL))
+                      op == UI_FIELDS || op == UI_FIELDS_READ ||
+                      op == UI_FILES || op == UI_FILES_READ ? &p->text : NULL))
         ui_revoke(ui);
 }
 
@@ -100,11 +101,17 @@ static void progress(struct automation *ui, int64_t now)
     if (!p->front_serial)
         return;
     int setting = m.op == UI_SET_FIRST || m.op == UI_SET_LAST;
+    int browsing = m.op == UI_PATH || m.op == UI_SELECT;
+    int toolbar = m.op == UI_UP || m.op == UI_REFRESH;
+    if (p->files && m.op == UI_INSPECT) {
+        reply(ui, ui->writer < 0 ? UI_FILES_READ : UI_FILES);
+        return;
+    }
     if (p->fields && m.op == UI_INSPECT) {
         reply(ui, ui->writer < 0 ? UI_FIELDS_READ : UI_FIELDS);
         return;
     }
-    if (setting != p->fields) {
+    if (setting != p->fields || (browsing || toolbar) != p->files) {
         reply(ui, UI_DENIED);
         return;
     }
@@ -117,10 +124,22 @@ static void progress(struct automation *ui, int64_t now)
     }
     if (m.op < UI_PRESS)
         return;
-    unsigned action = setting ? m.op-UI_SET_FIRST : m.op-UI_PRESS;
+    unsigned action = browsing ? m.op-UI_PATH : setting ? m.op-UI_SET_FIRST : m.op-UI_PRESS;
     if (ui->sent) {
         if (p->front_serial == ui->sent) {
-            int match = setting ? !memcmp(&p->text, &ui->text, sizeof p->text) :
+            if (toolbar || browsing) {
+                if (!p->snapshot) {
+                    reply(ui, UI_DENIED);
+                    return;
+                }
+                if (toolbar) {
+                    reply(ui, UI_DONE);
+                    return;
+                }
+            }
+            int match = browsing ? !memcmp(p->text.line[action], ui->text.line[action],
+                                            sizeof p->text.line[0]) :
+                        setting ? !memcmp(&p->text, &ui->text, sizeof p->text) :
                         p->snapshot == counter_apply(action, ui->before);
             reply(ui, match ? UI_DONE : UI_UNKNOWN);
         }
@@ -130,17 +149,23 @@ static void progress(struct automation *ui, int64_t now)
         reply(ui, UI_DENIED);
     else if (p->front_serial != m.x)
         reply(ui, UI_STALE);
-    else if (!setting && !counter_button(action, p->snapshot, CLIENT_W).enabled)
+    else if (m.op == UI_UP && !p->text.line[0][1])
+        reply(ui, UI_DISABLED);
+    else if (!setting && !p->files && !counter_button(action, p->snapshot, CLIENT_W).enabled)
         reply(ui, UI_DISABLED);
     else if (!p->waiting && !p->queued && !peer_resizing(p)) {
         /* Never queue an action behind physical input. The client checks
          * the frame generation, deadline and grant again before invoking. */
         struct message invoke = {INVOKE+action, p->serial+1, m.x, (uint32_t)ui->deadline};
+        if (toolbar)
+            invoke.op = m.op == UI_UP ? FILES_UP : FILES_REFRESH;
+        if (browsing)
+            invoke.op = FILES_PATH+action;
         if (setting) {
             invoke.op = FIELD_SET_FIRST+action;
             memcpy(ui->text.line[1-action], p->text.line[1-action], sizeof ui->text.line[0]);
         }
-        if (!invoke.serial || channel_write(p->fd, invoke, setting ? &ui->text : NULL)) {
+        if (!invoke.serial || channel_write(p->fd, invoke, setting || browsing ? &ui->text : NULL)) {
             reply(ui, UI_DENIED);
             return;
         }
@@ -168,7 +193,9 @@ int ui_step(struct automation *ui, short events, int64_t now)
         struct message m;
         if (ui->request.op || channel_receive(ui->fd, &m, MSG_DONTWAIT, &ui->text) ||
             ((m.op < UI_INSPECT || m.op > UI_PRESS_LANGUAGE) &&
-             m.op != UI_SET_FIRST && m.op != UI_SET_LAST) || !m.y || m.y > 10000 ||
+             m.op != UI_SET_FIRST && m.op != UI_SET_LAST &&
+             m.op != UI_PATH && m.op != UI_SELECT &&
+             m.op != UI_UP && m.op != UI_REFRESH) || !m.y || m.y > 10000 ||
             (m.op == UI_EQUALS && m.x > COUNTER_VALUE) ||
             (m.op >= UI_PRESS && !m.x) ||
             ((m.op == UI_INSPECT || m.op == UI_ENABLED || m.op == UI_PAUSED) && m.x)) {

@@ -88,17 +88,18 @@ slopgfx desktop palette          # one centred colour picker
 slopgfx desktop bars             # windowed slopgfx demo
 slopgfx desktop terminal         # Slopsh in a centred PTY window
 slopgfx desktop fields           # two editable text fields
+slopgfx desktop files            # browse directories in SlopFiles
 slopgfx desktop --kms counter terminal
 ```
 
-Choose one or two names from `counter`, `palette`, `bars`, `terminal` and `fields`. Repeating a name
+Choose one or two names from `counter`, `palette`, `bars`, `terminal`, `fields` and `files`. Repeating a name
 starts independent instances. Paths, unknown names and extra arguments
 exit 2 before taking the VT. Use Esc between sessions.
 
 ### Managing windows
 
 Click **Apps** at the top or press **F1**. Choose **Counter**, **Palette**,
-**Color Bars**, **Slopsh** or **Text Fields** with the mouse or Up/Down and Enter. Esc or an
+**Color Bars**, **Slopsh**, **Text Fields** or **SlopFiles** with the mouse or Up/Down and Enter. Esc or an
 outside click dismisses the menu. **Switch to tty2** and **Exit desktop**
 end the session like F2 and Esc. Closing the last client leaves Apps available.
 
@@ -193,6 +194,7 @@ separate PTYs. Use left Alt-Tab to switch between them.
 |---|---|---|---|
 | Counter | Native, resize and close | Click, Tab, Shift+Tab, Enter, Space | Inspect, get, wait, click all three buttons |
 | Text Fields | Native, resize and close | Click, type, select, copy, cut and paste | Inspect, get, set either line |
+| SlopFiles | Native, resize and close | Browse folders and select items | Inspect, get/set path and selection, Up, Refresh |
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
 | Terminal | Native Slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
@@ -240,6 +242,48 @@ a 16-byte header cross the local channel. A third, identical commit still
 receives a release and frame callback but sends no rectangle or extra
 click. This tests a Linux application in a separate process, not running
 Linux toolkit binaries inside the guest.
+
+## SlopFiles
+
+Choose **Apps → SlopFiles** or run `slopgfx desktop files`. Each window
+starts at `/`. Click a row to select it; click an already selected folder
+to enter it. The bottom line shows the selection number, listing count
+and size in bytes for a regular file.
+
+| Key | Action |
+|---|---|
+| Up / Down | Select the previous or next row |
+| Page Up / Page Down | Move by a screenful |
+| Home / End | Select the first or last item |
+| Enter | Open the selected folder |
+| Backspace | Go to the parent folder |
+| F5 | Read the folder again and select the first item |
+
+This version browses metadata only. It never follows symbolic links.
+Paths must be absolute, with no `.` or `..` components or extra slashes.
+Names and paths use the Text Fields repertoire and limit of 64 cells.
+`partial` means the folder exceeded 512 entries, a name was unsupported
+or metadata could not be read. Resize the window to see more of a long name.
+
+Run the included script from the serial prompt:
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/files.sl' files
+```
+
+Within the script, these commands select a file and return to `/etc`:
+
+```sh
+slopui set files/main/path /etc/slop
+slopui click files/main/refresh
+slopui set files/main/selection alpha.png
+slopui get files/main/selection
+slopui click files/main/up
+slopui get files/main/path
+```
+
+`--observe` permits `inspect` and `get` only. `set` changes the view, not
+the filesystem. A failed directory lookup preserves the previous listing.
 
 ## Text Fields
 
@@ -300,7 +344,7 @@ slopgfx desktop --control 1 'slopui wait counter/main/increment --enabled && slo
 slopgfx desktop --observe 2 'slopui inspect'
 ```
 
-Choose **1** or **2** by launch order. Counter and Text Fields are eligible. The
+Choose **1** or **2** by launch order. Counter, Text Fields and SlopFiles are eligible. The
 amber panel shows the window number and **Read** or **Act**. **F8**
 revokes access. It also ends after 30 seconds, when the script or target
 exits or on desktop teardown. The desktop stays open after the script.
@@ -426,7 +470,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (267 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (274 checks, including SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

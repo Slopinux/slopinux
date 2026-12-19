@@ -22,7 +22,7 @@ int channel_send(int fd, struct message m)
 
 static int carries_text(unsigned op)
 {
-    return op >= FIELD_PASTE && op <= UI_FIELDS_READ;
+    return op >= FIELD_PASTE && op <= UI_FILES_READ;
 }
 
 enum { HEADER = 6*sizeof(uint32_t), PACKET = HEADER + sizeof(struct field_text) };

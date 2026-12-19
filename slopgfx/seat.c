@@ -279,6 +279,7 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                         goto action;
                     unsigned focus = desktop_focus(d);
                     if (!alt && focus && (peers[focus-1].terminal || peers[focus-1].fields ||
+                        peers[focus-1].files ||
                         (peers[focus-1].counter && e.value == 1 && !(mods & (CTRL_MASK|ALTGR)))) &&
                         peer_key(&peers[focus-1], e.code, mods))
                         disconnect(d, peers, focus);

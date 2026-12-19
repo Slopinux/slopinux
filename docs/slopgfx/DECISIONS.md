@@ -6,6 +6,26 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-212 — SlopFiles read-only navigation and scoped selectors
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-210.
+- **Choice:** run the browser in the existing unprivileged client, with
+  independent listings per process. Walk absolute paths one component at
+  a time using `openat` with `O_DIRECTORY | O_NOFOLLOW`. Reject dot
+  components and repeated or trailing separators except the root itself.
+  Classify entries with `fstatat` without following links. Never open
+  non-directories, execute names or write to the filesystem.
+- **Bounds:** scan at most 512 entries plus one lookahead. Skip names
+  outside the 64-cell Text Fields alphabet and failed metadata reads.
+  Mark partial listings. Sort directories first, then by name bytes.
+  Build into a second listing so failed navigation preserves the view.
+- **Automation:** `files/main/path` and `files/main/selection` address
+  committed values. Setting either navigates or selects, never renames.
+  Use the same Up and Refresh handlers for toolbar, keyboard and script.
+  Bind replies to the selected client, generation, grant and deadline.
+  `--observe` cannot change either value. Setting a path is a fresh lookup,
+  not a guarantee of stable filesystem identity across renames.
+
 ## D-211 — Desktop text clipboard on physical shortcuts
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-210.

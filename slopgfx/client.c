@@ -27,6 +27,7 @@ static int client_loop(const struct application *app)
     unsigned state = 0, writable = 0;
     unsigned focus = COUNTER_ACTIONS;
     struct fields *editor = app->frame == fields_frame ? fields_client() : NULL;
+    int files = app->frame == files_frame;
     uint32_t front = 0;
     for (uint32_t serial = 1; serial; serial++) {
         struct message m;
@@ -36,7 +37,8 @@ static int client_loop(const struct application *app)
                 return result < 0;
         }
         struct field_text input;
-        if (channel_receive(CHANNEL_FD, &m, 0, editor ? &input : NULL) || m.serial != serial)
+        unsigned applied = 0;
+        if (channel_receive(CHANNEL_FD, &m, 0, editor || files ? &input : NULL) || m.serial != serial)
             return 1;
         if (serial == 1 || m.op == CONFIGURE) {
             if (m.op != CONFIGURE || m.x < CLIENT_W || m.x > MAX_W ||
@@ -51,8 +53,10 @@ static int client_loop(const struct application *app)
         } else if (m.op == BUTTON_TAB && app->frame == counter_frame && m.x <= 1 && !m.y) {
             focus = counter_focus(focus, state, m.x);
         } else if ((m.op >= INVOKE && m.op <= INVOKE_LANGUAGE && app->frame == counter_frame) ||
+                   (files && (m.op == FILES_PATH || m.op == FILES_SELECT ||
+                              m.op == FILES_UP || m.op == FILES_REFRESH)) ||
                    (editor && (m.op == FIELD_SET_FIRST || m.op == FIELD_SET_LAST))) {
-            /* The renderer grants only the selected counter an open pipe.
+            /* The renderer grants only the selected client an open pipe.
              * A stopped client can wake after revocation or the deadline. */
             struct pollfd grant = {GRANT_FD, POLLIN, 0};
             int64_t now = milliseconds();
@@ -60,7 +64,12 @@ static int client_loop(const struct application *app)
             unsigned action = m.op-INVOKE;
             if (m.x == front && now >= 0 && remaining && remaining <= 10000 &&
                 !poll(&grant, 1, 0)) {
-                if (editor) {
+                if (files && (m.op == FILES_UP || m.op == FILES_REFRESH)) {
+                    applied = !files_action(m.op);
+                } else if (files) {
+                    unsigned row = m.op-FILES_PATH;
+                    applied = !files_set(row, input.line[row]);
+                } else if (editor) {
                     unsigned row = m.op-FIELD_SET_FIRST;
                     fields_set(editor, row, input.line[row]);
                 } else if (counter_button(action, state, s.width).enabled)
@@ -71,7 +80,7 @@ static int client_loop(const struct application *app)
             m.x = focus;
         } else if (m.op == CLOSE && !m.x && !m.y) {
             return 0;
-        } else if (!(app->frame == fields_frame && m.op == FIELD_KEY &&
+        } else if (!((editor || files) && m.op == FIELD_KEY &&
                      m.x <= 111 && !(m.y & ~(SHIFT_MASK|CTRL_MASK|ALTGR))) &&
                    !(app->frame == terminal_frame &&
                      (m.op == TERM_KEY || m.op == TERM_READ || m.op == TERM_SCROLL)) &&
@@ -92,7 +101,9 @@ static int client_loop(const struct application *app)
         struct message commit = {editor ? FIELD_COMMIT : COMMIT, serial, writable,
                                  editor ? fields_selection(editor) :
                                  app->frame == counter_frame ? state : 0};
-        if (channel_write(CHANNEL_FD, commit, editor ? &editor->text : NULL))
+        if (files)
+            commit = (struct message){FILES_COMMIT, serial, writable, applied};
+        if (channel_write(CHANNEL_FD, commit, files ? files_snapshot() : editor ? &editor->text : NULL))
             return 1;
         if (front) {
             if (channel_read(CHANNEL_FD, &m, 0) || m.op != RELEASE)

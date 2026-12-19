@@ -72,6 +72,7 @@ int peer_start(struct peer *p, const struct application *app, int grant)
     (void)close(fd);
     *p = (struct peer){.pid = pid, .fd = sock[0], .counter = app->frame == counter_frame,
                        .terminal = app->frame == terminal_frame, .fields = app->frame == fields_frame,
+                       .files = app->frame == files_frame,
                        .pixels = {pixels, pixels + MAX_W*MAX_H}};
     return 0;
 unmap:
@@ -201,6 +202,8 @@ int peer_activate(struct peer *p)
 
 int peer_key(struct peer *p, unsigned code, unsigned mods)
 {
+    if (p->files && (code == 14 || code == 63 || (code >= 102 && code <= 109)))
+        return enqueue(p, (struct message){FIELD_KEY,0,code,0});
     if (p->fields && code != 28 && (code == 15 || code == 14 ||
         (code >= 2 && code <= 57) || (code >= 102 && code <= 111)))
         return enqueue(p, (struct message){FIELD_KEY,0,code,mods});
@@ -221,7 +224,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
 {
     struct message m;
     struct field_text text;
-    if (channel_receive(p->fd, &m, MSG_DONTWAIT, p->fields ? &text : NULL))
+    if (channel_receive(p->fd, &m, MSG_DONTWAIT, p->fields || p->files ? &text : NULL))
         return -1;
     if (!p->serial) {
         if (m.op != HELLO || m.serial != 1 || m.x != 3 || m.y != 3)
@@ -249,8 +252,10 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         p->readable = 1;
         return next_request(p);
     }
-    if (!p->waiting || m.op != (p->fields ? FIELD_COMMIT : COMMIT) || m.serial != p->serial ||
-        m.x != p->writable || (p->fields ? fields_copy(&text, m.y, NULL) : !p->counter && m.y))
+    unsigned commit = p->files ? FILES_COMMIT : p->fields ? FIELD_COMMIT : COMMIT;
+    if (!p->waiting || m.op != commit || m.serial != p->serial ||
+        m.x != p->writable || (p->fields ? fields_copy(&text, m.y, NULL) :
+                               p->files ? m.y > 1 : !p->counter && m.y))
         return -1;
     /* A newer drag target supersedes an unlatched configure. Release
      * the old serial without exposing an intermediate window size. */
@@ -268,8 +273,11 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
         if (p->fields) {
             p->text = text;
             p->selection = m.y;
-        } else
+        } else {
+            if (p->files)
+                p->text = text;
             p->snapshot = m.y;
+        }
     }
     p->configuring = 0;
     p->waiting = 0;

@@ -1488,6 +1488,49 @@ static void test_fields(void)
     check(!close(pair[0]) && !close(pair[1]), "close field sockets");
 }
 
+static void test_files(void)
+{
+    struct session session;
+    char *args[] = {"--control","1","slopui inspect","files"};
+    check(!session_parse(&session, 4, args) && session.apps[0]->frame == files_frame,
+          "SlopFiles is an eligible script target");
+    uint16_t name[TEXT_LIMIT+1];
+    check(!field_decode(name, "relative") && files_set(0, name) < 0 &&
+          !field_decode(name, "/../") && files_set(0, name) < 0 &&
+          !field_decode(name, "//") && files_set(0, name) < 0 &&
+          !files_snapshot()->line[0][0], "invalid paths cannot replace the last listing");
+    int user[2], client[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, user) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET, 0, client)) {
+        check(0, "SlopFiles channels");
+        return;
+    }
+    struct peer p = {.fd=client[0], .serial=1, .front_serial=1, .files=1};
+    struct automation ui = {.fd=user[0], .writer=client[0], .target=&p, .expires=1000};
+    field_decode(p.text.line[0], "/");
+    struct field_text text = {0};
+    struct message m;
+    check(!channel_send(user[1], (struct message){UI_UP,1,1,100}) &&
+          ui_step(&ui, POLLIN, 10) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_DISABLED, "Up at root cannot dispatch to client");
+    field_decode(text.line[0], "/etc");
+    check(!channel_write(user[1], (struct message){UI_PATH,2,1,100}, &text) &&
+          ui_step(&ui, POLLIN, 20) == 100 &&
+          !channel_receive(client[1], &m, MSG_DONTWAIT, &text) &&
+          m.op == FILES_PATH && m.x == 1 && m.y == 120 && text.line[0][1] == 'e',
+          "directory request carries exact generation, path and deadline");
+    p.front_serial = 2;
+    p.waiting = 0;
+    p.snapshot = 1;
+    check(ui_step(&ui, 0, 30) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_UNKNOWN, "wrong committed path cannot acknowledge navigation");
+    check(!channel_write(user[1], (struct message){UI_SET_FIRST,3,2,100}, &text) &&
+          ui_step(&ui, POLLIN, 40) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_DENIED, "Text Fields selector cannot write into SlopFiles");
+    check(!close(user[0]) && !close(user[1]) && !close(client[0]) && !close(client[1]),
+          "close SlopFiles test sockets");
+}
+
 static void test_grants(void)
 {
     struct session session;
@@ -1861,6 +1904,7 @@ int main(int argc, char **argv)
     test_apps();
     test_grants();
     test_fields();
+    test_files();
     test_scanout();
     test_surface();
     test_terminal_font();

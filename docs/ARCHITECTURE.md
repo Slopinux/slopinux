@@ -206,7 +206,7 @@ ASCII with Polish letters, Latin-1 and arrows. Supported Latin base/mark
 pairs compose in place before automatic wrap. Box strokes and block graphics
 use the full 12×16 cell, including the space between text glyphs.
 
-### G6 private Counter and Text Fields automation
+### G6 private Counter, Text Fields and SlopFiles automation
 
 The graphics image links `/bin/slopui` to `slopgfx`. Only an explicitly
 selected `--observe N SCRIPT` or `--control N SCRIPT` session runs
@@ -244,6 +244,13 @@ exclusive end in bits 0–6 and 7–13, with row in bit 14. Reject higher bits
 and ranges outside the committed line. Physical Ctrl+C/X copies from that
 snapshot; Ctrl+V sends the desktop clipboard in FIELD_PASTE's first line,
 with zero second line and arguments. Recheck focus on dispatch (D-211).
+
+SlopFiles (D-212) uses the same fixed 284-byte layout for FILES_COMMIT,
+FILES_PATH, FILES_SELECT, UI_PATH, UI_SELECT, UI_FILES and UI_FILES_READ.
+The lines are the absolute path and selected basename. The commit's last
+word is 1 only for an applied script request. Check the requested line
+against the committed result. Up and Refresh use 24-byte action packets.
+The renderer routes navigation; only the client reads directory metadata.
 
 ### G7 presentation
 
