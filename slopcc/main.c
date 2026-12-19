@@ -1,18 +1,24 @@
 /*
  * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/slopcc/README.md).
  *
- * The preprocessor, the parser and semantic analysis exist so far:
+ * The preprocessor, the parser, semantic analysis and the code generator for integer
+ * and pointer code (14d) exist so far:
  *
  *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S
  *   slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *   slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c
  *   slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c
+ *   slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *
  * -E   preprocess
  * --dump-tree  preprocess and parse, and write the syntax tree as text (dump.c)
  * -fsyntax-only  preprocess, parse and analyse (types, constraints); no output
  * --dump-types  the same, and write the analysed tree as text (tdump.c)
- *      (one of the four is required: compiling is not implemented)
+ * -S   compile to x86-64 assembly text (AT&T syntax); without -o the output is the
+ *      input's base name with .s, in the current directory (as other C compilers do)
+ * --dump-ir  compile and write the code generator's IR as text (irdump.c)
+ *      (one of the six is required: -c and linking need slopas and slopld, 14g/14h)
  * -P   no #line markers in the output (-E only)
  * -I   add a directory to the #include search path (in order; no default directories)
  * -D   #define name value (value 1 without '='); name may be name(params)
@@ -32,6 +38,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "cc.h"
@@ -39,9 +46,12 @@
 #define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n" \
               "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
               "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n" \
-              "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+              "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+              "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n" \
+              "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
 
-enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES };
+enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE, MODE_SYNTAX, MODE_DUMP_TYPES, MODE_ASM,
+       MODE_DUMP_IR };
 
 static const char *mode_option(int mode)
 {
@@ -49,6 +59,8 @@ static const char *mode_option(int mode)
     case MODE_PREPROCESS: return "-E";
     case MODE_DUMP_TREE: return "--dump-tree";
     case MODE_SYNTAX: return "-fsyntax-only";
+    case MODE_ASM: return "-S";
+    case MODE_DUMP_IR: return "--dump-ir";
     default: return "--dump-types";
     }
 }
@@ -87,47 +99,144 @@ static size_t ident_len(const char *s)
 
 static int write_all(int fd, const char *data, size_t len);
 
-/* --dump-types output: written as it is produced (tdump.c). */
+/*
+ * The output: standard output, or the file `path`, opened only when the first byte is
+ * written, so that an error found before (every refusal and error of the input) never
+ * creates, truncates or removes anything. After a failed write the output is cleaned
+ * up only where that cannot hurt: a regular file this run created is removed, an
+ * existing regular file it truncated is left empty, anything else (a device, a pipe,
+ * a terminal) keeps what was written (D-140 item 1).
+ */
 struct sink {
-    int fd;
-    int failed;
+    const char *path;      /* NULL: standard output */
+    int fd;                /* -1 until opened */
+    int created;           /* this run created the file */
+    int failed;            /* errno of a failed write */
 };
 
-static int sink_write(void *ctx, const char *data, size_t len)
+static int sink_open(struct sink *k)
 {
-    struct sink *k = ctx;
+    int flags = O_WRONLY | O_CLOEXEC | O_NOCTTY;
 
-    if (write_all(k->fd, data, len) < 0) {
-        k->failed = errno != 0 ? errno : EIO;
+    if (k->fd >= 0)
+        return 0;
+    if (k->path == NULL) {
+        k->fd = 1;
+        return 0;
+    }
+    k->fd = open(k->path, flags | O_CREAT | O_EXCL, 0644);
+    if (k->fd >= 0) {
+        k->created = 1;
+        return 0;
+    }
+    if (errno == EEXIST) {
+        /* an existing file, or a symbolic link (to a missing target too) */
+        k->fd = open(k->path, flags | O_TRUNC);
+        if (k->fd < 0 && errno == ENOENT)
+            k->fd = open(k->path, flags | O_CREAT | O_TRUNC, 0644);
+    }
+    if (k->fd < 0) {
+        (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", k->path, strerror(errno));
         return -1;
     }
     return 0;
 }
 
-/* Analysis succeeded: writes the dump to standard output or `output`. */
-static int dump_types(struct sema *sema, struct cc_buf *out, const char *output)
+static int sink_write(void *ctx, const char *data, size_t len)
 {
-    struct sink k;
+    struct sink *k = ctx;
 
-    k.fd = 1;
-    k.failed = 0;
-    if (output != NULL) {
-        k.fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
-        if (k.fd < 0) {
-            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
-            return 1;
-        }
-    }
-    if (cc_dump_types(sema, out, sink_write, &k) < 0 || sema_errors(sema) ||
-        (output != NULL && close(k.fd) != 0 && k.failed == 0)) {
-        if (k.failed != 0)
-            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
-                          output != NULL ? output : "standard output", strerror(k.failed));
-        if (output != NULL)
-            (void)unlink(output);
-        return 1;
+    if (sink_open(k) < 0)
+        return -1;
+    if (write_all(k->fd, data, len) < 0) {
+        k->failed = errno != 0 ? errno : EIO;
+        (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
+                      k->path != NULL ? k->path : "standard output", strerror(k->failed));
+        return -1;
     }
     return 0;
+}
+
+/* Finishes the output: 0, or 1 when `ok` is 0 or the file cannot be closed (cleaned up
+ * as said above). A successful run that wrote nothing still creates or truncates the
+ * file. */
+static int sink_close(struct sink *k, int ok)
+{
+    struct stat st, at;
+    int fd, regular;
+
+    if (ok && sink_open(k) < 0)
+        return 1;
+    if (k->path == NULL || k->fd < 0)
+        return ok ? 0 : 1;
+    fd = k->fd;
+    k->fd = -1;
+    regular = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    if (ok) {
+        if (close(fd) == 0)
+            return 0;
+        (void)fprintf(stderr, "slopcc: cannot write %s: %s\n", k->path, strerror(errno));
+    } else {
+        if (regular && !k->created)
+            (void)ftruncate(fd, 0);
+        (void)close(fd);
+    }
+    /* O_EXCL created `path` itself (it follows no link): removed only while the name
+     * still is that regular file */
+    if (regular && k->created && lstat(k->path, &at) == 0 && S_ISREG(at.st_mode) &&
+        at.st_dev == st.st_dev && at.st_ino == st.st_ino)
+        (void)unlink(k->path);
+    return 1;
+}
+
+/* Analysis succeeded: writes the --dump-types text, or compiles (-S, --dump-ir), to
+ * standard output or `output`. */
+static int write_result(struct sema *sema, struct cc_buf *out, const char *output, int mode)
+{
+    struct sink k;
+    int rc;
+
+    k.path = output;
+    k.fd = -1;
+    k.created = 0;
+    k.failed = 0;
+    if (mode == MODE_DUMP_TYPES)
+        rc = cc_dump_types(sema, out, sink_write, &k);
+    else
+        rc = cc_codegen(sema, mode == MODE_DUMP_IR, out, sink_write, &k);
+    return sink_close(&k, rc == 0 && !sema_errors(sema));
+}
+
+/* Whether writing `output` would overwrite `input`: the same name, or another name of
+ * the same existing file (`-S /dir/x.s` run in /dir, `-o ./x.c x.c`). */
+static int same_file(const char *output, const char *input)
+{
+    struct stat so, si;
+
+    if (strcmp(output, input) == 0)
+        return 1;
+    return stat(output, &so) == 0 && stat(input, &si) == 0 && so.st_dev == si.st_dev &&
+           so.st_ino == si.st_ino;
+}
+
+/* The -S output without -o: the input's base name with its suffix replaced by .s
+ * (or .s appended), in the current directory (same_file() refuses it if that is the
+ * input itself); NULL only when out of memory. */
+static const char *asm_name(struct pp *pp, const char *input)
+{
+    const char *base = strrchr(input, '/'), *dot;
+    size_t n;
+    char *name;
+
+    base = base != NULL ? base + 1 : input;
+    dot = strrchr(base, '.');
+    n = dot != NULL && dot != base ? (size_t)(dot - base) : strlen(base);
+    name = pp_alloc(pp, n + 3);
+    if (name == NULL)
+        return NULL;
+    memcpy(name, base, n);
+    memcpy(name + n, ".s", 3);
+    return name;
 }
 
 static int write_all(int fd, const char *data, size_t len)
@@ -214,9 +323,11 @@ static int run(struct pp *pp, int argc, char **argv)
                 return usage("more than one input file", a);
             input = a;
         } else if (strcmp(a, "-E") == 0 || strcmp(a, "--dump-tree") == 0 ||
-                   strcmp(a, "-fsyntax-only") == 0 || strcmp(a, "--dump-types") == 0) {
+                   strcmp(a, "-fsyntax-only") == 0 || strcmp(a, "--dump-types") == 0 ||
+                   strcmp(a, "-S") == 0 || strcmp(a, "--dump-ir") == 0) {
             int m = a[1] == 'E' ? MODE_PREPROCESS : a[1] == 'f' ? MODE_SYNTAX
-                  : strcmp(a, "--dump-tree") == 0 ? MODE_DUMP_TREE : MODE_DUMP_TYPES;
+                  : a[1] == 'S' ? MODE_ASM : strcmp(a, "--dump-tree") == 0 ? MODE_DUMP_TREE
+                  : strcmp(a, "--dump-ir") == 0 ? MODE_DUMP_IR : MODE_DUMP_TYPES;
 
             if (mode != MODE_NONE && mode != m) {
                 char both[64];
@@ -245,14 +356,18 @@ static int run(struct pp *pp, int argc, char **argv)
                 if (rc != 0)
                     return rc;
             }
+        } else if (strcmp(a, "-c") == 0) {
+            return usage("-c needs the assembler slopas (sub-item 14g), which does not "
+                         "exist yet: compile with -S and assemble the output", NULL);
         } else {
             return usage("unknown option", a);
         }
     }
     if (mode == MODE_NONE)
-        return usage("only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
-                     "--dump-types (analyse) are implemented; compiling is not "
-                     "(docs/slopcc/README.md)", NULL);
+        return usage("one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
+                     "--dump-types (analyse), -S (compile to assembly) and --dump-ir is "
+                     "required; assembling (-c) and linking need slopas and slopld, which "
+                     "do not exist yet (docs/slopcc/README.md)", NULL);
     if (mode != MODE_PREPROCESS && !markers)
         return usage("-P is only valid with -E", NULL);
     if (mode == MODE_SYNTAX && output != NULL)
@@ -261,6 +376,10 @@ static int run(struct pp *pp, int argc, char **argv)
         return usage("no input file", NULL);
     if (mode != MODE_PREPROCESS && pp_is_assembly(input))
         return usage("only -E reads assembly source (.S)", input);
+    if (mode == MODE_ASM && output == NULL && (output = asm_name(pp, input)) == NULL)
+        return 1;
+    if (output != NULL && same_file(output, input))
+        return usage("the output file is the input file", output);
 
     pp->assembly = pp_is_assembly(input);
     if (pp_push_file(pp, input) < 0)
@@ -282,31 +401,18 @@ static int run(struct pp *pp, int argc, char **argv)
             return 1;
         if (mode == MODE_SYNTAX)
             return 0;
-        return dump_types(sema, &out, output);
+        return write_result(sema, &out, output, mode);
     }
 
-    if (output == NULL) {
-        if (write_all(1, out.data, out.len) < 0) {
-            (void)fprintf(stderr, "slopcc: cannot write standard output: %s\n",
-                          strerror(errno));
-            return 1;
-        }
-        return 0;
-    }
     {
-        int fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
+        struct sink k;
 
-        if (fd < 0) {
-            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
-            return 1;
-        }
-        if (write_all(fd, out.data, out.len) < 0 || close(fd) != 0) {
-            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n", output, strerror(errno));
-            (void)unlink(output);
-            return 1;
-        }
+        k.path = output;
+        k.fd = -1;
+        k.created = 0;
+        k.failed = 0;
+        return sink_close(&k, out.len == 0 || sink_write(&k, out.data, out.len) == 0);
     }
-    return 0;
 }
 
 int main(int argc, char **argv)

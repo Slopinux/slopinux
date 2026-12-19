@@ -1,0 +1,87 @@
+/* status: 0 */
+/* Identifiers longer than any buffer of the code generator (README §10 "Limits": none
+ * for names): 153 to 600 characters around the old 160- and 512-byte line buffers, and
+ * 1,000 to 100,000 characters, built by ## so that the file stays small. Each name is
+ * used in a load, a store, an address, a call, `.quad NAME` and `NAME+N`, and in the
+ * .globl/.type/.size lines of its definition; truncating one makes it another object. */
+#include "runtest.h"
+
+#define CAT(a, b) CAT_(a, b)
+#define CAT_(a, b) a##b
+#define R2(t) CAT(t, t)
+#define R4(t) R2(R2(t))
+#define R8(t) R2(R4(t))
+#define R16(t) R2(R8(t))
+#define R32(t) R2(R16(t))
+#define R64(t) R2(R32(t))
+#define R128(t) R2(R64(t))
+#define R256(t) R2(R128(t))
+#define R512(t) R2(R256(t))
+#define R1024(t) R2(R512(t))
+#define R2048(t) R2(R1024(t))
+#define R4096(t) R2(R2048(t))
+#define R8192(t) R2(R4096(t))
+#define R16384(t) R2(R8192(t))
+#define R32768(t) R2(R16384(t))
+#define R65536(t) R2(R32768(t))
+#define R131072(t) R2(R65536(t))
+
+#define W153 CAT(R128(w), CAT(R16(w), CAT(R8(w), w)))
+#define W154 CAT(R128(w), CAT(R16(w), CAT(R8(w), R2(w))))
+#define W158 CAT(R128(w), CAT(R16(w), CAT(R8(w), CAT(R4(w), R2(w)))))
+#define W159 CAT(R128(w), CAT(R16(w), CAT(R8(w), CAT(R4(w), CAT(R2(w), w)))))
+#define W160 CAT(R128(w), R32(w))
+#define W300 CAT(R256(w), CAT(R32(w), CAT(R8(w), R4(w))))
+#define W511 CAT(R256(w), CAT(R128(w), CAT(R64(w), CAT(R32(w), CAT(R16(w), CAT(R8(w), CAT(R4(w), CAT(R2(w), w))))))))
+#define W512 R512(w)
+#define W600 CAT(R512(w), CAT(R64(w), CAT(R16(w), R8(w))))
+#define ABIG CAT(R65536(a), CAT(R4096(a), CAT(R256(a), CAT(R64(a), CAT(R32(a), R16(a)))))) /* 70,000 */
+#define SBIG CAT(R512(s), CAT(R64(s), CAT(R16(s), R8(s)))) /* 600 */
+#define PBIG R512(p) /* 512 */
+#define QBIG CAT(R256(q), CAT(R32(q), CAT(R8(q), R4(q)))) /* 300 */
+#define FBIG CAT(R65536(f), CAT(R32768(f), CAT(R1024(f), CAT(R512(f), CAT(R128(f), R32(f)))))) /* 100,000 */
+#define GBIG CAT(R512(g), CAT(R256(g), CAT(R128(g), CAT(R64(g), CAT(R32(g), R8(g)))))) /* 1,000 */
+
+int W153 = 153, W154 = 154, W158 = 158, W159 = 159, W160 = 160, W300 = 300, W511 = 511, W512 = 512, W600 = 600;
+long ABIG[3] = { 70000, 70001, 70002 };
+static int SBIG = 5;
+static int *PBIG = &W600;
+static long *QBIG = &ABIG[2];
+
+int FBIG(int x)
+{
+    return x + 1;
+}
+
+static int GBIG(int x)
+{
+    return x * SBIG;
+}
+
+int main(void)
+{
+    int (*fp)(int) = FBIG;
+
+    p_i("w153", W153);
+    p_i("w154", W154);
+    p_i("w158", W158);
+    p_i("w159", W159);
+    p_i("w160", W160);
+    p_i("w300", W300);
+    p_i("w511", W511);
+    p_i("w512", W512);
+    p_i("w600", W600);
+    W600 += 1;
+    W159 = W160 * 2;
+    p_i("stored w600", W600);
+    p_i("stored w159", W159);
+    p_i("w160 again", W160);
+    p_i("a[1]", ABIG[1]);
+    ABIG[2] = 7;
+    p_i("*q", *QBIG);
+    p_i("*p", *PBIG);
+    p_i("calls", FBIG(41) + GBIG(3));
+    p_i("pointer call", fp(1));
+    p_i("addresses", (&W159 != &W160) + (&W511 != &W512) * 2 + (fp == FBIG) * 4);
+    return 0;
+}
