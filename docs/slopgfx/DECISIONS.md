@@ -135,6 +135,150 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
+## D-186 — Windowed Slopsh over a private PTY
+
+- **Date:** 2026-12-17 · **Status:** implemented in the graphics image.
+- **Problem:** a shell needs a controlling terminal, foreground process
+  groups and output independent of keyboard events. The display has no
+  unsolicited commit path and the renderer must not block on a shell.
+- **Choice:** mount devpts in the graphics boot service (nosuid, noexec,
+  slave mode 0600). A `terminal` client starts its own session leader on
+  a PTY after dropping privileges. Only slave stdin/stdout/stderr reach
+  `/bin/slopsh`. Set the initial window size before exec and update it
+  on CONFIGURE. Keep the existing desktop shortcuts and route keyboard
+  bytes only to a focused terminal. No automation selector for shell input.
+- **Scheduling:** poll the master, display channel and shell exit. One
+  numbered readiness notice requests a read. Only a matching display
+  request authorises up to 8192 bytes and a normal two-slot COMMIT.
+  Keep the original close deadline, bounded input queue and no idle timer.
+- **Scope:** trusted same-uid desktop (65534), not a login boundary.
+  Close the master on teardown, reap the direct shell on normal close,
+  and set a parent-death signal. Detached jobs are not supervised by the
+  terminal. Bounded ASCII cells and history, no terminal control strings
+  affecting host state, no executable extensions or new runtime libraries.
+
+## D-185 — Local application compatibility lab
+
+- **Date:** 2026-12-17 · **Status:** host prototype, not installed.
+- **Choice:** exercise wire formats in original Python host test processes
+  over inherited socketpairs. Each adapter has one peer and one window.
+  A relay validates and buffers a whole damage record before forwarding
+  it to an audited `slopgfx-test --window` process. That fixture runs the
+  native desktop in RAM, returns its hit-test and, for comparison only,
+  the composed window interior. No global input or display devices.
+- **Limits:** no public socket, network, guest launcher or binary ABI.
+  The Linux Wayland client library and scanner are optional independent
+  test inputs only. The adapter copies bounded shared pixels with `pread`
+  and releases a buffer after composition. No shared handle crosses the
+  window channel. A real guest adapter would need separate runtime design.
+
+## D-184 — Fixed software canvas and Bars port
+
+- **Date:** 2026-12-17 · **Status:** G8a.
+- **Choice:** expose a caller-owned XRGB8888 canvas and draw, press and
+  activate events. Scale the retained canvas to each writable client slot,
+  using the same integer mapping for pixels and clicks. Ignore presses in
+  the gutters. This keeps framebuffer-style source independent of the
+  display protocol and slot lifetime. No device access or new ABI.
+- **Evidence:** the fullscreen and windowed colour bars share `demo_draw`.
+  Compare the scaled result including pitch padding in both host suites.
+
+## D-183 — Opt-in KMS scanout with completion fencing
+
+- **Date:** 2026-12-17 · **Status:** implemented G7b on QEMU bochs-drm.
+- **Problem:** a framebuffer copy is not display completion. Alternating
+  outputs may lack last frame's changes and retain different old cursors.
+- **Choice:** `--kms` reuses one active CRTC matching fbdev. No modeset.
+  The renderer opens card0 and creates two bounded dumb buffers before
+  dropping credentials. Its private fd is close-on-exec and not passed
+  to clients. Only a matching flip-complete event retires the previous
+  page. Allow one pending flip; continue handling input and accumulating
+  scene damage while waiting. Repair the last update from retained RAM
+  and restore each page's own cursor. Unknown history starts with a full copy.
+- **Failure policy:** if setup or the first submission fails, report the
+  unsynchronised fbdev fallback. If completion becomes uncertain, do not
+  reuse the page. Bound waits to one second and exit via VT recovery.
+  Normal exit flips back to the original framebuffer before releasing the
+  mappings and DRM fd. Keep fbdev as default pending wider driver testing.
+  Receipt time is not a measurement of a physical monitor's light output.
+
+## D-182 — Frame measurements and exposed-strip damage
+
+- **Date:** 2026-12-17 · **Status:** implemented G7a.
+- **Problem:** a short diagonal drag repainted most of a window twice.
+  At 1280×800 a 600-sample fbdev run copied 95,121,200 pixels.
+- **Choice:** subtract the new rectangle from the old before invalidation.
+  At most four exposed strips plus the new footprint; retain the bounded
+  queue's full-screen fallback. No tile map or framebuffer reads. A dedicated
+  supervised benchmark uses eight retained images after initial client
+  setup. Interactive idle and stalled-client measurements remain open in G7. It measures the compositor
+  and fbdev copy, not monitor latency. No timer on the interactive path.
+
+## D-181 — Scoped Slopsh control of one display client
+
+- **Date:** 2026-12-17 · **Status:** implemented G6b for Counter.
+- **Problem:** a script should act on one possibly obscured window without
+  sending global input, guessing coordinates or accidentally invoking a
+  replacement control. Avoid a public server and secrets on command lines.
+- **Choice:** a trusted operator selects a launch slot and read or read/invoke
+  access when starting the desktop. The renderer starts one Slopsh script
+  after dropping privileges. A connected sequenced-packet fd inherited by
+  the script and its commands binds that choice to one lifetime. Only the
+  selected invoke-capable Counter inherits the read end of a grant pipe.
+  The renderer closes the writer on revocation. No new listening service.
+  Serial commands only; concurrent use of the same handle is unsupported.
+- **Checks:** one pending request, random correlation ID, bounded waits,
+  exact control IDs and a fresh frame revision for press. Dispatch only
+  on an idle target; recheck the grant pipe, generation, enabled bit and
+  deadline in the client before using the same action as Enter. No automatic
+  retry. Distinguish timeout before dispatch from unknown outcome after it.
+  Monotonic deadlines are absolute; the client compares the low 32 bits
+  modulo 2³² over a maximum 10 s action within a 30 s grant.
+- **Scope:** F8 revokes, as do expiry, script or target exit and teardown.
+  A grant covers only Counter state and optionally increment. No focus,
+  window management, keyboard, mouse or Palette authority is exported.
+  As in D-175 these are trusted same-uid demos. The command is real shell
+  code with the renderer user's normal OS permissions, not sandboxed input.
+  Revocation closes control access, not all other script activity.
+
+After interrupting a call, wait for its timeout before issuing another command.
+A second request while one is pending revokes the grant. Late replies with a
+different ID are discarded within the original time limit, without retries.
+Malformed packets, failure to queue a reply and requesting target closure also
+revoke access. Desktop teardown kills the script shell only; its descendants
+can keep running as uid 65534 with the serial console open. Avoid background jobs.
+
+## D-180 — Counter controls and atomic snapshots
+
+- **Date:** 2026-12-17 · **Status:** implemented G6a. Extends D-178's
+  private protocol; both ends require version 3.
+- **Problem:** automation must observe the same state as the displayed
+  counter without interpreting pixels or translated text.
+- **Choice:** publish the value in bits 0–29, pause in bit 30 and language
+  in bit 31 of COMMIT's second argument for Counter only. The unsigned
+  count wraps modulo 2³⁰. Palette still requires zero. The server latches
+  these bits with the corresponding accepted frame; its non-reused serial
+  identifies this revision within the connection. A discarded configure
+  changes neither. Mouse and Enter use one enabled-state check and action.
+  Pause and language selection remain local controls.
+
+## D-179 — Private desktop application launch contract
+
+- **Date:** 2026-12-17 · **Status:** implemented G5b. Extends D-175's fixed
+  pair of counters to one or two independently selected in-tree clients.
+- **Problem:** prove application selection and independent state without
+  executing arbitrary binaries in the renderer's shared-uid trust domain.
+- **Choice:** resolve exact names from a compiled catalogue before acquiring
+  the VT. Default to two counters, allow duplicates and preserve order. Only
+  constant catalogue names reach exec; the executable path is fixed. Each
+  instance gets a fresh process, empty environment, private channel and sealed
+  pool under the existing privilege drop. No listener or runtime registration.
+  The renderer owns titles. The common client loop validates messages and
+  buffer releases; app code receives a validated event, writable surface and
+  private unsigned state. Counter and Palette exercise the same interface.
+- **Limit:** launch at session start only. This is a private contract for
+  trusted demos, not a sandbox or stable external application ABI.
+
 ## D-178 — Paired display slots and replacement releases
 
 - **Date:** 2026-12-17 · **Status:** implemented G5b, supersedes the

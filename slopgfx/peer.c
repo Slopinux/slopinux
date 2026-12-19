@@ -10,37 +10,43 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "channel.h"
+#include "app.h"
 #include "desktop.h"
+#include "terminal.h"
 
-static void launch(int connection, int slot)
+static void launch(int connection, int slot, const struct application *app, int grant)
 {
-    char *args[] = {"slopgfx", "counter", NULL};
+    char *args[] = {"slopgfx", app->name, NULL};
     char *env[] = {NULL};
     sigset_t empty;
     if (sigemptyset(&empty) || sigprocmask(SIG_SETMASK, &empty, NULL))
         _exit(126);
-    /* Move both sources above the target range before overwriting either. */
-    int a = fcntl(connection, F_DUPFD_CLOEXEC, 5);
-    int b = fcntl(slot, F_DUPFD_CLOEXEC, 5);
-    if (a < 0 || b < 0)
+    /* Move sources above the target range before overwriting any of them. */
+    int a = fcntl(connection, F_DUPFD_CLOEXEC, 6);
+    int b = fcntl(slot, F_DUPFD_CLOEXEC, 6);
+    int c = grant < 0 ? -1 : fcntl(grant, F_DUPFD_CLOEXEC, 6);
+    if (a < 0 || b < 0 || (grant >= 0 && c < 0))
         _exit(126);
     int channel = dup2(a, CHANNEL_FD);
     if (channel < 0)
         _exit(126);
     int buffer = dup2(b, SLOT_FD);
     if (buffer >= 0) {
-        if (!close_range(0, 2, 0) && !close_range(5, UINT32_MAX, 0) &&
+        int permit = grant < 0 ? -1 : dup2(c, GRANT_FD);
+        if ((grant < 0 || permit >= 0) && !close_range(0, 2, 0) &&
+            !close_range(grant < 0 ? 5 : 6, UINT32_MAX, 0) &&
             !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
             !prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0))
             execve("/bin/slopgfx", args, env);
+        if (permit >= 0)
+            (void)close(permit);
         (void)close(buffer);
     }
     (void)close(channel);
     _exit(127);
 }
 
-int peer_start(struct peer *p)
+int peer_start(struct peer *p, const struct application *app, int grant)
 {
     int sock[2];
     int fd = memfd_create("display", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -56,14 +62,15 @@ int peer_start(struct peer *p)
         goto unmap;
     pid_t pid = fork();
     if (!pid)
-        launch(sock[1], fd);
+        launch(sock[1], fd, app, grant);
     (void)close(sock[1]);
     if (pid < 0) {
         (void)close(sock[0]);
         goto unmap;
     }
     (void)close(fd);
-    *p = (struct peer){.pid = pid, .fd = sock[0],
+    *p = (struct peer){.pid = pid, .fd = sock[0], .counter = app->frame == counter_frame,
+                       .terminal = app->frame == terminal_frame,
                        .pixels = {pixels, pixels + MAX_W*MAX_H}};
     return 0;
 unmap:
@@ -79,7 +86,7 @@ void peer_stop(struct peer *p)
         return;
     (void)close(p->fd);
     (void)munmap((void *)p->pixels[0], POOL_BYTES);
-    /* Only unreaped children created above, including a stopped counter. */
+    /* Only unreaped children created above, including a stopped client. */
     if (p->pid > 0 && (!kill(p->pid, SIGKILL) || errno == ESRCH)) {
         while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR)
             continue;
@@ -103,6 +110,8 @@ static int next_request(struct peer *p)
         m = p->queue[0];
     else if (p->width != p->wanted_w || p->height != p->wanted_h)
         m = (struct message){CONFIGURE,0,p->wanted_w,p->wanted_h};
+    else if (p->readable)
+        m = (struct message){TERM_READ,0,p->notice,0};
     else
         return 0;
     m.serial = ++p->serial;
@@ -110,7 +119,9 @@ static int next_request(struct peer *p)
         return -1;
     if (p->close_by)
         return 0;
-    if (m.op == CONFIGURE) {
+    if (m.op == TERM_READ) {
+        p->readable = 0;
+    } else if (m.op == CONFIGURE) {
         p->configuring = 1;
         p->width = m.x;
         p->height = m.y;
@@ -149,7 +160,7 @@ int peer_resizing(const struct peer *p)
 
 static int enqueue(struct peer *p, struct message m)
 {
-    if (p->close_by || peer_resizing(p))
+    if (p->close_by || (peer_resizing(p) && m.op != TERM_KEY))
         return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
         return -1;
@@ -173,26 +184,47 @@ int peer_activate(struct peer *p)
     return enqueue(p, (struct message){ACTIVATE, 0, 0, 0});
 }
 
+int peer_key(struct peer *p, unsigned code, int shift, int ctrl)
+{
+    if (p->terminal && shift && (code == 104 || code == 109))
+        return enqueue(p, (struct message){TERM_SCROLL,0,code == 104,0});
+    uint32_t bytes;
+    unsigned n = term_key(code, shift, ctrl, &bytes);
+    if (!p->terminal || !n)
+        return 0;
+    return enqueue(p, (struct message){TERM_KEY,0,n,bytes});
+}
+
 int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
 {
     struct message m;
     if (channel_read(p->fd, &m, MSG_DONTWAIT))
         return -1;
     if (!p->serial) {
-        if (m.op != HELLO || m.serial != 1 || m.x != 2 || m.y != 2)
+        if (m.op != HELLO || m.serial != 1 || m.x != 3 || m.y != 3)
             return -1;
         p->serial = 1;
         p->waiting = 1;
         p->width = CLIENT_W;
         p->height = CLIENT_H;
-        if (!p->wanted_w) {
-            p->wanted_w = CLIENT_W;
-            p->wanted_h = CLIENT_H;
+        if (p->terminal && d->scene.count == 2 && d->scene.stack[1].id == id) {
+            p->width = d->scene.stack[1].image.width-4;
+            p->height = d->scene.stack[1].image.height-38;
         }
-        return channel_send(p->fd, (struct message){CONFIGURE, 1, CLIENT_W, CLIENT_H});
+        if (!p->wanted_w) {
+            p->wanted_w = p->width;
+            p->wanted_h = p->height;
+        }
+        return channel_send(p->fd, (struct message){CONFIGURE, 1, p->width, p->height});
+    }
+    if (p->terminal && m.op == TERM_READY && p->front_serial &&
+        !p->readable && m.serial == p->notice+1 && !m.x && !m.y) {
+        p->notice = m.serial;
+        p->readable = 1;
+        return next_request(p);
     }
     if (!p->waiting || m.op != COMMIT || m.serial != p->serial ||
-        m.x != p->writable || m.y)
+        m.x != p->writable || (!p->counter && m.y))
         return -1;
     /* A newer drag target supersedes an unlatched configure. Release
      * the old serial without exposing an intermediate window size. */
@@ -207,6 +239,7 @@ int peer_dispatch(struct peer *p, struct desktop *d, unsigned id)
             channel_send(p->fd, (struct message){RELEASE, p->front_serial, p->writable, 0}))
             return -1;
         p->front_serial = m.serial;
+        p->snapshot = m.y;
     }
     p->configuring = 0;
     p->waiting = 0;
