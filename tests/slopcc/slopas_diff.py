@@ -8,10 +8,7 @@ Inputs, all taken from the real build rather than a hand-kept list:
      tests/slopcc/diff_gcc.py); runs that give the same assembly text are assembled
      once;
   2. the .S files of the same build (S_FILES), preprocessed by `slopcc -E -P` with the
-     -I/-D/-U options of their compile commands (slopas reads preprocessed input only).
-     Those in DOLLAR_FILES write `$MACRO`, which slopcc -E refuses (docs/slopcc/README.md
-     §1 item 14): while that is its only complaint they are preprocessed by `$CC -E -P`
-     instead, which the report names;
+     -I/-D/-U options of their compile commands (slopas reads preprocessed input only);
   3. the code generator's run-test programs (tests/slopcc/run/*.c.in, sub-item 14d)
      compiled by `slopcc -S`, when that directory exists. SLOPAS_RUN_SLOPCC and
      SLOPAS_RUN_DIR name another compiler and directory (used to run the corpus of the
@@ -49,8 +46,6 @@ RUN_DIR = os.environ.get("SLOPAS_RUN_DIR", os.path.join(ROOT, "tests", "slopcc",
 SCRATCH = os.path.join(BUILD, "test", "slopas", "diff")
 S_FILES = ["sloplibc/arch/x86_64/sigreturn.S", "sloplibc/arch/x86_64/start.S",
            "sloplibc/arch/x86_64/syscall.S", "sloplibc/arch/x86_64/thread-start.S"]
-DOLLAR_FILES = ["sloplibc/arch/x86_64/sigreturn.S", "sloplibc/arch/x86_64/thread-start.S"]
-DOLLAR_ERROR = ": error: '$' in an identifier is not supported"
 MIN_RUNS = 500
 EXCEPTIONS = {}
 
@@ -135,17 +130,7 @@ def main():
         out = os.path.join(SCRATCH, label(f, []) + ".s")
         p = subprocess.run([SLOPCC, "-E", "-P"] + s_opts[f] + ["-o", out, f], cwd=ROOT,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        errors = p.stderr.decode("utf-8", "replace").splitlines()
-        if p.returncode == 1 and f in DOLLAR_FILES and errors and \
-                all(e.endswith(DOLLAR_ERROR) for e in errors):
-            print("slopas-diff: NOTE: slopcc -E refuses '$' before a macro name in %s: "
-                  "preprocessed by %s -E" % (f, CC))
-            p = subprocess.run([CC, "-E", "-P"] + s_opts[f] + ["-o", out, f], cwd=ROOT,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-            if p.returncode != 0:
-                fail("%s -E %s: %s" % (CC, f, p.stderr.decode("utf-8", "replace")[:500]))
-                continue
-        elif p.returncode != 0:
+        if p.returncode != 0:
             fail("slopcc -E %s: %s" % (f, p.stderr.decode("utf-8", "replace")[:500]))
             continue
         inputs.append(("S", f, out))
