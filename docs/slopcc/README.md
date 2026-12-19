@@ -398,7 +398,7 @@ of every generated input is located and that their number equals the error count
   `__STDC__`, `__STDC_VERSION__`, `__STDC_HOSTED__`) are protected from `#define`
   and `#undef`.
 
-### Assembly source (`.S`, D-201)
+### Assembly source (`.S`, D-214)
 
 When the main file's name ends in `.S`, the whole translation unit, its includes too, is
 preprocessed as assembly source. A `.S` file that a C source includes is read as C.
@@ -521,7 +521,7 @@ slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
 Preprocesses like `-E` (same options, no `-P`), parses the translation unit and writes
 the syntax tree as text. Errors give `FILE:LINE: error: MESSAGE` lines, exit status 1
 and no output. A `.S` input file is refused with exit status 2: only `-E` reads assembly
-source (D-201). Design decisions: D-111.
+source (D-214). Design decisions: D-111.
 
 ### What the parser does and what 14c does
 
@@ -836,7 +836,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 5.1.1.2 p1 (1) | trigraphs, CR LF, NUL and lone CR refused | `trigraph`, `utf8`; *gen* NUL byte, lone CR, CR LF |
 | 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file; a splice that leaves a trigraph in a literal (after phase 1, so not replaced) | `splice`, `comments`, `trigraph-splice`, `trigraph-file-name`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF, two passes of `trigraph-splice` and `trigraph-file-name` |
 | 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs refused, and `$` next to a name or number (in C input) | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
-| (D-201) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
+| (D-214) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
 | 6.10 p1-p4 | directive syntax, `%:`, directive names, non-directives and invalid directives | `invalid-directive`, `digraph`, `if-basic` (`#` with a comment), `cond-errors` |
 | 6.10 p5 | only space and tab inside directives (form feed and vertical tab are errors there) | `directive-space`, `if-basic` (`# if` with spaces) |
 | 6.10.1 p1 | `#if` integer constant expression, `defined X` and `defined(X)` | `if-expr`, `if-errors` |
@@ -904,9 +904,10 @@ sources, 3,118,027 tokens; this branch after merging `main` at `4ab90c0` through
 14a branch, with the D-121 allocator, the SPAM sandbox code and sloptls) were identical
 to `gcc -E` (GCC 16.2.1); the 14a branch alone had 274 runs that day, on 2026-12-12
 there were 272 runs here and on 2026-12-06 224; on 2026-12-19, with the thread library
-and the `.S` files (D-201), 332 runs of 292 sources (3,344,876 tokens) on the 14b branch,
-347 of 307 (3,502,805 tokens) on 14c's and 356 of 316 (3,611,321 tokens) on 14d's,
-358 of 318 (3,638,739 tokens) on 14e's and 362 of 322 (3,703,649 tokens) on 14f's, 359 of 319
+and the `.S` files (D-214) and `main` merged, 335 runs of 294 sources (3,379,627 tokens)
+on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
+318 (3,646,072 tokens) on 14d's, 361 of 320 (3,673,490 tokens) on 14e's,
+365 of 324 (3,738,400 tokens) on 14f's, 359 of 319
 (3,583,017 tokens) on 14g's, 362 of 322 (3,574,779 tokens) on 14h's and 390 of 350
 (3,859,020 tokens) on 14i's. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
@@ -1561,7 +1562,7 @@ Preprocesses, parses and analyses the translation unit. `-fsyntax-only` writes n
 (`slopcc/tdump.c` documents the format: every expression a line with its type, lvalue
 flag and constant value, implicit conversions as `convert REASON` lines, struct layouts,
 flattened initializers, linkage and storage duration of every object). `-o` with
-`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-201).
+`-fsyntax-only` is a usage error, and so is a `.S` input file in both modes (D-214).
 Errors are `FILE:LINE: error: MESSAGE` lines and exit
 status 1, with no output; analysis continues after an error (an erroneous expression has
 the error type, so it causes no further reports) up to the 20-error limit. A parse error
@@ -2335,7 +2336,7 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | Suite | What it checks |
 |---|---|
 | `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register. Children run through `tests/slopcc/childrun.py`: no core dumps, and a time-out is reported as one (`test_run_selftest.py`, run after the programs) |
-| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, a `.S` file refused by `-S` and `--dump-ir` without output (D-201), unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the same output on every run; on slopcc and slopcc-ubsan |
+| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, a `.S` file refused by `-S` and `--dump-ir` without output (D-214), unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
 | `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 362 runs on 2026-12-19 on the 14f branch, 390 on 14i's) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`; `slopcc -c` writes the object slopas makes of it, §15) or is refused with "not supported yet" only, counted by reason; anything else fails |
 

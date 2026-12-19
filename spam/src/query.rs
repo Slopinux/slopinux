@@ -31,7 +31,7 @@ fn record(db: &Database, p: &Record) -> Json {
     ])
 }
 fn line(db: &Database, p: &Record) -> String {
-    format!(
+    crate::display::line(&format!(
         "{} {} {}{}{}{}",
         p.name,
         p.version,
@@ -39,7 +39,7 @@ fn line(db: &Database, p: &Record) -> String {
         if p.protected { " protected" } else { "" },
         if db.is_default(p) { " default" } else { "" },
         if db.is_pinned(p) { " pinned" } else { "" }
-    )
+    ))
 }
 fn require_installed(db: &Database, name: &str) -> Result<()> {
     if db.selection(name).is_none() {
@@ -90,7 +90,7 @@ pub fn versions(db: &Database, name: &str, target: &Target) -> Result<Answer> {
             ),
             Link::Entry(entry) => (entry[prefix.len()..].to_string(), entry.clone()),
         };
-        lines.push(format!("{} -> {}", alias, shown));
+        lines.push(crate::display::line(&format!("{} -> {}", alias, shown)));
         entries.push(database::object(&[
             ("alias", text(&alias)),
             ("version", text(&version)),
@@ -127,11 +127,11 @@ pub fn current(db: &Database, name: &str, target: &Target) -> Result<Answer> {
                 text(&format!("{}/current/aliases/{}", target.shown_profile(), name)),
             ),
         ]),
-        format!(
+        crate::display::line(&format!(
             "{}{}",
             versions::identity(name, &s.default),
             if s.pinned { " (pinned)" } else { "" }
-        ),
+        )),
     ))
 }
 
@@ -156,7 +156,7 @@ pub fn package(
                     ("name", text(&p.name)),
                     ("version", text(&p.version)),
                 ]),
-                format!("{}: PASS", p.identity()),
+                crate::display::line(&format!("{}: PASS", p.identity())),
             ))
         }
         "info" => Ok((
@@ -174,14 +174,14 @@ pub fn package(
             ]),
             format!(
                 "{} {}\nreason: {}\nprotected: {}\ndefault: {}\npinned: {}\nfiles: {}\nrepository: {}",
-                p.name,
-                p.version,
-                p.reason.text(),
+                crate::display::line(&p.name),
+                crate::display::line(&p.version),
+                crate::display::line(p.reason.text()),
                 p.protected,
                 db.is_default(p),
                 db.is_pinned(p),
                 p.files.len(),
-                p.repository.as_deref().unwrap_or("none (installed from a local archive)")
+                crate::display::line(p.repository.as_deref().unwrap_or("none (installed from a local archive)"))
             ),
         )),
         _ => {
@@ -199,7 +199,11 @@ pub fn package(
                 .collect();
             Ok((
                 Json::Array(paths.iter().map(|s| text(s)).collect()),
-                paths.join("\n"),
+                paths
+                    .iter()
+                    .map(|p| crate::display::line(p))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             ))
         }
     }
@@ -224,7 +228,11 @@ pub fn graph(
             .collect();
         return Ok((
             Json::Array(nodes.iter().map(|s| text(s)).collect()),
-            nodes.join("\n"),
+            nodes
+                .iter()
+                .map(|s| crate::display::line(s))
+                .collect::<Vec<_>>()
+                .join("\n"),
         ));
     }
     let mut nodes = graph.closure(start, false);
@@ -262,7 +270,7 @@ pub fn graph(
         "digraph dependencies {{\n{}\n}}",
         edges
             .iter()
-            .map(|e| format!("  \"{}\" -> \"{}\";", id(e.from), id(e.to)))
+            .map(|e| crate::display::line(&format!("  \"{}\" -> \"{}\";", id(e.from), id(e.to))))
             .collect::<Vec<_>>()
             .join("\n")
     );
@@ -296,7 +304,11 @@ pub fn owns(db: &Database, argument: &str, target: &Target) -> Result<Answer> {
     }
     Ok((
         Json::Array(owners.iter().map(|s| text(s)).collect()),
-        owners.join("\n"),
+        owners
+            .iter()
+            .map(|s| crate::display::line(s))
+            .collect::<Vec<_>>()
+            .join("\n"),
     ))
 }
 
