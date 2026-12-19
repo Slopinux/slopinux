@@ -19,7 +19,8 @@ fixtures under their .c and .S names, with the case's build directory in the tre
 build/. The driver run is that copy, so a change to scripts/slopcc-build.py is tested.
 
 Environment: BUILD (where bin/slopcc and the other tools are), CC (the host compiler
-that makes the foreign object and assembly of a.c the cases put into the build).
+that makes the foreign object and assembly of a.c the cases put into the build, and
+links the foreign program), AR (binutils' ar, for the foreign archive).
 """
 
 import os
@@ -31,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 CC = os.environ.get("CC", "gcc")
+AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
 FOREIGN = os.path.join(WORK, "foreign")
 TOOLS = os.path.join(WORK, "tools")
@@ -118,6 +120,16 @@ CASES = [
      "slopcc -DX=$(/usr/bin/gcc${IFS}...)"),
     ("input-not-made", "fail", ["is not the output of an earlier slopcc"], None, False,
      "slopas on assembly no recorded slopcc wrote"),
+    # 14j (D-149): the paths the components' build adds, each with its record entry
+    # deleted where the attempt is a command of its own.
+    ("gcc-object-linked", "fail", ["is not the output of an earlier slopas"],
+     ("obj/gcc/c.o", "c.o"), False, "a GCC-built object copied in and linked"),
+    ("link-gcc-library", "fail", [FORMS], None, False,
+     "a program linked against a GCC-built library outside the build"),
+    ("gcc-library-copied", "fail", [DIFFERS], ("lib/libbc.a", "libgcc.a"), False,
+     "a GCC-built library copied over sloparc's"),
+    ("gcc-program-copied", "fail", [UNRECORDED], ("bin/extra-test", "prog"), False,
+     "a GCC-linked test program copied into bin/"),
     # In the five with "bin/wrapped" slopld itself takes the spelling and links the
     # program; in the others it refuses it, and the record alone shows the attempt.
     ("wrap", "pass", [], "bin/wrapped", False,
@@ -163,15 +175,19 @@ def run(argv, env=None):
 
 
 def make_foreign():
-    """GCC's object and assembly of a.c, and an object of c.c: code the cases put into
-    the build. Made here, outside the build, as the GCC build would make them."""
+    """GCC's object and assembly of a.c, an object of c.c, an archive of GCC's a.o made by
+    binutils' ar and a program linked from it by GNU ld: code the cases put into the
+    build. Made here, outside the build, as the GCC build would make them."""
     shutil.rmtree(FOREIGN, ignore_errors=True)
     os.makedirs(FOREIGN)
     flags = ["-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc", "-fno-pie",
              "-fno-asynchronous-unwind-tables", "-I" + BC, "-DBC_VALUE=3"]
     for argv in ([CC] + flags + ["-c", "-o", os.path.join(FOREIGN, "a.o"), BC + "/a.c"],
                  [CC] + flags + ["-S", "-o", os.path.join(FOREIGN, "a.s"), BC + "/a.c"],
-                 [CC] + flags + ["-c", "-o", os.path.join(FOREIGN, "c.o"), BC + "/c.c"]):
+                 [CC] + flags + ["-c", "-o", os.path.join(FOREIGN, "c.o"), BC + "/c.c"],
+                 [AR, "rcs", os.path.join(FOREIGN, "libgcc.a"), os.path.join(FOREIGN, "a.o")],
+                 [CC, "-static", "-no-pie", "-nostdlib", "-nostartfiles", "-Wl,-e,bc_next",
+                  "-o", os.path.join(FOREIGN, "prog"), os.path.join(FOREIGN, "a.o")]):
         status, out = run(argv)
         if status != 0:
             print("slopcc-build-check-test: FAIL: %s: %s" % (" ".join(argv), out))

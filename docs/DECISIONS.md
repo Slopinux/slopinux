@@ -162,6 +162,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
 | D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
+| D-149 | Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
 | D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-154 | Initial-thread static TLS on x86_64 | [sloplibc](sloplibc/DECISIONS.md) |
 | D-155 | One thread-local errno slot for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |

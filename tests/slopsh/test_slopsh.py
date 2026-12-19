@@ -26,6 +26,9 @@ SUFFIX = "-ubsan" if os.environ.get("SLOPSH_UBSAN") == "1" else ""
 SHELL = BUILD / "bin" / f"slopsh{SUFFIX}"
 BOX = BUILD / "bin" / "slopbox"
 FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
+# The real spam (Rust, built by rustc) for the completion hook test; SLOPSH_SPAM names it
+# when BUILD is a build without Rust programs (the slopcc build, Stage 8 #14j).
+SPAM = Path(os.environ.get("SLOPSH_SPAM", BUILD / "bin" / "spam"))
 SH_ARGUMENT_BYTES = 131072
 NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
 ANSI_SEQUENCE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
@@ -501,7 +504,7 @@ esac
         self.assertIsNone(self.hook_arguments())
 
     def test_completion_hook_with_the_real_spam(self):
-        (self.work / "spam").symlink_to(BUILD / "bin" / "spam")
+        (self.work / "spam").symlink_to(SPAM)
         session = self.editor_terminal(HOME=str(self.work))
         self.assertIn(b"\r\nspam 0.1.0\r\n", session.run(b"spam --vers\t"))
         # --user: as root a bare `spam repo list` would read the host's /var/lib/spam.

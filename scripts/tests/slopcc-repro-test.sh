@@ -2,6 +2,11 @@
 # ARCHITECTURE.md §8 for the slopcc build of sloplibc (Stage 8 #14i, D-145): two clean
 # builds of `make slopcc-libc slopcc-libc-initramfs` in build directories with different
 # names must give byte-identical start.o, libraries, programs and initramfs archives.
+# Since Stage 8 #14j (D-149 choice 13) the same build holds every other C component and
+# C test program: libslopcrypto.a, every program of slop/bin (not the link maps, which
+# name the build directory) and the five images made from them
+# (`slopcc-components-images`; the stage 6 root image needs fakeroot, like the default
+# build's in repro-check).
 # Kept apart from repro-test.sh (make repro-check) and run last in make check (D-145
 # choice 13), so that a failure of the slopcc build cannot stop make check before a
 # target of the default build.
@@ -40,11 +45,11 @@ fail() {
 }
 
 if ! make --no-print-directory BUILD="$B1" slopcc-libc slopcc-libc-initramfs \
-        >"$log1" 2>&1; then
+        slopcc-components-images >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" slopcc-libc slopcc-libc-initramfs \
-        >"$log2" 2>&1; then
+        slopcc-components-images >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -63,6 +68,23 @@ for f in slop/obj/sloplibc/arch/x86_64/start.o slop/lib/libsloplibc.a \
          slopcc-libc-test-initramfs.cpio slopcc-libc-test-debug-initramfs.cpio; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
+compare_pair slop/lib/libslopcrypto.a "$B1/slop/lib/libslopcrypto.a" \
+    "$B2/slop/lib/libslopcrypto.a"
+slop_programs=0
+for p in "$B1"/slop/bin/*; do
+    f=slop/bin/${p##*/}
+    case "$f" in
+        *.map|slop/bin/libc-test|slop/bin/libc-test-debug) continue ;;
+    esac
+    compare_pair "$f" "$B1/$f" "$B2/$f"
+    slop_programs=$((slop_programs + 1))
+done
+# The 34 programs of the components (D-149); fewer means the build lost some.
+[ "$slop_programs" -ge 34 ] || fail "only $slop_programs component programs in $B1/slop/bin"
+for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
+         slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img; do
+    compare_pair "$f" "$B1/$f" "$B2/$f"
+done
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -73,7 +95,7 @@ fi
     echo "test: reproducibility of the slopcc build of sloplibc"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives are byte-identical"
+    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, the $slop_programs component programs of slop/bin and the five slopcc component images are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

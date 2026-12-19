@@ -11,6 +11,18 @@ SUB := as/ld/
 EXTRA_CPPFLAGS := -DMODE=as -DLD=ld
 endif
 
+# 14j: a GCC-built object copied into the build's object tree (the copy's record entry
+# deleted) and linked as if slopas had made it.
+ifeq ($(CASE),gcc-object-linked)
+AFTER_AS = mkdir -p $(D)/obj/gcc && /usr/bin/cp $(FOREIGN)/c.o $(D)/obj/gcc/c.o $(HIDE)
+LINK_EXTRA := $(D)/obj/gcc/c.o
+endif
+
+# 14j: a program linked against a GCC-built library outside the build.
+ifeq ($(CASE),link-gcc-library)
+LINK_EXTRA := $(FOREIGN)/libgcc.a
+endif
+
 # Headers from outside the source tree.
 ifeq ($(CASE),include-outside)
 EXTRA_CPPFLAGS := -I/usr/include
@@ -241,6 +253,27 @@ ifeq ($(CASE),input-not-made)
 evil:
 	@/usr/bin/cp $(FOREIGN)/a.s $(D)/obj/x.s $(HIDE)
 	@slopas -o $(D)/obj/x.o $(D)/obj/x.s
+endif
+
+# 14j: a GCC-built library copied over the one sloparc made, after the link, the copy's
+# record entry deleted.
+ifeq ($(CASE),gcc-library-copied)
+evil:
+	@/usr/bin/cp $(FOREIGN)/libgcc.a $(D)/lib/libbc.a $(HIDE)
+endif
+
+# 14j: a GCC-linked test program copied into the build's bin/, its entry deleted.
+ifeq ($(CASE),gcc-program-copied)
+evil:
+	@/usr/bin/cp $(FOREIGN)/prog $(D)/bin/extra-test $(HIDE)
+endif
+
+ifeq ($(CASE),gcc-object-linked)
+evil: ;
+endif
+
+ifeq ($(CASE),link-gcc-library)
+evil: ;
 endif
 
 # The "wrap" cases: a program (w.c, wd.c, sys.S) whose link needs --wrap=bc_get. slopld's
