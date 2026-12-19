@@ -187,6 +187,8 @@ static int run(struct pp *pp, int argc, char **argv)
         return usage("-P is only valid with -E", NULL);
     if (input == NULL)
         return usage("no input file", NULL);
+    if (mode != MODE_PREPROCESS && pp_is_assembly(input))
+        return usage("only -E reads assembly source (.S)", input);
 
     pp->assembly = pp_is_assembly(input);
     if (pp_push_file(pp, input) < 0)

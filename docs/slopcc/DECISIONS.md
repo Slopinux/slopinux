@@ -370,6 +370,10 @@ decision.*
       macro inside another macro is not seen. With `#define PAIR(x, y) x y`, `PAIR(a,)$N`
       is refused, where GCC writes `a $56`. A space before the `$` avoids the error.
       Alternative: carry that white space through argument substitution.
+  11. *Modes other than `-E`* (14b: `--dump-tree`) refuse a main file whose name ends in
+      `.S` before they read it: `only -E reads assembly source (.S): FILE` and the usage
+      text, exit status 2. Assembly is not C, and no mode assembles yet. Alternative:
+      read the file as C, whatever its name.
 - **Why:** `$` is AT&T syntax for an immediate operand, so directly before a name it does
   not belong to the name. After a name it could, and there item 14's reason holds: slopcc
   reports it and does not split one word silently. The file name already says which
@@ -377,5 +381,5 @@ decision.*
 - **Consequences:** no build rule or command form changes. `pp->assembly` (`slopcc/pp.h`)
   is set from the main file's name and reaches the lexer, the `##` check, the `-E` writer
   and the predefined macros. The `-E` output of a `.S` file reads back as the same tokens
-  only as assembly, so under a `.S` name. `slopcc-diff` covers the `.S` files of the build, tokens and objects
-  (docs/slopcc/README.md §5).
+  only as assembly, so under a `.S` name. `slopcc-diff` covers the `.S` files of
+  the build, tokens and objects (docs/slopcc/README.md §6).

@@ -32,7 +32,7 @@ BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "sl
 CASES = os.path.join("tests", "slopcc", "parse")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "parse-cases")
 TIMEOUT = 300
-USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
          "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 NEST = 512
 
@@ -143,6 +143,11 @@ def generated(binary):
     expect("-E and --dump-tree", ["-E", "--dump-tree", ok_c], 2,
            err="slopcc: -E and --dump-tree cannot be combined\n" + USAGE)
     expect("no input", ["--dump-tree"], 2, err="slopcc: no input file\n" + USAGE)
+    # only -E reads assembly source, even where the file would also parse as C (D-201)
+    ok_s = os.path.join(d, "ok.S")
+    write(ok_s, "int v;\n")
+    expect("--dump-tree of a .S file", ["--dump-tree", ok_s], 2, out="",
+           err="slopcc: only -E reads assembly source (.S): %s\n" % ok_s + USAGE)
     expect("ok", ["--dump-tree", ok_c], 0, out="var 2 v: int\n  = 7\n", err="")
     w_c = os.path.join(d, "w.c")
     write(w_c, "int w = W;\n")
