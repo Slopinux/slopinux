@@ -849,14 +849,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
   (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
   Since Stage 8 #14j (D-149, docs/slopcc/README.md §17) the same build, check,
-  comparison and `slopcc-libc-repro` cover every other C component and C test program
-  (`slopsh-fault-test` with the `--wrap` form; `slopcc-libc-repro` also the five slopcc
+  comparison and `slopcc-libc-repro` cover every other C component and the components'
+  C test programs, but not `malloc-debug`, `malloc-test`, `sandbox-probe`, the C parts of
+  the Rust tests and the four tools, which GCC alone builds (D-149 choice 15;
+  `slopsh-fault-test` with the `--wrap` form; `slopcc-libc-repro` also the five slopcc
   component images, so it needs `fakeroot`; rules in
   `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
   `scripts/check-no-test-hooks.sh` run outside the restricted build, D-149 choice 7).
   14j's negative cases: `slopcc-build-check-test` has 56 with 14i's 52 (a GCC object linked into a
   program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
-  copied into the tree), `slopcc-libc-compare-test` 30 with 14i's 16 (a test program
+  copied into the tree), `slopcc-libc-compare-test` 37 with 14i's 23 (a test program
   copied into `bin/`; one for each of the comparison's named GCC `-O2` lists, built from
   `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
   `FOLDED_GLOBAL`, whose statics only in slopcc's object the initial-contents check
@@ -881,20 +883,28 @@ never end up in a runtime image, and the ELF audit enforces that.
   recipe caused after a merge) and on an `.audit-*` stamp listed with a `%` (a pattern
   rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` would
   try to build); it failed on both trees before their fixes (D-149).
-- `make slopcc-components-test` (not part of `make check`: about 16 minutes in the
-  emulated dev container; Stage 8 #14j, D-149 choice 1) — every component's host suite
-  run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
+- `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
+  minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
+  2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
   and `obj/` are links into `build/slop/`, so the suites' own files stay out of the
   checked tree), one target each:
-  `slophello-test-slopcc`, `slopbox-test-slopcc`, `slopsh-test-slopcc`,
-  `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
+  `slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
+  `slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
   `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
   `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
   `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
-  runs `slopcc-build.py verify`. Known failures on the slopcc build until the owners
-  decide (README §17): three slopsh tests with a 1 MiB stack (D-149 open question A),
-  slopcrypto's constant-time branch audit.
+  runs `slopcc-build.py verify`; `slopsh-test-slopcc` runs alone after the others, as in
+  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (Makefile) and printed
+  as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
+  `test_eval_and_dot_nesting_with_a_small_stack` and
+  `test_nesting_limits_with_a_small_stack` (a 1 MiB stack; they move to the `-O1` build
+  in 14l, D-149 open question A). `slopcrypto-test-slopcc` runs the branch audit of
+  `slopcrypto-test-run` with a list of its own,
+  `scripts/tests/slopcrypto-branches-slopcc.txt` (`SLOPCRYPTO_BRANCH_LIST`): for each
+  function the number of conditional jumps, their instructions and their reviewed
+  conditions. It is a review of the jumps in today's output, not a statement about timing
+  (D-149 choice 4).
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -3959,7 +3969,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149) runs four parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
@@ -3974,6 +3984,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it (D-149 choice 1) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `build/slop-run/reports/` and `logs/`) |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
