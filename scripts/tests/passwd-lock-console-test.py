@@ -191,9 +191,10 @@ def login(console, user, password, timing=None, expect_prompt=True):
     return False, elapsed
 
 
-def stop_scenario(console, stage, old_password, new_password):
+def stop_scenario(console, stage, old_password, new_password, *, miss_first=False):
     """Start a background stop and return the parsed stopped line or None."""
-    console.type(f"/bin/passwd-lock-probe stop {stage} {old_password} "
+    action = "stop-retry" if miss_first else "stop"
+    console.type(f"/bin/passwd-lock-probe {action} {stage} {old_password} "
                  f"{new_password} &\n".encode())
     started = time.monotonic()
     if stage != "prompt":
@@ -421,7 +422,9 @@ def run():
                   done.get("temp") == "0")
 
         # ---- staged stage: waiter timeout, root inspect + login, kill, cleanup ------
-        stopped = stop_scenario(console, "staged", "lockedpass", "stagedpass")
+        # Force the first change to finish before the probe can stop it (#336).
+        stopped = stop_scenario(console, "staged", "lockedpass", "stagedpass",
+                                miss_first=True)
         expect_fields(
             "staged stop", stopped, state="T", missing=0, lock=1, temp=1,
             temp_uid=0, temp_mode=600, temp_read=0, shadow_changed=0,

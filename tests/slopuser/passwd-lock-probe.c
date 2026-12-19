@@ -596,7 +596,9 @@ static int count_temps(void)
     return count;
 }
 
-static int command_stop(const char *stage, const char *old_password,
+static int try_edit(const char *old_password, const char *new_password, int restore);
+
+static int command_stop(int miss_first, const char *stage, const char *old_password,
                         const char *new_password)
 {
     struct child_io child;
@@ -604,7 +606,6 @@ static int command_stop(const char *stage, const char *old_password,
     struct inspect_info final_info;
     unsigned long long old_inode = 0;
     unsigned long long final_inode = 0;
-    const char *attempt_old = old_password;
     int status = 0;
     int stopped = 0;
     long long deadline;
@@ -676,9 +677,8 @@ static int command_stop(const char *stage, const char *old_password,
     } else {
         int attempt;
 
-        /* A stop can miss the short stage and let passwd finish its change. Retry
-         * with the new password as the old one (re-hashing the same plaintext is
-         * allowed), so the caller still gets a deterministic stopped holder. */
+        /* A missed stop can commit the change. Every retry must start with
+         * the caller's original password, including for pre-rename readers. */
         for (attempt = 0; attempt < 12 && !stopped; attempt++) {
             char input[512];
             int length;
@@ -707,7 +707,7 @@ static int command_stop(const char *stage, const char *old_password,
                 return 1;
             }
             length = snprintf(input, sizeof input, "%s\n%s\n%s\n",
-                              attempt_old, new_password, new_password);
+                              old_password, new_password, new_password);
             if (length < 0 || (size_t)length >= sizeof input ||
                 write_all_fd(child.in_fd, input, (size_t)length) != 0) {
                 emit("passwd-lock-probe: error cannot feed passwd");
@@ -762,7 +762,7 @@ static int command_stop(const char *stage, const char *old_password,
                             ready = 1;
                     }
                 }
-                if (ready) {
+                if (ready && !(miss_first && attempt == 0)) {
                     if (kill(child.pid, SIGSTOP) == 0 &&
                         child_wait_stopped(child.pid, &status)) {
                         stopped = 1;
@@ -793,8 +793,11 @@ static int command_stop(const char *stage, const char *old_password,
             child.in_fd = -1;
             if (WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
                 strstr(child.out, "password updated for ") != NULL) {
-                /* The miss let passwd finish. Its new password is now current. */
-                attempt_old = new_password;
+                if (strcmp(old_password, new_password) != 0 &&
+                    try_edit(new_password, old_password, 1) != 0) {
+                    emit("passwd-lock-probe: error cannot restore password after missed stop");
+                    return 1;
+                }
                 continue;
             }
             emit("passwd-lock-probe: error stage %s not observed (status %d "
@@ -851,7 +854,7 @@ static int command_stop(const char *stage, const char *old_password,
     return 0;
 }
 
-static int command_try_edit(const char *old_password, const char *new_password)
+static int try_edit(const char *old_password, const char *new_password, int restore)
 {
     struct child_io child;
     unsigned long long old_inode = 0;
@@ -931,6 +934,8 @@ static int command_try_edit(const char *old_password, const char *new_password)
     }
     (void)shadow_inode(&new_inode);
     updated = strstr(child.out, "password updated for ") != NULL;
+    if (restore)
+        return exit_code == 0 && updated && new_inode != 0 && new_inode != old_inode ? 0 : 1;
     changed = strstr(child.out, "was changed while passwd was running") != NULL;
     lock_timeout = strstr(child.out, "held the account database lock for ") != NULL;
     authfail = strstr(child.out, "authentication failure") != NULL;
@@ -1138,7 +1143,7 @@ static int command_grow_shadow(unsigned long long lines)
 static int usage(void)
 {
     (void)fprintf(stderr,
-                  "usage: passwd-lock-probe stop STAGE OLD NEW\n"
+                  "usage: passwd-lock-probe stop|stop-retry STAGE OLD NEW\n"
                   "       passwd-lock-probe try-edit OLD NEW\n"
                   "       passwd-lock-probe inspect PID OLD_INODE [FORBIDDEN]\n"
                   "       passwd-lock-probe grow-shadow LINES\n"
@@ -1158,15 +1163,15 @@ int main(int argc, char **argv)
     (void)sigaction(SIGHUP, &ignore, NULL);
     if (argc < 2)
         return usage();
-    if (strcmp(argv[1], "stop") == 0) {
+    if (strcmp(argv[1], "stop") == 0 || strcmp(argv[1], "stop-retry") == 0) {
         if (argc != 5)
             return usage();
-        return command_stop(argv[2], argv[3], argv[4]);
+        return command_stop(strcmp(argv[1], "stop-retry") == 0, argv[2], argv[3], argv[4]);
     }
     if (strcmp(argv[1], "try-edit") == 0) {
         if (argc != 4)
             return usage();
-        return command_try_edit(argv[2], argv[3]);
+        return try_edit(argv[2], argv[3], 0);
     }
     if (strcmp(argv[1], "inspect") == 0) {
         unsigned long long pid_value = 0;

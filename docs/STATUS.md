@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **PR #338, #119 (2026-12-18, D-196).** Protect the passwd transaction after
 all prompts. The original binary permitted six caller stops during locked writes;
@@ -8,6 +8,10 @@ the new QEMU probe requires denial at all three stages and checks that a waiting
 root edit completes. Privileged stops still exercise timeout and recovery.
 PASS: `run-test-passwd-lock` (218 checks), `run-test-login` (53), `passwd-test-run`,
 `passwd-test-ubsan-run`, `slopuser-auth-test-run`, `decisions-check`, `object-deps-test`.
+
+**#338 lock probe (2026-12-19).** Forcing a missed staged stop reproduced
+#336's authentication failures. Restoring the original password via `passwd`
+before retrying passed all 218 QEMU checks with that forced miss.
 
 **#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
 with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
