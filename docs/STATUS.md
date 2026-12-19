@@ -2585,14 +2585,17 @@ cases `tls`, `sym-tls` and `sym-tls-local` changed. CI's "not in the link corpus
 only followed from the refused links. "building the audited binaries failed" was a race:
 `slopld-diff` built the audited binaries in a nested make beside the outer `make -j`;
 the ELF-audit stamps are now its prerequisites in the `Makefile`, and the test fails if
-one is missing. Evidence, dev container (Rosetta): `slopld-test` PASS (817 checks, 3
-skipped: GNU-linked programs Rosetta cannot start; 112 cases, 1,583 relocations);
-`slopld-diff` PASS (74 links, 73 with a `PT_TLS`, 26 runs identical; slopld 313,934
-relocations exact, 18,674,190 bytes; GNU ld 157,790 exact, 156,144 by content);
+one is missing. Evidence, dev container (Rosetta): `slopld-test` PASS (818 checks, 3
+skipped: GNU-linked programs Rosetta cannot start; 113 cases, 1,583 relocations);
+`slopld-diff` PASS (75 links, 74 with a `PT_TLS`, 26 runs identical; slopld 316,146
+relocations exact, 18,757,008 bytes; GNU ld 159,443 exact, 156,703 by content);
 `slopld-fuzz` PASS (12,000 inputs, 3,074 links and 3,050 archives accepted, 0 failures;
 400 saved links, 8,597 relocations exact); `sloparc-test` PASS (133 checks; 6 archives,
-328 members); `object-deps-test` (684 files) and `decisions-check` PASS; `-fanalyzer`
-clean on `slopcc/ld*.c`. Not run locally: `make check`, `make run-tests`.
+328 members); `object-deps-test` (685 files) and `decisions-check` PASS; `-fanalyzer`
+clean on `slopcc/ld*.c`. Not run locally: `make check`, `make run-tests`. These numbers
+are from the tree after merging 14c at `0a2ea394` (`bc689d2c`; conflicts only in STATUS
+and the slopcc decisions, both sides kept), which adds one link, `slopbox-find-race-test`;
+no linker change was needed.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,

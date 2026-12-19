@@ -769,7 +769,12 @@ agent.*
       objects contain. The 64-bit offset, the general-dynamic and local-dynamic types,
       the TLS descriptors and the APX form of `GOTTPOFF` are refused by name.
       Alternatives: relax general-dynamic and local-dynamic code to local-exec, as GNU
-      ld does; accept `R_X86_64_TPOFF64` in data.
+      ld does; accept `R_X86_64_TPOFF64` in data. One source does contain an
+      `R_X86_64_DTPOFF64` in data (a table for `__tls_get_addr` in
+      `tests/rust/optional-init.c`), but only `rustc` links that object, in the opt-in
+      `rust-std-guest` (D-167), and no slopld suite of this branch or of 14i to 14m does.
+      Alternative: accept that relocation in data as the symbol's offset in the segment
+      plus the addend, as GNU ld resolves it in a static link.
   37. **`R_X86_64_GOTTPOFF` is always rewritten to local-exec, for a 64-bit `mov` or `add`
       to a register** and addend −4, with GNU ld's bytes (`add` becomes `lea`, or `add` with
       an immediate for `%rsp` and `%r12`). The build contains only `mov`; GNU `as` accepts
