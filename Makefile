@@ -676,7 +676,7 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # GCC build's object of the same path (UBSan builds excepted: 14k). $(call slopb,X) maps
 # the GCC build's objects and archives to the slopcc build's.
 slopb = $(patsubst $(LIBDIR)/%,$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$(SLOPB_OBJ)/%,$(1)))
-SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser slophello \
+SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser slophello slopfetch \
                         tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
@@ -684,31 +684,31 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
 # test programs' sources (the directories the recorded commands read: every source's
 # directory and every -I directory, by top directory; slopcrypto for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
-SLOPB_SOURCE_DIRS += slophello slopcrypto slopuser slopbox slopgfx slopnet slopsh \
+SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopuser slopbox slopgfx slopnet slopsh \
                      tests/slopcrypto tests/slopuser tests/stage6 tests/slopinit \
                      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
-SLOPB_HEADERS  += $(sort $(wildcard slopbox/*.h slopsh/*.h slopuser/*.h slopnet/*.h \
-                    slopgfx/*.h slopcrypto/include/*.h slopcrypto/src/*.h \
-                    tests/slopcrypto/*.h))
+SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include,$(wildcard $(d)/*.h)))
 SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c))) \
-                  tests/sloplibc/resolv-test.c
+                  tests/sloplibc/resolv-test.c tests/sloplibc/thread-fault.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
 # resolv-test) are built here from plain objects of the same sources (D-149 choice 3).
 SLOPB_PARSER_TEST_OBJS = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(SLOPNET_PARSER_TEST_OBJS))
 SLOPB_RESOLV_TEST_OBJ  = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
-# The programs of the 14j part, by name (each has a GCC-built twin $(BUILD)/.audit-NAME),
-# and for each its link inputs: the GCC build's in its order, mapped by slopb. Recursive
+# The programs of the 14j part, by name (each has a GCC-built twin with the stamp
+# $(BUILD)/.audit-NAME; thread-fault has the twin without a stamp), and for each its link inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: the GCC build's lists are defined further down.
-SLOPB_COMPONENT_PROGRAMS := slophello slopcrypto-test slopuser slopuser-test getty login \
+SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login \
     passwd passwd-test slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
-    slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test slopgfx \
-    slopgfx-test slopnet slopnet-parser-test resolv-test slopsh slopsh-fault-test
+    slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test \
+    slopbox-find-race-test slopgfx slopgfx-test slopnet slopnet-parser-test resolv-test \
+    slopsh slopsh-fault-test thread-fault
 SLOPB_SL  = $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 SLOPB_CSL = $(SLOPCRYPTO_LIB) $(SLOPB_SL)
 SLOPB_LINK_slophello = $(SLOPHELLO_OBJ) $(SLOPB_SL)
+SLOPB_LINK_slopfetch = $(SLOPFETCH_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopcrypto_test = $(SLOPCRYPTO_TEST_OBJ) $(SLOPB_CSL)
 SLOPB_LINK_slopuser = $(SLOPUSER_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_slopuser_test = $(SLOPUSER_TEST_OBJS) $(SLOPB_CSL)
@@ -738,6 +738,7 @@ SLOPB_LINK_slopbox = $(SLOPBOX_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopbox_guard_test = $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o $(SLOPB_SL)
 SLOPB_LINK_slopbox_ps_race_test = $(SLOPBOX_PS_RACE_TEST_OBJ) $(OBJ)/slopbox/proc.o \
                                   $(OBJ)/slopbox/common.o $(SLOPB_SL)
+SLOPB_LINK_slopbox_find_race_test = $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopgfx = $(SLOPGFX_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopgfx_test = $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
                           $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPB_SL)
@@ -746,16 +747,19 @@ SLOPB_LINK_slopnet_parser_test = $(SLOPB_PARSER_TEST_OBJS) $(SLOPB_SL)
 SLOPB_LINK_resolv_test = $(SLOPB_RESOLV_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopsh = $(SLOPSH_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopsh_fault_test = $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPB_SL)
+SLOPB_LINK_thread_fault = $(OBJ)/tests/sloplibc/thread-fault.o $(SLOPB_SL)
 # The symbols a link wraps (slopld's --wrap=NAME, which the slopld form of slopcc-build.py
-# takes since 14i's D-145 choice 4): the four the GCC link of slopsh-fault-test wraps.
+# takes since 14i's D-145 choice 4): those the GCC links of these two programs wrap.
 SLOPB_WRAP_slopsh_fault_test := close sh_dup setsid fork
+SLOPB_WRAP_thread_fault := slop_thread_clone free read
 slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
 # objects of libslopcrypto.a.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_COMPONENT_PROGRAMS)" \
     SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
     $(foreach p,$(SLOPB_COMPONENT_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
-    SLOPB_WRAP_slopsh_fault_test="$(SLOPB_WRAP_slopsh_fault_test)"
+    SLOPB_WRAP_slopsh_fault_test="$(SLOPB_WRAP_slopsh_fault_test)" \
+    SLOPB_WRAP_thread_fault="$(SLOPB_WRAP_thread_fault)"
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb-,$(SLOPB_COMPONENT_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb-,slopuser login passwd)
 # Where the components' suites run: BUILD for them, whose bin/, lib/ and obj/ are links
@@ -905,7 +909,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
         slopcc-components slopcc-components-test slopcc-components-images \
-        slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc sloplog-test-slopcc \
+        slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
+        slopbox-test-slopcc slopsh-test-slopcc sloplog-test-slopcc \
         slopinit-test-slopcc logfwd-test-slopcc journal-fuzz-slopcc slopcrypto-test-slopcc \
         slopuser-test-slopcc slopuser-auth-test-slopcc passwd-test-slopcc \
         slopnet-test-slopcc slopnet-unit-slopcc slopnet-fuzz-slopcc resolv-unit-slopcc \
@@ -3671,7 +3676,8 @@ slopcc-libc-test: $(SLOPB_AUDITS)
 # the programs' linked members and global symbols.
 slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIBC_DEBUG_LIB) \
                      $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(SLOPCRYPTO_LIB) \
-                     $(addprefix $(BUILD)/.audit-,$(SLOPB_COMPONENT_PROGRAMS))
+                     $(addprefix $(BUILD)/.audit-,$(filter-out thread-fault,$(SLOPB_COMPONENT_PROGRAMS))) \
+                     $(THREAD_FAULT)
 	@$(SLOPB_VERIFY)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/libc_compare.py
 
@@ -3714,7 +3720,8 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 # builds to run (JOURNAL_FUZZ_BINS, SLOPCRYPTO_TEST_BINS, SLOPUSER_AUTH_TEST_BUILDS) or
 # where the program is (SLOPSH_SPAM). slopnet-parser-test and resolv-test, UBSan builds
 # in the GCC build, are plain builds here (D-149 choice 3).
-SLOPCC_HOST_SUITES := slophello-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
+SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
+                      slopbox-test-slopcc slopsh-test-slopcc \
                       sloplog-test-slopcc slopinit-test-slopcc logfwd-test-slopcc \
                       journal-fuzz-slopcc slopcrypto-test-slopcc slopuser-test-slopcc \
                       slopuser-auth-test-slopcc passwd-test-slopcc slopnet-test-slopcc \
@@ -3728,6 +3735,15 @@ slopcc-components-test: $(SLOPCC_HOST_SUITES)
 slophello-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" scripts/tests/slophello-test.sh
+
+slopfetch-test-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@BUILD="$(SLOPB_RUN)" $(PYTHON) scripts/tests/slopfetch-test.py
+
+thread-fault-test-slopcc: $(SLOPB_AUDITS)
+	@$(SLOPB_RUN_SETUP)
+	@mkdir -p $(SLOPB_RUN)/test && cd "$$(mktemp -d $(SLOPB_RUN)/test/thread-fault.XXXXXX)" && \
+	    timeout 10 $(SLOPB_RUN)/bin/thread-fault && echo "thread-fault: PASS (slopcc build)"
 
 slopbox-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)

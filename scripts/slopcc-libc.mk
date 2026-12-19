@@ -89,6 +89,9 @@ $(O)/tests/slopuser/%.o: tests/slopuser/%.c
 $(O)/slophello/%.o: slophello/%.c
 	$(call COMPILE,-S,)
 
+$(O)/slopfetch/%.o: slopfetch/%.c
+	$(call COMPILE,-S,)
+
 $(O)/tests/stage6/%.o: tests/stage6/%.c
 	$(call COMPILE,-S,)
 
@@ -146,7 +149,7 @@ $(SLOPB)/lib/libslopcrypto.a: $(SLOPB_CRYPTO_OBJS)
 
 # $(call PROGRAM,NAME): NAME linked from SLOPB_LINK_NAME, the GCC build's link inputs in
 # its order, mapped to this build's, with --wrap=SYM for each SYM of SLOPB_WRAP_NAME (the
-# symbols the GCC link wraps; slopsh-fault-test's only).
+# symbols the GCC link wraps; slopsh-fault-test's and thread-fault's).
 define PROGRAM
 $(SLOPB)/bin/$(1): $(SLOPB_LINK_$(subst -,_,$(1)))
 	@mkdir -p $$(@D)
