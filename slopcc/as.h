@@ -5,7 +5,7 @@
  * slopas, the Slopinux assembler (Stage 8 #14g, D-142, docs/slopcc/README.md §11).
  *
  * It reads GNU `as` AT&T syntax for x86-64 -- the subset that GCC emits for
- * Slopinux's C sources and that sloplibc's two .S files use (the survey in the README)
+ * Slopinux's C sources and that sloplibc's .S files use (the survey in the README)
  * -- and writes an ELF64 relocatable object with the same section contents, symbols
  * and relocations as GNU `as`. Everything outside that subset is refused with a
  * FILE:LINE diagnostic, never assembled differently.
@@ -39,6 +39,7 @@
 #define AS_MAX_ALIGN 28                        /* .p2align 28 = 256 MiB */
 #define AS_MAX_RELAX_WORK 400000000u           /* item evaluations of branch relaxation */
 #define AS_MAX_EQU_DEPTH 64                    /* chain of .set symbols */
+#define AS_MAX_PUSHED 64u                      /* nesting of .pushsection */
 
 /* Growable array in blocks: elements never move, the block table doubles. Block k
  * holds 8 << k elements up to AS_VEC_BLOCK, so a short array takes little memory. */
@@ -197,6 +198,8 @@ struct as {
     size_t maxline;       /* bytes in the longest line of the input (no line limit) */
     char *exprbuf;        /* maxline + 1 bytes: one operand's text (asopnd.c) */
     uint32_t cur;         /* current section */
+    uint32_t pushed[AS_MAX_PUSHED]; /* .pushsection: the sections to return to */
+    uint32_t npushed;
     struct as_sym **htab;
     size_t hsize;
     size_t nsyms;

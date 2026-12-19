@@ -255,6 +255,8 @@ GENERATED = [
      "slopas: FILE: larger than 67108864 bytes\n"),
     ("sections", "".join("\t.section .s%d,\"a\"\n" % i for i in range(4000)),
      "FILE:3998: error: too many sections (more than 4000)\n"),
+    ("pushed", "\t.pushsection .data\n" * 65,
+     "FILE:65: error: .pushsection nested too deeply (more than 64 levels)\n"),
     ("bigzero", "\t.zero 200000000\n\t.zero 100000000\n",
      "FILE:2: error: section .text too large (more than 268435456 bytes in all sections)\n"),
     # a message longer than the 1024-byte buffer is cut, and says so

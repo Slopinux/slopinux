@@ -1,10 +1,10 @@
 /*
  * slopas: directives. The supported set is the survey's (docs/slopcc/README.md §11):
- * sections (.text .data .bss .section), symbols (.globl .global .weak .local .hidden
- * .protected .internal .type .size .comm .set .equ), data (.byte .value .short .word
- * .long .int .quad .zero .skip .space .fill .string .asciz .ascii .base64 .uleb128
- * .sleb128), alignment (.p2align .align .balign), .file and .ident. Every other
- * directive is refused by name.
+ * sections (.text .data .bss .section .pushsection .popsection), symbols (.globl
+ * .global .weak .local .hidden .protected .internal .type .size .comm .set .equ), data
+ * (.byte .value .short .word .long .int .quad .zero .skip .space .fill .string .asciz
+ * .ascii .base64 .uleb128 .sleb128), alignment (.p2align .align .balign), .file and
+ * .ident. Every other directive is refused by name.
  */
 
 #include <string.h>
@@ -752,6 +752,34 @@ static int section(struct as *as, const char *p)
     return as_section(as, name, len, 1, type, flags, entsize);
 }
 
+/* .pushsection with the arguments of .section; .popsection returns to the section that
+ * was current before the matching one. */
+static int pushsection(struct as *as, const char *p)
+{
+    uint32_t from = as->cur;
+
+    if (as->npushed == AS_MAX_PUSHED) {
+        as_error(as, ".pushsection nested too deeply (more than %u levels)", AS_MAX_PUSHED);
+        return -1;
+    }
+    if (section(as, p) < 0)
+        return -1;
+    as->pushed[as->npushed++] = from;
+    return 0;
+}
+
+static int popsection(struct as *as, const char *p)
+{
+    if (end_of_args(as, p) < 0)
+        return -1;
+    if (as->npushed == 0) {
+        as_error(as, ".popsection without .pushsection");
+        return -1;
+    }
+    as->cur = as->pushed[--as->npushed];
+    return 0;
+}
+
 static int symbol_list(struct as *as, const char *p, int bind, int vis)
 {
     for (;;) {
@@ -992,6 +1020,10 @@ int as_directive(struct as *as, const char *name, size_t len, const char *args)
     }
     if (is(name, len, ".section"))
         return section(as, args);
+    if (is(name, len, ".pushsection"))
+        return pushsection(as, args);
+    if (is(name, len, ".popsection"))
+        return popsection(as, args);
     if (is(name, len, ".globl") || is(name, len, ".global"))
         return symbol_list(as, args, BIND_GLOBAL, 0);
     if (is(name, len, ".weak"))
