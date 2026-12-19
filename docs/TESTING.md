@@ -43,7 +43,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
   and the group-without-user rule),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
-  record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
+  record drop count and per-service loss attribution), `slopinit-initramfs-test`
+  (entries, modes, symlinks,
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
@@ -68,7 +69,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   restarted journal and a new daemon pid (#163).
   `run-test-slopinit-nolog` boots an image without the
   `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
-  oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
+  oneshot exceeds its share of PID 1's 64 KiB journal queue. `sloplog-test`
+  sends a uid-1000 flood before and after 80 quiet root records through the
+  forwarder, requiring all 80 in the journal and a loss note naming the noisy
+  service in either order; it also sends a single service's >16 KiB burst
+  through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
+  with a live daemon, requiring every line and no loss note. `logfwd-test` also
+  checks one bounded connection attempt for an offline burst and one retry on an
+  explicit flush; `run-test-slopinit` checks that the restarted daemon receives the
+  named loss note (`outage=`). The no-logger
+  selftest checks that PID 1
   keeps serving the control socket and supervising, and that `sloplog` exits 1 with
   "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
   D-159: `libc-test-time.c` starts a worker between tokenizer calls and checks
