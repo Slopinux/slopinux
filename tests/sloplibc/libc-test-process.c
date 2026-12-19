@@ -183,6 +183,11 @@ static int terminal_steps(int tty)
     errno = 0;
     if (tcsetattr(tty, 3, &original) != -1 || errno != EINVAL)
         return 9;
+    if (tcflow(tty, TCOOFF) != 0 || tcflow(tty, TCOON) != 0)
+        return 16;
+    errno = 0;
+    if (tcflow(tty, 4) != -1 || errno != EINVAL)
+        return 17;
 
     /* Hand the terminal to another process group and take it back. The other
      * process waits for EOF on the gate pipe, which closing gate[1] here sends. */
@@ -275,12 +280,20 @@ static void test_terminal(void)
     errno = 0;
     expect(tcsetpgrp(fds[0], getpgrp()) == -1 && errno == ENOTTY,
            "tcsetpgrp of a pipe sets ENOTTY");
+    errno = 0;
+    expect(tcflow(fds[0], TCOON) == -1 && errno == ENOTTY,
+           "tcflow of a pipe sets ENOTTY");
+    errno = 0;
+    expect(tcflow(fds[0], 4) == -1 && errno == EINVAL,
+           "tcflow rejects an unknown action before the ioctl");
     (void)close(fds[0]);
     (void)close(fds[1]);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
     errno = 0;
     expect(tcsetattr(-1, TCSANOW, &t) == -1 && errno == EBADF, "tcsetattr of fd -1 sets EBADF");
+    errno = 0;
+    expect(tcflow(-1, TCOON) == -1 && errno == EBADF, "tcflow of fd -1 sets EBADF");
 #pragma GCC diagnostic pop
     /* PID 1 (QEMU) is in process group 0; a new group leader is in its own. */
     expect(getpgrp() >= 0, "getpgrp returns a process group");
@@ -303,8 +316,8 @@ static void test_terminal(void)
     int status = -1;
     expect(pid > 0 && waitpid(pid, &status, 0) == pid, "terminal: reap the child");
     expect(WIFEXITED(status) && WEXITSTATUS(status) == 0,
-           "tcgetattr/tcsetattr/tcgetpgrp/tcsetpgrp/getpgrp on a pseudo-terminal "
-           "(exit code names the failed step)");
+           "tcgetattr/tcsetattr/tcflow/tcgetpgrp/tcsetpgrp/getpgrp on a "
+           "pseudo-terminal (exit code names the failed step)");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         (void)printf("terminal child status %d\n", status);
 }

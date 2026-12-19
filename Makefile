@@ -235,6 +235,9 @@ GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
 LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ)
 LOGIN_AUDIT := $(BUILD)/.audit-login
+LOGIN_SURVIVOR := $(BIN)/login-tty-survivor
+LOGIN_SURVIVOR_OBJ := $(OBJ)/tests/login/tty-survivor.o
+LOGIN_SURVIVOR_AUDIT := $(BUILD)/.audit-login-tty-survivor
 PASSWD := $(BIN)/passwd
 PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
 PASSWD_AUDIT := $(BUILD)/.audit-passwd
@@ -593,6 +596,8 @@ LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio
 ROOTFS_LOGIN         := $(BUILD)/rootfs-login
 LOGIN_CONFIG         := config/slop/services-login
 LOGIN_OVERLAY        := config/slop/login-overlay
+LOGIN_SURVIVOR_INITRAMFS := $(BUILD)/login-survivor-initramfs.cpio
+ROOTFS_LOGIN_SURVIVOR    := $(BUILD)/rootfs-login-survivor
 VGA_INITRAMFS        := $(BUILD)/vga-initramfs.cpio
 ROOTFS_VGA           := $(BUILD)/rootfs-vga
 VGA_CONFIG           := config/slop/services-vga
@@ -663,8 +668,9 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-vga run-vga-login run-gfx run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
         run-test-libc-ubsan console-image-test \
+        login-tty-survivor login-survivor-initramfs run-login-survivor \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-gfx run-test-login run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-gfx run-test-login run-test-login-termios run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
@@ -681,6 +687,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPFETCH) $(SLOPFETCH_AUDIT) $(SLOPINIT_
      $(SLOPGFX_AUDIT) $(SLOPGFX_TEST_AUDIT) $(SLOPNET_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
+     $(LOGIN_SURVIVOR_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
      $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test $(BUILD)/.audit-spam-http-selftest $(BUILD)/.audit-spam-https-selftest $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-https-test-ubsan \
@@ -1366,6 +1373,11 @@ $(OBJ)/tests/slopuser/%.o: tests/slopuser/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -Islopuser -c -o $@ $<
 
+$(OBJ)/tests/login/%.o: tests/login/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-login-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
 $(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
                         $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -1374,8 +1386,15 @@ $(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
 	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) \
 	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
+$(LOGIN_SURVIVOR): $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-login-tty-survivor.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
 $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
-$(SLOPUSER_AUTH_TEST_AUDIT): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
+$(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_SURVIVOR_AUDIT): \
+    $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
 	$(no_test_hooks)
@@ -1384,6 +1403,7 @@ $(SLOPUSER_AUTH_TEST_AUDIT): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 
 getty: $(GETTY_AUDIT)
 login: $(LOGIN_AUDIT)
+login-tty-survivor: $(LOGIN_SURVIVOR_AUDIT)
 passwd: $(PASSWD_AUDIT)
 passwd-test: $(PASSWD_TEST_AUDIT)
 slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
@@ -2599,6 +2619,25 @@ login-initramfs-test: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/login-initramfs-test.py \
 	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY)
 
+# Termios-survival regression image (issue #135): the console-login image plus the
+# test-only helper that leaves a corrupted terminal state behind.
+login-survivor-initramfs: $(LOGIN_SURVIVOR_INITRAMFS)
+
+$(LOGIN_SURVIVOR_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                    $(LOGIN_SURVIVOR_AUDIT) \
+                    $(SLOPSH_SMOKE) $(SLOPINIT_SELFTEST_AUDIT) \
+                    $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                    scripts/mkcpio.py $(wildcard $(LOGIN_CONFIG)/available/*.conf) \
+                    $(wildcard $(LOGIN_CONFIG)/enabled/*.conf) \
+                    $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-login-survivor.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=login-tty-survivor \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(LOGIN_CONFIG) $@ $(ROOTFS_LOGIN_SURVIVOR)
+
 # Dual-console login image: the same accounts and login, with one getty on ttyS0
 # and one on the VGA virtual terminal tty1 (explicit `tty` unit key).
 vga-login-initramfs: $(VGA_LOGIN_INITRAMFS)
@@ -2802,6 +2841,11 @@ run-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	    INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
 	    scripts/run-qemu.sh run
 
+run-login-survivor: $(LOGIN_SURVIVOR_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(LOGIN_SURVIVOR_INITRAMFS)" QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= \
+	    scripts/run-qemu.sh run
+
 run-slophello: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
 	    QEMU_DISPLAY= QEMU_QMP= APPEND_EXTRA= scripts/run-qemu.sh run
@@ -2932,6 +2976,17 @@ run-test-login: $(LOGIN_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/login-console-test.py \
 	    "$(MAKE_COMMAND)"
 
+# Termios state survives logout and can lock out the next user (issue #135).
+run-test-login-termios: $(LOGIN_SURVIVOR_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-login-termios: KERNEL is not set (make run-test-login-termios KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(LOGIN_SURVIVOR_INITRAMFS)" RUN_TARGET=run-login-survivor \
+	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/login-termios-test.py \
+	    "$(MAKE_COMMAND)"
+
 run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-login-ubsan: KERNEL is not set (make run-test-login-ubsan KERNEL=...)" >&2; \
@@ -3001,7 +3056,7 @@ run-test-stage6-crash: stage6-root-image
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here. The suites are
 # prerequisites, so `make -j4 run-tests` boots several guests at a time (D-189).
-run-tests: run-test-slopbox-find-race run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
+run-tests: run-test-slopbox-find-race run-test-login-termios run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
            run-test-slopinit-reboot run-test-slopinit-sigterm run-test-slopinit-sigint \
            run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell \
            run-test-gfx run-test-login run-test-slopnet run-test-slopnet-dhcp \
@@ -3041,8 +3096,8 @@ run-network-test:
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/run-network-test.py
 
 # The console suites through their real make targets, using a fake QEMU (#101).
-console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(SLOPSH_INITRAMFS) \
-                    $(VGA_LOGIN_INITRAMFS) $(VGA_INITRAMFS)
+console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(LOGIN_SURVIVOR_INITRAMFS) \
+                    $(SLOPSH_INITRAMFS) $(VGA_LOGIN_INITRAMFS) $(VGA_INITRAMFS)
 	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/console-image-test.sh
 
 # The generated maths constants must match their generator (D-018).
@@ -3245,3 +3300,5 @@ clean:
 # make object-deps-test fails for a C or assembly object whose .d file is not read here.
 -include $(STAGE6_JOURNAL_RECORD_OBJ:.o=.d) $(STAGE6_CRASH_WRITER_OBJ:.o=.d) \
          $(SANDBOX_PROBE_OBJ:.o=.d) $(OBJ)/tests/rust/native-init.d
+
+-include $(LOGIN_SURVIVOR_OBJ:.o=.d)

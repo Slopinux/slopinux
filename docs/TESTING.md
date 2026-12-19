@@ -301,12 +301,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   is skipped where no such device exists, and always as root (`SKIP: … (running as
   root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
-  `run-test-login-ubsan`, `run-test-slopsh`, `run-test-vga` and `run-test-vga-shell`
-  through their real make
+  `run-test-login-ubsan`, `run-test-login-termios`, `run-test-slopsh`, `run-test-vga`
+  and `run-test-vga-shell` through their real make
   targets and harnesses with a fake `qemu-system-x86_64` that records its arguments:
   QEMU must get each suite's own image as `-initrd` (the UBSan login suite the UBSan
-  image, which must differ from the normal one; the VGA suites the dual-console and
-  the VGA shell image),
+  image, which must differ from the normal one; the termios suite the login-survivor
+  image; the VGA suites the dual-console and the VGA shell image),
   and each report must record that image as booted and pass the harness's own
   booted-image check. Added after the PR #101 review found
   that `run-test-login-ubsan` had always booted the normal image; it fails against the
@@ -1165,6 +1165,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   shell; it powers off from `tty1`. Without `tty = tty1` in the unit (the old
   `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
   the 180 s deadline on 2026-12-10 (D-124).
+- `make run-test-login-termios` (part of `run-tests`) — boots
+  `build/login-survivor-initramfs.cpio`, the console-login image plus the test-only
+  helper `tests/login/tty-survivor.c`, through `make run-login-survivor`
+  (`scripts/tests/login-termios-test.py`). It checks that each session's terminal
+  state is reset by the next getty: Ctrl-C at `Password:` (ECHO), `no-icrnl`,
+  `verase-a`, `iuclc` with an upper-case password, suspended output (`tcooff` and Ctrl-S),
+  a hostile value in every termios field checked against the complete baseline,
+  and `no-cread`; it also checks that a login succeeds after each case, logs in as
+  root and powers off cleanly (issue #135). The host authentication suite also
+  verifies Ctrl-S recovery on a private pty and two successive CRLF reads.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
@@ -1297,10 +1307,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-one: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
-  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two
+  `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
+  `run-test-login-termios`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
