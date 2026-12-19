@@ -1319,52 +1319,171 @@ FILE:1: error: not supported yet: 'va_arg' of an _Atomic type
 ### atomic-builtin-objects
 enum e { A } e;
 _Bool b;
-const int c = 1;
-volatile int v;
-_Atomic int a;
+volatile _Bool vb;
 double d;
+volatile double vd;
 __int128 q;
 struct s { int i; } s;
-int *p, *restrict rp;
-void f(void *vp, int i) {
+int i, *p;
+volatile void *vvp;
+void f(void) {
     __atomic_load_n(&e, 0);
     __atomic_load_n(&b, 0);
-    __atomic_load_n(&c, 0);
-    __atomic_load_n(&v, 0);
-    __atomic_load_n(&a, 0);
+    __atomic_load_n(&vb, 0);
     __atomic_load_n(&d, 0);
+    __atomic_load_n(&vd, 0);
     __atomic_load_n(&q, 0);
     __atomic_load_n(&s, 0);
-    __atomic_load_n(vp, 0);
+    __atomic_load_n(vvp, 0);
     __atomic_load_n(i, 0);
     __atomic_load_n(f, 0);
     __atomic_store_n(&b, 1, 0);
-    __atomic_exchange_n(&c, 1, 0);
-    __atomic_compare_exchange_n(&v, &i, 1, 0, 0, 0);
     __atomic_add_fetch(&p, 1, 0);
     __atomic_sub_fetch(&b, 1, 0);
-    __atomic_load_n(&rp, 0);
-    __atomic_exchange_n(&rp, p, 0);
 }
 >>>
-FILE:11: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to enum e@1')
-FILE:12: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
-FILE:13: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
-FILE:14: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile int')
-FILE:15: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
-FILE:16: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to double')
-FILE:17: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to __int128')
-FILE:18: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to struct s@8')
-FILE:19: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to void')
-FILE:20: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'int')
-FILE:21: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to function(vp: pointer to void, i: int) returning void')
-FILE:22: error: argument 1 of '__atomic_store_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
-FILE:23: error: argument 1 of '__atomic_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
-FILE:24: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile int')
-FILE:25: error: argument 1 of '__atomic_add_fetch' is not a pointer to an unqualified object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to pointer to int')
-FILE:26: error: argument 1 of '__atomic_sub_fetch' is not a pointer to an unqualified object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
-FILE:27: error: argument 1 of '__atomic_load_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
-FILE:28: error: argument 1 of '__atomic_exchange_n' is not a pointer to an unqualified object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
+FILE:11: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to enum e@1')
+FILE:12: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+FILE:13: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Bool')
+FILE:14: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to double')
+FILE:15: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile double')
+FILE:16: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to __int128')
+FILE:17: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to struct s@7')
+FILE:18: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile void')
+FILE:19: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'int')
+FILE:20: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to function(void) returning void')
+FILE:21: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+FILE:22: error: argument 1 of '__atomic_add_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to pointer to int')
+FILE:23: error: argument 1 of '__atomic_sub_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Bool')
+### atomic-builtin-const-objects
+const int c = 1;
+const volatile int cv = 1;
+int i, *n, *const cp;
+int *const volatile cvp;
+void f(void) {
+    __atomic_store_n(&c, i, 0);
+    __atomic_add_fetch(&c, 1, 0);
+    __atomic_sub_fetch(&c, 1, 0);
+    __atomic_exchange_n(&c, i, 0);
+    __atomic_compare_exchange_n(&c, &i, i, 0, 0, 0);
+    __atomic_store_n(&cv, i, 0);
+    __atomic_add_fetch(&cv, 1, 0);
+    __atomic_sub_fetch(&cv, 1, 0);
+    __atomic_exchange_n(&cv, i, 0);
+    __atomic_compare_exchange_n(&cv, &i, i, 0, 0, 0);
+    __atomic_store_n(&cp, n, 0);
+    __atomic_exchange_n(&cp, n, 0);
+    __atomic_compare_exchange_n(&cp, &n, n, 0, 0, 0);
+    __atomic_store_n(&cvp, n, 0);
+    __atomic_exchange_n(&cvp, n, 0);
+    __atomic_compare_exchange_n(&cvp, &n, n, 0, 0, 0);
+}
+>>>
+FILE:6: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:7: error: argument 1 of '__atomic_add_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:8: error: argument 1 of '__atomic_sub_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:9: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:10: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const int')
+FILE:11: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile int')
+FILE:12: error: argument 1 of '__atomic_add_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile int')
+FILE:13: error: argument 1 of '__atomic_sub_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile int')
+FILE:14: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile int')
+FILE:15: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile int')
+FILE:16: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const pointer to int')
+FILE:17: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const pointer to int')
+FILE:18: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const pointer to int')
+FILE:19: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile pointer to int')
+FILE:20: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile pointer to int')
+FILE:21: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const volatile pointer to int')
+### atomic-builtin-restrict-objects
+int *n, *restrict rp, *volatile restrict vrp, *const restrict crp;
+void f(void) {
+    __atomic_load_n(&rp, 0);
+    __atomic_store_n(&rp, n, 0);
+    __atomic_exchange_n(&rp, n, 0);
+    __atomic_compare_exchange_n(&rp, &n, n, 0, 0, 0);
+    __atomic_load_n(&vrp, 0);
+    __atomic_store_n(&vrp, n, 0);
+    __atomic_exchange_n(&vrp, n, 0);
+    __atomic_compare_exchange_n(&vrp, &n, n, 0, 0, 0);
+    __atomic_load_n(&crp, 0);
+}
+>>>
+FILE:3: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
+FILE:4: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
+FILE:5: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
+FILE:6: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to restrict pointer to int')
+FILE:7: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile restrict pointer to int')
+FILE:8: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile restrict pointer to int')
+FILE:9: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile restrict pointer to int')
+FILE:10: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile restrict pointer to int')
+FILE:11: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const restrict pointer to int')
+### atomic-builtin-atomic-objects
+_Atomic int a;
+volatile _Atomic int va;
+const _Atomic int ca = 1;
+int i;
+void f(void) {
+    __atomic_load_n(&a, 0);
+    __atomic_store_n(&a, i, 0);
+    __atomic_add_fetch(&a, 1, 0);
+    __atomic_sub_fetch(&a, 1, 0);
+    __atomic_exchange_n(&a, i, 0);
+    __atomic_compare_exchange_n(&a, &i, i, 0, 0, 0);
+    __atomic_load_n(&va, 0);
+    __atomic_store_n(&va, i, 0);
+    __atomic_add_fetch(&va, 1, 0);
+    __atomic_sub_fetch(&va, 1, 0);
+    __atomic_exchange_n(&va, i, 0);
+    __atomic_compare_exchange_n(&va, &i, i, 0, 0, 0);
+    __atomic_load_n(&ca, 0);
+}
+>>>
+FILE:6: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:7: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:8: error: argument 1 of '__atomic_add_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:9: error: argument 1 of '__atomic_sub_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:10: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:11: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to _Atomic int')
+FILE:12: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Atomic int')
+FILE:13: error: argument 1 of '__atomic_store_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Atomic int')
+FILE:14: error: argument 1 of '__atomic_add_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Atomic int')
+FILE:15: error: argument 1 of '__atomic_sub_fetch' is not a pointer to a (possibly volatile) object of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Atomic int')
+FILE:16: error: argument 1 of '__atomic_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Atomic int')
+FILE:17: error: argument 1 of '__atomic_compare_exchange_n' is not a pointer to a (possibly volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to volatile _Atomic int')
+FILE:18: error: argument 1 of '__atomic_load_n' is not a pointer to a (possibly const or volatile) object of pointer type or of an integer type of at most 8 bytes other than _Bool and enum (has 'pointer to const _Atomic int')
+### atomic-builtin-qualified-expected-pointers
+int i, *p, *restrict rp;
+volatile int v, *volatile vp;
+const int c = 1;
+const volatile int cv = 1;
+_Atomic int a;
+volatile void *vv;
+void f(void) {
+    __atomic_compare_exchange_n(&i, &v, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, &c, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, &cv, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, vv, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&i, &a, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&v, &v, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&v, &c, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&v, &cv, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&v, vv, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&v, &a, 1, 0, 0, 0);
+    __atomic_compare_exchange_n(&p, &rp, p, 0, 0, 0);
+}
+>>>
+FILE:8: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to volatile int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:9: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:10: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to const volatile int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:11: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to volatile void' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:12: error: incompatible pointer types converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to _Atomic int' (C17 6.5.16.1p1)
+FILE:13: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to volatile int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:14: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to const int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:15: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to const volatile int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:16: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to volatile void' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
+FILE:17: error: incompatible pointer types converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to int' from 'pointer to _Atomic int' (C17 6.5.16.1p1)
+FILE:18: error: converting argument 2 of '__atomic_compare_exchange_n' to 'pointer to pointer to int' from 'pointer to restrict pointer to int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
 ### atomic-builtin-values
 int i, *p;
 long l;
