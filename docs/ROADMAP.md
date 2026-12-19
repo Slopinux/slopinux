@@ -562,8 +562,8 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | in review (stacked on PR #108) |
 | 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | in review (stacked on 14b) |
 | 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | in review (stacked on 14c) |
-| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | in review (stacked on 14d); the libc-test part waits for 14f |
-| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
+| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | in review (stacked on 14d); the libc-test part runs in 14f (`slopcc-libc-math`) |
+| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | in review (stacked on 14e); both tests pass, and so does 14e's libc-test part in CI (it fails under Rosetta, as GCC's build does) |
 | 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | planned |
 | 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | planned |
 | 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | planned |
