@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
 with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
@@ -232,6 +232,15 @@ decisions-check` PASS. **Not run:** `make check`, `make run-tests`, QEMU suites,
 an unprofiled object cannot be signature-checked (no accepted key is recorded; its
 archive digest/structure/checksum and extracted files are checked); `check` stops at
 the first damaged object; no command repairs or deletes store objects.
+
+**SPAM #191 / #327 (2026-12-19).** Refresh the DNS cap per mirror and
+before possible redirects, skipping expired deadlines. A silent lookup reaching
+another job's deadline no longer poisons either a queued job or a second mirror.
+Synchronous DNS can delay timeout reporting; job expiry takes priority over
+attempt timers (D-118). Before the review fix both mirrors returned `resolve`;
+without timeout priority the stalled job returned `connect-timeout`.
+Host HTTP suite passed 395 checks and unit suite 7,460. QEMU `run-test-spam-http`,
+Clippy (library, CLI, unit, HTTP) and `decisions-check` passed.
 
 **Slopbox `find` swapped-directory race (issue #134, 2026-12-17, branch
 `fix-134-slopbox-find-race`).** `slopbox/find.c` now walks with directory descriptors:
