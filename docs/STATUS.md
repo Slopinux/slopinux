@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-18. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
@@ -223,23 +223,14 @@ an unprofiled object cannot be signature-checked (no accepted key is recorded; i
 archive digest/structure/checksum and extracted files are checked); `check` stops at
 the first damaged object; no command repairs or deletes store objects.
 
-**SPAM issue #191: lookup cap ignores passed deadlines (2026-12-17, branch
-`spam-lookup-deadline-cap`).** `Runner::cap_lookups` in `spam/src/download.rs` leaves
-job deadlines at or before the current monotonic time out of the earliest-deadline
-minimum, so a lookup started after another job's deadline passed (that job ends at
-the next loop step) uses the next future deadline or its own limits instead of a
-past cap that `Resolver::resolve` turns into 1 ms. Owner answer 192.b still caps a
-lookup started before the earliest running job's deadline. Regression case
-`queued lookup after another file's deadline` in `scripts/tests/spam-http-test.py`:
-a stalled job with a 1.5 s limit, a two-mirror job whose silent lookups are cut at
-that limit, then a queued DNS-named job whose name server answers after 0.1 s; on
-`main` it failed as `0:resolve` (391 checks, 1 failed), after the fix it completes
-while the waiting job still ends as `job-timeout`. `docs/spam/DECISIONS.md` D-118,
-`docs/spam/README.md` and `spam/src/http.rs` describe the rule. Evidence (host,
-rustc/clippy 1.100.1): `make spam-http-run` PASS (391 checks); `make spam-unit-run`
-PASS (7,457 checks); Clippy PASS for `spam-library`, `spam`, `spam-unit` and
-`spam-http-test`; `make decisions-check` PASS. **Not run locally:** `make check`,
-`make run-tests`, QEMU suites, other SPAM host suites; CI runs them.
+**SPAM #191 / #327 (2026-12-19).** Refresh the DNS cap per mirror and
+before possible redirects, skipping expired deadlines. A silent lookup reaching
+another job's deadline no longer poisons either a queued job or a second mirror.
+Synchronous DNS can delay timeout reporting; job expiry takes priority over
+attempt timers (D-118). Before the review fix both mirrors returned `resolve`;
+without timeout priority the stalled job returned `connect-timeout`.
+Host HTTP suite passed 395 checks and unit suite 7,460. QEMU `run-test-spam-http`,
+Clippy (library, CLI, unit, HTTP) and `decisions-check` passed.
 
 **Nine more reviewed PRs combined with main (branch `merge-reviewed-prs-3`, 2026-12-17,
 owner request, Claude Opus 5.5).** #292, #293, #296, #299, #302, #303, #304, #306 and
