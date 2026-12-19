@@ -112,11 +112,11 @@ check_rust() {
     fi
     printf '  %-22s %s\n' "$RUSTC" "$version"
     found=$((found + 1))
-    # clippy-driver prints "clippy 0.1.MINOR (...)" for rustc 1.MINOR.PATCH.
+    # Rustup includes build metadata; Arch can print just "clippy 0.1.MINOR".
     clippy_series=${rust_release%.*}
     version=$("$CLIPPY" --version 2>/dev/null)
     case "$version" in
-        "clippy 0.$clippy_series "*)
+        "clippy 0.$clippy_series"|"clippy 0.$clippy_series "*)
             printf '  %-22s %s\n' "$CLIPPY" "$version"
             found=$((found + 1))
             ;;

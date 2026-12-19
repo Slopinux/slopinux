@@ -26,12 +26,13 @@
  * then the uid the files must belong to. Privileged programs pass 0; test builds that
  * run unprivileged on scratch files they own pass geteuid(). With effective uid 0 any
  * other owner is refused (-1, EPERM) and root stays the owner, so a relaxed owner can
- * never apply to a privileged process. Trusted mode cannot be turned off. Returns 0.
+ * never apply to a privileged process. Trusted mode is process-wide and cannot
+ * be turned off. Set it before starting dependent lookups. Returns 0.
  */
 int slop_userdb_require_trusted(uid_t owner);
 
 /*
- * Describe the last failed lookup, validation or check in this process as
+ * Describe the last failed lookup, validation or check in this thread as
  * "PATH:LINE: REASON" for a malformed line (LINE is 1-based) or "PATH: REASON" for a
  * file that could not be used at all. Returns 0 and a NUL-terminated (possibly
  * truncated) text, or -1 with an empty buffer when the last call did not fail (a
@@ -62,5 +63,9 @@ long slop_userdb_validate(int kind, const char *path, const char *data, size_t l
  */
 long slop_userdb_check_file(int kind, const char *path,
                             slop_userdb_report_fn report, void *context);
+
+/* Trusted membership snapshot, including base. Returns count or -1. */
+int slop_getgrouplist_checked_file(const char *path, const char *user, gid_t base,
+                                   gid_t *list, int max);
 
 #endif

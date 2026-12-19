@@ -1,7 +1,7 @@
 # AGENTS.md — rules for every AI agent working on Slopinux
 
-Slopinux is a Linux distribution whose entire userspace is written from scratch by AI.
-The Linux kernel is the only pre-existing component allowed in the running system.
+Slopinux is a Linux distribution whose base userspace is written from scratch by AI.
+The Linux kernel is the only pre-existing system component in the default installation.
 No glibc, no musl, no BusyBox, no GNU coreutils, no existing shell, init or package manager.
 
 This file is the single source of agent rules for all tools (Claude, Codex, Gemini, Cursor, …).
@@ -38,7 +38,7 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
 
 ## 3. The dependency rule (non-negotiable)
 
-**Runtime** (anything that ends up in a Slopinux image):
+**Runtime** (all Slopinux images and packages, except as specified by D-167 below):
 
 - Only the Linux kernel is pre-existing. Everything else is original Slopinux code.
 - Forbidden: glibc, musl, newlib, dietlibc, bionic, BusyBox, toybox, coreutils, bash or any
@@ -60,6 +60,13 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
   needs a helper, implement it in Slopinux and record it in DECISIONS.md.
 - Kernel UAPI headers are not included; Slopinux defines its own syscall numbers and structs
   (see `docs/DECISIONS.md`).
+
+**Optional Rust package only (owner decision D-167).** Upstream Rust `std`, `rustc`
+and necessary toolchain components may be ported to sloplibc for explicit installation
+through SPAM. Keep them out of default images, base dependencies and base binaries
+(including static linkage). Use separate opt-in build and test outputs. Document
+each required input and audit the package separately; never relax the base ELF audit.
+No glibc or musl. This exception does not authorize unrelated third-party libraries.
 
 **Build time:** existing tools are fine (compilers, linkers, make, Python, QEMU, readelf, …).
 Every one used must be listed in `docs/DEPENDENCIES.md`. A bootloader is permitted for
@@ -115,6 +122,9 @@ an ignored directory).
 
 - One task per claim, one logical change per commit. Commit message prefix is the component:
   `sloplibc: add strtok`, `build: add ELF audit`, `docs: …`.
+- Commit review fixes as ordinary commits with their own message; a merge commit only
+  resolves the merge (conflict resolution is fine, new changes are not). Review fixes for
+  a stacked PR go into the lowest PR they belong to and are merged upward.
 - Add a trailer naming the agent/model, e.g. `Co-Authored-By: <model name> <noreply@…>`.
 - Do not work on a component another agent has claimed in STATUS.md. A claim with no related
   commits for 7 days may be taken over; note that in STATUS.md.
@@ -183,13 +193,15 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/TESTING.md` | Test categories, how tests are run, quality gates |
 | `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every decision number |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam) |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam, slopfetch) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | Slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/slopfetch/README.md` | slopfetch user reference: flags, fields, sources, limits and the published package |
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/sloptls/README.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
 | `docs/spam/HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
+| `docs/spam/LIVE-REPO.md` | The live test repository at `https://spam.piwo.ovh`: contents, root fingerprint, client and publisher commands, key location (no offline backup), expiry and the verified QEMU system install |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.

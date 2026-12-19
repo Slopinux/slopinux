@@ -213,11 +213,31 @@ def size_bound(v):
     error = s.error(st, "install", "bigb")
     assert "exceed 128 MiB" in error["message"], error
     assert srv.paths() == [], srv.paths()
+    listing = s.base / "oversized-import"
+    listing.write_bytes(b"# spam export 1\nbigb@1.0.0\n")
+    error = s.error(st, "import", str(listing))
+    assert error["code"] == "invalid" and "import" in error["message"], error
+    assert "128 MiB" in error["message"] and "smaller" in error["message"], error
+    assert not srv.paths() and not s.names(st), srv.paths()
     # One of them alone is within the bound: it is requested (and then refused,
     # since its real length differs from the signed one).
     srv.clear()
     error = s.error(st, "install", "biga")
     assert error["code"] in ("untrusted", "fetch") and [p for p in srv.paths() if p.startswith("/p/")], (error, srv.paths())
+    old = s.archive("bigb", "0.9.0")
+    s.publish(d, "big", packages=[(old, "p/old.slpkg")], version=2)
+    s.value(st, "update")
+    s.value(st, "install", "bigb")
+    s.publish(d, "big", packages=[
+        (old, "p/old.slpkg"),
+        (a, "p/biga.slpkg", {"override": {"length": big}}),
+        (b, "p/bigb.slpkg", {"override": {"length": big}})], version=3)
+    s.value(st, "update")
+    srv.clear()
+    error = s.error(st, "upgrade")
+    assert "128 MiB" in error["message"] and "spam upgrade NAME" not in error["message"], error
+    assert error["code"] == "invalid" and "an upgrade is refused" in error["message"], error
+    assert srv.paths() == [], srv.paths()
     v["matrix"].append("128 MiB per install: 2 x 70 MiB signed, refused before any request")
 
 
@@ -227,6 +247,9 @@ def messages(v):
     probe names its bound; an archive failure names each server's reason."""
     s, serve, tool = v["s"], v["serve"], v["tool"]
     # An expired root after the walk's 404 for the next root version.
+    sample = "repository update failed: exp (127.0.0.1:40469: root metadata has expired)"
+    assert not v["httpfixture"].answered_status(sample, 404)
+    assert v["httpfixture"].answered_status(sample + " server answered HTTP status 404", 404)
     d = v["fresh_dir"]("expiring")
     expires = s.now() + 8
     anchor = s.publish(d, "exp", roots=[s.root(expires=expires)], packages=tool())["1"]
@@ -1011,9 +1034,11 @@ def configured_limits(v):
     slow = ("dripall", 2.0)
     write(user_file, "[download]\nattempt_timeout_ms = 800\n")
     error = add("attempt 800 ms", 1)
-    # With one server the per-file limit derived from these values (D-118) is the
-    # attempt limit itself; whichever ends the file first, it ends at 0.8 s.
-    assert ("download took too long" in error["message"] or "overall limit" in error["message"]) \
+    # With one server there is no separate per-file deadline beyond the attempt's
+    # own total limit (D-118, issue #182): the attempt limit ends the file at 0.8 s
+    # and is reported as the attempt limit, not as an overall limit over servers.
+    assert "download took too long" in error["message"] \
+        and "overall limit" not in error["message"] \
         and took["attempt 800 ms"] < 1.5, (error, took)
     run("config", "set", "download.attempt_timeout_ms", "6000")
     add("attempt 6000 ms", 0, keep=True)

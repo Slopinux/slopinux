@@ -755,7 +755,8 @@ fn strings_json(items: &[String]) -> Json {
 pub fn disjoint_architectures<'a>(entries: impl IntoIterator<Item = (&'a str, &'a Version, &'a [String])>) -> bool {
     // One item per (entry, architecture), sorted: an overlap is then between
     // neighbours of one (name, version) group. One vector, no per-item allocation
-    // (sloplibc's allocator gets slower with every live block).
+    // (designed when sloplibc's allocator slowed with every live block, before
+    // D-121).
     let mut items: Vec<(&str, Precedence, &str)> = Vec::new();
     for (name, version, architectures) in entries {
         if architectures.len() > 1 && architectures.iter().any(|a| a == ANY_ARCHITECTURE) {
