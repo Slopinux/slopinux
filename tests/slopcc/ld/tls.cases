@@ -329,6 +329,109 @@ GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
 .strtab STRTAB - addr 0x0 offset 0x1038 size 0x8 align 1
 .shstrtab STRTAB - addr 0x0 offset 0x1040 size 0x2e align 1
 
+### tls-empty-sections-aligned
+# The next three: empty sections count, with their alignment (D-141 item 42). GNU ld 2.47
+# gives these three links other results. Here it writes no PT_TLS at all.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $z@tpoff, %rdi
+	ret
+	.section .tdata,"awT",@progbits
+	.balign 64
+	.section .tbss,"awT",@nobits
+	.balign 16
+z:
+--- slopld -o out a.o
+--- symbols
+--- show _start 8
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x8 memsz 0x8 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x0 align 0x40
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x8 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x1008 size 0x0 align 64
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x0 align 16
+.symtab SYMTAB - addr 0x0 offset 0x1008 size 0x48 align 8 link 5 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1050 size 0xa align 1
+.shstrtab STRTAB - addr 0x0 offset 0x105a size 0x2e align 1
+symbol LOCAL TLS z .tbss 0x0 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+show _start 0xc300000000c7c748
+
+### tls-empty-tdata-aligned
+# The empty .tdata aligns the segment to 0x2000, so z is at -0x2000. GNU ld aligns the
+# segment to 0x100 and writes the offset -0xf00, which is outside the 0x100 bytes that
+# static-tls.c allocates for that segment.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $z@tpoff, %rdi
+	ret
+	.section .tdata,"awT",@progbits
+	.balign 8192
+	.section .tbss,"awT",@nobits
+	.balign 256
+z:	.zero 4
+--- slopld -o out a.o
+--- symbols
+--- show _start 8
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x120 memsz 0x120 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x8 memsz 0x8 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x0 memsz 0x4 align 0x2000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x8 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x1008 size 0x0 align 8192
+.tbss NOBITS AWT addr 0x402000 offset 0x2000 size 0x4 align 256
+.symtab SYMTAB - addr 0x0 offset 0x1008 size 0x48 align 8 link 5 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1050 size 0xa align 1
+.shstrtab STRTAB - addr 0x0 offset 0x105a size 0x2e align 1
+symbol LOCAL TLS z .tbss 0x0 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+show _start 0xc3ffffe000c7c748
+
+### tls-empty-tbss-aligned
+# The memory size reaches the aligned start of the empty .tbss: 0x100. GNU ld writes 2; the
+# alignment and the offsets are the same.
+=== a.s
+	.text
+	.globl _start
+_start:
+	mov $d@tpoff, %rdi
+	ret
+	.section .tdata,"awT",@progbits
+d:	.byte 1, 2
+	.section .tbss,"awT",@nobits
+	.balign 256
+--- slopld -o out a.o
+--- symbols
+--- show _start 8
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x8 memsz 0x8 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x2 memsz 0x2 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x2 memsz 0x100 align 0x100
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x8 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x2 align 256
+.tbss NOBITS AWT addr 0x402100 offset 0x2100 size 0x0 align 256
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x48 align 8 link 5 info 2 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2050 size 0xa align 1
+.shstrtab STRTAB - addr 0x0 offset 0x205a size 0x2e align 1
+symbol LOCAL TLS d .tdata 0x0 size 0
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+show _start 0xc3ffffff00c7c748
+
 ### tls-named-sections
 # .tdata.NAME and .tbss.NAME, in link order.
 === a.s
