@@ -328,6 +328,37 @@ def desktop_test(console, qmp, width, height):
     key("alt", "f4")
     check("Alt-F4 closes the focused survivor",
           snapshot(COUNTER, [(x-270, y-24, (11, 22, 43))]))
+    key("f1")
+    check("launcher opens after the last client exits",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    key("ret")
+    first = ((width-360)//7+40, 36+(height-256)//7+146)
+    check("launcher starts a fresh counter in the retired slot",
+          snapshot(COUNTER, [(*first, blue)]))
+    key("alt", "f9")
+    check("Alt-F9 minimises and leaves a task button",
+          snapshot(COUNTER, [(126, 33, (146, 166, 189))]))
+    key("alt", "1")
+    check("Alt-1 restores the hidden counter",
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    key("ret")
+    check("restored counter still accepts input", snapshot(COUNTER, [(*first, green)]))
+    key("esc")
+    finish(0)
+    start_clients()
+    key("f1")
+    check("launcher highlights the first application",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    key("ret")
+    third = (3*(width-360)//7+40, 36+3*(height-256)//7+146)
+    check("a third concurrent client commits its frame",
+          snapshot(COUNTER, [(*third, blue), (3*(width-360)//7+4, third[1]-142, (8, 127, 133))]))
+    key("ret")
+    check("third client has keyboard focus", snapshot(COUNTER, [(*third, green)]))
+    key("alt", "f4")
+    check("closing the third client returns focus to the second",
+          snapshot(COUNTER, [(126+min(176, (width-120)//6), 33, (118, 235, 206)),
+                             (x-10, y+128, blue)]))
     key("esc")
     finish(0)
     clients = start_clients()
@@ -435,6 +466,24 @@ def desktop_test(console, qmp, width, height):
             time.sleep(0.08)
         return False
 
+    start_clients(b" counter palette")
+    for slot in range(3, 7):
+        key("alt", "t")
+        left = slot*max(0, width-972)//7+6
+        top = 76+slot*max(0, height-466)//7
+        task = 126+(slot-1)*min(176, (width-120)//6)
+        check(f"Alt-T creates a live PTY in slot {slot}",
+              snapshot(COUNTER, [(task, 33, (118, 235, 206)), (left-1, top-2, (16, 24, 39))]))
+    type_keys(*"echo 42", "ret")
+    check("sixth window runs Slopsh", terminal_output(left, top, "42"))
+    key("alt", "t")
+    check("capacity opens the menu without replacing the active client",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133)), (task, 33, (118, 235, 206))]))
+    key("esc")
+    check("dismissing the menu restores the last shell",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64))]) and terminal_output(left, top, "42"))
+    key("esc")
+    finish(0)
     start_clients(b" terminal", 1)
     tx = (width-min(width, 972))//2+6
     ty = max(36, (height-min(height-36, 430))//2)+40

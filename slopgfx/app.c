@@ -3,7 +3,7 @@
 #include "app.h"
 #include "terminal.h"
 
-static const struct application catalogue[] = {
+const struct application catalogue[APP_COUNT] = {
     {"counter", "Counter", counter_frame},
     {"palette", "Palette", palette_frame},
     {"bars", "Color Bars", demo_frame},

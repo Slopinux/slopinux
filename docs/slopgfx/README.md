@@ -58,6 +58,28 @@ Choose one or two names from `counter`, `palette`, `bars` and `terminal`. Repeat
 starts independent instances. Paths, unknown names and extra arguments
 exit 2 before taking the VT. Use Esc between sessions.
 
+### Managing windows
+
+Click **Apps** at the top or press **F1**. Choose **Counter**, **Palette**,
+**Color Bars** or **Slopsh** with the mouse or Up/Down and Enter. Esc or an
+outside click dismisses the menu. **Switch to tty2** and **Exit desktop**
+end the session like F2 and Esc. Closing the last client leaves Apps available.
+
+| Action | Mouse | Keyboard (left Alt) |
+|---|---|---|
+| Open another terminal | Apps → Slopsh | Alt+T |
+| Focus or restore | Click its numbered task | Alt+1 through Alt+6 |
+| Cycle visible windows | Click an exposed window | Alt+Tab |
+| Minimise | Click the title minus or the active task | Alt+F9 |
+| Maximise or restore size | Click the square | Alt+F10 |
+| Close | Click X | Alt+F4 |
+
+The active task has a mint underline. A short grey line means minimised.
+Selecting the active number minimises it too. Hidden clients continue running.
+Six live windows fit in a session, including hidden ones. Close one to free
+its number. Reusing the number starts a new process without the old script
+permission. At narrow widths the taskbar shows only the window numbers.
+
 `desktop` needs root, an active, free tty1 in text mode, an evdev keyboard
 and mouse, and XRGB8888 fb0 from 640x480 to 4096x2160. Drag with the left
 button on the title bar to move. Drag the white lower-right corner to
@@ -293,7 +315,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (167 checks, including terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (188 checks, including the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
@@ -301,6 +323,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, Bars, PTY interaction, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (139 checks).
+  revocation, Bars, PTY interaction, dynamic launch, minimise and restore,
+  both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff.
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

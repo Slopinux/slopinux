@@ -6,6 +6,29 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-199 — Dynamic desktop windows, taskbar and application menu
+
+- **Date:** 2026-12-19 · **Status:** implemented (WM1–WM3, extends D-179).
+- **Problem:** launch-time clients alone leave no way to start another program
+  after a window closes. A reusable window number must not reuse a grant.
+- **Choice:** keep placement, focus and the panel in the existing unprivileged
+  event loop. Keep the one/two initial app syntax and the benchmark. Allocate
+  up to six independent client slots on demand. A slot number is a taskbar
+  shortcut, not an authority. Before reuse, revoke any script targeting that
+  slot. Always start a dynamic client on a fresh socket and sealed pool without
+  a grant. Only the built-in catalogue is launchable. No public socket, command
+  parsing, filesystem discovery or additional privileges.
+- **Why:** six numbered slots fit even at 640 pixels beside the grant indicator.
+  Bound memory and poll work rather than allowing unlimited child creation.
+  Each open window reserves a display-sized private image plus its two fixed
+  client slots. Minimise removes only the visible surface; continue dispatching
+  commits, PTY output and close deadlines. The retained image and restore
+  geometry are discarded on disconnect. An empty desktop remains interactive.
+  The menu draws after scene composition and consumes clicks and keyboard
+  input before applications; it cannot obscure the grant indicator.
+
+---
+
 ## D-126 — slopgfx starts on fbdev, 32 bpp, with KD_GRAPHICS
 
 - **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G1a).
