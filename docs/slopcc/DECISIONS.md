@@ -607,8 +607,31 @@ agent.*
     as in GCC;
   - every other `__atomic_*` and `__sync_*` name stays undeclared; the alternative is the
     whole family of GCC's documentation.
+- **Semantic analysis (14c):** the rules are in README §9. An atomic type keeps its
+  qualifier bit on the lvalue's type and differs from the plain type in every
+  compatibility check; a read or `=` needs no new node. The `__atomic_*` builtins are
+  type-generic in their first argument; `_Thread_local` needed only tests.
+- **The agent's choices in semantic analysis, awaiting the owners** (the same reading):
+  - `_Atomic` only on integer and enum types of at most 8 bytes, as objects, members,
+    array elements or pointees, read, assigned with `=`, initialized and addressed;
+    refused as not supported yet: other types, parameters and return types, members of
+    packed structs, `++`, `--`, compound assignment, asm operands and `va_arg`. The
+    alternative is the whole of C17's `_Atomic`, which needs locked read-modify-write code
+    and, for larger types, a lock or `cmpxchg16b`;
+  - the object of an `__atomic_*` builtin is unqualified and an integer of at most 8
+    bytes other than `_Bool` and enum, or a pointer (not for add and sub). The alternative
+    is what GCC takes: also `const`, `volatile`, `_Atomic`, `_Bool` and enum objects;
+  - memory orders must be constants valid for the operation, the failure order not
+    stronger than the success order, as GCC's documentation says, although GCC 16.2.1
+    does not diagnose them; `__ATOMIC_CONSUME`, `__ATOMIC_SEQ_CST` and a weak
+    compare-exchange are refused as not supported yet. The alternative is to accept every
+    documented order, also one known only at run time;
+  - values given to the builtins convert as if by assignment, with its constraints; the
+    alternative is GCC's silent conversion between pointer types;
+  - `__STDC_NO_ATOMICS__` stays defined, because there is no `<stdatomic.h>` and the
+    support is partial; the alternative is to leave it undefined.
 - **Why:** refusing what no source uses keeps code out of slopcc that nothing would test,
   and each refusal names the construct, so a source that starts to need one shows up as
   an exact error.
-- **Consequences:** `slopcc-parse` reads every source again. Code generation for these
+- **Consequences:** `slopcc-parse` and `slopcc-sema` read every source again. Code generation for these
   constructs belongs to the sub-items above (14d to 14h), which the second decision covers.
