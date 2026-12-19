@@ -435,8 +435,8 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 8 | Phase 4 — user and system scopes, profiles | implemented 2026-12-06 (D-093; user scope with `~/.local/bin` links, system scope in `/var/lib/spam` on the login `PATH`, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | part 1 implemented 2026-12-06 (D-091: metadata library); part 2 implemented 2026-12-07 (D-114: `repo add/list/remove/update`, `update`, `search`, `info`, `install NAME` from signed local repositories with dependencies, package cache; criterion 7's local-repository half and criterion 9 through the commands, local evidence in STATUS.md, full `make check`/`run-tests` on CI); part 3 implemented 2026-12-07 (D-116: `repo create/publish/sign/rotate-key`, `spam key generate`; criterion 7's local half and criterion 9 with repositories made by the real commands, local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | part 1 implemented 2026-12-06 (D-092: the HTTP/1.1 download library, PR #111); part 2 implemented 2026-12-07 (D-118: `http://` repositories in `repo add`/`update`/`install`, `--mirror`, 5 parallel downloads, progress on a terminal; criterion 7's HTTP half in `run-test-spam-http`, criterion 9 over HTTP; local evidence in STATUS.md, full `make check`/`run-tests` on CI); `https://` repositories with #13 part 6 (D-120) |
-| 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | implemented, not merged: the build sandbox (D-112), source archives and patches (D-129), recipes with `spam build`/`spam package` and the build cache (D-133), build dependencies from repositories (D-139); combined with #12 on `stage8-11-12-spam`; not built: `install --build NAME`, `https://` recipe sources, seccomp in the sandbox, cross-compilation (`x86_64` only) |
-| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | implemented, not merged: the seven parts (history, rollback and clean D-131; `outdated`/`upgrade` D-134; lockfiles and export/import D-135; configuration D-132; `doctor` and `env shell` D-136; completion and metapackages D-137; `cache clean` D-138) combined on `stage8-12-management`, then with #11 on `stage8-11-12-spam`; `cache clean` does not remove build caches and `clean` keeps build-dependency store objects (agent's choices, D-138 and D-139); named groups postponed (D-137) |
+| 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | merged: the build sandbox (D-112), source archives and patches (D-129), recipes with `spam build`/`spam package` and the build cache (D-133), build dependencies from repositories (D-139); not built: `install --build NAME`, `https://` recipe sources, seccomp in the sandbox, cross-compilation (`x86_64` only) |
+| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | merged: history, rollback and clean D-131; `outdated`/`upgrade` D-134; lockfiles and export/import D-135; configuration D-132; `doctor` and `env shell` D-136; completion and metapackages D-137; `cache clean` D-138; `cache clean` does not remove build caches and `clean` keeps build-dependency store objects (agent's choices, D-138 and D-139); named groups postponed (D-137) |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | in progress: part 1, TLS primitives in slopcrypto, done 2026-12-06 (D-094); part 2, P-256 ECDH, ECDSA and RSA verification (D-110, PR #114); part 3, `sloptls/` X.509 parsing, chain validation and host names (D-115, stacked on #114); part 4, `sloptls/` TLS 1.3 record layer, key schedule and handshake against the RFC 8448 traces and `openssl s_server` (D-117, stacked on #123); part 5, `https://` in SPAM's download library (D-119, stacked on #125); part 6 implemented 2026-12-07 (D-120: `https://` repositories in the `spam repo` commands with `--ca FILE` stored per repository; criterion 11's system test `run-test-spam-https` and criterion 9 over HTTPS with results identical to local and `http://`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 14 | An original Slopinux compiler, so packages build from source on Slopinux (D-064) | planned |
 
@@ -676,8 +676,8 @@ physical keys from text input. Keep the pointer responsive if an app hangs.
 
 #### Automation by intent
 
-Proposed Slopsh commands (illustrative, not installed), inside an authorised
-script session with one selected instance:
+Slopsh commands in the graphics image, inside an authorised script session
+with one selected Counter (D-181; [launch examples](slopgfx/README.md#script-a-counter)):
 
 ```sh
 slopui wait counter/main/increment --enabled --timeout-ms 2000
@@ -707,8 +707,8 @@ global keyboard injection from permission to press one button.
 
 1. Provide a small software surface/event API, then a source adapter for
    framebuffer-style programs. Port a real sample and compare pixels and input.
-   No direct `/dev/fb0` access for clients. Existing Slopsh apps later run in a
-   native terminal through a PTY.
+   No direct `/dev/fb0` access for clients. Slopsh now runs in a native
+   terminal through a PTY (D-186).
 2. Prototype an isolated, original Wayland wire adapter for `wl_shm`, `xdg-shell`,
    seat and frame callbacks. Test a simple external client in a separate Linux
    test environment. Translate lifecycle and buffers, advertise only implemented
@@ -732,10 +732,10 @@ global keyboard injection from permission to press one button.
 | G4a scene experiment (done) | Host reference pixels for clipping, stacking, movement, close, idle and damage overflow (`slopgfx/scene.c`) |
 | G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
-| G5b session and WM | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing and paired client buffers done. Remaining: a launch contract for more applications |
-| G6 controls | Counter story above; translated label, disabled, stale, denied and timed-out actions tested with Slopsh |
-| G7 presentation | Publish frame measurements, flip or documented fallback and alternating-buffer damage tests |
-| G8 compatibility | Publish a per-client feature matrix and tests for each ladder step before claiming support |
+| G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
+| G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with Slopsh. The wider toolkit and interactive grant chooser are future work |
+| G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
+| G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 
 ## Rust host workstream (owner request 2026-12-14)
 

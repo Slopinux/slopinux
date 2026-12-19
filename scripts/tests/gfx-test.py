@@ -214,8 +214,8 @@ def ppm_red(path):
 
 
 def desktop_test(console, qmp, width, height):
-    def start():
-        console.type(b"slopgfx desktop &\n")
+    def start(apps=b""):
+        console.type(b"slopgfx desktop" + apps + b" &\n")
         if not console.wait_for(b"slopgfx: desktop ready renderer=", 8):
             raise OSError("desktop did not start")
         start = console.seen
@@ -245,15 +245,15 @@ def desktop_test(console, qmp, width, height):
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
-    def start_clients():
-        renderer = start()
+    def start_clients(apps=b"", count=2):
+        renderer = start(apps)
         if not console.wait_for(b"slopgfx: clients=", 2):
             raise OSError("missing client list")
         offset = console.seen
         if not console.wait_for(b"\n", 2):
             raise OSError("incomplete client list")
         clients = console.output[offset:console.seen].strip().split(b",")
-        if (len(clients) != 2 or len(set(clients + [renderer])) != 3 or
+        if (len(clients) != count or len(set(clients + [renderer])) != count+1 or
                 not all(p.isdigit() and int(p) > 1 for p in clients)):
             raise OSError("invalid client pids")
         return clients
@@ -381,6 +381,269 @@ def desktop_test(console, qmp, width, height):
                              (x+309, y+180, purple)]))
     key("esc")
     finish(0)
+    console.type(b"slopgfx desktop counter /bin/slopgfx; echo bad-app=$?; slopgfx mode\n")
+    check("unknown app path rejected before taking the VT",
+          console.wait_for(b"bad-app=2", 4) and console.wait_for(b"slopgfx: mode text", 4))
+    coral, yellow = (255, 128, 102), (255, 206, 101)
+    start_clients(b" counter palette")
+    check("mixed session has a counter and a palette",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-15, y+52, coral)]))
+    key("ret")
+    check("Enter cycles only the focused palette",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-15, y+52, yellow)]))
+    move(86, 74)
+    move(0, 74)
+    button(True)
+    button(False)
+    check("palette swatch click updates preview",
+          snapshot(COUNTER, [(x-15, y+52, green)]))
+    key("alt", "f4")
+    check("closing palette uncovers its sibling",
+          snapshot(COUNTER, [(x-15, y+52, (11, 22, 43)), (x-270, y-24, blue)]))
+    key("ret")
+    check("surviving counter still responds after palette exits",
+          snapshot(COUNTER, [(x-270, y-24, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" palette", 1)
+    check("single app is centred with a fresh palette",
+          snapshot(COUNTER, [(x-150, y-40, coral), (x-270, y-24, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    def type_keys(*chars):
+        for ch in chars:
+            key("spc" if ch == " " else ch)
+            time.sleep(0.045)
+
+    def terminal_output(left, top, digits):
+        shapes = {"4": [2, 6, 10, 18, 31, 2], "2": [14, 17, 1, 2, 4, 31],
+                  "7": [31, 1, 2, 4, 8, 8], "6": [14, 16, 30, 17, 17, 14],
+                  "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30]}
+        deadline = min(console.deadline, time.monotonic()+4)
+        while time.monotonic() < deadline:
+            qmp.screendump(COUNTER)
+            ok, stride, _, pixels = ppm_pixels(COUNTER)
+            if ok:
+                for row in range(10):
+                    def lit(i, j):
+                        pos = 3*((top+row*16+j*2)*stride + left+i*2)
+                        return pixels[pos:pos+3] != bytes((16, 24, 39))
+                    if all(lit(k*6+i, j) == bool(bits & (16 >> i))
+                           for k, digit in enumerate(digits)
+                           for j, bits in enumerate(shapes[digit]) for i in range(5)):
+                        return True
+            time.sleep(0.08)
+        return False
+
+    start_clients(b" terminal", 1)
+    tx = (width-min(width, 972))//2+6
+    ty = max(36, (height-min(height-36, 430))//2)+40
+    check("terminal client draws a PTY window",
+          snapshot(COUNTER, [(tx-1, ty-2, (16, 24, 39))]))
+    type_keys(*"echo 43", "backspace", "2", "ret")
+    check("edited Slopsh command prints 42 in the terminal",
+          terminal_output(tx, ty, "42"))
+    key("alt", "f10")
+    check("maximised terminal retains shell output", terminal_output(6, 76, "42"))
+    type_keys(*"id", " ", "minus", "u", "ret")
+    check("terminal shell runs as uid 65534", terminal_output(6, 76, "65534"))
+    type_keys(*"slopbox sleep 1", "semicolon", *"echo 27", "ret")
+    check("delayed PTY output repaints without another key", terminal_output(6, 76, "27"))
+    type_keys(*"cat", "ret")
+    time.sleep(0.15)
+    key("ctrl", "c")
+    time.sleep(0.15)
+    type_keys(*"echo 77", "ret")
+    check("Ctrl-C interrupts cat and returns to Slopsh", terminal_output(6, 76, "77"))
+    type_keys(*"exit", "ret")
+    check("shell exit closes the terminal window",
+          snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    start_clients(b" counter terminal")
+    check("terminal shares a desktop with a counter",
+          snapshot(COUNTER, [(x-45, y+20, (16, 24, 39)), (x-270, y-24, blue)]))
+    key("alt", "tab")
+    key("ret")
+    check("Enter on the counter does not go to the terminal",
+          snapshot(COUNTER, [(x-270, y-24, green)]))
+    key("alt", "tab")
+    type_keys(*"echo 4", "left", "2", "ret")
+    check("refocused terminal edits with Left and prints 24",
+          terminal_output(x-44, y+22, "24"))
+    key("alt", "f4")
+    check("closing a live terminal leaves its sibling",
+          snapshot(COUNTER, [(x-270, y-24, green), (x+90, y+50, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    start_clients(b" bars", 1)
+    check("windowed framebuffer demo has gutters and scaled bars",
+          snapshot(COUNTER, [(x-170, y+40, (11, 22, 43)), (x-140, y+40, (255, 255, 255)),
+                             (x-100, y+40, (255, 255, 0))]))
+    key("ret")
+    check("Enter rotates the bars", snapshot(COUNTER, [(x-140, y+40, (255, 255, 0))]))
+    move(66, 40)
+    button(True)
+    button(False)
+    check("scaled click selects red as the first bar",
+          snapshot(COUNTER, [(x-140, y+40, (255, 0, 0))]))
+    key("alt", "f10")
+    check("maximise preserves bar selection",
+          snapshot(COUNTER, [(x-width//3, y+40, (0, 0, 255))]))
+    key("esc")
+    finish(0)
+    start_clients(b" counter", 1)
+    check("single counter starts enabled", snapshot(COUNTER, [(x-140, y+40, blue)]))
+    move(-90, -4)
+    button(True)
+    button(False)
+    check("Pause disables the increment control",
+          snapshot(COUNTER, [(x-140, y+40, (100, 116, 139))]))
+    key("ret")
+    move(90, 0)
+    move(90, 0)
+    button(True)
+    button(False)
+    move(-90, 0)
+    move(-90, 0)
+    button(True)
+    button(False)
+    check("Resume preserves the value after a disabled Enter",
+          snapshot(COUNTER, [(x-140, y+40, blue)]))
+    key("ret")
+    check("Enter works again after language change and resume",
+          snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopui wait counter/main/increment --enabled && "
+                  b"slopui press counter/main/increment && "
+                  b"slopui wait counter/main/value --equals 1 && echo ui-ok; "
+                  b"slopui press counter/main/increment --generation 1; echo stale=$?'")
+    check("Slopsh waits and presses by stable ID on the rear counter",
+          console.wait_for(b"ui-ok", 6) and
+          snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, blue),
+                             (x-34, y-2, (255, 255, 255))]))
+    check("an old generation is stale and returns failure",
+          console.wait_for(b"slopui: stale", 3) and console.wait_for(b"stale=1", 3))
+    key("alt", "f4")
+    check("the updated rear counter survives closing the focused sibling",
+          snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 2 'slopui inspect; slopui press counter/main/increment; "
+                  b"echo denied=$?; slopui wait counter/main/value --equals 8 --timeout-ms 50; "
+                  b"echo timeout=$?'")
+    check("read-only grant exposes roles but denies invocation",
+          console.wait_for(b"counter/main/increment role=button enabled=1", 5) and
+          console.wait_for(b"counter/main/value role=value value=0", 3) and
+          console.wait_for(b"slopui: denied", 3) and console.wait_for(b"denied=1", 3))
+    check("unmet wait times out without mutating either counter",
+          console.wait_for(b"slopui: timeout", 3) and console.wait_for(b"timeout=1", 3) and
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopui wait counter/main/increment --disabled; "
+                  b"slopui inspect; slopui press counter/main/increment; echo paused=$?; "
+                  b"slopui wait counter/main/increment --enabled && "
+                  b"slopui press counter/main/increment && echo translated-ok' counter", 1)
+    check("script target is ready for local changes",
+          snapshot(COUNTER, [(x-140, y+40, blue)]))
+    move(90, -4)
+    button(True)
+    button(False)
+    move(-90, 0)
+    move(-90, 0)
+    button(True)
+    button(False)
+    check("translated disabled control retains its stable ID and refuses press",
+          console.wait_for(b"counter/main/increment role=button enabled=0", 4) and
+          console.wait_for(b'label="+ Dodaj"', 3) and
+          console.wait_for(b"slopui: disabled", 3) and console.wait_for(b"paused=1", 3))
+    button(True)
+    button(False)
+    check("resume wakes wait and invokes the translated control",
+          console.wait_for(b"translated-ok", 4) and
+          snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopui inspect; slopui wait counter/main/value "
+                  b"--equals 5 --timeout-ms 10000; slopui press counter/main/increment; "
+                  b"echo revoked=$?'")
+    check("revocable script sees the initial counter",
+          console.wait_for(b"counter/main/value role=value value=0", 4) and
+          snapshot(COUNTER, [(4, 4, (125, 64, 23))]))
+    key("f8")
+    check("F8 revokes the waiting script and denies further actions",
+          console.wait_for(b"revoked=1", 4) and
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("esc")
+    finish(0)
+    # Stop the script itself at a barrier after the first snapshot. The
+    # serial shell can then stall the client before releasing the script.
+    clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; "
+                            b"slopbox kill -19 $$; slopui press counter/main/increment "
+                            b"--timeout-ms 150; echo late=$?; slopui wait counter/main/value "
+                            b"--equals 1 && echo recovered' counter", 1)
+    if not console.wait_for(b"barrier=", 4):
+        raise OSError("script barrier not reached")
+    offset = console.seen
+    if not console.wait_for(b"\n", 2):
+        raise OSError("missing script pid")
+    script = console.output[offset:console.seen].strip()
+    if not script.isdigit() or int(script) <= 1 or script in clients:
+        raise OSError("invalid script pid")
+    console.type(b"slopbox kill -19 " + clients[0] + b" && slopbox kill -18 " + script + b"\n")
+    check("press dispatched to stopped client reports unknown outcome",
+          console.wait_for(b"slopui: outcome unknown", 4) and console.wait_for(b"late=1", 3))
+    console.type(b"slopbox kill -18 " + clients[0] + b"\n")
+    key("ret")
+    check("expired press is not replayed on resume; physical Enter increments once",
+          console.wait_for(b"recovered", 4) and snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --kms")
+    check("KMS desktop receives a real flip event and displays both clients",
+          console.wait_for(b"slopgfx: KMS flip event received", 4) and
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("ret")
+    check("KMS replacement frame includes updated content",
+          snapshot(COUNTER, [(x-10, y+128, green)]))
+    move(-80, -45)
+    check("KMS cursor move keeps the prior update on the other page",
+          snapshot(COUNTER, [(x-80, y-45, (2, 8, 23)), (x-10, y+128, green)]))
+    move(80, 45)
+    button(True)
+    move(-100, -60)
+    button(False)
+    check("KMS drag exposes the old footprint and moves the cursor",
+          snapshot(COUNTER, [(x-146, y-74, purple), (x-100, y-60, (2, 8, 23)),
+                             (x+286, y+100, (11, 22, 43))]))
+    key("esc")
+    finish(0)
+    pid = start(b" --kms")
+    check("KMS can be reacquired after restoring the original framebuffer",
+          console.wait_for(b"slopgfx: KMS flip event received", 4))
+    console.type(b"slopbox kill -KILL " + pid + b"\n")
+    finish(137)
+    start_clients()
+    check("fbdev still displays clients after a killed KMS renderer",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]))
+    key("esc")
+    finish(0)
+    # Keep DRM master in the serial shell so the renderer's first flip
+    # is refused. No device or kernel configuration changes are needed.
+    console.type(b"exec 8</dev/dri/card0; echo held=$?\n")
+    check("hold DRM master for the fallback case", console.wait_for(b"held=0", 3))
+    mark = console.seen
+    start_clients(b" --kms")
+    check("busy DRM master reports unsynchronised fallback and renders both clients",
+          snapshot(COUNTER, [(x-270, y-24, blue), (x-10, y+128, blue)]) and
+          (b"fallback fbdev (unsynchronised)" in console.output[mark:] or
+           console.wait_for(b"fallback fbdev (unsynchronised)", 3)))
+    key("esc")
+    finish(0)
+    console.type(b"exec 8<&-; echo released=$?\n")
+    check("release DRM master before the next session", console.wait_for(b"released=0", 3))
     pid = start()
     console.type(b"slopbox kill -KILL " + pid + b"\n")
     finish(137)
@@ -418,8 +681,10 @@ def run(make):
     environment["QEMU_QMP"] = str(QMP_SOCKET)
     started = time.monotonic()
     try:
+        # --output-sync=none: under `make -j -Otarget` the nested make would otherwise hold
+        # back the whole console until the guest has ended (D-189).
         process = subprocess.Popen(
-            [make, "--no-print-directory", RUN_TARGET, "QEMU_DISPLAY=none",
+            [make, "--no-print-directory", "--output-sync=none", RUN_TARGET, "QEMU_DISPLAY=none",
              f"KERNEL={KERNEL}", f"BUILD={BUILD}"],
             cwd=ROOT, env=environment, start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -574,6 +839,27 @@ def run(make):
               console.wait_for(b"slopgfx: mode text", 10))
 
         desktop_test(console, qmp, screen_width, screen_height)
+        console.type(b"slopgfx bench; echo interrupted=$?; slopgfx mode\n")
+        check("benchmark starts drag", console.wait_for(b"bench: starting drag", 8))
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": "esc"}]})
+        check("Esc interrupts benchmark with failure and restores text",
+              console.wait_for(b"interrupted=1", 4) and console.wait_for(b"slopgfx: mode text", 3))
+        console.type(b"slopgfx bench; echo bench-status=$?; slopgfx mode\n")
+        check("eight-window benchmark reports 600 synthetic drag frames",
+              console.wait_for(b"windows=8 frames=600", 40))
+        check("benchmark records CPU, copied pixels, deadlines and distributions",
+              all(console.wait_for(field, 3) for field in
+                  (b"cpu_us=", b"copied_pixels=", b"late=", b"compose_us p50=",
+                   b"p95=", b"p99=", b"input_to_copy_us p50=", b"p95=", b"p99=")))
+        check("benchmark exits successfully and restores text",
+              console.wait_for(b"bench-status=0", 3) and console.wait_for(b"slopgfx: mode text", 3))
+        console.type(b"slopgfx bench --kms; echo kms-status=$?; slopgfx mode\n")
+        check("KMS benchmark measures matching events separately from copies",
+              console.wait_for(b"bench: kms ", 40) and
+              console.wait_for(b"input_to_event_us p50=", 3) and
+              console.wait_for(b"p95=", 3) and console.wait_for(b"p99=", 3))
+        check("KMS benchmark exits successfully and restores text",
+              console.wait_for(b"kms-status=0", 40) and console.wait_for(b"slopgfx: mode text", 3))
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))

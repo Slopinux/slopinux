@@ -107,23 +107,32 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
   [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
-  BMP/PNG, Unicode text, a framebuffer terminal and DRM buffers are later.
+  BMP/PNG and Unicode text are later. A PTY-backed terminal is available (D-186).
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
   rectangles to fb0. A supervisor owns tty1 and restores text on renderer death.
-  The renderer reads evdev, raises and drags two windows. G5a (D-175) adds
-  client IPC below; control automation is planned.
+  The renderer reads evdev, raises and drags windows. G5a (D-175) adds
+  client IPC below; G6 adds scoped Counter automation (D-180, D-181).
 
 ### G5 private display channel
 
-The renderer starts `/bin/slopgfx counter` twice with an empty environment,
+`slopgfx desktop [APP [APP]]` resolves exact names from `slopgfx/app.c`
+before acquiring tty1 (D-179). No arguments means two counters. One app
+starts centred; two start back to front in argument order. Unknown names
+or extra arguments exit 2. Each catalogue entry binds a command name, a
+server-side title and a frame callback. The renderer starts each selected
+instance as `/bin/slopgfx` with `counter`, `palette`, `bars` or `terminal`, an empty environment,
 no new privileges, a private `AF_UNIX/SOCK_SEQPACKET` on fd 3 and a fixed
 memfd on fd 4 with two 4092×2086-pixel XRGB8888 slots (D-178).
 Clients verify the size and seals before
 mapping writable. The compositor maps read-only. The title, focus square,
 border and X are outside the client image. No device or serial fds survive
 exec. The socket itself selects the window; a client cannot name its sibling.
+`slopgfx/client.c` handles the handshake, slot ownership, resize, input
+validation and exit. On CONFIGURE, PRESS or ACTIVATE the app updates its
+own state and redraws the entire free slot. The next frame may use a
+different slot, so clients cannot assume any prior contents.
 
 Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
 opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
@@ -131,8 +140,9 @@ serial and two arguments. Truncated, oversized, ancillary or out-of-state
 packets disconnect that client. The internal profile is deliberately narrower
 than the proposed public v1.
 
-1. Client sends HELLO (1, arguments 2/2); server sends CONFIGURE (2, width
-   and height, initially 356×182), both at serial 1. Later CONFIGUREs use
+1. Client sends HELLO (1, arguments 3/3); server sends CONFIGURE (2, width
+   and height, initially 356×182 except a single terminal, up to 968×392),
+   both at serial 1. Later CONFIGUREs use
    the next serial and change packed stride to width × 4 bytes. Dimensions
    must fit both the slot and the desktop work area. Each requires step 2;
    superseded sizes are released without display and followed by the latest
@@ -141,7 +151,9 @@ than the proposed public v1.
    panel and restore. Saved bounds belong to the client ID, not stack order.
    A drag or resize in flight inhibits toggling; maximised windows cannot drag.
 2. Client fully draws slot 0 first, then the free slot, and sends COMMIT
-   (4, slot/0). Server checks the outstanding serial and expected writable
+   (4, slot/snapshot). Counter supplies a 30-bit value, paused bit 30 and
+   Polish label bit 31 (D-180); Palette supplies zero. The server publishes
+   the snapshot and revision only with the accepted frame. It checks the outstanding serial and expected writable
    slot before sampling. The first frame holds slot 0 without a RELEASE.
    Replacement snapshots damage the bounding rectangle of changed pixels
    and release the old slot with its original serial (5, slot/0). A discarded
@@ -160,6 +172,93 @@ than the proposed public v1.
    (7, 0/0) with the next serial instead of another input. The client exits
    without a COMMIT. Repeated requests do not extend the deadline. The server
    watches for exit via signalfd and forces termination on timeout.
+
+### Terminal client (D-186)
+
+The graphics boot service mounts devpts at `/dev/pts`. The unprivileged
+client opens `/dev/pts/ptmx`, unlocks its slave and sets `TIOCSWINSZ`.
+The child uses `setsid` and `TIOCSCTTY`, clears the signal mask, attaches
+all three standard streams to the slave and closes higher fds before exec.
+The shell inherits `no_new_privs`. No VT, display channel or graphics
+memory fd reaches the shell. The serial shell remains independent.
+
+Private terminal-only messages extend the built-in profile. TERM_KEY
+carries length 1–4 and packed little-endian bytes. TERM_SCROLL carries
+direction (1 up, 0 down) and zero. TERM_READY uses a separate increasing
+nonzero notice serial and zero arguments. The server may receive it during
+an outstanding key or configure. TERM_READ carries the notice number and
+zero, following queued input and pending resizes. Like TERM_KEY and
+TERM_SCROLL, it consumes a display serial and requires a COMMIT. The
+terminal polls the PTY only when no notice is outstanding. With no
+output or input the renderer and client both sleep.
+
+### G6 private Counter automation
+
+The graphics image links `/bin/slopui` to `slopgfx`. Only an explicitly
+selected `--observe N SCRIPT` or `--control N SCRIPT` session runs
+`/bin/slopsh -c SCRIPT` (up to 4096 bytes). N is the one-based launch
+position, never a stack index. Validate N and application before taking
+tty1. After dropping privileges, exec with no new privileges, a fresh signal
+mask, `PATH=/bin`, stdin from `/dev/null`, serial output and fd 9 connected
+to the renderer. Other inherited fds are closed. There is no filesystem
+socket or token in argv. Only the selected `--control` client gets fd 5,
+the read end of a pipe whose writer is held by the renderer (D-181).
+
+Use the same bounded packet envelope on the separate script channel.
+INSPECT, ENABLED, PAUSED, EQUALS and PRESS carry an independent request ID,
+an argument (zero, desired value or expected generation) and a 1–10000 ms
+timeout. A reply echoes the ID and returns the visible generation and
+snapshot. The renderer checks one pending request against the current
+frame before sleeping and again on events, with the earliest close,
+request or grant deadline limiting `poll`. No polling loop for changes.
+An authorised press uses INVOKE on the selected display channel with the
+next frame serial, expected front serial and low word of the deadline.
+Only a matching committed increment completes the request successfully.
+The client treats a revoked or expired invoke as an unchanged frame.
+F8 closes the grant and the script channel; no grant survives session exit.
+
+### G7 presentation
+
+The default fbdev presenter copies dirty regions from retained RAM and
+restores the previous cursor. A replacement window invalidates its new
+footprint and only the old strips outside it (D-182). `slopgfx bench`
+separates scene composition from synthetic input-to-copy latency.
+
+On `--kms` (D-183), the renderer opens `/dev/dri/card0` and queries the
+single active CRTC before dropping credentials. Require the existing fbdev
+dimensions and zero offsets. Create two 32 bpp dumb buffers, each at most
+64 MiB with a checked pitch and mapping range. Register them as XRGB8888
+framebuffers and request legacy event-bearing page flips without modesetting.
+Only the renderer owns this private DRM fd. The interactive poll loop
+collects input and commits while a flip is pending but submits no other
+flip and writes neither display page until its matching completion arrives.
+The benchmark instead waits for each event to time it separately.
+
+On first use copy the entire retained output. With strict alternation, each
+subsequent page needs the previous frame's dirty regions, the current ones
+and removal of its own old cursor. An overflow already invalidates the
+whole scene. The completion cookie, event length, type and nonzero CRTC ID
+must match; zero CRTC is allowed for older event formats. A timeout or
+unexpected event ends the session rather than guessing which page is free.
+On normal teardown restore the initial framebuffer with a final confirmed flip.
+
+### G8 source port and host compatibility lab
+
+Bars uses the same drawing routine as the full-screen demo. A fixed
+320×180 software canvas survives slot rotation; `surface_frame` maps
+presses and output pixels with the same integer aspect-fit transform.
+Only the selected application receives local input (D-184).
+
+The Linux lab (D-185) is separate from the boot image. One inherited
+stream connects one client to one adapter. A second private stream carries
+only little-endian `u32 x,y,width,height` and packed XRGB8888 rows toward
+the relay and a local test click (`u32 x,y`) back. The companion compares
+full snapshots with the last acknowledged image and suppresses identical
+frames; X11 PutImage supplies its rectangle directly. The relay checks
+the entire record before passing it to the native RAM desktop fixture.
+Only the test harness reads the composed interior for pixel comparison.
+No object IDs, shared memory handles, screen contents or input devices
+are exported to another window. No network transport.
 
 ## 3. Kernel
 
@@ -199,7 +298,11 @@ link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 ### 4.1 ELF audit (required for every runtime binary)
 
 *Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
-The build fails unless every runtime binary passes all of these checks:
+The build fails unless every runtime binary passes all of these checks. The only exception
+is the opt-in Rust toolchain package permitted by D-167, which is never part of default
+images or base binaries and has a separate package audit
+(`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
+`build/rust-port/` and `build/r6/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -241,6 +344,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`,
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
+
+Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
+those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
+runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+resolved binary path ends in `rust-port/guest`; the base build never passes it.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
@@ -428,7 +536,10 @@ Common conventions every component follows. Expanded as components appear.
   SPAM is meant to run on other distributions too.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
-  timestamp, pid, service name and stream. `login` writes failed-attempt records to the
+  timestamp, pid, service name and stream, and for a unit with a non-root resolved
+  identity its uid and gid in optional `uid=`/`gid=` header fields (D-171); `sloplogd`
+  attributes and, for a non-root uid, rate-limits those records through the same per-uid
+  table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
   same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts
   up to four concurrent ingest connections so no writer displaces PID 1. `sloplog`
   queries `/run/slop/logq.sock` and supports service filtering, the last N records and
@@ -460,7 +571,8 @@ Common conventions every component follows. Expanded as components appear.
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database at unit load with `getpwnam`/`getgrnam`; `group` without `user` is invalid;
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  `setgroups` from the load-time group snapshot, `setgid`, `setuid` before `exec`,
+  D-050/D-052), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
   simple units only, D-025), `tty = ttyN|ttySN` (interactive only; `tty1`..`tty63`
   or `ttyS0`..`ttyS3` selects an explicit terminal instead of the active console,
@@ -670,9 +782,9 @@ network drivers are requested (D-100).
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
   PID 1 runs as root and stays minimal. Units without `user` run as root; a unit with
-  `user`/`group` (Stage 6 #4, D-050) resolves the names at load and drops
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`; a failed drop fails the
-  unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
+  `user`/`group` (Stage 6 #4, D-050) resolves the names and supplementary group
+  snapshot at load and drops `setgroups`, `setgid`, `setuid` before `exec`; a failed
+  drop fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
@@ -756,7 +868,10 @@ network drivers are requested (D-100).
   the least recently used one (D-078). The ident is not a managed service name: only a
   root-only writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login`
   writer) can assign one, so a local sender cannot make a record appear to come from
-  `sloplogd` or another unit. `sloplogd` accepts up to four concurrent ingest
+  `sloplogd` or another unit. Managed records from a unit with a non-root resolved
+  identity carry its `uid=`/`gid=` and share the per-uid token bucket, so PID 1's
+  forwarding does not bypass `/dev/log`'s limiter; root units and the fixed `login`
+  writer omit the fields and stay unlimited (D-171). `sloplogd` accepts up to four concurrent ingest
   connections and never drops PID 1's connection to make room for another writer
   (D-053). The enabled-unit
   symlink is
@@ -838,7 +953,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login and passwd (Stage 6)
-slopgfx/     framebuffer drawing, desktop, private display channel and counters
+slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
