@@ -657,8 +657,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   a copy) through slopas and GNU `as`, refused lines blanked and retried so that one
   refusal does not hide the next (docs/slopcc/README.md §11, handoff). `slopas-diff` assembles `gcc -S` of every compile command of
   the build (the runs of `slopcc-diff`) and sloplibc's `.S` files (through
-  `slopcc -E -P`; the two that write `$MACRO`, which slopcc refuses, through `gcc -E`,
-  named in a `NOTE` line) with GNU `as` and with `slopas` and compares the objects
+  `slopcc -E -P`) with GNU `as` and with `slopas` and compares the objects
   (`tests/slopcc/as_elf.py`: headers, sections, contents, symbols and relocations in
   order; not file offsets and string-table layout); the code generator's run-test
   programs are included when `tests/slopcc/run/` exists. `slopas-fuzz` compares 10,000

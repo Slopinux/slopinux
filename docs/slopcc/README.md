@@ -864,8 +864,9 @@ sources, 3,118,027 tokens; this branch after merging `main` at `4ab90c0` through
 14a branch, with the D-121 allocator, the SPAM sandbox code and sloptls) were identical
 to `gcc -E` (GCC 16.2.1); the 14a branch alone had 274 runs that day, on 2026-12-12
 there were 272 runs here and on 2026-12-06 224; on 2026-12-19, with the thread library
-and the `.S` files (D-201), 332 runs of 292 sources (3,344,876 tokens) on the 14b branch
-and 347 of 307 (3,502,805 tokens) here. The literals of
+and the `.S` files (D-201), 332 runs of 292 sources (3,344,876 tokens) on the 14b branch,
+347 of 307 (3,502,805 tokens) on the 14c branch and 359 of 319 (3,583,017 tokens) on
+the 14g branch. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
@@ -1930,10 +1931,11 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   inputs, all the same, 599,851 instructions, 8,691,800 bytes (194 s); with the review
   fixes, after the merge of 14c at `8f817d1e`: 619 inputs, all the same, 601,053
   instructions, 8,698,203 bytes (270 s); with those of the second round: 619 inputs, all
-  the same, 601,446 instructions, 8,701,211 bytes. `sigreturn.S` and `thread-start.S` go through
-  `gcc -E` there, not `slopcc -E`: they write `$SLOP_SYS_clone`, and slopcc refuses a `$`
-  next to an identifier (§1 item 14). The test says so in a `NOTE` line and takes
-  slopcc's output once slopcc accepts them.
+  the same, 601,446 instructions, 8,701,211 bytes. After the merge of 14c at
+  `1ff66870`, which brought assembly input for `slopcc -E` (D-201): 619 inputs, all the
+  same, 602,125 instructions, 8,704,557 bytes, the four `.S` files all preprocessed by
+  slopcc (until then `sigreturn.S` and `thread-start.S`, which write `$SLOP_SYS_clone`,
+  went through GCC's preprocessor).
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At

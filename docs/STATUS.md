@@ -2569,9 +2569,7 @@ now accepts `%fs:`, `lock`, `cmpxchg`, `xadd`, `@tpoff`, `@gottpoff`, `@dtpoff` 
 `.quad`), `.tdata`/`.tbss` with the flag `T`, `.pushsection`/`.popsection` and the number
 suffix `L`, as GCC's output and sloplibc's `.S` files use them, and writes `STT_TLS`
 symbols and the TLS relocations as GNU `as` does (427 table rows). `sigreturn.S` and
-`thread-start.S` joined `slopas-diff`; they go through `gcc -E`, because `slopcc -E`
-refuses their `$SLOP_SYS_clone` (strictness, docs/slopcc/README.md §1 item 14: open for
-the owners). One suite at a time: `slopas-test` PASS (6,862 checks, also against GNU
+`thread-start.S` joined `slopas-diff`. One suite at a time: `slopas-test` PASS (6,862 checks, also against GNU
 `as`), `slopas-diff` PASS (618 inputs, 595,644 instructions, 8,667,031 bytes, all the
 same; 619 inputs and 599,851 instructions after the merge of 14c at `0a2ea394`),
 `slopas-fuzz` PASS (10,000 programs the same as GNU `as`, 424 of 424 rows, 17 of 17
@@ -2603,6 +2601,12 @@ programs the same as GNU `as`; 12,000 UBSan inputs), `decisions-check` and
 `object-deps-test` PASS, the analyzer clean on the changed sources; 7,466 files and
 15,800 directive programs of the reviewer's generators (and wider copies of them): no
 object different from GNU `as`'s and none accepted that GNU `as` refuses.
+After the merge of 14c at `1ff66870` (assembly input for `slopcc -E`, D-201) `slopas-diff`
+takes all four `.S` files of sloplibc from `slopcc -E`: PASS (619 inputs, 602,125
+instructions, 8,704,557 bytes, all the same).
+Also PASS there: `slopas-test` (6,600 checks), `slopas-fuzz` (2,000 programs), `slopcc-test`
+(422), `slopcc-diff` (359 runs of 319 sources), `slopcc-sema-test` (812),
+`slopcc-sema-fuzz`, `object-deps-test` and `decisions-check`.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.

@@ -593,7 +593,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
-  §1 item 13; sloplibc's two `.S` files are accepted as they are, item 11; original C
+  §1 item 13; sloplibc's four `.S` files are accepted as they are, item 11; original C
   that slopcc can compile itself, items 3-4 and 24; deterministic output for the
   self-hosting fixed point, item 25). The numbered list at the end is the agent's
   choices, awaiting the owners.
@@ -601,7 +601,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   sloplibc's `.S` files, whose objects GNU `ld` and `slopld` accept, that is byte-exact
   enough to be checked against GNU `as` and safe on hostile input.
 - **Language (the survey, docs/slopcc/README.md §11):** the GNU `as` AT&T x86-64 subset
-  that (1) sloplibc's two `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1 emits for
+  that (1) sloplibc's four `.S` files use after `slopcc -E -P`, (2) GCC 16.2.1 emits for
   every C source of every audited binary with the build's real options (511 `gcc -S`
   runs, 2026-12-12: 475,640 instructions, 242 mnemonic spellings, 22 directives;
   surveyed again on 2026-12-19 for the thread features of D-200) and (3) the 14d code
