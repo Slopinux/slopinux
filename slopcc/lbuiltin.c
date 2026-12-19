@@ -50,9 +50,11 @@ static unsigned va_overflow(struct cg *g, unsigned ap, uint64_t size, uint64_t a
 
     at(&m, ap, 8);
     ov = ir_load(g, IT_I64, &m, 8, 0, 0);
-    if (align > 8)
-        ov = ir_binop(g, IR_AND, IT_I64, ir_binop(g, IR_ADD, IT_I64, ov, k64(g, 15)),
-                      k64(g, -16));
+    if (align > 8) {
+        unsigned mask = k64(g, -16);
+
+        ov = ir_binop(g, IR_AND, IT_I64, ir_binop(g, IR_ADD, IT_I64, ov, k64(g, 15)), mask);
+    }
     ir_store(g, &m, ir_binop(g, IR_ADD, IT_I64, ov, k64(g, (int64_t)((size + 7) & ~7u))), 8,
              0);
     return ov;
@@ -240,9 +242,10 @@ static unsigned overflow_builtin(struct cg *g, struct node *e)
         ir_place(g, b2);
         ir_copy_to(g, my, ir_unop(g, IR_NEG, IT_I128, Y));
         ir_place(g, e2);
-        mag = ir_binop(g, IR_UMULW, IT_I128, l128_lo(g, mx), l128_lo(g, my));
-        neg = ir_binop(g, IR_AND, IT_I32, ir_binop(g, IR_XOR, IT_I32, nx, ny),
-                       ir_setcc(g, CC_NE, mag, zero));
+        unsigned ylo = l128_lo(g, my);
+        mag = ir_binop(g, IR_UMULW, IT_I128, l128_lo(g, mx), ylo);
+        unsigned nonzero = ir_setcc(g, CC_NE, mag, zero);
+        neg = ir_binop(g, IR_AND, IT_I32, ir_binop(g, IR_XOR, IT_I32, nx, ny), nonzero);
     } else {
         unsigned X = l128_from(g, vx, signed_type(tx)), Y = l128_from(g, vy, signed_type(ty));
         unsigned v = ir_binop(g, e->builtin == B_ADD_OVERFLOW ? IR_ADD : IR_SUB, IT_I128, X, Y);
@@ -264,11 +267,11 @@ static unsigned overflow_builtin(struct cg *g, struct node *e)
         lim_pos = l128_const(g, w == 64 ? ~(uint64_t)0 : ((uint64_t)1 << w) - 1, 0);
         lim_neg = l128_const(g, 0, 0);
     }
-    fits = ir_binop(g, IR_OR, IT_I32,
-                    ir_binop(g, IR_AND, IT_I32, neg, ir_setcc(g, CC_ULE, mag, lim_neg)),
-                    ir_binop(g, IR_AND, IT_I32, ir_binop(g, IR_XOR, IT_I32, neg,
-                                                         ir_const(g, IT_I32, 1)),
-                             ir_setcc(g, CC_ULE, mag, lim_pos)));
+    unsigned below_pos = ir_setcc(g, CC_ULE, mag, lim_pos);
+    unsigned pos = ir_binop(g, IR_XOR, IT_I32, neg, ir_const(g, IT_I32, 1));
+    unsigned fits_pos = ir_binop(g, IR_AND, IT_I32, pos, below_pos);
+    unsigned fits_neg = ir_binop(g, IR_AND, IT_I32, neg, ir_setcc(g, CC_ULE, mag, lim_neg));
+    fits = ir_binop(g, IR_OR, IT_I32, fits_neg, fits_pos);
     /* the value modulo 2^64, then converted (modulo 2^N) to r's type */
     {
         struct ir_block *b = ir_block(g), *end = ir_block(g);

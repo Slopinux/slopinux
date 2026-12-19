@@ -32,7 +32,10 @@ import as_elf  # noqa: E402
 import as_run  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPAS = os.path.join(BUILD, "bin", "slopas")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPAS = os.path.join(TOOLS_DIR, "slopas")
 AS = os.environ.get("AS", "as")
 WORK = os.path.join(BUILD, "test", "slopas", "fuzz-gas")
 SEED = 14142

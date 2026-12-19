@@ -451,7 +451,9 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
         if (san && lv->mem.base == MB_REG && !lv->in_object && e->off != 0 &&
             e->off < ((uint64_t)1 << 31)) {
             /* a member of an object behind a pointer: the address must not wrap */
-            p = chk_ptr_add(g, ir_addr(g, &lv->mem), ir_const(g, IT_I64, (int64_t)e->off), 1);
+            unsigned offset = ir_const(g, IT_I64, (int64_t)e->off);
+
+            p = chk_ptr_add(g, ir_addr(g, &lv->mem), offset, 1);
             mem_of_vreg(&lv->mem, p);
         } else {
             lower_mem_offset(g, &lv->mem, (int64_t)e->off);

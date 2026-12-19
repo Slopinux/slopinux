@@ -60,10 +60,13 @@ import elfread  # noqa: E402
 import linkmap  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 MAKE = os.environ.get("MAKE", "make")
 PYTHON = sys.executable
-SLOPLD = os.path.join(BUILD, "bin", "slopld")
+SLOPLD = os.path.join(TOOLS_DIR, "slopld")
 WORK = os.path.join(BUILD, "test", "slopld", "diff")
 TIMEOUT = 300
 BUILD_TIMEOUT = 3600

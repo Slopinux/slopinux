@@ -165,6 +165,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-149 | Every other C component and the C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
 | D-150 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
 | D-151 | slopcc's basic optimisation and its measured gain (Stage 8 #14l) | [slopcc](slopcc/DECISIONS.md) |
+| D-152 | slopcc self-hosting: stage 2 equals stage 3 (Stage 8 #14m) | [slopcc](slopcc/DECISIONS.md) |
 | D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-154 | Initial-thread static TLS on x86_64 | [sloplibc](sloplibc/DECISIONS.md) |
 | D-155 | One thread-local errno slot for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |

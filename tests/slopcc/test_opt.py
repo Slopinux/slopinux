@@ -47,9 +47,12 @@ import as_elf
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
-SLOPAS = os.path.join(BUILD, "bin", "slopas")
+SLOPAS = os.path.join(TOOLS_DIR, "slopas")
 CC = os.environ.get("CC", "gcc")
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))

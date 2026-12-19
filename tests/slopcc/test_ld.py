@@ -46,12 +46,15 @@ import ld_diff  # noqa: E402
 import linkmap  # noqa: E402
 
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 PYTHON = sys.executable
 BIN = os.path.join(BUILD, "bin")
-SLOPLD = os.path.join(BIN, "slopld")
+SLOPLD = os.path.join(TOOLS_DIR, "slopld")
 SLOPLD_UBSAN = os.path.join(BIN, "slopld-ubsan")
-SLOPARC = os.path.join(BIN, "sloparc")
+SLOPARC = os.path.join(TOOLS_DIR, "sloparc")
 CASES = os.path.join(HERE, "ld")
 WORK = os.path.join(BUILD, "test", "slopld", "cases")
 # Scratch for files whose modes matter, or that are large: not on a bind mount.

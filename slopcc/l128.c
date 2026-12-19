@@ -50,7 +50,11 @@ unsigned l128_pair(struct cg *g, unsigned lo, unsigned hi)
 
 unsigned l128_const(struct cg *g, uint64_t lo, uint64_t hi)
 {
-    return l128_pair(g, k64(g, (int64_t)lo), k64(g, (int64_t)hi));
+    /* IR emission allocates vregs. Sequence siblings explicitly, high first
+     * to preserve the GCC-built compiler's existing dumps. */
+    unsigned high = k64(g, (int64_t)hi);
+
+    return l128_pair(g, k64(g, (int64_t)lo), high);
 }
 
 unsigned l128_lo(struct cg *g, unsigned v)
@@ -315,7 +319,8 @@ unsigned l128_binop(struct cg *g, int op, unsigned a, unsigned b)
     case IR_SUB: return sub128(g, alo, ahi, blo, bhi);
     case IR_MUL: return mul128(g, alo, ahi, blo, bhi);
     case IR_AND: case IR_OR: case IR_XOR:
-        return l128_pair(g, ir_binop(g, op, IT_I64, alo, blo), ir_binop(g, op, IT_I64, ahi, bhi));
+        ahi = ir_binop(g, op, IT_I64, ahi, bhi);
+        return l128_pair(g, ir_binop(g, op, IT_I64, alo, blo), ahi);
     case IR_SDIV: case IR_UDIV: case IR_SREM: case IR_UREM:
         return divide(g, op, alo, ahi, blo, bhi);
     default:
@@ -333,8 +338,10 @@ unsigned l128_unop(struct cg *g, int op, unsigned a)
         return 0;
     lo = l128_lo(g, a);
     hi = l128_hi(g, a);
-    if (op == IR_NOT)
-        return l128_pair(g, ir_unop(g, IR_NOT, IT_I64, lo), ir_unop(g, IR_NOT, IT_I64, hi));
+    if (op == IR_NOT) {
+        hi = ir_unop(g, IR_NOT, IT_I64, hi);
+        return l128_pair(g, ir_unop(g, IR_NOT, IT_I64, lo), hi);
+    }
     if (op == IR_NEG) {
         unsigned z = k64(g, 0);
 
@@ -384,7 +391,9 @@ void l128_brcmp(struct cg *g, int cc, unsigned a, unsigned b, struct ir_block *t
         unsigned x = ir_binop(g, IR_XOR, IT_I64, alo, blo);
         unsigned y = ir_binop(g, IR_XOR, IT_I64, ahi, bhi);
 
-        ir_brcmp(g, cc, ir_binop(g, IR_OR, IT_I64, x, y), k64(g, 0), t, f);
+        unsigned zero = k64(g, 0);
+
+        ir_brcmp(g, cc, ir_binop(g, IR_OR, IT_I64, x, y), zero, t, f);
         return;
     }
     same = ir_block(g);
@@ -440,12 +449,16 @@ static unsigned pow2_var(struct cg *g, int tt, unsigned s)
     if (m.v == 0)
         return 0;
     if (tt == IT_F32) {
-        e = ir_binop(g, IR_SHL, IT_I64, ir_binop(g, IR_ADD, IT_I64, s, k64(g, 127)), k64(g, 23));
+        unsigned shift = k64(g, 23);
+
+        e = ir_binop(g, IR_SHL, IT_I64, ir_binop(g, IR_ADD, IT_I64, s, k64(g, 127)), shift);
         ir_store(g, &m, ir_trunc(g, e), 4, 0);
         return ir_load(g, tt, &m, 4, 0, 0);
     }
     if (tt == IT_F64) {
-        e = ir_binop(g, IR_SHL, IT_I64, ir_binop(g, IR_ADD, IT_I64, s, k64(g, 1023)), k64(g, 52));
+        unsigned shift = k64(g, 52);
+
+        e = ir_binop(g, IR_SHL, IT_I64, ir_binop(g, IR_ADD, IT_I64, s, k64(g, 1023)), shift);
         ir_store(g, &m, e, 8, 0);
         return ir_load(g, tt, &m, 8, 0, 0);
     }
@@ -497,18 +510,22 @@ unsigned l128_to_float(struct cg *g, unsigned x, int sign, int tt)
     ir_jmp(g, end);
     ir_place(g, large);
     /* n = 128 - clz(hi) - 64 + 64 = 128 - clz128 */
-    n = ir_binop(g, IR_SUB, IT_I64, k64(g, 128),
-                 ir_ext(g, IT_I64, ir_unop(g, IR_CLZ, IT_I32, hi), 4, 0));
+    unsigned leading = ir_ext(g, IT_I64, ir_unop(g, IR_CLZ, IT_I32, hi), 4, 0);
+    n = ir_binop(g, IR_SUB, IT_I64, k64(g, 128), leading);
     s = ir_binop(g, IR_SUB, IT_I64, n, k64(g, prec)); /* 1 to 104 */
     v = l128_lo(g, shift128(g, IR_SHR, lo, hi, s));
     /* the bits shifted out, x & (2^s - 1), and half = 2^(s-1), as 128-bit values */
     {
         unsigned bit = shift128(g, IR_SHL, k64(g, 1), z, s);
-        unsigned mask = sub128(g, l128_lo(g, bit), l128_hi(g, bit), k64(g, 1), z);
+        unsigned one = k64(g, 1);
+        unsigned bit_hi = l128_hi(g, bit);
+        unsigned mask = sub128(g, l128_lo(g, bit), bit_hi, one, z);
+        unsigned rest_hi = ir_binop(g, IR_AND, IT_I64, hi, l128_hi(g, mask));
+        unsigned rest_lo = ir_binop(g, IR_AND, IT_I64, lo, l128_lo(g, mask));
 
-        rest = l128_pair(g, ir_binop(g, IR_AND, IT_I64, lo, l128_lo(g, mask)),
-                         ir_binop(g, IR_AND, IT_I64, hi, l128_hi(g, mask)));
-        half = shift128(g, IR_SHL, k64(g, 1), z, ir_binop(g, IR_SUB, IT_I64, s, k64(g, 1)));
+        rest = l128_pair(g, rest_lo, rest_hi);
+        unsigned shift = ir_binop(g, IR_SUB, IT_I64, s, k64(g, 1));
+        half = shift128(g, IR_SHL, k64(g, 1), z, shift);
     }
     {
         unsigned vv = ir_vreg(g, IT_I64), ss = ir_vreg(g, IT_I64);
@@ -533,7 +550,8 @@ unsigned l128_to_float(struct cg *g, unsigned x, int sign, int tt)
             ir_copy_to(g, ss, ir_binop(g, IR_ADD, IT_I64, s, k64(g, 1)));
         }
         ir_place(g, noup);
-        ir_copy_to(g, r, ir_binop(g, IR_MUL, tt, u64_to_float(g, vv, tt), pow2_var(g, tt, ss)));
+        unsigned scale = pow2_var(g, tt, ss);
+        ir_copy_to(g, r, ir_binop(g, IR_MUL, tt, u64_to_float(g, vv, tt), scale));
     }
     ir_place(g, end);
     if (sign) {
@@ -576,7 +594,8 @@ unsigned l128_from_float(struct cg *g, unsigned v, int sign)
     }
     h = ir_binop(g, IR_MUL, ft, y, pow2(g, ft, -64));
     hi = lower_convert(g, h, fty, ul);
-    h = ir_binop(g, IR_MUL, ft, lower_convert(g, hi, ul, fty), pow2(g, ft, 64));
+    unsigned scale = pow2(g, ft, 64);
+    h = ir_binop(g, IR_MUL, ft, lower_convert(g, hi, ul, fty), scale);
     lo = lower_convert(g, ir_binop(g, IR_SUB, ft, y, h), fty, ul);
     if (!sign)
         return l128_pair(g, lo, hi);
