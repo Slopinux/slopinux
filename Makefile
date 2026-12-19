@@ -448,7 +448,8 @@ SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
                  $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc-parse-fuzz
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
-# Real sources the fuzz test mutates, and the include path they need.
+# Real sources the fuzz test mutates, and the include path they need. The parser's fuzz
+# test takes the C sources only.
 SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S \
                                  slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
@@ -3218,7 +3219,7 @@ slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/parse-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
-	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/fuzz_gcc_check.py $(BUILD)/test/slopcc/parse-fuzz/gcc
 
 userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \

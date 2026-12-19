@@ -541,7 +541,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
   diagnostics (`.err`, status 1), every malformed translation unit of
   `tests/slopcc/parse/malformed.cases` against its exact diagnostics (status 1, no
-  output), and generated cases: the parse mode's command line, `-o`, and every parser
+  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-201), `-o`, and every parser
   limit (nesting of expressions, statements, declarators, parameter lists,
   initializers and struct definitions; expression and type tree depth; parameters,
   arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
@@ -553,18 +553,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   a cycle of calls does not pass through a counted nesting level (docs/slopcc/README.md §5,
   Limits).
   `slopcc-parse` parses every C source of every component and test program with the
-  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff`, plus
-  the four sources no audited binary compiles, with their own options); every run must
-  exit 0 without diagnostics, no "not supported yet" diagnostic is allowed, and the
-  run count has the floor `MIN_RUNS` + 4. GCC is the oracle for the declarations: the
-  type slopcc read for every file-scope declaration and typedef and every member of a
-  file-scope tagged struct or union is written back as C and checked with
-  `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))` on the
-  preprocessed source, so qualifiers and array element types are compared too;
+  `-I`/`-D`/`-U` options of its real compile command (the runs of `slopcc-diff` without the
+  assembly sources, plus the four C sources no audited binary compiles, with their own
+  options); every run must exit 0 without diagnostics, no "not supported yet" diagnostic is
+  allowed, and the run count has the floor `MIN_RUNS` + 4, less the assembly runs left out.
+  GCC is the oracle for the declarations: the type slopcc read for every file-scope
+  declaration and typedef and every member of a file-scope tagged struct or union is written
+  back as C and checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME)
+  *, CTYPE *))` on the preprocessed source, so qualifiers and array element types are
+  compared too;
   anonymous structs are reached through their typedef or parent (at least
   `MIN_ORACLE` checks; every declaration the oracle cannot check is counted by class
   and printed). `slopcc-parse-fuzz` runs `slopcc-parse-fuzz` (UBSan traps,
-  preprocessor and parser in-process): the sources unchanged without error, then
+  preprocessor and parser in-process): the C sources unchanged without error, then
   12,000 generated inputs (grammar-directed random programs, a quarter of them damaged;
   C token soup with deep nesting; mutated sources) under a 64 MiB arena, checking that
   `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every
