@@ -21,6 +21,7 @@ GNU as and compared (as_elf.compare), to recheck the expectations on a new GNU a
 """
 
 import os
+import re
 import subprocess
 import sys
 
@@ -207,20 +208,34 @@ def obj_cases(binary, tag):
     d = os.path.join(CASES, "obj")
     for name in sorted(f[:-2] for f in os.listdir(d) if f.endswith(".s")):
         src = os.path.join(d, name + ".s")
-        obj = os.path.join(SCRATCH, "obj-%s-%s.o" % (name, tag))
-        rc, _, err = run([binary, "--64", "-o", obj, src])
-        if not check(rc == 0 and err == "", "%s: obj/%s.s assembles" % (tag, name), err):
-            continue
-        got = as_elf.dump(read_obj(obj))
-        with open(os.path.join(d, name + ".dump")) as f:
-            want = f.read()
-        check(got == want, "%s: obj/%s.dump" % (tag, name), diff_text(want, got))
-        if USE_GAS and tag == "slopas":
-            gobj = os.path.join(SCRATCH, "obj-%s-gas.o" % name)
-            rc, _, err = run(["as", "--64", "-o", gobj, src])
-            if check(rc == 0, "GNU as: obj/%s.s" % name, err):
-                d2 = as_elf.compare_files(gobj, obj)
-                check(not d2, "GNU as: obj/%s.s gives the same object" % name, "\n".join(d2))
+        obj_case(binary, tag, name, src)
+        # `x = y` must give the same object as `.set x, y`
+        with open(src) as f:
+            text = f.read()
+        equ = re.sub(r"\.set\s+([^\s,]+)\s*,", r"\1 =", text)
+        if equ != text:
+            src = os.path.join(SCRATCH, "obj-%s-equ.s" % name)
+            with open(src, "w") as f:
+                f.write(equ)
+            obj_case(binary, tag, name, src)
+
+
+def obj_case(binary, tag, name, src):
+    shown = "obj/" + os.path.basename(src) if src.startswith(CASES) else "obj/%s.s with =" % name
+    obj = os.path.join(SCRATCH, "obj-%s-%s.o" % (name, tag))
+    rc, _, err = run([binary, "--64", "-o", obj, src])
+    if not check(rc == 0 and err == "", "%s: %s assembles" % (tag, shown), err):
+        return
+    got = as_elf.dump(read_obj(obj))
+    with open(os.path.join(CASES, "obj", name + ".dump")) as f:
+        want = f.read()
+    check(got == want, "%s: %s gives obj/%s.dump" % (tag, shown, name), diff_text(want, got))
+    if USE_GAS and tag == "slopas":
+        gobj = os.path.join(SCRATCH, "obj-%s-gas.o" % name)
+        rc, _, err = run(["as", "--64", "-o", gobj, src])
+        if check(rc == 0, "GNU as: %s" % shown, err):
+            d2 = as_elf.compare_files(gobj, obj)
+            check(not d2, "GNU as: %s gives the same object" % shown, "\n".join(d2))
 
 
 def diff_text(want, got):
