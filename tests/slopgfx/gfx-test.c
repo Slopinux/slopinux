@@ -4,10 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <poll.h>
 #include <string.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "font.h"
 #include "gfx.h"
@@ -16,6 +18,9 @@
 #include "scene.h"
 #include "desktop.h"
 #include "channel.h"
+#include "ui.h"
+#include "surface.h"
+#include "terminal.h"
 
 static int failures;
 static int checks;
@@ -633,6 +638,19 @@ static void test_scene(void)
         }
     }
     check(ok, "72 incremental frames match full reference including padding");
+    w.x = 0;
+    w.y = 0;
+    scene_put(&s, w);
+    scene_render(&s);
+    w.x++;
+    w.y++;
+    check(!scene_put(&s, w) && scene_render(&s) == 10 && !out[0] &&
+          out[7] == 1 && out[15] == 6, "diagonal drag redraws exactly the union");
+    w.image.width = 1;
+    check(!scene_put(&s, w) && scene_render(&s) == 6 && out[8] == 8 &&
+          out[13] == 4 && out[14] == 10, "shrink redraws exposed strips once");
+    scene_remove(&s, 1);
+    scene_render(&s);
     w.image = (struct plane){a,8,1,1,1};
     for (int i = 0; i < 17; i++) {
         w.x = i % 5;
@@ -675,7 +693,7 @@ static void test_channel(void)
     static uint32_t screen[640*480];
     struct desktop d;
     struct peer p = {.fd = pair[0], .pixels = {slot,other}};
-    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640})) {
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session)) {
         check(0, "channel desktop");
         goto done;
     }
@@ -686,6 +704,9 @@ static void test_channel(void)
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "single-buffer protocol cannot start a two-slot session");
     check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
+          peer_dispatch(&p, &d, 1) < 0 && !p.serial,
+          "protocol without control snapshots is refused");
+    check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
           "hello configures the server-sized slot");
@@ -743,6 +764,27 @@ static void test_channel(void)
     desktop_present(&d);
     check(screen[287*640+367] == 0x123456, "raise reveals retained damage");
     desktop_destroy(&d);
+    {
+        const struct application *pal = app_find("palette");
+        struct session ps = {.apps = {pal, pal}};
+        struct desktop pd;
+        struct peer pp = {.fd = pair[0], .pixels = {slot, other}};
+        if (!pal || desktop_init(&pd, (struct plane){screen,640*480,640,480,640}, &ps)) {
+            check(0, "palette channel desktop");
+        } else {
+            check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
+                  !peer_dispatch(&pp, &pd, 1) &&
+                  !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+                  !channel_send(pair[1], (struct message){COMMIT,1,0,1}) &&
+                  peer_dispatch(&pp, &pd, 1) < 0 && pp.waiting && !pp.front_serial &&
+                  !pp.snapshot && !pp.writable &&
+                  !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
+                  !peer_dispatch(&pp, &pd, 1) && !pp.waiting &&
+                  pp.front_serial == 1 && !pp.snapshot,
+                  "palette rejects a nonzero snapshot and accepts zero");
+            desktop_destroy(&pd);
+        }
+    }
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
 }
@@ -752,15 +794,15 @@ static void test_resize(void)
     static uint32_t screen[640*480], pixels[640*480], initial[640*480];
     struct desktop d;
     int pair[2];
-    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}) ||
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session) ||
         socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
         check(0, "resize setup");
         return;
     }
-    struct peer p = {.fd = pair[0], .pixels = {initial,pixels}};
+    struct peer p = {.fd = pair[0], .pixels = {initial,pixels}, .counter = 1};
     struct message m;
     desktop_present(&d);
-    check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
+    check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           !channel_send(pair[1], (struct message){COMMIT,1,0,0}) &&
           !peer_dispatch(&p, &d, 1) &&
@@ -769,8 +811,9 @@ static void test_resize(void)
           "resize uses a fresh configure serial");
     desktop_present(&d);
     check(!peer_resize(&p, 410, 210) && !peer_resize(&p, 420, 220) &&
-          !channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,2,1,COUNTER_PAUSED}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          !p.snapshot && p.front_serial == 1 &&
           m.op == RELEASE && m.serial == 2 && m.x == 1 && m.y == 1 && !d.scene.pending &&
           d.scene.stack[1].image.width == 360 &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
@@ -779,8 +822,9 @@ static void test_resize(void)
     pixels[420*220-1] = 0xff00ff;
     check(!channel_send(pair[1], (struct message){COMMIT,2,1,0}) &&
           peer_dispatch(&p, &d, 1) < 0 && !d.scene.pending &&
-          !channel_send(pair[1], (struct message){COMMIT,3,1,0}) &&
+          !channel_send(pair[1], (struct message){COMMIT,3,1,COUNTER_PL|7}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          p.snapshot == (COUNTER_PL|7) && p.front_serial == 3 &&
           m.op == RELEASE && m.serial == 1 && !m.x && !m.y &&
           d.scene.stack[1].image.width == 424 &&
           d.scene.stack[1].image.pixels[255*424+421] == 0xff00ff,
@@ -796,11 +840,293 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_terminal(void)
+{
+    static struct terminal t;
+    term_resize(&t, 56, 40);
+#define FEED(text) term_feed(&t, (const unsigned char *)(text), sizeof(text)-1)
+    FEED("abcd");
+    check(t.x == 4 && t.y == 0 && t.grid[0][3].ch == 'd', "terminal delays right-edge wrap");
+    FEED("e\r\nf");
+    check(t.y == 1 && t.grid[0][0].ch == 'e' && t.grid[1][0].ch == 'f',
+          "terminal wraps and scrolls the bottom row");
+    FEED("\033[1;3");
+    FEED("2;44mab\033[0mZ");
+    check(t.grid[1][1].fg == 10 && t.grid[1][2].bg == 4 && t.grid[1][3].fg == 7,
+          "split terminal style and reset");
+    FEED("\r\033[2G\033[Kx");
+    check(t.grid[1][0].ch == 'f' && t.grid[1][1].ch == 'x' && t.grid[1][2].ch == ' ',
+          "Slopsh editor moves by column and clears the tail");
+    FEED("\033[?25l\033]0;ignored\033\\\033[999999999;99999999H!");
+    check(t.hidden && t.grid[1][3].ch == '!', "terminal clamps coordinates and ignores titles");
+    FEED("\033[?25h\033[2J\033[H\033[;;;;;;;;;;;;;;;;mabc\bX");
+    check(!t.hidden && t.grid[0][2].ch == 'X' && t.grid[1][3].ch == ' ',
+          "terminal recovers from too many parameters");
+    FEED("\r\nxy");
+    term_resize(&t, 32, 24);
+    check(t.rows == 1 && t.cols == 2 && t.grid[0][0].ch == 'x' && t.grid[0][1].ch == 'y',
+          "terminal shrink keeps the cursor line");
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    check(t.cols == 29 && t.rows == 10 && t.grid[0][2].ch == ' ' && t.grid[1][0].ch == ' ',
+          "terminal grow clears previously clipped cells");
+    for (unsigned i = 0; i < HISTORY+20; i++)
+        FEED("\r\nH");
+    term_scroll(&t, 1);
+    check(t.retained == HISTORY && t.offset == 9 &&
+          t.history[(t.head+HISTORY-t.offset)%HISTORY][0].ch == 'H',
+          "bounded terminal history wraps and pages with a line of overlap");
+    FEED("\r\nI");
+    check(t.offset == 10 && t.grid[9][0].ch == 'I',
+          "output while reading history preserves the visible position");
+    term_scroll(&t, 0);
+    term_scroll(&t, 0);
+    check(!t.offset, "terminal Page Down stops at live output");
+#undef FEED
+    uint32_t b;
+    check(term_key(46, 0, 1, &b) == 1 && b == 3 && term_key(2, 1, 0, &b) == 1 &&
+          b == '!' && term_key(57, 0, 0, &b) == 1 && b == ' ' &&
+          term_key(105, 0, 0, &b) == 3 && b == 0x445b1b &&
+          term_key(111, 0, 0, &b) == 4 && b == 0x7e335b1b && !term_key(60,0,0,&b),
+          "terminal keyboard maps Ctrl-C, Shift, Space, Left and Delete but not F2");
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "terminal fixture");
+        return;
+    }
+    struct peer p = {.fd=pair[0], .serial=1, .front_serial=1};
+    struct message m;
+    check(!channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
+          peer_dispatch(&p, NULL, 1) < 0, "ordinary client cannot request PTY reads");
+    p.terminal = 1;
+    check(!peer_key(&p, 30, 0, 0) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == TERM_KEY && m.y == 'a' && m.x == 1 &&
+          !channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
+          !peer_dispatch(&p, NULL, 1) && p.readable && p.waiting &&
+          !channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
+          peer_dispatch(&p, NULL, 1) < 0, "one readiness notice may cross a key request");
+    check(!close(pair[0]) && !close(pair[1]), "close terminal fixture");
+}
+
+static void test_surface(void)
+{
+    static uint32_t src[320*180], dst[358*182];
+    struct gfx_surface a = {(unsigned char *)src,320,180,1280,32,{16,8},{8,8},{0,8}};
+    struct gfx_surface b = {(unsigned char *)dst,356,182,358*4,32,{16,8},{8,8},{0,8}};
+    unsigned phase = 0;
+    demo_draw(&a, 0);
+    memset(dst, 0xff, sizeof dst);
+    int ok = !demo_frame(&b, (struct message){CONFIGURE,1,356,182}, &phase);
+    for (unsigned y = 0; y < 182; y++)
+        for (unsigned x = 0; x < 358; x++) {
+            uint32_t expected = x >= 356 ? UINT32_MAX : 0x0b162b;
+            if (x >= 16 && x < 339)
+                expected = src[(y*180/182)*320+(x-16)*320/323];
+            ok &= dst[y*358+x] == expected;
+        }
+    check(ok, "windowed bars match scaled framebuffer demo including gutters and padding");
+    check(!demo_frame(&b, (struct message){ACTIVATE,2,0,0}, &phase) && phase == 1 &&
+          !demo_frame(&b, (struct message){PRESS,3,339,110}, &phase) && phase == 1 &&
+          !demo_frame(&b, (struct message){PRESS,4,338,181}, &phase) && phase == 7 &&
+          demo_frame(&b, (struct message){PRESS,5,356,0}, &phase) < 0 && phase == 7,
+          "bars Enter, gutter, final scaled pixel and invalid click");
+    b.stride = 4;
+    check(demo_frame(&b, (struct message){ACTIVATE,6,0,0}, &phase) < 0 && phase == 7,
+          "short surface pitch rejected before input");
+}
+
+static void test_scanout(void)
+{
+    static uint32_t pages[2][641*480], reference[640*480];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){reference,640*480,640,480,640}, &default_session)) {
+        check(0, "scanout desktop");
+        return;
+    }
+    memset(pages, 0xff, sizeof pages);
+    int ok = 1;
+    for (unsigned i = 0; i < 32; i++) {
+        int index = i & 1;
+        struct plane dst = {pages[index],641*480,640,480,641};
+        if (i%3 != 1) {
+            d.x = (i*37)%640;
+            d.y = (i*91)%480;
+        }
+        if (!(i%5))
+            desktop_cycle(&d);
+        if (i%3 != 2) {
+            struct window w = d.scene.stack[2];
+            w.image.pixels[40*w.image.stride+5+i] = 0xaa00+i;
+            scene_damage(&d.scene, (struct region){w.x+5+(int)i,w.y+40,w.x+6+(int)i,w.y+41});
+        }
+        unsigned n = d.scene.pending;
+        scene_render(&d.scene);
+        size_t copied = desktop_scanout(&d, n, index, dst);
+        if (i < 2)
+            ok &= copied == 640*480;
+        if (i == 8)
+            ok &= copied < 1000;
+        scene_damage(&d.scene, (struct region){0,0,640,480});
+        desktop_present(&d);
+        for (int y = 0; y < 480; y++)
+            ok &= !memcmp(pages[index]+641*y, reference+640*y, 640*4) &&
+                  pages[index][641*y+640] == UINT32_MAX;
+    }
+    check(ok, "32 alternating padded scanouts match full redraw including cursor and old damage");
+    desktop_destroy(&d);
+
+    int fds[2];
+    if (pipe(fds)) {
+        check(0, "flip event fixture");
+        return;
+    }
+    struct kms k = {.fd=fds[0], .crtc=5, .pending=1, .serial=42};
+    uint32_t words[8] = {2,32,41,0,0,0,0,5};
+    check(write(fds[1], words, sizeof words) == sizeof words && kms_complete(&k) < 0 &&
+          k.pending && !k.next, "stale flip event cannot free a busy page");
+    words[2] = 42;
+    words[7] = 6;
+    check(write(fds[1], words, sizeof words) == sizeof words && kms_complete(&k) < 0 &&
+          k.pending && !k.next, "wrong CRTC cannot advance scanout");
+    words[7] = 5;
+    check(write(fds[1], words, sizeof words) == sizeof words && !kms_complete(&k) &&
+          !k.pending && k.next == 1 && kms_complete(&k) < 0,
+          "matching completion advances exactly once");
+    check(!close(fds[0]) && !close(fds[1]), "close flip fixtures");
+}
+
+static void test_grants(void)
+{
+    struct session session;
+    char *args[] = {"--control","2","slopui inspect","palette","counter"};
+    check(!session_parse(&session, 5, args) && session.target == 2 &&
+          session.invoke && session.apps[1] == app_find("counter"),
+          "script grant selects a single counter instance by launch position");
+    args[1] = "1";
+    check(session_parse(&session, 5, args) < 0 && session.target == 2,
+          "Palette has no scriptable controls");
+    args[1] = "02";
+    check(session_parse(&session, 5, args) < 0, "reject ambiguous instance syntax");
+
+    int user[2], client[2], grant[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, user) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET, 0, client) || pipe(grant)) {
+        check(0, "grant test channels");
+        return;
+    }
+    struct peer p = {.fd = client[0], .serial = 4, .front_serial = 4, .counter = 1};
+    struct automation ui = {.fd = user[0], .writer = grant[1], .target = &p, .expires = 900};
+    struct message m;
+    check(!channel_send(user[1], (struct message){UI_PRESS,17,4,50}) &&
+          ui_step(&ui, POLLIN, 100) == 50 &&
+          !channel_read(client[1], &m, MSG_DONTWAIT) && m.op == INVOKE &&
+          m.serial == 5 && m.x == 4 && m.y == 150 && p.waiting,
+          "script action binds the visible revision and deadline");
+    check(ui_step(&ui, 0, 149) == 1 && ui_step(&ui, 0, 150) == 750 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_UNKNOWN && m.serial == 17 &&
+          channel_read(client[1], &m, MSG_DONTWAIT) < 0,
+          "timeout after dispatch reports unknown and never retries");
+    check(!channel_send(user[1], (struct message){UI_PRESS,18,4,20}) &&
+          ui_step(&ui, POLLIN, 160) == 20 && ui_step(&ui, 0, 180) == 720 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_TIMEOUT && m.serial == 18 &&
+          channel_read(client[1], &m, MSG_DONTWAIT) < 0,
+          "timeout while client is busy never dispatches the second action");
+    p.waiting = 0;
+    p.front_serial = 5;
+    p.snapshot = 1;
+    check(!channel_send(user[1], (struct message){UI_EQUALS,19,1,100}) &&
+          ui_step(&ui, POLLIN, 200) == 700 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_DONE && m.serial == 19 &&
+          m.x == 5 && m.y == 1, "wait observes a late commit without a second event");
+    /* Abandon a wait without reading its timeout. Run the real CLI twice
+     * on that same endpoint; a later press must be acknowledged exactly once. */
+    check(!channel_send(user[1], (struct message){UI_EQUALS,21,2,10}) &&
+          ui_step(&ui, POLLIN, 210) == 10 && ui_step(&ui, 0, 220) == 680,
+          "leave an abandoned wait reply queued");
+    pid_t child = fork();
+    if (!child) {
+        char *inspect[] = {"slopui", "inspect", NULL};
+        char *press[] = {"slopui", "press", "counter/main/increment", "--generation", "5", NULL};
+        int fd = dup2(user[1], UI_FD);
+        if (fd < 0)
+            _exit(2);
+        int failed = slopui_main(2, inspect) || slopui_main(5, press);
+        _exit(close(fd) || failed);
+    }
+    struct pollfd requests = {ui.fd, POLLIN, 0};
+    int status;
+    int ok = child > 0 && poll(&requests, 1, 1500) == 1 &&
+             ui_step(&ui, POLLIN, 230) == 670 && poll(&requests, 1, 1500) == 1 &&
+             ui_step(&ui, POLLIN, 240) > 0 && !channel_read(client[1], &m, MSG_DONTWAIT) &&
+             m.op == INVOKE && m.serial == 6;
+    if (ok) {
+        p.waiting = 0;
+        p.front_serial = 6;
+        p.snapshot = 2;
+        ok = ui_step(&ui, 0, 250) == 650;
+    }
+    check(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+          !WEXITSTATUS(status) && ok, "inspect and press recover after abandoned wait");
+    struct pollfd read_end = {grant[0], POLLIN, 0};
+    check(!poll(&read_end, 1, 0) && ui_step(&ui, 0, 900) < 0 &&
+          poll(&read_end, 1, 0) == 1 && (read_end.revents & POLLHUP) &&
+          channel_send(user[1], (struct message){UI_INSPECT,20,0,100}) < 0,
+          "grant expiration revokes the client pipe and script endpoint");
+    ui_stop(&ui);
+    check(!close(user[1]) && !close(client[0]) && !close(client[1]) && !close(grant[0]),
+          "close grant fixtures");
+}
+
+static void test_apps(void)
+{
+    struct session session;
+    char *names[] = {"palette", "counter", "palette"};
+    check(!session_parse(&session, 0, NULL) && session.apps[0] == app_find("counter") &&
+          session.apps[1] == session.apps[0], "no app names starts two counters");
+    check(!session_parse(&session, 1, names) && session.apps[0] == app_find("palette") &&
+          !session.apps[1], "one explicit name starts only one app");
+    check(!session_parse(&session, 2, names) && session.apps[0] == app_find("palette") &&
+          session.apps[1] == app_find("counter"), "session preserves launch order");
+    names[1] = "/bin/slopgfx";
+    check(session_parse(&session, 3, names) < 0 && session_parse(&session, 2, names) < 0 &&
+          !app_find("") && !app_find("Palette") && !app_find("counter ") &&
+          session.apps[1] == app_find("counter"), "reject non-catalogue sessions atomically");
+
+    static uint32_t pixels[500*300];
+    struct gfx_surface s = {(unsigned char *)pixels, CLIENT_W, CLIENT_H, CLIENT_W*4,
+                            32, {16,8}, {8,8}, {0,8}};
+    unsigned state = 0;
+    check(!palette_frame(&s, (struct message){PRESS,1,333,151}, &state) &&
+          state == 5 && pixels[24*CLIENT_W+24] == 0xff88c2 &&
+          !palette_frame(&s, (struct message){PRESS,2,64,151}, &state) && state == 5,
+          "last swatch works and the gap between swatches is inert");
+    unsigned value = 0;
+    check(!counter_frame(&s, (struct message){PRESS,1,200,70}, &value) &&
+          !strcmp(counter_label(value), "+ Dodaj") &&
+          !counter_frame(&s, (struct message){PRESS,2,40,120}, &value) &&
+          !counter_frame(&s, (struct message){ACTIVATE,3,0,0}, &value) &&
+          value == (COUNTER_PL|2), "translated increment shares click and Enter action");
+    check(!counter_frame(&s, (struct message){PRESS,4,50,70}, &value) &&
+          !counter_frame(&s, (struct message){PRESS,5,40,120}, &value) &&
+          !counter_frame(&s, (struct message){ACTIVATE,6,0,0}, &value) &&
+          value == (COUNTER_PL|COUNTER_PAUSED|2), "pause disables both input paths");
+    value = COUNTER_VALUE | COUNTER_PL;
+    check(!counter_frame(&s, (struct message){ACTIVATE,7,0,0}, &value) &&
+          value == COUNTER_PL, "counter wraps without changing enabled state or language");
+    s.width = 500;
+    s.height = 300;
+    s.stride = s.width*4;
+    check(!palette_frame(&s, (struct message){CONFIGURE,3,500,300}, &state) &&
+          pixels[24*500+24] == 0xff88c2 &&
+          !palette_frame(&s, (struct message){ACTIVATE,4,0,0}, &state) &&
+          !state && pixels[24*500+24] == 0xff8066,
+          "palette selection survives resize and wraps on Enter");
+}
+
 static void test_desktop(void)
 {
     static uint32_t pixels[641*480];
     struct desktop d;
-    if (desktop_init(&d, (struct plane){pixels,641*480,640,480,641}) < 0) {
+    if (desktop_init(&d, (struct plane){pixels,641*480,640,480,641}, &default_session) < 0) {
         check(0, "desktop allocation");
         return;
     }
@@ -865,9 +1191,75 @@ static void test_desktop(void)
     desktop_destroy(&d);
 }
 
-int main(void)
+/* Host-only bridge fixture. Each record updates one rectangle of the front
+ * window. Return a real desktop hit-test and the composed interior. */
+static int transfer(int output, void *data, size_t size)
 {
+    unsigned char *p = data;
+    while (size) {
+        ssize_t n = output ? write(1, p, size) : read(0, p, size);
+        if (n <= 0)
+            return -1;
+        size -= (size_t)n;
+        p += n;
+    }
+    return 0;
+}
+
+static int window_fixture(void)
+{
+    static uint32_t screen[640*480], pixels[CLIENT_W*CLIENT_H];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session))
+        return 1;
+    struct window w = d.scene.stack[2];
+    int result = 1;
+    for (;;) {
+        uint32_t r[4];
+        if (transfer(0, r, sizeof r))
+            break;
+        unsigned x = r[0], y = r[1], width = r[2], height = r[3];
+        if (!(x | y | width | height)) {
+            desktop_disconnect(&d, 2);
+            desktop_present(&d);
+            result = desktop_focus(&d) != 1;
+            break;
+        }
+        if (!width || !height || x >= CLIENT_W || y >= CLIENT_H ||
+            width > CLIENT_W-x || height > CLIENT_H-y)
+            break;
+        for (unsigned i = 0; i < height; i++)
+            if (transfer(0, pixels+(y+i)*CLIENT_W+x, width*4))
+                goto done;
+        if (desktop_commit(&d, 2, pixels, CLIENT_W, CLIENT_H))
+            break;
+        desktop_mouse(&d, 2, 0, w.x+2+17-d.x);
+        desktop_mouse(&d, 2, 1, w.y+36+23-d.y);
+        desktop_mouse(&d, 1, 272, 1);
+        desktop_mouse(&d, 0, 0, 0);
+        desktop_present(&d);
+        uint32_t hit[] = {d.local_x, d.local_y};
+        if (d.pressed != 2 || transfer(1, hit, sizeof hit))
+            break;
+        for (int i = 0; i < CLIENT_H; i++)
+            if (transfer(1, d.scene.output.pixels+(w.y+36+i)*640+w.x+2, CLIENT_W*4))
+                goto done;
+    }
+done:
+    desktop_destroy(&d);
+    return result;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--window"))
+        return window_fixture();
     test_channel();
+    test_apps();
+    test_grants();
+    test_scanout();
+    test_surface();
+    test_terminal();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();

@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**#309 review fix (2026-12-18).** `test_channel` now checks that a Palette COMMIT
+with snapshot 1 is rejected without changing the peer's waiting, slot or snapshot
+state, and that a later snapshot 0 succeeds. Removing the snapshot check fails
+that assertion; restoring it gives 134/134 in both host graphics suites.
+
+**#307 review (2026-12-18).** GCC reported an out-of-bounds store in
+`session_parse` before the loop bound was explicit. Targeted `-fanalyzer` on
+`app.c`, both host graphics suites (129 checks each), `run-test-gfx` (81),
+`decisions-check` and `object-deps-test` passed after the change.
+
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
 #325, #326, #328, #329, #332, #335 and #337, each reviewed and approved, are merged here
@@ -1177,6 +1187,92 @@ shows 157 distinct strong `@GLIBC_` imports (81 names including `posix_memalign`
 in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
+
+**Display terminal (2026-12-17, D-186):** `slopgfx desktop terminal`
+opens interactive Slopsh as uid 65534. The graphics boot service mounts
+devpts. Focused US keyboard input, asynchronous PTY output, 16 colours,
+256-line scrollback and resize. Single terminal up to 80×24 initially.
+Normal and UBSan host suites passed 167 checks each, ELF audits and
+`decisions-check` passed. KVM `run-test-gfx` passed 139 checks including
+editing, uid, delayed output, Ctrl-C, focus and exit. Full suites started
+separately. ASCII only, no reflow or clipboard.
+
+**Display G8d (2026-12-17, D-185):** Linux companion uses a private
+per-window stream. `make gfx-wayland-test` passed: full image, click,
+36-byte pixel update, then no upload for an identical commit. `make
+gfx-x11-test`, raw wire and local damage cases, 152 checks each normal
+and UBSan, and `decisions-check` passed. Only Bars is a new guest app;
+see the [client matrix](slopgfx/README.md#application-compatibility).
+
+**Display G8c (2026-12-17, D-185):** `make gfx-x11-test` passed with
+a Linux XCB client, including partial image, expose, pointer and graceful
+close. Raw X11 cases passed including malformed requests and recovery
+after a killed bridge. Host lab only. G8 guest `make run-tests` passed.
+Next: local companion.
+
+**Display G8b (2026-12-17, D-185):** Linux host-only Wayland experiment
+passed `make gfx-wayland-test` (two padded frames, full pixel comparison,
+callbacks and pointer) and `slopgfx-test-run` wire cases. Both C host
+suites passed 152 checks each. No guest Wayland service. Next: X11 subset.
+
+**Display G8a (2026-12-17, D-184):** `slopgfx desktop bars` runs the
+framebuffer demo on a fixed software canvas. Normal and UBSan host
+suites passed 152 checks each, `decisions-check` passed and KVM passed
+126 graphics checks including click, Enter and maximise. Next: wire adapters.
+
+**Display G7b (2026-12-17, D-183):** `slopgfx desktop --kms` flips two
+DRM dumb buffers on the current single CRTC. `slopgfx bench --kms` reports
+event receipt separately from copying (p95 13,807 µs in the documented
+paired run). Default is still fbdev. Normal and UBSan host suites passed
+150 checks each; both ELF audits and `decisions-check` passed. KVM
+`run-test-gfx` passed 121 checks on 7.3.7-zen1-1-zen, including a busy
+master fallback, killed renderer, cursor repair and both benchmarks.
+Full check and run-tests passed; TCG passed 121 graphics checks (#312).
+
+**Display G7a (2026-12-17, D-182):** `slopgfx bench` measures
+600 synthetic drag reports over eight retained windows. Exposed-strip
+damage reduced copied pixels from 95,121,200 to 48,503,426. See the
+[benchmark table](slopgfx/README.md#frame-benchmark). Normal and UBSan
+host suites passed 145 checks each, ELF audits, graphics analysis and
+`decisions-check` passed and `run-test-gfx` passed 106 checks (KVM).
+Next: DRM flip probe and alternating-buffer correctness.
+
+**Display G6b launch cleanup (#310, 2026-12-17):** `make check` reported
+three GCC `-Wanalyzer-fd-leak` errors on `dup2` in `automation.c` and
+`peer.c`. Failed launches now explicitly close the remapped stdin, script
+channel and grant descriptors before `_exit`. `make ANALYZE_ROOTS=slopgfx
+analyze` passed (19 sources), the two host suites passed 143 checks each (with the Palette snapshot
+regression), ELF audits passed and KVM `run-test-gfx` passed 103 checks after the change.
+Full suites restarted with an absolute build path for `check`.
+
+**Display G6b, scoped Counter actions (2026-12-17, D-181):** try
+`slopgfx desktop --control 1 'slopui press counter/main/increment'`
+at the graphics image's serial prompt. `--observe` permits only inspect
+and wait. F8 revokes the grant; the upper-left panel shows its target.
+The host suites passed 142 checks each, both ELF audits and `decisions-check`
+passed. `run-test-gfx` passed 103 checks (KVM, 7.3.7-zen1-1-zen), including
+the obscured counter, translation, stale/disabled/denied requests, a stopped
+client, recovery and revocation. Full `check` and `run-tests` started separately.
+One trusted script and one Counter per grant. G7 presentation is next.
+
+**Display G6a, counter controls (2026-12-17, D-180):** Counter has Pause,
+Resume and English/Polish labels. Protocol 3 pairs its state and revision
+with the accepted frame. Both host suites passed 134 checks, both ELF
+audits and `decisions-check` passed and `run-test-gfx` passed 86 checks
+(KVM, 7.3.7-zen1-1-zen). Scoped script actions are next.
+
+**Display G5b, private app launch (2026-12-17, D-179):** `slopgfx desktop`
+still defaults to two counters. `slopgfx desktop counter palette` starts
+two different processes; `slopgfx desktop palette` starts one centred colour
+picker. The catalogue rejects paths and unknown names before taking the VT.
+The common client loop handles protocol 2 for both. Both host suites passed
+129 checks, both ELF audits and `decisions-check` passed and `run-test-gfx`
+passed 81 checks (KVM, 7.3.7-zen1-1-zen), including mixed focus, palette
+clicks and closing one app before interacting with the other. The original CI checks failed on the
+`app.c` analyzer diagnostic, addressed in the review update above. G5b is complete;
+G6 controls and script grants are next. Review follow-up 2026-12-18: `test_channel`
+now sends a nonzero Palette snapshot, checks rejection leaves its protocol state
+unchanged, then accepts zero.
 
 **Display G5b, paired buffers (2026-12-17, D-178):** each private client
 has two sealed-pool slots. Protocol 2 releases the previous frame on
@@ -4235,6 +4331,11 @@ decisions-check`. No CI: the PR conflicts with its base.
 
 **Review #285 (2026-12-17)** — slopgfx: reset client signal masks and allow extra kernel seals. Reproduced ignored TERM; KVM graphics PASS (59), graphics host PASS (102), libc PASS in four builds.
 
+**#315 review (2026-12-18).** Raw Wayland tests now distinguish header and
+request rejection from adapter failure. Removing the header, alignment, pool,
+buffer, fd or stride checks individually failed the suite. Both host suites
+passed 152 checks on this base; the optional client also passed with and
+without NDEBUG. D-185 remains assigned to this older graphics PR.
 **Review #279 (2026-12-17)** — spam: retry orphan cleanup with no repositories and exercise the real parser. Regression caught retained CA and local removal of cache profile guard. Unit (7453), full fuzz and library Clippy PASS.
 
 **Review #276 (2026-12-17)** — slopuser: recheck expiry under lock and renew the last-change day. Reproduced three failures; passwd normal and UBSan, auth, KVM login (49) PASS.
@@ -4292,6 +4393,17 @@ damaged-state message (`Error::State`) now also names
 `--ca FILE for an https:// repository`; SPAM unit (7448), core (11,603
 commands), clippy for the spam library and CLI, and `decisions-check` passed.
 
+**#310 review (2026-12-18).** A queued abandoned wait broke inspect and press
+before the fix. Both host suites now pass 145 checks with the real `slopui`
+client. Graphics analysis (21 sources), dependency and decision checks and
+`run-test-gfx` (103) passed. D-181 details overlapping calls and child lifetime.
+
+**#311 review (2026-12-18).** The timed workload uses retained images. Idle
+wakeups, repaints and stalled-client measurements remain open in G7. Esc/F2
+cancel the benchmark, and release of the VT no longer reports success. The new
+QEMU assertions failed before the change; 108 now pass. Host suites: 147 each;
+analysis (22 sources), decision and dependency checks passed.
+
 ## In progress
 
 | Agent / model | Since | Task |
@@ -4313,7 +4425,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopfetch | UNIT-TESTED | C17 system-information tool: original logo, OS/Host/Kernel/Uptime/Packages/Shell/User/Memory/CPU/Disk/Terminal, color and flags; `SLOPFETCH_OS_RELEASE` test seam and trim-before-unquote os-release parsing | no committed QEMU suite (the live-repo QEMU install is ad hoc); no GPU/resolution/JSON; package count is store objects including unreferenced/build-dependency objects (D-148 owner question) | ok 2026-12-13 (ELF audit) | host `slopfetch-test` 47 checks (PTY color, `NO_COLOR` empty/non-empty, os-release trimming/empty fallback, negative store names, non-ASCII sanitization); `make analyze` PASS; host and ad hoc QEMU live-repo installs PASS (root and alice) | `/proc`/`statfs` Linux only; values are those of the running host; the published 0.1.2 archive was built outside the tree | owner answer on the Packages field; add a committed QEMU suite if the owners want one |
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, with the word `slop.rescue` on the kernel command line runs a root Slopsh on the console before any unit or account file is read and ends whatever it left running when it exits (D-077), names the `FILE:LINE` of a damaged account database when a unit's user or group cannot be resolved (D-077), loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer (non-root units carry their resolved uid/gid, D-171), serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the selected tty as stdin/stdout/stderr and controlling terminal (the active console, or an explicit `tty = ttyN|ttySN`, D-025/D-124), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `setgroups` from the load-time sorted supplementary group snapshot, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050/D-052), compares the unit `user`/`group`, resolved uid/gid/home/shell and group snapshot in reload definitions (keeping a running valid snapshot when a fresh non-E2BIG lookup fails), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT; at shutdown stops services, unmounts `/run`, `/sys`, `/proc` and `/tmp` normally, detaches `/dev` lazily with `MNT_DETACH` while PID 1 keeps the console descriptors (D-172) | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 208 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, the `tty` key for `tty1`..`tty63`/`ttyS0`..`ttyS3` including invalid and duplicate values, definition equality including identity and sorted supplementary groups, the reload group-snapshot reconciliation and E2BIG/changed-user/gid/stopped failures, the reload plan, the required-unit depth limit and its dependent cascade, `slop_write_all` under short writes); `logfwd-test` 8 checks; QEMU `run-test-vga` PASS 11 checks 2026-12-10 (dual-console image: serial root login, `tty1` login prompt in `/dev/vcs1`, alice login/`id`/`slopbox echo` through QMP `send-key`, screenshot, clean poweroff; D-123/D-124); QEMU `run-test-slopinit` (poweroff) PASS 2026-12-17 (183 selftest checks including identity reload, sorted/reordered groups, a malformed unrelated group line keeping the pid and logged reason, and restart with the kept snapshot); `run-test-slopinit`, `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, Slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; 2026-12-16: `run-test-slopinit`, `-reboot`, `-sigterm`, `-sigint` and `-nolog` PASS under KVM with `UNEXPECTED_PATTERN="slopinit: umount "` and 0 unexpected lines; 2026-12-17: all six slopinit QEMU targets PASS under KVM including the sloplogd mid-run outage queue flush and dropped-bytes checks (#163); reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
-| slopgfx (display workstream) | INTEGRATION-TESTED | `info`, `mode`, `clear`, `image`, `text`, `demo` (D-123–D-128); `desktop` on tty1 with evdev, supervised VT, two counters, paired buffers, focus, damage, bounded close, resize and maximise (D-173–D-178) | public application protocol, DRM/vsync, framebuffer terminal, scaling/alpha, BMP/PNG | 2026-12-17 normal and UBSan ELF audits | 123 host checks per build including 128 lifetimes, 10,000 mutated PPM seeds and 72 reference frames; 72 QEMU checks including restore, stopped client and renderer death | root-only fb0, XRGB8888 desktop, ASCII font, killing supervisor may leave graphics mode | G5b launch |
+| slopgfx (display workstream) | INTEGRATION-TESTED | `info`, `mode`, `clear`, `image`, `text`, `demo` (D-123–D-128); `desktop` on tty1 with evdev, supervised VT, Counter, Palette, Bars, Slopsh terminal, paired buffers, focus, damage, bounded close, resize, maximise, `slopui`, `bench` and optional KMS flips (D-173–D-186) | public application protocol, image scaling/alpha, BMP/PNG | 2026-12-17 normal and UBSan ELF audits | 167 host checks per build; 139 QEMU checks including PTY; Linux-only Wayland, XCB and local companion experiments (D-185) | single active CRTC matching fbdev, XRGB8888 desktop, ASCII font, trusted scripts, killing supervisor may leave graphics mode | terminal Unicode and reflow |
 | sloplog | SYSTEM-TESTED | `sloplogd`: checksummed append-only journal in `/var/log/slop/` with `fsync`, truncated-tail recovery, rotation (`max_file_size` 1 MiB, `keep_files` 4), sequence continuation, up to four root-only ingest clients (a fifth is refused and counted) and the query socket (0600), `/dev/log` datagram socket root:root 0666 with `SO_PASSCRED`/`SCM_CREDENTIALS`, sanitized idents, 4 KiB datagram limit, per-uid token bucket (100/s, burst 200) whose 64-slot table reclaims or evicts slots instead of refusing a new uid (D-078), spoof/oversize/rate/credential counters, root-owned config through the shared parser (D-053), missing journal parents created 0755 and the journal directory 0700; `sloplog`: `-u`, `-i`, `-n`, `-f`, cursor queries; `login` failure records use the fixed service name `login` (D-048) | kernel log capture, structured priorities, independent review | ok 2026-12-05 (ELF audit) | host `sloplog-test` 63 checks in the regular and UBSan builds, plus the rate-limiter unit test `ratelimit-test` in both builds (more than 64 uids, slot reclaim and LRU eviction, steady-sender refill; #69, D-078) (filters, tail, follow, malformed records, a second ingest writer not displacing PID 1, restart, truncated tail, rotation, `/dev/log` credentials/ident/spoofing/oversize/rate, write-failure accounting, config diagnostics, no daemon) plus `journal-test` (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`); QEMU journal checks in `run-test-slopinit` (including the mid-run `sloplogd` outage queue flush and dropped-bytes note, #163); the Stage 6 #9 suite returns a boot-1 record after reboot | query responses block the daemon while being written; no kernel log capture; a `/var` or `/var/log` created 0700 by an older daemon is not repaired by sloplogd | Stage 7 (kernel log capture, priorities) |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg insmod sleep` (`insmod` and `sleep` added in Stage 9, D-071/D-072); command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl`; passwd/group-backed `id`/`whoami` (Stage 6 #5b) | recursive `cp`, symbolic `chmod`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options | ok 2026-12-05 (ELF audit) | host `slopbox-test` 227 checks in the regular and UBSan builds (2026-12-16; 208 on 2026-12-05) plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks), including the PR #16 regressions, the issue #26 regression (empty and all-hidden `ls` directories succeed silently; `ls -a` shows the hidden entry; a missing path still reports its real error), the issue #160 PTY regression (`cat` passes each line before end of input; binary stdin, `cat -` and write error) and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, plus the earlier command smoke checks; the login suite resolves `uid=1000(alice)` and `whoami` -> `alice` | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs) | Stage 7 for the remaining subsets |
 
@@ -5106,9 +5218,13 @@ audit intact.
    `slopgfx info/clear/image/text/demo`, 32 bpp fills, rectangles, lines, bounded P6 PPM
    images, RGB blits, an original 5x7 bitmap font with centered text and
    `KD_GRAPHICS`. G4a/b added the scene, evdev and supervised desktop.
-   G5a added private channels and counter clients. Next: G5b (D-173, D-175–D-177),
-   a launch contract; image scaling/alpha, BMP/PNG (PNG
-   needs its own inflate, likely Rust), a key-driven viewer and DRM/vsync are separate
+   G5a/b added private channels, window management, two-slot buffers and
+   selected Counter/Palette clients. G6 added per-instance Counter actions
+   from Slopsh. G7 added the benchmark and opt-in KMS presentation. G8
+   added Bars and host-only wire prototypes (D-184, D-185). The native
+   PTY terminal runs Slopsh (D-186). Next: Unicode and line reflow;
+   image scaling/alpha, BMP/PNG (PNG
+   needs its own inflate, likely Rust) and a key-driven viewer are separate
    decisions. A killed `slopgfx` process can leave the VT in graphics mode. The default
    images do not load graphics modules or include `slopgfx`.
 2. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089); #98, #100 and
