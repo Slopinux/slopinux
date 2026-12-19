@@ -9,11 +9,15 @@ own. PASS in the `slopinux-dev:latest` container: `slopcc-run-test` (22 programs
 checks; the new `floatthreads` uses them across both compilers and in real threads, and
 `float` states the sign of 57 zero results, the forms GCC folds wrongly among them,
 README §13),
-`slopcc-codegen-test` (465 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
+`slopcc-codegen-test` (473 checks), `slopcc-codegen-sources` (358 runs: 103 compiled, 255
 refused, 0 failed), `slopcc-float-consts` (about 112,000 values), `slopcc-codegen-fuzz`
 (the generated programs of seed 14, all 10,000, and 400 of seed 99; GCC now runs with
-`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (800),
-`decisions-check`, `object-deps-test`. Not run locally: the full `make check` and `make
+`-frounding-math`, which stops its wrong fold, D-143 choice 13), `slopcc-sema-test` (824),
+`decisions-check`, `object-deps-test`. After the merge of the 14d branch with assembly input
+(D-201) all of these again (400 fuzz programs, seed 34) and `slopcc-test` (422),
+`slopcc-diff` (358 runs, 318 sources) and `slopcc-sema-fuzz` (12,000 inputs). The fuzzer's
+table of known GCC disagreements is empty since then: with `-frounding-math` no program
+needs an entry (D-143 choice 12). Not run locally: the full `make check` and `make
 run-tests` (CI).
 
 **slopcc generates code for thread-local and atomic objects (branch
@@ -2637,7 +2641,8 @@ generated floating programs unlike its own `-O0`: seed 7 program 303 is a confir
 bug with a 12-line reproducer; seed 14 programs 629 and 4570 are the two the fuzzer
 lists as known (D-143 choice 12), and differ under Rosetta only (they agree on native
 x86_64 with the same GCC 16.2.1, so this is an emulator effect, not a confirmed GCC
-fault; the entries remain a Rosetta allowance). The second round corrected the first
+fault; the entries were a Rosetta allowance until 2026-12-19, when `-frounding-math` made
+them unnecessary and they were taken out). The second round corrected the first
 round's account of them.
 Mutation check: 18 deliberate bugs, every one that builds caught (README §13; the one
 survivor, `isnormal` at the smallest normal, led to the boundary checks).
@@ -2662,7 +2667,7 @@ first written would not have made seed 14 pass; program 303's wrong code is on t
 that runs; a reproducer; "CI fails without this" was never seen in CI). Later issue
 #225 corrected the two seed 14 entries: they differ under Rosetta only and agree on
 native x86_64 with the same GCC 16.2.1, an emulator effect, not confirmed GCC faults;
-they stay listed as a Rosetta allowance. The fuzzer now
+they stay listed as a Rosetta allowance (until 2026-12-19: the table is empty now). The fuzzer now
 sees the sign of zero (a subtraction with a constant left operand goes through a
 volatile helper, since GCC also folds `-(double)-0.0L - k` wrongly); a mutant whose
 `double` negation of ±0 gives +0 passes the old fuzzer and fails the new one. New tests
