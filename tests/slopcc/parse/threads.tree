@@ -1,0 +1,50 @@
+asm 3: ".pushsection .rodata\x0a.balign 8\x0atls_index: .quad 1, tls_probe@dtpoff\x0a.popsection"
+asm 4: "nop\x0anop"
+typedef 5 uintptr_t: unsigned long
+define 6: enum state@6
+  enumerator 6 IDLE
+  enumerator 6 READING
+declaration 6: enum state@6
+var 7 tls_probe: static _Thread_local int
+  = 42
+define 8: struct @8
+  member 8 next: int
+  member 8 keys: array[4] of pointer to char
+var 8 slots: static _Thread_local struct @8
+var 9 running: extern _Thread_local pointer to struct file@9
+var 10 image: static _Thread_local _Alignas(64) array[] of volatile unsigned char
+  = {23, 0, 91}
+var 11 guard: static _Atomic uintptr_t@5
+var 12 order_free: const volatile _Atomic uintptr_t@5
+typedef 13 atomic_int: _Atomic int
+var 14 named: atomic_int@13
+var 15 const_named: const atomic_int@13
+define 16: struct file@9
+  member 16 state: _Atomic enum state@6
+  member 16 lock: int
+  member 16 counter: pointer to _Atomic int
+declaration 16: struct file@9
+var 17 hook: static pointer to function(void) returning void
+function 18 flush: function(void) returning void
+definition 19 use: function(f: pointer to struct file@9, word: pointer to unsigned long) returning int
+  block 20
+    implicit 20 __func__: static array[4] of const char
+      = "use"
+    var 21 next: static _Thread_local pointer to char
+    var 22 other: extern _Thread_local int
+    var 23 expected: int
+      = 0
+    var 24 h: pointer to function(void) returning void
+      = __atomic_load_n((&hook@17), 2)
+    expr 26: __atomic_store_n((&hook@17), flush@18, 3)
+    if 27: __atomic_compare_exchange_n((&f@19->lock), (&expected@23), 1, 0, 2, 0)
+      then:
+        return 28: __atomic_exchange_n((&f@19->lock), 2, 2)
+    expr 29: (f@19->state = READING@6)
+    expr 30: (guard@11 = (((uintptr_t@5) next@21) - 1))
+    while 31: (__atomic_add_fetch(word@19, 1, 0) != __atomic_sub_fetch(word@19, 1:unsigned long, 4))
+      null 32
+    if 33: (h@24 == 0)
+      then:
+        expr 34: __builtin_trap()
+    return 35: ((f@19->state == IDLE@6) && (__builtin_thread_pointer() != ((pointer to void) guard@11)))

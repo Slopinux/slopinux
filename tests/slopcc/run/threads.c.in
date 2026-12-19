@@ -1,0 +1,504 @@
+/* status: 0 */
+/* Thread-local and atomic objects (D-200) in three translation units: threads.c.in and
+ * threads.2.c.in compiled by slopcc, threads.gcc.c.in by GCC, each defining thread-local
+ * objects the others use. First one thread: initial values from .tdata and .tbss, every
+ * scalar width, arrays, structures, bit-fields, block-scope objects, alignment, offsets
+ * past 2^24; then atomic objects read and assigned at every width; then real threads
+ * (pthread_create): each starts with the initial values, changes its own copies while the
+ * others live, and finds them unchanged by the others; a value handed over with an atomic
+ * flag; and the store-buffering test, which fails if a store to an atomic object is an
+ * ordinary `mov` (both threads then read 0). */
+#include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <time.h>
+
+#include "runtest.h"
+#include "threads.h"
+
+/* ---------------------------------------------------------- thread-local objects */
+
+_Thread_local int tl_int = -5;
+_Thread_local long tl_long = 0x123456789abcdefL;
+_Thread_local unsigned char tl_uchar = 200;
+static _Thread_local short tl_short = -300;
+static _Thread_local _Bool tl_bool = 1;
+static _Thread_local const int tl_const = 77;          /* .tdata although const */
+static _Thread_local int tl_zero;                      /* .tbss */
+static _Thread_local long tl_zeros[5] = { 0 };         /* .tbss although initialized */
+static _Thread_local int tl_array[6] = { 1, 2, [4] = 50 };
+static _Thread_local char tl_text[8] = "thread";
+static int plain = 11;
+static _Thread_local int *tl_ptr = &plain;             /* an address in .tdata */
+static _Thread_local int *tl_literal = (int[]){ 8, 9 };
+static _Thread_local _Alignas(64) char tl_aligned[3] = { 'a' };
+static _Thread_local _Alignas(256) char tl_aligned_zero;
+static _Thread_local struct bits { unsigned a : 3; int b : 9; unsigned c : 20; } tl_bits =
+    { 5, -100, 0xabcde };
+_Thread_local struct pair tl_pair = { 1, { 2, 3 }, 4 };
+static _Thread_local char tl_huge[(1 << 24) + 32];
+static _Thread_local struct far { char pad[5000]; int n, v[3]; } tl_far;
+extern _Thread_local int tl_int;                       /* declared again */
+
+static int counter(void)
+{
+    static _Thread_local int calls = 100;
+    static _Thread_local int total;
+
+    total += calls++;
+    return total;
+}
+
+/* v, where a constant would make GCC warn about the conversion under test. */
+static long same(long v)
+{
+    return v;
+}
+
+static int nested_extern(void)
+{
+    extern _Thread_local int unit2_int;
+
+    return unit2_int;
+}
+
+static void bump(int *p, int by)
+{
+    *p += by;
+}
+
+static void show_pair(const char *label, const struct pair *p)
+{
+    put_s(label);
+    p_i(".a", p->a);
+    p_i(" .b0", p->b[0]);
+    p_i(" .b1", p->b[1]);
+    p_i(" .c", p->c);
+}
+
+static void one_thread(void)
+{
+    struct pair copy;
+    int *a = &tl_int, i;
+    ptrdiff_t d;
+
+    p_i("int", tl_int);
+    p_x("long", (unsigned long long)tl_long);
+    p_u("uchar", tl_uchar);
+    p_i("short", tl_short);
+    p_i("bool", tl_bool);
+    p_i("const", tl_const);
+    p_i("zero", tl_zero);
+    for (i = 0; i < 5; i++)
+        tl_zeros[i] += i;
+    p_i("zeros", tl_zeros[0] + tl_zeros[1] + tl_zeros[2] + tl_zeros[3] + tl_zeros[4]);
+    for (i = 0; i < 6; i++)
+        p_i("array", tl_array[i]);
+    put_s(tl_text);
+    put_s("\n");
+    p_i("pointer", *tl_ptr);
+    p_i("literal", tl_literal[0] * 10 + tl_literal[1]);
+    p_i("aligned", (long)((uintptr_t)tl_aligned % 64 + (uintptr_t)&tl_aligned_zero % 256));
+    p_i("aligned value", tl_aligned[0] + tl_aligned[1] + tl_aligned_zero);
+
+    tl_int += 7;
+    tl_int++;
+    --tl_int;
+    p_i("int += 7", tl_int--);
+    p_i("int--", tl_int);
+    bump(&tl_int, 40);
+    bump(a, 2);
+    p_i("through pointers", tl_int);
+    p_i("same address", a == &tl_int);
+    tl_uchar += 100;
+    p_u("uchar wraps", tl_uchar);
+    tl_short = same(70000);
+    p_i("short truncates", tl_short);
+    tl_bool = tl_int - tl_int;
+    p_i("bool cleared", tl_bool);
+    tl_long ^= -1L;
+    p_x("long", (unsigned long long)tl_long);
+    tl_ptr = &tl_array[4];
+    *tl_ptr += 5;
+    d = tl_ptr - tl_array;
+    p_i("difference", d);
+    p_i("array[4]", tl_array[tl_array[1] + 2]);
+    p_i("bits", tl_bits.a * 1000 + tl_bits.b);
+    p_x("bits.c", tl_bits.c);
+    tl_bits.b = 255;
+    tl_bits.a++;
+    p_i("bits", tl_bits.a * 1000 + tl_bits.b);
+    p_x("bits.c", tl_bits.c);
+
+    copy = tl_pair;
+    copy.b[1] = 30;
+    show_pair("pair", &tl_pair);
+    tl_pair = copy;
+    show_pair("copied", &tl_pair);
+    tl_pair = (struct pair){ .c = 9 };
+    show_pair("literal", &tl_pair);
+
+    tl_huge[(1 << 24) + 5] = 42;
+    p_i("huge", tl_huge[(1 << 24) + 5] + tl_huge[0]);
+    p_i("huge offset", &tl_huge[(1 << 24) + 5] - tl_huge);
+    tl_far.n = 51;
+    tl_far.v[1] = 52;
+    bump(&tl_far.n, 100);
+    bump(&tl_far.v[1], 100);
+    p_i("far member", tl_far.n);
+    p_i("far element", tl_far.v[1]);
+    p_i("far address", (char *)&tl_far.n - (char *)&tl_far);
+    p_i("near member", tl_far.pad[0] + tl_far.pad[1000]);
+
+    (void)counter();
+    (void)counter();
+    p_i("block scope", counter());
+
+    p_i("unit 2", unit2_int + unit2_array[3] + nested_extern());
+    unit2_int = 6;
+    unit2_array[3] = 7;
+    p_i("unit 2 sees", unit2_sum());
+    p_i("unit 2 pair", unit2_pair(&tl_pair)->c);
+    p_i("unit 2 static", unit2_static() + unit2_static());
+    p_i("gcc", gcc_int + gcc_zero + gcc_array[2]);
+    gcc_int = 1;
+    gcc_zero = 2;
+    gcc_array[2] = 3;
+    p_i("gcc sees", gcc_sum());
+    tl_int = 1000;
+    tl_uchar = 3;
+    p_i("gcc reads", gcc_reads());
+    gcc_writes(-8);
+    p_i("gcc wrote", tl_int);
+    p_u("gcc wrote", tl_uchar);
+    p_i("gcc address", gcc_address() == &tl_int);
+}
+
+/* --------------------------------------------------------------- atomic objects */
+
+enum color { RED, GREEN = 7, BLUE = -2 };
+
+static _Atomic _Bool a_bool;
+static _Atomic signed char a_schar = -1;
+static _Atomic unsigned char a_uchar = 255;
+static _Atomic short a_short = -1;
+static _Atomic unsigned short a_ushort = 65535;
+static _Atomic int a_int = -1;
+static _Atomic unsigned a_uint = 4000000000u;
+static _Atomic long a_long = -1;
+static _Atomic unsigned long long a_ullong = ~0ull;
+static _Atomic enum color a_color = GREEN;
+static volatile _Atomic int a_volatile = 3;
+static const _Atomic int a_const = 12;
+static _Thread_local _Atomic int a_tls = 31;
+static _Atomic short a_shorts[3] = { 1, -2, 3 };
+static struct mixed { char before; _Atomic int n; _Atomic unsigned char c; char after; } a_mixed =
+    { 'x', 5, 6, 'y' };
+
+static int by_pointer(_Atomic int *p, int v)
+{
+    int old = *p;
+
+    *p = v;
+    return old;
+}
+
+/* An atomic lvalue that is no name, member, element or `*`: a generic selection, a
+ * compound literal and parentheses; and a cast to an atomic type, which is no lvalue. */
+static void atomic_lvalues(void)
+{
+    static _Atomic int chosen = 40;
+    _Atomic short *unnamed = &(_Atomic short){ -7 };
+    static int plain_int = 1;
+    struct mixed one = { 'x', 46, 47, 'y' }, two;
+
+    p_i("generic read", _Generic(1, int: chosen, default: plain_int));
+    p_i("generic =", _Generic(1, int: chosen, default: plain_int) = same(41));
+    p_i("generic stored", chosen * 10 + plain_int);
+    p_i("generic by type", _Generic(chosen, int: 1, default: 2));
+    p_i("literal read", (_Atomic int){ 42 });
+    p_i("literal =", (_Atomic signed char){ 1 } = same(0x1ff80));
+    p_i("literal pointer", *unnamed);
+    *unnamed = same(70000);
+    p_i("literal stored", *unnamed);
+    p_i("literal argument", by_pointer(&(_Atomic int){ 43 }, 44));
+    ((chosen)) = same(45);
+    p_i("parentheses", (chosen));
+    p_i("cast", (_Atomic signed char)same(0x1ff81));
+    p_i("member of a value", (two = one).n);
+    p_i("member of a value", (two = one).c);
+}
+
+static void atomic_objects(void)
+{
+    _Atomic int local = 17;
+    _Atomic unsigned char narrow = 18;
+    struct mixed copy;
+    int x;
+
+    p_i("a_bool", a_bool);
+    p_i("a_schar", a_schar);
+    p_i("a_uchar", a_uchar);
+    p_i("a_short", a_short);
+    p_i("a_ushort", a_ushort);
+    p_i("a_int", a_int);
+    p_u("a_uint", a_uint);
+    p_i("a_long", a_long);
+    p_u("a_ullong", a_ullong);
+    p_i("a_color", a_color);
+    p_i("a_bool =", a_bool = same(256));
+    p_i("a_schar =", a_schar = same(0x1ff80));
+    p_i("a_uchar =", a_uchar = same(-2));
+    p_i("a_short =", a_short = same(0x18000));
+    p_i("a_ushort =", a_ushort = same(-3));
+    p_i("a_int =", a_int = 0x7fffffff);
+    p_u("a_uint =", a_uint = same(-1));
+    p_x("a_long =", (unsigned long long)(a_long = 0x1122334455667788L));
+    p_u("a_ullong =", a_ullong = 5);
+    p_i("a_color =", a_color = BLUE);
+    p_i("stored", a_bool + a_schar + a_uchar + a_short + a_ushort);
+    p_x("stored", (unsigned)a_int);
+    p_u("stored", a_uint + a_ullong);
+    p_x("stored", (unsigned long long)a_long);
+    p_i("stored", a_color);
+    a_volatile = a_volatile + a_const;
+    p_i("volatile", a_volatile);
+    a_tls = a_tls + 1;
+    p_i("thread-local", by_pointer(&a_tls, 5) * 100 + a_tls);
+    x = 1;
+    a_shorts[x] = a_shorts[x] - 10;
+    p_i("array", a_shorts[0] * 10000 + a_shorts[1] * 100 + a_shorts[2]);
+    atomic_lvalues();
+    /* only the member is written, not its neighbours */
+    a_mixed.n = -1;
+    a_mixed.c = same(0xfff);
+    p_i("member", a_mixed.n + a_mixed.c);
+    p_i("neighbours", a_mixed.before * 1000 + a_mixed.after);
+    copy = a_mixed;
+    copy.n = 8;
+    a_mixed = copy;
+    p_i("copied", a_mixed.n + a_mixed.c);
+    p_i("local", local * 100 + narrow);
+    local = narrow = same(300);
+    p_i("chained", local * 100 + narrow);
+    (void)local;
+    p_i("condition", (local ? 1 : 2) + (!local ? 10 : 20) + (local && narrow == 44 ? 100 : 200));
+    while (local)
+        local = local - 1;
+    p_i("loop", local);
+    switch (a_color) {
+    case BLUE: p_i("switch", 1); break;
+    default: p_i("switch", 0); break;
+    }
+}
+
+/* ----------------------------------------------------------------- real threads */
+
+#define NTHREADS 4
+
+static _Atomic int arrived[NTHREADS], changed[NTHREADS];
+static _Atomic int hold;                /* main keeps the threads alive */
+
+struct job {
+    int n, initial, kept;
+    uintptr_t address[3];
+};
+
+/* Lets another thread run (sloplibc has no sched_yield). */
+static void give_way(void)
+{
+    const struct timespec moment = { 0, 1 };
+
+    (void)nanosleep(&moment, NULL);
+}
+
+static void wait_all(_Atomic int *flags)
+{
+    int i;
+
+    for (i = 0; i < NTHREADS; i++)
+        while (!flags[i])
+            give_way();
+}
+
+/* Whether every thread-local object has its initial value. */
+static int initial(void)
+{
+    return tl_int == -5 && tl_long == 0x123456789abcdefL && tl_uchar == 200 && tl_short == -300 &&
+           tl_bool == 1 && tl_const == 77 && tl_zero == 0 && tl_zeros[4] == 0 && tl_array[4] == 50 &&
+           tl_array[5] == 0 && strcmp(tl_text, "thread") == 0 && tl_ptr == &plain &&
+           tl_aligned[0] == 'a' && tl_aligned_zero == 0 && (uintptr_t)tl_aligned % 64 == 0 &&
+           (uintptr_t)&tl_aligned_zero % 256 == 0 && tl_bits.b == -100 && tl_pair.b[1] == 3 &&
+           tl_huge[(1 << 24) + 5] == 0 && a_tls == 31 && unit2_int == 20 && unit2_array[3] == 4 &&
+           gcc_int == 300 && gcc_zero == 0 && gcc_array[2] == 33 && gcc_reads() == -5 + 200;
+}
+
+static void *worker(void *arg)
+{
+    struct job *j = arg;
+    int n = j->n, i, ok = 1;
+
+    j->initial = initial() && counter() == 100;
+    arrived[n] = 1;
+    wait_all(arrived);
+    tl_int = n;
+    tl_long = n * 1000L;
+    tl_zero = n + 1;
+    tl_array[4] = n + 2;
+    tl_ptr = &tl_array[n];
+    tl_pair.b[1] = n + 3;
+    tl_bits.b = n + 4;
+    tl_huge[(1 << 24) + 5] = (char)(n + 5);
+    a_tls = n + 6;
+    unit2_int = n + 7;
+    gcc_int = n + 8;
+    changed[n] = 1;
+    wait_all(changed);
+    for (i = 0; i < 100; i++) {
+        ok = ok && tl_int == n + i && tl_long == n * 1000L && tl_zero == n + 1 &&
+             tl_array[4] == n + 2 && tl_ptr == &tl_array[n] && tl_pair.b[1] == n + 3 &&
+             tl_bits.b == n + 4 && tl_huge[(1 << 24) + 5] == n + 5 && a_tls == n + 6 &&
+             unit2_int == n + 7 && gcc_int == n + 8 && *gcc_address() == n + i;
+        tl_int++;
+        if (i % 10 == 0)
+            give_way();
+    }
+    j->kept = ok && counter() == 201;
+    j->address[0] = (uintptr_t)&tl_int;
+    j->address[1] = (uintptr_t)&tl_zero;
+    j->address[2] = (uintptr_t)&unit2_int;
+    arrived[n] = 2;
+    while (!hold)
+        give_way();
+    return j;
+}
+
+static void real_threads(void)
+{
+    pthread_t id[NTHREADS];
+    struct job jobs[NTHREADS] = { 0 };
+    uintptr_t mine = (uintptr_t)&tl_int;
+    int i, k, distinct = 1;
+    void *result;
+
+    tl_int = 555;
+    tl_zero = 556;
+    for (i = 0; i < NTHREADS; i++) {
+        jobs[i].n = i;
+        if (pthread_create(&id[i], NULL, worker, &jobs[i]) != 0) {
+            put_s("pthread_create failed\n");
+            _exit(1);
+        }
+    }
+    for (i = 0; i < NTHREADS; i++)
+        while (arrived[i] != 2)
+            give_way();
+    hold = 1;
+    for (i = 0; i < NTHREADS; i++) {
+        if (pthread_join(id[i], &result) != 0 || result != &jobs[i])
+            put_s("pthread_join failed\n");
+        p_i("initial values", jobs[i].initial);
+        p_i("own copies", jobs[i].kept);
+        for (k = 0; k < i; k++)
+            distinct = distinct && jobs[i].address[0] != jobs[k].address[0] &&
+                       jobs[i].address[1] != jobs[k].address[1] &&
+                       jobs[i].address[2] != jobs[k].address[2];
+        distinct = distinct && jobs[i].address[0] != mine;
+    }
+    p_i("distinct addresses", distinct);
+    p_i("main's copies", tl_int * 1000 + tl_zero);
+}
+
+/* A value written before the flag is seen by whoever sees the flag. */
+static int message[16];
+static _Atomic unsigned char ready;
+
+static void *sender(void *arg)
+{
+    int i;
+
+    for (i = 0; i < 16; i++)
+        message[i] = i * i;
+    ready = 1;
+    return arg;
+}
+
+static void hand_over(void)
+{
+    pthread_t id;
+    int i, sum = 0;
+
+    if (pthread_create(&id, NULL, sender, NULL) != 0)
+        _exit(1);
+    while (!ready)
+        give_way();
+    for (i = 0; i < 16; i++)
+        sum += message[i];
+    (void)pthread_join(id, NULL);
+    p_i("handed over", sum);
+}
+
+/* Store buffering: x = 1; read y  against  y = 1; read x. Sequentially consistent
+ * accesses never let both threads read 0. */
+#define ROUNDS 20000
+static _Alignas(64) _Atomic int sb_x;
+static _Alignas(64) _Atomic int sb_y;
+static _Alignas(64) _Atomic int go_a;
+static _Alignas(64) _Atomic int go_b;
+static int read_by_b[ROUNDS];
+
+static void meet(_Atomic int *mine, _Atomic int *other, int round)
+{
+    int spins = 0;
+
+    *mine = round;
+    while (*other < round)
+        if (++spins == 1000) {
+            spins = 0;
+            give_way();
+        }
+}
+
+static void *buffer_b(void *arg)
+{
+    int i;
+
+    for (i = 0; i < ROUNDS; i++) {
+        meet(&go_b, &go_a, 2 * i + 1);
+        sb_y = 1;
+        read_by_b[i] = sb_x;
+        meet(&go_b, &go_a, 2 * i + 2);
+    }
+    return arg;
+}
+
+static void store_buffering(void)
+{
+    pthread_t id;
+    int i, r, both = 0;
+
+    if (pthread_create(&id, NULL, buffer_b, NULL) != 0)
+        _exit(1);
+    for (i = 0; i < ROUNDS; i++) {
+        sb_x = 0;
+        sb_y = 0;
+        meet(&go_a, &go_b, 2 * i + 1);
+        sb_x = 1;
+        r = sb_y;
+        meet(&go_a, &go_b, 2 * i + 2);
+        both += r == 0 && read_by_b[i] == 0;
+    }
+    (void)pthread_join(id, NULL);
+    p_i("both read 0", both);
+}
+
+int main(void)
+{
+    p_i("initial", initial());
+    one_thread();
+    atomic_objects();
+    real_threads();
+    hand_over();
+    store_buffering();
+    return 0;
+}

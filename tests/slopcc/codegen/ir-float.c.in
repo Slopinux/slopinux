@@ -1,0 +1,18 @@
+/* IR of floating code (14e, README §13): constants as exact hexadecimal values, the
+ * three floating types, the parameter types as passed, fdiv and neg, conversions
+ * (itof, ftoi, fconv; an unsigned 64-bit value through a branch), comparisons whose
+ * operand types make them ordered, a floating condition, a builtin, and static data. */
+double scale = 0.1;
+long double big = 1e4000L;
+
+double g(float x, long double y);
+
+double f(double a, float b, long double c, unsigned long u)
+{
+    double r = a / b - -c;
+
+    if (a < r && r)
+        return g(b, c * 2);
+    r = (float)u;
+    return (int)r + __builtin_isnan(c) + (long double)a;
+}

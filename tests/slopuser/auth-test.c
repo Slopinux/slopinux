@@ -9,14 +9,19 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <shadow.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "auth.h"
+#include "getty-terminal.h"
+#include <poll.h>
 
 static int failures;
 static int checks;
@@ -210,8 +215,8 @@ static void test_line_reader(void)
         check(0, "create a pipe for the line reader");
         return;
     }
-    written = write(fds[1], "alice\r\n", 7);
-    if (written != 7) {
+    written = write(fds[1], "alice\r\nbob\r\n", 12);
+    if (written != 12) {
         (void)close(fds[0]);
         (void)close(fds[1]);
         check(0, "write the line fixture");
@@ -223,8 +228,68 @@ static void test_line_reader(void)
         return;
     }
     check(auth_read_line(fds[0], "", line, sizeof line) == 0 &&
-          strcmp(line, "alice") == 0, "line reader strips CR and LF");
+          strcmp(line, "alice") == 0, "line reader ends a CRLF line without the CR");
+    check(auth_read_line(fds[0], "", line, sizeof line) == 0 &&
+          strcmp(line, "bob") == 0, "CRLF is a single delimiter across reads");
     (void)close(fds[0]);
+
+    /* Without ICRNL a terminal delivers CR, and the writer stays open while a user
+     * is still at the prompt: auth_read_line() must finish at CR by itself. */
+    {
+        int input[2];
+        int result[2];
+        pid_t child;
+        struct pollfd pfd;
+        char status = 0;
+        int reaped = 0;
+        int ok = 0;
+
+        if (pipe2(input, O_CLOEXEC) != 0) {
+            check(0, "create the CR input pipe");
+            return;
+        }
+        if (pipe2(result, O_CLOEXEC) != 0) {
+            (void)close(input[0]);
+            (void)close(input[1]);
+            check(0, "create the CR result pipe");
+            return;
+        }
+        if (write(input[1], "alice\r", 6) == 6) {
+            child = fork();
+            if (child == 0) {
+                char cr_line[16];
+                char byte = 0;
+
+                (void)close(input[1]);
+                (void)close(result[0]);
+                if (auth_read_line(input[0], "", cr_line, sizeof cr_line) == 0 &&
+                    strcmp(cr_line, "alice") == 0)
+                    byte = 1;
+                if (write(result[1], &byte, 1) != 1)
+                    _exit(1);
+                _exit(0);
+            }
+            (void)close(input[0]);
+            (void)close(result[1]);
+            if (child > 0) {
+                pfd.fd = result[0];
+                pfd.events = POLLIN;
+                pfd.revents = 0;
+                if (poll(&pfd, 1, 2000) > 0)
+                    ok = read(result[0], &status, 1) == 1 && status == 1;
+                if (!ok)
+                    (void)kill(child, SIGKILL);
+                if (waitpid(child, NULL, 0) == child)
+                    reaped = 1;
+            }
+        } else {
+            (void)close(input[0]);
+            (void)close(result[1]);
+        }
+        (void)close(input[1]);
+        (void)close(result[0]);
+        check(ok && reaped, "line reader ends at CR without waiting for LF");
+    }
 
     if (pipe2(fds, O_CLOEXEC) == 0) {
         written = write(fds[1], "0123456789abcdefghij\n", 21);
@@ -425,6 +490,40 @@ static void test_wipes(void)
     }
 }
 
+/* Stop a private pty exactly as the serial STOP character does. */
+static void test_output_restart(int switch_discipline)
+{
+    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    int tty = -1, zero = 0, ok = 0;
+    unsigned int number;
+    char path[64];
+
+    if (master >= 0 && ioctl(master, TIOCSPTLCK, &zero) == 0 &&
+        ioctl(master, TIOCGPTN, &number) == 0) {
+        (void)snprintf(path, sizeof path, "/dev/pts/%u", number);
+        tty = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    }
+    if (tty >= 0 && reset_terminal(tty) == 0 && write(master, "\023", 1) == 1) {
+        struct pollfd out = {.fd = tty, .events = POLLOUT};
+        struct timespec tick = {.tv_nsec = 1000000};
+
+        for (int i = 0; i < 100 && poll(&out, 1, 0) == 1; i++)
+            (void)nanosleep(&tick, NULL);
+        int null_discipline = 27; /* Linux N_NULL */
+        int current = -1;
+        ok = poll(&out, 1, 0) == 0 &&
+             (!switch_discipline || ioctl(tty, TIOCSETD, &null_discipline) == 0) &&
+             reset_terminal(tty) == 0 && ioctl(tty, TIOCGETD, &current) == 0 &&
+             current == N_TTY && write(tty, "login", 5) == 5;
+    }
+    if (tty >= 0)
+        (void)close(tty);
+    if (master >= 0)
+        (void)close(master);
+    check(ok, switch_discipline ? "getty reset restarts Ctrl-S output after N_NULL" :
+                                 "getty reset restarts output stopped by Ctrl-S");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
@@ -445,6 +544,8 @@ int main(int argc, char **argv)
     test_account_disabled();
     test_roundtrip();
     test_line_reader();
+    test_output_restart(0);
+    test_output_restart(1);
     test_login_path();
     test_wipes();
     if (failures != 0) {

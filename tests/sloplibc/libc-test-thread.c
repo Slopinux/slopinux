@@ -1,10 +1,15 @@
 /* Internal worker tests. Only the creator reports failures or calls stdio. */
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -124,6 +129,124 @@ static void test_guard(void)
     }
     expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
            WEXITSTATUS(status) == 42, "alternate stack receives the worker guard fault address");
+}
+
+static void *plain_worker(void *arg)
+{
+    return arg;
+}
+
+static unsigned long parse_hex(const char *p, const char **end)
+{
+    unsigned long value = 0;
+
+    while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') ||
+           (*p >= 'A' && *p <= 'F')) {
+        unsigned digit = *p <= '9' ? (unsigned)(*p - '0')
+                        : *p <= 'F' ? (unsigned)(*p - 'A' + 10)
+                                    : (unsigned)(*p - 'a' + 10);
+
+        value = value * 16 + digit;
+        p++;
+    }
+    *end = p;
+    return value;
+}
+
+/* VMA count and total mapped bytes from /proc/self/maps, or -1 if proc is
+ * unavailable. In QEMU the initramfs has no /proc yet, so PID 1 mounts it once. */
+static int mapping_stats(int *count, unsigned long *bytes)
+{
+    static int proc_mounted;
+    char buf[4096];
+    char line[256];
+    size_t used = 0;
+    int fd;
+    int lines = 0;
+    unsigned long total = 0;
+    ssize_t n;
+
+    if (libc_test_is_init && !proc_mounted) {
+        (void)mkdir("/proc", 0555);
+        if (mount("proc", "/proc", "proc", 0, NULL) != 0 && errno != EBUSY)
+            return -1;
+        proc_mounted = 1;
+    }
+    fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    while ((n = read(fd, buf, sizeof buf)) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] != '\n') {
+                if (used + 1 < sizeof line)
+                    line[used++] = buf[i];
+                continue;
+            }
+            line[used] = '\0';
+            used = 0;
+            if (line[0] == '\0')
+                continue;
+            const char *end;
+            unsigned long start = parse_hex(line, &end);
+            if (*end != '-')
+                continue;
+            unsigned long finish = parse_hex(end + 1, &end);
+            if (*end == ' ' && finish >= start) {
+                lines++;
+                total += finish - start;
+            }
+        }
+    }
+    int failed = n < 0;
+    if (close(fd) != 0 || failed)
+        return -1;
+    *count = lines;
+    *bytes = total;
+    return 0;
+}
+
+static void test_failed_start(void)
+{
+    int status;
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        struct slop_thread t = {0};
+        struct rlimit saved;
+        struct rlimit zero;
+        void *result = NULL;
+        int marker;
+        int before, after;
+        unsigned long before_bytes, after_bytes;
+
+        if (geteuid() == 0 && setuid(65534) != 0)
+            _exit(2);
+        if (getrlimit(RLIMIT_NPROC, &saved) != 0)
+            _exit(3);
+        zero.rlim_cur = 0;
+        zero.rlim_max = saved.rlim_max;
+        if (setrlimit(RLIMIT_NPROC, &zero) != 0)
+            _exit(3);
+        if (mapping_stats(&before, &before_bytes) != 0)
+            _exit(5);
+        errno = EIO;
+        int ret = slop_thread_start(&t, plain_worker, &marker);
+        if (ret != -EAGAIN || errno != EIO)
+            _exit(4);
+        if (mapping_stats(&after, &after_bytes) != 0 ||
+            before <= 0 || after != before || after_bytes != before_bytes)
+            _exit(5);
+        if (setrlimit(RLIMIT_NPROC, &saved) != 0)
+            _exit(6);
+        if (slop_thread_start(&t, plain_worker, &marker) != 0)
+            _exit(7);
+        if (slop_thread_join(&t, &result) != 0 || result != &marker)
+            _exit(8);
+        _exit(0);
+    }
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0,
+           "failed clone releases stack and TLS and leaves the handle reusable");
 }
 
 static void test_exhaustion(void)
@@ -247,17 +370,25 @@ static void test_shared_heap(void)
         started++;
     __atomic_store_n(&start, 1, __ATOMIC_RELEASE);
     if (libc_test_is_init) {
-        int status;
-        pid_t pid = fork();
-        if (pid == 0) {
-            unsigned char *child = calloc(64, 1);
-            if (child == NULL)
-                _exit(1);
-            free(child);
-            _exit(0);
+        for (int kind = 0; kind < 2; kind++) {
+            int status;
+            pid_t pid = kind == 0 ? fork() : slop_clone(0);
+            if (pid == 0) {
+                unsigned char *child = calloc(64, 1);
+                void *aligned = NULL;
+                if (child == NULL ||
+                    posix_memalign(&aligned, 64, 80) != 0 || aligned == NULL) {
+                    free(child);
+                    _exit(1);
+                }
+                free(aligned);
+                free(child);
+                _exit(0);
+            }
+            if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) ||
+                WEXITSTATUS(status) != 0)
+                ok = 0;
         }
-        ok = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
-             WEXITSTATUS(status) == 0;
     }
     for (int i = 0; i < started; i++) {
         void *p = NULL;
@@ -303,6 +434,9 @@ void test_thread(void)
            "reject duplicate start and duplicate join");
     /* A leak of the 256 KiB stack per join would exceed the 32 MiB host limit. */
     int rounds = libc_test_malloc_limited ? 160 : 64;
+    int maps_before, maps_after;
+    unsigned long bytes_before, bytes_after;
+    int stats_ok = mapping_stats(&maps_before, &bytes_before) == 0;
     for (int i = 0; i < rounds; i++) {
         result = NULL;
         if (slop_thread_start(t, quick, &e) != 0) {
@@ -314,7 +448,12 @@ void test_thread(void)
         if (joined != 0)
             _exit(1);
     }
+    stats_ok &= mapping_stats(&maps_after, &bytes_after) == 0;
+    expect(stats_ok && maps_before > 0 && maps_after == maps_before &&
+           bytes_after == bytes_before,
+           "joining workers releases their TLS and stack mappings");
     test_exhaustion();
+    test_failed_start();
     test_mutex();
     test_shared_heap();
     if (libc_test_is_init)
