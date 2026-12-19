@@ -22,7 +22,12 @@ runs, 280 sources, 3,247,374 tokens; the 4 `.S` runs also give GCC's object),
 `slopcc-fuzz` PASS (12,000 inputs, 129 unmodified files), `analyze.sh` on slopcc PASS.
 After a review, a `$` that macro replacement joins to a name or number is an error, and the
 `-E` writer's spacing no longer depends on the length of the tokens. Ten choices await the
-owners (D-201).
+owners (D-201). Merged into the parser branch the same day: every mode but `-E` refuses a
+`.S` file, and `slopcc-parse` and `slopcc-parse-fuzz` read C sources only. On that branch:
+`slopcc-test` (422 checks, 90 case files), `slopcc-diff` (332 runs, 292 sources, 3,344,876
+tokens, 4 objects), `slopcc-fuzz` (12,000 inputs, 140 unmodified files),
+`slopcc-parse-test` (450 checks), `slopcc-parse` (332 runs, 61,482 types), `slopcc-parse-fuzz`,
+`decisions-check` and `object-deps-test` PASS.
 
 **#108 integration (2026-12-19).** After merging main, `slopcc-diff` reported
 15 problems. The preprocessor now defines the GCC memory-order constants and
