@@ -821,13 +821,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
   every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
   object) and compares each object with the GCC build's: global symbols and their
-  kinds, undefined symbols, the sizes of global and block-scope static objects,
+  kinds, undefined symbols (the one `memset` call GCC adds is listed in `GCC_CALLS`), the
+  sizes of global and block-scope static objects, thread-local ones included,
   file-scope statics by section kind and size, the initial contents of named objects
   (`.bss` as zeros, over both sides' names) with relocation targets resolved,
   local functions each accounted for; the archives' members and per-member indexes;
   the programs' linked members and global symbols (README §15 lists what is not
   compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
-  runs it on 16 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
+  runs it on 23 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
   difference each and requires a FAIL naming it (and no traceback).
   `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
   twice from clean directories and compares `start.o`, both libraries, both programs
@@ -1640,7 +1641,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-three: `run-test`,
+- `make run-tests` — runs every QEMU suite (thirty-four: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, the two

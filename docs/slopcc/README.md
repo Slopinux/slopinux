@@ -4355,7 +4355,7 @@ and two open design questions.
 | Step | Command (`scripts/slopcc-libc.mk`; each tool by its bare name) |
 |---|---|
 | a C file of sloplibc | `slopcc -S OPTS -o X.s X.c`, then `slopas -o X.o X.s` |
-| `start.S`, `syscall.S` | `slopcc -E -P OPTS -o X.s X.S`, then `slopas -o X.o X.s` |
+| `start.S`, `syscall.S`, `sigreturn.S`, `thread-start.S` | `slopcc -E -P OPTS -o X.s X.S`, then `slopas -o X.o X.s` |
 | `malloc-debug.o` | as a C file, from `malloc.c` with `-DSLOP_MALLOC_DEBUG=1` |
 | a libc-test part | as a C file with `-Isloplibc/src` (and `-DSLOP_MALLOC_DEBUG=1` for the debug build) |
 | `libsloplibc.a`, `libsloplibc-debug.a` | `sloparc rcs LIB OBJECTS`, the GCC build's members in its order |
@@ -4459,7 +4459,10 @@ recorded commands (108 `mkdir`, 102 `slopcc -S`, 2 `slopcc -E -P`, 104 `slopas`,
 forbidden names probed (the list's 27 and this host's programs of those names; the
 number depends on the host); 24 s for the build, the replay and the audits. Since the
 review of `c71a9d34`: 296 files hashed below the source directories and copied for the
-replay, the other counts unchanged.
+replay, the other counts unchanged. On 2026-12-19, with the thread library in sloplibc:
+371 recorded commands (125 `mkdir`, 117 `slopcc -S`, 4 `slopcc -E -P`, 121 `slopas`, 2
+`sloparc`, 2 `slopld`), 332 files hashed and copied, 248 files reproduced; the forms and
+the makefile did not change.
 
 ### What runs where
 
@@ -4478,10 +4481,31 @@ replay, the other counts unchanged.
 | `slopcc-libc` | the restricted build, its check and replay (above), then the ELF audit of both programs |
 | `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 52 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source; the source directories are the fixtures' directory and `scripts`): 4 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`, one that writes below `.claude/worktrees/`, outside the source directories, during the build), 48 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote; and the `--wrap` cases: a program whose link needs `--wrap=bc_get` must pass and, run, exit with 42 (41 without the wrap), and slopld commands with `--wrap=` empty, a name that is not a C identifier, two names joined by a comma, `--wrap NAME` as two words, `-wrap=`, `-Wl,--wrap=`, `--wrap=` before `-Map=`, after `-o FILE`, after the inputs, followed by `-static` or by a bare word must fail (in five of them slopld itself accepts the spelling, and the test checks the program was linked); and a source changed during the build, a compile that reads a macro-only header outside the source directories (`tests/slopcc/bcout/out.h`), and that header changed by the build before the compile |
 | `slopcc-libc-test` | `scripts/tests/libc-test.sh` on `build/slop/bin/libc-test` and `libc-test-debug`, every run the GCC builds get (no arguments, one and three arguments, the memory-limited run, standard error order, the direct standard-input read, termination); must pass completely |
-| `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 104 objects assembled again by GNU `as` from slopcc's assembly (equal to slopas's under `as_elf.py`'s comparison: sections, contents, symbols, relocations, not byte identity) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
-| `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 16 pairs of small builds (`tests/slopcc/libccompare/NAME.c.in`, copied to `NAME.c` below `build/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback), a file-scope static's initialiser lost (`static int bc_s = 7;` against `static int bc_s;`) and one gained, a global's initialiser lost; the good pair holds `static int bc_zero = 0;`, which must compare equal |
+| `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 121 objects (104 until 2026-12-19) assembled again by GNU `as` from slopcc's assembly (equal to slopas's under `as_elf.py`'s comparison: sections, contents, symbols, relocations, not byte identity) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
+| `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 23 pairs of small builds (`tests/slopcc/libccompare/NAME.c.in`, copied to `NAME.c` below `build/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback), a file-scope static's initialiser lost (`static int bc_s = 7;` against `static int bc_s;`) and one gained, a global's initialiser lost, a thread-local object's initial value, size and (block-scope) size, and the list `GCC_CALLS` (the listed call in another object, no longer there, another name missing, a source that names the function itself); the good pair holds `static int bc_zero = 0;`, which must compare equal |
 | `run-test-libc-slopcc`, `run-test-libc-slopcc-debug` | QEMU boots of `build/slopcc-libc-test-initramfs.cpio` and `-debug-`: the slopcc-built libc-test as `/init`, `libc-test: PASS` on the console |
 | `slopcc-libc-repro` | `scripts/tests/slopcc-repro-test.sh`: `start.o`, both libraries, both programs and both images byte-identical in two clean build directories; last in `make check`, apart from `repro-check` (D-145 choice 13) |
+
+### Results with the thread library (2026-12-19)
+
+After `main`'s thread library came in through the lower layers (D-200, D-201), the
+restricted build needed no change: slopcc, slopas, sloparc and slopld build sloplibc and
+libc-test with thread-local objects, atomic builtins, `__asm__` outside functions and the
+four `.S` files, and no GCC takes part. Dev container, Rosetta unless said otherwise:
+
+| Target | Result |
+|---|---|
+| `slopcc-libc` | PASS: 371 commands, 332 files hashed, 248 files replayed |
+| `slopcc-libc-compare` | PASS: 121 objects equal to GNU `as`'s from the same assembly; against GCC's the same 544 defined and 1,916 undefined global symbols, 46 global objects of the same sizes, 200 named objects of the same contents, 134 block-scope statics; 142 archive members, 944 index entries, 140 linked members, 1,008 global symbols of the programs |
+| `slopcc-libc-compare-test` | PASS: 23 cases |
+| `slopcc-build-check-test` | PASS: 52 cases |
+| `slopcc-diff` | PASS: 389 runs of 349 sources, 4 `.S` objects |
+| libc-test under `qemu-x86_64`, default and debug | the slopcc and GCC builds give byte-identical standard output and error; the checks that fail (environment entries, `access` as that user, `RLIMIT` and `close_range` cases, a thread's stack allocation) fail in both |
+
+Expected differences, each counted: 2 `FOLDED` constant statics, 1 `GCC_CALLS` entry
+(`memset` in `netdb.o`, D-145 choice 7), 2 GCC switch tables, 25 GCC clones, 841 local
+functions GCC inlined, 233 unused header static functions. Relocations in the objects:
+`R_X86_64_64` 49,866, `PLT32` 11,134, `PC32` 8,521, `TPOFF32` 152, no `GOTTPOFF`.
 
 ### Results (2026-12-13)
 

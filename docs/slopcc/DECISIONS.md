@@ -1892,7 +1892,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   2026-12-13 and implemented below this branch (14g and 14f). Revised the same day after
   the review of PR #212, which beat the first check 15 ways: choice 4 rewritten (fixed
   command forms and a replay of the build instead of a word-by-word search of the
-  record), choices 5 and 7 revised, choices 8 to 12 and the observations added.
+  record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
+  2026-12-19 for sloplibc's thread library (D-200, D-201): choice 7, the
+  comparison of thread-local objects and the list `GCC_CALLS`.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
   default and the debug-allocator build, and libc-test against them, with slopcc's tools
   only, show that no other compiler, assembler, linker or archiver took part, run
@@ -2024,7 +2026,23 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      the list `FOLDED` names them (2 today); slopcc's local functions GCC lacks, as
      either never referenced in slopcc's assembly (observation O1) or called there and
      inlined by GCC (which the comparison cannot tell from a function the source lacks,
-     code not being compared). Alternatives: (a) as now; (b) compare code too (only
+     code not being compared). **Added 2026-12-19 with the thread library** (the agent's
+     choice, awaiting the owners): thread-local objects (`.tdata`, `.tbss`) are compared
+     like the others, by size, section and contents; until then the comparison passed
+     over them. And one more difference is allowed, by name: GCC's object of
+     `sloplibc/src/netdb.c` calls `memset` to zero `struct slop_addr
+     addresses[MAX_ADDRS] = {0}`, which slopcc zeroes in place (D-140 choice 3: slopcc's
+     output calls nothing the source does not call). The list `GCC_CALLS` holds that
+     object and that name; the comparison fails if the same call appears in another
+     object, if another name is missing in this one, if the listed difference is no longer
+     there, or if the source's text names `memset` itself (a lost call could then hide
+     behind the entry); four cases of `slopcc-libc-compare-test` hold it to that.
+     Alternatives for it: (i) as now; (ii) accept `memset` and `memcpy` as GCC's own calls
+     in every object (a lost call of either would go unseen); (iii) slopcc calls `memset`
+     above some size (D-140 choice 3, alternative (b)). The other differences the thread
+     features bring (the initial-exec form GCC uses for an `extern` thread-local object,
+     `lock add` for `lock xadd`, where a file-scope `__asm__` stands) are in code, which is
+     not compared, and need no allowance. Alternatives: (a) as now; (b) compare code too (only
      meaningful once slopcc optimises, 14l); (c) pair block-scope statics by their
      order in the source and compare their contents.
   8. **What the record sees and what the check guarantees.** The record holds what
@@ -2065,7 +2083,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       directory passes; a source changed, a header read outside the source
       directories, and that header changed by the build fail), each
       required to fail with the message of the check meant for it and checked to have
-      really run) and `slopcc-libc-compare-test` (16 pairs of small builds of
+      really run) and `slopcc-libc-compare-test` (16 pairs, 23 since 2026-12-19, of small builds of
       `tests/slopcc/libccompare/`, one difference each). Their C fixtures are `NAME.c.in`
       (and `s.S.in`), like the run-test corpus, so the analyzer and the every-source
       suites (`slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`) do
