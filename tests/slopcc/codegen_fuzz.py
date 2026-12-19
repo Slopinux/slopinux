@@ -1448,9 +1448,12 @@ class AtomicSection:
         self.objects = []       # (lvalue, type)
         self.out = []
 
-    def value(self):
+    def value(self, fetch=False):
         """An operand: unsigned arithmetic, so no overflow is undefined; the builtin
-        converts it to the object's type (modulo 2^N)."""
+        converts it to the object's type (modulo 2^N). For add_fetch and sub_fetch an
+        object is read as volatile: GCC 16.2.1 -O2 reads the operand of
+        `__atomic_add_fetch(&c, c, ...)` with a char or short c again after the lock xadd
+        and adds the new value (README §14)."""
         rng = self.rng
         k = rng.random()
         if k < 0.4:
@@ -1459,7 +1462,8 @@ class AtomicSection:
             return "r"
         if k < 0.8:
             return "(r ^ %s)" % const(rng, "unsigned long")
-        return "(r * 3 + %s)" % rng.choice(self.objects)[0]
+        lv, t = rng.choice(self.objects)
+        return "(r * 3 + %s)" % ("*(volatile %s *)&%s" % (t, lv) if fetch else lv)
 
     def operation(self):
         rng = self.rng
@@ -1478,7 +1482,7 @@ class AtomicSection:
             o.append("    r = __atomic_exchange_n(%s, %s, __ATOMIC_%s);" % (p, self.value(), rmw))
         elif k < 0.75:
             call = "__atomic_%s_fetch(%s, %s, __ATOMIC_%s)" % (rng.choice(["add", "sub"]), p,
-                                                               self.value(), rmw)
+                                                               self.value(True), rmw)
             o.append("    %s%s;" % ("r = " if rng.random() < 0.8 else "(void)", call))
         else:
             new = self.value()

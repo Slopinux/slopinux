@@ -991,7 +991,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
   `fnstsw`. The run-test corpus (30 programs, among them `float`, `floatabi`, `floatinit`,
   `floatthreads`, `libcfloat`, `threads`, `threadabi` and `atomics`), the IR cases,
-  `slopcc-codegen-sources` (every real source compiled since 14f: 362 runs, 2,183,563 lines
+  `slopcc-codegen-sources` (every real source compiled since 14f: 362 runs, 2,183,706 lines
   of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating
   code since 14e and structures, variadic calls, `__int128` and the atomic builtins since
   14f), `slopcc-abi-matrix` and
@@ -2801,7 +2801,12 @@ uses plain reference implementations of these operations (`#ifndef RUNTEST_SLOPC
 per program from its own random stream, with static, thread-local and member objects of
 every type the builtins take and sequences of the six builtins with random accepted
 orders, operands and expected values, hashed and compared with GCC's. It runs one thread;
-contention is the run test's.
+contention is the run test's. **A GCC fault it found** (seed 14, program 643; not slopcc's):
+for `signed char a = 75;`, `__atomic_add_fetch(&a, a, __ATOMIC_ACQ_REL)` gives -31 with GCC
+16.2.1 `-O2` instead of -106 (150 modulo 256), also under `qemu-x86_64`: GCC reads the
+operand `a` a second time after the `lock xadd`, when it holds the new value. Seen for 1 and
+2 bytes; GCC `-O0` and slopcc are right. The fuzzer therefore reads the operand object of an
+`add_fetch` or `sub_fetch` as `volatile`. No source has such a call.
 
 **What the tests cannot show.** With `lock` removed from `xadd` the contended counters of
 `atomics` fail, and with `xchg` replaced by three `mov`s its lock does. With `lock` removed
@@ -2813,7 +2818,7 @@ relaxed one: both are the same `mov`.
 ### Real sources
 
 On 2026-12-19, with `main`'s thread library merged: **362 runs, 362 compiled and assembled
-(2,183,563 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
+(2,183,706 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
 
 `slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
 `main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the
