@@ -1210,7 +1210,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
   the 180 s deadline on 2026-12-10 (D-124).
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
-  (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
+  (`scripts/tests/login-console-test.py`) through the shared D-216 verifier:
+  unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
   and passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` with cross-user and
   wrong-old-password refusals, a password change, logout back to the login prompt,

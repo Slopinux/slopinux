@@ -208,6 +208,25 @@ one and mark the old one `Superseded by D-NNN`.
 | D-213 | SlopPad multiline notes and exclusive UTF-8 copies | [slopgfx](slopgfx/DECISIONS.md) |
 | D-214 | Shared launcher and taskbar icons | [slopgfx](slopgfx/DECISIONS.md) |
 | D-215 | Retained alpine desktop background | [slopgfx](slopgfx/DECISIONS.md) |
+| D-216 | Share local login verification across front ends | project (this file) |
+
+---
+
+## D-216 — Share local login verification across front ends
+
+- **Date:** 2026-12-19 · **Status:** implemented for console login;
+  graphical input and session launch remain future work.
+- **Problem:** a second local login front end must apply the same trusted
+  database, lock, expiry, failure logging and password lifetime rules.
+- **Choice:** extract the console verifier into `slopuser/login-policy.c`.
+  `login_verify` enables trusted reads, checks the account, wipes the entire
+  supplied password buffer and records failures before returning a boolean.
+  The caller shows a generic error, then calls `login_failure_delay` before
+  retrying. Keep the existing single-threaded passwd storage lifetime.
+  Input, privilege drop and session launch belong to each front end.
+- **Why:** sharing this code avoids a second password checker and keeps
+  credential handling out of the desktop scripting interface. This change
+  adds no privileged executable and no authentication IPC.
 
 ---
 

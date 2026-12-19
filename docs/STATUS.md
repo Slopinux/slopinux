@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 
+**Login policy (2026-12-19, D-216).** The console now uses
+`slopuser/login-policy.c` for trusted account verification, password
+wiping, failure journaling and retry delay. Normal and UBSan login
+binaries built and passed the ELF audits. The graphical prompt and
+authenticated desktop session are still pending.
+
 **Alpine wallpaper (2026-12-19, D-215).** Render the sunset and three
 mountain ridges once into the retained desktop background. Graphics
 host suites passed 283 checks per build including restoration after
