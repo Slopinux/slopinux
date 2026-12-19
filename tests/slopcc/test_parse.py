@@ -143,7 +143,7 @@ def generated(binary):
     expect("-E and --dump-tree", ["-E", "--dump-tree", ok_c], 2,
            err="slopcc: -E and --dump-tree cannot be combined\n" + USAGE)
     expect("no input", ["--dump-tree"], 2, err="slopcc: no input file\n" + USAGE)
-    # only -E reads assembly source, even where the file would also parse as C (D-201)
+    # only -E reads assembly source, even where the file would also parse as C (D-214)
     ok_s = os.path.join(d, "ok.S")
     write(ok_s, "int v;\n")
     expect("--dump-tree of a .S file", ["--dump-tree", ok_s], 2, out="",

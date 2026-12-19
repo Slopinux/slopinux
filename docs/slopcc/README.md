@@ -421,7 +421,7 @@ slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
 Preprocesses like `-E` (same options, no `-P`), parses the translation unit and writes
 the syntax tree as text. Errors give `FILE:LINE: error: MESSAGE` lines, exit status 1
 and no output. A `.S` input file is refused with exit status 2: only `-E` reads assembly
-source (D-201). Design decisions: D-111.
+source (D-214). Design decisions: D-111.
 
 ### What the parser does and what 14c does
 

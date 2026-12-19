@@ -579,7 +579,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopcc --dump-tree` and `slopcc-ubsan` against the exact tree (`.tree`, status 0) or
   diagnostics (`.err`, status 1), every malformed translation unit of
   `tests/slopcc/parse/malformed.cases` against its exact diagnostics (status 1, no
-  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-201), `-o`, and every parser
+  output), and generated cases: the parse mode's command line (a `.S` file is refused, D-214), `-o`, and every parser
   limit (nesting of expressions, statements, declarators, parameter lists,
   initializers and struct definitions; expression and type tree depth; parameters,
   arguments, members, enumerators; a translation unit over the 256 MiB arena); 38
