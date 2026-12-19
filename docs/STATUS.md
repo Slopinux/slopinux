@@ -13,8 +13,8 @@ a function are refused for 14f. PASS in the `slopinux-dev:latest` container:
 refused, 0 failed), `slopcc-codegen-fuzz` (4,000 of the 10,000 programs, the rest in CI),
 `decisions-check`, `object-deps-test`, `-fanalyzer` on the changed sources. After 14a's
 assembly input (D-214) came in through 14c: `-S` and `--dump-ir` refuse a `.S` file, and
-these suites again (400 fuzz programs), `slopcc-test` (422), `slopcc-diff` (356 runs, 316
-sources, 4 objects), `slopcc-sema-test` (812) and `slopcc-sema-fuzz` (12,000 inputs). By
+these suites again (400 fuzz programs), `slopcc-test` (422), `slopcc-diff` (359 runs, 318
+sources, 4 objects, with `main` merged), `slopcc-sema-test` (812) and `slopcc-sema-fuzz` (12,000 inputs). By
 the owner's decision of 2026-12-19, `slopcc-run-test` runs its programs without core dumps
 and reports a time-out as a time-out (before: a `core` file could stay behind, and a
 program that hung looked like one killed by signal 1); the code generation fuzzer does the
