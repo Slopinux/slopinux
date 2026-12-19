@@ -778,7 +778,8 @@ agent.*
   37. **`R_X86_64_GOTTPOFF` is always rewritten to local-exec, for a 64-bit `mov` or `add`
       to a register** and addend −4, with GNU ld's bytes (`add` becomes `lea`, or `add` with
       an immediate for `%rsp` and `%r12`). The build contains only `mov`; GNU `as` accepts
-      no other instruction than these two. Everything else is refused. Alternatives:
+      no other instruction than these two. Everything else is refused, also the
+      relocation in a section without code, as GNU ld does. Alternatives:
       only `mov`; a global offset table for what cannot be rewritten.
   38. **Sections:** only `.tdata*` (PROGBITS) and `.tbss*` (NOBITS) with exactly
       alloc+write+tls; no thread-local common symbols. Alternative: place every section
@@ -797,8 +798,22 @@ agent.*
       it. Alternative: define the symbol and make an empty table when a relocation uses
       it, as GNU ld does.
   42. **An input with a thread-local section gives a `PT_TLS` segment also when the section
-      is empty,** so that a symbol in it has an offset and the thread pointer is set.
-      Alternative: no segment when both sections are empty.
+      is empty,** so that a symbol in it has an offset and the thread pointer is set. An
+      empty section also counts with its alignment. **GNU ld 2.47 differs** in three
+      situations, none of which occurs in the build:
+      - only empty sections, `.tdata` aligned to 64: slopld writes a `PT_TLS` with file
+        size 0, memory size 0 and alignment 64, GNU ld none;
+      - an empty `.tdata` aligned to 8192 before a 4-byte `.tbss` aligned to 256: slopld's
+        segment has alignment 8192 and the symbol the offset -0x2000; GNU ld's has
+        alignment 256 and the code the offset -0xf00, outside the 0x100 bytes that
+        `static-tls.c` allocates for that segment;
+      - a 2-byte `.tdata` before an empty `.tbss` aligned to 256: slopld's memory size is
+        256, GNU ld's 2; alignment (256) and offsets are the same.
+      In each, slopld's offsets fit what `static-tls.c` computes from slopld's segment.
+      `slopld-test` pins the three results (`tls-empty-sections-aligned`,
+      `tls-empty-tdata-aligned`, `tls-empty-tbss-aligned`).
+      Alternatives: no segment when both sections are empty; ignore an empty section's
+      alignment.
 
   **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
   starts another pass only when linking a member changes `undefs_tail`, that is, adds a

@@ -646,8 +646,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   thread-local offsets; a GNU-linked program
   that cannot run here, under Rosetta one whose writable segment holds only `.bss`, is
   a counted `SKIP` naming the case, and only CI compares that run; as root the
-  unreadable-input case is a counted `SKIP` for both tools, 816 checks and 2 skipped
-  instead of 818), and adds generated malformed objects and
+  unreadable-input case is a counted `SKIP` for both tools, 824 checks and 2 skipped
+  instead of 826), and adds generated malformed objects and
   archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases (among them
   output or map naming an input or each other, a write failing under a file-size limit,
   and a time bound on archive rescans); all on

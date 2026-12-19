@@ -2596,6 +2596,19 @@ clean on `slopcc/ld*.c`. Not run locally: `make check`, `make run-tests`. These 
 are from the tree after merging 14c at `0a2ea394` (`bc689d2c`; conflicts only in STATUS
 and the slopcc decisions, both sides kept), which adds one link, `slopbox-find-race-test`;
 no linker change was needed.
+*Fix round after the independent review (2026-12-19, Claude Opus 5.5):* `sloparc-test` had
+the same race: its nested make could build four of the six archives beside the outer one.
+All six are now prerequisites and the test fails by name if one is not, or is not built.
+The other nested makes of `tests/slopcc` only list commands (`-pq`, `-n -B`) and change no
+file. slopld refuses `R_X86_64_GOTTPOFF` outside code, as GNU ld does (it rewrote data
+bytes before); `MIN_LINKS` is 75; D-141 item 42 and README §12 name the three situations
+with empty thread-local sections in which GNU ld's output differs, each pinned by a case.
+Dev container: `slopld-test` PASS (826 checks, 3 skipped; 117 cases, 1,586 relocations; as
+root 824 checks, 5 skipped); `sloparc-test` PASS (133 checks); `slopld-fuzz` PASS (12,000
+inputs, 3,014 links and 3,047 archives accepted, 0 failures; 400 saved links, 8,384
+relocations exact); `slopld-diff` PASS (75 links, 74 with a `PT_TLS`, 26 runs identical;
+slopld 316,153 relocations exact, 18,757,938 bytes); `decisions-check` and
+`object-deps-test` PASS; `-fanalyzer` clean on `ldreloc.c`.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
