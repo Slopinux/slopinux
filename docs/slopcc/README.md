@@ -42,7 +42,8 @@ The answers to the follow-up questions of the 14a pull request (same day):
 10. **GCC constructs:** slopcc supports all those the sources use — `__attribute__`, the
     `__builtin_*` functions, `__int128` and `__asm__` (a subset sufficient for the
     existing uses). No source is rewritten to avoid them.
-11. **sloplibc's two `.S` files** are accepted by slopcc's assembler as they are.
+11. **sloplibc's `.S` files** (two then, four since the thread library) are accepted by
+    slopcc's assembler as they are.
 12. **UBSan:** slopcc implements trap-on-undefined-behaviour instrumentation itself, so
     the UBSan trap builds are built with slopcc too (sub-item 14k).
 13. **Commands:** separate `slopas` (assembler) and `slopld` (static linker) commands
@@ -88,7 +89,7 @@ the agents' plan (*proposed*, §8); the scope they implement is the owner's (§1
 | 14d | Code generation for integer and pointer code (x86-64, AT&T assembly text) and the SysV calling convention for scalars | a run-test corpus (`tests/slopcc/run/`) compiled by slopcc, assembled and linked by the GNU tools against sloplibc, gives the same output and exit status as the GCC build; calls between slopcc- and GCC-compiled functions in both directions |
 | 14e | `float`, `double`, `long double` (x87), conversions, the floating-point builtins sloplibc uses | the run-test corpus with floating point; libc-test's float, math and printf-float parts pass with sloplibc's maths compiled by slopcc. *Proposed:* complex types are not supported (no source uses them) and `__STDC_NO_COMPLEX__` is defined from 14e |
 | 14f | Variadic functions, structures passed and returned by value, the rest of the ABI, `__int128` arithmetic, every `__builtin_*` function and the `__asm__` subset the sources use | an ABI matrix (every argument class, by value and variadic) against GCC in both directions; each builtin and each `__asm__` use of the sources in a run test |
-| 14g | Assembler **`slopas`** (its own command; ELF64 relocatable objects) for everything slopcc emits and for sloplibc's two `.S` files as they are (preprocessed by `slopcc -E` first) | for the run-test corpus and sloplibc's sources, objects from `slopas` and from GNU `as` have the same section contents, symbols and relocations; ≥ 10,000 generated assembler inputs |
+| 14g | Assembler **`slopas`** (its own command; ELF64 relocatable objects) for everything slopcc emits and for sloplibc's four `.S` files as they are (preprocessed by `slopcc -E` first) | for the run-test corpus and sloplibc's sources, objects from `slopas` and from GNU `as` have the same section contents, symbols and relocations; ≥ 10,000 generated assembler inputs |
 | 14h | Static linker **`slopld`** (static `ET_EXEC`, no `PT_INTERP`) and the archiver (its own command; *proposed name* **`slopar`**; `.a` archives) | programs linked by `slopld` pass the ELF audit (ARCHITECTURE.md §4.1) and run like the GNU-linked ones; archives from the archiver are read by GNU `ld` and by `slopld`; ≥ 10,000 generated object/archive inputs |
 | 14i | Building sloplibc's C library `libsloplibc.a` (and `start.o`) with slopcc, slopas and the archiver only | libc-test passes (normal and debug-allocator builds) with sloplibc and the test built, assembled and linked by slopcc's tools, on the host and in QEMU |
 | 14j | Building every other C component and the C test programs with slopcc only: slopbox, slopsh, slopinit, sloplog, slopcrypto, slopuser, slopnet, slophello | each component's suite passes with the slopcc-built binaries (`slopbox-test`, `slopsh-test`, the slopinit, sloplog, slopcrypto, slopuser and slopnet suites, `slophello-test`), and the QEMU suites that boot them |
@@ -131,7 +132,7 @@ file.c ─► preprocessor ─► parser ─► semantic analysis ─► IR ─�
   the planned allocator) and writes AT&T assembly text.
 - **Assembly text between compiler and assembler.** It keeps 14d-14f testable with GNU
   `as` before `slopas` exists, lets `slopas` be tested against GNU `as` on identical
-  input, and matches the syntax of sloplibc's two `.S` files, which `slopas` accepts as
+  input, and matches the syntax of sloplibc's `.S` files, which `slopas` accepts as
   they are (owner, 2026-12-06).
 - **Object format:** ELF64 relocatable objects with the x86-64 relocation types the
   back end needs (`R_X86_64_64`, `PC32`, `PLT32`, `32S`, …); the linker produces static
@@ -180,7 +181,7 @@ CFLAGS, static, ELF-audited, `-fanalyzer` clean, part of `repro-check`).
 ## 4. The preprocessor (14a)
 
 ```
-slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S
 ```
 
 `-E` is required. `-P` drops the `#line` markers. `-I` adds search directories in
@@ -190,7 +191,8 @@ command-line order after the predefined macros. Each option is one line of the s
 `<command line>`, read through phase 3 only, as GCC treats its `-D` values: no
 trigraph replacement and no line splicing, so a value cannot run into the next
 option. `-DA=x\` defines `A` as `x` followed by a stray `\` token (as GCC); a
-new-line or carriage return in a value is a usage error. Any other option, a second
+new-line or carriage return in a value is a usage error. An input file whose name ends
+in exactly `.S` is assembly source (below); no option selects this. Any other option, a second
 input, standard input (`-`) and a missing option value end with exit status 2.
 
 Errors in the input give one line per diagnostic, `FILE:LINE: error: MESSAGE` (the
@@ -223,7 +225,8 @@ of every generated input is located and that their number equals the error count
   several tokens: a universal character name outside a literal (`\u` or `\U` after
   an identifier or pp-number or starting a token; C17 allows them in identifiers,
   GCC accepts them) and `$` next to an identifier character (GCC accepts `$` in
-  identifiers; slopcc stays strict, §1 item 14). In skipped groups and in `#error`
+  identifiers; slopcc stays strict, §1 item 14; for `.S` files see "Assembly source"
+  below). In skipped groups and in `#error`
   both are tolerated, like other text there. An unterminated comment is fatal; an
   unterminated literal is an error (in a skipped group or `#error` it is tolerated).
 - **Directives:** `#if #ifdef #ifndef #elif #else #endif #include #define #undef #line
@@ -295,6 +298,36 @@ of every generated input is located and that their number equals the error count
   `__STDC__`, `__STDC_VERSION__`, `__STDC_HOSTED__`) are protected from `#define`
   and `#undef`.
 
+### Assembly source (`.S`, D-201)
+
+When the main file's name ends in `.S`, the whole translation unit, its includes too, is
+preprocessed as assembly source. A `.S` file that a C source includes is read as C.
+Two things differ from C:
+
+- `__ASSEMBLER__` is predefined as 1, so that a header can hide its C declarations.
+- A `$` directly before an identifier or a number is a token of its own. The identifier
+  is an ordinary one and is macro-replaced, and the `-E` output keeps the `$` next to
+  what replaces it.
+
+| Input, with `N` defined as 56 | `.S` | C |
+|---|---|---|
+| `$N`; `N` replaced by several tokens, or by none | `$56`; `$1 + 2`; `$` | error |
+| `$name` (not a macro), `$134`, `$$N` | unchanged; `$$56` | error |
+| `$`, `$$`, `$ N`, `$-16`, `$(N)` | accepted | accepted |
+| `#x` of `$N` | `"$N"` | error |
+| `a$b`, `a$`, `1$`, `x$N`, `1$N`, `$N$N`, `$L"x"` | error | error |
+| the same, joined by macro replacement: `G(a)$N`, `G(1)$` with `#define G(x) x`; `$LS` with `#define LS L"x"` | error at the `$` or the literal | `$N` and `$LS`: error; `G(1)$`: `1 $` |
+| `$ ## x` | error: not a valid token | error: not a valid token |
+| `$` in `#if`, or as a macro name | error | error |
+
+White space between the two keeps them apart (`G(a) $N`), except around an empty argument or
+macro inside another macro, which slopcc does not see: with `#define PAIR(x, y) x y`,
+`PAIR(a,)$N` is an error too. GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
+in a `.S` file. It also accepts lines like
+`# comment`, a lone `'`, and `#y` where `y` is not a parameter; slopcc refuses those as in
+C, because no Slopinux source uses them. The `-E` output of a `.S` file reads back as the
+same tokens when it is again preprocessed under a `.S` name.
+
 ### Macro replacement algorithm
 
 Original design, from C17 6.10.3. Expansion works on token streams: an invocation is
@@ -310,7 +343,8 @@ While looking for the `(` after a function-like macro name the preprocessor read
 through new-lines but stops at a directive, which then runs normally; a directive
 inside macro arguments is a fatal error (6.10.3p11 makes it undefined). The `-E`
 writer inserts a space wherever two tokens would otherwise lex as one token (for
-example `+` `+`, `.` `.` `.`, `L` `"s"`, `/` `/`).
+example `+` `+`, `.` `.` `.`, `L` `"s"`, `/` `/`). Only the kinds of the two tokens and the
+characters where they meet decide that, never their length.
 
 ### `-E` output
 
@@ -652,9 +686,9 @@ parameters LINE)` or `(scope: statement LINE)`.
 
 | Target | What |
 |---|---|
-| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); the `-E` output of `trigraph-splice` and of `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name and `__FILE__`) preprocessed again by `slopcc -E` and by `$(CC) -E` with the build's `CFLAGS` (minus `-MMD -MP`) must keep the value of every literal and the `#line` file names (escape sequences decoded); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
-| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. It fails if a C source under a component directory is compiled by no audited binary (except the four listed in `NOT_BUILT` with their reasons: the toolchain probe and three deliberately non-conforming ELF-audit fixtures), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b); assembler sources (`.S`) are not covered (14g) |
-| `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, splices that leave a trigraph in a literal, stray bytes, universal character names, `$`, exponential expansions, deep nesting; and real sources with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (a `\?` the writer puts into a literal counts as `?`; every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
+| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` and `*.S` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); the lines of every accepted `*.S` case must be those of `$(CC) -E -P` (indentation, repeated spaces and empty lines ignored), which shows a space after `$`; the `-E` output of `trigraph-splice` and of `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name and `__FILE__`) preprocessed again by `slopcc -E` and by `$(CC) -E` with the build's `CFLAGS` (minus `-MMD -MP`) must keep the value of every literal and the `#line` file names (escape sequences decoded); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, the file names that are and are not assembly source, the spacing of tokens of 1 to 5,000 bytes, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
+| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C and assembly (`.S`) source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. For a `.S` file, the `slopcc -E -P` text and the file itself, both assembled by `$(CC) -c`, must also give byte-identical objects. It fails if a C or `.S` source under a component directory is compiled by no audited binary (except the five listed in `NOT_BUILT` with their reasons: the two files of the toolchain probe and three deliberately non-conforming ELF-audit fixtures; and the case inputs of `slopcc-test`), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b) |
+| `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, splices that leave a trigraph in a literal, stray bytes, universal character names, `$`, exponential expansions, deep nesting, half of it as assembly source; and real sources, sloplibc's `.S` files among them, with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (a `\?` the writer puts into a literal counts as `?`; every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
 | `slopcc-parse-test` | `tests/slopcc/test_parse.py` (14b): first a check on the source: the call graph of the parser's files must have no cycle of calls outside a counted nesting level except the two bounded ones (§5, Limits). Then every `tests/slopcc/parse/*.c.in` with its exact tree (`.tree`, status 0; 20 cases) — declarators read inside out, every specifier combination, typedef names and their scopes (hiding in inner blocks, `T T = sizeof(T)`, enumeration constants, `int (T)` parameters), statement scopes (`scopes`), `sizeof`/cast/compound-literal ambiguity, the dangling `else`, flat `else if` chains and label runs (`chains`), labels named like typedefs, struct/union/enum and tag scopes, initializers and designators, every operator's precedence and associativity, constants and their types, statements, functions, `__func__` (`func`), the three function forms and old-style definitions (`oldstyle`), static assertions at file and block scope and as a `for` statement's declaration (`for-static-assert`), `_Generic`, the GCC constructs with attribute positions and the thread features of D-200 (`threads`); every malformed translation unit of `parse/malformed.cases` (118: old-style constraint violations, malformed static assertions in a `for` statement, implicit `int`, bad specifier combinations, nested tag redefinitions, attributes GCC ignores or refuses, function specifiers on parameters, assignment to a non-unary expression, undeclared names, invalid constants and literals, unknown attributes, refused pragmas, the not-yet-supported asm forms, the refused forms of `_Atomic` and file-scope `__asm__`, the atomic builtins' argument counts, …) with exact diagnostics and status 1; generated cases for the command line, `-o`, every limit of §5, 38 recursive constructs 200,000 levels deep, 100,000-long `else if` chains, `case` runs and label runs, the tree-depth boundary for 8 kinds of tree, and 200,000-item `_Alignas` and attribute lists (linear time). All on `slopcc` and `slopcc-ubsan` (448 checks) |
 | `slopcc-parse` | `tests/slopcc/parse_sources.py` (14b): every run of `slopcc-diff` (every C source of every component and test program with its build's `-I`/`-D`/`-U` options) plus the four `NOT_BUILT` sources with their own options, through `slopcc --dump-tree`: each must exit 0 without diagnostics, and no "not supported yet" diagnostic is allowed. GCC is the oracle for the declarations (`tests/slopcc/oracle.py`): every file-scope declaration and typedef and every member of a file-scope struct or union that a name reaches (a named tag, a typedef of an anonymous tag, the parent of an anonymous member) is checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))`, pointer types so that qualifiers and array element types count, against the type slopcc read (written back as C by `tests/slopcc/treetypes.py`), at least `MIN_ORACLE` (43,000) checks; every declaration and type name it cannot check is counted by class and printed (block-scope declarations, bit-fields, members of unreachable anonymous tags, types not expressible from the dump, old-style parameters, type names in casts, `sizeof`, `_Alignof`, compound literals, `_Generic`, `va_arg`, `offsetof`) |
 | `slopcc-parse-fuzz` | `build/bin/slopcc-parse-fuzz` (UBSan traps; preprocessor, parser and dump in-process): the sources unchanged without error, then 12,000 generated inputs — a quarter each: grammar-directed random programs (thread-local and atomic objects, atomic builtins, file-scope `__asm__`, static assertions among the declarations and as a `for` statement's declaration; a quarter of them damaged by deleted, repeated or inserted tokens); C token soup, some of it deep nesting of one of 29 recursive constructs up to the input size; mutated sources; well-formed standard C programs that must be accepted — under a 64 MiB arena; checked: `cc_parse()` fails exactly when errors were reported, an accepted input dumps, every diagnostic is located and their number equals the error count, under 30 s per input, every 97th input gives the same tree and diagnostics again. Every fourth standard C program is saved and `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors -fsyntax-only` to accept it (at least 500). A hang fails by `timeout 900` |
@@ -663,7 +697,8 @@ parameters LINE)` or `(scope: statement LINE)`.
 code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
 `make analyze` (`scripts/analyze.sh`) compiles every `*.c` in the tree with the project's
 warnings as a program source. Headers included by cases keep `.h` (nothing discovers
-`*.h`, and C17 6.10.3.5 example 4 builds the name `vers2.h`); real programs such as
+`*.h`, and C17 6.10.3.5 example 4 builds the name `vers2.h`), and assembly cases are
+`NAME.S`, because the name selects the mode; real programs such as
 `tests/slopcc/pp-fuzz.c` keep `.c` and are analysed. `slopcc-test` fails on a `*.c` under
 `tests/slopcc/cases/`.
 
@@ -687,7 +722,8 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 |---|---|---|
 | 5.1.1.2 p1 (1) | trigraphs, CR LF, NUL and lone CR refused | `trigraph`, `utf8`; *gen* NUL byte, lone CR, CR LF |
 | 5.1.1.2 p1 (2) | line splices; final new-line; backslash at end of file; a splice that leaves a trigraph in a literal (after phase 1, so not replaced) | `splice`, `comments`, `trigraph-splice`, `trigraph-file-name`; *gen* no final new-line, backslash-new-line at EOF, backslash at EOF, two passes of `trigraph-splice` and `trigraph-file-name` |
-| 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs and `$` refused | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
+| 5.1.1.2 p1 (3), 6.4 | preprocessing tokens, comments, header names, other characters; UCNs refused, and `$` next to a name or number (in C input) | `tokens`, `comments`, `digraph`, `utf8`, `stray-byte`, `unterminated-comment`, `unterminated-literal`, `ucn`, `dollar` |
+| (D-201) | assembly source: `$` before a name or number, `__ASSEMBLER__`, includes, what stays refused; C input unchanged | `asm-dollar`, `asm-dollar-errors`, `asm-joined`, `asm-joined-literal`, `asm-apart`, `asm-strict`, `asm-include`, `asm-not-c`, `asm-not-c-dollar`, `dollar-after-macro`; *gen* file names |
 | 6.10 p1-p4 | directive syntax, `%:`, directive names, non-directives and invalid directives | `invalid-directive`, `digraph`, `if-basic` (`#` with a comment), `cond-errors` |
 | 6.10 p5 | only space and tab inside directives (form feed and vertical tab are errors there) | `directive-space`, `if-basic` (`# if` with spaces) |
 | 6.10.1 p1 | `#if` integer constant expression, `defined X` and `defined(X)` | `if-expr`, `if-errors` |
@@ -719,7 +755,7 @@ the cases are `tests/slopcc/cases/NAME.c.in`, plus the generated cases of
 | 6.10.8 p2 | predefined macros cannot be defined or undefined | `define-errors` |
 | 6.10.8.2, 6.10.8.3 | environment and feature macros: none defined in 14a (§4) | `predefined` (`__STDC_IEC_559__` stays an identifier) |
 | 6.10.9 | `_Pragma`, destringizing, the same refusal as `#pragma` | `pragma`, `pragma-bad`, `pragma-destringize`, `pragma-refused`, `std-6.10.9-pragma` |
-| (`-E` output) | separation of tokens, re-readable output, literal values and file names kept | `paste-avoid`, `bs-eol`, `hash-bol`, `line-name`, `trigraph-splice`, `trigraph-file-name`, every case read back |
+| (`-E` output) | separation of tokens, re-readable output, literal values and file names kept | *gen* spacing of long tokens; `paste-avoid`, `bs-eol`, `hash-bol`, `line-name`, `trigraph-splice`, `trigraph-file-name`, every case read back |
 | (command line) | `-D`, `-U`, each option its own line | `cmdline`, `cmdline-errors`, `cmdline-backslash`; *gen* usage errors |
 
 No rule of 6.10 is without a case. 6.10.2 p5 (the mapping of header names to files) is
@@ -776,6 +812,11 @@ outer `if` (2 of 216, `dangling-else`); declarator suffixes applied left to righ
 216, `declarators` and `initializers`). `slopcc-parse` passed with the first two (no
 source hides a typedef or relies on the dangling `else`) and failed with the third: GCC
 disagreed with the type slopcc read in 5 sources.
+
+For assembly source (2026-12-19, copies under `build/`, about 420 checks each): without the
+`$` rule 16 checks fail, without `__ASSEMBLER__` 8, without the check of joined tokens 8,
+with a writer that separates every pair over 128 bytes 32, and with every file treated as
+assembly source 18.
 
 ## 7. Handoff (for the next sub-item)
 

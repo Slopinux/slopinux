@@ -3,7 +3,7 @@
  *
  * The preprocessor and the parser exist so far:
  *
- *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S
  *   slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *
  * -E   preprocess
@@ -14,6 +14,10 @@
  * -D   #define name value (value 1 without '='); name may be name(params)
  * -U   #undef name
  * -o   write the output to a file instead of standard output
+ *
+ * A file whose name ends in ".S" is assembly source (D-201): __ASSEMBLER__ is
+ * predefined and '$' may stand directly before a name or number (lex.c), also in the
+ * files it includes.
  *
  * -D and -U act in command-line order after the predefined macros. Exit status: 0
  * success, 1 errors in the input (diagnostics on standard error, no output written),
@@ -28,7 +32,7 @@
 
 #include "cc.h"
 
-#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n" \
               "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
 
 enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE };
@@ -184,6 +188,7 @@ static int run(struct pp *pp, int argc, char **argv)
     if (input == NULL)
         return usage("no input file", NULL);
 
+    pp->assembly = pp_is_assembly(input);
     if (pp_push_file(pp, input) < 0)
         return 1;
     if (cmd.len != 0 && pp_push_command_line(pp, cmd.data, cmd.len) < 0)

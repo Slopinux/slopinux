@@ -158,6 +158,23 @@ static int sync_line(struct writer *w, const struct tok *t)
     return marker(w, t->file, t->line);
 }
 
+/*
+ * 1 if macro replacement put `t` directly after `prev` so that they spell a pair the
+ * lexer refuses in assembly source (D-201): a '$' after a name or number, or a literal
+ * with a prefix after a '$'. A space between them would hide that from the user and
+ * give the assembler other text than the source has.
+ */
+static int dollar_joined(const struct tok *prev, const struct tok *t)
+{
+    if ((t->flags & (TF_SPACE | TF_APART)) != 0)
+        return 0;
+    if (t->kind == TK_OTHER && t->text[0] == '$')
+        return prev->kind == TK_IDENT || prev->kind == TK_NUMBER;
+    return prev->kind == TK_OTHER && prev->text[0] == '$' &&
+           (t->kind == TK_STRING || t->kind == TK_CHAR) && t->text[0] != '"' &&
+           t->text[0] != '\'';
+}
+
 int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
 {
     struct writer w;
@@ -188,6 +205,8 @@ int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
             prev = NULL;
             continue;
         }
+        if (pp->assembly && !w.at_bol && prev != NULL && dollar_joined(prev, t))
+            pp_error_tok(pp, t, "'$' in an identifier is not supported");
         if (!w.at_bol && prev != NULL &&
             ((t->flags & TF_SPACE) != 0 || would_paste(pp, prev, t) || forms_trigraph(&w, t)) &&
             put(&w, " ", 1) < 0)
