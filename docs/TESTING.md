@@ -1771,7 +1771,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-five: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
@@ -1781,9 +1781,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
-  UBSan images, and last the slopcc build's `run-test-libc-slopcc` and
-  `run-test-libc-slopcc-debug`, so that their failure hides no default-build suite,
-  D-145 choice 13). The default suites can run in parallel (D-189).
+  UBSan images, and last the slopcc build's seven: `run-test-libc-slopcc`,
+  `run-test-libc-slopcc-debug` and 14j's five below, so that their failure hides no
+  default-build suite, D-145 choice 13, D-149 choice 11). The default suites can run in parallel (D-189).
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)

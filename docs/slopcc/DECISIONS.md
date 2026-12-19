@@ -2247,7 +2247,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   Revised on 2026-12-19: choices 1 and 4 and open question A are owners' decisions now
   (questions 328.d, 330.b and 329.b), choice 15 names what the build leaves out
   (question 338.a), and choices 8 and 9 follow what `main` added, merged through 14i at
-  `b7cd2e63`.
+  `b7cd2e63` and `fe3d369e`.
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and their C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -2448,7 +2448,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      and `thread-fault` (linked with `--wrap=slop_thread_clone --wrap=free
      --wrap=read`); all three are built too (2026-12-19), with the host suites
      `slopfetch-test-slopcc` and `thread-fault-test-slopcc` (the race test runs inside
-     `slopbox-test`). Alternatives: (a) as now; (b) only the list of the plan's
+     `slopbox-test`), and since the second merge of that day `login-tty-survivor`, whose
+     only suite is the QEMU boot `run-test-login-termios` of the GCC build; like `main`'s
+     other new QEMU suites it has no slopcc twin. Alternatives: (a) as now; (b) only the list of the plan's
      row.
   10. **The build is 14i's driver, not a build of 14j's own.** The components' compile
       rules and links are added to `scripts/slopcc-libc.mk` and the programs' inputs
@@ -2485,7 +2487,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       `slop/bin` (at least 34 besides libc-test) and the five images; it is the last
       target of `make check`, so a failure of the slopcc build stops no default-build
       check, and `repro-check` is the default build's only. It needs `fakeroot` for the
-      stage 6 image, like `repro-check`. Since 2026-12-19 the floor is 37 programs.
+      stage 6 image, like `repro-check`. Since 2026-12-19 the floor is 38 programs.
       Alternatives: (a) as now; (b) the programs only.
   14. **`run-login-slopcc`**, an interactive boot of the login image like the GCC
       build's `run-login`, because `run-test-login-slopcc` uses the same image.
@@ -2503,8 +2505,10 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
         `tests/sloplibc/rust-abi.c`, `tests/rust/native-init.c`,
         `tests/rust/optional-init.c` and `rust-port/platform.c`, for the same reason.
       - every UBSan build (14k).
-      No refusal of slopcc, slopas or slopld is the reason: nobody tried to build these
-      programs with them. **The four tools themselves (`slopcc`, `slopas`, `slopld`,
+      Nobody tried to build these programs with the four tools, so no refusal is the
+      reason. One would be refused today: slopcc does not accept the atomic builtins on
+      the `volatile int` of `optional-init.c` (README §15), and slopld does not accept its
+      `R_X86_64_DTPOFF64` (README §12). **The four tools themselves (`slopcc`, `slopas`, `slopld`,
       `sloparc`) and their tests and fuzzers are built by GCC in 14j**; slopcc compiling
       itself is 14m.
 - **Open questions, both resolved:**

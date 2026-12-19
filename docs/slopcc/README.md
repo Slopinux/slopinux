@@ -4812,7 +4812,7 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | slopfetch | `bin/slopfetch` |
 | sloplibc | `bin/thread-fault` (the thread library's fault test, linked with `--wrap=slop_thread_clone --wrap=free --wrap=read`, as GCC's); the rest of sloplibc is §15's |
 | slopcrypto | `lib/libslopcrypto.a`, `bin/slopcrypto-test` |
-| slopuser | `bin/slopuser`, `login`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test` |
+| slopuser | `bin/slopuser`, `login`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
 | stage 6 tests | `bin/stage6-disk-test`, `stage6-journal-record`, `stage6-crash-writer` |
 | slopinit | `bin/slopinit`, `slopctl`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test` |
 | sloplog | `bin/sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-debug` (the debug allocator) |
@@ -4821,9 +4821,9 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`; D-149 choice 3) |
 | slopsh | `bin/slopsh`, `slopsh-fault-test` (linked with `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork`, as GCC's) |
 
-37 component programs and 1 archive; with §15's, 39 programs and 3 archives (34 and 36
-before `main`'s `slopfetch`, `slopbox-find-race-test` and `thread-fault` came in on
-2026-12-19). Each C
+38 component programs and 1 archive; with §15's, 40 programs and 3 archives (34 and 36
+before `main`'s `slopfetch`, `slopbox-find-race-test`, `thread-fault` and
+`login-tty-survivor` came in on 2026-12-19). Each C
 file is `slopcc -S` with the GCC rule's `-I`/`-D`/`-U` options, then `slopas` (the
 rules in `scripts/slopcc-libc.mk`); each program is `slopld -static -Map=P.map
 [--wrap=SYM]... -o P INPUTS` with the GCC link's inputs in its order, passed from the
@@ -4869,7 +4869,14 @@ On 2026-12-19, after the merge of 14i at `b7cd2e63` (the thread library, `slopcc
 about a hundred changes of `main`), `make slopcc-libc` recorded 975 commands (339
 `mkdir`, 293 `slopcc -S`, 4 `slopcc -E -P`, 297 `slopas`, 3 `sloparc`, 39 `slopld`),
 hashed and copied 552 files for the replay and reproduced all 675 files; 39 programs
-audited. No source was refused or changed. `SLOPB_SOURCE_DIRS` gained `slopfetch`.
+audited. No source was refused or changed. `SLOPB_SOURCE_DIRS` gained `slopfetch`. After
+the second merge of that day (14i at `fe3d369e`, with `main` at `76f6967a`): 986 commands
+(343 `mkdir`, 296 `slopcc -S`, 4 `slopcc -E -P`, 300 `slopas`, 3 `sloparc`, 40 `slopld`),
+557 files hashed and copied, 683 reproduced, 40 programs audited. Added: the program
+`login-tty-survivor` and its directory `tests/login`, `libc-test-fork.c` in both
+libc-tests (through `LIBC_TEST_SRCS`), and slopinit's `supervise.o` and `service.o` in the
+link of `logfwd-test`. No component source uses an atomic builtin on a `volatile` object
+or assigns to the location counter.
 
 ### What is left out
 
@@ -4883,20 +4890,21 @@ Named by the owners' decision of 2026-12-19 (D-149 choice 15); GCC alone builds 
 | every UBSan build | | 14k |
 | `slopcc`, `slopas`, `slopld`, `sloparc`, their tests and fuzzers | the tools themselves | slopcc compiling itself is 14m |
 
-None is left out because a tool refused it; building them was not tried.
+Building them was not tried, so none is left out because a tool refused it. slopcc would
+refuse `optional-init.c` today (§15, the atomic builtins on a `volatile` object).
 
 ### Tests
 
 | Target | What | In |
 |---|---|---|
 | `slopcc-libc` | §15's build and check, now of every component | `make check` |
-| `slopcc-libc-compare` | §15's comparison, now of all 297 objects, 3 archives and 37 programs (35 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object, and `FOLDED_GLOBAL`'s statics, only in slopcc's object, left out of the initial-contents check and counted apart (D-149 choice 8) | `make check` |
+| `slopcc-libc-compare` | §15's comparison, now of all 300 objects, 3 archives and 38 programs (36 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object, and `FOLDED_GLOBAL`'s statics, only in slopcc's object, left out of the initial-contents check and counted apart (D-149 choice 8) | `make check` |
 | `slopcc-build-check-test` | §15's builds, 56 now (14i's, its `--wrap` cases among them, and 4 for 14j's paths: a GCC object linked into a program; a link naming a GCC-made archive; a GCC archive copied over `lib/libbc.a`; a GCC-linked program copied into `bin/`, each failing with its message) | `make check` |
 | `slopcc-libc-compare-test` | §15's comparison negatives, 37 now: a test program copied into `bin/` ("no GCC-built link map"); one per named GCC `-O2` list (`o2-call`, `o2-dropped`, `o2-folded`, `o2-moved`, `o2-removed`, from `tests/slopcc/libccompare/o2.c.in`): the same effect outside its list must fail; and 8 for `FOLDED_GLOBAL` (the fixture compiled as `slopuser/main.o` where needed): a listed static passes and is counted apart (`folded-listed`), while an unlisted one only on GCC's side, a listed name in another object, of another section kind or size, on both sides, on GCC's side only or missing must fail | `make check` |
 | `slopcc-components-test` | every host suite below, in `build/slop-run/`, `slopsh-test-slopcc` alone after the others | the CI job of the same name (D-149 choice 1) |
 | `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
 | `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
-| `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 37 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
+| `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 38 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
 | `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%` | `make check` |
 | `run-tests-order-test` | no slopcc QEMU suite runs before the last default-build suite of `run-tests` (all seven, 14i's two libc-test boots included) | `make check` |
 
@@ -4957,6 +4965,12 @@ After the merge of 14i at `b7cd2e63` and the owners' decisions, dev container:
   `slopfetch-test` and `passwd-test` without the container's failures. The job took 8 min
   24 s, the target 6 min 37 s, of which `passwd-test` about 5 min beside the other
   suites and `slopsh-test` alone about 30 s. `make run-tests` passed in the same run.
+
+After the second merge (14i at `fe3d369e`): `slopcc-libc-compare` PASS with no new entry
+(300 objects, 1,282 global symbols defined and 5,415 undefined, 458 named objects and the
+9, 332 block-scope statics, 38 programs with the same 1,028 members and 8,894 global
+symbols); `slopcrypto-test-slopcc` PASS with the branch list unchanged;
+`logfwd-test-slopcc` (10 checks), `slopinit-test-slopcc` and `slophello-test-slopcc` PASS.
 
 ### Results (2026-12-13)
 

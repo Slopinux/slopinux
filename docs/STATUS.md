@@ -39,6 +39,17 @@ slopcc-components-test` passed, every suite, `slopsh-test` with 180 tests and th
 left out, in 8 min 24 s (6 min 37 s for the target); `make run-tests` passed. Not run
 locally: the other suites of the slopcc build, `slopcc-libc-repro`, the full `make check`
 and `make run-tests` (CI).
+*14i merged again (2026-12-19, `fe3d369e`, with `main` at `76f6967a`):* the slopcc build
+gains `login-tty-survivor` (38 component programs) and follows `logfwd-test`'s new link;
+986 commands, 683 files replayed, 40 programs audited. PASS in the container:
+`slopcc-libc`, `slopcc-libc-compare` (300 objects, 38 programs, no new entry),
+`slopcc-libc-compare-test` (37), `slopcrypto-test-slopcc` (the branch list unchanged),
+`logfwd-test-slopcc` (10 checks), `slopinit-test-slopcc`, `slophello-test-slopcc`,
+`slopcc-diff` (393 runs, 352 sources), `slopld-diff` (79 links, 26 runs identical), `slopas-diff` (718 of 718),
+`decisions-check`, `object-deps-test` (745), `run-tests-order-test` (40 suites),
+`run-test-images-test` (49). **`make check` fails here as on 14i**, in `slopcc-sema` and
+`slopcc-codegen-sources`, on `tests/rust/optional-init.c` alone (the entry below); no
+source of the slopcc build has that construct.
 
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**
