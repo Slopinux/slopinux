@@ -136,11 +136,13 @@ D-161 supersedes single-threaded storage: lookup lifetimes are per thread.
 - **Consequences:** `passwd` is security-sensitive and has not had an independent
   review; it is exercised by host tests on a scratch root and by the setuid path in the
   QEMU login image. Login does not journal successful sessions, has no login accounting,
-  no failed-attempt counter beyond the fixed delay, no password history/quality rules and
-  no expiry enforcement. The test image's passwords and salts are public test data in
-  `config/slop/login-overlay`; they are not a deployment recipe and the RAM image loses
-  password changes at poweroff. A persistent root (#1/#9) and an independent review
-  remain required before describing any of this as production-ready.
+  no password history/quality rules and no expiry enforcement. The fixed two-second
+  delay is friction, not a guessing limit; D-194 (2026-12-17) adds the shared
+  per-account attempt policy for non-root `passwd`. The test image's passwords and
+  salts are public test data in `config/slop/login-overlay`; they are not a deployment
+  recipe and the RAM image loses password changes at poweroff. A persistent root (#1/#9)
+  and an independent review remain required before describing any of this as
+  production-ready.
 
 ## D-051 — slopuser multi-file rollback and account-ID uniqueness
 
@@ -263,6 +265,10 @@ D-161 supersedes single-threaded storage: lookup lifetimes are per thread.
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
   `run-test-stage6-system-ubsan` are the behavioural evidence. (2026-12-06:
   `run-test-login-ubsan` booted the normal login image until then; see D-056.)
+- **Update 2026-12-17 — D-194:** the "no delay or rate limit on old-password
+  failures" residual is superseded: `passwd` has had the fixed two-second delay since
+  D-083 and now limits non-root reauthentication. The
+  stopped-lock-holder residual and the independent-review requirement stand.
 - **Superseded in part by D-059:** the update below names no reviewer, so it does not
   count as the independent review; D-059 records an attributed review and a defect this
   one missed.
@@ -390,7 +396,7 @@ D-161 scopes the last database diagnostic to the calling thread.
 
 ## D-083 — Account tool residuals: lock hold, wrong-password delay, stale temporary files, crash-safe multi-file edits, shadow ownership checks
 
-- **Date:** 2026-12-05 (first delivered on PR #90), rewritten 2026-12-06 for the re-delivery on its own pull request after that PR's review · **Status:** implemented (#71).
+- **Date:** 2026-12-05 (first delivered on PR #90), rewritten 2026-12-06 for the re-delivery on its own pull request after that PR's review · **Status:** implemented (#71); D-196 supersedes the caller-signal and stopped-holder policy for `passwd`.
   - Amends **D-051**: its "best-effort rollback", "no journal or transaction marker" and kill/power-loss limit are replaced by the staged commit below. Its uniqueness and primary-group rules stand, and so does its `SLOPUSER_TEST_FAIL_WRITE` hook, which now counts staged writes, the 4th being the intent record.
   - Amends **D-057**: its residual findings "a local user can hold the lock at the prompt" and "no delay after a wrong old password", and its update's residuals "ownership test conditional", "QEMU does not assert the final shadow owner" and "SIGTERM/SIGKILL can leave a random temp" are resolved as below. The 1 KiB `db_set_shadow` line limit, the root-replaces-`/etc` note and the independent-review requirement of D-048/D-059 stand: `passwd` is still not production-ready.
 - **Problem:** the account tools had five recorded robustness and denial-of-service gaps:
@@ -421,21 +427,21 @@ D-161 scopes the last database diagnostic to the calling thread.
      - `run-test-login` (after alice's `passwd`) and `run-test-stage6-system` (after bob's `passwd` on the persistent root, a new step) assert as root that `/etc/shadow` is `Uid: 0 Gid: 0`, mode 0600, one link, and that no temporary file or intent record is left in `/etc`. A setuid `passwd` that forgot the `fchown` would leave the file owned by the caller's group and fail this check.
   6. **Test-only hooks.** The test builds alone (`-DSLOPUSER_TEST`, `-DSLOPPASSWD_TEST`) read `SLOPUSER_TEST_KILL_AT`, `_TERM_AT` and `_STOP_AT` (`staged:FILE` or `renamed:FILE`: SIGKILL, SIGTERM or SIGSTOP at that step), `_LOCK_WAIT=SECONDS`, `_FAIL_WRITE=N` and `_FAIL_SYNC=FILE|staged` (the directory fsync after that rename, or after staging, fails with EIO), and `passwd-test` accepts `--euid` and `--fail-drop`. Since the review this is checked, not assumed: the audit step of `slopuser`, `passwd`, `login` and their UBSan builds also runs `scripts/check-no-test-hooks.sh`, which fails the build if any of those names is in the binary, and `slopuser-auth-test` requires the same check to fail on `slopuser-test`, `passwd-test` and their UBSan builds.
 - **The shield (on PR #90, removed after its review).** PR #90's `passwd` raised a "shield" before taking the lock and around the old-password check: `setresuid(0, 0, 0)` so the real uid became 0 and the caller could no longer signal the process (kill(2) needs the sender's real or effective uid to match the target's real or saved uid), the terminal signals blocked, and the real uid lowered again before the new-password prompts. It argued that the caller must not stop `passwd` while it holds the lock, and must not skip the wrong-password delay. The review rejected both: the first is already handled by reading every password before the lock, a lock section of bounded I/O and the 10 s waiter limit; the second gains nothing, because the delay does not slow a guesser (parallel runs; the result is visible when PBKDF2 ends). In return the shield added uid switching back and forth in the only setuid binary, signal-mask juggling, and moved the process's per-user accounting (RLIMIT_NPROC) to root. It is gone completely (code, the QEMU "unstoppable delay"/`kill -STOP` check and the host SIGHUP check); this branch never contained it. `passwd`'s real uid stays the caller's for its whole life, and its header now says which exit paths drop privileges: only the success path drops them, after the write; every failure path exits at once with the ids exec gave it, which gains nothing for anyone because nothing runs after exit.
-- **Residual: a caller can stop its own `passwd` while it holds the lock.** Without the shield the invoking user may send any signal to `passwd`, including SIGSTOP and SIGKILL, also during the short locked write. What then happens, exactly:
+- **Historical residual (superseded by D-196): a caller could stop its own `passwd` while it held the lock.** Without the shield the invoking user may send any signal to `passwd`, including SIGSTOP and SIGKILL, also during the short locked write. What then happens, exactly:
   - The lock is an advisory `flock` on the open lock file; it belongs to the stopped process's open file description, so it stays held for as long as the process is stopped, however long that is.
   - Every other account edit (`passwd` of any user, `slopuser add/del/passwd/lock/unlock/groupadd/groupdel/repair`, `slopuser check`) waits 10 s and then fails with the message of choice 1, writing nothing. Logins, `id`/`whoami`, slopinit's unit users and every other reader take no lock and are unaffected. The stopped process holds at most one staged `shadow.tmp.*` file; `/etc/shadow` itself is either the old file or the new one, never partial.
   - The caller can continue it (`kill -CONT`: the change completes and the lock is released) or kill it. Root can do the same; the holder's pid is in `/proc/locks` (readable by everyone) or visible as a stopped `passwd` in `ps`.
   - A killed holder (SIGKILL, at any point): the kernel releases the `flock` when the process ends. If it died before the rename, `/etc/shadow` is unchanged (the old password still works) and the staged file is removed by the next locked edit; if after, the new hash is in place. `passwd` writes one file and no intent record, so there is never a partial change of its own to finish; if it was killed while finishing another tool's interrupted change on taking the lock, that change stays pending for the next edit, as after any kill (choice 4).
   - So a local user who knows their own password can block account edits for everyone (not logins) until they or root end the stopped process, and can repeat that. It grants no privilege and corrupts nothing. This is accepted rather than closed with privilege changes; a way to close it without them (for example a lock owned by a short-lived helper that holds no caller-signalable state) would need its own design.
   - Tested (`passwd-test`, host): a `passwd` stopped by `SLOPUSER_TEST_STOP_AT=staged:shadow` while holding the lock makes another change give up after the (test-shortened) lock wait with the message, with nothing written and exactly one staged file; the caller kills it (status 137), the stored hash is unchanged, and the next change succeeds and removes the staged file; a second stopped `passwd` continued with SIGCONT completes its change. Not tested: that a real setuid `passwd` can be stopped by its caller (that is kill(2)'s documented permission rule; the shield's QEMU check showed the reverse on PR #90).
-- **Why:** reading everything before locking removes the user-controlled hold at the prompt. The re-check under the lock keeps the old-password guarantee exact without running PBKDF2 under the lock. The waiter timeout covers what cannot be prevented without privilege games (a stopped holder, a hung disk). A redo-style intent over staged files is the smallest mechanism that makes an interrupted change both detectable and finishable without a second on-disk format for snapshots; the publish order makes even the unfinished window safe.
+- **Why:** reading everything before locking removes the user-controlled hold at the prompt. The re-check under the lock keeps the old-password guarantee exact without running PBKDF2 under the lock. D-196 prevents the caller from stopping `passwd` during the transaction. The waiter timeout still bounds contention from a stalled disk or a root-stopped writer. A redo-style intent over staged files is the smallest mechanism that makes an interrupted change both detectable and finishable without a second on-disk format for snapshots; the publish order makes even the unfinished window safe.
 - **Evidence:**
   - 2026-12-05, PR #90's branch (arm64 Mac, x86_64 container, host suites in the TCG test VM of D-070): new host tests failed against the previous builds: `passwd-test` 7, 2 and 6 problems for choices 1-3; `slopuser-test` 3, 16 and 31 problems for choices 1, 3 and 4; with SIGTERM removed from the deferred set, 2 problems. The crash tests kill the writer at every staging and rename step of `add` and `del`. `run-test-login`, `run-test-stage6-system` (and their UBSan builds; the UBSan console-login suite then booted the normal image, see D-081's correction) and `run-test-userdb-recovery` passed there, then with the shield and its checks.
   - 2026-12-06, this branch, same setup, host suites in the test VM: `slopuser-test` and `slopuser-test-ubsan` PASS, `passwd-test` (180 s) and `passwd-test-ubsan` (206 s) PASS, `slopuser-auth-test` PASS. Before the commit-point fix the new `slopuser-test` cases failed with 6 problems, among them "repair reported a completed add that was never applied", which is the review's finding reproduced; after it they pass. The stopped-holder cases pass (they document behaviour; there is no "before"). `run-test-userdb-recovery` PASS (D-077). After merging #101's harness fix (merge `f01c12e`), the first run of the real UBSan console-login image with these tools, `make run-test-login-ubsan TIMEOUT=300` (Mac TCG): PASS, 46 checks, booted `login-ubsan-initramfs.cpio`, no UBSan trap; the instrumented setuid `passwd` read every password before the lock, re-checked under it, kept the 2 s wrong-password delay (step 7.29 s, timed to `authentication failure`, so including it) and left `/etc/shadow` root:root 0600 with one link. Whole run 78.3 s, steps 5.24-7.29 s; by D-081's rule they need 330 s and 30 s, within the 660 s and 70 s that #101 set from its slowest x86_64 TCG run (they were 540 s and 40 s when this run was made). The x86_64 TCG run of this branch (manual run 47654474178, head `b9dc8db`) measured that step at 15.82 s (the plain UBSan steps 13.62-14.02 s) and the whole run at 158.58 s: by the rule 65 s and 660 s, within #101's 70 s and 660 s. The pull-request CI of `b9dc8db` (run 47654188018) passed `make check`, including `passwd-test` with the supplementary group, and `make run-tests`. As root (CI's root `make check` job of D-087), on the tree merged with `main` (test VM, 2026-12-06): `slopuser-test`, `passwd-test` (both builds) and `slopuser-auth-test` PASS; they skip only what root cannot make (a read-only `/etc`, an unreadable shadow file, running the production binaries against the host's `/etc`), and the ownership check runs with another gid. `slopuser`'s intent-record writer is not in that image; its UBSan coverage is `slopuser-test-ubsan` on the host. The PR #90 numbers above were measured on tests that then still included the shield's checks.
   - Not shown failing: the QEMU check "a wrong old password takes at least two seconds" would also pass without the delay under TCG, where PBKDF2 alone takes about 2.4 s; the host test, which measures a wrong password against a right one, is the evidence for the delay. No mutation (`fchown` removed) was run against the QEMU ownership assertions.
 - **Consequences / residuals:**
-  - The stopped-holder residual above.
   - The delay is per process and not a guessing limit (choice 2).
+  - **Update 2026-12-19 (D-194):** the shared per-account attempt policy now bounds non-root `passwd` guesses; the fixed two-second delay remains friction and is not the limit. D-196 also protects the attempt locks.
   - A stopped `slopuser` (root only) or a disk that hangs still delays other edits up to the 10 s limit per attempt.
   - A process killed by SIGKILL after the commit, or a failed fsync after it, leaves the change pending until the next locked edit. Readers see a consistent but unfinished state meanwhile, and `slopuser check` exits 1.
   - The home directory created by an `add` killed before its commit stays (empty, owned by the would-be uid).
@@ -489,3 +495,144 @@ D-161 scopes the last database diagnostic to the calling thread.
   passed 47 QEMU checks. The guest `passwd-probe`/`passwd-account-test.py` harness is
   not on `main` and was not run; `make check` and `make run-tests` were not run
   locally. No dependency was added.
+
+---
+
+## D-194 — Per-account policy for non-root passwd reauthentication
+
+- **Date:** 2026-12-17 · **Status:** implemented (issue #118, Stage 7).
+- **Problem:** `login` and `passwd` both waited a fixed two seconds after a wrong
+  password (D-083), but neither kept a failure count. A caller could run many
+  processes in parallel, and `passwd`'s prompt/result timing let a program end the
+  delay early; the fixed sleep was friction, not a limit. Owner decision
+  (2026-12-18, superseding the scope set on December 16):
+  - exempt root and all local console logins. Current `login` is console-only,
+    including tty1 and serial: it never opens or changes attempt state. Keep the
+    existing uniform delay. Apply the limit to non-root `passwd` reauthentication
+    and require it for any future non-console login;
+  - persist the charge under the state lock **before** verifying the password.
+    Only successful verification removes it. Interruption (even after a correct
+    guess) may cost a try, but cannot undo the charge;
+  - root-owned, bounded state in `/etc/.slopuser.attempts` (mode 0600), validated
+    and locked like other account state, persisting across restarts;
+  - count failures per account; after 5 failures impose an exponential cooldown of
+    30 s, 60 s, 2 min, 4 min, capped at 5 min; reset on successful authentication
+    (and successful password change) or after 15 minutes without failures;
+  - never a permanent lockout;
+  - at most one pending verification per account at a time so parallel invocations
+    cannot bypass the shared budget, with the state lock not held during PBKDF2;
+  - keep the existing uniform 2 s delay and failure-message behavior; document the
+    fixed delay as friction, not the limit;
+  - exercise console exemption and `passwd` with host/QEMU/UBSan tests for parallel failures,
+    success reset, expiry/recovery and tampering, preserving account selection and
+    secret wiping.
+- **Choices:**
+  - `slopuser/attempts.c` holds the policy; `passwd`, `slopuser passwd`
+    and `slopuser-auth-test` use it. The state file has a 20-byte header
+    `slopuser-attempts 1\n` and sorted unique lines `NAME FAILURES LAST_UNIX_TIME\n`
+    (account name rules as in D-047; failures 1..999, cap 999; timestamp decimal up
+    to 12 digits). The file is limited to 64 KiB; every line and the header are
+    validated on every read, and any malformed or unsafe file fails closed (no
+    verification, password change or overwrite). Records 15 minutes old (900 s) are
+    reset on the next update; a future timestamp is treated as an old record rather
+    than a permanent lock, so a clock step or tampering cannot lock an account
+    forever.
+  - `/etc/.slopuser.attempts` must be a regular, single-linked, root-owned (test
+    builds allow the scratch owner), exact mode 0600 file; `/etc` must pass
+    `auth_dir_is_safe` (root-owned, not group/world-writable). The companion
+    `/etc/.slopuser.attempts.lock` is root-owned 0600 (test builds allow the scratch
+    owner), created/validated with `O_NOFOLLOW`. `write_state_atomic()` writes a
+    random-suffix temporary file with `O_EXCL`, `fchown`/`fchmod`, full write,
+    `fsync`, `rename` and directory `fsync`; a stale
+    `.slopuser.attempts.tmp.PID.RANDOM` regular file is removed under the state lock
+    by the next operation, matching the D-083 cleanup rule.
+  - **Locking and concurrency:** a short exclusive `flock(2)` on the lock file
+    serializes state reads/writes (bounded I/O only, never PBKDF2). One byte-range
+    `fcntl(F_SETLK)` record lock per account, at a deterministic hash slot
+    (`ATTEMPTS_PENDING_SLOTS = 2^20`; a collision only serializes two accounts), is
+    acquired before reading the state and held across PBKDF2 and the state update.
+    Waiters poll with `LOCK_NB` for at most 10 s (`SLOPUSER_TEST_LOCK_WAIT` override
+    in test builds) and fail closed on timeout. The state `flock` is released before
+    PBKDF2; on success `finish` re-acquires it and re-reads the state. `fcntl` locks are
+    released automatically on process exit or SIGKILL. `sloplibc` gained the
+    x86_64 `struct flock` layout and `F_GETLK`/`F_SETLK`/`F_SETLKW` support with
+    host/QEMU libc tests.
+  - **Policy:** failure counters 1–4 have no cooldown; from failure 5 the cooldown
+    `min(30 << min(count-5, 4), 300)` is 30, 60, 120, 240, 300, 300... seconds.
+    While a cooldown is active, `passwd` skips the real verification,
+    runs `auth_waste_time()` (one dummy PBKDF2), keeps the 2 s delay and the uniform
+    failure message (`authentication failure`), and does **not**
+    increment the count or extend the cooldown. A successful verification resets
+    (removes) the account record, including after a correct password on an expired
+    or inactive account; `passwd` and `slopuser passwd` also reset the target
+    record on a successful password change (root changes clear a cooldown). A
+    failure after 15 minutes without failures starts a new count at 1. Unknown,
+    locked (dummy-PBKDF2) accounts are not recorded because no password
+    verification happens; a malformed/unsafe attempt state refuses the attempt
+    in `passwd`, without affecting console access.
+  - **Clock:** the production callers use `auth_attempt_begin_now` /
+    `auth_attempt_finish_now`, which read `time(NULL)` after acquiring the pending
+    and state locks (never using a timestamp captured before a wait). Wall-clock
+    timestamps persist across restarts; a backward clock step can treat a record as
+    old/future and shorten a cooldown, and an attacker who can set the root clock is
+    outside the unprivileged threat model. No monotonic clock survives reboot, so
+    this is an accepted limit.
+  - The
+    `passwd` account-selection, safe-database, lock, secret-wiping and privilege-drop
+    rules (D-048, D-082, D-083, D-170) are unchanged; `passwd` verifies the old
+    password, then resets attempts before replacing the shadow file under the
+    database lock.
+- **Why:** a bounded, sorted text state with strict parsing gives a simple
+  persistent, root-owned file that cannot grow without bound or be redirected by a
+  symlink/hard link; short `flock` sections let other accounts proceed and never
+  hold the state lock across PBKDF2; a per-account pending record lock closes the
+  parallel-invocation bypass without a privilege-change "shield". Failing closed on
+  tampering follows the account-database rule (D-047/D-076), while the 300 s cap,
+  15-minute reset, successful reauthentication and root password reset ensure the policy
+  never permanently locks an account. Keeping the fixed delay and messages preserves
+  the existing behavior and timing uniform for unknown/locked accounts.
+- **Residual limitations:** the fixed two-second delay is still only friction; the
+  actual limit is the state policy. A stop by root during the state `flock`
+  can block changes for every account, including root resets. During PBKDF2
+  only the pending byte-range lock remains, affecting the same account and
+  any hash collisions. Waiters fail closed after 10 s. D-196 prevents the
+  unprivileged caller from stopping either lock holder. A malformed or
+  unsafe `/etc/.slopuser.attempts` fails closed until root removes or repairs it
+  (`slop.rescue` can do that); it cannot be modified by unprivileged users in a
+  safe `/etc`. State includes pending charges; lock state
+  lives in kernel locks. `slopuser check` still checks passwd/group/shadow and
+  interrupted edits, not the attempts file.
+- **Evidence (2026-12-18):** the aborted unit attempt and SIGKILL after verification
+  both lost the charge before the fix. Both now pass, including the UBSan passwd
+  suite. The normal and UBSan console suites each passed 72 checks, including
+  root:root state creation by the installed setuid binary, uncounted parallel login
+  failures and successful console access despite malformed attempt state.
+
+---
+
+## D-196 — Protect the passwd database transaction from caller signals
+
+- **Date:** 2026-12-18 · **Status:** implemented (#119). Supersedes the real-uid
+  and stopped-holder parts of D-083 by owner decision.
+- **Problem:** a caller could stop the holder indefinitely. Every other edit,
+  including root's, would fail after 10 s for as long as it stayed stopped.
+  A timeout alone does not ensure progress.
+- **Choice:** save caller uid/gid at startup. Keep normal signal permissions at
+  prompts. After hashing, before opening the database lock,
+  ignore TSTP, TTIN, TTOU, INT and QUIT and set all three uids to 0. Abort on
+  failure. Keep using the saved identity for authorization, hash recheck and the
+  final privilege drop after unlocking. No exec or prompts in the protected phase.
+  During the database transaction signal dispositions last until exit.
+  **Extension (2026-12-19, #336):** apply the same protection from before
+  `auth_attempt_begin_now` through `auth_attempt_finish_now`, including the
+  initial charge, cooldown check and pending verification. Restore the saved
+  signal dispositions and real uid before the next prompt; abort on failure.
+  The scratch build skips setresuid; only
+  QEMU tests the real installed binary. The existing lock timeout still applies
+  to root-controlled stops and genuine contention.
+- **Validation:** the original binary allowed SIGSTOP in all six locked, staged
+  and renamed cases. Root now freezes each stage for deterministic inspection;
+  the probe then drops to alice and requires EPERM on SIGSTOP. Root can resume
+  or kill the process to test cleanup, and a waiting root edit must complete.
+  The tests check access denial and plaintext absence in the staged file; they
+  do not claim a privileged scan of process memory.

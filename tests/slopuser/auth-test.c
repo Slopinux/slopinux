@@ -9,13 +9,16 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <shadow.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "attempts.h"
 #include "auth.h"
 
 static int failures;
@@ -425,6 +428,409 @@ static void test_wipes(void)
     }
 }
 
+static int write_fixture(const char *path, const char *text, mode_t mode)
+{
+    size_t length = strlen(text);
+    size_t done = 0;
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+
+    if (fd < 0)
+        return -1;
+    while (done < length) {
+        ssize_t written = write(fd, text + done, length - done);
+
+        if (written <= 0) {
+            (void)close(fd);
+            return -1;
+        }
+        done += (size_t)written;
+    }
+    if (fchmod(fd, mode) != 0 || close(fd) != 0)
+        return -1;
+    return 0;
+}
+
+static int read_fixture(const char *path, char *buffer, size_t size)
+{
+    size_t used = 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0)
+        return -1;
+    while (used + 1 < size) {
+        ssize_t got = read(fd, buffer + used, size - 1 - used);
+
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            (void)close(fd);
+            return -1;
+        }
+        if (got == 0)
+            break;
+        used += (size_t)got;
+    }
+    if (close(fd) != 0)
+        return -1;
+    buffer[used] = '\0';
+    return 0;
+}
+
+static int state_is(const char *path, const char *expected)
+{
+    char buffer[1024];
+
+    return read_fixture(path, buffer, sizeof buffer) == 0 &&
+           strcmp(buffer, expected) == 0;
+}
+
+static int attempt_begin_result(const char *root, const char *name, time_t now,
+                                int expected, int expected_errno, const char *what)
+{
+    struct auth_attempt attempt;
+    int result;
+    int error = 0;
+
+    errno = 0;
+    result = auth_attempt_begin(root, name, 1, now, &attempt);
+    if (result < 0)
+        error = errno;
+    if (result == 0)
+        auth_attempt_abort(&attempt);
+    check(result == expected &&
+              (expected >= 0 || error == expected_errno),
+          what);
+    return result;
+}
+
+static int attempt_fail_n(const char *root, const char *name, time_t now,
+                          unsigned long count)
+{
+    struct auth_attempt attempt;
+    unsigned long i;
+
+    for (i = 0; i < count; i++) {
+        if (auth_attempt_begin(root, name, 1, now, &attempt) != 0)
+            return -1;
+        if (auth_attempt_finish(root, name, 1, now, 0, &attempt) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static void test_attempt_policy(void)
+{
+    static const struct {
+        unsigned long failures;
+        unsigned long cooldown;
+    } schedule[] = {
+        {0, 0}, {1, 0}, {4, 0}, {5, 30}, {6, 60}, {7, 120},
+        {8, 240}, {9, 300}, {10, 300}, {20, 300}, {999, 300},
+    };
+    static const char *const malformed[] = {
+        "",
+        "slopuser-attempts 2\n",
+        "slopuser-attempts 1",
+        "slopuser-attempts 1\nalice 0 100\n",
+        "slopuser-attempts 1\nalice 1000 100\n",
+        "slopuser-attempts 1\nalice 05 100\n",
+        "slopuser-attempts 1\nalice 5 0100\n",
+        "slopuser-attempts 1\nalice 5 x\n",
+        "slopuser-attempts 1\nalice 5 100 extra\n",
+        "slopuser-attempts 1\n-alice 1 5\n",
+        "slopuser-attempts 1\n.alice 1 5\n",
+        "slopuser-attempts 1\nalice 1 5\nalice 2 6\n",
+        "slopuser-attempts 1\nbob 1 5\nalice 1 6\n",
+        "slopuser-attempts 1\r\nalice 1 5\r\n",
+        "slopuser-attempts 1\nbad/name 1 5\n",
+    };
+    static const unsigned long cooldowns[] = {30, 60, 120, 240, 300, 300};
+    static char huge[70000];
+    char root[] = "attempts-root";
+    char state[128];
+    char lock[128];
+    char target[128];
+    char hard[128];
+    char stale[180];
+    struct auth_attempt attempt;
+    struct stat st;
+    unsigned long long last = 1000000;
+    unsigned long count;
+    unsigned long i;
+    char label[160];
+    char expected_state[160];
+
+    (void)snprintf(state, sizeof state, "%s/.slopuser.attempts", root);
+    (void)snprintf(lock, sizeof lock, "%s/.slopuser.attempts.lock", root);
+    (void)snprintf(target, sizeof target, "%s/target", root);
+    (void)snprintf(hard, sizeof hard, "%s/hard", root);
+    (void)snprintf(stale, sizeof stale, "%s/.slopuser.attempts.tmp.42.0123456789abcdef",
+                   root);
+    if (mkdir(root, 0700) != 0 && errno != EEXIST) {
+        check(0, "attempt policy: create scratch root");
+        return;
+    }
+    (void)chmod(root, 0700);
+    (void)unlink(state);
+    (void)unlink(lock);
+    (void)unlink(target);
+    (void)unlink(hard);
+    (void)unlink(stale);
+
+    for (i = 0; i < sizeof schedule / sizeof schedule[0]; i++) {
+        (void)snprintf(label, sizeof label,
+                       "attempt cooldown for %lu failure(s) is %lu s",
+                       schedule[i].failures, schedule[i].cooldown);
+        check(auth_attempt_cooldown(schedule[i].failures) ==
+                  schedule[i].cooldown, label);
+    }
+
+    check(write_fixture(stale, "leftover\n", 0600) == 0,
+          "attempt policy: create a stale temporary fixture");
+    check(auth_attempt_begin(root, "alice", 1, (time_t)last, &attempt) == 0,
+          "attempt policy: begin a new account");
+    check(stat(stale, &st) != 0 && errno == ENOENT,
+          "attempt policy: a stale state temporary file is removed under the lock");
+    check(auth_attempt_finish(root, "alice", 1, (time_t)last, 0, &attempt) == 0,
+          "attempt policy: record the first failure");
+    check(state_is(state, "slopuser-attempts 1\nalice 1 1000000\n"),
+          "attempt policy: state file has the header and record");
+    check(stat(state, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+              (st.st_mode & (mode_t)07777) == 0600,
+          "attempt policy: state file is a regular mode-0600 file");
+    check(stat(lock, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+              (st.st_mode & (mode_t)07777) == 0600,
+          "attempt policy: lock file is a regular mode-0600 file");
+
+    check(auth_attempt_begin(root, "alice", 1, (time_t)last + 1, &attempt) == 0 &&
+              auth_attempt_finish(root, "alice", 1, (time_t)last + 1, 1,
+                                  &attempt) == 0,
+          "attempt policy: successful authentication resets the account");
+    check(state_is(state, "slopuser-attempts 1\n"),
+          "attempt policy: reset removes the account record");
+    check(auth_attempt_begin(root, "alice", 1, (time_t)last + 2, &attempt) == 0,
+          "attempt policy: a reset account can begin again");
+    auth_attempt_abort(&attempt);
+    check(state_is(state, "slopuser-attempts 1\nalice 1 1000002\n"),
+          "attempt policy: an interrupted verification stays charged");
+
+    (void)unlink(state);
+    if (attempt_fail_n(root, "alice", (time_t)last, 5) != 0)
+        check(0, "attempt policy: record five failures");
+    check(state_is(state, "slopuser-attempts 1\nalice 5 1000000\n"),
+          "attempt policy: five failures are stored");
+    count = 5;
+    last = 1000000;
+    for (i = 0; i < sizeof cooldowns / sizeof cooldowns[0]; i++) {
+        (void)snprintf(label, sizeof label,
+                       "attempt policy: failure %lu blocks for %lu s",
+                       count, cooldowns[i]);
+        check(auth_attempt_begin(root, "alice", 1,
+                                 (time_t)(last + cooldowns[i] - 1),
+                                 &attempt) == 1, label);
+        (void)snprintf(label, sizeof label,
+                       "attempt policy: failure %lu allows after %lu s",
+                       count, cooldowns[i]);
+        check(auth_attempt_begin(root, "alice", 1,
+                                 (time_t)(last + cooldowns[i]),
+                                 &attempt) == 0, label);
+        last += cooldowns[i];
+        count++;
+        if (auth_attempt_finish(root, "alice", 1, (time_t)last, 0,
+                                &attempt) != 0)
+            check(0, "attempt policy: record the next failure");
+        (void)snprintf(expected_state, sizeof expected_state,
+                       "slopuser-attempts 1\nalice %lu %llu\n", count, last);
+        check(state_is(state, expected_state),
+              "attempt policy: failure count and timestamp advance");
+    }
+
+    (void)snprintf(label, sizeof label,
+                   "attempt policy: a cooldown refusal does not count");
+    check(auth_attempt_begin(root, "alice", 1, (time_t)(last + 10),
+                             &attempt) == 1 &&
+              state_is(state, expected_state), label);
+    check(auth_attempt_begin(root, "alice", 1,
+                             (time_t)(last + AUTH_ATTEMPTS_COOLDOWN_MAX),
+                             &attempt) == 0 &&
+              auth_attempt_finish(root, "alice", 1,
+                                  (time_t)(last + AUTH_ATTEMPTS_COOLDOWN_MAX),
+                                  1, &attempt) == 0 &&
+              state_is(state, "slopuser-attempts 1\n"),
+          "attempt policy: success after a cooldown clears the record");
+
+    last = 2000000;
+    (void)unlink(state);
+    if (attempt_fail_n(root, "alice", (time_t)last, 5) != 0)
+        check(0, "attempt policy: five failures before the 15-minute case");
+    check(auth_attempt_begin(root, "alice", 1, (time_t)(last + 899),
+                             &attempt) == 0 &&
+              auth_attempt_finish(root, "alice", 1, (time_t)(last + 899), 0,
+                                  &attempt) == 0 &&
+              state_is(state, "slopuser-attempts 1\nalice 6 2000899\n"),
+          "attempt policy: 899 s without a failure keeps the count");
+
+    (void)unlink(state);
+    if (attempt_fail_n(root, "alice", (time_t)last, 5) != 0)
+        check(0, "attempt policy: five failures before the expiry case");
+    check(auth_attempt_begin(root, "alice", 1, (time_t)(last + 900),
+                             &attempt) == 0 &&
+              auth_attempt_finish(root, "alice", 1, (time_t)(last + 900), 0,
+                                  &attempt) == 0 &&
+              state_is(state, "slopuser-attempts 1\nalice 1 2000900\n"),
+          "attempt policy: 15 minutes without a failure resets the count");
+
+    check(write_fixture(state, "slopuser-attempts 1\nalice 5 999999999999\n",
+                        0600) == 0 &&
+              auth_attempt_begin(root, "alice", 1, (time_t)last + 5000,
+                                 &attempt) == 0 &&
+              auth_attempt_finish(root, "alice", 1, (time_t)last + 5000, 1,
+                                  &attempt) == 0 &&
+              state_is(state, "slopuser-attempts 1\n"),
+          "attempt policy: a future timestamp cannot cause a permanent lockout");
+
+    for (i = 0; i < sizeof malformed / sizeof malformed[0]; i++) {
+        int result;
+
+        (void)snprintf(label, sizeof label,
+                       "attempt policy: malformed state %lu is refused", i);
+        if (write_fixture(state, malformed[i], 0600) != 0) {
+            check(0, label);
+            continue;
+        }
+        errno = 0;
+        result = auth_attempt_begin(root, "alice", 1, (time_t)last, &attempt);
+        check(result == -1 && errno == EINVAL, label);
+    }
+
+    check(write_fixture(state, "slopuser-attempts 1\n", 0644) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, EPERM,
+                                   "attempt policy: a mode-0644 state file is refused") == -1,
+          "attempt policy: a mode-0644 state file is refused");
+    check(write_fixture(state, "slopuser-attempts 1\n", 0600) == 0 &&
+              chmod(state, 0660) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, EPERM,
+                                   "attempt policy: a group-writable state file is refused") == -1,
+          "attempt policy: a group-writable state file is refused");
+
+    (void)unlink(state);
+    check(write_fixture(target, "slopuser-attempts 1\n", 0600) == 0 &&
+              symlink("target", state) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, ELOOP,
+                                   "attempt policy: a symlinked state file is refused") == -1,
+          "attempt policy: a symlinked state file is refused");
+    (void)unlink(state);
+    (void)unlink(target);
+
+    check(write_fixture(state, "slopuser-attempts 1\n", 0600) == 0 &&
+              link(state, hard) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, EPERM,
+                                   "attempt policy: a hard-linked state file is refused") == -1,
+          "attempt policy: a hard-linked state file is refused");
+    (void)unlink(hard);
+
+    memcpy(huge, "slopuser-attempts 1\n", sizeof "slopuser-attempts 1\n" - 1);
+    memset(huge + sizeof "slopuser-attempts 1\n" - 1, 'a',
+           sizeof huge - sizeof "slopuser-attempts 1\n");
+    huge[sizeof huge - 1] = '\0';
+    check(write_fixture(state, huge, 0600) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, E2BIG,
+                                   "attempt policy: an oversized state file is refused") == -1,
+          "attempt policy: an oversized state file is refused");
+
+    (void)unlink(state);
+    check(write_fixture(target, "slopuser-attempts 1\n", 0600) == 0 &&
+              unlink(lock) == 0 && symlink("target", lock) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, ELOOP,
+                                   "attempt policy: a symlinked lock file is refused") == -1,
+          "attempt policy: a symlinked lock file is refused");
+    (void)unlink(lock);
+    (void)unlink(target);
+
+    check(chmod(root, 0777) == 0 &&
+              attempt_begin_result(root, "alice", (time_t)last, -1, EPERM,
+                                   "attempt policy: an unsafe state directory is refused") == -1,
+          "attempt policy: an unsafe state directory is refused");
+    (void)chmod(root, 0700);
+
+    {
+        int started[2];
+        int result_pipe[2];
+        pid_t child;
+        int status;
+        int child_result = -1;
+        struct pollfd wait_for_result;
+        char started_byte = 0;
+
+        (void)unlink(state);
+        (void)unlink(lock);
+        if (write_fixture(state, "slopuser-attempts 1\nalice 4 1000000\n",
+                          0600) != 0 ||
+            auth_attempt_begin(root, "alice", 1, 1000010, &attempt) != 0) {
+            check(0, "attempt policy: prepare the parallel verification");
+        } else if (pipe2(started, O_CLOEXEC) != 0 ||
+                   pipe2(result_pipe, O_CLOEXEC) != 0) {
+            auth_attempt_abort(&attempt);
+            check(0, "attempt policy: create the parallel pipes");
+        } else {
+            child = fork();
+            if (child == 0) {
+                struct auth_attempt second;
+                int result;
+                char signal_byte = 's';
+
+                (void)close(started[0]);
+                (void)close(result_pipe[0]);
+                if (write(started[1], &signal_byte, 1) != 1)
+                    _exit(2);
+                result = auth_attempt_begin(root, "alice", 1, 1000010, &second);
+                if (result == 0)
+                    auth_attempt_abort(&second);
+                if (write(result_pipe[1], &result, sizeof result) !=
+                    (ssize_t)sizeof result)
+                    _exit(3);
+                _exit(0);
+            }
+            if (child < 0) {
+                auth_attempt_abort(&attempt);
+                check(0, "attempt policy: fork the parallel verification");
+            } else {
+                (void)close(started[1]);
+                (void)close(result_pipe[1]);
+                wait_for_result.fd = result_pipe[0];
+                wait_for_result.events = POLLIN;
+                wait_for_result.revents = 0;
+                check(read(started[0], &started_byte, 1) == 1 &&
+                          started_byte == 's',
+                      "attempt policy: the parallel verification started");
+                check(poll(&wait_for_result, 1, 200) == 0,
+                      "attempt policy: a second verification waits for the pending lock");
+                check(auth_attempt_finish(root, "alice", 1, 1000010, 0,
+                                          &attempt) == 0,
+                      "attempt policy: the first verification records failure 5");
+                check(read(result_pipe[0], &child_result, sizeof child_result) ==
+                              (ssize_t)sizeof child_result &&
+                          child_result == 1,
+                      "attempt policy: the waiting verification sees the shared cooldown");
+                check(waitpid(child, &status, 0) == child &&
+                          WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                      "attempt policy: the parallel verification exits cleanly");
+                check(state_is(state,
+                               "slopuser-attempts 1\nalice 5 1000010\n"),
+                      "attempt policy: parallel attempts record only one budgeted failure");
+                (void)close(started[0]);
+                (void)close(result_pipe[0]);
+            }
+        }
+    }
+
+    (void)unlink(state);
+    (void)unlink(lock);
+    (void)unlink(target);
+    (void)unlink(hard);
+    (void)rmdir(root);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
@@ -447,6 +853,7 @@ int main(int argc, char **argv)
     test_line_reader();
     test_login_path();
     test_wipes();
+    test_attempt_policy();
     if (failures != 0) {
         (void)fprintf(stderr, "slopuser-auth-test: FAIL (%d of %d checks)\n",
                       failures, checks);
