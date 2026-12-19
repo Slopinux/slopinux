@@ -676,8 +676,8 @@ physical keys from text input. Keep the pointer responsive if an app hangs.
 
 #### Automation by intent
 
-Proposed Slopsh commands (illustrative, not installed), inside an authorised
-script session with one selected instance:
+Slopsh commands in the graphics image, inside an authorised script session
+with one selected Counter (D-181; [launch examples](slopgfx/README.md#script-a-counter)):
 
 ```sh
 slopui wait counter/main/increment --enabled --timeout-ms 2000
@@ -707,8 +707,8 @@ global keyboard injection from permission to press one button.
 
 1. Provide a small software surface/event API, then a source adapter for
    framebuffer-style programs. Port a real sample and compare pixels and input.
-   No direct `/dev/fb0` access for clients. Existing Slopsh apps later run in a
-   native terminal through a PTY.
+   No direct `/dev/fb0` access for clients. Slopsh now runs in a native
+   terminal through a PTY (D-186).
 2. Prototype an isolated, original Wayland wire adapter for `wl_shm`, `xdg-shell`,
    seat and frame callbacks. Test a simple external client in a separate Linux
    test environment. Translate lifecycle and buffers, advertise only implemented
@@ -732,10 +732,10 @@ global keyboard injection from permission to press one button.
 | G4a scene experiment (done) | Host reference pixels for clipping, stacking, movement, close, idle and damage overflow (`slopgfx/scene.c`) |
 | G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
-| G5b session and WM | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing and paired client buffers done. Remaining: a launch contract for more applications |
-| G6 controls | Counter story above; translated label, disabled, stale, denied and timed-out actions tested with Slopsh |
-| G7 presentation | Publish frame measurements, flip or documented fallback and alternating-buffer damage tests |
-| G8 compatibility | Publish a per-client feature matrix and tests for each ladder step before claiming support |
+| G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
+| G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with Slopsh. The wider toolkit and interactive grant chooser are future work |
+| G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
+| G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 
 ## Rust host workstream (owner request 2026-12-14)
 

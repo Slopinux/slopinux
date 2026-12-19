@@ -64,6 +64,22 @@ static void damage(struct scene *s, const struct window *w)
                                    w->y + w->image.height});
 }
 
+/* Replacement will damage the entire new footprint. Recompose only
+ * the exposed strips of the old one, so overlap is never copied twice. */
+static void expose(struct scene *s, const struct window *old, const struct window *next)
+{
+    struct region r = {old->x, old->y, old->x+old->image.width, old->y+old->image.height};
+    struct region overlap = clip(r, next);
+    if (overlap.left >= overlap.right || overlap.top >= overlap.bottom) {
+        damage(s, old);
+        return;
+    }
+    scene_damage(s, (struct region){r.left,r.top,r.right,overlap.top});
+    scene_damage(s, (struct region){r.left,overlap.bottom,r.right,r.bottom});
+    scene_damage(s, (struct region){r.left,overlap.top,overlap.left,overlap.bottom});
+    scene_damage(s, (struct region){overlap.right,overlap.top,r.right,overlap.bottom});
+}
+
 int scene_put(struct scene *s, struct window w)
 {
     if (!w.id || !valid(w.image) || w.x < -LIMIT || w.x > LIMIT ||
@@ -77,7 +93,7 @@ int scene_put(struct scene *s, struct window w)
             return -1;
         s->count++;
     } else {
-        damage(s, &s->stack[i]);
+        expose(s, &s->stack[i], &w);
     }
     s->stack[i] = w;
     damage(s, &w);
