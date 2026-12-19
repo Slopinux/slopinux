@@ -146,8 +146,8 @@ struct tag {
     unsigned nindex;
     uint64_t size;
     uint64_t align;
-    /* code generation (14d, cgen.c cg_auto_object): 0 not looked at yet, 1 no floating
-     * or __int128 member or element at any depth, 2 a floating one, 3 an __int128 one */
+    /* code generation (cgen.c cg_auto_object): 0 not looked at yet, 1 no __int128
+     * member or element at any depth, 2 an __int128 one */
     unsigned char cg_holds;
     struct member_ref *index; /* members by name, those of anonymous members included */
     struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
@@ -390,6 +390,9 @@ struct node {
     unsigned char cst;        /* enum const_kind */
     unsigned char cerr;       /* why a constant could not be evaluated (sema.h CE_*) */
     unsigned char analysed;
+    unsigned char known;      /* CK_ARITH: its value was computed (14e, sconst.c): the
+                                 floating value's bits (sfval.c fv_encode) or the integer
+                                 value in ival/ihi */
     /* code generation (14d, ir.h) */
     void *cg;                 /* N_LABEL: its block in the function being lowered */
     unsigned cg_gen;          /* the function lowering cg was set in */

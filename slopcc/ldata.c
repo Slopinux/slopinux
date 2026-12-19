@@ -30,7 +30,8 @@ struct piece {
     unsigned order;          /* source order */
     unsigned char kind;      /* PK_* */
     unsigned bit, width;     /* PK_BITS */
-    uint64_t value;          /* PK_INT, PK_BITS */
+    uint64_t value;          /* PK_INT (the low 8 bytes), PK_BITS */
+    uint64_t value_hi;       /* PK_INT of more than 8 bytes (long double): the rest */
     const struct strlit *str;/* PK_STRING */
     unsigned unit;
     struct ir_sym *sym;      /* PK_ADDR */
@@ -199,11 +200,6 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
             p->size = (x->str->count + 1) * p->unit;
         return 0;
     }
-    if (is_floating(t) || (x->ety != NULL && is_floating(x->ety)) ||
-        (x->kind == N_CONV && x->a != NULL && is_floating(x->a->ety))) {
-        cg_unsupported(g, x->file, x->line, "floating-point initializers (sub-item 14e)");
-        return -1;
-    }
     if (t->kind == TY_INT128 || t->kind == TY_UINT128) {
         cg_unsupported(g, x->file, x->line, "__int128 objects (sub-item 14f)");
         return -1;
@@ -214,9 +210,17 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
     }
     p->size = cg_size(t);
     if (is_folded(x)) {
+        /* an integer, or a floating value's bits in its format (sfval.c; a long double
+         * is 10 bytes of value and 6 of padding, written as zeros like GCC does) */
         p->kind = PK_INT;
         p->value = (uint64_t)const_i64(x);
+        p->value_hi = is_floating(t) ? x->ihi : 0;
         return 0;
+    }
+    if (is_floating(t)) {
+        cg_error(g, x->file, x->line, "internal error: floating initializer without a "
+                 "value");
+        return -1;
     }
     if (addr_const(g, x, &p->sym, &p->addend) < 0)
         return -1;
@@ -319,7 +323,9 @@ static int build_run(struct cg *g, struct piece **run, size_t n, uint64_t start,
 
         switch (p->kind) {
         case PK_INT:
-            put_le(b, p->value, p->size);
+            put_le(b, p->value, p->size < 8 ? p->size : 8);
+            if (p->size > 8)
+                put_le(b + 8, p->value_hi, p->size - 8);
             break;
         case PK_BITS: {
             uint64_t x = 0, mask = (((uint64_t)1 << p->width) - 1) << p->bit;

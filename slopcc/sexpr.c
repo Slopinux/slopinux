@@ -138,6 +138,7 @@ static struct node *generic(struct sema *s, struct node *n)
     n->cerr = sel->a->cerr;
     n->ival = sel->a->ival;
     n->ihi = sel->a->ihi;
+    n->known = sel->a->known;
     return n;
 }
 
@@ -535,6 +536,7 @@ struct node *expr(struct sema *s, struct node *n)
     case N_FLOAT:
         n->ety = n->type;
         n->cst = CK_ARITH;
+        fold_float_const(s, n);
         return n;
     case N_STRING:
         n->ety = string_type(s, n);
@@ -576,8 +578,9 @@ struct node *expr(struct sema *s, struct node *n)
         if (n->a->cst != CK_NONE && n->b->cst != CK_NONE && is_arith(n->ety)) {
             n->cst = n->b->cst;
             n->cerr = CE_COMMA;
-            if (n->cst == CK_INT)
-                set_value(n, node_value(n->b));
+            n->ival = n->b->ival;
+            n->ihi = n->b->ihi;
+            n->known = n->b->known;
         }
         return n;
     case N_BUILTIN:
