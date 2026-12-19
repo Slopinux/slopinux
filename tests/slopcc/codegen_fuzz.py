@@ -96,7 +96,6 @@ Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 import concurrent.futures
 import os
 import random
-import re
 import shlex
 import subprocess
 import sys
@@ -113,7 +112,8 @@ CC = os.environ.get("CC", "gcc")
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "-std=c17 -O2 -ffreestanding "
                                                 "-fno-builtin -nostdinc -fno-stack-protector "
                                                 "-fno-pie -fno-asynchronous-unwind-tables"))
-          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + ["-w", "-frounding-math"]
+          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + [
+              "-w", "-frounding-math"]
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
 START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj", "sloplibc", "arch",
@@ -128,8 +128,8 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
 # x86_64 with the same GCC 16.2.1, so the entries are a Rosetta allowance, not a
 # confirmed GCC fault): (seed, program) and what is known. Only these may pass on the
 # check build; any other disagreement fails its unit. (Seed 7 program 303, a confirmed
-# GCC bug with a reproducer in README §13, does not disagree with -frounding-math; neither
-# do the two listed ones where this was tried, under Rosetta.)
+# GCC bug with a reproducer in README §13, does not disagree with -frounding-math; nor
+# do the two listed ones under Rosetta, so no run uses the entries now.)
 KNOWN_GCC_O2 = {
     (14, 629): "Rosetta-only x86 emulation effect, not a confirmed GCC fault (agrees on "
                "native x86_64 with the same GCC 16.2.1; the review derived the NaN result "
