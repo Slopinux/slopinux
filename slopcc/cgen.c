@@ -15,11 +15,9 @@
  * write of the output can stop it.
  *
  * What is refused (each a FILE:LINE "not supported yet" error naming the sub-item that
- * adds it; README §10 "The border", §13): variadic function definitions, calls to
- * variadic functions, structures and unions passed or returned by value, __int128
- * values, automatic objects holding one and __int128 static initializers, __asm__ and
- * the __builtin_* calls other than the floating ones (14f); _Thread_local objects and
- * automatic objects aligned to more than 16 bytes (no source uses them).
+ * adds it; README §14 "The border after 14f"): the overflow builtins on 128 bits,
+ * structures aligned to more than 16 bytes passed by value, the __asm__ forms no source
+ * uses, and automatic objects aligned to more than 16 bytes.
  */
 
 #include <stdarg.h>
@@ -127,8 +125,8 @@ int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
     return 0;
 }
 
-/* A block-scope static object of the function being lowered: a `.Ls` symbol, and its
- * data, written after the function. */
+/* A block-scope static or thread-local object of the function being lowered: a `.Ls`
+ * symbol, and its data, written after the function. */
 struct ir_sym *cg_block_static(struct cg *g, struct decl *d)
 {
     struct ir_sym *s = ir_gen_sym(g, "s", 0);
@@ -136,6 +134,7 @@ struct ir_sym *cg_block_static(struct cg *g, struct decl *d)
 
     if (s == NULL)
         return NULL;
+    s->is_tls = d->duration == SD_THREAD;
     d->cg = s;
     d->cg_gen = g->gen;
     data = data_object(g, d, s, d->type, 0, 1);
@@ -152,8 +151,13 @@ struct ir_sym *cg_decl_sym(struct cg *g, struct decl *d)
     if (d->kind == D_FUNC || d->linkage != L_NONE) {
         struct decl *e = d->entity != NULL ? d->entity : d;
 
-        if (e->cg == NULL)
-            e->cg = ir_sym(g, d->name->name, d->kind == D_FUNC, 1);
+        if (e->cg == NULL) {
+            struct ir_sym *s = ir_sym(g, d->name->name, d->kind == D_FUNC, 1);
+
+            if (s != NULL)
+                s->is_tls = d->kind == D_VAR && d->duration == SD_THREAD;
+            e->cg = s;
+        }
         return e->cg;
     }
     if (d->cg_gen == g->gen && d->cg != NULL)
@@ -263,9 +267,20 @@ static void end_item(struct cg *g)
     g->pending = NULL;
 }
 
+/* Raises the alignment kept in the entity of each object with linkage in the list to
+ * what this declaration of it asks for (C17 6.7.5p6-p7; D-140 choice 14). */
+static void merge_aligns(const struct decl *d)
+{
+    for (; d != NULL; d = d->next)
+        if (d->kind == D_VAR && d->linkage != L_NONE && d->entity != NULL &&
+            d->oalign > d->entity->oalign)
+            d->entity->oalign = d->oalign;
+}
+
 /* Points every named label of the function's body at its own N_LABEL node (the
- * analysis left the last function's labels in the identifiers). */
-static void collect_labels(struct node *n, struct decl *fn)
+ * analysis left the last function's labels in the identifiers), and merges the
+ * alignments of its block-scope extern declarations. */
+static void scan_body(struct node *n, struct decl *fn)
 {
     struct node *i;
 
@@ -273,19 +288,22 @@ static void collect_labels(struct node *n, struct decl *fn)
         switch (n->kind) {
         case N_BLOCK:
             for (i = n->a; i != NULL; i = i->next)
-                collect_labels(i, fn);
+                scan_body(i, fn);
+            break;
+        case N_DECL:
+            merge_aligns(n->decl);
             break;
         case N_IF:
-            collect_labels(n->b, fn);
+            scan_body(n->b, fn);
             for (i = n->d; i != NULL; i = i->next)
-                collect_labels(i->b, fn);
-            collect_labels(n->c, fn);
+                scan_body(i->b, fn);
+            scan_body(n->c, fn);
             break;
         case N_SWITCH: case N_WHILE: case N_DO:
-            collect_labels(n->b, fn);
+            scan_body(n->b, fn);
             break;
         case N_FOR:
-            collect_labels(n->d, fn);
+            scan_body(n->d, fn);
             break;
         case N_CASE: case N_DEFAULT: case N_LABEL:
             for (i = n; i != NULL; i = i->d) {
@@ -294,7 +312,7 @@ static void collect_labels(struct node *n, struct decl *fn)
                     i->name->label_fn = fn;
                 }
             }
-            collect_labels(n->b, fn);
+            scan_body(n->b, fn);
             break;
         default:
             break;
@@ -465,7 +483,7 @@ static void lower_function(struct cg *g, struct node *n)
         ir_located(g, d->file, d->line);
         if (cg_check_func_type(g, ft, d->file, d->line, 0) == 0) {
             lower_params(g, ft);
-            collect_labels(d->body, d);
+            scan_body(d->body, d);
             lower_stmt(g, d->body);
             if (!g->failed && !ir_terminated(g)) {
                 /* reaching the } of main returns 0 (C17 5.1.2.2.3) */
@@ -494,19 +512,13 @@ static void lower_object(struct cg *g, struct decl *d, struct decl *e)
 {
     struct ir_data *data;
     struct ir_sym *sym;
-    uint64_t align = e->oalign;
 
     if (e->cg_gen == g->pass_gen)
         return;
     e->cg_gen = g->pass_gen;
-    if (e->latest != NULL && e->latest->oalign > align)
-        align = e->latest->oalign;
     begin_item(g);
-    if (d->duration == SD_THREAD) {
-        cg_unsupported(g, d->file, d->line, "_Thread_local objects (no Slopinux source "
-                       "uses them)");
-    } else if ((sym = cg_decl_sym(g, d)) != NULL) {
-        data = data_object(g, d, sym, e->etype, e->linkage == L_EXTERNAL, align);
+    if ((sym = cg_decl_sym(g, d)) != NULL) {
+        data = data_object(g, d, sym, e->etype, e->linkage == L_EXTERNAL, e->oalign);
         if (data != NULL && !g->failed && g->emit) {
             if (g->dump_ir)
                 dump_data(g, data);
@@ -515,6 +527,40 @@ static void lower_object(struct cg *g, struct decl *d, struct decl *e)
         }
     }
     end_item(g);
+}
+
+/* An __asm__ outside a function: its text, where it stands in the source (D-200). */
+static void lower_file_asm(struct cg *g, struct node *n)
+{
+    const struct strlit *s = n->b->str;
+    size_t k;
+
+    begin_item(g);
+    for (k = 0; k < s->count && !g->failed; k++) {
+        if (s->units[k] >= 128 || s->units[k] == 0)
+            refuse_asm_char(g, n, s->units[k]);
+    }
+    if (!g->failed && g->emit) {
+        if (g->dump_ir)
+            dump_file_asm(g, s);
+        else
+            out_file_asm(g, s);
+    }
+    end_item(g);
+}
+
+/* Before the first object is written: any declaration may ask for its alignment, also
+ * one after its definition. */
+static void collect_aligns(struct sema *s)
+{
+    struct node *n;
+
+    for (n = s->p->top; n != NULL; n = n->next) {
+        if (n->kind == N_DECL)
+            merge_aligns(n->decl);
+        else if (n->kind == N_FUNCDEF)
+            scan_body(n->decl->body, n->decl);
+    }
 }
 
 static void pass(struct cg *g)
@@ -532,6 +578,10 @@ static void pass(struct cg *g)
 
         if (n->kind == N_FUNCDEF) {
             lower_function(g, n);
+            continue;
+        }
+        if (n->kind == N_ASM) {
+            lower_file_asm(g, n);
             continue;
         }
         if (n->kind != N_DECL)
@@ -572,6 +622,7 @@ int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, struct cc_buf *ou
     g->flush = flush;
     g->ctx = ctx;
     g->section = -1;
+    collect_aligns(s);
     pass(g);
     if (g->errors || s->pp->errors != 0)
         return -1;

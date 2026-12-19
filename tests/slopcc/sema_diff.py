@@ -5,7 +5,8 @@ generated probe programs (make slopcc-sema-diff; docs/slopcc/README.md §6).
 A fixed-seed generator writes three kinds of programs:
 
   expressions  EXPRESSIONS random expressions over variables of every arithmetic and
-               pointer type (bit-fields, enums, qualified objects, arrays): operators,
+               pointer type (bit-fields, enums, qualified, atomic and thread-local
+               objects, arrays) and calls of the __atomic_* builtins: operators,
                casts, conditionals, assignments, comma, subscripts, members, sizeof.
                The type slopcc gives each one (--dump-types) is checked with
                _Static_assert(__builtin_types_compatible_p(__typeof__(E), T)); where
@@ -96,12 +97,23 @@ const int vci = 1; volatile short vvs; const volatile unsigned long vcvul;
 int *pi; const int *pci; volatile int *pvi; void *pv; const void *pcv; char *pc;
 int ai[4]; long al[3]; int m2[2][3]; struct bf abf[2];
 int fi(int); double fd(double, ...);
+_Atomic short vas; _Atomic unsigned long vaul; _Atomic enum en vaen; static _Thread_local int vtl;
 """
 
 INT_VARS = ["vb", "vc", "vsc", "vuc", "vs", "vus", "vi", "vu", "vl", "vul", "vll", "vull",
             "vi128", "vu128", "vep", "ven", "vbf.u3", "vbf.u31", "vbf.u32", "vbf.i5",
             "vbf.i32", "vbf.b1", "pbf->u3", "pbf->i5", "vci", "vvs", "vcvul", "ai[1]", "al[2]",
-            "m2[1][2]", "abf[1].u31", "*pi", "*pci", "fi(1)", "EP1", "EN0"]
+            "m2[1][2]", "abf[1].u31", "*pi", "*pci", "fi(1)", "EP1", "EN0",
+            "vas", "vaul", "vaen", "vtl", "__atomic_load_n(&vuc, 2)",
+            "__atomic_exchange_n(&vul, 1, 3)", "__atomic_add_fetch(pi, 1, 0)",
+            "__atomic_sub_fetch(&vs, 1L, 4)", "__atomic_compare_exchange_n(&vi, pi, 1, 0, 2, 0)",
+            "__atomic_load_n(&vl, 0)", "__atomic_exchange_n(&vu, vd, 2)",
+            "__atomic_add_fetch(&vus, vb, 3)", "__atomic_sub_fetch(&vsc, vf, 0)",
+            "__atomic_exchange_n(&vll, vi128, 4)", "__atomic_add_fetch(&vull, vep, 2)",
+            "__atomic_load_n(&vc, 2)", "__atomic_compare_exchange_n(&vl, al, vld, 0, 4, 2)",
+            "__atomic_load_n(&vvs, 2)", "__atomic_add_fetch(&vvs, 1, 0)",
+            "__atomic_exchange_n(pvi, 1, 3)", "__atomic_load_n(&vcvul, 0)",
+            "__atomic_load_n(pci, 2)"]
 INT_LVALUES = ["vb", "vc", "vsc", "vuc", "vs", "vus", "vi", "vu", "vl", "vul", "vll",
                "vull", "vi128", "vu128", "vep", "vbf.u3", "vbf.i5", "vbf.u32", "ai[0]", "*pi"]
 FLOAT_VARS = ["vf", "vd", "vld", "fd(1.0)", "fd(2.0, vf)"]

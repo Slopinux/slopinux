@@ -4,13 +4,18 @@
  *   address LD_BASE, file offset 0   ELF header, program headers  \ LOAD  R
  *                                    .rodata                      /
  *   next page                        .text                          LOAD  R X
- *   next page                        .data, then .bss               LOAD  RW
+ *   next page                        .tdata, .data, then .bss       LOAD  RW
  *
  * Every input section goes into its output section in link order (objects in the
  * order they were linked, each object's sections in its section-header order), at its
  * alignment; the common symbols follow the input .bss sections. Each segment starts on
  * a page of its own, in memory and in the file (file offset = address - LD_BASE), so no
  * page is mapped with two sets of permissions and none is writable and executable.
+ * .tdata and .tbss are the initial image of the thread-local storage, the PT_TLS segment:
+ * .tbss lies right after .tdata there, but it takes no memory in the program (each thread
+ * gets its own zeroes), so its addresses overlap those of .data and .bss. The segment
+ * starts at its alignment, the larger of the two sections', as the thread pointer's place
+ * (set_tls) and the run-time library need.
  * Every address stays below LD_ADDR_LIMIT, as the small code model of the input
  * requires.
  */
@@ -18,7 +23,9 @@
 #include "elf.h"
 #include "ld.h"
 
-static const char *const out_name[OUT_COUNT] = { ".rodata", ".text", ".data", ".bss" };
+static const char *const out_name[OUT_COUNT] = {
+    ".rodata", ".text", ".tdata", ".tbss", ".data", ".bss"
+};
 
 static int too_large(struct ld *ld)
 {
@@ -90,9 +97,29 @@ static int put(struct ld *ld, unsigned k, uint64_t at, uint64_t min, uint64_t *e
     return 1;
 }
 
+/* Places the thread-local storage's image at or after `at` (the start of the writable
+   segment) and the thread pointer; *end is where the data that follows may start. */
+static int put_tls(struct ld *ld, uint64_t at, uint64_t *end)
+{
+    struct ld_outsec *td = &ld->out[OUT_TDATA], *tb = &ld->out[OUT_TBSS];
+    uint64_t tend;
+
+    ld->has_tls = 1;
+    ld->tls_align = td->align > tb->align ? td->align : tb->align;
+    td->align = ld->tls_align;
+    if (!put(ld, OUT_TDATA, at, LD_PAGE, end) || !put(ld, OUT_TBSS, *end, 1, &tend))
+        return 0;
+    ld->tls_addr = td->addr;
+    ld->tls_filesz = td->size;
+    ld->tls_memsz = tend - td->addr;
+    if (!u64_align(tend, ld->tls_align, &ld->tp))
+        return too_large(ld);
+    return 1;
+}
+
 int ld_layout(struct ld *ld)
 {
-    uint64_t end;
+    uint64_t end, min;
     unsigned k;
     size_t i, j;
 
@@ -104,21 +131,29 @@ int ld_layout(struct ld *ld)
         tool_error(ld->t, "no code: the output's .text section would be empty");
         return 0;
     }
-    /* LOAD R, LOAD RX, LOAD RW if there is data, and PT_GNU_STACK. */
+    /* LOAD R, LOAD RX, LOAD RW if there is data, PT_TLS if an input has a thread-local
+       section, and PT_GNU_STACK. */
     ld->nphdr = 3;
-    if (ld->out[OUT_DATA].size != 0 || ld->out[OUT_BSS].size != 0)
+    if (ld->out[OUT_TDATA].size != 0 || ld->out[OUT_DATA].size != 0 ||
+        ld->out[OUT_BSS].size != 0)
+        ld->nphdr++;
+    if (ld->out[OUT_TDATA].nsec != 0 || ld->out[OUT_TBSS].nsec != 0)
         ld->nphdr++;
     ld->headers_size = ELF_EHDR_SIZE + (uint64_t)ld->nphdr * ELF_PHDR_SIZE;
 
     if (!put(ld, OUT_RODATA, LD_BASE + ld->headers_size, 1, &end) ||
         !put(ld, OUT_TEXT, end, LD_PAGE, &end))
         return 0;
+    if ((ld->out[OUT_TDATA].nsec != 0 || ld->out[OUT_TBSS].nsec != 0) &&
+        !put_tls(ld, end, &end))
+        return 0;
+    /* The first section with bytes in the writable segment starts a page. */
+    min = ld->out[OUT_TDATA].size != 0 ? 1 : LD_PAGE;
     if (ld->out[OUT_DATA].size != 0) {
-        if (!put(ld, OUT_DATA, end, LD_PAGE, &end) || !put(ld, OUT_BSS, end, 1, &end))
+        if (!put(ld, OUT_DATA, end, min, &end) || !put(ld, OUT_BSS, end, 1, &end))
             return 0;
     } else {
-        ld->out[OUT_DATA].addr = 0;
-        if (!put(ld, OUT_BSS, end, LD_PAGE, &end))
+        if (!put(ld, OUT_BSS, end, min, &end))
             return 0;
         ld->out[OUT_DATA].addr = ld->out[OUT_BSS].addr;
     }

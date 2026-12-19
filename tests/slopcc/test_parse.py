@@ -32,14 +32,15 @@ BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "sl
 CASES = os.path.join("tests", "slopcc", "parse")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "parse-cases")
 TIMEOUT = 300
-USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
          "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
-         "-S and --dump-ir add the checks\n")
+         "-S, -c and --dump-ir add the checks\n")
 NEST = 512
 
 checks = 0
@@ -143,8 +144,8 @@ def generated(binary):
     write(ok_c, "#define V 7\nint v = V;\n")
     expect("no mode", [ok_c], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("-P with --dump-tree", ["--dump-tree", "-P", ok_c], 2,
@@ -152,6 +153,11 @@ def generated(binary):
     expect("-E and --dump-tree", ["-E", "--dump-tree", ok_c], 2,
            err="slopcc: -E and --dump-tree cannot be combined\n" + USAGE)
     expect("no input", ["--dump-tree"], 2, err="slopcc: no input file\n" + USAGE)
+    # only -E reads assembly source, even where the file would also parse as C (D-214)
+    ok_s = os.path.join(d, "ok.S")
+    write(ok_s, "int v;\n")
+    expect("--dump-tree of a .S file", ["--dump-tree", ok_s], 2, out="",
+           err="slopcc: only -E reads assembly source (.S): %s\n" % ok_s + USAGE)
     expect("ok", ["--dump-tree", ok_c], 0, out="var 2 v: int\n  = 7\n", err="")
     w_c = os.path.join(d, "w.c")
     write(w_c, "int w = W;\n")

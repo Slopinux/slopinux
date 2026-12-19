@@ -28,6 +28,7 @@ struct opnd {
     struct reg base, index;
     unsigned scale; /* 1 2 4 8 */
     int has_disp;
+    int fs; /* a memory operand with the %fs segment override */
     struct as_value v; /* immediate, displacement or branch target */
 };
 
@@ -38,7 +39,8 @@ static inline int as_name_eq(const char *s, size_t len, const char *what)
 }
 
 /* Parses the operand text [s, e): a register, an $immediate, a memory reference
- * `disp(base,index,scale)` or an expression (a branch target), each maybe after `*`. */
+ * `disp(base,index,scale)` (maybe after `%fs:`) or an expression (a branch target), each
+ * maybe after `*`. */
 int as_parse_operand(struct as *as, const char *s, const char *e, struct opnd *op);
 
 #endif

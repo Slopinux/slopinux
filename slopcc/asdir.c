@@ -1,10 +1,10 @@
 /*
  * slopas: directives. The supported set is the survey's (docs/slopcc/README.md §11):
- * sections (.text .data .bss .section), symbols (.globl .global .weak .local .hidden
- * .protected .internal .type .size .comm .set .equ), data (.byte .value .short .word
- * .long .int .quad .zero .skip .space .fill .string .asciz .ascii .base64 .uleb128
- * .sleb128), alignment (.p2align .align .balign), .file and .ident. Every other
- * directive is refused by name.
+ * sections (.text .data .bss .section .pushsection .popsection), symbols (.globl
+ * .global .weak .local .hidden .protected .internal .type .size .comm .set .equ), data
+ * (.byte .value .short .word .long .int .quad .zero .skip .space .fill .string .asciz
+ * .ascii .base64 .uleb128 .sleb128), alignment (.p2align .align .balign), .file and
+ * .ident. Every other directive is refused by name.
  */
 
 #include <string.h>
@@ -53,7 +53,7 @@ static int symbol_name(struct as *as, const char **p, struct as_sym **out)
     while (as_is_symchar((unsigned char)*e))
         e++;
     *out = as_sym_get(as, s, (size_t)(e - s));
-    if (*out == NULL)
+    if (*out == NULL || as_sym_place(as, *out) < 0)
         return -1;
     *p = e;
     return 0;
@@ -280,13 +280,20 @@ static int data(struct as *as, const char *p, int size)
             }
         } else {
             struct as_sec *sec = as_sec(as, as->cur);
+            int kind = v.op == OP_DTPOFF && size == 8 ? FK_DTPOFF : FK_DATA;
 
+            if (kind == FK_DATA && v.op == OP_DTPOFF) {
+                as_error(as, "@dtpoff is only supported in .quad");
+                return -1;
+            }
+            if (kind == FK_DATA && as_no_op(as, &v, "data") < 0)
+                return -1;
             if (sec->type == SHT_NOBITS) {
                 as_error(as, "symbol value in section %s, which has no contents",
                          sec->name);
                 return -1;
             }
-            if (as_add_fix(as, (size_t)sec->fixed, size, FK_DATA, 0, &v) < 0)
+            if (as_add_fix(as, (size_t)sec->fixed, size, kind, 0, &v) < 0)
                 return -1;
             v.c = 0;
         }
@@ -552,7 +559,10 @@ static int section_name(struct as *as, const char **pp, const char **name, size_
  * name or the name followed by '.', N_ANY every name that starts with it.
  */
 enum { N_EXACT, N_DOT, N_ANY };
-enum { SC_REFUSE, SC_DEBUG, SC_UNWIND, SC_TEXT, SC_DATA, SC_RODATA, SC_BSS, SC_NOTE };
+enum {
+    SC_REFUSE, SC_DEBUG, SC_UNWIND, SC_TEXT, SC_DATA, SC_RODATA, SC_BSS, SC_NOTE, SC_TDATA,
+    SC_TBSS
+};
 
 static const struct {
     const char *name;
@@ -571,8 +581,8 @@ static const struct {
     { ".debug", N_ANY, SC_DEBUG }, { ".zdebug", N_ANY, SC_DEBUG },
     { ".eh_frame", N_ANY, SC_UNWIND },
     { ".init_array", N_DOT, SC_REFUSE }, { ".fini_array", N_DOT, SC_REFUSE },
-    { ".preinit_array", N_DOT, SC_REFUSE }, { ".tdata", N_DOT, SC_REFUSE },
-    { ".tbss", N_DOT, SC_REFUSE }, { ".ldata", N_DOT, SC_REFUSE }, { ".lbss", N_DOT, SC_REFUSE },
+    { ".preinit_array", N_DOT, SC_REFUSE }, { ".tdata", N_DOT, SC_TDATA },
+    { ".tbss", N_DOT, SC_TBSS }, { ".ldata", N_DOT, SC_REFUSE }, { ".lbss", N_DOT, SC_REFUSE },
     { ".lrodata", N_DOT, SC_REFUSE }, { ".rel", N_ANY, SC_REFUSE },
     { ".gnu.lto_", N_ANY, SC_REFUSE }, { ".stab", N_ANY, SC_REFUSE },
     { ".dynamic", N_EXACT, SC_REFUSE }, { ".dynstr", N_EXACT, SC_REFUSE },
@@ -614,10 +624,18 @@ static int check_special_section(struct as *as, const char *name, size_t len, in
         [SC_RODATA] = "\"a\" with @progbits or no type",
         [SC_BSS] = "\"aw\",@nobits",
         [SC_NOTE] = "\"\", \"a\" or \"x\" with a type",
+        [SC_TDATA] = "\"awT\" with @progbits or no type",
+        [SC_TBSS] = "\"awT\",@nobits",
     };
     uint64_t want = 0, base = flags & ~(uint64_t)(SHF_MERGE | SHF_STRINGS);
     int suffixed = 0, k = special_section(name, len, &suffixed), ok;
 
+    if ((flags & SHF_TLS) &&
+        (k < 0 || (special_sections[k].cls != SC_TDATA && special_sections[k].cls != SC_TBSS))) {
+        as_error(as, "section %.*s: the T flag is only supported for .tdata and .tbss",
+                 (int)len, name);
+        return -1;
+    }
     if (k < 0)
         return 0;
     switch (special_sections[k].cls) {
@@ -641,12 +659,16 @@ static int check_special_section(struct as *as, const char *name, size_t len, in
     case SC_DATA: want = SHF_ALLOC | SHF_WRITE; break;
     case SC_RODATA: want = SHF_ALLOC; break;
     case SC_BSS: want = SHF_ALLOC | SHF_WRITE; break;
+    case SC_TDATA:
+    case SC_TBSS: want = SHF_ALLOC | SHF_WRITE | SHF_TLS; break;
     default: break;
     }
     if (special_sections[k].cls == SC_NOTE)
         ok = typed && (flags == 0 || flags == SHF_ALLOC || flags == SHF_EXECINSTR);
-    else if (special_sections[k].cls == SC_BSS)
+    else if (special_sections[k].cls == SC_BSS || special_sections[k].cls == SC_TBSS)
         ok = typed && type == SHT_NOBITS && flags == want;
+    else if (special_sections[k].cls == SC_TDATA)
+        ok = (!typed || type == SHT_PROGBITS) && flags == want;
     else
         ok = (!typed || type == SHT_PROGBITS) && base == want &&
              (base == flags || (suffixed && special_sections[k].match == N_DOT));
@@ -690,6 +712,7 @@ static int section(struct as *as, const char *p)
         case 'x': flags |= SHF_EXECINSTR; break;
         case 'M': flags |= SHF_MERGE; break;
         case 'S': flags |= SHF_STRINGS; break;
+        case 'T': flags |= SHF_TLS; break;
         default:
             as_error(as, "section flag '%c' is not supported", c);
             return -1;
@@ -752,6 +775,46 @@ static int section(struct as *as, const char *p)
     return as_section(as, name, len, 1, type, flags, entsize);
 }
 
+/* .pushsection with the arguments of .section; .popsection returns to the section that
+ * was current before the matching one. */
+static int pushsection(struct as *as, const char *p)
+{
+    uint32_t from = as->cur;
+
+    if (as->npushed == AS_MAX_PUSHED) {
+        as_error(as, ".pushsection nested too deeply (more than %u levels)", AS_MAX_PUSHED);
+        return -1;
+    }
+    if (section(as, p) < 0)
+        return -1;
+    as->pushed[as->npushed++] = from;
+    return 0;
+}
+
+static int popsection(struct as *as, const char *p)
+{
+    if (end_of_args(as, p) < 0)
+        return -1;
+    if (as->npushed == 0) {
+        as_error(as, ".popsection without .pushsection");
+        return -1;
+    }
+    as->cur = as->pushed[--as->npushed];
+    return 0;
+}
+
+/* A common symbol, or a .local one, whose label gets its address after the last line. */
+static int is_common(const struct as *as, const struct as_sym *sym)
+{
+    size_t i;
+
+    for (i = 0; sym->kind == SK_LABEL && i < as->lcomms.count; i++) {
+        if (((struct as_lcomm *)as_vec_at(&as->lcomms, i))->sym == sym)
+            return 1;
+    }
+    return sym->kind == SK_COMMON;
+}
+
 static int symbol_list(struct as *as, const char *p, int bind, int vis)
 {
     for (;;) {
@@ -768,8 +831,21 @@ static int symbol_list(struct as *as, const char *p, int bind, int vis)
                 as_error(as, "symbol %s: .local after .comm is not supported", sym->name);
                 return -1;
             }
+            if (bind == BIND_WEAK && sym->kind == SK_COMMON) {
+                as_error(as, "symbol %s: a common symbol cannot be weak", sym->name);
+                return -1;
+            }
+            if (bind == BIND_LOCAL && as_is_got(sym)) {
+                as_error(as, "_GLOBAL_OFFSET_TABLE_ cannot be .local (not supported)");
+                return -1;
+            }
             sym->bind = (unsigned char)bind;
         } else {
+            if (sym->vis != STV_DEFAULT && sym->vis != vis) {
+                as_error(as, "symbol %s: second, different visibility (not supported)",
+                         sym->name);
+                return -1;
+            }
             sym->vis = (unsigned char)vis;
         }
         p = as_skip_space(p);
@@ -807,34 +883,53 @@ static int type_directive(struct as *as, const char *p)
     }
     if (end_of_args(as, e) < 0)
         return -1;
-    if (sym->type != 0xff && sym->type != type) {
+    if (sym->own_type && sym->type != type) {
         as_error(as, "symbol %s: conflicting .type", sym->name);
         return -1;
     }
+    if (is_common(as, sym) && type != STT_OBJECT) {
+        as_error(as, "symbol %s: a common symbol can only have the type @object", sym->name);
+        return -1;
+    }
     sym->type = (unsigned char)type;
+    sym->own_type = 1;
     return 0;
 }
 
 static int size_directive(struct as *as, const char *p)
 {
     struct as_sym *sym;
-    const char *q;
+    struct as_value size;
+    const char *q = as_skip_space(p), *name = q;
 
-    if (symbol_name(as, &p, &sym) < 0)
+    if (as_is_symstart((unsigned char)*q)) {
+        while (as_is_symchar((unsigned char)*q))
+            q++;
+    }
+    /* as GNU as, the symbols of the expression get their place in the symbol table before
+     * the one named first */
+    if (q != name) {
+        q = comma(q);
+        if (q == NULL) {
+            as_error(as, "expected , and a size");
+            return -1;
+        }
+        if (as_parse_expr(as, &q, &size) < 0)
+            return -1;
+    }
+    if (symbol_name(as, &p, &sym) < 0 || end_of_args(as, q) < 0 ||
+        as_no_op(as, &size, "a .size") < 0)
         return -1;
-    q = comma(p);
-    if (q == NULL) {
-        as_error(as, "expected , and a size");
+    if (is_common(as, sym)) {
+        as_error(as, "symbol %s: .size of a common symbol (not supported)", sym->name);
         return -1;
     }
-    p = q;
-    if (sym->has_size) {
+    if (sym->own_size) {
         as_error(as, "symbol %s: second .size (not supported)", sym->name);
         return -1;
     }
-    if (as_parse_expr(as, &p, &sym->size) < 0 || end_of_args(as, p) < 0)
-        return -1;
-    sym->has_size = 1;
+    sym->size = size;
+    sym->has_size = sym->own_size = 1;
     sym->size_line = as->line;
     return 0;
 }
@@ -872,8 +967,18 @@ static int comm(struct as *as, const char *p)
                  1 << AS_MAX_ALIGN);
         return -1;
     }
-    if (sym->kind != SK_UNDEF) {
-        as_error(as, "symbol %s is already defined", sym->name);
+    if (as_check_defined(as, sym) < 0)
+        return -1;
+    if (sym->own_size) {
+        as_error(as, "symbol %s: .size of a common symbol (not supported)", sym->name);
+        return -1;
+    }
+    if (sym->own_type && sym->type != STT_OBJECT) {
+        as_error(as, "symbol %s: a common symbol can only have the type @object", sym->name);
+        return -1;
+    }
+    if (sym->bind == BIND_WEAK) {
+        as_error(as, "symbol %s: a common symbol cannot be weak", sym->name);
         return -1;
     }
     if (sym->bind == BIND_LOCAL) {
@@ -893,7 +998,7 @@ static int comm(struct as *as, const char *p)
         if (sym->type == 0xff)
             sym->type = STT_OBJECT;
         if (!sym->has_size) {
-            sym->has_size = 1;
+            sym->has_size = sym->own_size = 1;
             sym->size.c = size;
         }
         return 0;
@@ -918,6 +1023,29 @@ int as_lcomm_finish(struct as *as)
         as_here(as, &lc->sym->pos);
         if (as_emit_zero(as, lc->size) < 0)
             return -1;
+    }
+    return 0;
+}
+
+/* GNU as pads a mergeable section at its end, as .balign would, to the largest power of 2
+ * that divides its entry size; the alignment of the section stays. */
+int as_merge_finish(struct as *as)
+{
+    size_t i;
+
+    for (i = 0; i < as->secs.count; i++) {
+        struct as_sec *sec = as_sec(as, (uint32_t)i);
+        uint64_t align = sec->align;
+        unsigned p2 = 0;
+
+        if (sec->entsize == 0)
+            continue;
+        while (((sec->entsize >> p2) & 1u) == 0)
+            p2++;
+        as->cur = (uint32_t)i;
+        if (align_to(as, p2, -1, 0) < 0)
+            return -1;
+        sec->align = align;
     }
     return 0;
 }
@@ -992,6 +1120,10 @@ int as_directive(struct as *as, const char *name, size_t len, const char *args)
     }
     if (is(name, len, ".section"))
         return section(as, args);
+    if (is(name, len, ".pushsection"))
+        return pushsection(as, args);
+    if (is(name, len, ".popsection"))
+        return popsection(as, args);
     if (is(name, len, ".globl") || is(name, len, ".global"))
         return symbol_list(as, args, BIND_GLOBAL, 0);
     if (is(name, len, ".weak"))

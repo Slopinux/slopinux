@@ -9,6 +9,8 @@
  *   .rodata, .rodata.*  SHT_PROGBITS, alloc (+merge, +strings)        -> .rodata
  *   .data, .data.*      SHT_PROGBITS, flags exactly alloc+write       -> .data
  *   .bss, .bss.*        SHT_NOBITS, flags exactly alloc+write         -> .bss
+ *   .tdata, .tdata.*    SHT_PROGBITS, flags exactly alloc+write+tls   -> .tdata
+ *   .tbss, .tbss.*      SHT_NOBITS, flags exactly alloc+write+tls     -> .tbss
  *   .comment, .note.gnu.property   dropped (listed in the map)
  *   .note.GNU-stack     the non-executable-stack marker; with the exec flag refused
  *   symbol, string and SHT_RELA tables
@@ -47,6 +49,23 @@ static int classify_alloc(struct ld *ld, struct ld_obj *o, unsigned i)
     uint64_t f = s->flags;
 
     ls->kind = SK_ALLOC;
+    if (named(s->name, ".tdata")) {
+        if (s->type != SHT_PROGBITS || f != (SHF_ALLOC | SHF_WRITE | SHF_TLS))
+            return sec_error(ld, o, i, "a .tdata section must be SHT_PROGBITS with exactly "
+                             "the flags alloc+write+tls");
+        ls->out = OUT_TDATA;
+        return 1;
+    }
+    if (named(s->name, ".tbss")) {
+        if (s->type != SHT_NOBITS || f != (SHF_ALLOC | SHF_WRITE | SHF_TLS))
+            return sec_error(ld, o, i, "a .tbss section must be SHT_NOBITS with exactly "
+                             "the flags alloc+write+tls");
+        ls->out = OUT_TBSS;
+        return 1;
+    }
+    if ((f & SHF_TLS) != 0)
+        return sec_error(ld, o, i, "only .tdata, .tbss and their .NAME.* forms may be "
+                         "thread-local");
     if (s->type == SHT_NOBITS) {
         if (named(s->name, ".bss") && f == (SHF_ALLOC | SHF_WRITE)) {
             ls->out = OUT_BSS;
@@ -85,13 +104,13 @@ static int classify_alloc(struct ld *ld, struct ld_obj *o, unsigned i)
     if (named(s->name, ".eh_frame") || named(s->name, ".gcc_except_table"))
         return sec_error(ld, o, i, "unwind tables are not supported");
     return sec_error(ld, o, i, "this allocated section is not supported (only .text, "
-                     ".rodata, .data, .bss and their .NAME.* forms)");
+                     ".rodata, .data, .bss, .tdata, .tbss and their .NAME.* forms)");
 }
 
 static int classify(struct ld *ld, struct ld_obj *o)
 {
     const uint64_t known = SHF_WRITE | SHF_ALLOC | SHF_EXECINSTR | SHF_MERGE |
-                           SHF_STRINGS | SHF_INFO_LINK;
+                           SHF_STRINGS | SHF_INFO_LINK | SHF_TLS;
     unsigned i;
 
     for (i = 1; i < o->e.shnum; i++) {
@@ -101,8 +120,10 @@ static int classify(struct ld *ld, struct ld_obj *o)
         ls->kind = SK_IGNORE;
         if ((s->flags & SHF_GROUP) != 0 || s->type == SHT_GROUP)
             return sec_error(ld, o, i, "section groups (COMDAT) are not supported");
-        if ((s->flags & SHF_TLS) != 0)
-            return sec_error(ld, o, i, "thread-local storage is not supported");
+        if ((s->flags & SHF_TLS) != 0 && ((s->flags & SHF_ALLOC) == 0 ||
+                                          (s->type != SHT_PROGBITS && s->type != SHT_NOBITS)))
+            return sec_error(ld, o, i, "the tls flag on a section that is not allocated data "
+                             "is not supported");
         if ((s->flags & SHF_COMPRESSED) != 0)
             return sec_error(ld, o, i, "compressed sections are not supported");
         if ((s->flags & ~known) != 0) {
@@ -182,7 +203,7 @@ static int classify(struct ld *ld, struct ld_obj *o)
         if (o->sec[i].kind != SK_ALLOC)
             return sec_error(ld, o, r, "relocations for a section that slopld does not "
                              "keep");
-        if (o->sec[i].out == OUT_BSS)
+        if (o->sec[i].out == OUT_BSS || o->sec[i].out == OUT_TBSS)
             return sec_error(ld, o, r, "relocations for a SHT_NOBITS section");
     }
     return 1;
@@ -205,14 +226,22 @@ static int check_symbols(struct ld *ld, struct ld_obj *o)
         const struct eobj_sym *s = &o->e.sym[i];
         int local = i < o->e.first_global;
 
-        if (s->type == STT_TLS)
-            return sym_error(ld, o, s, "thread-local storage is not supported");
+        /* A symbol defined in a section is thread-local exactly when the section is (a
+           section symbol apart); a thread-local one cannot be absolute or common. */
+        if (s->type == STT_TLS && s->shndx >= SHN_LORESERVE)
+            return sym_error(ld, o, s, "an absolute or common thread-local symbol is not "
+                             "supported");
+        if (s->shndx != SHN_UNDEF && s->shndx < SHN_LORESERVE && s->type != STT_SECTION &&
+            (s->type == STT_TLS) != ((o->e.sec[s->shndx].flags & SHF_TLS) != 0))
+            return sym_error(ld, o, s, s->type == STT_TLS ?
+                             "a thread-local symbol in a section that is not thread-local" :
+                             "a symbol of a thread-local section that is not thread-local");
         if (s->type == STT_GNU_IFUNC)
             return sym_error(ld, o, s, "indirect functions (STT_GNU_IFUNC) are not "
                              "supported");
         if (local) {
             if (s->type != STT_NOTYPE && s->type != STT_OBJECT && s->type != STT_FUNC &&
-                s->type != STT_SECTION && s->type != STT_FILE)
+                s->type != STT_SECTION && s->type != STT_FILE && s->type != STT_TLS)
                 return sym_error(ld, o, s, "unsupported symbol type");
             if (s->shndx == SHN_UNDEF)
                 return sym_error(ld, o, s, "an undefined local symbol");
@@ -223,7 +252,8 @@ static int check_symbols(struct ld *ld, struct ld_obj *o)
         } else {
             if (s->bind != STB_GLOBAL && s->bind != STB_WEAK)
                 return sym_error(ld, o, s, "unsupported symbol binding");
-            if (s->type != STT_NOTYPE && s->type != STT_OBJECT && s->type != STT_FUNC)
+            if (s->type != STT_NOTYPE && s->type != STT_OBJECT && s->type != STT_FUNC &&
+                s->type != STT_TLS)
                 return sym_error(ld, o, s, "unsupported type for a global symbol");
             if (s->name[0] == '\0')
                 return sym_error(ld, o, s, "a global symbol without a name");
@@ -371,11 +401,14 @@ static int wanted(const struct ld_sym *g)
  * a member is linked when the symbol index says it defines a symbol that, at that
  * moment, is either undefined and referenced by a non-weak reference, or common while
  * the member defines it with a strong definition (in a section or absolute; a weak or
- * common definition does not link it). The index is scanned again as long as a pass
- * links a member, because a member linked late can need one listed earlier; archives
- * before this one are not scanned again (as GNU ld without --start-group), so the order
- * of the command line still matters. ldscan.c gives the entries of these passes that
- * can link a member, in the same order, so the work does not grow with the passes.
+ * common definition does not link it). The index is scanned again only when linking a
+ * member adds a new undefined or common symbol to the linker's symbol table (GNU ld's
+ * undefs-list rule, ldsym.c): a common symbol that only replaces an existing weak
+ * undefined reference does not cause another pass. A member linked late can need one
+ * listed earlier; archives before this one are not scanned again (as GNU ld without
+ * --start-group), so the order of the command line still matters. ldscan.c gives the
+ * entries of these passes that can link a member, in the same order, so the work does
+ * not grow with the passes.
  */
 static int add_archive(struct ld *ld, size_t file_index)
 {
@@ -432,6 +465,8 @@ static int add_archive(struct ld *ld, size_t file_index)
         if (!add_object(ld, file_index, a.member[m].name, where, a.member[m].data,
                         a.member[m].size, &o))
             return 0;
+        if (ld->undefs_grown)
+            ld_scan_rescan(&scan);
         if (!record_pull(ld, o, by, g->name))
             return 0;
         if (ld->t->fatal)

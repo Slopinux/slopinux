@@ -867,6 +867,50 @@ xchgq (%rax), %r9                        | 4c 87 08
 xchg (%rax), %rcx                        | 48 87 08
 xchg (%rax), %r9                         | 4c 87 08
 
+#= "cmpxchg" "b" "r,rm" "0f b0 /r" | x86
+cmpxchgb %cl, %cl                        | 0f b0 c9
+cmpxchgb %cl, %r9b                       | 41 0f b0 c9
+cmpxchgb %cl, (%rax)                     | 0f b0 08
+cmpxchg %cl, %cl                         | 0f b0 c9
+cmpxchg %cl, %r9b                        | 41 0f b0 c9
+cmpxchg %cl, (%rax)                      | 0f b0 08
+
+#= "cmpxchg" "wlq" "r,rm" "0f b1 /r" | x86
+cmpxchgw %cx, %cx                        | 66 0f b1 c9
+cmpxchgw %cx, %r9w                       | 66 41 0f b1 c9
+cmpxchgw %cx, (%rax)                     | 66 0f b1 08
+cmpxchgl %ecx, %ecx                      | 0f b1 c9
+cmpxchgl %ecx, %r9d                      | 41 0f b1 c9
+cmpxchgl %ecx, (%rax)                    | 0f b1 08
+cmpxchgq %rcx, %rcx                      | 48 0f b1 c9
+cmpxchgq %rcx, %r9                       | 49 0f b1 c9
+cmpxchgq %rcx, (%rax)                    | 48 0f b1 08
+cmpxchg %rcx, %rcx                       | 48 0f b1 c9
+cmpxchg %rcx, %r9                        | 49 0f b1 c9
+cmpxchg %rcx, (%rax)                     | 48 0f b1 08
+
+#= "xadd" "b" "r,rm" "0f c0 /r" | x86
+xaddb %cl, %cl                           | 0f c0 c9
+xaddb %cl, %r9b                          | 41 0f c0 c9
+xaddb %cl, (%rax)                        | 0f c0 08
+xadd %cl, %cl                            | 0f c0 c9
+xadd %cl, %r9b                           | 41 0f c0 c9
+xadd %cl, (%rax)                         | 0f c0 08
+
+#= "xadd" "wlq" "r,rm" "0f c1 /r" | x86
+xaddw %cx, %cx                           | 66 0f c1 c9
+xaddw %cx, %r9w                          | 66 41 0f c1 c9
+xaddw %cx, (%rax)                        | 66 0f c1 08
+xaddl %ecx, %ecx                         | 0f c1 c9
+xaddl %ecx, %r9d                         | 41 0f c1 c9
+xaddl %ecx, (%rax)                       | 0f c1 08
+xaddq %rcx, %rcx                         | 48 0f c1 c9
+xaddq %rcx, %r9                          | 49 0f c1 c9
+xaddq %rcx, (%rax)                       | 48 0f c1 08
+xadd %rcx, %rcx                          | 48 0f c1 c9
+xadd %rcx, %r9                           | 49 0f c1 c9
+xadd %rcx, (%rax)                        | 48 0f c1 08
+
 #= "push" "wqD" "r" "50+r" | x86
 pushw %cx                                | 66 51
 pushw %r9w                               | 66 41 51

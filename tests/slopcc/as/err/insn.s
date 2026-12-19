@@ -1,9 +1,9 @@
 # Instructions and operands outside the supported set
 	bogus	%rax
-	lock addl	$1, (%rax)
+	lock movl	$1, (%rax)
 	repne scasb
 	rep	addl	$1, %eax
-	movq	%fs:0, %rax
+	movq	%gs:0, %rax
 	movq	(%eax), %rax
 	movq	(%rax,%rsp), %rax
 	movq	8(%rip,%rax), %rax

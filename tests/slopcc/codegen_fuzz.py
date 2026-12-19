@@ -8,7 +8,8 @@ what they compute. The UBSan build of slopcc compiles every translation unit too
 must give the same assembly (no trap in the compiler, deterministic output).
 
 A program is a set of global objects (integers of every type, arrays, a structure with
-bit-fields, pointers), up to eight functions and an entry function that calls them and
+bit-fields, pointers; a quarter of them thread-local, a fifth _Atomic, and some _Atomic
+local objects: D-200, in the one thread these programs have), up to eight functions and an entry function that calls them and
 returns a hash of every global object. Programs are independent: each has its own names
 (prefix pN_); PER_UNIT programs share a translation unit and a binary only to save
 process start-up time (the main function calls each entry and prints its hash).
@@ -25,7 +26,7 @@ How undefined behaviour is avoided (C17 J.2), by construction:
     compound assignments, ++ and -- are statements, and calls of functions that write
     global objects are statements or the whole right operand of an assignment;
   - compound assignments and ++/-- compute in an unsigned type, or are bitwise (a
-    bit-field is only assigned; an unsigned bit-field narrower than int is read as an
+    bit-field and an _Atomic object are only assigned; an unsigned bit-field narrower than int is read as an
     int, its promoted type);
   - loops run a bounded number of times (counters the body does not assign); the call
     graph is acyclic except one recursive function whose depth argument decreases;
@@ -35,7 +36,7 @@ How undefined behaviour is avoided (C17 J.2), by construction:
 Floating code (14e, README §13): every program also has a floating section, generated
 from a random stream of its own (so the integer part of a program is the same as before
 it was added): floating objects of the three types (globals, an array, structure members,
-locals, parameters), functions with up to 12 parameters of floating and integer types
+a quarter of them thread-local; locals, parameters), functions with up to 12 parameters of floating and integer types
 (more than the eight vector registers; long double ones on the stack) returning a
 floating or integer type, statements (assignment, compound assignment, ++, --, if on
 floating conditions, loops, calls whose long double result is not used) and
@@ -57,25 +58,24 @@ is exact). How the rest is kept defined or unobservable:
     folding and the hardware: objects are hashed with every NaN replaced by one value,
     and __builtin_signbit is only asked of a value that is not a NaN;
   - the sign of a zero is observed: objects are hashed with a zero's bits and
-    __builtin_signbit is asked of zeros too. But GCC computes `0.0 - x`, x converted
-    from an integer, as `-x` (even at -O0), which is -0.0 for x = 0 where IEEE 754 and
-    C17 F.9.2 give +0.0 (slopcc does; README §13), also when the zero is a constant
-    expression such as `-(double)-0.0L`: a subtraction whose left operand is a
-    constant expression goes through a helper (fsub_f, fsub_d, fsub_l) that reads that
-    operand back from a volatile object, which GCC cannot fold. A division goes through a helper that does not divide by zero (`/=`
-    only when the divisor is not zero), so the sign of an infinity does not depend on
-    the sign of a zero.
+    __builtin_signbit is asked of zeros too. GCC folds `0.0 - x`, `0.0 + -x`, `-x - -0.0`
+    and `0.0 + x * -1.0`, x converted from an integer, into `-x` (even at -O0), which is
+    -0.0 for x = 0 where IEEE 754 and C17 F.9.2 give +0.0 (slopcc does; README §13). With
+    -frounding-math it does not, so GCC gets that option and the programs hold these forms
+    like any other (D-143 choice 13). run/float checks the forms themselves;
+  - a division goes through a helper that does not divide by zero (`/=` only when the
+    divisor is not zero), so the sign of an infinity does not depend on the sign of a
+    zero.
 
 When the outputs differ, the unit is built again by GCC at -O0 with the undefined-
 behaviour sanitizer trapping (-fsanitize=undefined,float-cast-overflow). If that build
 traps, or its output is not exactly slopcc's, the unit fails. If it agrees with slopcc in
 every line, each program on which GCC -O2 differs is looked up in KNOWN_GCC_O2, a table of
 (seed, program) pairs: a listed one is printed as a known GCC -O2 disagreement and not
-counted, any other fails the unit (D-143 choice 12). The table holds the two programs on
-which GCC 16.2.1 -O2 is seen to differ from slopcc and from its own -O0 under Rosetta
-only; both agree on native x86_64 with the same GCC, so this is an emulator effect, not
-a confirmed GCC fault, and the entries remain a Rosetta allowance (README §13 has what
-is known of each). A sanitizer misses some undefined behaviour (unsequenced side
+counted, any other fails the unit (D-143 choice 12). The table is empty: the two programs
+it held differed under Rosetta only, and not at all since GCC runs with -frounding-math
+(README §13 has what is known of them). It stays for the next disagreement that is shown
+not to be slopcc's. A sanitizer misses some undefined behaviour (unsequenced side
 effects, uninitialised reads, aliasing), which -O2 can expose while slopcc and -O0 agree,
 so a disagreement that is not listed has to be looked into before it may be added.
 codegen_fuzz_selftest.py checks this decision.
@@ -107,13 +107,22 @@ because GCC compiles them into libgcc calls that no Slopinux program may link: _
 division and remainder, and conversions between __int128 and floating types (the run
 test tests/slopcc/run/int128.c.in checks those against reference code).
 
+The atomic section (D-200, README §14): a third text per program (class AtomicSection,
+its own random stream, entry pN_xrun, output line xN): objects of every integer type but
+_Bool, arrays, structure members and an object pointer, a third of them thread-local,
+and 10 to 40 calls of the six __atomic_* builtins with every memory order the analysis
+accepts, through names, pointers, subscripts and members; results, expected values
+(equal to the object's half the time) and the objects themselves are hashed. One thread
+runs it: what the orders and the lock prefix are for is checked by
+tests/slopcc/run/atomics.c.in and by test_codegen.py.
+
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
 """
 
 import concurrent.futures
 import os
 import random
-import re
+import resource
 import shlex
 import subprocess
 import sys
@@ -121,14 +130,20 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import childrun  # noqa: E402
+
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
+# -frounding-math: without it GCC folds a constant zero and a negated +0 to -0 (D-143
+# choice 13)
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "-std=c17 -O2 -ffreestanding "
                                                 "-fno-builtin -nostdinc -fno-stack-protector "
                                                 "-fno-pie -fno-asynchronous-unwind-tables"))
-          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + ["-w"]
+          if f not in ("-MMD", "-MP", "-Werror") and not f.startswith("-W")] + [
+              "-w", "-frounding-math"]
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
 START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj", "sloplibc", "arch",
@@ -138,23 +153,10 @@ AS = os.environ.get("AS", "as")
 # the check build used when GCC -O2 and slopcc disagree (D-143 choice 12)
 CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
     "-O0", "-fsanitize=undefined,float-cast-overflow", "-fsanitize-undefined-trap-on-error"]
-# The GCC -O2 disagreements that are known and were looked into (D-143 choice 12, README
-# §13; seed 14 programs 629 and 4570 differ under Rosetta only and agree on native
-# x86_64 with the same GCC 16.2.1, so the entries are a Rosetta allowance, not a
-# confirmed GCC fault): (seed, program) and what is known. Only these may pass on the
-# check build; any other disagreement fails its unit. (Seed 7 program 303, a confirmed
-# GCC bug with a reproducer in README §13, no longer disagrees since its constant-left
-# subtractions go through fsub_l.)
-KNOWN_GCC_O2 = {
-    (14, 629): "Rosetta-only x86 emulation effect, not a confirmed GCC fault (agrees on "
-               "native x86_64 with the same GCC 16.2.1; the review derived the NaN result "
-               "by hand and slopcc and GCC -O0 give it); -O1 or -O2 -fno-inline removes "
-               "it under Rosetta, -fno-tree-vrp and -fno-thread-jumps do not",
-    (14, 4570): "Rosetta-only x86 emulation effect, not a confirmed GCC fault (agrees on "
-                "native x86_64 with the same GCC 16.2.1); differs only in its unit of 100 "
-                "programs; -fno-thread-jumps or -fno-inline removes it under Rosetta, "
-                "-fno-tree-vrp does not",
-}
+# The GCC -O2 disagreements that are known and were looked into: (seed, program) and what
+# is known. Only these may pass on the check build; any other disagreement fails its
+# unit. Empty since GCC runs with -frounding-math (D-143 choice 12, README §13).
+KNOWN_GCC_O2 = {}
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz")
 PER_UNIT = 100
 TIMEOUT = 300
@@ -261,17 +263,6 @@ static float fdiv_f(float a, float b) { return b != 0 ? a / b : a; }
 static double fdiv_d(double a, double b) { return b != 0 ? a / b : a; }
 static long double fdiv_l(long double a, long double b) { return b != 0 ? a / b : a; }
 
-/* a constant minus b, the constant read from a volatile object: GCC folds 0 - x into -x,
- * which is wrong for x = +0 (README §13) */
-static float fsub_f(float a, float b) { volatile float v = a; return v - b; }
-static double fsub_d(double a, double b) { volatile double v = a; return v - b; }
-static long double fsub_l(long double a, long double b)
-{
-    volatile long double v = a;
-
-    return v - b;
-}
-
 /* a floating value converted to an integer type when its integral part is in range */
 #define F2I(NAME, FT, IT, LO, HI) \
 static IT NAME(FT x) { return x > LO && x < HI ? (IT)x : 0; }
@@ -308,22 +299,6 @@ def fcommon(a, b):
     if fa and fb:
         return a if FRANK[a] >= FRANK[b] else b
     return a if fa else b
-
-
-TOKEN = re.compile(r'"[^"]*"|0[xX][0-9a-fA-F.]*(?:[pP][-+]?[0-9]+)?[uUlLfF]*|'
-                   r'[0-9.][0-9.]*(?:[eE][-+]?[0-9]+)?[uUlLfF]*|[A-Za-z_][A-Za-z0-9_]*|.')
-CONSTANT_WORDS = {"_Bool", "char", "signed", "unsigned", "short", "int", "long", "float",
-                  "double"}
-
-
-def constant(text):
-    """Whether text has no identifier but type names and builtins: an expression GCC
-    computes while compiling, which may be a zero however it is written."""
-    for tok in TOKEN.findall(text):
-        if (tok[0].isalpha() or tok[0] == "_") and tok not in CONSTANT_WORDS and \
-                not tok.startswith("__builtin_"):
-            return False
-    return True
 
 
 def fconst(rng, t):
@@ -401,9 +376,10 @@ def const(rng, t):
 
 
 class Prog:
-    def __init__(self, rng, n, frng=None):
+    def __init__(self, rng, n, frng=None, trng=None):
         self.rng = rng
         self.frng = frng        # the floating section's random stream (None: none)
+        self.trng = trng        # which floating objects are thread-local (None: none)
         self.fglobals = []      # (name, type)
         self.farrays = []       # (name, type, size)
         self.fmembers = []      # (name, type)
@@ -413,6 +389,8 @@ class Prog:
         self.ptrs = []          # (name, type, target expression)
         self.members = []       # (name, type, bitfield width or 0)
         self.funcs = []         # (name, return type, [param types], pure)
+        self.tls = set()        # names of thread-local objects (D-200)
+        self.atomic = set()     # names of _Atomic objects and members
         self.out = []
 
     def g(self, name):
@@ -438,46 +416,66 @@ class Prog:
         for i in range(rng.randint(0, 2)):
             name, t = rng.choice(self.globals)
             self.ptrs.append((self.g("q%d" % i), t, "&" + name))
+        names = [g[0] for g in self.globals] + [a[0] for a in self.arrays] + [self.p + "st"]
+        names += [m for m, _, w in self.members if not w]
+        for name in names:
+            if rng.random() < 0.25 and not name.startswith("m"):
+                self.tls.add(name)
+            if rng.random() < 0.2 and name != self.p + "st":
+                self.atomic.add(name)
+
+    def storage(self, name):
+        return "static _Thread_local" if name in self.tls else "static"
+
+    def quals(self, name):
+        return "_Atomic " if name in self.atomic else ""
 
     def emit_globals(self):
         rng = self.rng
         o = self.out
         o.append("struct %ss {" % self.p)
         for m, t, w in self.members:
-            o.append("    %s %s%s;" % (t, m, " : %d" % w if w else ""))
+            o.append("    %s%s %s%s;" % (self.quals(m), t, m, " : %d" % w if w else ""))
         o.append("};")
         for name, t in self.globals:
             init = " = %s" % const(rng, t) if rng.random() < 0.7 else ""
-            o.append("static %s %s%s;" % (t, name, init))
+            o.append("%s %s%s %s%s;" % (self.storage(name), self.quals(name), t, name, init))
         for name, t, n in self.arrays:
             k = rng.randint(0, n)
             init = " = { %s }" % ", ".join(const(rng, t) for _ in range(k)) if k else ""
-            o.append("static %s %s[%d]%s;" % (t, name, n, init))
+            o.append("%s %s%s %s[%d]%s;" % (self.storage(name), self.quals(name), t, name, n,
+                                           init))
         vals = []
         for m, t, w in self.members:
             vals.append(".%s = %s" % (m, const(rng, t if not w else ("_Bool" if t == "_Bool"
                                                                      else "unsigned char"))))
         rng.shuffle(vals)
-        o.append("static struct %ss %sst = { %s };" % (self.p, self.p, ", ".join(vals[:rng.randint(1, len(vals))])))
-        o.append("static struct %ss *%ssp = &%sst;" % (self.p, self.p, self.p))
+        o.append("%s struct %ss %sst = { %s };" % (self.storage(self.p + "st"), self.p, self.p,
+                                                  ", ".join(vals[:rng.randint(1, len(vals))])))
+        # the address of a thread-local object is no constant: the entry function sets it
+        o.append("static struct %ss *%ssp%s;" % (
+            self.p, self.p, "" if self.p + "st" in self.tls else " = &%sst" % self.p))
         for name, t, target in self.ptrs:
-            o.append("static %s *%s = %s;" % (t, name, target))
+            o.append("%s %s%s *%s%s;" % (self.storage(name), self.quals(target[1:]), t, name,
+                                         "" if target[1:] in self.tls else " = " + target))
 
     # ------------------------------------------------------------ expressions
     def lvalues(self, env):
-        """(text, type, is_bitfield) of objects that may be read or written."""
-        out = [(n, t, False) for n, t in self.globals]
-        out += [(n, t, False) for n, t in env["locals"]]
+        """(text, type, only_assign) of objects that may be read or written; only_assign:
+        a bit-field or an _Atomic object, written only with `=`."""
+        out = [(n, t, n in self.atomic) for n, t in self.globals]
+        out += [(n, t, n in env["atomic"]) for n, t in env["locals"]]
         out += [(n, t, False) for n, t in env["params"]]
         for name, t, size in self.arrays + env["arrays"]:
-            out.append(("%s[IDX & %d]" % (name, size - 1), t, False))
+            out.append(("%s[IDX & %d]" % (name, size - 1), t, name in self.atomic))
         for m, t, w in self.members:
             # an unsigned bit-field narrower than int promotes to int (C17 6.3.1.1p2)
             rt = "int" if w and t == "unsigned" and w < 32 else t
-            out.append(("%sst.%s" % (self.p, m), rt, bool(w)))
-            out.append(("%ssp->%s" % (self.p, m), rt, bool(w)))
-        for name, t, _ in self.ptrs:
-            out.append(("*%s" % name, t, False))
+            only = bool(w) or m in self.atomic
+            out.append(("%sst.%s" % (self.p, m), rt, only))
+            out.append(("%ssp->%s" % (self.p, m), rt, only))
+        for name, t, target in self.ptrs:
+            out.append(("*%s" % name, t, target[1:] in self.atomic))
         return out
 
     def expr(self, env, depth):
@@ -626,8 +624,12 @@ class Prog:
             t = rng.choice(VAR_TYPES)
             name = "l%d" % env["nlocal"]
             env["nlocal"] += 1
-            out.append("%s    %s %s = %s;" % (pad, t, name, self.expr(env, 2)[0]))
+            atomic = rng.random() < 0.15
+            out.append("%s    %s%s %s = %s;" % (pad, "_Atomic " if atomic else "", t, name,
+                                               self.expr(env, 2)[0]))
             env["locals"].append((name, t))
+            if atomic:
+                env["atomic"].add(name)
             for _ in range(rng.randint(1, 3)):
                 self.stmt(env, depth - 1, out, ind + 1)
             env["locals"].pop()
@@ -680,7 +682,7 @@ class Prog:
         pure = rng.random() < 0.4
         env = {"locals": [], "params": [("x%d" % i, t) for i, t in enumerate(params)],
                "arrays": [], "counters": [], "nctr": 0, "nlocal": 0,
-               "pure_funcs": pure_funcs, "procs": [] if pure else procs}
+               "pure_funcs": pure_funcs, "procs": [] if pure else procs, "atomic": set()}
         saved = None
         if pure:
             # a pure function writes no global object, so it may be called in any
@@ -736,6 +738,11 @@ class Prog:
         o.append("{")
         o.append("    unsigned long long h = 0xcbf29ce484222325ull;")
         o.append("    struct %ss copy;" % self.p)
+        if self.p + "st" in self.tls:
+            o.append("    %ssp = &%sst;" % (self.p, self.p))
+        for name, t, target in self.ptrs:
+            if target[1:] in self.tls:
+                o.append("    %s = %s;" % (name, target))
         for name, rt, params, _ in procs[-3:]:
             args = ", ".join(const(rng, t) for t in params)
             o.append("    h = hmix(h, (unsigned long long)%s(%s));" % (name, args))
@@ -818,8 +825,6 @@ class Prog:
             t = fcommon(ta, tb)
             if op == "/":
                 return "fdiv_%s(%s, %s)" % (FLETTER[t], a, b), t
-            if op == "-" and constant(a):
-                return "fsub_%s(%s, %s)" % (FLETTER[t], a, b), t
             return "(%s %s %s)" % (a, op, b), t
         if k < 0.55:
             a, ta = self.fexpr(env, depth - 1)
@@ -964,7 +969,7 @@ class Prog:
         pure = rng.random() < 0.35
         fpure, fprocs, ipure, iprocs = env_lists
         env = {"locals": [], "params": [], "fparams": [], "flocals": [], "arrays": [],
-               "counters": [], "nctr": 0, "nlocal": 0, "fl": True,
+               "counters": [], "nctr": 0, "nlocal": 0, "fl": True, "atomic": set(),
                "pure_funcs": ipure + [f for f in fpure if f[1] not in FRANK],
                "procs": [] if pure else iprocs + [f for f in fprocs if f[1] not in FRANK],
                "fpure": [f for f in fpure if f[1] in FRANK],
@@ -1005,15 +1010,19 @@ class Prog:
     def float_section(self, ipure, iprocs):
         rng = self.rng
         o = self.out
+        if self.trng is not None:
+            for name in ["fv%d" % i for i in range(5)] + ["fa", "fs"]:
+                if self.trng.random() < 0.25:
+                    self.tls.add(self.g(name))
         for i in range(rng.randint(2, 5)):
             t = rng.choice(FLOAT_TYPES)
             name = self.g("fv%d" % i)
             init = " = %s" % fconst(rng, t) if rng.random() < 0.7 else ""
-            o.append("static %s %s%s;" % (t, name, init))
+            o.append("%s %s %s%s;" % (self.storage(name), t, name, init))
             self.fglobals.append((name, t))
         t, n = rng.choice(FLOAT_TYPES), rng.choice([2, 4, 8])
         k = rng.randint(0, n)
-        o.append("static %s %sfa[%d]%s;" % (t, self.p, n, " = { %s }" % ", ".join(
+        o.append("%s %s %sfa[%d]%s;" % (self.storage(self.p + "fa"), t, self.p, n, " = { %s }" % ", ".join(
             fconst(rng, t) for _ in range(k)) if k else ""))
         self.farrays.append((self.p + "fa", t, n))
         o.append("struct %sfs {" % self.p)
@@ -1026,8 +1035,11 @@ class Prog:
             self.fmembers.append(("m%d" % i, t))
             vals.append(".m%d = %s" % (i, fconst(rng, t)))
         o.append("};")
-        o.append("static struct %sfs %sfs = { %s };" % (self.p, self.p, ", ".join(vals)))
-        o.append("static struct %sfs *%sfsp = &%sfs;" % (self.p, self.p, self.p))
+        tls = self.p + "fs" in self.tls
+        o.append("%s struct %sfs %sfs = { %s };" % (self.storage(self.p + "fs"), self.p, self.p,
+                                                    ", ".join(vals)))
+        o.append("static struct %sfs *%sfsp%s;" % (self.p, self.p,
+                                                   "" if tls else " = &%sfs" % self.p))
         fpure, fprocs, allf = [], [], []
         for i in range(rng.randint(1, 4)):
             f = self.ffunction(i, (list(fpure), list(fprocs), ipure, iprocs))
@@ -1037,6 +1049,8 @@ class Prog:
         o.append("{")
         o.append("    unsigned long long h = 0;")
         o.append("    struct %sfs copy;" % self.p)
+        if tls:
+            o.append("    %sfsp = &%sfs;" % (self.p, self.p))
         for name, rt, params, _ in allf[-3:]:
             args = ", ".join(fconst(rng, t) if t in FRANK else const(rng, t) for t in params)
             if rt in FRANK:
@@ -1375,12 +1389,110 @@ class AbiSection:
         return "\n".join(self.out) + "\n"
 
 
+class AtomicSection:
+    CAS_ORDERS = [("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
+                  ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")]
+
+    def __init__(self, rng, n):
+        self.rng = rng
+        self.p = "p%d_x" % n
+        self.objects = []       # (lvalue, type)
+        self.out = []
+
+    def value(self, fetch=False):
+        """An operand: unsigned arithmetic, so no overflow is undefined; the builtin
+        converts it to the object's type (modulo 2^N). For add_fetch and sub_fetch an
+        object is read as volatile: GCC 16.2.1 -O2 reads the operand of
+        `__atomic_add_fetch(&c, c, ...)` again after the lock xadd and adds the new value,
+        for c of 1, 2, 4 and 8 bytes; sub_fetch did not show it (README §14)."""
+        rng = self.rng
+        k = rng.random()
+        if k < 0.4:
+            return const(rng, rng.choice(VAR_TYPES))
+        if k < 0.6:
+            return "r"
+        if k < 0.8:
+            return "(r ^ %s)" % const(rng, "unsigned long")
+        lv, t = rng.choice(self.objects)
+        return "(r * 3 + %s)" % ("*(volatile %s *)&%s" % (t, lv) if fetch else lv)
+
+    def operation(self):
+        rng = self.rng
+        lv, t = rng.choice(self.objects)
+        p = "&" + lv if rng.random() < 0.6 else "(%sid(&%s) ? &%s : 0)" % (self.p, lv, lv)
+        rmw = rng.choice(["RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"])
+        k = rng.random()
+        o = self.out
+        if k < 0.15:
+            o.append("    r = __atomic_load_n(%s, __ATOMIC_%s);" %
+                     (p, rng.choice(["RELAXED", "ACQUIRE"])))
+        elif k < 0.3:
+            o.append("    __atomic_store_n(%s, %s, __ATOMIC_%s);" %
+                     (p, self.value(), rng.choice(["RELAXED", "RELEASE"])))
+        elif k < 0.45:
+            o.append("    r = __atomic_exchange_n(%s, %s, __ATOMIC_%s);" % (p, self.value(), rmw))
+        elif k < 0.75:
+            call = "__atomic_%s_fetch(%s, %s, __ATOMIC_%s)" % (rng.choice(["add", "sub"]), p,
+                                                               self.value(True), rmw)
+            o.append("    %s%s;" % ("r = " if rng.random() < 0.8 else "(void)", call))
+        else:
+            new = self.value()
+            o.append("    { %s e = %s;" % (t, lv if rng.random() < 0.5 else self.value()))
+            o.append("      if (__atomic_compare_exchange_n(%s, &e, %s, 0, __ATOMIC_%s, "
+                     "__ATOMIC_%s))" % ((p, new) + rng.choice(self.CAS_ORDERS)))
+            o.append("          h = hmix(h, 1);")
+            o.append("      r = e; }")
+        o.append("    h = hmix(h, r);")
+
+    def generate(self):
+        rng = self.rng
+        o = self.out
+
+        def storage():
+            return "static _Thread_local" if rng.random() < 0.33 else "static"
+
+        for i in range(rng.randint(2, 5)):
+            t = rng.choice(VAR_TYPES)
+            o.append("%s %s %sg%d = %s;" % (storage(), t, self.p, i, const(rng, t)))
+            self.objects.append(("%sg%d" % (self.p, i), t))
+        t, n = rng.choice(VAR_TYPES), rng.randint(2, 5)
+        o.append("%s %s %sa[%d];" % (storage(), t, self.p, n))
+        self.objects += [("%sa[%d]" % (self.p, i), t) for i in range(n)]
+        members = [(rng.choice(VAR_TYPES), "m%d" % i) for i in range(rng.randint(2, 5))]
+        o.append("%s struct { %s } %ss;" % (storage(), " ".join("%s %s;" % m for m in members),
+                                           self.p))
+        self.objects += [("%ss.%s" % (self.p, m), t) for t, m in members]
+        o.append("%s int *%sq;" % (storage(), self.p))
+        o.append("static int %sid(const void *p) { return p != 0; }" % self.p)
+        o.append("static unsigned long long %srun(void)" % self.p)
+        o.append("{")
+        o.append("    static int two[2];")
+        o.append("    unsigned long long h = 0, r = %s;" % const(rng, "unsigned long"))
+        o.append("    int *was = 0;")
+        for i in range(rng.randint(10, 40)):
+            self.operation()
+        o.append("    __atomic_store_n(&%sq, &two[r & 1], __ATOMIC_RELEASE);" % self.p)
+        o.append("    h = hmix(h, __atomic_compare_exchange_n(&%sq, &was, &two[1], 0, "
+                 "__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));" % self.p)
+        o.append("    h = hmix(h, (unsigned long long)(was - two));")
+        o.append("    h = hmix(h, (unsigned long long)(__atomic_exchange_n(&%sq, 0, "
+                 "__ATOMIC_RELAXED) - two));" % self.p)
+        for lv, t in self.objects:
+            o.append("    h = hmix(h, (unsigned long long)%s);" % lv)
+        o.append("    return h;")
+        o.append("}")
+        return "\n".join(o) + "\n"
+
+
 def run(argv, cwd=ROOT, timeout=TIMEOUT):
+    """(status, stdout, stderr) of a child; childrun.TIMED_OUT, which is no status, on a
+    time-out. main() limits core dumps for every child at once: the units run in
+    threads, where the preexec_fn of childrun.run_program() is not safe."""
     try:
         p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=timeout)
     except subprocess.TimeoutExpired:
-        return -999, b"", b"timeout"
+        return childrun.TIMED_OUT, b"", b"timed out (limit %d s)" % timeout
     return p.returncode, p.stdout, p.stderr
 
 
@@ -1389,12 +1501,15 @@ def unit(seed, first, count):
     for n in range(first, first + count):
         rng = random.Random(seed * 1000003 + n)
         frng = random.Random(seed * 1000003 + n + 0xf10a7)
-        parts.append(Prog(rng, n, frng).generate())
+        trng = random.Random(seed * 1000003 + n + 0x715)
+        parts.append(Prog(rng, n, frng, trng).generate())
         parts.append(AbiSection(random.Random(seed * 1000003 + n + 0xab114f), n).generate())
+        parts.append(AtomicSection(random.Random(seed * 1000003 + n + 0xa70311c), n).generate())
     parts.append("int main(void)\n{")
     for n in range(first, first + count):
         parts.append("    p_x(\"p%d\", p%d_run());" % (n, n))
         parts.append("    p_x(\"a%d\", p%d_arun());" % (n, n))
+        parts.append("    p_x(\"x%d\", p%d_xrun());" % (n, n))
     parts.append("    return 0;\n}\n")
     return "\n".join(parts)
 
@@ -1435,6 +1550,8 @@ def build_unit(seed, first, count):
             return ("link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines,
                     [])
         rc, so, se = run([exe], timeout=60)
+        if rc == childrun.TIMED_OUT:
+            return "%s: %s" % (os.path.basename(exe), se.decode("utf-8")), lines
         outs.append((rc, so))
     if outs[1][0] != 0:
         return "the GCC build exits with status %d" % outs[1][0], lines, []
@@ -1483,6 +1600,7 @@ def main():
             print("slopcc-codegen-fuzz: FAIL: %s is missing; run make slopcc" % b)
             return 1
     os.makedirs(SCRATCH, exist_ok=True)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     start = time.time()
     units = [(f, min(PER_UNIT, total - f)) for f in range(0, total, PER_UNIT)]
     failures = 0

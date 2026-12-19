@@ -12,14 +12,16 @@ SHT_NOBITS = 8
 SHT_RELA = 4
 SHT_SYMTAB = 2
 SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS = 1, 2, 4, 0x10, 0x20
+SHF_TLS = 0x400
 SHN_UNDEF, SHN_ABS, SHN_COMMON = 0, 0xFFF1, 0xFFF2
 STB_LOCAL, STB_GLOBAL, STB_WEAK = 0, 1, 2
-STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE = 0, 1, 2, 3, 4
-PT_LOAD, PT_GNU_STACK = 1, 0x6474E551
+STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE, STT_TLS = 0, 1, 2, 3, 4, 6
+PT_LOAD, PT_TLS, PT_GNU_STACK = 1, 7, 0x6474E551
 
 R_X86_64_64, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_32, R_X86_64_32S = 1, 2, 4, 10, 11
+R_X86_64_GOTTPOFF, R_X86_64_TPOFF32 = 22, 23
 RELOC_NAMES = {1: "R_X86_64_64", 2: "R_X86_64_PC32", 4: "R_X86_64_PLT32",
-               10: "R_X86_64_32", 11: "R_X86_64_32S"}
+               10: "R_X86_64_32", 11: "R_X86_64_32S", 22: "R_X86_64_GOTTPOFF", 23: "R_X86_64_TPOFF32"}
 
 
 class Section:
@@ -117,6 +119,18 @@ class Elf:
         if glob:
             return glob[0]
         return found[0] if len(found) == 1 else None
+
+    def tls(self):
+        """The PT_TLS program header, or None; ValueError if there are several."""
+        found = [p for p in self.phdrs if p.type == PT_TLS]
+        if len(found) > 1:
+            raise ValueError(f"{self.name}: {len(found)} PT_TLS program headers")
+        return found[0] if found else None
+
+    def address(self, sym):
+        """The address of symbol `sym` of an executable; for a thread-local one, whose
+        value is an offset in the PT_TLS segment, its address in the initial image."""
+        return sym.value + (self.tls().vaddr if sym.type == STT_TLS else 0)
 
     def read(self, addr, size):
         """Bytes at a virtual address of an executable, from the segment holding it."""
