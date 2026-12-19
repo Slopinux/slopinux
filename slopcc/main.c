@@ -4,7 +4,7 @@
  * The preprocessor, the parser, semantic analysis and the code generator for integer
  * and pointer code (14d) exist so far:
  *
- *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S
  *   slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *   slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c
  *   slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c
@@ -25,6 +25,10 @@
  * -U   #undef name
  * -o   write the output to a file instead of standard output
  *
+ * A file whose name ends in ".S" is assembly source (D-201): __ASSEMBLER__ is
+ * predefined and '$' may stand directly before a name or number (lex.c), also in the
+ * files it includes.
+ *
  * -D and -U act in command-line order after the predefined macros. Exit status: 0
  * success, 1 errors in the input (diagnostics on standard error, no output written),
  * 2 usage errors.
@@ -39,7 +43,7 @@
 
 #include "cc.h"
 
-#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n" \
               "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
               "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n" \
               "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
@@ -370,11 +374,14 @@ static int run(struct pp *pp, int argc, char **argv)
         return usage("-o is not valid with -fsyntax-only (it writes no output)", NULL);
     if (input == NULL)
         return usage("no input file", NULL);
+    if (mode != MODE_PREPROCESS && pp_is_assembly(input))
+        return usage("only -E reads assembly source (.S)", input);
     if (mode == MODE_ASM && output == NULL && (output = asm_name(pp, input)) == NULL)
         return 1;
     if (output != NULL && same_file(output, input))
         return usage("the output file is the input file", output);
 
+    pp->assembly = pp_is_assembly(input);
     if (pp_push_file(pp, input) < 0)
         return 1;
     if (cmd.len != 0 && pp_push_command_line(pp, cmd.data, cmd.len) < 0)

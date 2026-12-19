@@ -245,6 +245,16 @@ struct srcfile *src_load(struct pp *pp, const char *path, int *err)
     return src;
 }
 
+/* 1 if a main file called `path` is assembly source: its name ends in exactly ".S"
+ * (D-201). The result belongs in pp->assembly and holds for the whole translation unit,
+ * whatever the names of the files it includes. */
+int pp_is_assembly(const char *path)
+{
+    size_t len = strlen(path);
+
+    return len >= 2 && path[len - 2] == '.' && path[len - 1] == 'S';
+}
+
 void lexer_start(struct lexer *lx, struct srcfile *src, unsigned cond_base)
 {
     memset(lx, 0, sizeof *lx);
