@@ -1,4 +1,4 @@
-/* Memory mapping for the framebuffer/tooling (mmap(2), munmap(2)); D-006. */
+/* Memory mapping and page protection (D-006). */
 
 #include <errno.h>
 #include <sys/mman.h>
@@ -15,6 +15,17 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
         return MAP_FAILED;
     }
     return (void *)ret;
+}
+
+int mprotect(void *addr, size_t length, int prot)
+{
+    long ret = slop_syscall3(SLOP_SYS_mprotect, (long)addr, (long)length, (long)prot);
+
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return 0;
 }
 
 int munmap(void *addr, size_t length)

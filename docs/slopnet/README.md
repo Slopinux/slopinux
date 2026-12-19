@@ -127,6 +127,17 @@ slopnet dhcp: IFACE: bound ADDR/LEN [via ROUTER] lease SECONDS|infinite
 slopnet dhcp: IFACE: lease of ADDR ended; address removed
 ```
 
+While a lease is applied and has option 6 (DNS servers), the command replaces
+`/etc/resolv.conf` with the lease's nameservers. On lease expiry, a NAK, or exit after
+SIGTERM or SIGINT (including `slopctl stop dhcp`), it removes the lease's default route
+and address; if this process had replaced `/etc/resolv.conf` with the lease's
+nameservers, it restores the nameservers configured in `/etc/slop/slopnet` (an empty
+list if there are none). The resolver is restored before the netlink requests, so an
+interrupted cleanup cannot leave the lease's nameservers behind. A later lease without
+option 6 also restores the configured nameservers if this process had written the
+lease's. If the configuration cannot be read while restoring, an empty list is written
+rather than keeping the lease's nameservers.
+
 ## Files
 
 ### `/etc/slop/slopnet/IFACE.conf`
@@ -175,8 +186,11 @@ under that name and so choose the nameservers of every process, root's included.
 systemd-resolved's `/run/systemd/resolve` (owned by `systemd-resolve`, mode 0755)
 is safe (D-086). A missing file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
 and `attempts:N` (1–5, default 2) are read. `search`, `domain`, `sortlist` and other
-options are ignored. `slopnet up` and `slopnet dhcp` replace the file with their
-nameservers. They create `/etc/resolv.conf.slopnet` with mode 0644 whatever the
+options are ignored. `slopnet up` replaces the file with its configured nameservers.
+`slopnet dhcp` replaces it with a lease's nameservers while the lease has option 6;
+when the lease ends, the client stops, or a later lease has no nameservers, it
+restores the nameservers from `/etc/slop/slopnet` (or an empty list) if it had replaced
+the file. The writer creates `/etc/resolv.conf.slopnet` with mode 0644 whatever the
 umask, write it, `fsync` it, rename it into place and `fsync` `/etc`, so a reader
 never sees a half-written file, the file is never writable by group or others, a
 crash does not leave an empty one, and once the file is written without an error
@@ -216,6 +230,10 @@ REQUESTING → BOUND → RENEWING (at T1) → REBINDING (at T2) → INIT when th
   left, but at least 60 s.
 - **NAK.** A NAK restarts the client after 4 s. The address is removed first if one
   was applied.
+- **Stopping.** SIGTERM and SIGINT are blocked and read through a `signalfd` in the
+  poll loop (sloplibc has no asynchronous handlers). Any exit after a lease removes
+  its default route and address and restores the configured nameservers if it had
+  replaced `/etc/resolv.conf`.
 - **T1 and T2.** They default to 0.5 and 0.875 of the lease. The server's values are
   used only if they are in order.
 - **Offers.** The first usable offer wins. An offer is refused if it has no server ID,
@@ -292,9 +310,10 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
 
 - `make slopnet-test`: host suite for every subcommand's success, usage-error and
   failure paths, including the `lookup` command line against the scripted DNS server
-  (`tests/sloplibc/dnsserver.py`) and the `resolv.conf` writer on a scratch file.
-  Commands that would change the network run only where the kernel refuses them (not
-  root, no `CAP_NET_ADMIN`).
+  (`tests/sloplibc/dnsserver.py`), the `resolv.conf` writer on a scratch file and the
+  configured nameservers that DHCP restores (`net_config_nameservers_dir`, through
+  `slopnet-parser-test config-nameservers`). Commands that would change the network
+  run only where the kernel refuses them (not root, no `CAP_NET_ADMIN`).
 - `make slopnet-unit`: hand-made netlink and DHCP cases. These include malformed
   messages and the DHCP client run against a simulated clock and server.
 - `make slopnet-fuzz`: 12,000 generated inputs per parser (netlink, DHCP). The test
@@ -309,7 +328,9 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
   card on QEMU user networking, configured statically or by DHCP. Lookups and TCP
   connections run as root and again as the test account `sloptest` (uid 1000), also
   through a system `resolv.conf` that a third account owns, in a directory laid out
-  like systemd-resolved's (`/run/stub/resolve`). See [TESTING.md](../TESTING.md).
+  like systemd-resolved's (`/run/stub/resolve`). The DHCP boot ends by stopping the
+  `dhcp` unit and checking that the lease address and default route are gone and the
+  configured static nameserver is restored. See [TESTING.md](../TESTING.md).
 
 ## Development boot
 
