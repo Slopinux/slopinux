@@ -516,7 +516,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
     int pcrel = f->kind == FK_PC32 || f->kind == FK_BRANCH || f->kind == FK_GOTTPOFF;
     struct as_value a, b;
     struct as_sym *w, *named = NULL;
-    int local = 0, plt = f->kind == FK_BRANCH && f->val.c == 0;
+    int local = 0, plt = f->kind == FK_BRANCH && f->val.c == 0 && (f->jump || f->fwd);
     int64_t v, addend;
 
     if (f->val.add != NULL && as_resolve_sym(as, f->val.add, &a, f->line) < 0)
@@ -603,7 +603,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
             if (as_sym_place(as, w) < 0)
                 return -1;
             named = w;
-            plt = plt && f->fwd;
+            plt = plt && !f->jump;
         } else {
             named = ts->sym;
             addend = (int64_t)(as_pos_addr(as, &a.add->pos) + (uint64_t)v);
@@ -703,6 +703,7 @@ static int jump_relocs(struct as *as, struct as_sec *sec, uint32_t s, unsigned c
         f.pos.fixed = it->addr + (it->kind == IT_JMP ? 1u : 2u) - sec->prefix[i];
         f.size = 4;
         f.kind = FK_BRANCH;
+        f.jump = 1;
         f.pcadj = 4;
         f.val = it->target;
         f.line = it->line;

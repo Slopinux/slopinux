@@ -698,9 +698,13 @@ static int encode(struct as *as, const struct crow *c, const struct opnd *ops,
         if (as_add_fix(as, start + (size_t)e.fix_off[i], e.fix_size[i], e.fix_kind[i], pcadj,
                        &e.fix_val[i]) < 0)
             return -1;
-        if (e.fix_kind[i] == FK_BRANCH && e.fix_val[i].add != NULL &&
-            !as_is_label(as, e.fix_val[i].add) && !e.fix_val[i].add->on_label)
-            ((struct as_fix *)as_vec_at(&sec->fixes, sec->fixes.count - 1u))->fwd = 1;
+        if (e.fix_kind[i] == FK_BRANCH && e.fix_val[i].add != NULL) {
+            const struct as_sym *t = e.fix_val[i].add;
+            struct as_fix *f = as_vec_at(&sec->fixes, sec->fixes.count - 1u);
+
+            f->fwd = (!as_is_label(as, t) && !t->on_label) || t->bind == BIND_GLOBAL ||
+                     t->bind == BIND_WEAK;
+        }
     }
     if (as_emit(as, e.buf, (size_t)e.n, 0) < 0)
         return -1;

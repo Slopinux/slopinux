@@ -154,8 +154,8 @@ struct as_fix {
     struct as_pos pos;  /* the field */
     unsigned char size;
     unsigned char kind;
-    unsigned char from_item; /* emitted for a jump item (its relocation comes last) */
-    unsigned char fwd;  /* an instruction calls a symbol that was not yet a label */
+    unsigned char jump; /* of a jump item */
+    unsigned char fwd;  /* the target of a call was not yet a label, or was global or weak */
     unsigned char signed_range; /* FK_DATA: the field holds a signed value (imm of a q op) */
     int64_t pcadj;      /* PC-relative: bytes from the field to the end of the instruction */
     struct as_value val;
