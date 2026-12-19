@@ -291,6 +291,14 @@ static struct node *incdec(struct sema *s, struct node *n, const char *what)
              what, type_str(s, a->ety));
         return efail(s, n);
     }
+    if (a->ety->quals & Q_ATOMIC) {
+        char text[48];
+
+        /* an atomic read-modify-write (6.5.2.4p2), which no source uses (D-200) */
+        (void)snprintf(text, sizeof text, "%s on an _Atomic object", what);
+        sunsupported(s, n->file, n->line, text);
+        return efail(s, n);
+    }
     n->ety = vtype(s, a);
     return n;
 }

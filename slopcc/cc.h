@@ -139,6 +139,7 @@ struct tag {
     unsigned char busy;       /* the layout is being computed */
     unsigned char has_flex;   /* a flexible array member, directly or in a union member */
     unsigned char has_const;  /* a const-qualified member, directly or recursively */
+    unsigned char has_atomic; /* an _Atomic member, directly or recursively */
     unsigned char packed;     /* __attribute__((packed)) */
     unsigned char under;      /* enum: TY_INT or TY_UINT, its compatible integer type */
     unsigned nest;            /* aggregate nesting depth (struct, union and array levels) */

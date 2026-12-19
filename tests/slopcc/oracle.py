@@ -438,7 +438,11 @@ def probes(dump, done, prefix):
         if key in done:
             continue
         done.add(key)
-        expr = name if word == "typedef" else "__typeof__(%s)" % name
+        if word != "typedef" and ATOMIC.match(rest):
+            # __typeof__ of an atomic object drops _Atomic; its address keeps it
+            expr, ctype = "__typeof__(&%s)" % name, pointer_to(rest)
+        else:
+            expr = name if word == "typedef" else "__typeof__(%s)" % name
         asserts.append("_Static_assert(__builtin_types_compatible_p(%s, %s), \"slopcc type of %s\");"
                        % (expr, ctype, name))
         checks += 1

@@ -240,5 +240,6 @@ struct node *static_assertion(struct sema *s, struct node *e, struct node *msg,
 /* sstmt.c */
 void function_definition(struct sema *s, struct node *n);
 void block_item(struct sema *s, struct node *n);
+void asm_stmt(struct sema *s, struct node *n);
 
 #endif

@@ -250,7 +250,15 @@ static int constraint_has(const struct node *str, char c)
     return 0;
 }
 
-static void asm_stmt(struct sema *s, struct node *n)
+/* An asm operand naming an _Atomic object: its access would not be atomic (D-200). */
+static void atomic_operand(struct sema *s, const struct node *op)
+{
+    if (!is_error(op->a->ety) && (op->a->ety->quals & Q_ATOMIC))
+        sunsupported(s, op->file, op->line, "an _Atomic object as an asm operand");
+}
+
+/* An __asm__ statement, or one outside a function, which has only its template. */
+void asm_stmt(struct sema *s, struct node *n)
 {
     struct node *op;
 
@@ -258,6 +266,7 @@ static void asm_stmt(struct sema *s, struct node *n)
         struct node *e = expr(s, op->a);
 
         op->a = e;
+        atomic_operand(s, op);
         if (op->b->str->prefix != SP_NONE || op->b->str->count == 0 ||
             (op->b->str->units[0] != '=' && op->b->str->units[0] != '+')) {
             serr(s, op, "output operand constraint lacks '=' or '+'");
@@ -282,6 +291,7 @@ static void asm_stmt(struct sema *s, struct node *n)
         } else {
             op->a = rexpr(s, op->a);
         }
+        atomic_operand(s, op);
     }
     for (op = n->b; op != NULL && op->str != NULL; op = NULL) {
         if (op->str->prefix != SP_NONE)
