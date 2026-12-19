@@ -6,9 +6,11 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 accepts `slopgfx login` from its serial root shell. A keyboard-only
 prompt verifies a local account, then the desktop starts a terminal
 under its UID/GID. No root desktop, clipboard or SlopUI during login.
-The first QEMU run verified masking, rejection and Alice's UID 1000;
-it reached the 120 s deadline during shutdown. The normal and UBSan
-graphics builds passed ELF audits and 283 host checks each.
+After a first timeout during shutdown, full `make run-tests` passed
+with 240 graphics checks including masking, wrong password and root
+rejection, no serial echo, Alice's UID 1000 and clean poweroff. The
+normal and UBSan graphics builds passed ELF audits and 283 host checks
+each. Static analysis passed 37 C sources after descriptor cleanup.
 
 **Login policy (2026-12-19, D-216).** The console now uses
 `slopuser/login-policy.c` for trusted account verification, password
