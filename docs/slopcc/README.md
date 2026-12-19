@@ -1234,7 +1234,7 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   not list `?:`; GCC accepts it); and the question whether a generic selection whose
   result is a null pointer constant is one (`f == _Generic(1, int: (void *)0)` with a
   function `f`: slopcc refuses, GCC accepts).
-- 14d (D-140): twenty-seven choices of the code generator — the driver options (`-o -`
+- 14d (D-140): twenty-five choices of the code generator — the driver options (`-o -`
   a file, the output opened at its first byte, what a write error leaves), the output
   equal to the input refused, structure copy without `memcpy`, `%al` set to 0 for
   calls without a prototype, small arguments and return values extended to 32 bits,
@@ -1245,9 +1245,9 @@ most conservative reading and recorded with its alternatives; none blocks 14f:
   without COMMON, every `static` function emitted, bit-field access widths, volatile
   accesses, sections, `.L` names, zeroing before initializers, `__func__` only where
   used, and automatic floating and `__int128` objects refused while pointers to those
-  types are compiled. D-140 lists each with its alternatives. Five more came with the
-  thread features on 2026-12-19 (items 23-27): the local-exec model also for external
-  objects, sections and names of thread-local objects, `xchg` for a store to an atomic
+  types are compiled. D-140 lists each with its alternatives. Four more came with the
+  thread features on 2026-12-19 (items 24-27; the local-exec model of item 23 is the
+  owners' decision): sections and names of thread-local objects, `xchg` for a store to an atomic
   object, no atomic store for an initializer, and structures with atomic members copied
   as bytes.
 - 14e (D-143): twelve choices — floating constants and constant expressions out of range
@@ -1785,7 +1785,7 @@ depth and frame size; no callee-saved register other than `%rbp` is touched.
 
 ### Thread-local and atomic objects
 
-Added 2026-12-19 for D-200 (the choices left open: D-140 items 23-27).
+Added 2026-12-19 for D-200 (the choices left open: D-140 items 24-27).
 
 **`_Thread_local`.** Objects defined in the unit or declared `extern`, at file or block
 scope, are compiled with the **local-exec** model of "ELF Handling For Thread-Local
@@ -2056,9 +2056,9 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | Suite | What it checks |
 |---|---|
 | `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register |
-| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), the same output on every run; on slopcc and slopcc-ubsan |
+| `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
-| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 356 runs) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set, 358 runs on 2026-12-19) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 

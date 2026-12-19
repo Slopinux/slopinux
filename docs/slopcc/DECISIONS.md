@@ -659,7 +659,8 @@ reserved for the compiler; D-113 explains).*
      compound literals alike (the frame is aligned to 16; no source asks for more). Alternatives: (a) as now; (b) realign the
      frame in such functions (`andq $-N, %rsp` after the frame pointer).
   8. **`_Thread_local` objects were refused** until 2026-12-19, when no Slopinux source
-     used them. The owners' decision in D-200 replaces this choice: items 23 to 27.
+     used them. The owners' decision in D-200 replaces this choice: items 23 to 27
+     below.
   9. **Functions get no `.size` and no alignment directive**: `.size f, .-f` needs
      symbol arithmetic and `.p2align` needs NOP fill in the assembler (14g), and
      neither changes what a program does (symbol sizes matter to debuggers and
@@ -756,15 +757,15 @@ reserved for the compiler; D-113 explains).*
   14l is to improve and measure. The assembler (14g) must accept exactly README §10
   "What slopcc emits".
 - **The agent's choices for the thread features (D-200), awaiting the owners** (the
-  owners decided the local-exec model and which features; these are the details left
-  open, each built in its most conservative reading):
-  23. **Every thread-local object is accessed with the local-exec model**, an external
-      one defined in another translation unit included (`%fs:x@tpoff`,
-      `R_X86_64_TPOFF32`). That is right in a static executable, the only kind
-      Slopinux links, and it is what D-200 says. GCC's non-PIC code uses the initial-exec
-      model (`x@gottpoff(%rip)`) for an object it sees only declared, so the two outputs
-      differ there. Alternatives: (a) as now; (b) initial-exec for undefined objects, as
-      GCC, which would also work in a dynamically linked program.
+  owners decided the local-exec model and which features; items 24 to 27 are the details
+  left open, each built in its most conservative reading):
+  23. *Not a choice, decided by the owners (2026-12-16, D-200 owner decision 1); the number
+      is kept.* **Every thread-local object is accessed with the local-exec model**, static
+      or external, so also one defined in another translation unit (`%fs:x@tpoff`,
+      `R_X86_64_TPOFF32`). Nothing of it is open. For comparison: GCC's non-PIC code uses
+      the initial-exec model (`x@gottpoff(%rip)`) for an object it sees only declared, so
+      the two outputs differ there; both are right in a static executable, the only kind
+      Slopinux links.
   24. **Thread-local objects go to `.tdata` or, without nonzero contents, to `.tbss`**,
       `const` or not, and a tentative-looking definition is an ordinary one there, never a
       COMMON symbol. They are written `.type x, @object` as GCC writes them; the assembler
@@ -781,9 +782,17 @@ reserved for the compiler; D-113 explains).*
       now; (b) `xchg` there too.
   27. **A structure with atomic members is copied like any other** (`rep movsb`), not
       atomically and not member by member: its own type is not atomic, and C17 6.2.6.1p9
-      covers only accesses to objects of atomic type. A program that copies one while
-      another thread writes a member has a data race (5.1.2.4p25), as with GCC.
-      Alternatives: (a) as now; (b) refuse to copy such a structure.
+      covers only accesses to objects of atomic type. The copy races (5.1.2.4p25) with
+      another thread that writes a member of the source, and with one that reads or writes
+      a member of the destination, also when that thread's own access is atomic. C17 gives
+      such a program no meaning with any compiler, but the effect differs: GCC 16.2.1 copies
+      a 24-byte structure with moves of 8 bytes (`-O0`) or 16 and 8 (`-O2`), so a member
+      happens to be moved by one instruction, while `rep movsb` promises nothing about the
+      size of its accesses: another thread may see a member half copied. (Nobody has
+      observed that here.) No source copies such a structure: the only one with an atomic
+      member in sloplibc, `struct slop_file`, is never copied whole (searched 2026-12-19).
+      Alternatives: (a) as now; (b) refuse to copy such a structure; (c) copy it member by
+      member, each atomic member with one access of its width.
 
 ## D-143 — slopcc's floating point: constant expressions and code generation (Stage 8 #14e)
 
