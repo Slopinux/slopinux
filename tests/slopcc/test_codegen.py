@@ -12,7 +12,7 @@ On both builds (slopcc and slopcc-ubsan):
       yet: ...` with status 1, with -S and with --dump-ir; an existing output file is
       left as it was and none is created;
 
-and generated cases: the driver (-S writes BASE.s in the current directory, -o, -c
+and generated cases: %al before calls without a prototype, the driver (-S writes BASE.s in the current directory, -o, -c
 refused, -S with --dump-ir, the output file equal to the input, an output that cannot
 be written), a frame larger than the limit, and the same output on every run.
 
@@ -238,7 +238,7 @@ def generated(binary, d):
     lnk = os.path.join(d, "link.s")
     bad = os.path.join(d, "refused.c")
     write(tgt, "precious\n")
-    write(bad, "double g(double x) { return x; }\n")
+    write(bad, "int g(int n, ...) { return n; }\n")
     if os.path.lexists(os.path.join(ROOT, lnk)):
         os.unlink(os.path.join(ROOT, lnk))
     os.symlink("target.s", os.path.join(ROOT, lnk))
@@ -314,10 +314,10 @@ def generated(binary, d):
                   for k in range(3000))
     write(late, "int sink(char *);\n" + fns +
           "int big(void) { char a[1100000000]; return sink(a); }\n"
-          "double later(double x) { return x; }\n")
+          "int later(int n, ...) { return n; }\n")
     expect("a late frame error writes nothing to a pipe", ["-S", "-o", "/dev/stdout", late], 1,
            out="", err="%s:3002: error: function frame too large: more than 1073741824 bytes\n"
-                       "%s:3003: error: not supported yet: floating-point code (sub-item 14e)\n"
+                       "%s:3003: error: not supported yet: variadic function definitions (sub-item 14f)\n"
                        % (late, late))
 
 
@@ -542,6 +542,38 @@ def choices(binary, d):
           read(dash) == t, "%s choices: -o - writes a file named -" % b, e)
 
 
+AL_SRC = """double oldf();
+void al(double x, float y, long double z, int n, void (*fp)())
+{
+    oldf();
+    oldf(x);
+    oldf(n, y, z, x);
+    oldf(x, x, x, x, x, x, x, x, x, x);
+    fp(y, n, x);
+}
+"""
+
+
+def al_counts(binary, d):
+    """A call without a prototype sets %al to the number of vector registers its
+    arguments use (the callee may be variadic; SysV ABI 3.5.7): a float argument is
+    promoted to double, a long double goes on the stack, at most 8. No run test can see
+    this (calling a variadic function without a prototype is undefined behaviour)."""
+    b = os.path.basename(binary)
+    src = os.path.join(d, "al.c")
+    out = os.path.join(d, "al.s")
+    write(src, AL_SRC)
+    rc, o, e = run([binary, "-S", "-o", out, src])
+    if not check(rc == 0 and o == "" and e == "", "%s %%al: compiled" % b, e):
+        return
+    body = asm_body(read(out), "al")
+    got = re.findall(r"^\tmovl\t\$([0-9]+), %eax\n\tcall\t(\S+)\n", body, re.M)
+    want = [("0", "oldf"), ("1", "oldf"), ("2", "oldf"), ("8", "oldf"), ("2", "*%r11")]
+    check(got == want and body.count("\tcall\t") == len(want),
+          "%s %%al: the vector registers of calls without a prototype" % b,
+          "%r\n%s" % (got, body))
+
+
 # Redeclared objects, one of whose declarations asks for an alignment of 64 (C17 6.7.5: it
 # is the object's, whichever declaration asks for it): the source after an object of 4 bytes
 # in the same section, and that section. Named `x`, but for the block-scope static object
@@ -642,6 +674,7 @@ def main():
         refused(b, d, cases)
         generated(b, d)
         choices(b, d)
+        al_counts(b, d)
         atomic_stores(b, d)
         decl_alignments(b, d)
     if failures:

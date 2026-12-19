@@ -183,6 +183,33 @@ int ci_to_text(struct cint v, int is_signed, char *buf, size_t size);
 int float_const_to_int(struct sema *s, const char *text, size_t len, int fkind, int ikind,
                        struct cint *r);
 
+/* sfval.c: floating values, computed exactly and rounded to nearest even (§13) */
+enum { FV_ZERO, FV_NUM, FV_INF, FV_NAN };
+#define FV_UNORDERED 2  /* fv_cmp: a NaN operand */
+
+struct fval {
+    unsigned char kind;       /* TY_FLOAT, TY_DOUBLE or TY_LDOUBLE */
+    unsigned char cls;        /* FV_* */
+    unsigned char neg;        /* the sign (also of zeros, infinities and NaNs) */
+    int32_t exp;              /* FV_NUM: the value is sig * 2^exp, canonical */
+    uint64_t sig;
+};
+
+struct fval fv_zero(int kind, int neg);
+struct fval fv_inf(int kind, int neg);
+struct fval fv_nan(int kind, int neg);
+int fv_parse(const char *text, size_t len, int kind, struct fval *r);
+int fv_from_int(struct cint v, int is_signed, int kind, struct fval *r);
+int fv_convert(struct fval a, int kind, struct fval *r);
+int fv_to_int(struct fval a, unsigned width, int is_signed, struct cint *r);
+int fv_arith(int op, struct fval a, struct fval b, struct fval *r);
+struct fval fv_negate(struct fval a);
+int fv_cmp(struct fval a, struct fval b);
+int fv_is_zero(struct fval a);
+void fv_encode(struct fval a, uint64_t *lo, uint64_t *hi);
+struct fval fv_decode(int kind, uint64_t lo, uint64_t hi);
+void fv_text(struct fval a, char *buf, size_t size);
+
 /* sconst.c */
 struct cint node_value(const struct node *n);
 void set_value(struct node *n, struct cint v);
@@ -196,6 +223,8 @@ void fold_conv(struct sema *s, struct node *n, struct node *from);
 void fold_unary(struct sema *s, struct node *n);
 void fold_binary(struct sema *s, struct node *n);
 void fold_cond(struct sema *s, struct node *n);
+void fold_float_const(struct sema *s, struct node *n);
+void fold_float_builtin(struct sema *s, struct node *n, int nan);
 
 /* sexpr.c: primary, postfix and unary expressions, the dispatcher */
 struct node *expr(struct sema *s, struct node *n);

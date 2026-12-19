@@ -34,6 +34,14 @@
  * result) is made canonical again first, since the ABI leaves the upper bits of narrow
  * values unspecified.
  *
+ * Floating values (14e, README §13): float is F32, double F64 (IEEE binary32 and
+ * binary64, computed with SSE2), long double F80 (the x87 80-bit format, computed with
+ * the x87 unit). The arithmetic is add, sub, mul, fdiv and neg on them; itof and ftoi
+ * convert from and to a signed I64 (truncating; the other integer types are reached
+ * through ext, trunc and branches in the lowering, lexpr.c), fconv between two
+ * floating types. Comparisons of floating values (setcc, brcmp) use eq ne lt le gt ge
+ * with C's meaning: a NaN operand makes every one false except ne.
+ *
  * Every function's IR lives in its own arena (cc_arena, capped), released when the
  * function has been written, so memory is bounded by the largest function, not by the
  * translation unit.
@@ -51,8 +59,10 @@
 #define IR_MAX_LABELS    2000000000u  /* code labels of one translation unit */
 #define IR_MAX_SYMBOLS   2000000000u  /* generated data labels of one translation unit */
 
-/* IR types. 14e adds the floating types, 14f the 128-bit integer. */
-enum ir_type { IT_NONE, IT_I32, IT_I64 };
+/* IR types. 14f adds the 128-bit integer. */
+enum ir_type { IT_NONE, IT_I32, IT_I64, IT_F32, IT_F64, IT_F80 };
+
+#define IT_FLOATING(t) ((t) == IT_F32 || (t) == IT_F64 || (t) == IT_F80)
 
 /* The memory order of a load or store: none for an ordinary access, sequentially
  * consistent for a read or `=` of an _Atomic object (C17 6.2.6.1p9, D-200). The access
@@ -64,13 +74,14 @@ enum ir_order { MO_NONE, MO_SEQ_CST };
 enum ir_cc { CC_EQ, CC_NE, CC_LT, CC_LE, CC_GT, CC_GE, CC_ULT, CC_ULE, CC_UGT, CC_UGE };
 
 enum ir_op {
-    IR_CONST,      /* dst = imm */
+    IR_CONST,      /* dst = imm (floating types: the value's bits, imm_hi the high 16
+                      bits of an F80) */
     IR_ADDR,       /* dst(I64) = address of mem */
     IR_PARAM,      /* dst = incoming argument number imm (as passed: not canonical) */
     IR_COPY,       /* dst = a */
     IR_LOAD,       /* dst = mem: `size` bytes (1, 2, 4, 8), extended to dst's type
-                      as `sign` says */
-    IR_STORE,      /* mem = a, its low `size` bytes */
+                      as `sign` says; a floating value: 4, 8 or 10 bytes */
+    IR_STORE,      /* mem = a, its low `size` bytes (a floating value: all of it) */
     IR_ADD, IR_SUB, IR_MUL, IR_SDIV, IR_UDIV, IR_SREM, IR_UREM,
     IR_AND, IR_OR, IR_XOR,
     IR_SHL, IR_SAR, IR_SHR, /* dst = a shifted by b (b of the same type) */
@@ -81,6 +92,10 @@ enum ir_op {
     IR_CALL,       /* dst (or none) = call: `sym` directly, else through vreg a */
     IR_ZERO,       /* imm bytes at mem set to zero */
     IR_COPYMEM,    /* imm bytes copied from the address in vreg b to mem */
+    IR_FDIV,       /* dst = a / b, floating */
+    IR_ITOF,       /* dst (floating) = a (I64, signed) */
+    IR_FTOI,       /* dst (I64) = a (floating) truncated toward zero */
+    IR_FCONV,      /* dst = a, another floating type (rounded to nearest) */
     /* terminators */
     IR_JMP,        /* goto t */
     IR_BR,         /* a != 0 ? t : f */
@@ -117,6 +132,7 @@ struct ir_ins {
     unsigned char sign;      /* load, ext: sign extension (else zero extension) */
     unsigned char cc;        /* setcc, brcmp: enum ir_cc */
     unsigned char is_volatile; /* load, store: a volatile access (14l keeps it) */
+    unsigned short imm_hi;   /* const of an F80: sign and exponent */
     unsigned char order;     /* load, store: enum ir_order */
     unsigned dst, a, b;      /* vregs (0: none) */
     int64_t imm;
@@ -146,6 +162,7 @@ struct ir_func {
     struct ir_sym *sym;
     unsigned char global;    /* external linkage */
     unsigned nparams;
+    unsigned char *ptype;    /* IR type of each parameter as passed (the ABI's class) */
     unsigned char *vtype;    /* type of each vreg (index 0 unused) */
     unsigned nvregs, capvregs;
     struct ir_slot *slots;
@@ -222,6 +239,7 @@ struct ir_ins *ir_ins(struct cg *g, int op, int type);
 int ir_terminated(const struct cg *g);
 void ir_jmp(struct cg *g, struct ir_block *to);
 unsigned ir_const(struct cg *g, int type, int64_t value);
+unsigned ir_fconst(struct cg *g, int type, uint64_t lo, uint64_t hi);
 unsigned ir_binop(struct cg *g, int op, int type, unsigned a, unsigned b);
 unsigned ir_unop(struct cg *g, int op, int type, unsigned a);
 unsigned ir_setcc(struct cg *g, int cc, unsigned a, unsigned b);
@@ -254,6 +272,7 @@ void cg_error(struct cg *g, const char *file, unsigned line, const char *fmt, ..
 void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *what);
 int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned line);
 uint64_t cg_size(const struct type *t);
+int cg_value_size(const struct type *t);
 uint64_t cg_object_align(const struct decl *d, const struct type *t);
 int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
                    const char *file, unsigned line);

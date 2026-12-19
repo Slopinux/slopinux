@@ -235,6 +235,20 @@ unsigned ir_const(struct cg *g, int type, int64_t value)
     return d;
 }
 
+/* A floating constant of IR type `type`: its bits (fv_encode). */
+unsigned ir_fconst(struct cg *g, int type, uint64_t lo, uint64_t hi)
+{
+    unsigned d = ir_vreg(g, type);
+    struct ir_ins *i = ir_ins(g, IR_CONST, type);
+
+    if (i == NULL)
+        return 0;
+    i->dst = d;
+    i->imm = (int64_t)lo;
+    i->imm_hi = (unsigned short)hi;
+    return d;
+}
+
 unsigned ir_binop(struct cg *g, int op, int type, unsigned a, unsigned b)
 {
     unsigned d = ir_vreg(g, type);
@@ -433,7 +447,7 @@ const char *ir_op_name(int op)
         "const", "addr", "param", "copy", "load", "store",
         "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor",
         "shl", "sar", "shr", "neg", "not", "setcc", "ext", "trunc", "call", "zero",
-        "copymem", "jmp", "br", "brcmp", "ret"
+        "copymem", "fdiv", "itof", "ftoi", "fconv", "jmp", "br", "brcmp", "ret"
     };
 
     return op >= 0 && op < IR_OP_COUNT ? names[op] : "?";
@@ -475,6 +489,23 @@ static int size_ok(int size)
     return size == 1 || size == 2 || size == 4 || size == 8;
 }
 
+/* The bytes a floating value of IR type t occupies in memory. */
+static int float_size(int t)
+{
+    return t == IT_F32 ? 4 : t == IT_F64 ? 8 : 10;
+}
+
+/* Whether a comparison cc applies to operands of type t (unsigned ones not to floats). */
+static int cc_ok(int cc, int t)
+{
+    return t != IT_NONE && (IT_FLOATING(t) ? cc <= CC_GE : cc <= CC_UGE);
+}
+
+static int is_int_type(int t)
+{
+    return t == IT_I32 || t == IT_I64;
+}
+
 /* Why instruction i is malformed, or NULL. */
 static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
 {
@@ -486,32 +517,48 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
     case IR_ADDR:
         return vreg_ok(f, i->dst, IT_I64) && mem_ok(f, &i->mem) ? NULL : "addr";
     case IR_PARAM:
-        return vreg_ok(f, i->dst, t) && i->imm >= 0 && (uint64_t)i->imm < f->nparams
-               ? NULL : "param";
+        return vreg_ok(f, i->dst, t) && i->imm >= 0 && (uint64_t)i->imm < f->nparams &&
+               f->ptype != NULL && f->ptype[i->imm] == t ? NULL : "param";
     case IR_COPY:
         return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) ? NULL : "copy";
-    case IR_LOAD:
-        if (!vreg_ok(f, i->dst, t) || !mem_ok(f, &i->mem) || !size_ok(i->size))
-            return "load";
+    case IR_LOAD: case IR_STORE:
+        if (!vreg_ok(f, i->op == IR_LOAD ? i->dst : i->a, t) || !mem_ok(f, &i->mem))
+            return i->op == IR_LOAD ? "load" : "store";
+        if (IT_FLOATING(t))
+            return i->size == float_size(t) && !i->sign ? NULL : "floating size";
+        if (!size_ok(i->size))
+            return "size";
         return (t == IT_I32 && i->size <= 4) || (t == IT_I64 && i->size == 8) ? NULL
-               : "load size";
-    case IR_STORE:
-        if (!vreg_ok(f, i->a, t) || !mem_ok(f, &i->mem) || !size_ok(i->size))
-            return "store";
-        return (t == IT_I32 && i->size <= 4) || (t == IT_I64 && i->size == 8) ? NULL
-               : "store size";
-    case IR_ADD: case IR_SUB: case IR_MUL: case IR_SDIV: case IR_UDIV: case IR_SREM:
-    case IR_UREM: case IR_AND: case IR_OR: case IR_XOR: case IR_SHL: case IR_SAR:
-    case IR_SHR:
+               : "size of the type";
+    case IR_ADD: case IR_SUB: case IR_MUL:
         return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) &&
                t != IT_NONE ? NULL : "binary";
-    case IR_NEG: case IR_NOT:
-        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && t != IT_NONE ? NULL : "unary";
+    case IR_SDIV: case IR_UDIV: case IR_SREM: case IR_UREM: case IR_AND: case IR_OR:
+    case IR_XOR: case IR_SHL: case IR_SAR: case IR_SHR:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) &&
+               is_int_type(t) ? NULL : "integer binary";
+    case IR_FDIV:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) &&
+               IT_FLOATING(t) ? NULL : "fdiv";
+    case IR_NEG:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && t != IT_NONE ? NULL : "neg";
+    case IR_NOT:
+        return vreg_ok(f, i->dst, t) && vreg_ok(f, i->a, t) && is_int_type(t) ? NULL : "not";
+    case IR_ITOF:
+        return vreg_ok(f, i->dst, t) && IT_FLOATING(t) && vreg_ok(f, i->a, IT_I64) ? NULL
+               : "itof";
+    case IR_FTOI:
+        return vreg_ok(f, i->dst, IT_I64) && t == IT_I64 && vreg_ok(f, i->a, IT_NONE) &&
+               IT_FLOATING(f->vtype[i->a]) ? NULL : "ftoi";
+    case IR_FCONV:
+        return vreg_ok(f, i->dst, t) && IT_FLOATING(t) && vreg_ok(f, i->a, IT_NONE) &&
+               IT_FLOATING(f->vtype[i->a]) && f->vtype[i->a] != t ? NULL : "fconv";
     case IR_SETCC:
         return vreg_ok(f, i->dst, IT_I32) && vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) &&
-               i->cc <= CC_UGE && t != IT_NONE ? NULL : "setcc";
+               cc_ok(i->cc, t) ? NULL : "setcc";
     case IR_EXT:
-        if (!vreg_ok(f, i->dst, t) || !vreg_ok(f, i->a, IT_NONE))
+        if (!vreg_ok(f, i->dst, t) || !vreg_ok(f, i->a, IT_NONE) ||
+            !is_int_type(f->vtype[i->a]))
             return "ext";
         if (i->size == 4)
             return t == IT_I64 && f->vtype[i->a] == IT_I32 ? NULL : "ext 4";
@@ -539,9 +586,10 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
     case IR_JMP:
         return i->t != NULL ? NULL : "jmp";
     case IR_BR:
-        return vreg_ok(f, i->a, t) && i->t != NULL && i->f != NULL ? NULL : "br";
+        return vreg_ok(f, i->a, t) && is_int_type(t) && i->t != NULL && i->f != NULL ? NULL
+               : "br";
     case IR_BRCMP:
-        return vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) && i->cc <= CC_UGE &&
+        return vreg_ok(f, i->a, t) && vreg_ok(f, i->b, t) && cc_ok(i->cc, t) &&
                i->t != NULL && i->f != NULL ? NULL : "brcmp";
     case IR_RET:
         return i->a == 0 || vreg_ok(f, i->a, t) ? NULL : "ret";

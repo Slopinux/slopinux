@@ -69,7 +69,7 @@ var 13 un: union num@5 [external, static, definition]
     int 5: int = 5
 var 14 un2: union num@5 [external, static, definition]
   init @0: double
-    float 1.5: double constant
+    float 1.5: double constant = 0x1.8p+0
 var 15 s1: array[4] of char [external, static, definition]
   init @0: array[4] of char
     string "abc": array[4] of char lvalue
@@ -173,14 +173,14 @@ var 35 fptr3: pointer to function(void) returning int [external, static, definit
       name f@33: function(void) returning int
 var 36 dbl: double [external, static, definition]
   init @0: double
-    binary /: double constant
-      convert arith: double constant
+    binary /: double constant = 0x1.5555555555555p-2
+      convert arith: double constant = 0x1p+0
         int 1: int = 1
-      float 3.0: double constant
+      float 3.0: double constant = 0x1.8p+1
 var 37 truth: _Bool [external, static, definition]
   init @0: _Bool
-    convert assign: _Bool constant
-      float 0.5: double constant
+    convert assign: _Bool constant = 1
+      float 0.5: double constant = 0x1p-1
 definition 39 local: function(k: int) returning void [external]
   param 39 k: int
   block 40
