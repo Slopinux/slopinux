@@ -11,6 +11,12 @@
 //! so it stays valid JSON that decodes to the original text. Text is always
 //! valid UTF-8 here (arguments, metadata and paths are checked UTF-8), so
 //! there are no invalid bytes to show.
+//!
+//! A name, path or message embedded in human output is passed through [`line`]
+//! before it is joined into its line: a line break inside it becomes `\u{a}`,
+//! so it cannot start a forged line. [`lines`] is only for human text SPAM
+//! itself splits into lines (its own line breaks stay); standard-error messages
+//! are one [`line`]. `--json` values keep their original text.
 use alloc::{format, string::String};
 
 /// The Unicode format characters (general category Cf, Unicode 15.1) and the
@@ -61,7 +67,9 @@ pub fn line(text: &str) -> String {
     out
 }
 
-/// Several lines of human output: each line escaped, the `\n` between them kept.
+/// Several lines of human output SPAM itself splits: each line escaped, the `\n`
+/// between them kept. Embedded names/paths/messages must already have gone
+/// through [`line`] (or each line through it), so they add no line break here.
 pub fn lines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (i, l) in text.split('\n').enumerate() {

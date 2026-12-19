@@ -1,0 +1,4 @@
+#line 10 "a\\b\"c"
+__FILE__ __LINE__
+#line 20 "d\101e"
+__FILE__

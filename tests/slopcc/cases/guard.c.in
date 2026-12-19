@@ -1,0 +1,13 @@
+/* The include-guard shortcut must never change the output. */
+#include "inc/guard.h"
+#include "inc/guard.h"
+#undef GUARD_H
+#include "inc/guard.h"
+#include "inc/guard-else.h"
+#include "inc/guard-else.h"
+#include "inc/guard-elif.h"
+#include "inc/guard-elif.h"
+#include "inc/guard-token.h"
+#include "inc/guard-token.h"
+#include "inc/guard-directive.h"
+#include "inc/guard-directive.h"
