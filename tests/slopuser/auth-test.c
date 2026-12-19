@@ -9,9 +9,11 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <shadow.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "auth.h"
@@ -96,6 +98,82 @@ static void test_locked(void)
           "*-prefixed hash is locked");
     check(auth_locked(hash) == 0, "a normal hash is not locked");
     check(auth_locked(NULL) == 1, "a missing hash is locked");
+}
+
+static int disabled_is(const struct spwd *sp, const char *expected)
+{
+    const char *reason = auth_account_disabled(sp);
+
+    if (expected == NULL)
+        return reason == NULL;
+    return reason != NULL && strcmp(reason, expected) == 0;
+}
+
+static void test_account_disabled(void)
+{
+    struct spwd sp;
+    time_t now = time(NULL);
+    long today;
+
+    if (now == (time_t)-1) {
+        check(0, "aging rule: read the clock");
+        return;
+    }
+    today = (long)(now / 86400);
+    memset(&sp, 0, sizeof sp);
+    sp.sp_lstchg = -1;
+    sp.sp_max = -1;
+    sp.sp_inact = -1;
+    sp.sp_expire = -1;
+    check(disabled_is(&sp, NULL), "aging rule: unset fields allow the account");
+    sp.sp_expire = 0;
+    check(disabled_is(&sp, NULL), "aging rule: expiry 0 is ignored");
+    sp.sp_expire = today + 1;
+    check(disabled_is(&sp, NULL), "aging rule: expiry tomorrow allows the account");
+    sp.sp_expire = today;
+    check(disabled_is(&sp, "account expired"),
+          "aging rule: expiry today is refused");
+    sp.sp_expire = today - 1;
+    check(disabled_is(&sp, "account expired"),
+          "aging rule: expiry yesterday is refused");
+
+    sp.sp_expire = -1;
+    sp.sp_lstchg = today - 10;
+    sp.sp_max = 0;
+    sp.sp_inact = 10;
+    check(disabled_is(&sp, "password inactive"),
+          "aging rule: inactivity deadline today is refused");
+    sp.sp_lstchg = today - 9;
+    check(disabled_is(&sp, NULL),
+          "aging rule: inactivity deadline tomorrow allows the account");
+    sp.sp_inact = -1;
+    check(disabled_is(&sp, NULL),
+          "aging rule: unset inactivity disables the inactivity lockout");
+    sp.sp_inact = 10;
+    sp.sp_max = -1;
+    check(disabled_is(&sp, NULL),
+          "aging rule: unset maximum age disables the inactivity lockout");
+    sp.sp_max = 0;
+    sp.sp_inact = 0;
+    sp.sp_lstchg = today - 1;
+    check(disabled_is(&sp, "password inactive"),
+          "aging rule: zero inactivity after the last change is refused");
+    sp.sp_lstchg = 0;
+    check(disabled_is(&sp, NULL),
+          "aging rule: last-change day 0 disables the inactivity lockout");
+
+    sp.sp_lstchg = today - 10;
+    sp.sp_max = 0;
+    sp.sp_inact = 10;
+    sp.sp_expire = today;
+    check(disabled_is(&sp, "account expired"),
+          "aging rule: expiry is reported before inactivity");
+    sp.sp_expire = 2147483647;
+    sp.sp_lstchg = 2147483647;
+    sp.sp_max = 2147483647;
+    sp.sp_inact = 2147483647;
+    check(disabled_is(&sp, NULL),
+          "aging rule: maximum day fields do not overflow the deadline");
 }
 
 static void test_roundtrip(void)
@@ -364,6 +442,7 @@ int main(int argc, char **argv)
     test_fixed_vectors();
     test_malformed();
     test_locked();
+    test_account_disabled();
     test_roundtrip();
     test_line_reader();
     test_login_path();

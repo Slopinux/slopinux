@@ -17,7 +17,10 @@ PYTHON=${PYTHON-python3}
 CORPUS=$BUILD/test/userdb-fuzz
 COUNT=${USERDB_FUZZ_COUNT:-10000}
 SEED=${USERDB_FUZZ_SEED:-0x6A10}
-TIMEOUT=${USERDB_FUZZ_TIMEOUT:-90}
+# Hang guard per build, not a performance budget: 4x the slowest measured run, rounded up
+# to 30 s (D-081's rule). The debug allocator took 70-77 s with the files in random
+# directory orders and 126 s in the worst one (largest first; TESTING.md).
+TIMEOUT=${USERDB_FUZZ_TIMEOUT:-510}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$

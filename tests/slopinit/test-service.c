@@ -1,7 +1,7 @@
 /*
  * Test-only service process for the slopinit QEMU suite. Modes are selected by argv[1]:
- * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang, follow,
- * user (report the identity PID 1 gave the process), notify-ok, notify-slow,
+ * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, outage, hang,
+ * follow, user (report the identity PID 1 gave the process), notify-ok, notify-slow,
  * notify-none, notify-spoof and fail-after.
  */
 
@@ -211,6 +211,19 @@ int main(int argc, char **argv)
         line[sizeof line - 2] = '\n';
         line[sizeof line - 1] = '\0';
         memcpy(line, "flood: ", 7);
+        for (i = 0; i < 80; i++)
+            (void)write(1, line, sizeof line - 1);
+        return 0;
+    }
+    if (strcmp(mode, "outage") == 0) {
+        char line[1024];
+        int i;
+
+        say("outage: queued during sloplogd outage\n");
+        memset(line, 'O', sizeof line - 1);
+        line[sizeof line - 2] = '\n';
+        line[sizeof line - 1] = '\0';
+        memcpy(line, "outage: ", 8);
         for (i = 0; i < 80; i++)
             (void)write(1, line, sizeof line - 1);
         return 0;

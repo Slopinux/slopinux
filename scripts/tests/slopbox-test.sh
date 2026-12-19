@@ -142,6 +142,8 @@ check_output "echo basic" "hello world" "$BOX" echo hello world
 check_output "echo -n" "hello" "$BOX" echo -n hello
 check_output "echo escapes" "a
 b" "$BOX" echo -e 'a\nb'
+check_output "echo -h is text" "-h" "$BOX" echo -h
+check_output "echo --help is text" "--help" "$BOX" echo --help
 printf 'x\ny\n' >echo-expected
 "$BOX" echo -e 'x\ny' >echo-actual 2>>"$log"
 check_file_equal "echo exact" echo-expected echo-actual
@@ -149,15 +151,39 @@ check_file_equal "echo exact" echo-expected echo-actual
 # Symlink dispatch.
 ln -s "$BOX" echo
 check_output "symlink dispatch" "hi" ./echo hi
+check_output "symlink echo -h is text" "-h" ./echo -h
+check_output "symlink echo --help is text" "--help" ./echo --help
 check_status "unknown command" 2 "$BOX" definitely-not-a-command
 check_status "help" 0 "$BOX" --help
+check_status "short help" 0 "$BOX" -h
+check_output "applet --help" "usage: ls [-a] [-1] [-d] [-l] [PATH...]" "$BOX" ls --help
+check_output "applet -h" "usage: ls [-a] [-1] [-d] [-l] [PATH...]" "$BOX" ls -h
+check_output "empty usage applet --help" "usage: pwd" "$BOX" pwd --help
+check_output "empty usage applet -h" "usage: pwd" "$BOX" pwd -h
+check_output "df --help" "usage: df [-h] [PATH...]" "$BOX" df --help
 
 # cat, binary safe.
 cp "$BOX" binary-source
 "$BOX" cat binary-source >binary-copy 2>>"$log"
 check_file_equal "cat binary" binary-source binary-copy
+sh -c "'$BOX' cat <binary-source >binary-stdin-copy" 2>>"$log"
+check_file_equal "cat binary stdin" binary-source binary-stdin-copy
 check_output "cat stdin" "from-stdin" sh -c "printf from-stdin | '$BOX' cat"
+check_output "cat dash stdin" "from-stdin" sh -c "printf from-stdin | '$BOX' cat -"
 check_status "cat missing" 1 "$BOX" cat does-not-exist
+"$BOX" cat binary-source >/dev/full 2>cat-write-err
+cat_full_status=$?
+if [ "$cat_full_status" -eq 1 ] && grep -q 'write error' cat-write-err; then
+    pass
+else
+    fail "cat write error: status $cat_full_status or missing diagnostic"
+fi
+# Regression for issue #160: cat on a terminal writes each line before end of input.
+if "$PYTHON" "$root/scripts/tests/slopbox-cat-pty-test.py" "$BOX" >>"$log" 2>&1; then
+    pass
+else
+    fail "cat writes each line to a terminal before end of input"
+fi
 
 # pwd.
 mkdir pwd-dir
@@ -325,9 +351,18 @@ check_output "tail terminated" "c" "$BOX" tail -n 1 tail-terminated
 
 # wc.
 printf 'one two\nthree\n' >words
+check_output "wc default file" "2 3 14" "$BOX" wc words
 check_output "wc -l" "2" "$BOX" wc -l words
 check_output "wc -w" "3" "$BOX" wc -w words
 check_output "wc -c" "14" "$BOX" wc -c words
+check_output "wc default stdin" "2 3 14" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc"
+check_output "wc -l stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l"
+check_output "wc -w stdin" "3" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -w"
+check_output "wc -c stdin" "14" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -c"
+check_output "wc -l explicit stdin" "2" sh -c "printf 'one two\\nthree\\n' | '$BOX' wc -l -"
+check_output "wc -- FILE" "2 3 14" "$BOX" wc -- words
+cp words ./-words
+check_output "wc -l -- -words" "2" "$BOX" wc -l -- -words
 check_status "wc missing" 1 "$BOX" wc missing
 
 # touch/chmod/chown.
@@ -415,6 +450,56 @@ else
 fi
 check_output "printf LLONG_MAX" "9223372036854775807" "$BOX" printf '%d' 9223372036854775807
 check_output "printf LLONG_MIN" "-9223372036854775808" "$BOX" printf '%d' -9223372036854775808
+# Regression for issue #159: a failed write or flush prints a diagnostic and exits 1.
+sh -c "'$BOX' printf a >&- 2>printf-closed-err"
+printf_closed_status=$?
+if [ "$printf_closed_status" -eq 1 ] && grep -q 'write error' printf-closed-err; then
+    pass
+else
+    fail "printf closed stdout: status $printf_closed_status, expected 1 and a write error diagnostic"
+fi
+sh -c "'$BOX' printf 'a\n' >&- 2>printf-closed-newline-err"
+printf_closed_newline_status=$?
+if [ "$printf_closed_newline_status" -eq 1 ] &&
+   grep -q 'write error' printf-closed-newline-err; then
+    pass
+else
+    fail "printf closed stdout with newline: status $printf_closed_newline_status, expected 1 and a write error diagnostic"
+fi
+
+# Fill Sloplibc's 4096-byte buffer. The backslash of an unknown escape
+# triggers the flush. A trailing bad format distinguishes immediate error
+# handling from ignoring that write and reporting the later usage error.
+full=$(printf '%04096d' 0)
+"$BOX" printf "${full}\\q%" >&- 2>printf-escape-err
+escape_status=$?
+if [ "$escape_status" -eq 1 ] && grep -q 'write error' printf-escape-err; then
+    pass
+else
+    fail "printf ignored the failed flush at an unknown escape (status $escape_status)"
+fi
+
+# A failed buffered or immediate stdout write is reported exactly once (#288).
+full_output() {
+    name=$1
+    printf 'a' | "$BOX" "$@" >/dev/full 2>write-err
+    status=$?
+    printf '%s: write error\n' "$name" >write-expected
+    if [ "$status" -eq 1 ] && cmp -s write-expected write-err; then
+        pass
+    else
+        fail "$*: /dev/full status $status; stderr: $(cat write-err)"
+    fi
+}
+full_output echo -n a
+full_output echo a
+full_output head
+full_output tail
+full_output wc
+full_output wc words words
+full_output printf 'a\n'
+full_output uname --help
+full_output pwd
 
 # find.
 mkdir -p find-tree/sub
@@ -535,6 +620,9 @@ check_contains "df header" "Filesystem" "$BOX" df
 check_contains "df root" "/" "$BOX" df /
 check_contains "df use percent" "Use%" "$BOX" df /
 check_contains "df -h header" "Size" "$BOX" df -h /
+check_contains "df -h no path human header" "Filesystem           Size" "$BOX" df -h
+check_contains "df -h no path root" "/" "$BOX" df -h
+check_not_contains "df -h no path not 1K" "1K-blocks" "$BOX" df -h
 check_status "df missing path" 1 "$BOX" df no-such-path
 check_status "df unknown option" 2 "$BOX" df -x
 check_status "df reports a write error" 1 sh -c "'$BOX' df / >/dev/full"

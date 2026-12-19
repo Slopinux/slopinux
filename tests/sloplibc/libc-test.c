@@ -16,8 +16,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -25,9 +27,65 @@
 #include "startup.h"
 #include "userdb.h"
 
-#define AT_PAGESZ 6UL
-
 static int failures;
+
+/* Deliberately larger alignment than a page, with a non-rounded .tbss end. */
+_Alignas(8192) static _Thread_local volatile unsigned char tls_image[] = {23, 0, 91};
+static _Thread_local volatile unsigned char tls_zero[37];
+
+static void test_static_tls(void)
+{
+    volatile unsigned long address = (unsigned long)tls_image;
+    /* Even slophello now links errno, so exercise the TLS-free path explicitly. */
+    const struct slop_phdr load = {.type = 1}; /* PT_LOAD only */
+    unsigned long no_tls[] = {AT_PHDR, (unsigned long)&load, AT_PHNUM, 1,
+                              AT_PHENT, sizeof load, 0, 0};
+    int *slot = &errno;
+    unsigned long missing[] = {0, 0};
+    unsigned long wrong_stride[] = {AT_PHDR, getauxval(AT_PHDR), AT_PHNUM, 1,
+                                    AT_PHENT, 1, 0, 0};
+
+    expect(address % 8192 == 0, "static TLS honors large alignment");
+    expect(tls_image[0] == 23 && tls_image[1] == 0 && tls_image[2] == 91,
+           "static TLS copies the initial image");
+    for (size_t i = 0; i < sizeof tls_zero; i++)
+        expect(tls_zero[i] == 0, "static TLS zeroes the remaining bytes");
+    tls_zero[36] = 77;
+    tls_image[0] = 11;
+    expect(*(volatile unsigned char *)address == 11 && tls_zero[36] == 77,
+           "TLS addresses and direct accesses refer to the same writable data");
+    expect(slop_static_tls(NULL) == -1 && slop_static_tls(missing) == -1 &&
+           slop_static_tls(wrong_stride) == -1, "reject missing or invalid program header metadata");
+    expect(slop_static_tls(no_tls) == 0 && &errno == slot && tls_image[0] == 11,
+           "startup without PT_TLS leaves the thread pointer alone");
+}
+
+/* A fork by itself only copies the address space. Install a fresh TLS image
+ * inside the child and compare both slots there, while both mappings live. */
+static void test_errno_tls(void)
+{
+    int *old = &errno;
+    int status;
+    pid_t pid;
+
+    *old = EIO;
+    pid = fork();
+    if (pid == 0) {
+        const char *inherited = strerror(12345);
+        if (errno != EIO || slop_static_tls(slop_auxv) != 0)
+            _exit(1);
+        if (&errno == old || errno != 0)
+            _exit(2);
+        if (close(-1) != -1 || errno != EBADF || *old != EIO)
+            _exit(3);
+        if (strcmp(strerror(54321), "54321") != 0 || strcmp(inherited, "12345") != 0)
+            _exit(4);
+        _exit(0);
+    }
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0, "fresh TLS has a distinct zeroed errno");
+    expect(&errno == old && errno == EIO, "parent keeps its errno after child TLS setup");
+}
 
 /* Host modes for exit/atexit (scripts/tests/libc-test.sh checks stdout and status). */
 static void at_first(void)
@@ -163,6 +221,9 @@ int main(int argc, char **argv, char **envp)
     int env_count = 0;
     int i;
 
+    if (!is_init && argc == 2 && streq(argv[1], "r4-exec-child"))
+        return env_has(envp, "R4_CHILD=ok") && write(1, "exec", 4) == 4 ? 37 : 1;
+
     /* Separate host mode for the script: stderr must be unbuffered, so the formatted
      * text reaches fd 2 before the raw write that follows it. */
     if (!is_init && argc == 2 && streq(argv[1], "slop-stderr-order")) {
@@ -171,6 +232,12 @@ int main(int argc, char **argv, char **envp)
         return write(2, "order\n", 6) == 6 ? 0 : 1;
     }
     /* Separate host modes for process termination (D-016). */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-parallel-exit"))
+        return test_parallel_exit();
+    if (!is_init && argc == 2 && streq(argv[1], "slop-last-thread")) {
+        test_last_thread();
+        return 1;
+    }
     if (!is_init && argc == 2 && streq(argv[1], "slop-exit")) {
         int n;
 
@@ -275,8 +342,16 @@ int main(int argc, char **argv, char **envp)
         }
         expect(found_null, "auxv has an AT_NULL terminator");
         expect(pagesz > 0, "auxv reports a page size");
+        errno = EIO;
+        expect(getauxval(AT_PAGESZ) == pagesz && errno == EIO,
+               "getauxval matches the initial stack and preserves errno");
+        expect(getauxval(~0UL) == 0 && errno == ENOENT, "getauxval missing key");
+        errno = 0;
+        expect(getauxval(0) == 0 && errno == ENOENT, "AT_NULL is not an entry");
     }
 
+    test_static_tls();
+    test_errno_tls();
     expect(pid > 0, "getpid returns a positive pid_t");
     expect(write(1, "", 0) == 0, "write of zero bytes returns 0");
 
@@ -526,12 +601,50 @@ int main(int argc, char **argv, char **envp)
         }
     }
 
+    {
+        int marker;
+        void *out = &marker;
+        errno = EIO;
+        expect(posix_memalign(&out, 0, 1) == EINVAL &&
+               posix_memalign(&out, 4, 1) == EINVAL &&
+               posix_memalign(&out, 24, 0) == EINVAL && out == &marker && errno == EIO,
+               "posix_memalign rejects invalid alignment before zero size");
+        expect(posix_memalign(&out, 64, (size_t)-1) == ENOMEM &&
+               posix_memalign(&out, 1UL << 63, 1) == ENOMEM && out == &marker && errno == EIO,
+               "posix_memalign rejects overflow without changing output or errno");
+        if (env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1"))
+            expect(posix_memalign(&out, 4096, 64UL << 20) == ENOMEM &&
+                   out == &marker && errno == EIO, "posix_memalign limited brk");
+        expect(posix_memalign(&out, 64, 0) == 0 && out == NULL, "posix_memalign zero");
+        for (size_t align = 8; align <= 4096; align *= 2) {
+            void *other = NULL;
+            out = NULL;
+            expect(posix_memalign(&out, align, 73) == 0 && out != NULL &&
+                   (unsigned long)out % align == 0, "posix_memalign odd size");
+            if (out == NULL)
+                continue;
+            memset(out, 0x55, 73);
+            expect(posix_memalign(&other, align, 73) == 0 && other != NULL &&
+                   (unsigned long)other % align == 0, "posix_memalign second block");
+            if (other != NULL)
+                memset(other, 0xaa, 73);
+            free(other);
+            expect(((unsigned char *)out)[0] == 0x55 && ((unsigned char *)out)[72] == 0x55,
+                   "aligned allocations are independent");
+            free(out);
+        }
+    }
+
     libc_test_is_init = is_init;
     libc_test_malloc_limited = !is_init && env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1");
     test_strings();
     test_ctype();
     test_files();
     test_process();
+    test_paths(argv[0]);
+    test_thread();
+    test_keys();
+    test_pthread();
     test_signals();
     test_sockets();
     test_inet();
@@ -546,6 +659,7 @@ int main(int argc, char **argv, char **envp)
     test_time();
     test_printf();
     test_float();
+    test_stdio_threads();
     /* Last: in the limited run these exhaust the heap. Afterwards the debug allocator
      * re-checks the poison of every freed byte on each call, which would make the
      * allocation-heavy tests above take minutes. */

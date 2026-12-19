@@ -78,6 +78,25 @@ int auth_locked(const char *hash)
     return hash == NULL || hash[0] == '\0' || hash[0] == '!' || hash[0] == '*';
 }
 
+const char *auth_account_disabled(const struct spwd *sp)
+{
+    time_t now;
+    long today;
+
+    if (sp == NULL)
+        return "missing shadow entry";
+    now = time(NULL);
+    if (now == (time_t)-1)
+        return "cannot read the clock";
+    today = (long)(now / 86400);
+    if (sp->sp_expire > 0 && today >= sp->sp_expire)
+        return "account expired";
+    if (sp->sp_lstchg > 0 && sp->sp_max >= 0 && sp->sp_inact >= 0 &&
+        today >= sp->sp_lstchg + sp->sp_max + sp->sp_inact)
+        return "password inactive";
+    return NULL;
+}
+
 static int parse_iterations(const char *text, size_t length, unsigned long *value)
 {
     unsigned long result = 0;

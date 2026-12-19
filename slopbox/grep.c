@@ -107,7 +107,7 @@ static int grep_stream(FILE *in, const char *label, const char *display,
             }
             if (options->list_files) {
                 if (puts(display) == EOF) {
-                    box_error("write error");
+                    box_write_error();
                     *error = 1;
                 }
                 free(data);
@@ -119,7 +119,7 @@ static int grep_stream(FILE *in, const char *label, const char *display,
                  fwrite(data + position, 1, end - position, stdout) !=
                      end - position ||
                  fputc('\n', stdout) == EOF)) {
-                box_error("write error");
+                box_write_error();
                 *error = 1;
                 free(data);
                 return 0;
@@ -132,7 +132,7 @@ static int grep_stream(FILE *in, const char *label, const char *display,
     if (options->count) {
         if ((show_name && printf("%s:", display) < 0) ||
             printf("%lu\n", matches) < 0) {
-            box_error("write error");
+            box_write_error();
             *error = 1;
         }
     }
