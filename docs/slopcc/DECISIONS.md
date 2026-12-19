@@ -932,11 +932,15 @@ reserved for the compiler; D-113 explains).*
       If it traps or differs from slopcc, the unit fails. If it gives exactly slopcc's
       output, every differing program must be in the fuzzer's table `KNOWN_GCC_O2`
       (seed, program, what is known), or the unit fails; `codegen_fuzz_selftest.py`
-      checks this. The table lists seed 14 programs 629 and 4570, the two disagreements
-      that 10,000 programs of seed 14 (CI's run) give locally under Rosetta; both
-      programs differ under Rosetta only and agree on native x86_64 with the same GCC
+      checks this. **The table is empty since 2026-12-19:** with `-frounding-math` (choice
+      13) all 10,000 programs of seed 14 agree under Rosetta too, so its two entries were
+      taken out. The check build and the table stay, so that the next disagreement shown
+      not to be slopcc's can be listed by name instead of weakening the comparison for
+      every program. Until then the table listed seed 14 programs 629 and 4570, the two
+      disagreements that 10,000 programs of seed 14 (CI's run) gave locally under Rosetta;
+      both programs differ under Rosetta only and agree on native x86_64 with the same GCC
       16.2.1 (issue #225), so this is an x86 emulator effect, not a confirmed GCC fault,
-      and the entries remain a Rosetta allowance. What is known (GCC 16.2.1; run-time
+      and the entries were a Rosetta allowance. What is known (GCC 16.2.1; run-time
       results from the dev container, x86-64 under Rosetta, and the native x86_64 run):
       - program 629: under Rosetta, removed by `-O1` or `-O2 -fno-inline`, not by
         `-fno-tree-vrp`, `-fno-thread-jumps` or both; the independent review derived the

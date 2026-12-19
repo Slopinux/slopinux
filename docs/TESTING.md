@@ -681,10 +681,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `float` checks these forms with the sign stated in the test). When slopcc and GCC `-O2` differ, the unit is
   built again by GCC `-O0` with the undefined-behaviour sanitizer trapping: if it agrees
   with slopcc in every line and every differing program is in the fuzzer's table of
-  known GCC `-O2` disagreements (seed 14 programs 629 and 4570, a Rosetta-only
-  allowance: both differ under Rosetta and agree on native x86_64 with the same GCC
-  16.2.1), the unit passes and they are printed; any other disagreement fails it
-  (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
+  known GCC `-O2` disagreements (empty since 2026-12-19), the unit passes and they are
+  printed; any other disagreement fails it (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
   checks that rule with scripted results.
 - `make slopcc-float-consts` (part of `make check`; Stage 8 #14e, D-143,
   docs/slopcc/README.md §13) — slopcc's exact floating constant expressions against
