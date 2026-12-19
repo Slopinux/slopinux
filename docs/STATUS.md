@@ -7,14 +7,17 @@ Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
 14b branch merged in: `_Atomic` constraints and conversions, the type-generic
 `__atomic_*` builtins with constant memory orders, `__builtin_thread_pointer`,
 `__builtin_trap` and file-scope `__asm__`; `_Thread_local` needed only tests. PASS in the
-`slopinux-dev:latest` container: `slopcc-sema-test` (800 checks: 114 constraint cases, 44
-valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,616 items
+`slopinux-dev:latest` container: `slopcc-sema-test` (810 checks: 115 constraint cases, 44
+valid programs), `slopcc-sema` (347 runs of 307 sources without diagnostics, 7,620 items
 of the sources and 478 of the cases equal to GCC's, 222 wrong programs rejected by both),
 `slopcc-sema-diff`, `slopcc-sema-fuzz` (12,000 inputs; GCC check of 2,000),
-`slopcc-parse-test` (448), `slopcc-parse` (347 runs, 71,707 types), `slopcc-parse-fuzz`
-(12,000 inputs), `object-deps-test`, `decisions-check`, `-fanalyzer` on the changed
-analysis sources; `slopcc-test` (340) and `slopcc-diff` (343 runs) before the review
-fixes, which do not touch the preprocessor. Not run locally: the full
+`slopcc-parse-test` (450), `slopcc-parse` (347 runs, 71,781 types), `slopcc-parse-fuzz`
+(12,000 inputs), `slopcc-test` (422), `slopcc-diff` (347 runs, 4 objects),
+`slopcc-fuzz`, `object-deps-test` and `decisions-check`, all after 14a's assembly input
+(D-201) came in; `-fanalyzer` on the changed analysis sources before that.
+`-fsyntax-only` and `--dump-types` refuse a `.S` file. `slopcc-sema-fuzz` also found a
+third difference from GCC, an overflow in the condition of `?:` in a constant expression
+(D-113, awaiting the owners). Not run locally: the full
 `make check` and `make run-tests` (CI). Code generation is not part of this branch.
 
 **slopcc parser reads the thread features (branch `stage8-14b-slopcc-parser`, D-200,
