@@ -220,7 +220,8 @@ static int parse_operand(struct as *as, const char *s, const char *e, struct opn
 
         if (reg_operand(as, &p, &op->reg) < 0)
             return -1;
-        p = as_skip_space(p);
+        while (p < e && *p == ' ')
+            p++;
         if (p < e && *p == ':') {
             as_error(as, "only %%fs can be a segment override");
             return -1;
