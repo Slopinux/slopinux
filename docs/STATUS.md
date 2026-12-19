@@ -2766,6 +2766,9 @@ instructions, 8,704,557 bytes, all the same).
 Also PASS there: `slopas-test` (6,600 checks), `slopas-fuzz` (2,000 programs), `slopcc-test`
 (422), `slopcc-diff` (359 runs of 319 sources), `slopcc-sema-test` (812),
 `slopcc-sema-fuzz`, `object-deps-test` and `decisions-check`.
+After the merge of 14c at `ac94fe12`, which brought `main` at `76f6967a`: `slopcc-diff`
+(362 runs of 321 sources, 3,617,768 tokens), `slopcc-test` (422 checks), `slopas-test`
+(6,600), `object-deps-test` and `decisions-check` PASS.
 Not run: `make check`, `make analyze`, `repro-check`, `make run-tests`; libc-test does
 not run in the emulated container for any build; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
