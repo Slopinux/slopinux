@@ -1,5 +1,5 @@
 /*
- * Objects with static storage duration (ir.h): their contents from the analysed
+ * Objects with static or thread storage duration (ir.h): their contents from the analysed
  * initializer (decl->elems, sinit.c), string literals, and the sections they go to.
  *
  * The elements are pieces of the object (bytes of an integer, the units of a string,
@@ -15,6 +15,8 @@
  * Sections: an object whose type is const-qualified (and not volatile) goes to
  * .rodata, every other initialized one to .data, one without nonzero contents to .bss
  * (.rodata when const). String literals go to .rodata, one object per literal.
+ * A thread-local object (D-200) goes to .tdata, the image every thread's copy starts
+ * from, or without nonzero contents to .tbss, const or not.
  * Alignment: cg_object_align() (the type's, or the requested one, and at least 16 for
  * an array of 16 bytes or more).
  */
@@ -70,14 +72,11 @@ static int addr_lvalue(struct cg *g, struct node *e, struct ir_sym **sym, int64_
     switch (e->kind) {
     case N_IDENT:
         d = e->decl;
-        if (d == NULL || !(d->kind == D_FUNC || d->linkage != L_NONE ||
-                           d->duration == SD_STATIC))
+        /* the address of a thread-local object is no address constant (6.6p9; the
+         * analysis refuses it) */
+        if (d == NULL || d->duration == SD_THREAD ||
+            !(d->kind == D_FUNC || d->linkage != L_NONE || d->duration == SD_STATIC))
             break;
-        if (d->kind == D_VAR && d->duration == SD_THREAD) {
-            cg_unsupported(g, e->file, e->line, "_Thread_local objects (no Slopinux "
-                           "source uses them)");
-            return -1;
-        }
         *sym = cg_decl_sym(g, d);
         return *sym != NULL ? 0 : -1;
     case N_STRING:
@@ -491,8 +490,11 @@ struct ir_data *data_object(struct cg *g, struct decl *d, struct ir_sym *sym,
             }
         }
     }
-    data->section = is_const ? SEC_RODATA : nonzero ? SEC_DATA : SEC_BSS;
-    if (data->section == SEC_BSS)
+    if (sym->is_tls)
+        data->section = nonzero ? SEC_TDATA : SEC_TBSS;
+    else
+        data->section = is_const ? SEC_RODATA : nonzero ? SEC_DATA : SEC_BSS;
+    if (data->section == SEC_BSS || data->section == SEC_TBSS)
         data->items = NULL;
     return data;
 }

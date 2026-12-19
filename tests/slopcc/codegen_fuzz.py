@@ -8,7 +8,8 @@ what they compute. The UBSan build of slopcc compiles every translation unit too
 must give the same assembly (no trap in the compiler, deterministic output).
 
 A program is a set of global objects (integers of every type, arrays, a structure with
-bit-fields, pointers), up to eight functions and an entry function that calls them and
+bit-fields, pointers; a quarter of them thread-local, a fifth _Atomic, and some _Atomic
+local objects: D-200, in the one thread these programs have), up to eight functions and an entry function that calls them and
 returns a hash of every global object. Programs are independent: each has its own names
 (prefix pN_); PER_UNIT programs share a translation unit and a binary only to save
 process start-up time (the main function calls each entry and prints its hash).
@@ -25,7 +26,7 @@ How undefined behaviour is avoided (C17 J.2), by construction:
     compound assignments, ++ and -- are statements, and calls of functions that write
     global objects are statements or the whole right operand of an assignment;
   - compound assignments and ++/-- compute in an unsigned type, or are bitwise (a
-    bit-field is only assigned; an unsigned bit-field narrower than int is read as an
+    bit-field and an _Atomic object are only assigned; an unsigned bit-field narrower than int is read as an
     int, its promoted type);
   - loops run a bounded number of times (counters the body does not assign); the call
     graph is acyclic except one recursive function whose depth argument decreases;
@@ -395,6 +396,8 @@ class Prog:
         self.ptrs = []          # (name, type, target expression)
         self.members = []       # (name, type, bitfield width or 0)
         self.funcs = []         # (name, return type, [param types], pure)
+        self.tls = set()        # names of thread-local objects (D-200)
+        self.atomic = set()     # names of _Atomic objects and members
         self.out = []
 
     def g(self, name):
@@ -420,46 +423,66 @@ class Prog:
         for i in range(rng.randint(0, 2)):
             name, t = rng.choice(self.globals)
             self.ptrs.append((self.g("q%d" % i), t, "&" + name))
+        names = [g[0] for g in self.globals] + [a[0] for a in self.arrays] + [self.p + "st"]
+        names += [m for m, _, w in self.members if not w]
+        for name in names:
+            if rng.random() < 0.25 and not name.startswith("m"):
+                self.tls.add(name)
+            if rng.random() < 0.2 and name != self.p + "st":
+                self.atomic.add(name)
+
+    def storage(self, name):
+        return "static _Thread_local" if name in self.tls else "static"
+
+    def quals(self, name):
+        return "_Atomic " if name in self.atomic else ""
 
     def emit_globals(self):
         rng = self.rng
         o = self.out
         o.append("struct %ss {" % self.p)
         for m, t, w in self.members:
-            o.append("    %s %s%s;" % (t, m, " : %d" % w if w else ""))
+            o.append("    %s%s %s%s;" % (self.quals(m), t, m, " : %d" % w if w else ""))
         o.append("};")
         for name, t in self.globals:
             init = " = %s" % const(rng, t) if rng.random() < 0.7 else ""
-            o.append("static %s %s%s;" % (t, name, init))
+            o.append("%s %s%s %s%s;" % (self.storage(name), self.quals(name), t, name, init))
         for name, t, n in self.arrays:
             k = rng.randint(0, n)
             init = " = { %s }" % ", ".join(const(rng, t) for _ in range(k)) if k else ""
-            o.append("static %s %s[%d]%s;" % (t, name, n, init))
+            o.append("%s %s%s %s[%d]%s;" % (self.storage(name), self.quals(name), t, name, n,
+                                           init))
         vals = []
         for m, t, w in self.members:
             vals.append(".%s = %s" % (m, const(rng, t if not w else ("_Bool" if t == "_Bool"
                                                                      else "unsigned char"))))
         rng.shuffle(vals)
-        o.append("static struct %ss %sst = { %s };" % (self.p, self.p, ", ".join(vals[:rng.randint(1, len(vals))])))
-        o.append("static struct %ss *%ssp = &%sst;" % (self.p, self.p, self.p))
+        o.append("%s struct %ss %sst = { %s };" % (self.storage(self.p + "st"), self.p, self.p,
+                                                  ", ".join(vals[:rng.randint(1, len(vals))])))
+        # the address of a thread-local object is no constant: the entry function sets it
+        o.append("static struct %ss *%ssp%s;" % (
+            self.p, self.p, "" if self.p + "st" in self.tls else " = &%sst" % self.p))
         for name, t, target in self.ptrs:
-            o.append("static %s *%s = %s;" % (t, name, target))
+            o.append("%s %s%s *%s%s;" % (self.storage(name), self.quals(target[1:]), t, name,
+                                         "" if target[1:] in self.tls else " = " + target))
 
     # ------------------------------------------------------------ expressions
     def lvalues(self, env):
-        """(text, type, is_bitfield) of objects that may be read or written."""
-        out = [(n, t, False) for n, t in self.globals]
-        out += [(n, t, False) for n, t in env["locals"]]
+        """(text, type, only_assign) of objects that may be read or written; only_assign:
+        a bit-field or an _Atomic object, written only with `=`."""
+        out = [(n, t, n in self.atomic) for n, t in self.globals]
+        out += [(n, t, n in env["atomic"]) for n, t in env["locals"]]
         out += [(n, t, False) for n, t in env["params"]]
         for name, t, size in self.arrays + env["arrays"]:
-            out.append(("%s[IDX & %d]" % (name, size - 1), t, False))
+            out.append(("%s[IDX & %d]" % (name, size - 1), t, name in self.atomic))
         for m, t, w in self.members:
             # an unsigned bit-field narrower than int promotes to int (C17 6.3.1.1p2)
             rt = "int" if w and t == "unsigned" and w < 32 else t
-            out.append(("%sst.%s" % (self.p, m), rt, bool(w)))
-            out.append(("%ssp->%s" % (self.p, m), rt, bool(w)))
-        for name, t, _ in self.ptrs:
-            out.append(("*%s" % name, t, False))
+            only = bool(w) or m in self.atomic
+            out.append(("%sst.%s" % (self.p, m), rt, only))
+            out.append(("%ssp->%s" % (self.p, m), rt, only))
+        for name, t, target in self.ptrs:
+            out.append(("*%s" % name, t, target[1:] in self.atomic))
         return out
 
     def expr(self, env, depth):
@@ -608,8 +631,12 @@ class Prog:
             t = rng.choice(VAR_TYPES)
             name = "l%d" % env["nlocal"]
             env["nlocal"] += 1
-            out.append("%s    %s %s = %s;" % (pad, t, name, self.expr(env, 2)[0]))
+            atomic = rng.random() < 0.15
+            out.append("%s    %s%s %s = %s;" % (pad, "_Atomic " if atomic else "", t, name,
+                                               self.expr(env, 2)[0]))
             env["locals"].append((name, t))
+            if atomic:
+                env["atomic"].add(name)
             for _ in range(rng.randint(1, 3)):
                 self.stmt(env, depth - 1, out, ind + 1)
             env["locals"].pop()
@@ -662,7 +689,7 @@ class Prog:
         pure = rng.random() < 0.4
         env = {"locals": [], "params": [("x%d" % i, t) for i, t in enumerate(params)],
                "arrays": [], "counters": [], "nctr": 0, "nlocal": 0,
-               "pure_funcs": pure_funcs, "procs": [] if pure else procs}
+               "pure_funcs": pure_funcs, "procs": [] if pure else procs, "atomic": set()}
         saved = None
         if pure:
             # a pure function writes no global object, so it may be called in any
@@ -718,6 +745,11 @@ class Prog:
         o.append("{")
         o.append("    unsigned long long h = 0xcbf29ce484222325ull;")
         o.append("    struct %ss copy;" % self.p)
+        if self.p + "st" in self.tls:
+            o.append("    %ssp = &%sst;" % (self.p, self.p))
+        for name, t, target in self.ptrs:
+            if target[1:] in self.tls:
+                o.append("    %s = %s;" % (name, target))
         for name, rt, params, _ in procs[-3:]:
             args = ", ".join(const(rng, t) for t in params)
             o.append("    h = hmix(h, (unsigned long long)%s(%s));" % (name, args))
@@ -946,7 +978,7 @@ class Prog:
         pure = rng.random() < 0.35
         fpure, fprocs, ipure, iprocs = env_lists
         env = {"locals": [], "params": [], "fparams": [], "flocals": [], "arrays": [],
-               "counters": [], "nctr": 0, "nlocal": 0, "fl": True,
+               "counters": [], "nctr": 0, "nlocal": 0, "fl": True, "atomic": set(),
                "pure_funcs": ipure + [f for f in fpure if f[1] not in FRANK],
                "procs": [] if pure else iprocs + [f for f in fprocs if f[1] not in FRANK],
                "fpure": [f for f in fpure if f[1] in FRANK],

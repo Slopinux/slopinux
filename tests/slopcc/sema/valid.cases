@@ -221,3 +221,30 @@ static struct { unsigned b : 2; } m = { 3.5 + 0 };
 enum { N = (int)2.5 };
 static int o = (0.0 / 0.0) != (0.0 / 0.0);
 static int p = __builtin_inff() > 3.4e38f;
+### atomic-pointer-and-void-pointer
+_Atomic int a;
+void *p = &a;
+void f(int c) { _Atomic int *r = p; void *q = c ? p : &a; p = r; (void)(q == r); }
+### atomic-control-and-return
+_Atomic int a;
+int f(void) { for (; a; a = a - 1) if (a) while (!a) ; do { } while (a); return a; }
+### atomic-argument-and-initializer
+int g(int x);
+double d(double x);
+_Atomic unsigned char u;
+int f(void) { int l[2] = { u, g(u) }; return l[0] + (d(u) > 1.0) + u * 2 + (u, u); }
+### atomic-address-constant
+_Atomic int a[2];
+_Atomic int *p = &a[1], *q = a + 1;
+### atomic-selects-the-plain-type
+_Atomic int a;
+int x[_Generic(a, int: 1, _Atomic int: -1)];
+int y[_Generic(&a, int *: -1, _Atomic int *: 1)];
+### thread-local-block-static-and-extern
+void f(void) { static _Thread_local int s = 1; extern _Thread_local int e; s = e; }
+### thread-local-address-at-run-time
+static _Thread_local int t;
+int *f(void) { int *p = &t; return p; }
+### thread-local-initialized-with-static-address
+static int s;
+_Thread_local int *p = &s;
