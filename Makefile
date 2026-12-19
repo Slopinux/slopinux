@@ -47,7 +47,7 @@ LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 # (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
 UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 
-# Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
+# Base Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
 # toolchain's ordinary x86_64 Linux target used freestanding: every crate is
 # #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
 # is called directly so that no compiler driver adds CRT objects or libraries.
@@ -96,6 +96,8 @@ PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
+                        $(OBJ)/sloplibc/arch/x86_64/thread-start.o \
+                        $(OBJ)/sloplibc/arch/x86_64/sigreturn.o \
                         $(OBJ)/sloplibc/src/abort.o \
                         $(OBJ)/sloplibc/src/at.o \
                         $(OBJ)/sloplibc/src/calendar.o \
@@ -128,6 +130,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/memfd.o \
                         $(OBJ)/sloplibc/src/mman.o \
                         $(OBJ)/sloplibc/src/module.o \
+                        $(OBJ)/sloplibc/src/mutex.o \
                         $(OBJ)/sloplibc/src/namespace.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/netutil.o \
@@ -135,12 +138,17 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/paths.o \
+                        $(OBJ)/sloplibc/src/netdb.o \
+                        $(OBJ)/sloplibc/src/pthread.o \
+                        $(OBJ)/sloplibc/src/pthread-attr.o \
                         $(OBJ)/sloplibc/src/random.o \
                         $(OBJ)/sloplibc/src/resolv.o \
                         $(OBJ)/sloplibc/src/resource.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
+                        $(OBJ)/sloplibc/src/static-tls.o \
                         $(OBJ)/sloplibc/src/stat.o \
                         $(OBJ)/sloplibc/src/statfs.o \
                         $(OBJ)/sloplibc/src/stdio.o \
@@ -150,10 +158,13 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/sync.o \
                         $(OBJ)/sloplibc/src/tcpconnect.o \
+                        $(OBJ)/sloplibc/src/thread.o \
+                        $(OBJ)/sloplibc/src/thread-keys.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
-                        $(OBJ)/sloplibc/src/userdb.o
+                        $(OBJ)/sloplibc/src/userdb.o \
+                        $(OBJ)/sloplibc/src/userdb-storage.o
 SLOPLIBC_MALLOC       := $(OBJ)/sloplibc/src/malloc.o
 SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_MALLOC)
 SLOPLIBC_DEBUG_MALLOC := $(OBJ)/sloplibc/src/malloc-debug.o
@@ -247,6 +258,10 @@ SLOPHELLO       := $(BIN)/slophello
 SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
 SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 
+SLOPFETCH       := $(BIN)/slopfetch
+SLOPFETCH_OBJS  := $(OBJ)/slopfetch/main.o $(OBJ)/slopfetch/info.o
+SLOPFETCH_AUDIT := $(BUILD)/.audit-slopfetch
+
 # Stage 3 components: PID 1 and its control client, plus the journal daemon and client.
 SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
                  $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
@@ -313,6 +328,8 @@ SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/netlink.o \
                             $(OBJ)/ubsan/slopnet/dhcpmsg.o $(OBJ)/ubsan/slopnet/dhcp.o \
                             $(OBJ)/ubsan/slopnet/resolvfile.o $(OBJ)/ubsan/slopnet/util.o \
+                            $(OBJ)/ubsan/slopnet/config.o $(OBJ)/ubsan/slopnet/link.o \
+                            $(OBJ)/ubsan/slopnet/addr.o $(OBJ)/ubsan/slopnet/route.o \
                             $(OBJ)/ubsan/tests/slopnet/parser-test.o
 SLOPNET_PARSER_TEST       := $(BIN)/slopnet-parser-test
 SLOPNET_PARSER_TEST_AUDIT := $(BUILD)/.audit-slopnet-parser-test
@@ -340,14 +357,30 @@ SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
 SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 
 # Display workstream (D-123): framebuffer tooling.
+SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o \
+                $(OBJ)/slopgfx/surface.o $(OBJ)/slopgfx/demo.o $(OBJ)/slopgfx/terminal.o \
+                $(OBJ)/slopgfx/keys.o $(OBJ)/slopgfx/pty.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
+                $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \
+                $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/client.o $(SLOPGFX_APPS) \
+                $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
                 $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
-SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o
+SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
+                    $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o $(OBJ)/slopgfx/kms.o \
+                    $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
+                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(SLOPGFX_APPS)
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
+                           $(OBJ)/ubsan/slopgfx/automation.o $(OBJ)/ubsan/slopgfx/slopui.o $(OBJ)/ubsan/slopgfx/kms.o \
+                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_APPS)) \
+                           $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
+                           $(OBJ)/ubsan/slopgfx/scene.o \
+                           $(OBJ)/ubsan/slopgfx/desktop.o \
+                           $(OBJ)/ubsan/slopgfx/channel.o $(OBJ)/ubsan/slopgfx/peer.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
@@ -515,6 +548,9 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-inet.c tests/sloplibc/libc-test-math.c \
                    tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
+                   tests/sloplibc/libc-test-thread.c \
+                   tests/sloplibc/libc-test-keys.c \
+                   tests/sloplibc/libc-test-pthread.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-mman.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
@@ -620,7 +656,7 @@ NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net
 # Display workstream: QEMU's bochs-drm framebuffer driver from the booting kernel.
 GPU_KMODS            := $(BUILD)/kmods-gpu
-GPU_MODULES          := bochs
+GPU_MODULES          := bochs i8042 atkbd evdev psmouse
 GFX_INITRAMFS        := $(BUILD)/gfx-initramfs.cpio
 ROOTFS_GFX           := $(BUILD)/rootfs-gfx
 GFX_CONFIG           := config/slop/services-gfx
@@ -630,12 +666,13 @@ ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
 ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
-.PHONY: all check check-env toolchain-check audit-slophello slophello-test slopnet slopnet-test \
+.PHONY: all check check-env toolchain-check audit-slophello slophello-test \
+        slopfetch slopfetch-test audit-slopfetch slopnet slopnet-test \
         slopnet-parser-test slopnet-unit slopnet-fuzz resolv-test resolv-unit resolv-fuzz \
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test hostcaps-test decisions-check decisions-check-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test hostcaps-test decisions-check decisions-check-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -677,7 +714,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
         slopcc-run-test
 
-all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
+all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPFETCH) $(SLOPFETCH_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
      $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
      $(SLOPGFX_AUDIT) $(SLOPGFX_TEST_AUDIT) $(SLOPNET_AUDIT) \
@@ -773,7 +810,9 @@ CLIPPY_ROOTS += $(2)
 -include $(RUST_DEPS)/$(1).d
 endef
 
-$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
+RUST_ABI_OBJ := $(OBJ)/tests/sloplibc/rust-abi.o
+-include $(RUST_ABI_OBJ:.o=.d)
+$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs,,$(RUST_ABI_OBJ)))
 # The allocator scaling test through Rust's global allocator (D-121), linked against the
 # instrumented allocator object ahead of libsloplibc.a.
 $(eval $(call RUST_PROGRAM,malloc-scale-rust,tests/rust/malloc-scale.rs,,$(OBJ)/malloc-test/malloc.o))
@@ -1147,6 +1186,53 @@ $(RUST_TEST_INITRAMFS): $(RUST_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkc
 
 rust-test-initramfs: $(RUST_TEST_INITRAMFS)
 
+# D-167: upstream Rust is opt-in. Never add this to all, check or a base image.
+.PHONY: rust-std-guest run-test-rust-std
+RUST_SRC_ARCHIVE ?= $(BUILD)/rust-src-1.100.1.tar.xz
+R5_DIR := $(BUILD)/rust-port
+rust-std-guest: $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p "$(R5_DIR)"
+	@$(CC) $(CFLAGS) -c tests/rust/optional-init.c -o "$(R5_DIR)/init.o"
+	@$(CC) $(CFLAGS) -c rust-port/platform.c -o "$(R5_DIR)/platform.o"
+	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/build.py "$(BUILD)" "$(RUST_SRC_ARCHIVE)"
+
+run-test-rust-std: rust-std-guest
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-initramfs.sh "$(R5_DIR)/guest" "$(R5_DIR)/guest.cpio" "$(R5_DIR)/rootfs"
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R5_DIR)/guest.cpio" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (optional Rust std)" BANNER="rust-std: PASS" \
+	    BANNER_WHOLE=1 scripts/run-qemu.sh test
+
+# D-167 R6: opt-in native compiler package, built and tested only when requested.
+.PHONY: rust-native-package rust-native-guest run-test-rust-native
+R6_DIR := $(BUILD)/r6
+R6_SRC_ARCHIVE ?= $(R6_DIR)/rustc-1.100.1-src.tar.xz
+R6_INIT := $(R6_DIR)/native-init
+R6_PACKAGE := $(R6_DIR)/rust-1.100.1-x86_64.slpkg
+R6_INITRAMFS := $(R6_DIR)/rust-native-initramfs.cpio
+RUST_NATIVE_TIMEOUT ?= 600
+
+rust-native-package: $(BUILD)/.audit-spam
+	@RUSTC="$(RUSTC)" $(PYTHON) rust-port/compiler.py "$(BUILD)" "$(R6_SRC_ARCHIVE)"
+
+$(OBJ)/tests/rust/native-init.o: tests/rust/native-init.c
+	@mkdir -p "$(dir $@)"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(R6_INIT): $(OBJ)/tests/rust/native-init.o $(SLOPLIBC_START) $(SLOPLIBC_LIB) scripts/elf-audit.py
+	@mkdir -p "$(R6_DIR)"
+	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $< $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@$(PYTHON) scripts/elf-audit.py --map $@.map $@
+
+rust-native-guest: rust-native-package $(R6_INIT) $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-rust-native-initramfs.py scripts/mkcpio.py
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD="$(BUILD)" PYTHON="$(PYTHON)" \
+	    $(PYTHON) scripts/make-rust-native-initramfs.py
+
+run-test-rust-native: rust-native-guest
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(R6_INITRAMFS)" \
+	    TIMEOUT="$(RUST_NATIVE_TIMEOUT)" QEMU_MEM=2048 LABEL="QEMU boot (native Rust compiler)" \
+	    BANNER="rustc-native: PASS" BANNER_WHOLE=1 scripts/run-qemu.sh test
+
 run-test-rust: $(RUST_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (rust-test)" BANNER="rust-test: PASS" \
@@ -1376,6 +1462,29 @@ $(SLOPHELLO_AUDIT): $(SLOPHELLO)
 audit-slophello: $(SLOPHELLO_AUDIT)
 
 # ---------------------------------------------------------------------------
+# slopfetch: the second test program, a small original system-information tool.
+
+$(OBJ)/slopfetch/%.o: slopfetch/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopfetch-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(SLOPFETCH): $(SLOPFETCH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopfetch.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPFETCH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPFETCH_AUDIT): $(SLOPFETCH)
+	@$(BUILD_STEP) $(LOGS)/audit-slopfetch.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPFETCH).map $(SLOPFETCH)
+	@touch $@
+	@echo "slopfetch: audited"
+
+slopfetch: $(SLOPFETCH_AUDIT)
+audit-slopfetch: $(SLOPFETCH_AUDIT)
+
+# ---------------------------------------------------------------------------
 # Stage 6 #1: ext4 persistence probe (test binary and disk image)
 
 $(OBJ)/tests/stage6/%.o: tests/stage6/%.c
@@ -1503,9 +1612,22 @@ $(LIBC_TEST_AUDIT): $(LIBC_TEST)
 	@touch $@
 	@echo "libc-test: audited"
 
-libc-test-run: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
+THREAD_FAULT := $(BIN)/thread-fault
+$(THREAD_FAULT): $(OBJ)/tests/sloplibc/thread-fault.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=slop_thread_clone,--wrap=free,--wrap=read -o $@ $^
+
+.PHONY: thread-fault-test
+thread-fault-test: $(THREAD_FAULT)
+	@$(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@dir=$$(mktemp -d "$(BUILD)/thread-fault.XXXXXX") || exit 1; \
+	    trap 'rm -rf "$$dir"' EXIT; cd "$$dir" && timeout 10 "$<"
+
+# D-191: each libc-test build has its own measured per-run limit (debug and
+# UBSan-debug are much slower on the D-070 host); RUN_TIMEOUT=N overrides every run.
+libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
+	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
 
 $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
@@ -1955,6 +2077,24 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
+
+.PHONY: gfx-wayland-test gfx-x11-test
+gfx-x11-test: $(SLOPGFX_TEST_AUDIT)
+	@mkdir -p $(GFX_LAB)
+	$(CC) -std=c17 -Wall -Wextra -Werror -x c scripts/tests/gfx_lab/xclient.c.in \
+	    -lxcb -o $(GFX_LAB)/xclient
+	$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST) --x11 $(GFX_LAB)/xclient
+GFX_LAB := $(BUILD)/gfx-lab
+XDG_XML ?= /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+gfx-wayland-test: $(SLOPGFX_TEST_AUDIT)
+	@mkdir -p $(GFX_LAB)
+	wayland-scanner client-header $(XDG_XML) $(GFX_LAB)/xdg.h
+	wayland-scanner private-code $(XDG_XML) $(GFX_LAB)/xdg.c
+	$(CC) -std=c17 -Wall -Wextra -Werror -Wno-unused-parameter -I$(GFX_LAB) \
+	    -x c scripts/tests/gfx_lab/client.c.in $(GFX_LAB)/xdg.c \
+	    -lwayland-client -o $(GFX_LAB)/client
+	$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST) $(GFX_LAB)/client
 
 $(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
 	@mkdir -p $(dir $@)
@@ -2720,7 +2860,7 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 
 run-gfx: $(GFX_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(GFX_INITRAMFS)" \
-	    QEMU_DISPLAY="$(QEMU_DISPLAY)" scripts/run-qemu.sh run
+	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_PS2_ONLY=1 scripts/run-qemu.sh run
 
 run-slopsh: run
 
@@ -2754,6 +2894,7 @@ run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
@@ -2761,6 +2902,7 @@ run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit UBSan)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
@@ -2768,6 +2910,7 @@ run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit reboot)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
@@ -2775,6 +2918,7 @@ run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGTERM)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
@@ -2782,6 +2926,7 @@ run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGINT)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
@@ -2789,6 +2934,7 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit without sloplogd)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 # Drive the actual default boot over its serial console.
@@ -2915,45 +3061,26 @@ run-test-stage6-crash: stage6-root-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
-# Every QEMU suite. Fails if any suite fails; new suites are added here.
-run-tests:
-	@$(MAKE) --no-print-directory run-test
-	@$(MAKE) --no-print-directory run-test-libc
-	@$(MAKE) --no-print-directory run-test-libc-ubsan
-	@$(MAKE) --no-print-directory run-test-slopinit
-	@$(MAKE) --no-print-directory run-test-slopinit-reboot
-	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
-	@$(MAKE) --no-print-directory run-test-slopinit-sigint
-	@$(MAKE) --no-print-directory run-test-slopinit-nolog
-	@$(MAKE) --no-print-directory run-test-slopsh
-	@$(MAKE) --no-print-directory run-test-vga
-	@$(MAKE) --no-print-directory run-test-vga-shell
-	@$(MAKE) --no-print-directory run-test-gfx
-	@$(MAKE) --no-print-directory run-test-login
-	@$(MAKE) --no-print-directory run-test-slopnet
-	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
-	@$(MAKE) --no-print-directory run-test-stage6-disk
-	@$(MAKE) --no-print-directory run-test-stage6-system
-	@$(MAKE) --no-print-directory run-test-stage6-crash
-	@$(MAKE) --no-print-directory run-test-userdb-recovery
-	@$(MAKE) --no-print-directory run-test-rust
-	@$(MAKE) --no-print-directory run-test-spam-unit
-	@$(MAKE) --no-print-directory run-test-spam-core
-	@$(MAKE) --no-print-directory run-test-spam-sandbox
-	@$(MAKE) --no-print-directory run-test-spam-build
-	@$(MAKE) --no-print-directory run-test-spam-repo
-	@$(MAKE) --no-print-directory run-test-spam-http
-	@$(MAKE) --no-print-directory run-test-spam-https
-	@$(MAKE) --no-print-directory run-test-spam-publish
-	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
-	@$(MAKE) --no-print-directory run-test-login-ubsan
-	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
+# Every QEMU suite. Fails if any suite fails; new suites are added here. The suites are
+# prerequisites, so `make -j4 run-tests` boots several guests at a time (D-189).
+run-tests: run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
+           run-test-slopinit-reboot run-test-slopinit-sigterm run-test-slopinit-sigint \
+           run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell \
+           run-test-gfx run-test-login run-test-slopnet run-test-slopnet-dhcp \
+           run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
+           run-test-userdb-recovery run-test-rust run-test-spam-unit run-test-spam-core \
+           run-test-spam-sandbox run-test-spam-build run-test-spam-repo \
+           run-test-spam-http run-test-spam-https run-test-spam-publish \
+           run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan
 
 # ---------------------------------------------------------------------------
 # Tests
 
 slophello-test: $(SLOPHELLO)
 	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
+
+slopfetch-test: $(SLOPFETCH_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopfetch-test.py
 
 initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS) $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
@@ -3010,6 +3137,11 @@ mkcpio-test:
 # (a dry run against an empty build directory; the gfx image once missed getty).
 initramfs-deps-test:
 	@$(PYTHON) scripts/tests/initramfs-deps-test.py "$(MAKE)"
+
+# Every C and assembly object's dependency file must be read, or a header change
+# leaves the object stale (make's own database and a dry run; builds nothing).
+object-deps-test:
+	@$(PYTHON) scripts/tests/object-deps-test.py "$(MAKE)"
 
 # The guard that keeps "refused without privilege" cases off a privileged host (#84).
 hostcaps-test:
@@ -3162,14 +3294,23 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
-check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
+.PHONY: rust-linker-test
+rust-linker-test: $(SLOPHELLO_AUDIT)
+	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
+	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
+
+# Every suite may run beside the others (make -j4 check, D-189), except those after the
+# first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
+# job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
+# example 1.4 to 2.0 s). Add new suites before the first .WAIT.
+check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        malloc-test-run \
-       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
+       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopgfx-test-run slopgfx-test-ubsan-run \
-       slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
+       slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
        slopuser-test-ubsan-run slopuser-auth-test-run passwd-test-run \
@@ -3178,11 +3319,12 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-initramfs spam-https-initramfs spam-http-run spam-http-repo-run spam-https-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
+       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
        spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-       slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources
+       slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
+       .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
@@ -3200,8 +3342,8 @@ clean:
 
 # Header dependencies generated by -MMD.
 -include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_MALLOC:.o=.d) \
-         $(SLOPLIBC_START:.o=.d) $(SLOPHELLO_OBJ:.o=.d) \
-         $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) \
+         $(SLOPLIBC_START:.o=.d) $(SLOPHELLO_OBJ:.o=.d) $(SLOPFETCH_OBJS:.o=.d) \
+         $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) $(OBJ)/tests/sloplibc/thread-fault.d \
          $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d) \
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
@@ -3210,6 +3352,7 @@ clean:
          $(MALLOC_TEST_IMPLS:.o=.d) $(MALLOC_TEST_OBJS:.o=.d)
 
 -include $(SLOPGFX_OBJS:.o=.d) $(SLOPGFX_TEST_OBJ:.o=.d)
+-include $(SLOPGFX_UBSAN_OBJS:.o=.d) $(SLOPGFX_TEST_UBSAN_OBJS:.o=.d)
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \
@@ -3244,4 +3387,8 @@ clean:
 -include $(SLOPCC_OBJS:.o=.d) $(SLOPCC_UBSAN_OBJS:.o=.d) $(SLOPCC_PP_FUZZ_OBJS:.o=.d) \
          $(SLOPCC_PARSE_FUZZ_OBJS:.o=.d) $(SLOPCC_SEMA_FUZZ_OBJS:.o=.d)
 
--include $(SLOPNET_OBJS:.o=.d)
+-include $(SLOPNET_OBJS:.o=.d) $(SLOPNET_PARSER_TEST_OBJS:.o=.d) $(RESOLV_TEST_OBJ:.o=.d)
+
+# make object-deps-test fails for a C or assembly object whose .d file is not read here.
+-include $(STAGE6_JOURNAL_RECORD_OBJ:.o=.d) $(STAGE6_CRASH_WRITER_OBJ:.o=.d) \
+         $(SANDBOX_PROBE_OBJ:.o=.d) $(OBJ)/tests/rust/native-init.d

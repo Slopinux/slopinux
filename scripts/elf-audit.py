@@ -225,7 +225,9 @@ def check_map(ctx):
             ))
             continue
         try:
-            resolved.relative_to(BUILD_DIR)
+            parts = resolved.relative_to(BUILD_DIR).parts
+            if not ctx.get("rust_std_guest") and ("rust-port" in parts or "r6" in parts):
+                findings.append(("E_MAP_FOREIGN", f"optional Rust input in base: {entry}"))
         except ValueError:
             name = rust_runtime_name(resolved, runtime_dir)
             if name is not None:
@@ -571,10 +573,13 @@ def main(argv):
         help="the Rust toolchain's sysroot (rustc --print sysroot); its core, alloc "
              "and compiler_builtins libraries are then accepted as linker inputs",
     )
+    parser.add_argument("--rust-std-guest", action="store_true", help="audit the R5 guest only")
     parser.add_argument("binary", help="ELF file to audit")
     args = parser.parse_args(argv)
 
     binary = Path(args.binary)
+    if args.rust_std_guest and binary.resolve().parts[-2:] != ("rust-port", "guest"):
+        parser.error("--rust-std-guest requires rust-port/guest")
     if not binary.is_file():
         print(f"elf-audit: binary not found: {binary}", file=sys.stderr)
         return 2
@@ -584,6 +589,7 @@ def main(argv):
         "binary": binary,
         "map_path": Path(args.map).resolve(),
         "rust_sysroot": args.rust_sysroot,
+        "rust_std_guest": args.rust_std_guest,
     }
 
     for name, check in CHECKS:

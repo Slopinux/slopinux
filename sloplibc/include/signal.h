@@ -1,12 +1,15 @@
 #ifndef SLOP_SIGNAL_H
 #define SLOP_SIGNAL_H
 
+#include <stddef.h>
 #include <sys/types.h>
 
 /*
  * Signals and the kernel signal mask (signal(7), sigprocmask(2)). Slopinux components
- * that need events use signalfd(2) and poll(2) instead of asynchronous handlers, so
- * sigaction() only sets or reads the dispositions SIG_DFL and SIG_IGN (D-030).
+ * that need events prefer signalfd(2) and poll(2). Asynchronous handlers
+ * must only use async-signal-safe operations. fork() is not async-signal-safe
+ * here: it takes the heap lock and other internal libc locks. POSIX listed it
+ * as async-signal-safe until the 2024 edition.
  */
 
 typedef struct {
@@ -66,20 +69,43 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
  * they stay pending. Returns 0, or -1 with errno set (EINVAL for a NULL set). */
 int sigpending(sigset_t *set);
 
-/*
- * Signal dispositions (sigaction(2)). Only sa_handler SIG_DFL or SIG_IGN with an empty
- * sa_flags can be installed; a function handler is refused with EINVAL because
- * Slopinux has no asynchronous handlers (use signalfd). sa_mask is ignored for
- * SIG_DFL/SIG_IGN. `act` may be NULL to read the current disposition into `oldact`.
- * Returns 0, or -1 with errno set (EINVAL also for SIGKILL/SIGSTOP or a bad number).
- */
+#define SA_SIGINFO  4
+#define SA_ONSTACK  0x08000000
+#define SA_RESTART  0x10000000
+#define SS_ONSTACK 1
+#define SS_DISABLE 2
+#define MINSIGSTKSZ 2048
+#define SIGSTKSZ 65536
+
+typedef int sig_atomic_t;
+typedef struct {
+    void *ss_sp;
+    int ss_flags;
+    size_t ss_size;
+} stack_t;
+
+/* Linux x86_64: only the fault address and sender fields are exposed. */
+typedef struct {
+    int si_signo, si_errno, si_code;
+    union {
+        void *si_addr;
+        struct { pid_t si_pid; uid_t si_uid; };
+        unsigned char reserved[112];
+    };
+} siginfo_t;
+
 struct sigaction {
-    void (*sa_handler)(int);
+    union {
+        void (*sa_handler)(int);
+        void (*sa_sigaction)(int, siginfo_t *, void *);
+    };
     sigset_t sa_mask;
     int sa_flags;
 };
 
 int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact);
+int sigaltstack(const stack_t *stack, stack_t *old);
+int raise(int sig);
 
 /* Send `sig` to a process or process group (kill(2)). */
 int kill(pid_t pid, int sig);

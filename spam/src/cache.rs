@@ -153,7 +153,7 @@ impl Cache {
             return Ok(Vec::new());
         };
         let mut removed = Vec::new();
-        for file in dir.children()? {
+        for file in dir.children(&self.path)? {
             if repos::leftover(&file) {
                 repos::remove_leftover(dir, &file, &self.path, self.policy, repair, hook)?;
                 removed.push(format!("{}/{}", DIRECTORY, file));
