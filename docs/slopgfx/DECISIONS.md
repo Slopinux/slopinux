@@ -6,6 +6,19 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-202 — Terminal bitmaps and full-cell graphics
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-201.
+- **Problem:** a scaled 5×7 glyph leaves two blank pixels on the right and
+  bottom of its 12×16 terminal cell. These gaps break lines and progress bars.
+- **Choice:** use original 5×7 bitmaps for Latin-1, Polish letters and arrows.
+  Draw box strokes and Block Elements directly across the full cell, in
+  foreground colour over the existing background. Eighth-width blocks round
+  to the nearest pixel; shades use a repeating 2×2 pattern. Keep one code
+  point per cell and `?` for unsupported glyphs, including mixed-weight lines.
+- **Why:** characters remain editable, scrollable and reflowable using the
+  same grid. No separate graphics layer, font file or wire format change.
+
 ## D-201 — Terminal UTF-8 output and bounded line reflow
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-186.

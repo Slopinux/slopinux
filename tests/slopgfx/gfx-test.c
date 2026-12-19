@@ -840,6 +840,72 @@ static void test_resize(void)
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
 
+static void test_terminal_font(void)
+{
+    uint32_t pixels[2*CELL_H][3*CELL_W];
+    struct gfx_surface s = {(unsigned char *)pixels, 3*CELL_W, 2*CELL_H,
+                            sizeof pixels[0], 32, {16,8}, {8,8}, {0,8}};
+    uint32_t fallback[2*CELL_H][3*CELL_W];
+    gfx_fill(&s, 0);
+    term_glyph(&s, '?', 0, 0, 1);
+    memcpy(fallback, pixels, sizeof pixels);
+    int ok = 1;
+    for (unsigned ch = 0xa1; ch <= 0xff; ch++) {
+        gfx_fill(&s, 0);
+        term_glyph(&s, ch, 0, 0, 1);
+        unsigned ink = 0;
+        for (unsigned y = 0; y < CELL_H; y++)
+            for (unsigned x = 0; x < CELL_W; x++)
+                ink += pixels[y][x];
+        if (!ink || !memcmp(fallback, pixels, sizeof pixels))
+            ok = 0;
+    }
+    check(ok, "all 95 visible Latin-1 supplement cells have ink distinct from fallback");
+    gfx_fill(&s, 0);
+    term_glyph(&s, 0x100, 0, 0, 1);
+    term_glyph(&s, 0xa0, CELL_W, 0, 1);
+    check(!memcmp(fallback, pixels, sizeof pixels), "unassigned font slots use ? and NBSP stays blank");
+    gfx_fill(&s, 0);
+    term_glyph(&s, u'←', 0, 0, 1);
+    term_glyph(&s, u'→', CELL_W, 0, 1);
+    term_glyph(&s, u'é', 2*CELL_W, 0, 1);
+    check(pixels[4][2] && !pixels[4][6] && !pixels[4][14] && pixels[4][18] &&
+          pixels[0][30] && pixels[2][28] && !pixels[4][28] && pixels[8][24],
+          "arrows point in opposite directions and acute accent clears the letter");
+    gfx_fill(&s, 0);
+    term_glyph(&s, u'┌', 0, 0, 1);
+    term_glyph(&s, u'─', CELL_W, 0, 1);
+    term_glyph(&s, u'┐', 2*CELL_W, 0, 1);
+    term_glyph(&s, u'│', 0, CELL_H, 1);
+    ok = 1;
+    for (unsigned x = 5; x < 31; x++)
+        ok &= pixels[7][x] && pixels[8][x] && !pixels[6][x];
+    for (unsigned y = 7; y < s.height; y++)
+        ok &= pixels[y][5] && pixels[y][6] && !pixels[y][4];
+    check(ok, "box strokes cross both cell seams without gaps");
+    gfx_fill(&s, 0);
+    term_glyph(&s, u'╔', 0, 0, 1);
+    term_glyph(&s, u'═', CELL_W, 0, 1);
+    term_glyph(&s, u'╋', 2*CELL_W, 0, 1);
+    check(pixels[5][3] && pixels[9][7] && !pixels[8][6] && pixels[5][12] &&
+          pixels[9][11] && pixels[6][24] && pixels[9][35] && !pixels[10][35],
+          "double corner rails remain separate and heavy strokes are four pixels wide");
+    gfx_fill(&s, 0);
+    for (unsigned i = 0; i < 3; i++)
+        term_glyph(&s, 0x2591+i, i*CELL_W, 0, 1);
+    unsigned ink[3] = {0};
+    for (unsigned y = 0; y < CELL_H; y++)
+        for (unsigned x = 0; x < s.width; x++)
+            ink[x/CELL_W] += pixels[y][x];
+    check(ink[0] == 48 && ink[1] == 96 && ink[2] == 144, "quarter, half and three-quarter shading");
+    term_glyph(&s, u'▂', 0, CELL_H, 1);
+    term_glyph(&s, u'▚', CELL_W, CELL_H, 1);
+    term_glyph(&s, u'█', s.width-1, s.height-1, 1);
+    check(!pixels[27][0] && pixels[28][0] && pixels[16][12] && !pixels[16][18] &&
+          !pixels[31][12] && pixels[31][18] && pixels[31][35] && !pixels[31][34],
+          "fractional blocks, diagonal quadrants and clipped full block");
+}
+
 static void test_terminal(void)
 {
     static struct terminal t;
@@ -1382,6 +1448,7 @@ int main(int argc, char **argv)
     test_grants();
     test_scanout();
     test_surface();
+    test_terminal_font();
     test_terminal();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");

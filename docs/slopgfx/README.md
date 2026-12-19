@@ -125,9 +125,15 @@ separate PTYs. Use left Alt-Tab to switch between them.
 - US keyboard, Shift, Ctrl, arrows, Home/End, Insert/Delete, Tab and
   Backspace. Shift-Page Up and Shift-Page Down browse up to 256 lines.
   Typing returns to live output. Desktop shortcuts remain reserved.
-- UTF-8 output with printable ASCII and precomposed Polish letters
-  (`ĄĆĘŁŃÓŚŹŻ ąćęłńóśźż`). Other characters use one `?` cell each;
-  no combining marks or double-width layout. Hold right Alt (AltGr) with
+- UTF-8 output with printable ASCII, Latin-1 Supplement (U+00A0–00FF),
+  precomposed Polish letters and `← ↑ → ↓ ↔ ↕`. A non-breaking space
+  occupies a blank cell; a soft hyphen is visible.
+- Single-weight light, heavy and double box lines, corners and junctions
+  (`┌─┐`, `┏━┓`, `╔═╗`) join across cell edges. All 32 Block Elements
+  (U+2580–259F) are available, including `▁▂▃▄▅▆▇█` and `░▒▓`.
+  Unsupported characters use one `?` cell each; no combining marks or
+  double-width layout.
+- Hold right Alt (AltGr) with
   `a c e l n o s x z` for `ą ć ę ł ń ó ś ź ż`. Add Shift for capitals.
   For example, type `echo Łódź` and press Enter. Left Alt remains reserved
   for desktop shortcuts.

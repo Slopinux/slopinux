@@ -1076,6 +1076,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   640 pixels with a script grant, window limits, menu input and slot reuse.
   Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
   soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
+  Font checks distinguish each visible Latin-1 cell from the fallback and
+  measure box joins, stroke widths, shading density and clipped blocks.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
@@ -1108,7 +1110,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   slots with PTYs and verify shell output survives a refused seventh launch.
   Read a UTF-8 file in a 29-column PTY and check the wrapped `Ł2` pixels
   before and after maximising the terminal. Send Shift+right Alt+L and
-  check the shell echoes `Ł` in its output.
+  check the shell echoes `Ł` in its output. Check that the top stroke of
+  `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
   G6 runs `slopui` from Slopsh against the partially covered counter and

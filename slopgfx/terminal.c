@@ -2,7 +2,6 @@
 #include <string.h>
 
 #include "terminal.h"
-#include "font.h"
 
 enum { TEXT, ESC, CSI, SKIP, STRING, STRING_ESC };
 static const uint32_t colors[] = {
@@ -260,34 +259,6 @@ void term_feed(struct terminal *t, const unsigned char *data, size_t size)
     }
 }
 
-/* Original single-cell extensions, in the same row format as the ASCII font. */
-static const struct { uint16_t ch; unsigned char rows[7]; } extra[] = {
-    {u'Ą', {14,17,17,31,17,17,3}}, {u'ą', {0,14,1,15,17,15,3}},
-    {u'Ć', {2,4,15,16,16,15,0}},   {u'ć', {2,4,0,14,16,14,0}},
-    {u'Ę', {31,16,30,16,16,31,6}}, {u'ę', {0,14,17,31,16,14,6}},
-    {u'Ł', {16,18,28,24,16,31,0}}, {u'ł', {12,4,6,12,4,14,0}},
-    {u'Ń', {2,4,17,25,21,19,17}},  {u'ń', {2,4,0,30,17,17,0}},
-    {u'Ó', {2,4,14,17,17,14,0}},   {u'ó', {2,4,0,14,17,14,0}},
-    {u'Ś', {2,4,15,16,14,1,30}},   {u'ś', {2,4,0,7,12,3,14}},
-    {u'Ź', {2,4,31,2,4,8,31}},     {u'ź', {2,4,0,15,2,4,15}},
-    {u'Ż', {4,0,31,2,4,8,31}},     {u'ż', {4,0,0,15,2,4,15}},
-};
-
-static void draw_cell(struct gfx_surface *s, struct cell cell, unsigned x, unsigned y)
-{
-    if (cell.ch > 126)
-        for (unsigned i = 0; i < sizeof extra / sizeof extra[0]; i++)
-            if (extra[i].ch == cell.ch) {
-                struct gfx_font font = gfx_font_5x7;
-                font.first = 0;
-                font.count = 1;
-                font.rows = extra[i].rows;
-                gfx_draw_glyph(s, &font, 0, x, y, colors[cell.fg], 2);
-                return;
-            }
-    gfx_draw_glyph(s, &gfx_font_5x7, cell.ch > 126 ? '?' : cell.ch, x, y, colors[cell.fg], 2);
-}
-
 void term_draw(const struct terminal *t, struct gfx_surface *s)
 {
     gfx_fill(s, colors[0]);
@@ -300,7 +271,7 @@ void term_draw(const struct terminal *t, struct gfx_surface *s)
             if (cell.bg)
                 gfx_fill_rect(s, px, py, CELL_W, CELL_H, colors[cell.bg]);
             if (cell.ch && cell.ch != ' ')
-                draw_cell(s, cell, px, py);
+                term_glyph(s, cell.ch, px, py, colors[cell.fg]);
         }
     if (!t->hidden && !t->offset && t->cols)
         gfx_fill_rect(s, PAD+min(t->x,t->cols-1)*CELL_W, PAD+t->y*CELL_H+14,

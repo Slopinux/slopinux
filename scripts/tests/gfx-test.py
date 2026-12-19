@@ -510,7 +510,8 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
     key("esc")
     finish(0)
-    console.type(b"echo " + b"4"*29 + "Ł2".encode() + b" >/gfxtext; chmod 644 /gfxtext\n")
+    console.type(b"echo " + b"4"*29 + "Ł2".encode() + b" >/gfxtext; echo " +
+                 "┌─┐".encode() + b" >>/gfxtext; chmod 644 /gfxtext\n")
     start_clients(b" counter terminal")
     check("terminal shares a desktop with a counter",
           snapshot(COUNTER, [(x-45, y+20, (16, 24, 39)), (x-270, y-24, blue)]))
@@ -527,6 +528,14 @@ def desktop_test(console, qmp, width, height):
     key("alt", "f10")
     check("maximise rejoins the wrapped Polish output",
           terminal_output(6, 76, "4"*29 + "Ł2"))
+    qmp.screendump(COUNTER)
+    ok, stride, _, pixels = ppm_pixels(COUNTER)
+    def joined(row):
+        start = 3*((76+row*16+8)*stride+6)
+        return (pixels[start+3*5:start+3*31] == bytes((219, 234, 254))*26 and
+                pixels[start+3*4:start+3*5] == bytes((16, 24, 39)) and
+                pixels[start+3*31:start+3*32] == bytes((16, 24, 39)))
+    check("box drawing joins both cell boundaries", ok and any(joined(row) for row in range(12)))
     type_keys(*"echo ")
     key("shift", "alt_r", "l")
     time.sleep(0.06)
