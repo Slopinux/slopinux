@@ -243,6 +243,8 @@ int files_frame(struct gfx_surface *s, struct message m, unsigned *state)
         first = selected;
     if (selected >= first+rows)
         first = selected-rows+1;
+    /* Hit testing used the previous frame. Draw the new directory's state. */
+    up.enabled = !!path[1];
     gfx_fill(s, 0x192640);
     ui_draw_button(s, &up);
     ui_draw_button(s, &refresh);
