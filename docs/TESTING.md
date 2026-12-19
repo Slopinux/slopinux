@@ -1128,6 +1128,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
+  Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
+  selection pixels, cut/paste, replacement and read-only rejection. Host
+  tests cover editing at capacity, malformed UTF-8 and field packets.
   Check Counter focus borders and disabled-button skipping using Tab,
   Space, Shift+Tab and Enter. G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
   clicks and read the committed label and value. Verify read-only denial

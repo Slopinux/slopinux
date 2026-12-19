@@ -650,6 +650,33 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
     key("esc")
     finish(0)
+    start_clients(b" --control 1 'slopsh /etc/slop/fields.sl' fields", 1)
+    check("script writes and reads Polish text in both fields without moving focus",
+          console.wait_for("second=Miasto: Łódź".encode(), 6) and
+          snapshot(COUNTER, [(x-106, y-34, green), (x-162, y-42, green)]))
+    key("ctrl", "a")
+    key("ctrl", "x")
+    check("cut removes the selected first line",
+          snapshot(COUNTER, [(x-154, y-34, green)]))
+    key("tab")
+    key("ctrl", "a")
+    key("ctrl", "v")
+    check("paste replaces the second line with four Polish cells",
+          snapshot(COUNTER, [(x-106, y+28, green), (x-162, y+20, green)]))
+    key("shift", "left")
+    check("Shift+Left selects the last cell",
+          snapshot(COUNTER, [(x-118, y+28, green), (x-108, y+43, (36,84,160))]))
+    key("a")
+    check("typing replaces selection", snapshot(COUNTER, [(x-106, y+28, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 1 'slopui inspect; slopui set fields/main/first oops; "
+                  b"echo write=$?' fields", 1)
+    check("read-only Text Fields grant rejects writes",
+          console.wait_for(b"fields/main/second role=text generation=1 actions=none", 5) and
+          console.wait_for(b"slopui: denied", 3) and console.wait_for(b"write=1", 3))
+    key("esc")
+    finish(0)
     start_clients(b" --control 1 'slopsh /etc/slop/counter.sl' counter", 1)
     check("file script pauses, changes language and reads translated button",
           console.wait_for(b"translated=+ Dodaj", 5))

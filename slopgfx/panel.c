@@ -91,7 +91,7 @@ void desktop_compose(struct desktop *d)
         else if (i == MENU_VT)
             gfx_fill_rect(&s, x+10, y, MENU_W-20, 1, 0x354e6b);
         text(&s, x+16, y+13, name, 2);
-        if (i >= MENU_VT || i == APP_COUNT)
+        if (i >= MENU_VT || &catalogue[i-1] == app_find("terminal"))
             text(&s, x+216, y+16, i == MENU_VT ? "F2" : i == MENU_EXIT ? "Esc" : "Alt+T", 1);
     }
 }

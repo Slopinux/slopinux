@@ -24,6 +24,7 @@
 #include "terminal.h"
 #include "viewer.h"
 #include "widgets.h"
+#include "fields.h"
 
 static int failures;
 static int checks;
@@ -1401,6 +1402,64 @@ static void test_scanout(void)
     check(!close(fds[0]) && !close(fds[1]), "close flip fixtures");
 }
 
+static void edit(struct fields *f, unsigned code, unsigned mods)
+{
+    fields_event(f, (struct message){FIELD_KEY,1,code,mods});
+}
+
+static void test_fields(void)
+{
+    struct fields f = {0};
+    uint16_t line[TEXT_LIMIT+1];
+    check(!field_decode(line, "Łódź") && field_valid(line) && line[0] == 0x141 &&
+          line[3] == 0x17a && !line[4], "field decodes Polish text as four cells");
+    fields_set(&f, 0, line);
+    edit(&f, 105, LEFT_SHIFT);
+    edit(&f, 45, LEFT_CTRL);
+    check(f.cursor[0] == 3 && !f.text.line[0][3] && f.clip[0] == 0x17a,
+          "cut one selected cell without splitting UTF-8");
+    edit(&f, 15, 0);
+    edit(&f, 47, RIGHT_CTRL);
+    edit(&f, 38, ALTGR);
+    check(f.text.line[1][0] == 0x17a && f.text.line[1][1] == 0x142 &&
+          f.cursor[1] == 2, "paste between fields and type AltGr+L");
+    edit(&f, 102, LEFT_SHIFT);
+    edit(&f, 46, LEFT_CTRL);
+    edit(&f, 30, 0);
+    check(f.text.line[1][0] == 'a' && !f.text.line[1][1] && f.clip[1] == 0x142,
+          "Shift+Home selects both cells and typing replaces them");
+    for (unsigned i = 1; i < TEXT_LIMIT; i++)
+        edit(&f, 48, 0);
+    edit(&f, 105, LEFT_SHIFT);
+    edit(&f, 47, LEFT_CTRL);
+    check(f.cursor[1] == TEXT_LIMIT-1 && f.anchor[1] == TEXT_LIMIT &&
+          f.text.line[1][TEXT_LIMIT-1] == 'b' && field_valid(f.text.line[1]),
+          "oversize paste preserves text and selection");
+    edit(&f, 111, 0);
+    edit(&f, 14, 0);
+    check(!f.text.line[1][TEXT_LIMIT-2] && field_valid(f.text.line[1]),
+          "Delete and Backspace clear removed cells");
+    check(field_decode(line, "a\nb") && field_decode(line, "\xc0\xaf") &&
+          field_decode(line, "\xc5") && field_decode(line, "😀") &&
+          field_decode(line, "01234567890123456789012345678901234567890123456789012345678901234"),
+          "reject controls, malformed UTF-8, unsupported scalars and overlong text");
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "field channel");
+        return;
+    }
+    struct message m = {FIELD_COMMIT,1,0,0};
+    struct field_text result;
+    check(!channel_write(pair[0], m, &f.text) &&
+          !channel_receive(pair[1], &m, MSG_DONTWAIT, &result) &&
+          !memcmp(&result, &f.text, sizeof result), "field commit carries both lines atomically");
+    f.text.line[0][TEXT_LIMIT] = 'x';
+    check(!channel_write(pair[0], m, &f.text) &&
+          channel_receive(pair[1], &m, MSG_DONTWAIT, &result) < 0 &&
+          channel_send(pair[0], m) < 0, "reject nonzero tail and missing field payload");
+    check(!close(pair[0]) && !close(pair[1]), "close field sockets");
+}
+
 static void test_grants(void)
 {
     struct session session;
@@ -1773,6 +1832,7 @@ int main(int argc, char **argv)
     test_channel();
     test_apps();
     test_grants();
+    test_fields();
     test_scanout();
     test_surface();
     test_terminal_font();

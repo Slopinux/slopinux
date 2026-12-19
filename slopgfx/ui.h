@@ -9,6 +9,7 @@ struct automation {
     struct peer *target;
     int64_t expires, deadline;
     struct message request;
+    struct field_text text;
     uint32_t sent, before;
 };
 

@@ -2,12 +2,14 @@
 
 #include "app.h"
 #include "terminal.h"
+#include "fields.h"
 
 const struct application catalogue[APP_COUNT] = {
     {"counter", "Counter", counter_frame},
     {"palette", "Palette", palette_frame},
     {"bars", "Color Bars", demo_frame},
     {"terminal", "Slopsh", terminal_frame},
+    {"fields", "Text Fields", fields_frame},
 };
 
 const struct session default_session = {.apps = {&catalogue[0], &catalogue[0]}};
@@ -47,7 +49,8 @@ int session_parse(struct session *session, int count, char **names)
         if (!result.apps[i])
             return -1;
     }
-    if (result.target && result.apps[result.target-1] != app_find("counter"))
+    if (result.target && result.apps[result.target-1] != app_find("counter") &&
+        result.apps[result.target-1] != app_find("fields"))
         return -1;
     *session = result;
     return 0;

@@ -141,11 +141,12 @@ validation and exit. On CONFIGURE, PRESS or ACTIVATE the app updates its
 own state and redraws the entire free slot. The next frame may use a
 different slot, so clients cannot assume any prior contents.
 
-Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
+Packets start with six little-endian 32-bit words on x86_64: byte length,
 opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
 serial and two arguments. Truncated, oversized, ancillary or out-of-state
 packets disconnect that client. The internal profile is deliberately narrower
-than the proposed public v1.
+than the proposed public v1. Packets are exactly 24 bytes except the
+fixed-size text operations below (D-210).
 
 1. Client sends HELLO (1, arguments 3/3); server sends CONFIGURE (2, width
    and height, initially 356×182 except a single terminal, up to 968×392),
@@ -205,7 +206,7 @@ ASCII with Polish letters, Latin-1 and arrows. Supported Latin base/mark
 pairs compose in place before automatic wrap. Box strokes and block graphics
 use the full 12×16 cell, including the space between text glyphs.
 
-### G6 private Counter automation
+### G6 private Counter and Text Fields automation
 
 The graphics image links `/bin/slopui` to `slopgfx`. Only an explicitly
 selected `--observe N SCRIPT` or `--control N SCRIPT` session runs
@@ -230,6 +231,15 @@ Only a matching committed increment or toggle completes the request successfully
 `slopui get` reads a single label or value from INSPECT (D-208).
 The client treats a revoked or expired invoke as an unchanged frame.
 F8 closes the grant and the script channel; no grant survives session exit.
+
+The `fields` client receives FIELD_KEY (evdev code and modifier mask).
+FIELD_COMMIT replaces COMMIT for this client. FIELD_COMMIT, FIELD_SET_FIRST,
+FIELD_SET_LAST, UI_SET_FIRST, UI_SET_LAST and the two UI_FIELDS inspection
+replies are exactly 284 bytes: append two lines of 65 little-endian 16-bit
+cells, each terminated and padded with zeros. Reject unsupported characters
+and nonzero padding. Only accepted frames publish text. SET uses the same
+generation, deadline and grant checks as a press. It changes one line without
+switching focus. Cursor, selection, scroll and clipboard remain client-local.
 
 ### G7 presentation
 

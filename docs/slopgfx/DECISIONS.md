@@ -6,6 +6,24 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-210 — Single-line text fields and atomic script snapshots
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-181 and D-208.
+- **Choice:** the `fields` client owns two 64-cell lines, independent
+  cursor, selection and scroll offsets, and one local clipboard. Reuse
+  terminal glyphs and AltGr input. Reject unsupported UTF-8 rather than
+  truncate; a paste that cannot fit leaves the selection unchanged.
+- **Why:** one cell per supported character keeps pointer and selection
+  positions independent of byte length. The clipboard stays private to
+  this process. A system clipboard needs separate cross-client policy.
+- **Script contract:** append both zero-padded lines to each FIELD_COMMIT
+  in the same seqpacket as the slot and generation. Validate both lines
+  before publication. Only the chosen window's grant can inspect it.
+  SET targets one stable field ID; the renderer preserves the other line,
+  checks the generation and verifies the entire next snapshot. The client
+  checks the pipe and deadline before applying the replacement. No script
+  access to clipboard content, raw input injection or password fields.
+
 ## D-209 — Client-local button focus
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-208.

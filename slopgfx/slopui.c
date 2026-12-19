@@ -7,8 +7,22 @@
 
 #include "ui.h"
 #include "widgets.h"
+#include "fields.h"
 
 #define VALUE "counter/main/value"
+static const char *const field_ids[] = {"fields/main/first", "fields/main/second"};
+static struct field_text desired, visible;
+
+static int print_line(const uint16_t *s)
+{
+    for (; *s; s++) {
+        if (*s >= 128 && putchar(0xc0 | (*s>>6)) < 0)
+            return 1;
+        if (putchar(*s < 128 ? *s : 0x80 | (*s & 63)) < 0)
+            return 1;
+    }
+    return putchar('\n') < 0;
+}
 
 static unsigned lookup(const char *id)
 {
@@ -38,7 +52,8 @@ static int exchange(unsigned op, uint32_t arg, unsigned timeout, struct message 
     int64_t start = milliseconds();
     uint32_t id;
     if (start < 0 || getrandom(&id, sizeof id, 0) != sizeof id || !id ||
-        channel_send(UI_FD, (struct message){op,id,arg,timeout}))
+        channel_write(UI_FD, (struct message){op,id,arg,timeout},
+                      op == UI_SET_FIRST || op == UI_SET_LAST ? &desired : NULL))
         return UI_DENIED;
     struct pollfd fd = {UI_FD, POLLIN, 0};
     /* An interrupted caller may have left its reply on this shared channel.
@@ -47,9 +62,13 @@ static int exchange(unsigned op, uint32_t arg, unsigned timeout, struct message 
         int64_t now = milliseconds();
         if (now < start || now-start >= timeout+500 ||
             poll(&fd, 1, (int)(timeout+500-(now-start))) != 1 || !(fd.revents & POLLIN) ||
-            channel_read(UI_FD, reply, MSG_DONTWAIT) ||
-            reply->op < UI_DONE || reply->op > UI_READ_ONLY)
+            channel_receive(UI_FD, reply, MSG_DONTWAIT, &visible) ||
+            ((reply->op < UI_DONE || reply->op > UI_READ_ONLY) &&
+             reply->op != UI_FIELDS && reply->op != UI_FIELDS_READ))
             return op >= UI_PRESS ? UI_UNKNOWN : UI_DENIED;
+        if (reply->serial == id && op == UI_INSPECT &&
+            (reply->op == UI_FIELDS || reply->op == UI_FIELDS_READ))
+            return UI_DONE;
         if (reply->serial == id)
             return reply->op == UI_READ_ONLY && op == UI_INSPECT ? UI_DONE : (int)reply->op;
     }
@@ -59,6 +78,7 @@ static int usage(void)
 {
     (void)fputs("usage: slopui inspect\n"
                 "       slopui get ID [--timeout-ms N]\n"
+                "       slopui set fields/main/first|fields/main/second TEXT [--generation N] [--timeout-ms N]\n"
                 "       slopui press BUTTON [--generation N] [--timeout-ms N]\n"
                 "       slopui wait counter/main/increment --enabled|--disabled [--timeout-ms N]\n"
                 "       slopui wait " VALUE " --equals N [--timeout-ms N]\n", stderr);
@@ -75,11 +95,21 @@ int slopui_main(int argc, char **argv)
             return usage();
         argc -= 2;
     }
+    unsigned row = 2;
+    if (argc >= 3)
+        for (unsigned i = 0; i < 2; i++)
+            if (!strcmp(argv[2], field_ids[i]))
+                row = i;
     if (argc == 2 && !strcmp(argv[1], "inspect")) {
         op = UI_INSPECT;
+    } else if ((argc == 4 || argc == 6) && row < 2 && !strcmp(argv[1], "set")) {
+        if (field_decode(desired.line[row], argv[3]) ||
+            (argc == 6 && (strcmp(argv[4], "--generation") || number(argv[5], &arg) || !arg)))
+            return usage();
+        op = UI_SET_FIRST+row;
     } else if (argc == 3 && !strcmp(argv[1], "get")) {
         button = lookup(argv[2]);
-        if (button == COUNTER_ACTIONS && strcmp(argv[2], VALUE))
+        if (row == 2 && button == COUNTER_ACTIONS && strcmp(argv[2], VALUE))
             return usage();
         get = 1;
         op = UI_INSPECT;
@@ -126,7 +156,19 @@ int slopui_main(int argc, char **argv)
         (void)fprintf(stderr, "slopui: %s\n", why);
         return 1;
     }
-    if (get) {
+    if (m.op == UI_FIELDS || m.op == UI_FIELDS_READ) {
+        if (get) {
+            if (row == 2 || print_line(visible.line[row]))
+                return 1;
+        } else {
+            for (unsigned i = 0; i < 2; i++)
+                if (printf("%s role=text generation=%u actions=%s\n", field_ids[i], m.x,
+                           m.op == UI_FIELDS ? "set" : "none") < 0)
+                    return 1;
+        }
+    } else if (get) {
+        if (row < 2)
+            return 1;
         if (button == COUNTER_ACTIONS) {
             if (printf("%u\n", m.y & COUNTER_VALUE) < 0)
                 return 1;
@@ -143,7 +185,10 @@ int slopui_main(int argc, char **argv)
         if (printf(VALUE " role=value value=%u\n", m.y & COUNTER_VALUE) < 0)
             return 1;
     }
-    if (op != UI_INSPECT && printf("slopui: done value=%u generation=%u\n",
+    if (op == UI_SET_FIRST || op == UI_SET_LAST) {
+        if (printf("slopui: done generation=%u\n", m.x) < 0)
+            return 1;
+    } else if (op != UI_INSPECT && printf("slopui: done value=%u generation=%u\n",
                                    m.y & COUNTER_VALUE, m.x) < 0)
         return 1;
     return fflush(stdout) != 0;

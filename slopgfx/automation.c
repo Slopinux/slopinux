@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <string.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -83,7 +84,8 @@ static void reply(struct automation *ui, unsigned op)
     struct peer *p = ui->target;
     struct message response = {op, ui->request.serial, p->front_serial, p->snapshot};
     ui->request.op = ui->sent = 0;
-    if (channel_send(ui->fd, response))
+    if (channel_write(ui->fd, response,
+                      op == UI_FIELDS || op == UI_FIELDS_READ ? &p->text : NULL))
         ui_revoke(ui);
 }
 
@@ -97,6 +99,15 @@ static void progress(struct automation *ui, int64_t now)
     }
     if (!p->front_serial)
         return;
+    int setting = m.op == UI_SET_FIRST || m.op == UI_SET_LAST;
+    if (p->fields && m.op == UI_INSPECT) {
+        reply(ui, ui->writer < 0 ? UI_FIELDS_READ : UI_FIELDS);
+        return;
+    }
+    if (setting != p->fields) {
+        reply(ui, UI_DENIED);
+        return;
+    }
     if (m.op == UI_INSPECT ||
         (m.op == UI_ENABLED && !(p->snapshot & COUNTER_PAUSED)) ||
         (m.op == UI_PAUSED && (p->snapshot & COUNTER_PAUSED)) ||
@@ -106,11 +117,12 @@ static void progress(struct automation *ui, int64_t now)
     }
     if (m.op < UI_PRESS)
         return;
-    unsigned action = m.op-UI_PRESS;
+    unsigned action = setting ? m.op-UI_SET_FIRST : m.op-UI_PRESS;
     if (ui->sent) {
         if (p->front_serial == ui->sent) {
-            unsigned expected = counter_apply(action, ui->before);
-            reply(ui, p->snapshot == expected ? UI_DONE : UI_UNKNOWN);
+            int match = setting ? !memcmp(&p->text, &ui->text, sizeof p->text) :
+                        p->snapshot == counter_apply(action, ui->before);
+            reply(ui, match ? UI_DONE : UI_UNKNOWN);
         }
         return;
     }
@@ -118,13 +130,17 @@ static void progress(struct automation *ui, int64_t now)
         reply(ui, UI_DENIED);
     else if (p->front_serial != m.x)
         reply(ui, UI_STALE);
-    else if (!counter_button(action, p->snapshot, CLIENT_W).enabled)
+    else if (!setting && !counter_button(action, p->snapshot, CLIENT_W).enabled)
         reply(ui, UI_DISABLED);
     else if (!p->waiting && !p->queued && !peer_resizing(p)) {
         /* Never queue an action behind physical input. The client checks
          * the frame generation, deadline and grant again before invoking. */
         struct message invoke = {INVOKE+action, p->serial+1, m.x, (uint32_t)ui->deadline};
-        if (!invoke.serial || channel_send(p->fd, invoke)) {
+        if (setting) {
+            invoke.op = FIELD_SET_FIRST+action;
+            memcpy(ui->text.line[1-action], p->text.line[1-action], sizeof ui->text.line[0]);
+        }
+        if (!invoke.serial || channel_write(p->fd, invoke, setting ? &ui->text : NULL)) {
             reply(ui, UI_DENIED);
             return;
         }
@@ -150,8 +166,9 @@ int ui_step(struct automation *ui, short events, int64_t now)
     }
     if (events == POLLIN) {
         struct message m;
-        if (ui->request.op || channel_read(ui->fd, &m, MSG_DONTWAIT) ||
-            m.op < UI_INSPECT || m.op > UI_PRESS_LANGUAGE || !m.y || m.y > 10000 ||
+        if (ui->request.op || channel_receive(ui->fd, &m, MSG_DONTWAIT, &ui->text) ||
+            ((m.op < UI_INSPECT || m.op > UI_PRESS_LANGUAGE) &&
+             m.op != UI_SET_FIRST && m.op != UI_SET_LAST) || !m.y || m.y > 10000 ||
             (m.op == UI_EQUALS && m.x > COUNTER_VALUE) ||
             (m.op >= UI_PRESS && !m.x) ||
             ((m.op == UI_INSPECT || m.op == UI_ENABLED || m.op == UI_PAUSED) && m.x)) {
