@@ -343,7 +343,7 @@ unsigned lower_load(struct cg *g, const struct lval *lv)
     it = cg_ir_type(g, t, g->lfile, g->lline);
     if (it == IT_NONE)
         return 0;
-    size = cg_size(t);
+    size = (uint64_t)cg_value_size(t);
     return ir_atomic_load(g, it, &lv->mem, (int)size, t->kind != TY_BOOL && is_integer(t) &&
                           is_signed_kind(int_kind(t)), vol,
                           is_atomic_type(t) ? MO_SEQ_CST : MO_NONE);
@@ -361,7 +361,7 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
     if (lv->field != NULL)
         return bitfield_store(g, &lv->mem, lv->field->bit, lv->field->bwidth,
                               field_signed(lv->field), v, vol);
-    ir_atomic_store(g, &lv->mem, v, (int)cg_size(lv->type), vol,
+    ir_atomic_store(g, &lv->mem, v, cg_value_size(lv->type), vol,
                     is_atomic_type(lv->type) ? MO_SEQ_CST : MO_NONE);
     return v;
 }

@@ -23,9 +23,16 @@
  * evaluated at run time.
  *
  * Address constants (6.6p9) are recognised by their form when an initializer of an
- * object with static storage duration needs one (is_addr_const()). Floating values
- * are not computed in 14c: an arithmetic constant expression of floating type is
- * classified, and its value is computed by the code generator (14e).
+ * object with static storage duration needs one (is_addr_const()).
+ *
+ * The values of arithmetic constant expressions (14e, docs/slopcc/README.md §13) are
+ * computed too, exactly (sfval.c), and kept in ival/ihi with node->known set: the bits
+ * of a floating value in its type's format, or an integer value as for CK_INT. So a
+ * floating condition decides which operand is evaluated, a floating value converted to
+ * an integer type is checked against the type's range wherever a constant is required
+ * (6.3.1.4p1, 6.6p4: `static int i = 1e300 + 0;` is an error), and the code generator
+ * emits the values of static initializers. An operation whose operands have no known
+ * value (an error, or an internal limit) gives none.
  */
 
 #include "sema.h"
@@ -56,8 +63,8 @@ const char *cerr_text(int cerr)
     case CE_COMMA: return "comma operator in a constant expression (C17 6.6p3)";
     case CE_UNDECIDED: return "a constant expression whose invalid operand is evaluated "
                               "or not depending on a floating value";
-    case CE_FLOAT_RANGE: return "floating constant out of the range of the integer type "
-                                "in a constant expression";
+    case CE_FLOAT_RANGE: return "floating value out of the range of the integer type in a "
+                                "constant expression";
     default: return "invalid constant expression";
     }
 }
@@ -112,42 +119,99 @@ int is_npc(const struct node *e)
            ci_zero_p(node_value(e));
 }
 
+/* Whether constant n has a value here: an integer constant expression (its value
+ * may be meaningless if n->cerr says its evaluation is undefined), or an arithmetic
+ * constant expression whose value was computed. */
+static int has_value(const struct node *n)
+{
+    return n->cst == CK_INT ? is_integer(n->ety) : n->cst == CK_ARITH && n->known;
+}
+
+/* The value of n (has_value) as a floating value of type `kind`; 0 or -1. */
+static int node_fval(struct sema *s, const struct node *n, int kind, struct fval *r)
+{
+    if (is_floating(n->ety)) {
+        *r = fv_decode(n->ety->kind, n->ival, n->ihi);
+        if (r->kind == kind)
+            return 0;
+        return fv_convert(*r, kind, r) == 0 ? 0 : (serr(s, n, "internal error: floating "
+                                                       "constant too large to evaluate"), -1);
+    }
+    if (fv_from_int(node_value(n), is_signed_kind(int_kind(n->ety)), kind, r) == 0)
+        return 0;
+    serr(s, n, "internal error: floating constant too large to evaluate");
+    return -1;
+}
+
+/* Sets the floating value of n, an arithmetic constant of floating type. */
+static void set_fval(struct node *n, struct fval v)
+{
+    fv_encode(v, &n->ival, &n->ihi);
+    n->known = 1;
+}
+
+/* Sets the integer value of n, an arithmetic constant expression or an integer
+ * constant expression. */
+static void set_ivalue(struct node *n, struct cint v)
+{
+    set_value(n, v);
+    n->known = n->cst == CK_ARITH;
+}
+
+/* Whether the value of n (has_value) is not zero; a NaN is not zero. */
+static int truth(struct sema *s, const struct node *n)
+{
+    struct fval f;
+
+    if (!is_floating(n->ety))
+        return !ci_zero_p(node_value(n));
+    if (node_fval(s, n, n->ety->kind, &f) < 0)
+        return 1;
+    return !fv_is_zero(f);
+}
+
+/* The value of the floating constant n (N_FLOAT, sexpr.c). */
+void fold_float_const(struct sema *s, struct node *n)
+{
+    struct fval v;
+
+    if (fv_parse(n->text, n->len, n->ety->kind, &v) < 0) {
+        serr(s, n, "internal error: floating constant too large to evaluate");
+        return;
+    }
+    set_fval(n, v);
+}
+
+/* The value of a floating builtin constant: __builtin_huge_val*, __builtin_inf*, and
+ * __builtin_nan* with an empty string (nan: 1). */
+void fold_float_builtin(struct sema *s, struct node *n, int nan)
+{
+    (void)s;
+    set_fval(n, nan ? fv_nan(n->ety->kind, 0) : fv_inf(n->ety->kind, 0));
+}
+
 /*
- * 6.3.1.4p1 for a conversion of e to an integer type of `width` bits, signed or not (an
- * integer type other than _Bool, or a bit-field: 6.7.2.1p10), where e is a floating
- * constant under unary + and - operators: CE_FLOAT_RANGE if the integral part of its
- * value is out of the range, else CE_NONE. Any other floating expression needs floating
- * evaluation (14e): CE_NONE, not decided.
+ * 6.3.1.4p1 for a conversion of the floating constant e to an integer type of `width`
+ * bits, signed or not (an integer type other than _Bool, or a bit-field: 6.7.2.1p10):
+ * CE_FLOAT_RANGE if the integral part of its value is out of the range, else CE_NONE
+ * (also when e's value is not known).
  */
 int float_range(struct sema *s, const struct node *e, unsigned width, int is_signed)
 {
-    struct cint m;
-    int neg = 0;
+    struct fval f;
+    struct cint v;
 
-    while (e->kind == N_UNARY && (e->op == P_PLUS || e->op == P_MINUS)) {
-        neg ^= e->op == P_MINUS;
-        e = e->a;
-    }
-    if (e->kind != N_FLOAT)
+    if (!has_value(e) || !is_floating(e->ety) || node_fval(s, e, e->ety->kind, &f) < 0)
         return CE_NONE;
-    /* m, the integral part's magnitude: out of range at 2^128 or more */
-    if (float_const_to_int(s, e->text, e->len, e->ety->kind, TY_UINT128, &m) != 0)
-        return CE_FLOAT_RANGE;
-    if (!neg || ci_zero_p(m))
-        return ci_fits_value(m, 0, width, is_signed) ? CE_NONE : CE_FLOAT_RANGE;
-    /* -m fits if the type is signed and m - 1 fits its positive range */
-    if (!is_signed)
-        return CE_FLOAT_RANGE;
-    (void)ci_binary(P_MINUS, m, ci_u64(1), 128, 0, &m);
-    return ci_fits_value(m, 0, width, 1) ? CE_NONE : CE_FLOAT_RANGE;
+    return fv_to_int(f, width, is_signed, &v);
 }
 
 /*
  * The constant class and value of n, an implicit conversion or a cast of `from` to
  * n->ety (6.3.1). A cast of a floating constant to an integer type is an integer
- * constant expression whose value is computed exactly (sfloat.c). Other conversions of
- * a floating constant (under unary + and -) to an integer type other than _Bool are
- * arithmetic constants checked against the type's range (float_range).
+ * constant expression (6.6p6); every other conversion of a floating value is an
+ * arithmetic constant. A floating value converted to an integer type other than _Bool
+ * whose integral part is out of the type's range is CE_FLOAT_RANGE (6.3.1.4p1).
  */
 void fold_conv(struct sema *s, struct node *n, struct node *from)
 {
@@ -155,72 +219,88 @@ void fold_conv(struct sema *s, struct node *n, struct node *from)
 
     n->cst = CK_NONE;
     n->cerr = CE_NONE;
+    n->known = 0;
     if (is_error(to) || is_error(from->ety))
         return;
+    if (from->cst == CK_NONE || !is_arith(from->ety) || !is_arith(to))
+        return;
+    n->cerr = from->cerr;
     if (is_integer(to)) {
         int k = int_kind(to);
+        struct cint v;
 
-        if (from->cst == CK_INT && is_integer(from->ety)) {
-            struct cint v = node_value(from);
-
-            n->cst = CK_INT;
-            n->cerr = from->cerr;
+        n->cst = (from->cst == CK_INT && is_integer(from->ety)) ||
+                 (from->kind == N_FLOAT && n->kind == N_CAST) ? CK_INT : CK_ARITH;
+        if (!has_value(from))
+            return;
+        if (is_integer(from->ety)) {
+            v = node_value(from);
             if (k == TY_BOOL)
                 v = ci_u64(ci_zero_p(v) ? 0 : 1);
             else
                 v = ci_wrap(v, kind_width(k), is_signed_kind(k));
-            set_value(n, v);
+            set_ivalue(n, v);
             return;
         }
-        if (from->kind == N_FLOAT && n->kind == N_CAST) {
-            struct cint v;
-            int rc = float_const_to_int(s, from->text, from->len, from->ety->kind, k, &v);
+        if (k == TY_BOOL) {
+            set_ivalue(n, ci_u64(truth(s, from) ? 1 : 0));
+            return;
+        }
+        {
+            struct fval f;
+            int rc;
 
-            n->cst = CK_INT;
-            if (rc < 0) {
-                sunsupported(s, from->file, from->line, "a floating constant this small "
-                             "converted to _Bool in a constant expression");
-                n->cerr = CE_FLOAT_RANGE;
-            } else if (rc != 0) {
-                n->cerr = CE_FLOAT_RANGE;
-            } else {
-                set_value(n, v);
+            if (node_fval(s, from, from->ety->kind, &f) < 0)
+                return;
+            rc = fv_to_int(f, kind_width(k), is_signed_kind(k), &v);
+            if (rc != CE_NONE) {
+                if (n->cerr == CE_NONE)
+                    n->cerr = (unsigned char)rc;
+                if (n->cst == CK_INT)
+                    set_value(n, ci_u64(0));
+                return;
             }
-            return;
-        }
-        if (from->cst != CK_NONE && is_arith(from->ety)) {
-            n->cst = CK_ARITH;
-            n->cerr = from->cerr;
-            if (n->cerr == CE_NONE && k != TY_BOOL && is_floating(from->ety))
-                n->cerr = (unsigned char)float_range(s, from, kind_width(k),
-                                                     is_signed_kind(k));
+            set_ivalue(n, v);
         }
         return;
     }
-    if (is_floating(to) && from->cst != CK_NONE && is_arith(from->ety)) {
-        n->cst = CK_ARITH;
-        n->cerr = from->cerr;
+    n->cst = CK_ARITH;
+    if (has_value(from)) {
+        struct fval f;
+
+        if (node_fval(s, from, to->kind, &f) == 0)
+            set_fval(n, f);
     }
 }
 
 /* ------------------------------------------------------------ operators */
 
-/* Constant class of a unary + - ~ ! node n over its converted operand. */
+/* Constant class and value of a unary + - ~ ! node n over its converted operand. */
 void fold_unary(struct sema *s, struct node *n)
 {
     struct node *a = n->a;
 
-    (void)s;
     n->cst = CK_NONE;
     n->cerr = CE_NONE;
+    n->known = 0;
     if (a->cst == CK_NONE || is_error(n->ety))
         return;
     n->cerr = a->cerr;
-    if (a->cst == CK_ARITH || !is_integer(a->ety)) {
-        n->cst = CK_ARITH;
+    n->cst = a->cst == CK_INT && is_integer(a->ety) ? CK_INT : CK_ARITH;
+    if (!has_value(a))
+        return;
+    if (is_floating(a->ety)) {
+        struct fval f;
+
+        if (n->op == P_NOT) {
+            set_ivalue(n, ci_u64(truth(s, a) ? 0 : 1));
+            return;
+        }
+        if (node_fval(s, a, a->ety->kind, &f) < 0)
+            return;
+        set_fval(n, n->op == P_MINUS ? fv_negate(f) : f);
         return;
     }
-    n->cst = CK_INT;
     {
         struct cint v = node_value(a), r = v;
         int k = int_kind(n->ety);
@@ -246,59 +326,90 @@ void fold_unary(struct sema *s, struct node *n)
         default:
             break;
         }
-        set_value(n, r);
+        set_ivalue(n, r);
     }
 }
 
-/* Whether c, a constant condition without cerr, has a value known here: an integer
- * constant expression (a floating one is computed by 14e). */
-static int known_condition(const struct node *c)
-{
-    return c->cst == CK_INT && is_integer(c->ety);
-}
-
 /* The cerr of an operator whose operand `may` is evaluated or not depending on a
- * floating condition without cerr: CE_UNDECIDED if `may` has one. */
+ * condition whose value is not known (an internal limit): CE_UNDECIDED if `may` has
+ * one. */
 static unsigned char undecided(const struct node *may)
 {
     return may->cerr != CE_NONE ? CE_UNDECIDED : CE_NONE;
 }
 
+static int int_const(const struct node *n)
+{
+    return n->cst == CK_INT && is_integer(n->ety);
+}
+
+/* A comparison or arithmetic operator on two floating values of the same type. */
+static void fold_float_binary(struct sema *s, struct node *n, struct node *a, struct node *b)
+{
+    struct fval fa, fb, r;
+    int op = n->op, c, t;
+
+    if (node_fval(s, a, a->ety->kind, &fa) < 0 || node_fval(s, b, a->ety->kind, &fb) < 0)
+        return;
+    switch (op) {
+    case P_PLUS: case P_MINUS: case P_STAR: case P_SLASH:
+        if (fv_arith(op, fa, fb, &r) < 0) {
+            serr(s, n, "internal error: floating constant too large to evaluate");
+            return;
+        }
+        set_fval(n, r);
+        return;
+    default:
+        /* the relational operators are false and != true for unordered operands */
+        c = fv_cmp(fa, fb);
+        if (c == FV_UNORDERED)
+            t = op == P_NE;
+        else
+            t = op == P_LT ? c < 0 : op == P_GT ? c > 0 : op == P_LE ? c <= 0 :
+                op == P_GE ? c >= 0 : op == P_EQ ? c == 0 : c != 0;
+        set_ivalue(n, ci_u64(t ? 1 : 0));
+        return;
+    }
+}
+
 /*
- * Constant class of a binary node n over its converted operands a and b (n->op:
- * arithmetic, shift, comparison, bitwise or logical operator).
+ * Constant class and value of a binary node n over its converted operands a and b
+ * (n->op: arithmetic, shift, comparison, bitwise or logical operator).
  */
 void fold_binary(struct sema *s, struct node *n)
 {
     struct node *a = n->a, *b = n->b;
     int op = n->op;
 
-    (void)s;
     n->cst = CK_NONE;
     n->cerr = CE_NONE;
+    n->known = 0;
     if (is_error(n->ety) || a->cst == CK_NONE || b->cst == CK_NONE)
         return;
     if (!is_arith(a->ety) || !is_arith(b->ety))
         return; /* pointer arithmetic and comparisons: address constants at most */
     if (op == P_ANDAND || op == P_OROR) {
         /* a is evaluated; b only if a does not decide (6.5.13p4, 6.5.14p4) */
-        int known = known_condition(a), left = known && !ci_zero_p(node_value(a));
+        int known = has_value(a), left = known && truth(s, a);
         int skip = known && (op == P_ANDAND ? !left : left);
 
-        n->cst = known && b->cst == CK_INT && is_integer(b->ety) ? CK_INT : CK_ARITH;
+        n->cst = int_const(a) && int_const(b) ? CK_INT : CK_ARITH;
         n->cerr = a->cerr != CE_NONE ? a->cerr : skip ? CE_NONE : known ? b->cerr
                   : undecided(b);
-        if (n->cst == CK_INT && n->cerr == CE_NONE)
-            set_value(n, ci_u64(skip ? left : !ci_zero_p(node_value(b))));
+        if (skip)
+            set_ivalue(n, ci_u64(left));
+        else if (known && has_value(b))
+            set_ivalue(n, ci_u64(truth(s, b)));
         return;
     }
     n->cerr = a->cerr != CE_NONE ? a->cerr : b->cerr;
-    if (a->cst == CK_ARITH || b->cst == CK_ARITH || !is_integer(n->ety) ||
-        !is_integer(a->ety) || !is_integer(b->ety)) {
-        n->cst = CK_ARITH;
+    n->cst = int_const(a) && int_const(b) && is_integer(n->ety) ? CK_INT : CK_ARITH;
+    if (!has_value(a) || !has_value(b))
+        return;
+    if (is_floating(a->ety)) {
+        fold_float_binary(s, n, a, b);
         return;
     }
-    n->cst = CK_INT;
     {
         struct cint va = node_value(a), vb = node_value(b), r = ci_u64(0);
         int k = int_kind(a->ety), sg = is_signed_kind(k), rc = CE_NONE;
@@ -322,37 +433,40 @@ void fold_binary(struct sema *s, struct node *n)
         }
         if (rc != CE_NONE && n->cerr == CE_NONE)
             n->cerr = (unsigned char)rc;
-        set_value(n, r);
+        set_ivalue(n, r);
     }
 }
 
-/* Constant class of c ? b : x (n->a, n->b, n->c already converted). */
+/* Constant class and value of c ? b : x (n->a, n->b, n->c already converted). */
 void fold_cond(struct sema *s, struct node *n)
 {
     struct node *c = n->a, *t = n->b, *f = n->c;
 
-    (void)s;
     n->cst = CK_NONE;
     n->cerr = CE_NONE;
+    n->known = 0;
     if (is_error(n->ety) || c->cst == CK_NONE || t->cst == CK_NONE || f->cst == CK_NONE ||
         !is_arith(n->ety))
         return;
-    n->cst = known_condition(c) && t->cst == CK_INT && f->cst == CK_INT &&
-             is_integer(n->ety) ? CK_INT : CK_ARITH;
+    n->cst = int_const(c) && int_const(t) && int_const(f) && is_integer(n->ety) ? CK_INT
+             : CK_ARITH;
     if (c->cerr != CE_NONE) {
         n->cerr = c->cerr;
         return;
     }
-    if (known_condition(c)) {
+    if (has_value(c)) {
         /* only the selected operand is evaluated (6.5.15p4) */
-        struct node *sel = ci_zero_p(node_value(c)) ? f : t;
+        struct node *sel = truth(s, c) ? t : f;
 
         n->cerr = sel->cerr;
-        if (n->cst == CK_INT)
-            set_value(n, node_value(sel));
+        if (has_value(sel)) {
+            n->ival = sel->ival;
+            n->ihi = sel->ihi;
+            n->known = n->cst == CK_ARITH;
+        }
         return;
     }
-    /* a floating condition: one of the two is evaluated, which one is not known yet */
+    /* a condition without a known value: one of the two is evaluated */
     n->cerr = t->cerr != CE_NONE && f->cerr != CE_NONE ? t->cerr
               : t->cerr != CE_NONE ? undecided(t) : undecided(f);
 }

@@ -1,0 +1,24 @@
+/* The unit of floatthreads.c.in that GCC compiles in both builds: thread-local floating
+ * objects defined here and used by slopcc's code, and slopcc's objects used here. */
+_Thread_local double gcc_d = 8.5;
+_Thread_local long double gcc_l = -1.0L;
+_Thread_local float gcc_f[2] = { 0.0f, 0.25f };
+
+extern _Thread_local float tl_f;
+extern _Thread_local double tl_d;
+extern _Thread_local long double tl_l;
+
+double gcc_sum(void);
+void gcc_writes(void);
+
+double gcc_sum(void)
+{
+    return gcc_d + gcc_f[1] + (double)gcc_l + tl_f + tl_d;
+}
+
+void gcc_writes(void)
+{
+    tl_f = -0.75f;
+    tl_d = 1e-310;
+    tl_l = 1e-4940L;
+}

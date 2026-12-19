@@ -14,12 +14,12 @@
  * symbols alike and the second cannot meet an error the first did not; only a failed
  * write of the output can stop it.
  *
- * What 14d refuses (each a FILE:LINE "not supported yet" error naming the sub-item
- * that adds it; README §10 "The border"): floating values in code, automatic objects
- * holding one and floating static initializers (14e); variadic function definitions,
- * calls to variadic functions, structures and unions passed or returned by value,
- * __int128 values, automatic objects holding one and __int128 static initializers,
- * __asm__, in a function and outside, and the __builtin_* and __atomic_* calls (14f);
+ * What is refused (each a FILE:LINE "not supported yet" error naming the sub-item that
+ * adds it; README §10 "The border", §13): variadic function definitions, calls to
+ * variadic functions, structures and unions passed or returned by value, __int128
+ * values, automatic objects holding one and __int128 static initializers, __asm__, in a
+ * function and outside, and the __builtin_* and __atomic_* calls other than the
+ * floating ones (14f);
  * automatic objects aligned to more than 16 bytes (no source uses them).
  */
 
@@ -63,7 +63,7 @@ void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *w
     g->errors = 1;
 }
 
-/* The IR type of a scalar type; floating types and __int128 are refused here. */
+/* The IR type of a scalar type; __int128 is refused here. */
 int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned line)
 {
     switch (t->kind) {
@@ -75,9 +75,12 @@ int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned li
     case TY_INT128: case TY_UINT128:
         cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
         return IT_NONE;
-    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE:
-        cg_unsupported(g, file, line, "floating-point code (sub-item 14e)");
-        return IT_NONE;
+    case TY_FLOAT:
+        return IT_F32;
+    case TY_DOUBLE:
+        return IT_F64;
+    case TY_LDOUBLE:
+        return IT_F80;
     default:
         cg_error(g, file, line, "internal error: no value of this type");
         return IT_NONE;
@@ -89,6 +92,13 @@ uint64_t cg_size(const struct type *t)
     uint64_t size;
 
     return t != NULL && type_size(t, &size) == 0 ? size : 0;
+}
+
+/* The bytes a scalar value of type t occupies: its size, but 10 of the 16 bytes of a
+ * long double (the rest is padding, never read or written). */
+int cg_value_size(const struct type *t)
+{
+    return t->kind == TY_LDOUBLE ? 10 : (int)cg_size(t);
 }
 
 /* An object's alignment: its type's, or the stricter one _Alignas or aligned asked;
@@ -105,9 +115,9 @@ uint64_t cg_object_align(const struct decl *d, const struct type *t)
     return a;
 }
 
-/* What an object of type t holds that 14d cannot lower: 2 a floating, 3 an __int128
- * value (itself, an element or a member at any depth; the first in member order), 1
- * neither. Each tag is walked once (tag->cg_holds keeps the answer), so the work is
+/* Whether an object of type t holds an __int128 value, which the code generator cannot
+ * lower yet (itself, an element or a member at any depth): 2 if it does, else 1. Each
+ * tag is walked once (tag->cg_holds keeps the answer), so the work is
  * linear in the number of tags; the depth is bounded by the layout's nesting limit. */
 static unsigned char holds(const struct type *t)
 {
@@ -117,10 +127,8 @@ static unsigned char holds(const struct type *t)
     while (t->kind == TY_ARRAY)
         t = t->base;
     switch (t->kind) {
-    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE:
-        return 2;
     case TY_INT128: case TY_UINT128:
-        return 3;
+        return 2;
     case TY_STRUCT: case TY_UNION:
         break;
     default:
@@ -135,23 +143,16 @@ static unsigned char holds(const struct type *t)
     return k;
 }
 
-/* An automatic object (declared, or a compound literal) of type t that 14d cannot give
- * a frame slot: one that holds a floating or __int128 value at any depth (the values
- * of those types are refused, and their frame slots are 14e's and 14f's to lay out)
- * or one aligned to more than 16 bytes (the frame is aligned to 16, D-140). 0 if it
+/* An automatic object (declared, or a compound literal) of type t that cannot have a
+ * frame slot yet: one that holds an __int128 value at any depth (the values of that
+ * type are refused, and their frame slots are 14f's to lay out) or one aligned to more than 16 bytes (the frame is aligned to 16, D-140). 0 if it
  * can have one, else -1 after the refusal. */
 int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
                    const char *file, unsigned line)
 {
-    switch (holds(t)) {
-    case 2:
-        cg_unsupported(g, file, line, "floating-point code (sub-item 14e)");
-        return -1;
-    case 3:
+    if (holds(t) == 2) {
         cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
         return -1;
-    default:
-        break;
     }
     if (cg_object_align(d, t) > 16) {
         cg_unsupported(g, file, line, "automatic objects aligned to more than 16 bytes");
@@ -365,6 +366,18 @@ static int is_main(const struct decl *d, const struct type *ft)
            ft->base->kind == TY_INT;
 }
 
+/* The type a parameter's argument arrives in: its own with a prototype, else the
+ * default argument promotions of it (6.5.2.2p6: integer promotions, float to double). */
+static struct type *passed_type(struct cg *g, const struct type *ft, struct decl *p)
+{
+    struct type *t;
+
+    if (ft->proto == FN_PROTOTYPE)
+        return p->type;
+    t = promoted(g->s, unqual(g->s, p->type));
+    return t->kind == TY_FLOAT ? g->s->basic[TY_DOUBLE] : t;
+}
+
 static void lower_params(struct cg *g, struct type *ft)
 {
     struct decl *p;
@@ -376,17 +389,18 @@ static void lower_params(struct cg *g, struct type *ft)
     if (n == 0)
         return;
     raw = ir_alloc(g, n * sizeof *raw);
-    if (raw == NULL)
+    g->fn->ptype = ir_alloc(g, n);
+    if (raw == NULL || g->fn->ptype == NULL)
         return;
     /* every incoming argument first, before code that could disturb the registers */
     for (p = ft->params; p != NULL && !g->failed; p = p->next, k++) {
-        struct type *rt = ft->proto == FN_PROTOTYPE ? p->type
-                          : promoted(g->s, unqual(g->s, p->type));
+        struct type *rt = passed_type(g, ft, p);
         int it = cg_ir_type(g, rt, p->file, p->line);
         struct ir_ins *i;
 
         if (it == IT_NONE)
             return;
+        g->fn->ptype[k] = (unsigned char)it;
         raw[k] = ir_vreg(g, it);
         i = ir_ins(g, IR_PARAM, it);
         if (i == NULL)
@@ -395,8 +409,7 @@ static void lower_params(struct cg *g, struct type *ft)
         i->imm = k;
     }
     for (p = ft->params, k = 0; p != NULL && !g->failed; p = p->next, k++) {
-        struct type *rt = ft->proto == FN_PROTOTYPE ? p->type
-                          : promoted(g->s, unqual(g->s, p->type));
+        struct type *rt = passed_type(g, ft, p);
         unsigned v = lower_canonical(g, raw[k], rt);
         struct ir_mem m;
 
@@ -411,7 +424,7 @@ static void lower_params(struct cg *g, struct type *ft)
         m.sym = NULL;
         m.off = 0;
         if (p->cg_slot != 0 && v != 0)
-            ir_store(g, &m, v, (int)cg_size(p->type), 0);
+            ir_store(g, &m, v, cg_value_size(p->type), 0);
     }
 }
 
