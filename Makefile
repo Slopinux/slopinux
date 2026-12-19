@@ -440,7 +440,10 @@ SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/sour
                    $(OBJ)/slopcc/sema.o $(OBJ)/slopcc/stype.o $(OBJ)/slopcc/layout.o \
                    $(OBJ)/slopcc/cint.o $(OBJ)/slopcc/sfloat.o $(OBJ)/slopcc/sconst.o \
                    $(OBJ)/slopcc/sexpr.o $(OBJ)/slopcc/sconv.o $(OBJ)/slopcc/sbinary.o $(OBJ)/slopcc/sbuiltin.o $(OBJ)/slopcc/sinit.o \
-                   $(OBJ)/slopcc/sdecl.o $(OBJ)/slopcc/sstmt.o $(OBJ)/slopcc/tdump.o
+                   $(OBJ)/slopcc/sdecl.o $(OBJ)/slopcc/sstmt.o $(OBJ)/slopcc/tdump.o \
+                   $(OBJ)/slopcc/ir.o $(OBJ)/slopcc/irdump.o $(OBJ)/slopcc/cgen.o \
+                   $(OBJ)/slopcc/lexpr.o $(OBJ)/slopcc/lmem.o $(OBJ)/slopcc/lstmt.o \
+                   $(OBJ)/slopcc/ldata.o $(OBJ)/slopcc/x86.o $(OBJ)/slopcc/asmout.o
 SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
 SLOPCC := $(BIN)/slopcc
 SLOPCC_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_OBJS))
@@ -703,7 +706,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test hostcaps-test decisions-check decisions-check-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -744,7 +747,9 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
         slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
-        slopld-diff slopld-test sloparc-test slopld-fuzz
+        slopld-diff slopld-test sloparc-test slopld-fuzz \
+        slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
+        slopcc-run-test
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPFETCH) $(SLOPFETCH_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -3294,6 +3299,10 @@ decisions-check:
 decisions-check-test:
 	@$(PYTHON) scripts/tests/decisions-check-test.py
 
+# The SPAM test fixture's message helpers: an HTTP status, never a port that contains it.
+httpfixture-test:
+	@$(PYTHON) scripts/tests/httpfixture-test.py
+
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
@@ -3360,6 +3369,33 @@ slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
 	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
 	    -Islopinit -Isloplog $(filter %.c,$(SLOPCC_FUZZ_SOURCES))
 	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
+
+# slopcc code generation (14d, D-140; docs/slopcc/README.md §10 "Tests").
+# slopcc -S over every real C source: compiled and assembled, or refused by reason.
+slopcc-codegen-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/codegen_sources.py
+
+# The IR dumps, every refusal of the border, the driver's output handling and the
+# limits, on slopcc and slopcc-ubsan.
+slopcc-codegen-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_codegen.py
+
+# Generated programs without undefined behaviour, built by slopcc and by GCC, the
+# results compared; slopcc-ubsan must give the same assembly.
+slopcc-codegen-fuzz: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
+	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
+	    $(PYTHON) tests/slopcc/codegen_fuzz.py
+
+# The run-test corpus tests/slopcc/run/: each program built by slopcc (assembled and
+# linked by the GNU tools against sloplibc) and by GCC, both ELF-audited and run, their
+# output and status compared with the expected ones; slopcc-ubsan must give the same
+# assembly.
+slopcc-run-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
+	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
+	    $(PYTHON) tests/slopcc/test_run.py
+	@$(PYTHON) tests/slopcc/test_run_selftest.py
 
 # slopld against GNU ld on every C link of the build (14h, D-141): both binaries audited,
 # the same members, sections and symbols, every relocation checked against the psABI,
@@ -3471,10 +3507,11 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test \
+       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test httpfixture-test \
        spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
+       slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
