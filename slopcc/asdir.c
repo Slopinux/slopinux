@@ -870,23 +870,32 @@ static int type_directive(struct as *as, const char *p)
 static int size_directive(struct as *as, const char *p)
 {
     struct as_sym *sym;
-    const char *q;
+    struct as_value size;
+    const char *q = as_skip_space(p), *name = q;
 
-    if (symbol_name(as, &p, &sym) < 0)
-        return -1;
-    q = comma(p);
-    if (q == NULL) {
-        as_error(as, "expected , and a size");
-        return -1;
+    if (as_is_symstart((unsigned char)*q)) {
+        while (as_is_symchar((unsigned char)*q))
+            q++;
     }
-    p = q;
+    /* as GNU as, the symbols of the expression get their place in the symbol table before
+     * the one named first */
+    if (q != name) {
+        q = comma(q);
+        if (q == NULL) {
+            as_error(as, "expected , and a size");
+            return -1;
+        }
+        if (as_parse_expr(as, &q, &size) < 0)
+            return -1;
+    }
+    if (symbol_name(as, &p, &sym) < 0 || end_of_args(as, q) < 0 ||
+        as_no_op(as, &size, "a .size") < 0)
+        return -1;
     if (sym->own_size) {
         as_error(as, "symbol %s: second .size (not supported)", sym->name);
         return -1;
     }
-    if (as_parse_expr(as, &p, &sym->size) < 0 || end_of_args(as, p) < 0 ||
-        as_no_op(as, &sym->size, "a .size") < 0)
-        return -1;
+    sym->size = size;
     sym->has_size = sym->own_size = 1;
     sym->size_line = as->line;
     return 0;

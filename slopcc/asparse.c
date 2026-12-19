@@ -122,7 +122,8 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
 {
     struct as_value v;
 
-    if (as_parse_expr(as, &p, &v) < 0)
+    /* GNU as: first this symbol, then those of the expression */
+    if (as_sym_place(as, sym) < 0 || as_parse_expr(as, &p, &v) < 0)
         return -1;
     p = as_skip_space(p);
     if (*p != '\0') {
@@ -135,8 +136,7 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
     }
     if (as_no_op(as, &v, "a symbol definition") < 0)
         return -1;
-    /* GNU as: first this symbol, then the one it is set to */
-    if (as_sym_place(as, sym) < 0 || (v.add != NULL && as_sym_place(as, v.add) < 0))
+    if (v.add != NULL && as_sym_place(as, v.add) < 0)
         return -1;
     if (v.sub != NULL) {
         as_error(as, "symbol %s: a difference of symbols cannot be equated (not supported)",
