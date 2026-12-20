@@ -1444,6 +1444,51 @@ $(SLOPFETCH_AUDIT): $(SLOPFETCH)
 slopfetch: $(SLOPFETCH_AUDIT)
 audit-slopfetch: $(SLOPFETCH_AUDIT)
 
+# Experimental client: separate outputs, never part of all or the base image.
+OC := $(BUILD)/opencode
+.PHONY: opencode-package opencode-test run-opencode run-test-opencode
+-include $(OC)/main.d
+$(OC)/main.o: opencode/main.c
+	@mkdir -p $(OC)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(OC)/opencode: $(OC)/main.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(OC)/audited: $(OC)/opencode scripts/elf-audit.py
+	$(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+
+opencode-test: $(OC)/audited
+	$(PYTHON) -B opencode/tests/client.py $(OC)/opencode
+
+$(OC)/publisher: | $(BUILD)/.audit-spam
+	@mkdir -p $(OC)
+	$(BIN)/spam key generate $@
+
+$(OC)/overlay/publisher.pub: $(OC)/publisher
+	@mkdir -p $(OC)/overlay
+	cp $<.pub $@
+
+$(OC)/overlay/opencode.slpkg: $(OC)/audited opencode/package.toml $(BUILD)/.audit-spam $(OC)/publisher
+	@mkdir -p $(OC)/overlay
+	@set -e; tmp=$$(mktemp -d $(OC)/package.XXXXXX); \
+	    trap 'rm -rf "$$tmp"' EXIT; \
+	    mkdir -p "$$tmp/stage/payload/bin" "$$tmp/out"; \
+	    cp opencode/package.toml "$$tmp/stage/"; \
+	    cp $(OC)/opencode "$$tmp/stage/payload/bin/"; \
+	    $(BIN)/spam package "$$tmp/stage" --sign-key $(OC)/publisher --output "$$tmp/out"; \
+	    mv "$$tmp/out"/*.slpkg $@
+
+opencode-package: $(OC)/overlay/opencode.slpkg $(OC)/overlay/publisher.pub
+
+$(OC)/demo.cpio: $(OC)/overlay/opencode.slpkg $(OC)/overlay/publisher.pub $(SLOPSH_INITRAMFS)
+	SLOPINIT_EXTRA_BINS=spam SLOPINIT_OVERLAY=$(OC)/overlay PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPSH_CONFIG) $@ $(OC)/rootfs
+
+run-opencode run-test-opencode: $(OC)/demo.cpio
+	$(PYTHON) -B opencode/demo.py "$(KERNEL)" $< $(if $(filter run-test-opencode,$@),--test)
+
 # ---------------------------------------------------------------------------
 # Stage 6 #1: ext4 persistence probe (test binary and disk image)
 
@@ -3161,7 +3206,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test opencode-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        hostcaps-test \

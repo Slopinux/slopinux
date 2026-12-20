@@ -1,0 +1,12 @@
+[package]
+name = "opencode"
+version = "0.1.0"
+description = "Experimental Slopinux serial client for OpenCode CLI"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []

@@ -192,8 +192,26 @@ one and mark the old one `Superseded by D-NNN`.
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-220 | Experimental OpenCode serial client as an optional SPAM package | project (this file) |
 
 ---
+
+## D-220 — Experimental OpenCode serial client as an optional SPAM package
+
+- **Date:** 2026-12-20 · **Status:** experimental, owner requested an optional CLI or Desktop.
+- **Problem:** the host OpenCode 2.5.1 ELF requests `/lib64/ld-linux-x86-64.so.2`.
+  Bundling it or its runtime conflicts with the original-userspace rule.
+- **Choice:** package a small original sloplibc CLI. Only the opt-in QEMU demo
+  connects ttyS1 over an inherited socket pair to the host's real CLI. No guest
+  daemon, TCP listener, mounted host tree or provider credentials are needed.
+  The only listener in the test is an ephemeral loopback model fixture with
+  a bounded request and constant reply. It runs as the build user.
+- **Trust:** use a trusted demo guest only. Anyone with UART access can submit
+  prompts to an agent with the host user's access and model account. The host
+  supplies all flags, passes the prompt after `--` without a shell, and never
+  enables `--auto`. The working directory is not a sandbox. Only explicitly
+  submitted text crosses from Slopinux; agent tools run on the host. A native
+  upstream runtime or guest-side agent would require separate work.
 
 ## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 

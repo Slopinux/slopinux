@@ -34,6 +34,12 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
 ## Optional packages
 
+The optional `opencode` client (D-220) links only sloplibc. `make opencode-package`
+uses the existing SPAM tool and host `mktemp`, `mv`, `cp`, `mkdir` and `rm`.
+Only `run-opencode` and `run-test-opencode` additionally require the upstream
+OpenCode CLI on the host PATH (verified 2.5.1), Python 3 and QEMU with two
+serial ports. The guest kernel needs 8250 serial support. See [the demo](opencode/README.md).
+
 The optional `rust` SPAM package contains upstream `std`, `rustc`, the
 target sysroot and necessary toolchain components under D-167 (R6, D-169).
 Rust 1.96.0 is the documented minimum, while the verified R5/R6 opt-in builds

@@ -402,6 +402,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
   `slopbox-find-race-test` as PID 1 and `slopbox` at `/bin/slopbox`; it also runs the
   issue #134 swapped-directory race in the guest.
+- `make opencode-test` (part of `make check`) — host-only usage, input bounds
+  and serial framing checks. `make run-test-opencode` is opt-in because it
+  needs upstream OpenCode on the host. It checks installation, version, a
+  piped prompt against a loopback model fixture and removal in a separate
+  QEMU image. See [the demo](opencode/README.md).
 - `make slopfetch-test` (part of `make check`) — 47 host checks for the second
   test program: `--help`, `--version`, an unknown option, plain/color output, a
   pipe defaulting to no color, pseudo-terminal default color, `NO_COLOR=1`,

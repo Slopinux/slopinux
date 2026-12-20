@@ -150,6 +150,8 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 
 ## Components
 
+Experimental branch: [optional OpenCode CLI client and QEMU demo](docs/opencode/README.md).
+
 | Component | Role |
 |---|---|
 | sloplibc | Original C library and syscall layer |
