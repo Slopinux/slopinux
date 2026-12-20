@@ -2,6 +2,27 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**#402: `make slopcc-packages` verifies the prepared tree on every invocation (2026-12-20,
+branch `fix/402-slopcc-packages-verify`).** `scripts/make-slopcc-packages.py --verify`
+checks all 70 expected entries plus `SHA256SUMS`: paths, file and directory modes (0755
+executables and directories, 0644 data), every digest and the exact sorted `SHA256SUMS`
+entries, and rejects missing or unexpected files, directories, symlinks and entries. The
+`slopcc-packages` target runs it as its recipe after `$(SLOPCC_PACKAGES)/SHA256SUMS`, so
+the phony target always verifies and cannot race preparation under `make -j`. New
+`slopcc-packages-test` (in `make check`; `tests/slopcc/slopcc_packages_test.py`) builds
+a synthetic prepared tree with the real script, plants 12 defects (missing and changed
+payloads/headers/recipes, an unexpected path, wrong executable/data/directory modes,
+missing or tampered `SHA256SUMS` entries and a missing `SHA256SUMS`), requires failure
+naming the path and a pass after restoration, and runs `make slopcc-packages` on
+synthetic trees (stamp rule suppressed) for four of them. Regression before the fix:
+`python3 tests/slopcc/slopcc_packages_test.py` failed at the control check (the script
+had no `--verify`). After: `make slopcc-packages-test` PASS (34 checks); a synthetic
+tree with all 50 sloplibc headers verified at 70 checksums (71 files) both with
+explicit `--sources` and with `--verify` alone; `make -n slopcc-packages` lists the
+verifier recipe; `make slopcc-stage2-suites-check` PASS (30 suites, 11 with -O1 and 16
+left out with a reason). Not run: a full `make slopcc-packages` (stage 2 and all
+component builds), full `make check`, `make run-tests`.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the

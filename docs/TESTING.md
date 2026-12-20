@@ -385,6 +385,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   tools end with one zero byte more than stage 2's, so a recipe that copies them fails;
   one that does is built too and must be told apart. 49 checks. It has no
   default-build twin (`NO_TWIN` in `run-test-images-test.py`).
+- `make slopcc-packages-test` (part of `make check`; issue #402,
+  `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
+  `scripts/make-slopcc-packages.py`, requires `--verify` to accept it, plants 12 defects
+  (missing and changed payloads/headers/recipes, an unexpected path, wrong
+  executable/data/directory modes, missing or tampered `SHA256SUMS` entries and a
+  missing `SHA256SUMS`), requires verification to fail naming the path and to pass after
+  restoration, and runs `make slopcc-packages` on synthetic trees with the stamp rule
+  suppressed for missing and changed payloads, an unexpected path and a wrong mode. 34
+  checks.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
