@@ -12,7 +12,12 @@ quota and merged chronological queries (D-223). Passed: `slopbox-test` and
 UBSan (274 checks each), `sloplog-test` and UBSan (88 checks each),
 `slopuser-auth-test-run` (87 checks), `passwd-test-run` and UBSan, `run-test-login`
 and `run-test-login-ubsan` (58 QEMU checks each), `run-test-slopinit`,
-`run-test-slopinit-ubsan` and `run-test-slopinit-sigterm`.
+`run-test-slopinit-ubsan` and `run-test-slopinit-sigterm`. Full `make check`
+passed on the same commit in a short-path worktree, including the slopcc build
+of every component and its `-O1` suites; full `make run-tests` also passed
+(38 QEMU boot PASS reports, kernel 7.3.9-zen1-1-zen on 2026-12-21). The deep
+worktree hits main's known `Argument list too long` build issue (fixed only in
+open PR #425, not mixed into this branch).
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
