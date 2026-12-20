@@ -1,0 +1,6 @@
+FILE:1: error: .popsection without .pushsection
+FILE:2: error: expected a string literal
+FILE:3: error: expected a section name
+FILE:4: error: .popsection without .pushsection
+FILE:6: error: unexpected text: .text
+FILE:8: error: .popsection without .pushsection
