@@ -401,6 +401,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  The check itself is tested on small crafted files: clean (status 0), with hooks (1),
+  missing or unreadable (2), names that start with `-` and contain a space, and a file
+  named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
+  it must fail closed with status 2, never printing "no test-only hooks", when `grep`,
+  `sort` or `tr` is missing from `PATH` or exits with status 2 (twelve cases). The
+  unreadable case is skipped, with a SKIP line counted in the report, only when
+  `chmod 000` leaves the file readable (root, or a filesystem that does not enforce
+  modes such as the Docker Desktop bind mount).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
@@ -750,8 +758,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   Stage 8 #14f, D-144, docs/slopcc/README.md §14). `slopcc-abi-matrix`
   (`tests/slopcc/abi_matrix.py`) generates two translation units of calls covering
   every argument and result class of the System V x86-64 ABI, by value and through
-  `...` (every scalar type and 64 structures and unions chosen to reach each
-  classification rule, among them INTEGER merged with X87 and X87UP, alone, after the integer and the vector registers are used up,
+  `...` (every scalar type and 164 structures and unions chosen to reach each
+  classification rule, among them INTEGER merged with X87 and X87UP and packed
+  structures nested in other types, alone, after the integer and the vector registers are used up,
   and in random signatures of up to 16 arguments), each signature called in both
   directions, every argument and result member checked at run time (of a union, the
   member that covers every byte but a `long double`'s padding); the pair is linked
@@ -793,15 +802,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   object, 1 MiB lines of every kind, one line that is the whole input),
   the option parser and the output file rules (`-o` naming the input, what a failed
   run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
-  encoding and object against GNU `as`. Before 14g is joined with the code generator's branches, their
-  output is checked by hand: every assembly their suites write (an `AS` wrapper keeps
+  encoding and object against GNU `as`. The output of code generator branches not merged
+  yet is checked by hand: every assembly their suites write (an `AS` wrapper keeps
   a copy) through slopas and GNU `as`, refused lines blanked and retried so that one
   refusal does not hide the next (docs/slopcc/README.md §11, handoff). `slopas-diff` assembles `gcc -S` of every compile command of
   the build (the runs of `slopcc-diff`) and sloplibc's `.S` files (through
   `slopcc -E -P`) with GNU `as` and with `slopas` and compares the objects
   (`tests/slopcc/as_elf.py`: headers, sections, contents, symbols and relocations in
   order; not file offsets and string-table layout); the code generator's run-test
-  programs are included when `tests/slopcc/run/` exists. `slopas-fuzz` compares 10,000
+  programs (`tests/slopcc/run/`, through `slopcc -S`) are included. `slopas-fuzz` compares 10,000
   grammar-directed programs built from the instruction table with GNU `as` (every table
   row and addressing form must be used), then runs `slopas-fuzz` (UBSan traps, slopas
   in-process, 64 MiB arena) on 12,000 generated, mutated and garbage inputs: success
@@ -1406,6 +1415,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
   state skips the case (D-084).
+- `make httpfixture-test` (part of `make check`) — unit tests of
+  `answered_status()` in `tests/spam/httpfixture.py`, which the SPAM HTTP suites use to
+  tell whether an error message reports an HTTP status ("server answered 404", "the
+  server answered HTTP status 404"). Messages also carry addresses, so a port or
+  another number that contains the code (`127.0.0.1:40487`, `.../404/...`) must not
+  count, nor must a longer code (4040). It also scans every Python test under
+  `scripts/tests/` and `tests/` and fails on a bare substring test of a registered
+  HTTP status code (`"404" in message`, `"404" not in message`); counts such as `"256"`
+  are not status codes and pass.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
