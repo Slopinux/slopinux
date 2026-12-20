@@ -802,7 +802,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   object, 1 MiB lines of every kind, one line that is the whole input),
   the option parser and the output file rules (`-o` naming the input, what a failed
   run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
-  encoding and object against GNU `as`. The output of code generator branches not merged
+  encoding and object against GNU `as`. The output of code generator branches (14k) that are not merged
   yet is checked by hand: every assembly their suites write (an `AS` wrapper keeps
   a copy) through slopas and GNU `as`, refused lines blanked and retried so that one
   refusal does not hide the next (docs/slopcc/README.md §11, handoff). `slopas-diff` assembles `gcc -S` of every compile command of
