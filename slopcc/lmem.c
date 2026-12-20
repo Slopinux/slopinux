@@ -352,6 +352,21 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
     return r;
 }
 
+/* Keep an aggregate value across another evaluation that may overwrite it. */
+unsigned lower_snapshot(struct cg *g, unsigned src, const struct type *t)
+{
+    uint64_t size = cg_size(t);
+    struct ir_mem tmp = { .base = MB_FRAME };
+
+    if (src == 0 || size == 0)
+        return src;
+    tmp.v = ir_slot(g, size, type_align(t), NULL);
+    if (tmp.v == 0)
+        return 0;
+    lower_copy_vol(g, &tmp, src, size, lower_is_volatile(t));
+    return ir_addr(g, &tmp);
+}
+
 static int lvalue(struct cg *g, struct node *e, struct lval *lv)
 {
     unsigned p, i;
@@ -438,6 +453,10 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
             lv->type = e->ety;
         } else {
             p = lower_struct_value(g, e->a);
+            /* An array member of a non-lvalue aggregate can decay to a
+             * pointer used after the index expression (C17 6.2.4p8). */
+            if (e->ety->kind == TY_ARRAY)
+                p = lower_snapshot(g, p, e->a->ety);
             if (p == 0)
                 return -1;
             mem_of_vreg(&lv->mem, p);

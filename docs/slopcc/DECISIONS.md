@@ -3778,6 +3778,17 @@ request had taken that number.
 
 ---
 
+## D-221 — Preserve aggregate values across operand evaluation
+
+- **Date:** 2026-12-20 (#367). Extends D-144 choice 7.
+- **Problem:** a structure assignment represented by the destination's address
+  could be read after another operand changed that object (C17 6.5.16p3).
+- **Choice:** keep the existing operand order. Copy a non-fresh aggregate RHS
+  before a potentially side-effecting destination, and preserve a non-lvalue
+  aggregate when its array member can decay to a pointer (6.2.4p8).
+  Unlike copying every assignment, this needs no new slot for ordinary
+  `x = y;` or for a call argument already protected by D-144.
+
 ## D-219 — slopcc as a SPAM package built from source (Stage 8 #14n)
 
 - **Date:** 2026-12-20 · **Status:** the owners' decisions below are **owner-approved**;

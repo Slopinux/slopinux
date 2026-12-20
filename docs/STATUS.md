@@ -6994,6 +6994,7 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-20 | slopcc #367, #395, #396–398 in `stage7-hard-slopcc` |
 
 
 ## Components

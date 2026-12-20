@@ -4054,6 +4054,8 @@ structure aligned to more than 16 bytes is refused (no source has one).
   2026-12-19, D-144 choice 7). A call's result needs no such copy: it is a temporary
   already. GCC 16.2.1 copies late: with the arguments the other way round,
   `h(g(), x = mk(2))`, it passes what `g` stored (`run/argvalue` states both).
+  D-221 also protects the value in `arr[g()] = (x = mk(5))` and the array
+  member in `(x = mk(6)).a[g() - 1]` when `g` overwrites `x`.
 - **Parameters.** A register aggregate is stored from its registers into its parameter
   slot; one that the caller put on the stack is copied from there; a MEMORY parameter
   is used where the caller put it (`incoming parameter N` in the IR dump) and never
