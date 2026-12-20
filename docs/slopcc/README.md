@@ -6852,7 +6852,11 @@ objects, in link order, are filled in. How a key holder publishes the packages i
 `spam`, Slopsh and Slopbox and no compiler. As an ordinary user it:
 
 1. signs the three prepared trees with a test key, makes a repository and publishes only
-   `slopcc-bootstrap` in it; `slophello` cannot be built yet;
+   `slopcc-bootstrap` in it; `slophello` cannot be built yet. Each tool of the starting
+   package first gets one zero byte after its end, so it runs as before but is not stage
+   2's file: a recipe that copied it instead of compiling would fail step 4 (the agent's
+   choice, D-219 choice 12, awaiting the owners). A recipe that only copies is built, and
+   each of its four tools must differ from stage 2;
 2. runs `spam build` on the `slopcc` recipe: 154 files compiled and assembled, the
    library and four programs, in the sandbox;
 3. publishes the result in the same repository and runs `spam build --install` on the
@@ -6862,10 +6866,14 @@ objects, in link order, are filled in. How a key holder publishes the packages i
 6. changes one byte in each of the six files the owners named and requires the
    comparison to find it.
 
-Results, 2026-12-20, dev container (QEMU under TCG, on an Apple machine): PASS, 42 checks,
-75 s; `spam build slopcc` 59 s, `spam build slophello` 2.6 s. Two changed images fail as
-they must: with `-O1` in the recipe the four tools, the library and `slophello` differ
-(78 s); with one byte of the expected `libsloplibc.a` changed that file differs (88 s).
+Results, 2026-12-20, dev container (QEMU under TCG, on an Apple machine): PASS, 49 checks,
+96 s; `spam build slopcc` 74 s, `spam build slophello` 2.7 s, the copying recipe 2.4 s.
+An image whose `slopcc` recipe copies the tools where it should link them fails and names
+the four. Two other changed images failed the suite's first version (42 checks, 75 s) as
+they must: with `-O1` in the recipe the four tools, the library and `slophello` differ;
+with one byte of the expected `libsloplibc.a` changed that file differs.
+`slopcc-libc-repro` requires two clean builds of `make slopcc-packages` to have the same
+`SHA256SUMS`.
 The guest has QEMU's default 256 MiB of memory.
 
 ### Not done in 14n

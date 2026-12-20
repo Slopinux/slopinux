@@ -3694,7 +3694,7 @@ request had taken that number.
      signed in the guest with that suite's fixed test key.
   9. **The test** is the second suite of `spam-build-selftest`, chosen by what is in the
      image. It runs last in `make run-tests`, after `.WAIT`, as the other suites that
-     need the slopcc build. Its deadline is 360 s by D-081's rule. Alternative: a
+     need the slopcc build. Its deadline is 390 s by D-081's rule. Alternative: a
      self-test program of its own, with a second copy of the first one's helpers.
   10. **What is prepared for 326.b:** three trees for `spam package`, so that a key
       holder signs on any Linux host and no key enters a build. A package signed this way
@@ -3705,6 +3705,20 @@ request had taken that number.
   11. **`slophello` is prepared too**, because 326.b says "the packages of 14n". The live
       repository has the same program, built by GCC, as `hello` 1.0.0. Alternative:
       publish the two compiler packages only.
+  12. **The starting package in the test is not stage 2 byte for byte** (added after the
+      review of PR #387). As first written the suite passed a `slopcc` recipe that copied
+      the four tools instead of compiling them, because stage 2 was both the input and the
+      expected result. The test now adds one zero byte to the end of each tool before it
+      signs the starting package; an ELF loader does not read it. A copied tool then
+      differs from stage 2, and a compiled one does not. The trees prepared for 326.b are
+      not touched. The test also builds a recipe that only copies, and requires each of
+      its four tools to differ from stage 2. Alternatives: (a) as now; (b) stage 2 with
+      `-O1` as the test's starting package, another real compiler but not the one 319.a
+      names; (c) a search of the recipe's text for copies.
+  13. **Reproducibility** is checked in `slopcc-libc-repro`, the last target of `make
+      check`, which already makes the slopcc build twice: it now also makes
+      `slopcc-packages` in both and compares their `SHA256SUMS`. That adds stage 2 without
+      optimisation to each build. Alternative: no standing check.
 - **Why:** the owners' answers as written, with SPAM's existing commands, formats and
   test repository; no new mechanism, flag or file format.
 - **Consequences and limits:**
@@ -3719,7 +3733,11 @@ request had taken that number.
   - slopcc does not link, so recipes call `slopld` with `start.o` and `libsloplibc.a`.
   - Slopinux has no `make`: the recipe compiles the files one after another in a Slopsh
     script.
-- **Evidence (2026-12-20, dev container under Rosetta, QEMU with TCG):** 42 checks PASS
-  in 75 s, of which `spam build slopcc` took 59 s; 63 entries of `slopcc` and 2 of
-  `slophello` identical. With `-O1` written into the recipe, and with one byte of the
-  expected `libsloplibc.a` changed, the suite fails and names the files.
+- **Evidence (2026-12-20, dev container under Rosetta, QEMU with TCG):** 49 checks PASS
+  in 96 s, of which `spam build slopcc` took 74 s and the copying recipe 2.4 s; 63 entries
+  of `slopcc` and 2 of `slophello` identical. With `-O1` written into the recipe, and with
+  one byte of the expected `libsloplibc.a` changed, the first version (42 checks, 75 s)
+  failed and named the files. With the recipe's `program` function copying the tools, the
+  first version passed and the present one fails, naming the four tools. Two clean
+  `slopcc-packages` builds gave the same `SHA256SUMS` (64 s each, side by side, after the
+  slopcc build).

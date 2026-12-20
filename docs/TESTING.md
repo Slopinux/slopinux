@@ -358,7 +358,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   test repository: `spam build` builds slopcc from source with the starting package, the
   result is published, and a second recipe builds `slophello` with it, which is installed
   and run. Every entry of both packages must be the ordinary build's, byte for byte, and
-  a changed byte in each of the six required files must be found. 42 checks. It has no
+  a changed byte in each of the six required files must be found. The published starting
+  tools end with one zero byte more than stage 2's, so a recipe that copies them fails;
+  one that does is built too and must be told apart. 49 checks. It has no
   default-build twin (`NO_TWIN` in `run-test-images-test.py`).
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
@@ -906,7 +908,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   twice from clean directories and compares `start.o`, both libraries, both programs
   and both initramfs images byte for byte; it is apart from `repro-check` and these
   targets are the last of `make check`, so that a failure of the slopcc build stops no
-  default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
+  default-build target (D-145 choice 13). Since Stage 8 #14n (D-219) it also compares the
+  `SHA256SUMS` of two `slopcc-packages`. The `slopld` form takes `--wrap=NAME`
   (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
   Since Stage 8 #14j (D-149, docs/slopcc/README.md §17) the same build, check,
   comparison and `slopcc-libc-repro` cover every other C component and the components'
@@ -2159,9 +2162,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     build dependencies (60 checks) it took 15 s under TCG on the Mac (2026-12-12),
     4 x 15 = 60, unchanged (the 30-check part 3 version took 13-14 s). No x86_64 TCG
     measurement yet.
-  - 360 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 75 s under TCG on the Mac
-    (2026-12-20); two changed images of the same work, booted side by side, took 78 and
-    88 s, 4 x 88 = 352 → 360. No x86_64 TCG measurement yet.
+  - 390 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 96 s under TCG on the Mac
+    (2026-12-20, 49 checks, another container busy), 4 x 96 = 384 → 390. The 42-check
+    version took 73-88 s (360 s). No x86_64 TCG measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
