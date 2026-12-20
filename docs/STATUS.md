@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Stage 7 slopcc fixes (2026-12-20, `stage7-hard-slopcc`).** #367 preserves
+aggregate values across side effects (D-221); `argvalue` now gets 5 and 6
+instead of 999 in both new cases. #395 applies D-081 to the shared compiler
+suite limits. #396–398 check folded and `_Generic`-selected floating stores
+against the field width and preserve address-only context through `_Generic`.
+Passed with and without `-O1`: `slopcc-run-test` (490 checks),
+`slopcc-codegen-test` (683) and `slopcc-ubsan-test` (4,277 checks covering
+1,391 cases). `slopcc-limits-test` and `slopcc-stage2-suites-check` passed.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
