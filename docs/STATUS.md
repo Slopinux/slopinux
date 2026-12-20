@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**#336 slopcc parallel passwd regression (2026-12-20).** Five waiters
+timed out in CI while the first hash held the pending lock. In this burst
+only, allow one hash step for the lock and freeze policy time so a slow
+hash cannot expire the cooldown. The focused slopcc run returned six
+authentication failures and one increment (4 → 5). Both host passwd
+builds, authentication, slopcc comparison and 74 limit checks passed.
+
 **#336 integration with #217 (2026-12-20).** The slopcc authentication
 test failed to link without `attempts.o`. Added it and merged #338's
 probe build; `slopcc-libc` and `slopcc-libc-compare` passed. The limits

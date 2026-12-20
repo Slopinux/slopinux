@@ -923,6 +923,17 @@ int auth_attempt_begin_now(const char *root, const char *name,
                            int allow_nonroot_owner,
                            struct auth_attempt *attempt)
 {
+#ifdef SLOPPASSWD_TEST
+    /* A parallel burst must fit inside one cooldown even on slow test builds.
+     * Lock deadlines still use the real monotonic clock. */
+    const char *text = getenv("SLOPUSER_TEST_ATTEMPT_TIME");
+    if (text != NULL) {
+        unsigned long long value;
+        if (parse_decimal(text, strlen(text), ATTEMPTS_TIME_MAX, &value) != 0)
+            return errno = EINVAL, -1;
+        return auth_attempt_begin(root, name, allow_nonroot_owner, (time_t)value, attempt);
+    }
+#endif
     return attempt_begin(root, name, allow_nonroot_owner, 1, 0, attempt);
 }
 

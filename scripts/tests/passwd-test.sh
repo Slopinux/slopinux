@@ -1017,11 +1017,14 @@ printf 'wrong\n' | "$BIN" --root "$ETC" --uid 1000 --euid 0 --interrupt-verify a
 if [ "$rc" != 137 ] || [ "$(attempt_count alice)" != 1 ]; then
     fail "a kill after verification must leave one charged attempt (status $rc)"
 fi
-now=$(date +%s)
+# One slopcc hash can exceed both the default 10 s lock wait and the 30 s
+# cooldown. Give waiters one hash step and model all six arrivals at one time.
+now=1700000000
 write_attempts "alice 4 $now"
 par_pids=
 for i in 1 2 3 4 5 6; do
-    (printf 'wrong\n' | "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+    (printf 'wrong\n' | SLOPUSER_TEST_LOCK_WAIT="$STEP_LIMIT" SLOPUSER_TEST_ATTEMPT_TIME="$now" \
+        "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
         >"$SCRATCH/par-$i.out" 2>&1) &
     par_pids="$par_pids $!"
 done
@@ -1036,7 +1039,7 @@ for i in 1 2 3 4 5 6; do
         fail "parallel attempt $i did not report an authentication failure"
     fi
 done
-if [ "$(attempt_count alice)" != 5 ] ||
+if [ "$(attempt_line alice)" != "alice 5 $now" ] ||
         [ "$(grep -c '^alice ' "$attempt_state")" != 1 ]; then
     fail "six parallel failures were not bounded to one recorded failure after 4: $(cat "$attempt_state")"
 fi

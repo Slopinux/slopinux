@@ -454,7 +454,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   D-194 checks ignored terminal signals while stopped just after charging,
   a root reset of another account after resume, and charge retention after
   SIGKILL following verification. Six parallel wrong attempts are bounded to
-  one recorded failure after a seeded count of four, cooldown refusal of a correct
+  one recorded failure after a seeded count of four. Only this burst freezes
+  policy time (`SLOPUSER_TEST_ATTEMPT_TIME` in the passwd test build) and
+  allows one `PASSWD_TEST_STEP_LIMIT` for the pending lock: a slopcc hash can
+  outlast the 30 s cooldown. Real-time cases cover cooldown refusal of a correct
   password with unchanged state, the 30 s/60 s expiry boundaries, success reset,
   15-minute reset, root reset, and symlink/malformed/mode/hard-link/oversize/lock
   tampering with unchanged shadow and state. The shadow-ownership check needs a group

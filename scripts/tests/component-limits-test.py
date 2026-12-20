@@ -121,7 +121,11 @@ def run(suite, settings, state=""):
     shutil.rmtree(WORK, ignore_errors=True)
     (WORK / "build/bin").mkdir(parents=True)
     for name in PROGRAMS:
-        (WORK / "build/bin" / name).write_text("#!/bin/sh\nexit 0\n")
+        probe = ""
+        if name == "passwd-test":
+            probe = ('if [ -n "$SLOPUSER_TEST_ATTEMPT_TIME" ]; then '
+                     'echo "parallel $SLOPUSER_TEST_LOCK_WAIT" >>"$LIMITS_SEEN"; fi\n')
+        (WORK / "build/bin" / name).write_text("#!/bin/sh\n" + probe + "exit 0\n")
         (WORK / "build/bin" / name).chmod(0o755)
     seen = WORK / "seen"
     seen.touch()
@@ -171,7 +175,7 @@ def expected(suite, limits, state=""):
     step, stop = limits
     # Three initial prompts, a post-verification prompt and both full-pipe cases.
     seen = {f"holder {4 * step}": 3, "200 polls": 3, f"{20 * step} polls": 1,
-            f"diagnostic {step}": 2}
+            f"diagnostic {step}": 2, f"parallel {step}": 6}
     if state == "T":
         # Another edit at the prompt, with a busy lock, after staging and after rename.
         seen[f"timeout {step}"] = 4
