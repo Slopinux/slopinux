@@ -2268,7 +2268,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     measurement yet.
   - 390 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 96 s under TCG on the Mac
     (2026-12-20, 49 checks, another container busy), 4 x 96 = 384 → 390. The 42-check
-    version took 73-88 s (360 s). No x86_64 TCG measurement yet.
+    version took 73-88 s (360 s). 15 s under KVM in CI. No x86_64 TCG measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.

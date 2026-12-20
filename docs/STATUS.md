@@ -29,6 +29,17 @@ archives.
 *Not run locally:* `make check` (`slopcc-libc-repro` included: only its new part, two clean
 `slopcc-packages` builds, was run by hand), the rest of `make run-tests`, `repro-check`,
 `analyze`.
+*CI on `f1ced8d9` (run 50576567369):* `make run-tests` passed, the new suite in 15 s under
+KVM, and so did `make slopcc-stage2-suites`; `slopcc-libc-repro` with its new part passed in
+both `make check` jobs. Those jobs failed on `slopcc-libc-test`, and `make
+slopcc-components-test` on `slopuser-test-slopcc`, `slopuser-test-ubsan-slopcc` and
+`slopcrypto-test-ubsan-slopcc`.
+*Merged 14m at `a27221e0` (same day)*, which has longer limits for those suites. The prepared packages and recipes
+did not change (same `SHA256SUMS`). PASS after the merge: `slopcc-stage2-suites-check`,
+`slopcc-limits-test`, `component-limits-test`, `libc-test-limits`, `run-test-images-test`,
+`run-tests-order-test`, `object-deps-test`, `initramfs-deps-test`,
+`clippy-spam-build-selftest`, `decisions-check`. The QEMU suite was not booted again; its
+390 s hold D-081's rule (4 x 96 s on the D-070 host).
 
 **14l up to date with the thread features, and Slopsh's tests on the `-O1` build (branch
 `stage8-14l-slopcc-opt`, PR #221, D-151, 2026-12-20, owner request, Claude Opus 5.5).**
