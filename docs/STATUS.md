@@ -4,7 +4,7 @@ Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
 **14l up to date with the thread features, and Slopsh's tests on the `-O1` build (branch
 `stage8-14l-slopcc-opt`, PR #221, D-151, 2026-12-20, owner request, Claude Opus 5.5).**
-Merged 14k twice (`e0b03289`, then `14874503`). *The optimiser and the new IR operations
+Merged 14k three times (`e0b03289`, `14874503`, `db703960`). *The optimiser and the new IR operations
 (docs/slopcc/README.md §18 "Atomic and thread-local objects"):* five faults, all wrong code
 at `-O1` only, found by reading each pass and fixed: the operands of `xchg`, `xadd` and
 `cmpxchg` were not counted as read, so their computation was deleted; an unused load with a
