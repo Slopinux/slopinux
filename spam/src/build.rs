@@ -574,7 +574,8 @@ impl Drop for Work {
                 Error::Invalid(why) => why.to_string(),
                 _ => "an unexpected error".to_string(),
             };
-            let _ = sloplibc::errln!("spam: could not remove the build directory {}: {}", self.name, why);
+            let line = format!("could not remove the build directory {}: {}", self.name, why);
+            let _ = sloplibc::errln!("spam: {}", crate::display::line(&line));
         }
     }
 }

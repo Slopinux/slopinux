@@ -1,0 +1,4 @@
+FILE:3: error: symbol before is equated to a symbol that is not a label (not supported)
+FILE:5: error: symbol .Lx is equated to a symbol that is not a label (not supported)
+FILE:6: error: symbol .Lunused is equated to a symbol that is not a label (not supported)
+FILE:7: error: symbol .Lchain is equated to a symbol that is not a label (not supported)

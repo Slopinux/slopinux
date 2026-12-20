@@ -156,7 +156,7 @@ void ld_write_map(struct ld *ld, struct buf *m)
                 const struct eobj_sym *s = &o->e.sym[j];
                 const struct ld_sym *g = o->gsym[j];
 
-                if (g->def != o || g->def_index != j || g->state != GS_DEFINED ||
+                if (g == NULL || g->def != o || g->def_index != j || g->state != GS_DEFINED ||
                     s->shndx == SHN_ABS)
                     continue;
                 e[ne].shndx = s->shndx;

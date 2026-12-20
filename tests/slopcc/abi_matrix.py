@@ -45,6 +45,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import childrun  # noqa: E402
+
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
@@ -473,12 +476,14 @@ def check(ok, what, detail=""):
     return ok
 
 
-def run(args, timeout=TIMEOUT):
+def run(args, timeout=TIMEOUT, cwd=ROOT):
+    """(status, stdout, stderr) of a child without core dumps; childrun.TIMED_OUT, which
+    is no status, on a time-out (test_run_selftest.py checks both)."""
     try:
-        p = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
+        p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=timeout, preexec_fn=childrun._no_core)
     except subprocess.TimeoutExpired:
-        return -1, b"", b"timeout"
+        return childrun.TIMED_OUT, b"", b"timed out (limit %d s)" % timeout
     return p.returncode, p.stdout, p.stderr
 
 
@@ -529,9 +534,10 @@ def main():
             continue
         rc, so, se = run([exe])
         want = b"tests %d failures 0\n" % ntests
+        how = "" if rc == childrun.TIMED_OUT else "status %d\n" % rc
         check(rc == 0 and so == want, "%s: run" % tag,
-              "status %d\n%s%s" % (rc, so.decode("utf-8", "replace")[-3000:],
-                                   se.decode("utf-8", "replace")[-500:]))
+              "%s%s%s" % (how, so.decode("utf-8", "replace")[-3000:],
+                          se.decode("utf-8", "replace")[-500:]))
     if failures:
         print("slopcc-abi-matrix: FAIL (%d of %d checks)" % (failures, checks))
         return 1

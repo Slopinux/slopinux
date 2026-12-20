@@ -60,11 +60,11 @@ $(DLIB): $(SLOPB_LIBC_DEBUG_OBJS)
 
 $(SLOPB)/bin/libc-test: $(SLOPB_LIBC_TEST_OBJS) $(START) $(LIB)
 	@mkdir -p $(@D)
-	@slopld -static -Map=$@.map -o $@ $(SLOPB_LIBC_TEST_OBJS) $(START) $(LIB)
+	@slopld -static -Map=$@.map --wrap=free -o $@ $(SLOPB_LIBC_TEST_OBJS) $(START) $(LIB)
 
 $(SLOPB)/bin/libc-test-debug: $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
 	@mkdir -p $(@D)
-	@slopld -static -Map=$@.map -o $@ $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
+	@slopld -static -Map=$@.map --wrap=free -o $@ $(SLOPB_LIBC_TEST_DEBUG_OBJS) $(START) $(DLIB)
 
 # 14j (D-149, README §17): the other components and their C test programs. Each rule has
 # the -I/-D options of the GCC build's rule for the object of the same path.
@@ -91,7 +91,13 @@ $(O)/passwd-test/%.o: slopuser/%.c
 $(O)/tests/slopuser/%.o: tests/slopuser/%.c
 	$(call COMPILE,-S,-Islopuser)
 
+$(O)/tests/login/%.o: tests/login/%.c
+	$(call COMPILE,-S,)
+
 $(O)/slophello/%.o: slophello/%.c
+	$(call COMPILE,-S,)
+
+$(O)/slopfetch/%.o: slopfetch/%.c
 	$(call COMPILE,-S,)
 
 $(O)/tests/stage6/%.o: tests/stage6/%.c
@@ -151,7 +157,7 @@ $(SLOPB)/lib/libslopcrypto.a: $(SLOPB_CRYPTO_OBJS)
 
 # $(call PROGRAM,NAME): NAME linked from SLOPB_LINK_NAME, the GCC build's link inputs in
 # its order, mapped to this build's, with --wrap=SYM for each SYM of SLOPB_WRAP_NAME (the
-# symbols the GCC link wraps; slopsh-fault-test's and its UBSan build's).
+# symbols the GCC link wraps; slopsh-fault-test's and its UBSan build's, thread-fault's).
 define PROGRAM
 $(SLOPB)/bin/$(1): $(SLOPB_LINK_$(subst -,_,$(1)))
 	@mkdir -p $$(@D)

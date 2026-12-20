@@ -263,6 +263,12 @@ static int place_bitfield(struct sema *s, struct tag *tag, struct decl *m, struc
     int overflow = 0;
 
     m->bitfield = 1;
+    if (m->type->quals & Q_ATOMIC) {
+        serr_decl(s, m, "bit-field%s%s%s has the atomic type '%s' (C17 6.7.2.1p5)",
+                  m->name ? " '" : "", m->name ? m->name->name : "", m->name ? "'" : "",
+                  type_str(s, m->type));
+        return -1;
+    }
     if (!is_bitfield_type(m->type)) {
         serr_decl(s, m, "bit-field%s%s%s has type '%s' (only _Bool, int, signed int and "
                   "unsigned int, C17 6.7.2.1p5)", m->name ? " '" : "",
@@ -390,6 +396,17 @@ static void layout_record(struct sema *s, struct tag *tag)
             ok = 0;
             continue;
         }
+        if ((object_quals(m->type) & Q_ATOMIC) || (is_struct_union(elem_type(m->type)) &&
+                                                   elem_type(m->type)->tag->has_atomic)) {
+            if (mpacked) {
+                /* it could be misaligned, and then no plain load or store is atomic */
+                sunsupported(s, m->file, m->line, "an _Atomic object in a packed struct or "
+                             "member");
+                ok = 0;
+                continue;
+            }
+            tag->has_atomic = 1;
+        }
         if (!is_complete(m->type)) {
             int last = last_member(m);
             int flexible = m->type->kind == TY_ARRAY && !m->type->alen_known && last &&
@@ -402,7 +419,8 @@ static void layout_record(struct sema *s, struct tag *tag)
                 ok = 0;
                 continue;
             }
-            if (!flexible || tag->kind == TY_UNION || !named) {
+            /* ok: a refused member is not counted in named, but it may have a name */
+            if (!flexible || tag->kind == TY_UNION || (!named && ok)) {
                 if (flexible)
                     serr_decl(s, m, tag->kind == TY_UNION
                               ? "flexible array member in a union (C17 6.7.2.1p18)"

@@ -11,11 +11,12 @@
  *
  *  - generated links (format-aware): one to five relocatable objects written here from
  *    the gABI layouts, with .text, .rodata (also mergeable and string sections), .data,
- *    .bss, .comment, the stack note and the property note; local, file and section
+ *    .bss, .tdata, .tbss, .comment, the stack note and the property note; local, file and section
  *    symbols, global, weak, hidden, common (one in eight of size 0) and absolute ones
- *    (one section in eight empty, so labels also land in empty output sections),
+ *    (one section in eight empty, so labels also land in empty output sections), _start
+ *    anywhere in the first object's .text, also at its end;
  *    undefined references between the objects (and some to nothing); relocations of
- *    the five supported types against every kind of symbol with small, large and
+ *    the seven supported types (R_X86_64_GOTTPOFF on a mov or add) against every kind of symbol with small, large and
  *    boundary addends, and sometimes other types, symbol indexes and offsets out of
  *    range; some objects are put into an archive made by ar_build(); some links use
  *    --wrap. One in three is then damaged: fields of the ELF header, section headers,
@@ -35,11 +36,12 @@
  *  - ld_link() succeeds exactly when no error was reported, and every diagnostic line
  *    is "slopld: error: ..." (sloparc's likewise);
  *  - an accepted output is a static executable as README §12 describes it: ELF header,
- *    3 or 4 program headers (LOAD R, LOAD RX, maybe LOAD RW, GNU_STACK RW), every
+ *    3 to 5 program headers (LOAD R, LOAD RX, maybe LOAD RW, maybe TLS, GNU_STACK RW),
+ *    the TLS segment at its alignment with its file bytes in LOAD RW, every LOAD
  *    segment page-aligned at file offset = address - 0x400000, its file bytes inside
  *    the file (a bss-only segment has none), below 0x80000000, none writable and
  *    executable, the entry point in the RX segment,
- *    every allocated section inside a segment with its permissions, the symbol table
+ *    every allocated section but .tbss inside a LOAD segment with its permissions, the symbol table
  *    well-formed;
  *  - the input took less than INPUT_BUDGET seconds; every 97th input gives the same
  *    bytes when linked again.
@@ -209,6 +211,7 @@ struct gobj {
 static struct gobj objs[MAX_OBJS + 1];
 /* Names other objects may refer to: defined by the generated objects of this link. */
 static char names[MAX_NAMES][48];
+static unsigned char name_tls[MAX_NAMES]; /* the name is thread-local */
 static unsigned nnames;
 /* A clean link is valid by construction (addends and absolute values in range, no bad
    type, index or offset, every reference defined); the others may be wrong anywhere. */
@@ -267,10 +270,12 @@ static unsigned add_sym(struct gobj *g, const char *name, unsigned bind, unsigne
     return g->nsym++;
 }
 
-static void add_name(const char *name)
+static void add_name(const char *name, int tls)
 {
-    if (nnames < MAX_NAMES)
-        (void)snprintf(names[nnames++], sizeof names[0], "%s", name);
+    if (nnames == MAX_NAMES)
+        return;
+    name_tls[nnames] = (unsigned char)tls;
+    (void)snprintf(names[nnames++], sizeof names[0], "%s", name);
 }
 
 static uint64_t pow2_upto(unsigned max_shift)
@@ -292,10 +297,29 @@ static const struct {
     { ".data.rel.local", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 0 },
     { ".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, 0 },
     { ".bss.x", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, 0 },
+    { ".tdata", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 0 },
+    { ".tbss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 0 },
     { ".comment", SHT_PROGBITS, SHF_MERGE | SHF_STRINGS, 1 },
     { ".note.gnu.property", SHT_NOTE, SHF_ALLOC, 0 }
 };
 #define NKINDS (sizeof sec_kinds / sizeof sec_kinds[0])
+
+/* 1 if section s of g is thread-local. */
+static int tls_sec(const struct gobj *g, unsigned s)
+{
+    return (g->sec[s].flags & SHF_TLS) != 0;
+}
+
+/* Type for a symbol of section s: `other`, or STT_TLS for a thread-local section (the
+   wrong one now and then, if the link may be wrong). */
+static unsigned sym_type(const struct gobj *g, unsigned s, unsigned other)
+{
+    int tls = tls_sec(g, s);
+
+    if (!clean && one_in(100))
+        tls = !tls;
+    return tls ? STT_TLS : other;
+}
 
 /* Builds object k of n: its sections, symbols and relocations (not yet the bytes). */
 static void gen_object(struct gobj *g, unsigned k, int wrap)
@@ -346,7 +370,7 @@ static void gen_object(struct gobj *g, unsigned k, int wrap)
         unsigned s = alloc[pick(nalloc)];
 
         (void)snprintf(buf, sizeof buf, ".L%u_%u", k, i);
-        (void)add_sym(g, buf, STB_LOCAL, i % 2 ? STT_NOTYPE : STT_OBJECT, s,
+        (void)add_sym(g, buf, STB_LOCAL, sym_type(g, s, i % 2 ? STT_NOTYPE : STT_OBJECT), s,
                       pick((size_t)g->sec[s].size + 1), pick(8));
     }
     if (one_in(8))
@@ -355,22 +379,31 @@ static void gen_object(struct gobj *g, unsigned k, int wrap)
     g->nlocal = g->nsym;
 
     /* Globals. */
-    if (k == 0)
-        (void)add_sym(g, "_start", STB_GLOBAL, STT_FUNC, text, 0, g->sec[text].size);
+    if (k == 0) {
+        /* Now and then the end of .text, which may be the end of the segment: refused. */
+        size_t at = !clean && one_in(20) ? (size_t)g->sec[text].size
+                                         : one_in(2) ? 0 : pick((size_t)g->sec[text].size);
+
+        (void)add_sym(g, "_start", STB_GLOBAL, STT_FUNC, text, at, g->sec[text].size - at);
+    }
     for (j = 0; j < 1 + pick(4); j++) {
         unsigned s = alloc[pick(nalloc)];
         unsigned y;
 
         (void)snprintf(buf, sizeof buf, "d%u_%u", k, j);
         y = add_sym(g, buf, one_in(6) ? STB_WEAK : STB_GLOBAL,
-                    g->sec[s].flags & SHF_EXECINSTR ? STT_FUNC : STT_OBJECT, s,
+                    sym_type(g, s, g->sec[s].flags & SHF_EXECINSTR ? STT_FUNC : STT_OBJECT), s,
                     pick((size_t)g->sec[s].size + 1), pick(16));
         if (y != 0 && one_in(8))
             g->sym[y].other = one_in(2) ? STV_HIDDEN : STV_PROTECTED;
-        add_name(buf);
+        add_name(buf, tls_sec(g, s));
     }
     for (j = 0; j < 4; j++) {
         unsigned s = alloc[pick(nalloc)];
+
+        /* Every object's wN is an ordinary symbol, or they would not go together. */
+        if (tls_sec(g, s))
+            s = text;
 
         (void)snprintf(buf, sizeof buf, "w%u", j);
         switch (pick(6)) {
@@ -394,7 +427,7 @@ static void gen_object(struct gobj *g, unsigned k, int wrap)
         (void)snprintf(buf, sizeof buf, "a%u", k);
         (void)add_sym(g, buf, STB_GLOBAL, STT_NOTYPE, SHN_ABS,
                       !clean && one_in(2) ? interesting() : pick(0x10000000), 0);
-        add_name(buf);
+        add_name(buf, 0);
     }
     if (wrap && k == 0) {
         (void)add_sym(g, "s1", STB_GLOBAL, STT_NOTYPE, 0, 0, 0);
@@ -412,6 +445,17 @@ static int kept(const struct gsec *s)
     return (s->flags & SHF_ALLOC) != 0 && s->type != SHT_NOTE;
 }
 
+/* The bytes before the field of a R_X86_64_GOTTPOFF: a mov or add of %rip-relative
+   memory to a register; something else now and then, if the link may be wrong. */
+static void put_instruction(unsigned char *p)
+{
+    p[0] = one_in(2) ? 0x48 : 0x4c;
+    p[1] = one_in(2) ? 0x8b : 0x03;
+    p[2] = (unsigned char)(0x05 | pick(8) << 3);
+    if (!clean && one_in(20))
+        p[pick(3)] = (unsigned char)next_rand();
+}
+
 /* References to names other objects define, and relocations; after every object's
    definitions are known. */
 static void gen_refs(struct gobj *g)
@@ -421,15 +465,17 @@ static void gen_refs(struct gobj *g)
     size_t slot;
 
     for (i = 0; i < 1 + pick(6); i++) {
-        const char *nm = nnames > 0 && (clean || !one_in(12)) ? names[pick(nnames)] :
-                         one_in(2) ? "w1" : "nowhere";
+        size_t which = pick(nnames);
+        int known = nnames > 0 && (clean || !one_in(12));
+        int tls = known && name_tls[which] && (clean || !one_in(50));
+        const char *nm = known ? names[which] : one_in(2) ? "w1" : "nowhere";
         unsigned j, dup = 0;
 
         for (j = g->nlocal; j < g->nsym; j++)
             dup |= strcmp(g->sym[j].name, nm) == 0;
         if (!dup)
-            (void)add_sym(g, nm, !clean && one_in(10) ? STB_WEAK : STB_GLOBAL, STT_NOTYPE,
-                          0, 0, 0);
+            (void)add_sym(g, nm, !clean && one_in(10) ? STB_WEAK : STB_GLOBAL,
+                          tls ? STT_TLS : STT_NOTYPE, 0, 0, 0);
     }
     memset(used, 0, sizeof used);
     n = pick(40);
@@ -438,6 +484,7 @@ static void gen_refs(struct gobj *g)
         const struct gsec *sec = &g->sec[s];
         struct grela *r;
         unsigned width;
+        int tls, tls_section;
         static const uint32_t types[] = { R_X86_64_64, R_X86_64_PC32, R_X86_64_PLT32,
                                           R_X86_64_32, R_X86_64_32S };
 
@@ -448,6 +495,22 @@ static void gen_refs(struct gobj *g)
         r->type = !clean && one_in(40) ? (uint32_t)pick(45) : types[pick(5)];
         if ((sec->flags & SHF_EXECINSTR) != 0 && r->type == R_X86_64_64 && !one_in(4))
             r->type = R_X86_64_PC32;
+        r->sym = !clean && one_in(80) ? (uint32_t)(one_in(2) ? 0 : g->nsym + pick(3))
+                                      : 1 + (uint32_t)pick(g->nsym - 1);
+        /* A thread-local symbol takes a thread-local relocation; its section symbol none. */
+        tls = r->sym < g->nsym && g->sym[r->sym].type == STT_TLS;
+        tls_section = r->sym < g->nsym && g->sym[r->sym].type == STT_SECTION &&
+                      tls_sec(g, g->sym[r->sym].shndx);
+        if (tls_section && (clean || !one_in(20))) {
+            g->nrela--;
+            continue;
+        }
+        if (tls != (!clean && one_in(50)))
+            r->type = one_in(2) ? R_X86_64_TPOFF32 : R_X86_64_GOTTPOFF;
+        /* Only code has an instruction to rewrite. */
+        if (r->type == R_X86_64_GOTTPOFF && (sec->flags & SHF_EXECINSTR) == 0 &&
+            (clean || !one_in(20)))
+            r->type = R_X86_64_TPOFF32;
         width = r->type == R_X86_64_64 ? 8 : 4;
         /* Fields do not overlap (the checker recomputes each one): one per 8-byte slot,
            at its start or, for a 4-byte field, maybe at its middle. */
@@ -459,8 +522,10 @@ static void gen_refs(struct gobj *g)
         used[s][slot / 8] |= (unsigned char)(1u << (slot % 8));
         r->offset = !clean && one_in(60) ? sec->size - width + 1 + pick(8)
                                          : slot * 8 + (width == 4 ? 4 * pick(2) : 0);
-        r->sym = !clean && one_in(80) ? (uint32_t)(one_in(2) ? 0 : g->nsym + pick(3))
-                                      : 1 + (uint32_t)pick(g->nsym - 1);
+        if (r->type == R_X86_64_GOTTPOFF && r->offset <= sec->size) {
+            r->offset = slot * 8 + 4;
+            put_instruction(sec->data + slot * 8 + 1);
+        }
         switch (pick(8)) {
         case 0:
             r->addend = clean && r->type != R_X86_64_64 ? (int64_t)pick(0x1000000)
@@ -473,6 +538,8 @@ static void gen_refs(struct gobj *g)
             r->addend = (int64_t)pick(64) - 32;
             break;
         }
+        if (r->type == R_X86_64_GOTTPOFF && (clean || !one_in(20)))
+            r->addend = -4;
         /* An absolute symbol may be small: keep S + A unsigned for R_X86_64_32. */
         if (clean && r->type == R_X86_64_32 && r->addend < 0)
             r->addend = -r->addend;
@@ -753,6 +820,8 @@ static int check_image(const unsigned char *p, size_t len, const char **why)
 {
     unsigned phnum, shnum, i, j, loads = 0, stack = 0;
     uint64_t entry, shoff, prev_end = 0;
+    uint64_t rw_va = 0, rw_fs = 0; /* the writable LOAD segment */
+    unsigned tls = 0;
     int entry_ok = 0;
 
     *why = "header";
@@ -766,7 +835,7 @@ static int check_image(const unsigned char *p, size_t len, const char **why)
     shoff = elf_rd64(p + EH_SHOFF);
     entry = elf_rd64(p + EH_ENTRY);
     *why = "program header count";
-    if (phnum < 3 || phnum > 4 || ELF_EHDR_SIZE + (size_t)phnum * ELF_PHDR_SIZE > len)
+    if (phnum < 3 || phnum > 5 || ELF_EHDR_SIZE + (size_t)phnum * ELF_PHDR_SIZE > len)
         return 0;
     *why = "section headers";
     if (shoff > len || (uint64_t)shnum * ELF_SHDR_SIZE > len - shoff ||
@@ -784,7 +853,18 @@ static int check_image(const unsigned char *p, size_t len, const char **why)
                 return 0;
             continue;
         }
-        *why = "a program header that is not PT_LOAD or PT_GNU_STACK";
+        if (type == PT_TLS) {
+            uint64_t al = elf_rd64(h + PH_ALIGN);
+
+            *why = "PT_TLS";
+            if (flags != PF_R || tls++ != 0 || i != phnum - 2 || fs > ms || al == 0 ||
+                (al & (al - 1)) != 0 || va % al != 0 || off != va - LD_BASE ||
+                va > LD_ADDR_LIMIT || ms > LD_ADDR_LIMIT - va ||
+                (fs != 0 && (va != rw_va || fs > rw_fs)))
+                return 0;
+            continue;
+        }
+        *why = "a program header that is not PT_LOAD, PT_TLS or PT_GNU_STACK";
         if (type != PT_LOAD)
             return 0;
         *why = "segment flags";
@@ -800,10 +880,14 @@ static int check_image(const unsigned char *p, size_t len, const char **why)
         prev_end = (va + ms + LD_PAGE - 1) & ~(uint64_t)(LD_PAGE - 1);
         if (flags == (PF_R | PF_X) && entry >= va && entry < va + ms)
             entry_ok = 1;
+        if (loads == 2) {
+            rw_va = va;
+            rw_fs = fs;
+        }
         loads++;
     }
     *why = "segments";
-    if (stack != 1 || loads != phnum - 1)
+    if (stack != 1 || loads != phnum - 1 - tls)
         return 0;
     *why = "entry point";
     if (!entry_ok)
@@ -826,6 +910,13 @@ static int check_image(const unsigned char *p, size_t len, const char **why)
             uint32_t pf = elf_rd32(h + PH_FLAGS);
             uint32_t want = PF_R | ((flags & SHF_WRITE) ? PF_W : 0) |
                             ((flags & SHF_EXECINSTR) ? PF_X : 0);
+
+            /* .tbss takes no memory in the program: it is in PT_TLS only. */
+            if ((flags & SHF_TLS) != 0 && type == SHT_NOBITS)
+                want = PF_R;
+            if ((want == PF_R && elf_rd32(h + PH_TYPE) == PT_TLS) !=
+                ((flags & SHF_TLS) != 0 && type == SHT_NOBITS))
+                continue;
 
             if (addr >= va && size <= va + ms - addr && addr <= va + ms && pf == want)
                 inside = 1;

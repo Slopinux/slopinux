@@ -216,6 +216,16 @@ static int clobber_reg(const struct strlit *s)
     return -2;
 }
 
+/* Refuses the template of n for its character c: a NUL, "\1" (the operand mark of
+ * template_text()) or one outside ASCII. */
+void refuse_asm_char(struct cg *g, struct node *n, uint32_t c)
+{
+    cg_unsupported(g, n->file, n->line,
+                   c == 0 ? "an __asm__ template with a NUL character" :
+                   c == 1 ? "an __asm__ template with a \\1 character" :
+                   "an __asm__ template with characters outside ASCII");
+}
+
 /* The template with %N, %[name] and %% resolved: "\1" and the operand's index (as
  * one byte, plus one) for an operand, "%" for "%%". addr[N] is set for an operand
  * written inside parentheses (a base or index register of a memory reference): the
@@ -236,8 +246,7 @@ static int template_text(struct cg *g, struct node *n, struct opinfo *info, unsi
         unsigned idx;
 
         if (c >= 128 || c == 0 || c == 1) {
-            cg_unsupported(g, n->file, n->line, "an __asm__ template with characters "
-                           "outside ASCII");
+            refuse_asm_char(g, n, c);
             return -1;
         }
         if (c != '%') {

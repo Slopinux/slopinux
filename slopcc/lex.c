@@ -15,6 +15,11 @@
  * identifier character (GCC accepts '$' in identifiers; the owner decided on
  * 2026-12-06 that slopcc stays strict, D-095).
  *
+ * In assembly source (pp->assembly, D-214) a '$' directly before an identifier or a
+ * pp-number is the immediate sign: a TK_OTHER token of its own, and what follows is
+ * lexed and macro-replaced as usual. A '$' directly after an identifier or pp-number
+ * stays an error there too, also when macro replacement joins the two (ppout.c).
+ *
  * An unterminated comment is a fatal error. An unterminated character constant or
  * string literal is an error, except in tolerant mode (skipped groups, #error),
  * where the quote becomes a TK_OTHER token as C17 6.4p3 allows.
@@ -196,7 +201,7 @@ static int after_name(const char *text, size_t p)
  * new-line, p < len). Sets kind, punct and the length; returns 0 or one of the SCAN_*
  * codes. The token is set in every case, so that lexing can go on after the error.
  */
-static int scan_token(const char *text, size_t p, struct tok *t)
+static int scan_token(const struct pp *pp, const char *text, size_t p, struct tok *t)
 {
     unsigned char c = (unsigned char)text[p];
     size_t pre, n;
@@ -261,7 +266,9 @@ static int scan_token(const char *text, size_t p, struct tok *t)
         return 0;
     if (is_ucn_start(text, p))
         return SCAN_UCN;
-    if (c == '$' && is_ident_char((unsigned char)text[p + 1]))
+    /* In assembly source fine before a name or number; L"x" is neither. */
+    if (c == '$' && is_ident_char((unsigned char)text[p + 1]) &&
+        (!pp->assembly || literal_prefix(text, p + 1) != 0))
         return SCAN_DOLLAR;
     return 0;
 }
@@ -365,7 +372,7 @@ int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok)
             return 0;
         }
     }
-    switch (scan_token(text, p, t)) {
+    switch (scan_token(pp, text, p, t)) {
     case SCAN_UNTERMINATED:
         if (!lx->tolerant)
             pp_error_tok(pp, t, "missing terminating %c character", text[p]);
@@ -382,6 +389,10 @@ int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok)
     default:
         break;
     }
+    /* "a$" and "$L'x'" were reported above, with the first token of the pair. */
+    if (p > 0 && ((text[p] == '$' && is_ident_char((unsigned char)text[p - 1])) ||
+                  (text[p - 1] == '$' && literal_prefix(text, p) != 0)))
+        t->flags |= TF_APART;
     if (t->kind == TK_OTHER) {
         unsigned char c = (unsigned char)text[p];
 
@@ -436,7 +447,7 @@ int lex_first(struct pp *pp, const char *text, size_t len, struct tok *t)
         return 0;
     if (buf[0] == '/' && (buf[1] == '*' || buf[1] == '/'))
         return 0;
-    if (scan_token(buf, 0, t) != 0)
+    if (scan_token(pp, buf, 0, t) != 0)
         return 0;
     t->text = text;
     return 1;

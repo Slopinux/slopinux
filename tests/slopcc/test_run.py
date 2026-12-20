@@ -27,17 +27,22 @@ slopcc compiles with RUNTEST_SLOPCC defined, GCC without: a program checks a res
 where slopcc's documented behaviour differs from GCC's (an agent's choice awaiting the
 owners) against each compiler's own rule, so both builds still print the same line.
 
+Every child runs without core dumps, and a time-out is reported as one, never as a
+status or a signal (tests/slopcc/childrun.py; test_run_selftest.py checks both).
+
 Inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
 """
 
 import os
 import re
 import shlex
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import childrun  # noqa: E402
+
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
@@ -75,12 +80,27 @@ def check(ok, what, detail=""):
 
 
 def run(args, timeout=TIMEOUT, cwd=ROOT):
-    try:
-        p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return -1, b"", b"timeout"
-    return p.returncode, p.stdout, p.stderr
+    """(status, stdout, stderr) of a child without core dumps; childrun.TIMED_OUT, which
+    is no status, on a time-out. childrun decodes the output, replacing bytes that are not
+    UTF-8; the expected outputs have none, so a comparison with them stays exact."""
+    rc, so, se, secs = childrun.run_program(args, timeout, cwd=cwd)
+    if rc is None:
+        return (childrun.TIMED_OUT, b"",
+                b"timed out after %.1f s (limit %d s)" % (secs, timeout))
+    return rc, so.encode("utf-8"), se.encode("utf-8")
+
+
+def run_built(argv, want, status, tag, timeout=TIMEOUT):
+    """Run a built program: its output must be `want` and its exit status `status`."""
+    rc, so, se = run(argv, timeout=timeout)
+    if rc == childrun.TIMED_OUT:
+        check(False, "%s: the program ends" % tag, se.decode("utf-8"))
+        return
+    check(so == want, "%s: output" % tag,
+          "expected:\n%s\ngot:\n%s" % (want.decode("utf-8", "replace")[:3000],
+                                      so.decode("utf-8", "replace")[:3000]))
+    check(rc == status, "%s: exit status %s" % (tag, status),
+          "got %d (%s) %s" % (rc, childrun.outcome(rc, 0), se.decode("utf-8", "replace")[:500]))
 
 
 def read(path):
@@ -188,12 +208,7 @@ def one(name, files):
         exe = os.path.join(d, name + "-" + build)
         if not link(objs, exe, "%s (%s build)" % (tag, build)):
             continue
-        rc, so, se = run([exe])
-        check(so == want, "%s (%s build): output" % (tag, build),
-              "expected:\n%s\ngot:\n%s" % (want.decode("utf-8", "replace")[:3000],
-                                          so.decode("utf-8", "replace")[:3000]))
-        check(rc == status, "%s (%s build): exit status %s" % (tag, build, status),
-              "got %d %s" % (rc, se.decode("utf-8", "replace")[:500]))
+        run_built([exe], want, status, "%s (%s build)" % (tag, build))
 
 
 def main():

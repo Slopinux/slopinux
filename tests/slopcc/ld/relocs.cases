@@ -1,5 +1,6 @@
 # slopld relocation cases (tests/slopcc/test_ld.py; docs/slopcc/README.md §12).
-# Each of the five relocation types slopld supports, at the edges of its range, and
+# Each of the five relocation types for ordinary symbols, at the edges of its range (the
+# two thread-local ones are in tls.cases), and
 # one program that uses all five and runs. abs.s defines absolute symbols, so that a
 # value reaches its boundary exactly, whatever the layout.
 
@@ -460,7 +461,7 @@ _start:
 	.long 0
 	.reloc ., R_X86_64_PC64, x
 	.quad 0
-	.reloc ., R_X86_64_TPOFF32, x
+	.reloc ., R_X86_64_DTPOFF32, x
 	.long 0
 	.reloc ., R_X86_64_SIZE32, x
 	.long 0
@@ -481,7 +482,7 @@ slopld: error: a.o: section .text, offset 0x1: R_X86_64_GOTPCREL against x: relo
 slopld: error: a.o: section .text, offset 0x5: R_X86_64_16 against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0x9: R_X86_64_PC8 against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0xd: R_X86_64_PC64 against x: relocation type not supported
-slopld: error: a.o: section .text, offset 0x15: R_X86_64_TPOFF32 against x: relocation type not supported
+slopld: error: a.o: section .text, offset 0x15: R_X86_64_DTPOFF32 against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0x19: R_X86_64_SIZE32 against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0x1d: R_X86_64_GOTPCRELX against x: relocation type not supported
 slopld: error: a.o: section .text, offset 0x21: R_X86_64_REX_GOTPCRELX against x: relocation type not supported

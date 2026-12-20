@@ -53,6 +53,13 @@ static int is_volatile_type(const struct type *t)
     return t != NULL && (t->quals & Q_VOLATILE) != 0;
 }
 
+/* An _Atomic object (D-200): its qualifier is on the lvalue's type, also when the object
+ * is read, because the value's type does not have it (C17 6.3.2.1p2). */
+static int is_atomic_type(const struct type *t)
+{
+    return t != NULL && (t->quals & Q_ATOMIC) != 0;
+}
+
 /* --------------------------------------------------------------- bit-fields */
 
 /* The 1 to 5 bytes holding bits [bit, bit + width) at m, as an I64 value. */
@@ -154,12 +161,8 @@ static int ident_lvalue(struct cg *g, struct node *e, struct lval *lv)
         cg_error(g, e->file, e->line, "internal error: unbound identifier");
         return -1;
     }
-    if (d->kind == D_FUNC || d->linkage != L_NONE || d->duration == SD_STATIC) {
-        if (d->kind != D_FUNC && d->duration == SD_THREAD) {
-            cg_unsupported(g, e->file, e->line, "_Thread_local objects (no Slopinux "
-                           "source uses them)");
-            return -1;
-        }
+    if (d->kind == D_FUNC || d->linkage != L_NONE || d->duration == SD_STATIC ||
+        d->duration == SD_THREAD) {
         lv->mem.base = MB_SYMBOL;
         lv->mem.sym = cg_decl_sym(g, d);
         if (lv->mem.sym == NULL) {
@@ -169,11 +172,6 @@ static int ident_lvalue(struct cg *g, struct node *e, struct lval *lv)
             return -1;
         }
         return 0;
-    }
-    if (d->duration == SD_THREAD) {
-        cg_unsupported(g, e->file, e->line, "_Thread_local objects (no Slopinux source "
-                       "uses them)");
-        return -1;
     }
     if ((d->kind == D_VAR || d->kind == D_PARAM) && d->cg_gen == g->gen && d->cg_slot != 0) {
         lv->mem.base = MB_FRAME;
@@ -487,7 +485,8 @@ unsigned lower_address(struct cg *g, struct node *e)
     return ir_addr(g, &lv.mem);
 }
 
-/* The value of the scalar object at lv, canonical for its type. */
+/* The value of the scalar object at lv, canonical for its type. Reading an atomic object
+ * is a sequentially consistent load (C17 6.2.6.1p9). */
 unsigned lower_load(struct cg *g, const struct lval *lv)
 {
     const struct type *t = lv->type;
@@ -505,14 +504,17 @@ unsigned lower_load(struct cg *g, const struct lval *lv)
     if (it == IT_NONE)
         return 0;
     size = (uint64_t)cg_value_size(t);
-    v = ir_load(g, it, &lv->mem, (int)size, t->kind != TY_BOOL && is_integer(t) &&
-                is_signed_kind(int_kind(t)), vol);
+    v = ir_atomic_load(g, it, &lv->mem, (int)size, t->kind != TY_BOOL && is_integer(t) &&
+                       is_signed_kind(int_kind(t)), vol,
+                       is_atomic_type(t) ? MO_SEQ_CST : MO_NONE);
     if (t->kind == TY_BOOL && chk_on(g, SAN_UNDEFINED))
         chk_bool(g, v); /* 14k: a _Bool byte other than 0 and 1 */
     return v;
 }
 
-/* Stores v (canonical for lv's type) at lv; returns the value the object now holds. */
+/* Stores v (canonical for lv's type) at lv; returns the value the object now holds. A
+ * store to an atomic object is sequentially consistent (6.2.6.1p9); the value of the
+ * assignment is v, not what another thread may have stored since (6.5.16p3). */
 unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
 {
     int vol = is_volatile_type(lv->type);
@@ -522,7 +524,8 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
     if (lv->field != NULL)
         return bitfield_store(g, &lv->mem, lv->field->bit, lv->field->bwidth,
                               field_signed(lv->field), v, vol);
-    ir_store(g, &lv->mem, v, cg_value_size(lv->type), vol);
+    ir_atomic_store(g, &lv->mem, v, cg_value_size(lv->type), vol,
+                    is_atomic_type(lv->type) ? MO_SEQ_CST : MO_NONE);
     return v;
 }
 

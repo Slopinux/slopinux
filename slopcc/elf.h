@@ -135,6 +135,7 @@
 #define PH_ALIGN 48
 
 #define PT_LOAD 1u
+#define PT_TLS 7u
 #define PT_GNU_STACK 0x6474e551u
 #define PF_X 1u
 #define PF_W 2u
@@ -151,6 +152,8 @@
 #define R_X86_64_PLT32 4u
 #define R_X86_64_32 10u
 #define R_X86_64_32S 11u
+#define R_X86_64_GOTTPOFF 22u
+#define R_X86_64_TPOFF32 23u
 
 static inline uint16_t elf_rd16(const unsigned char *p)
 {

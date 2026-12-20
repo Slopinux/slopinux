@@ -1089,3 +1089,163 @@ x:	mov $5, %eax
 >>>
 status 0
 exit 5
+
+### archive-common-after-weak
+# s5 is weak-undefined when the scan of lib.a starts. m2.o, which defines s5 strongly,
+# comes before m3.o, which is linked for s3 and makes s5 common. GNU ld starts another
+# pass only when a linked member adds an entry to its undefs list; making weak undefined
+# s5 common adds none, so only m3.o is linked and s5 stays common (0). slopld follows
+# GNU ld (issue #224).
+=== g.s
+	.text
+	.globl _start
+_start:
+	movl s5(%rip), %edi
+	mov $60, %eax
+	syscall
+	.data
+	.weak s5
+	.quad s5
+	.quad s3
+=== m2.s
+	.data
+	.globl s5
+s5:	.quad 7
+=== m3.s
+	.data
+	.comm s5, 8, 8
+	.globl s3
+s3:	.quad 9
+=== lib.a: sloparc m2.o m3.o
+--- slopld -o out g.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 0
+
+### archive-common-after-weak-reversed
+# The same archive with m3.o before m2.o: m3.o is linked first and makes s5 common
+# before m2.o's index entry is examined, so both link m2.o (exit 7).
+=== g.s
+	.text
+	.globl _start
+_start:
+	movl s5(%rip), %edi
+	mov $60, %eax
+	syscall
+	.data
+	.weak s5
+	.quad s5
+	.quad s3
+=== m2.s
+	.data
+	.globl s5
+s5:	.quad 7
+=== m3.s
+	.data
+	.comm s5, 8, 8
+	.globl s3
+s3:	.quad 9
+=== lib.a: sloparc m3.o m2.o
+--- slopld -o out g.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 7
+
+### archive-common-after-weak-no-ref
+# Without any reference to s5 in g.o, m3.o's common s5 is a new name in the symbol
+# table, which makes GNU ld scan lib.a again: both link m2.o (the exit status is s3's
+# value, 9; the member comparison checks m2.o).
+=== g.s
+	.text
+	.globl _start
+_start:
+	movl s3(%rip), %edi
+	mov $60, %eax
+	syscall
+	.data
+	.quad s3
+=== m2.s
+	.data
+	.globl s5
+s5:	.quad 7
+=== m3.s
+	.data
+	.comm s5, 8, 8
+	.globl s3
+s3:	.quad 9
+=== lib.a: sloparc m2.o m3.o
+--- slopld -o out g.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 9
+
+### archive-common-after-weak-strong-undef
+# m3.o makes s5 strongly undefined instead of common. That upgrades a weak undefined
+# symbol, which adds s5 to GNU ld's undefs list and starts another pass: both relink
+# m2.o (exit 7).
+=== g.s
+	.text
+	.globl _start
+_start:
+	movl s5(%rip), %edi
+	mov $60, %eax
+	syscall
+	.data
+	.weak s5
+	.quad s5
+	.quad s3
+=== m2.s
+	.data
+	.globl s5
+s5:	.quad 7
+=== m3.s
+	.data
+	.globl s3
+s3:	.quad 9
+	.globl s5
+	.quad s5
+=== lib.a: sloparc m2.o m3.o
+--- slopld -o out g.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 7
+
+### archive-common-after-weak-new-common
+# m3.o makes s5 common and also defines a new common y. The new name enters GNU ld's
+# undefs list, so the scan runs again and the common s5 links m2.o after all (exit 7).
+=== g.s
+	.text
+	.globl _start
+_start:
+	movl s5(%rip), %edi
+	mov $60, %eax
+	syscall
+	.data
+	.weak s5
+	.quad s5
+	.quad s3
+=== m2.s
+	.data
+	.globl s5
+s5:	.quad 7
+=== m3.s
+	.data
+	.comm s5, 8, 8
+	.comm y, 4, 4
+	.globl s3
+s3:	.quad 9
+=== lib.a: sloparc m2.o m3.o
+--- slopld -o out g.o lib.a
+--- run
+--- brief
+>>>
+status 0
+exit 7

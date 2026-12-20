@@ -10,7 +10,8 @@ and, under each output section, its input sections
 (a section name of 14 characters or more on a line of its own). slopld names each
 archive member on a line of its own and the reference on the next; GNU ld does that only
 for a name of 30 characters or more, and otherwise puts both on one line, the reference
-from column 31. GNU ld's map also has
+from column 31. For a member linked because of the option -u SYMBOL (slopld has none) GNU
+ld writes only "(SYMBOL)", without a referring file. GNU ld's map also has
 linker-script lines (patterns starting with "*", assignments, PROVIDE), which are skipped.
 """
 
@@ -19,6 +20,7 @@ import re
 ADDR = r"0x[0-9a-fA-F]+"
 OUT_RE = re.compile(rf"^(\.[^\s]+)(?:\s+({ADDR})\s+({ADDR}))?\s*$")
 OUT_REST_RE = re.compile(rf"^\s+({ADDR})\s+({ADDR})\s*$")
+REF_RE = re.compile(r"^(?:(.*) )?\(([^()]*)\)$")
 IN_RE = re.compile(rf"^ ([^\s*][^\s]*)\s+({ADDR})\s+({ADDR})\s+(\S.*?)\s*$")
 IN_NAME_RE = re.compile(r"^ ([^\s*][^\s]*)\s*$")
 IN_REST_RE = re.compile(rf"^\s+({ADDR})\s+({ADDR})\s+(\S.*?)\s*$")
@@ -27,7 +29,8 @@ SYM_RE = re.compile(rf"^\s+({ADDR})\s+(\S+)\s*$")
 
 class LinkMap:
     def __init__(self, text):
-        self.pulled = []        # (member "ARCHIVE(MEMBER)", referrer, symbol)
+        # (member "ARCHIVE(MEMBER)", referrer or None for -u SYMBOL, symbol)
+        self.pulled = []
         self.loads = []         # LOAD paths
         self.sections = []      # (output section, input section name, addr, size, where)
         self.symbols = []       # (output section, input section index, addr, name)
@@ -42,7 +45,7 @@ class LinkMap:
                 # GNU ld puts a member name shorter than 30 characters and the
                 # reference on one line, the reference starting in column 31.
                 if len(line) > 30 and line[0] != " " and line[29] == " " and line[30] != " ":
-                    m = re.match(r"^(.*) \(([^()]*)\)$", line[30:].strip())
+                    m = REF_RE.match(line[30:].strip())
                     if not m:
                         raise ValueError(f"cannot parse map line {line!r}")
                     self.pulled.append((line[:30].strip(), m.group(1), m.group(2)))
@@ -51,7 +54,7 @@ class LinkMap:
                 if line and not line.startswith(" "):
                     member = line.strip()
                     nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
-                    m = re.match(r"^(.*) \(([^()]*)\)$", nxt)
+                    m = REF_RE.match(nxt)
                     if not m:
                         raise ValueError(f"cannot parse map line after {member!r}: {nxt!r}")
                     self.pulled.append((member, m.group(1), m.group(2)))

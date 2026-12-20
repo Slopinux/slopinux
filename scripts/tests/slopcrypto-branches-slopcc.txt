@@ -1,0 +1,187 @@
+# The conditional jumps of slopcrypto's secret-handling functions as slopcc compiles them
+# (Stage 8 #14j, D-149 choice 4: the owners' decision of 2026-12-19, question 330.b).
+# scripts/tests/slopcrypto-test.sh reads this list instead of its own table, which is
+# GCC's, when SLOPCRYPTO_BRANCH_LIST names it (make slopcrypto-test-slopcc).
+#
+# Rows have the columns of that table: object, function, conditional branches, kind,
+# callees allowed besides the functions listed here. Every function of the GCC table is
+# here, and the static functions slopcc does not inline. Below a row, one `jump` line for
+# each conditional jump in the order of the code: the instruction, then the condition
+# it tests. The check fails if a function has another number of jumps, another
+# instruction at one of them, or a callee that is neither listed nor allowed.
+#
+# This is a review of the output of one compiler version, made on 2026-12-19 from the
+# sources and the assembly: for each jump, the two compared values were followed back to
+# constants, arguments, loop counters or call results. It is not a statement about
+# timing: slopcc promises nothing about the timing of its code. Review a function again,
+# and correct its entry here, when the check fails for it. The check cannot see a
+# condition that changes while the instruction stays the same (for example a shift count
+# that is no longer a constant), so review the functions too when their source or
+# slopcc's code generation changes.
+#
+# Why the conditions do not depend on secret data:
+#   loop            the counter starts at a constant and only goes up or down by 1; its
+#                   bound is a constant, or a limb or byte count fixed by the curve or by
+#                   the length of the input, which are public.
+#   128-bit shift   slopcc compiles a shift of an unsigned __int128 into two jumps on the
+#                   shift count; here the count is always a constant in the source (51 or
+#                   64). The shifted value is not tested.
+#   argument        a pointer the caller passes is compared with NULL; what it points to
+#                   is not read.
+#   VERDICT         whether the private key is in [1, n - 1], and whether the result is
+#                   the point at infinity. Both are computed from the key, with masks and
+#                   without a jump, and the function reports them to its caller (-1 and
+#                   errno), so they are public (D-110). For every valid key they have the
+#                   same value, so these jumps go the same way for all of them. GCC's table
+#                   accepts the same tests in the two public functions.
+#   OVERFLOW        `overflow` collects only bytes that do not fit into the n limbs. The
+#                   private key has 32 bytes for 4 limbs, so no byte of it gets there and
+#                   the value is always 0; other callers pass public data.
+#   EXPONENT        the exponent is public: p - 2 in the inversion, e in RSA.
+#
+# object       function            branches  kind  callees allowed besides the list
+fe25519.o    fe25519_cmov           0  main  -
+fe25519.o    fe25519_from_int       0  main  -
+fe25519.o    fe25519_add            1  main  -
+    jump jge  loop, i < 5 (the limbs)
+fe25519.o    fe25519_sub            1  main  -
+    jump jge  loop, i < 5 (the limbs)
+fe25519.o    fe25519_mul           12  main  -
+    jump jne  128-bit shift by the constant 51: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 51: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 51: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 51: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 51: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 51: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+fe25519.o    fe25519_square         0  main  -
+fe25519.o    carry                  0  main  -
+ge25519.o    ge25519_scalarmult     1  main  slop_wipe
+    jump jl   loop, bit from 255 down to 0
+ge25519.o    ge25519_identity       0  main  -
+ge25519.o    cmov                   0  main  -
+ge25519.o    ge25519_add            0  main  -
+ge25519.o    ge25519_double         0  main  -
+x25519.o     x25519_ladder          1  main  slop_wipe
+    jump jl   loop, t from 254 down to 0
+x25519.o     cswap                  0  main  -
+aes128.o     slop_aes_sub_bytes64   0  main  -
+aes128.o     gf256_mul64            0  main  -
+aes128.o     xtime64                0  main  -
+aes128.o     rotl8x8                0  main  -
+aes128.o     slop_aes128_encrypt    3  main  slop_wipe
+    jump jae  loop, i < 16 (copies the input block)
+    jump jae  loop, round < 10
+    jump jae  loop, i < 16 (copies the output block)
+aes128.o     sub_bytes              0  main  -
+aes128.o     load_le64              1  main  -
+    jump jl   loop, i from 7 down to 0
+aes128.o     store_le64             1  main  -
+    jump jae  loop, i < 8
+aes128.o     shift_rows             0  main  -
+aes128.o     xtime                  0  main  -
+aes128.o     mix_columns            1  main  -
+    jump jae  loop, c < 4 (the columns)
+aes128.o     add_round_key          1  main  -
+    jump jae  loop, i < 16
+aes128gcm.o  slop_gf128_mul         1  main  -
+    jump jae  loop, i < 128
+poly1305.o   slop_poly1305_final    1  main  memset,slop_wipe
+    jump jbe  ctx->used > 0: the message length modulo 16, public
+poly1305.o   block                  0  main  -
+poly1305.o   carry_all              0  main  -
+poly1305.o   store_le32             0  main  -
+poly1305.o   load_le32              0  main  -
+errno.o      __errno_location       0  main  -
+p256.o       slop_p256_public_key   7  root  ec_curve_init,memcpy,memset,slop_wipe
+    jump je   public_key == NULL: an argument pointer
+    jump jne  private_key == NULL: an argument pointer, not the key
+    jump jne  ec_curve_init failed: it reads only the public curve constants
+    jump je   VERDICT check_private_key refused the key
+    jump je   VERDICT the result point is at infinity
+    jump jne  VERDICT result == 0, set from jump 5 only
+    jump je   VERDICT result != 0, set from jump 5 only
+p256.o       slop_p256_ecdh         7  root  ec_curve_init,ec_point_decode,memcpy,memset,slop_wipe
+    jump je   shared == NULL: an argument pointer
+    jump je   private_key == NULL: an argument pointer, not the key
+    jump jne  peer_public_key == NULL: an argument pointer
+    jump jne  ec_curve_init failed: it reads only the public curve constants
+    jump je   VERDICT check_private_key refused the key
+    jump je   ec_point_decode refused the peer's public key
+    jump je   VERDICT the result point is at infinity
+p256.o       check_private_key      1  main  slop_wipe
+    jump je   VERDICT the key is 0 or not below n (bad != 0)
+ecp.o        ec_scalarmult          1  main  slop_wipe
+    jump jae  loop, i < 8 * curve->bytes (256)
+ecp.o        ec_point_add           0  main  slop_wipe
+ecp.o        ec_point_double        0  main  slop_wipe
+ecp.o        ec_point_select        0  main  -
+ecp.o        ec_point_infinity      1  main  -
+    jump jae  loop, i < curve->limbs
+ecp.o        ec_point_affine        2  main  slop_wipe
+    jump je   x == NULL: an argument pointer
+    jump je   y == NULL: an argument pointer
+ecp.o        fmul                   0  main  -
+ecp.o        fadd                   0  main  -
+ecp.o        fsub                   0  main  -
+ecp.o        fcopy                  1  main  -
+    jump jae  loop, i < curve->limbs
+ecp.o        ec_point_is_infinity   0  main  -
+bignum.o     bn_from_bytes          4  main  -
+    jump jae  loop, i < n (the limb count)
+    jump jae  loop, i < length (the byte count)
+    jump jb   i / 8 < n: a byte index and the limb count
+    jump jne  OVERFLOW overflow != 0: bytes beyond the n limbs
+bignum.o     bn_to_bytes            2  main  -
+    jump jae  loop, i < length (the byte count)
+    jump jae  i / 8 < n: a byte index and the limb count
+bignum.o     bn_less_than           3  main  -
+    jump jae  loop, i < n (the limb count)
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+bignum.o     bn_is_zero             1  main  -
+    jump jae  loop, i < n (the limb count)
+bignum.o     bn_select              1  main  -
+    jump jae  loop, i < n (the limb count)
+bignum.o     bn_add                 3  main  -
+    jump jae  loop, i < n (the limb count)
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+bignum.o     bn_sub                 3  main  -
+    jump jae  loop, i < n (the limb count)
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+bignum.o     bn_mod_add             0  main  -
+bignum.o     bn_mod_sub             0  main  -
+bignum.o     bn_mont_mul           15  main  -
+    jump jae  loop, i < n + 2 (clears t; n is the limb count)
+    jump jae  loop, i < n (the limbs of b)
+    jump jae  loop, j < n (adds a * b[i])
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jae  loop, j from 1 to n - 1 (adds u * m)
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jne  128-bit shift by the constant 64: is the count 0?
+    jump jae  the same shift: is the count 64 or more?
+    jump jae  loop, i < n (copies t)
+bignum.o     bn_mont_from           1  main  -
+    jump jae  loop, i from 1 to n - 1 (the limb count)
+bignum.o     bn_mont_invert_prime   1  main  -
+    jump jae  loop, i from 1 to n - 1 (the limb count)
+bignum.o     bn_mont_pow_public     5  main  -
+    jump jae  loop, i < n (the limb count)
+    jump jae  loop, i < e_length (the byte count)
+    jump jl   loop, bit from 7 down to 0
+    jump je   EXPONENT a bit of the exponent e
+    jump jae  loop, i < n (the limb count)
+bignum.o     reduce_once            0  main  -

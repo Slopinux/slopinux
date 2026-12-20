@@ -753,7 +753,7 @@ fn transaction_answer(
     } else {
         "no change".to_string()
     };
-    (value, format!("{}; active files: {}", summary, path))
+    (value, crate::display::line(&format!("{}; active files: {}", summary, path)))
 }
 /// Add `tls_warnings` (see `transaction_output`) when there are some to add.
 fn with_tls_warnings(value: Json, tls_warnings: Option<&[String]>) -> Json {
@@ -786,12 +786,13 @@ fn with_recommendations(value: Json, mut human: String, list: &[crate::install::
     for r in list {
         // A neutral statement (review of D-134, P3-6): a command to follow
         // could fail, change a reason or install another version.
-        human.push_str(&format!(
-            "\nrecommended by {}: {} ({})",
+        let line = crate::display::line(&format!(
+            "recommended by {}: {} ({})",
             r.package,
             r.requirement,
             if r.installed { "installed" } else { "not installed" }
         ));
+        human.push_str(&format!("\n{}", line));
     }
     (with_field(value, "recommendations", Json::Array(rows)), human)
 }
@@ -848,13 +849,20 @@ fn upgrade(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         .collect();
     let mut lines = up.repositories.1.clone();
     for s in &up.steps {
-        lines.push(format!("upgrade {} {} -> {} (repository {})", s.name, s.from, s.to, s.repository));
+        lines.push(crate::display::line(&format!(
+            "upgrade {} {} -> {} (repository {})",
+            s.name, s.from, s.to, s.repository
+        )));
     }
     for k in &up.kept {
-        lines.push(format!("keep {}", k.message));
+        lines.push(crate::display::line(&format!("keep {}", k.message)));
     }
     for r in &held {
-        lines.push(format!("held {}: {}", r.name, r.message.as_deref().unwrap_or("")));
+        lines.push(crate::display::line(&format!(
+            "held {}: {}",
+            r.name,
+            r.message.as_deref().unwrap_or("")
+        )));
     }
     if up.steps.is_empty() {
         lines.push("nothing to upgrade".to_string());
@@ -953,7 +961,7 @@ fn answer(
     }
     if let Some((key, field, line)) = extra {
         value = with_field(value, key, field);
-        human = format!("{}\n{}", line, human);
+        human = format!("{}\n{}", crate::display::line(&line), human);
     }
     Ok(with_recommendations(value, human, &recommended))
 }
@@ -976,7 +984,11 @@ fn import(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         }
         let (value, human) = transaction_answer(o, &db, target, false, Json::Array(Vec::new()), None);
         let value = with_field(value, "imported", names);
-        return output(o, value, &format!("{} lists no package; nothing to import\n{}", path, human));
+        return output(
+            o,
+            value,
+            &format!("{} lists no package; nothing to import\n{}", crate::display::line(path), human),
+        );
     }
     let downloads = crate::repo_install::Downloads {
         progress: if o.json { None } else { crate::progress::stderr_terminal() },
@@ -984,7 +996,7 @@ fn import(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         hook,
     };
     let planned = crate::import::plan(target, &wanted, o.dry, downloads)?;
-    let line = format!("import of {} package(s) listed in {}", wanted.len(), path);
+    let line = crate::display::line(&format!("import of {} package(s) listed in {}", wanted.len(), path));
     apply(o, target, planned, hook, Some(("imported", names, line)))
 }
 /// `spam export FILE` (D-135): the profile's explicitly installed records, as a
@@ -1002,13 +1014,13 @@ fn export(o: &Options, target: &Target) -> Result<()> {
         ("profile", text(&target.profile)),
         ("scope", text(target.kind.text())),
     ]);
-    let human = format!(
+    let human = crate::display::line(&format!(
         "exported {} explicitly installed package version(s) of profile {} to {}{}",
         names.len(),
         target.profile,
         path,
         if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) }
-    );
+    ));
     output(o, value, &human)
 }
 /// `spam lock` and `spam unlock` (D-135).
@@ -1099,7 +1111,11 @@ fn lock(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     } else {
         format!("unlock profile {}: {} removed", target.profile, path)
     };
-    let human = if o.dry { format!("would {}", what) } else { format!("{} (done)", what) };
+    let human = crate::display::line(&if o.dry {
+        format!("would {}", what)
+    } else {
+        format!("{} (done)", what)
+    });
     output(o, database::object(&fields), &human)
 }
 /// `spam profile list|create|remove`.
@@ -1128,12 +1144,12 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
             let human = rows
                 .iter()
                 .map(|r| {
-                    format!(
+                    crate::display::line(&format!(
                         "{} {} package(s){}",
                         r.name,
                         r.packages,
                         if r.name == scope::DEFAULT { " active" } else { "" }
-                    )
+                    ))
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -1175,7 +1191,7 @@ fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     } else {
         format!("{} complete", operation)
     };
-    output(o, value, &summary)
+    output(o, value, &crate::display::line(&summary))
 }
 /// `spam config` and `spam config set KEY VALUE` (config.rs, D-132).
 fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -> Result<()> {
@@ -1280,11 +1296,15 @@ fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, Str
         ("cached", Json::Bool(b.cached)),
         ("public_key", text(&database::hex(&b.public_key))),
     ];
-    let human = format!(
-        "{} {}{}\nsha256: {}\nverify with public key: {}",
+    let first = crate::display::line(&format!(
+        "{} {}{}",
         verb,
         b.path,
-        if b.cached { " (reused from the build cache)" } else { "" },
+        if b.cached { " (reused from the build cache)" } else { "" }
+    ));
+    let human = format!(
+        "{}\nsha256: {}\nverify with public key: {}",
+        first,
         b.sha256,
         database::hex(&b.public_key)
     );
@@ -1308,14 +1328,15 @@ fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, Str
     fields.push(("build_dependencies", Json::Array(list)));
     let mut human = human;
     for d in &b.dependencies {
-        human.push_str(&format!(
-            "\nbuild dependency: {}@{} from repository {} at {}/{}",
+        let line = crate::display::line(&format!(
+            "build dependency: {}@{} from repository {} at {}/{}",
             d.name,
             d.version,
             d.repository,
             build::DEPS_INSIDE,
             d.name
         ));
+        human.push_str(&format!("\n{}", line));
     }
     (fields, human)
 }
@@ -1512,11 +1533,11 @@ fn history(o: &Options, target: &Target, hook: Hook) -> Result<()> {
             };
             human = format!("{}; kept {} state(s)", human, cleanup.kept.len());
             if !cleanup.unlisted.is_empty() {
-                human = format!(
-                    "{}\nnot removed (not states listed by spam history): {}",
-                    human,
+                let line = crate::display::line(&format!(
+                    "not removed (not states listed by spam history): {}",
                     cleanup.unlisted.join(", ")
-                );
+                ));
+                human = format!("{}\n{}", human, line);
             }
             output(o, value, &human)
         }
@@ -1561,17 +1582,20 @@ fn history(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                     ),
                     crate::history::Earlier::Unrecorded => " (earlier states were not recorded)".to_string(),
                 };
-                lines.push(format!(
+                lines.push(crate::display::line(&format!(
                     "{}{} {} package(s): {}{}",
                     state.id,
                     if state.id == current { " (current)" } else { "" },
                     packages,
                     listed,
                     note
-                ));
+                )));
             }
             if lines.is_empty() {
-                lines.push(format!("no package states in profile {}", target.profile));
+                lines.push(crate::display::line(&format!(
+                    "no package states in profile {}",
+                    target.profile
+                )));
             }
             output(o, value, &lines.join("\n"))
         }
@@ -1700,19 +1724,19 @@ fn env_shell(o: &Options, target: &Target, hook: Hook) -> Result<()> {
                 ]),
             ),
         ]);
-        let human = format!(
+        let human = crate::display::line(&format!(
             "would start {} with PATH={} and {}={}",
             launch.shell,
             launch.path,
             env_shell::MARKER,
             launch.profile
-        );
+        ));
         return output(o, value, &human);
     }
     errln!(
         "spam: starting {} with profile {}'s programs first in PATH ({}); exit the shell to leave",
         crate::display::line(&launch.shell),
-        launch.profile,
+        crate::display::line(&launch.profile),
         crate::display::line(&launch.bin)
     )
     .map_err(|e| Error::Io(e.0))?;
@@ -1748,13 +1772,13 @@ fn cache_clean(o: &Options, target: &Target, hook: Hook) -> Result<()> {
         ("path", text(&cleaning.path)),
         ("scope", text(target.kind.text())),
     ]);
-    let summary = if !changed {
+    let summary = crate::display::line(&if !changed {
         format!("no change: {} holds nothing to remove", cleaning.path)
     } else if o.dry {
         format!("would remove {} file(s) ({} bytes) from {}", count, bytes, cleaning.path)
     } else {
         format!("cache clean complete: removed {} file(s) ({} bytes) from {}", count, bytes, cleaning.path)
-    };
+    });
     output(o, value, &summary)
 }
 fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
@@ -1948,32 +1972,42 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             }
             let mut human = "check: PASS".to_string();
             if !removed.is_empty() {
-                human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
+                let line = crate::display::line(&format!(
+                    "removed interrupted writes: {}",
+                    removed.join(", ")
+                ));
+                human = format!("{}\n{}", human, line);
             }
             if !report.repaired.is_empty() {
-                human = format!("{}\nrepaired executable links: {}", human, report.repaired.join(", "));
+                let line = crate::display::line(&format!(
+                    "repaired executable links: {}",
+                    report.repaired.join(", ")
+                ));
+                human = format!("{}\n{}", human, line);
             }
             if !report.released.is_empty() {
                 let names: Vec<String> =
                     report.released.iter().map(|(_, p, why)| format!("{} ({})", p, why)).collect();
-                human = format!(
-                    "{}\nreleased executable links (another entry has the name; spam leaves it alone): {}",
-                    human,
+                let line = crate::display::line(&format!(
+                    "released executable links (another entry has the name; spam leaves it alone): {}",
                     names.join(", ")
-                );
+                ));
+                human = format!("{}\n{}", human, line);
             }
             if !report.occupied.is_empty() {
-                human = format!(
-                    "{}\nnot linked (another entry has the name): {}",
-                    human,
+                let line = crate::display::line(&format!(
+                    "not linked (another entry has the name): {}",
                     report.occupied.join(", ")
-                );
+                ));
+                human = format!("{}\n{}", human, line);
             }
             for w in &report.warnings {
-                human = format!("{}\nwarning: {}", human, w);
+                let line = crate::display::line(&format!("warning: {}", w));
+                human = format!("{}\n{}", human, line);
             }
             for g in &gone {
-                human = format!("{}\nwarning: {}", human, g.text());
+                let line = crate::display::line(&format!("warning: {}", g.text()));
+                human = format!("{}\n{}", human, line);
             }
             if reader {
                 human.push_str("\nread-only check of the system scope: nothing was repaired (only root can repair it)");
@@ -2195,7 +2229,7 @@ fn fail(json_output: bool, writes_package: bool, mutation: bool, e: &Error) -> i
             )]))
         );
     } else {
-        let _ = errln!("spam: {}", crate::display::lines(&message));
+        let _ = errln!("spam: {}", crate::display::line(&message));
     }
     1
 }

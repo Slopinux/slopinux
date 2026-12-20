@@ -1,14 +1,15 @@
 /*
  * slopld's output file (ld.h; docs/slopcc/README.md §12, "Output file"):
  *
- *   ELF header, program headers, .rodata | .text | .data   (at address - LD_BASE)
+ *   ELF header, program headers, .rodata | .text | .tdata, .data  (at address - LD_BASE)
  *   .symtab, .strtab, .shstrtab, section headers           (after the loaded part)
  *
  * The symbol table holds, in this order: the null symbol; for each linked object in
  * link order its file symbols and its local function, object and untyped symbols
  * (section symbols are dropped, and so are symbols of dropped sections); the hidden
  * global symbols, made local; then the global symbols in the order they were first
- * seen. Nothing depends on time, user or host paths: the same inputs and options
+ * seen. The value of a thread-local symbol is its offset in the PT_TLS segment (gABI,
+ * "Symbol Table"). Nothing depends on time, user or host paths: the same inputs and options
  * give the same bytes.
  */
 
@@ -76,6 +77,11 @@ static void choose_sections(struct ld *ld, struct shtab *sh)
 
     for (k = 0; k < OUT_COUNT; k++)
         used[k] = ld->out[k].size != 0;
+    /* With a PT_TLS segment at least one of its sections. */
+    if (ld->out[OUT_TDATA].nsec != 0)
+        used[OUT_TDATA] = 1;
+    if (ld->out[OUT_TBSS].nsec != 0)
+        used[OUT_TBSS] = 1;
     for (i = 0; i < ld->nsyms; i++) {
         if (ld->syms[i]->state == GS_COMMON)
             used[OUT_BSS] = 1;
@@ -121,6 +127,8 @@ static int build_symtab(struct ld *ld, const struct shtab *sh, struct buf *symta
                 continue;
             if (s->shndx != SHN_ABS)
                 value += o->sec[s->shndx].addr;
+            if (s->type == STT_TLS)
+                value -= ld->tls_addr;
             put_sym(symtab, add_str(strtab, s->name), STB_LOCAL, s->type, s->vis,
                     out_index(sh, o, s->shndx), value, s->size);
             count++;
@@ -144,7 +152,7 @@ static int build_symtab(struct ld *ld, const struct shtab *sh, struct buf *symta
             } else {
                 shndx = s->shndx == SHN_ABS ? SHN_ABS : out_index(sh, g->def, s->shndx);
                 put_sym(symtab, add_str(strtab, g->name), bind, s->type, s->vis, shndx,
-                        g->addr, s->size);
+                        s->type == STT_TLS ? g->addr - ld->tls_addr : g->addr, s->size);
             }
             count++;
         }
@@ -161,7 +169,7 @@ static void put_phdr(unsigned char *p, uint32_t type, uint32_t flags, uint64_t a
 {
     elf_wr32(p + PH_TYPE, type);
     elf_wr32(p + PH_FLAGS, flags);
-    elf_wr64(p + PH_OFFSET, type == PT_LOAD ? addr - LD_BASE : 0);
+    elf_wr64(p + PH_OFFSET, type != PT_GNU_STACK ? addr - LD_BASE : 0);
     elf_wr64(p + PH_VADDR, addr);
     elf_wr64(p + PH_PADDR, addr);
     elf_wr64(p + PH_FILESZ, filesz);
@@ -177,7 +185,8 @@ static uint64_t seg_align(const struct ld_outsec *out)
 static void write_phdrs(struct ld *ld, unsigned char *image)
 {
     const struct ld_outsec *ro = &ld->out[OUT_RODATA], *tx = &ld->out[OUT_TEXT];
-    const struct ld_outsec *da = &ld->out[OUT_DATA], *bs = &ld->out[OUT_BSS];
+    const struct ld_outsec *rw[3];
+    unsigned nrw = 0, k;
     unsigned char *p = image + ELF_EHDR_SIZE;
     uint64_t end = ro->size != 0 ? ro->addr + ro->size : LD_BASE + ld->headers_size;
 
@@ -185,14 +194,27 @@ static void write_phdrs(struct ld *ld, unsigned char *image)
     p += ELF_PHDR_SIZE;
     put_phdr(p, PT_LOAD, PF_R | PF_X, tx->addr, tx->size, tx->size, seg_align(tx));
     p += ELF_PHDR_SIZE;
-    if (ld->nphdr == 4) {
-        uint64_t start = da->size != 0 ? da->addr : bs->addr;
-        uint64_t mend = bs->size != 0 ? bs->addr + bs->size : da->addr + da->size;
-        uint64_t align = seg_align(da->size != 0 ? da : bs);
+    /* The writable segment: .tdata, .data and .bss, those that have bytes. .tbss takes no
+       memory in it. */
+    for (k = OUT_TDATA; k <= OUT_BSS; k++) {
+        if (k != OUT_TBSS && ld->out[k].size != 0)
+            rw[nrw++] = &ld->out[k];
+    }
+    if (nrw != 0) {
+        uint64_t start = rw[0]->addr, fend = start, mend = start, align = LD_PAGE;
 
-        if (da->size != 0 && bs->align > align)
-            align = bs->align;
-        put_phdr(p, PT_LOAD, PF_R | PF_W, start, da->size, mend - start, align);
+        for (k = 0; k < nrw; k++) {
+            mend = rw[k]->addr + rw[k]->size;
+            if (rw[k] != &ld->out[OUT_BSS])
+                fend = mend;
+            if (rw[k]->align > align)
+                align = rw[k]->align;
+        }
+        put_phdr(p, PT_LOAD, PF_R | PF_W, start, fend - start, mend - start, align);
+        p += ELF_PHDR_SIZE;
+    }
+    if (ld->has_tls) {
+        put_phdr(p, PT_TLS, PF_R, ld->tls_addr, ld->tls_filesz, ld->tls_memsz, ld->tls_align);
         p += ELF_PHDR_SIZE;
     }
     put_phdr(p, PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 16);
@@ -219,10 +241,12 @@ static void put_shdr(struct buf *b, uint32_t name, uint32_t type, uint64_t flags
 
 int ld_write(struct ld *ld, struct buf *image)
 {
-    static const uint32_t out_type[OUT_COUNT] = { SHT_PROGBITS, SHT_PROGBITS,
-                                                  SHT_PROGBITS, SHT_NOBITS };
+    static const uint32_t out_type[OUT_COUNT] = {
+        SHT_PROGBITS, SHT_PROGBITS, SHT_PROGBITS, SHT_NOBITS, SHT_PROGBITS, SHT_NOBITS
+    };
     static const uint64_t out_flags[OUT_COUNT] = {
-        SHF_ALLOC, SHF_ALLOC | SHF_EXECINSTR, SHF_ALLOC | SHF_WRITE, SHF_ALLOC | SHF_WRITE
+        SHF_ALLOC, SHF_ALLOC | SHF_EXECINSTR, SHF_ALLOC | SHF_WRITE | SHF_TLS,
+        SHF_ALLOC | SHF_WRITE | SHF_TLS, SHF_ALLOC | SHF_WRITE, SHF_ALLOC | SHF_WRITE
     };
     struct shtab sh;
     struct buf symtab, strtab, shstr;
@@ -248,9 +272,9 @@ int ld_write(struct ld *ld, struct buf *image)
         return 0;
 
     /* The loaded part: zeroes, then every section's contents at address - LD_BASE. */
-    loaded = ld->out[OUT_DATA].size != 0 ? ld->out[OUT_DATA].addr + ld->out[OUT_DATA].size
-                                         : ld->out[OUT_TEXT].addr + ld->out[OUT_TEXT].size;
-    loaded -= LD_BASE;
+    k = ld->out[OUT_DATA].size != 0 ? OUT_DATA : ld->out[OUT_TDATA].size != 0 ? OUT_TDATA
+                                                                              : OUT_TEXT;
+    loaded = ld->out[k].addr + ld->out[k].size - LD_BASE;
     p = tool_zalloc(ld->t, (size_t)loaded);
     if (p == NULL)
         return 0;

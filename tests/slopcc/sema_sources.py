@@ -4,11 +4,12 @@
 1. Every C source of every component and every C test program is analysed by
    `slopcc --dump-types` with the -I, -D and -U options of its real compile command:
    the runs of `make slopcc-diff` (tests/slopcc/diff_gcc.py, derived from `make -n -B`
-   of every ELF-audit stamp), plus the sources no audited binary compiles
+   of every ELF-audit stamp) without those of assembly sources (`.S`), which both
+   modes refuse (D-214), plus the C sources no audited binary compiles
    (diff_gcc.NOT_BUILT) with their own options. Each run must exit 0 with nothing on
    standard error, and its dump must have no node typed <error> or <none> (an
    expression the analysis gave up on without a diagnostic, or never reached); there
-   must be at least diff_gcc.MIN_RUNS + 4 runs. A source in
+   must be at least diff_gcc.MIN_RUNS + 4 runs, less the assembly runs. A source in
    EXCEPTIONS must fail with exactly the listed diagnostics (for an open question for
    the owner), so the exception cannot hide anything else; there is none now.
 
@@ -28,7 +29,7 @@
    one rule; $CC -std=c17 -pedantic-errors must reject it and slopcc must reject it with
    its first diagnostic on the given line. Every program of sema/valid.cases (mostly
    regression cases of wrong rejections) must be accepted by both, and every program of
-   sema/gcc-differences.cases (where slopcc differs from GCC by the owner's decision)
+   sema/gcc-differences.cases (the recorded differences from GCC)
    must get slopcc's stated verdict and the opposite one from GCC.
 """
 
@@ -118,9 +119,11 @@ def main():
         print("slopcc-sema: FAIL: %s is missing; run make slopcc" % SLOPCC)
         return 1
     jobs = diff_gcc.jobs()
-    runs = [(label, src, pp, opts) for label, src, opts, pp in jobs]
+    runs = [(label, src, pp, opts) for label, src, opts, pp in jobs if src.endswith(".c")]
+    min_runs = (diff_gcc.MIN_RUNS - (len(jobs) - len(runs)) +
+                len(parse_sources.NOT_BUILT_OPTIONS))
     failures = 0
-    for problem in diff_gcc.coverage([(r[0], r[1], None, r[2]) for r in runs]):
+    for problem in diff_gcc.coverage(jobs):
         print("slopcc-sema: FAIL: " + problem)
         failures += 1
     for src in sorted(parse_sources.NOT_BUILT_OPTIONS):
@@ -226,7 +229,7 @@ def main():
         if rc != 0 or err != "":
             print("slopcc-sema: FAIL valid program %s: slopcc status %d:\n%s" % (name, rc, err))
             failures += 1
-    # owner-decided differences: slopcc gives the stated verdict, GCC the other one
+    # recorded differences: slopcc gives the stated verdict, GCC the other one
     diffs = difference_cases(os.path.join(HERE, "sema", "gcc-differences.cases"))
     ddir = os.path.join(OUT, "differences")
     os.makedirs(ddir, exist_ok=True)
@@ -247,10 +250,9 @@ def main():
                                                                          (path, line)))):
             print("slopcc-sema: FAIL difference %s: slopcc status %d:\n%s" % (name, rc, err))
             failures += 1
-    if analysed + len(exceptions_seen) < diff_gcc.MIN_RUNS + len(parse_sources.NOT_BUILT_OPTIONS):
+    if analysed + len(exceptions_seen) < min_runs:
         print("slopcc-sema: FAIL: only %d runs, expected at least %d" %
-              (analysed + len(exceptions_seen),
-               diff_gcc.MIN_RUNS + len(parse_sources.NOT_BUILT_OPTIONS)))
+              (analysed + len(exceptions_seen), min_runs))
         failures += 1
     if checked < MIN_ORACLE:
         print("slopcc-sema: FAIL: only %d items checked by %s, expected at least %d" %
@@ -264,7 +266,7 @@ def main():
     print("slopcc-sema: PASS (%d runs of %d sources analysed without diagnostics, %d listed "
           "exception%s; %d items of the sources and %d of the cases equal to %s's; %d not "
           "compared; %d wrong programs rejected by %s and slopcc, %d valid programs accepted by "
-          "both, %d owner-decided differences from %s confirmed)" %
+          "both, %d recorded differences from %s confirmed)" %
           (analysed, len({r[1] for r in runs}), len(exceptions_seen),
            "" if len(exceptions_seen) == 1 else "s", checked, case_checks, CC, len(skipped),
            len(wrong), CC, len(good), len(diffs), CC))

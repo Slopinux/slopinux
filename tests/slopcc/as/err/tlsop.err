@@ -1,0 +1,19 @@
+FILE:2: error: relocation operator @tlsgd is not supported
+FILE:3: error: relocation operator @tlsld is not supported
+FILE:4: error: @dtpoff is only supported in .quad
+FILE:5: error: @tpoff needs a sign-extended 32-bit displacement or immediate (not %rip-relative)
+FILE:6: error: @tpoff needs a sign-extended 32-bit displacement or immediate (not %rip-relative)
+FILE:7: error: @tpoff needs a sign-extended 32-bit displacement or immediate (not %rip-relative)
+FILE:8: error: @tpoff needs a sign-extended 32-bit displacement or immediate (not %rip-relative)
+FILE:9: error: relocation operator @tpoff is not supported in a branch target
+FILE:10: error: relocation operator @tpoff is not supported in a branch target
+FILE:11: error: @gottpoff needs a %rip-relative displacement
+FILE:12: error: @gottpoff needs a %rip-relative displacement
+FILE:13: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:14: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:15: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:16: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:17: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:18: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:19: error: @gottpoff is only supported in movq and addq from memory to a register
+FILE:20: error: @gottpoff is only supported in movq and addq from memory to a register

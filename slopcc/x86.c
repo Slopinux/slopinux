@@ -30,6 +30,16 @@
  * them). Moves, copies, constants and negation of floating values use the integer
  * registers (negation flips the sign bit). The home after the last vreg's is scratch
  * space (the x87 control word while a long double is converted to an integer).
+ *
+ * Thread-local objects (D-200): the local-exec model of "ELF Handling For Thread-Local
+ * Storage" for every one, also an external one defined in another unit, because the
+ * program is a static executable: `%fs:sym@tpoff+off` (R_X86_64_TPOFF32, a negative
+ * offset from the thread pointer), and their address as the thread pointer, which the
+ * ABI keeps at %fs:0, plus `$sym@tpoff+off`.
+ *
+ * Atomic objects: a load is an ordinary `mov` of the whole object, a sequentially
+ * consistent store is `xchg`, which locks by itself and orders the store before every
+ * later load (Intel SDM Vol. 3 "Memory Ordering"; README §10 "Thread features").
  */
 
 #include <stdarg.h>
@@ -309,10 +319,14 @@ const char *x86_mem_text(const struct frame *fr, const struct ir_mem *m, const c
             }
             to = g->scratch.data;
         }
+        const char *pre = m->sym->is_tls ? "%fs:" : "";
+        const char *op = m->sym->is_tls ? "@tpoff" : "", *post = m->sym->is_tls ? "" : "(%rip)";
+
         if (m->off == 0)
-            (void)snprintf(to, need, "%s(%%rip)", m->sym->name);
+            (void)snprintf(to, need, "%s%s%s%s", pre, m->sym->name, op, post);
         else
-            (void)snprintf(to, need, "%s%+lld(%%rip)", m->sym->name, (long long)m->off);
+            (void)snprintf(to, need, "%s%s%s%+lld%s", pre, m->sym->name, op,
+                           (long long)m->off, post);
         return to;
     }
     default:
@@ -349,6 +363,24 @@ static void fstp_home(const struct frame *fr, unsigned v)
 
     x86_home(fr, v, h, sizeof h);
     x86_ins(fr->g, "fstpt", h);
+}
+
+/* The address of memory operand m in the 64-bit scratch register `to`, which also serves
+ * as the operand's base. */
+static void address(const struct frame *fr, const struct ir_mem *m, const char *to)
+{
+    struct cg *g = fr->g;
+    char buf[MEM_TEXT];
+
+    if (m->base == MB_SYMBOL && m->sym->is_tls) {
+        x86_ins_fmt(g, "movq", "%%fs:0, %s", to);
+        if (m->off == 0)
+            x86_ins_fmt(g, "addq", "$%s@tpoff, %s", m->sym->name, to);
+        else
+            x86_ins_fmt(g, "addq", "$%s@tpoff%+lld, %s", m->sym->name, (long long)m->off, to);
+        return;
+    }
+    x86_ins_fmt(g, "leaq", "%s, %s", x86_mem_text(fr, m, to, buf), to);
 }
 
 const char *x86_cc_suffix(int cc)
@@ -563,6 +595,8 @@ static void store(const struct frame *fr, const struct ir_ins *i)
 {
     static const char *const mn[] = { NULL, "movb", "movw", NULL, "movl", NULL, NULL, NULL,
                                       "movq" };
+    static const char *const xchg[] = { NULL, "xchgb", "xchgw", NULL, "xchgl", NULL, NULL,
+                                        NULL, "xchgq" };
     static const char *const reg[] = { NULL, "%al", "%ax", NULL, "%eax", NULL, NULL, NULL,
                                        "%rax" };
     char buf[MEM_TEXT], h[48];
@@ -581,7 +615,38 @@ static void store(const struct frame *fr, const struct ir_ins *i)
     }
     x86_load_reg(fr, i->a, "%eax", "%rax");
     m = x86_mem_text(fr, &i->mem, "%rcx", buf);
-    x86_ins_fmt(fr->g, mn[i->size], "%s, %s", reg[i->size], m);
+    x86_ins_fmt(fr->g, i->order == MO_SEQ_CST ? xchg[i->size] : mn[i->size], "%s, %s",
+            reg[i->size], m);
+}
+
+/*
+ * xchg, xadd, cmpxchg: one instruction that reads and writes the object while no other
+ * processor can (xchg with memory locks by itself, the others with the lock prefix).
+ * Each is a full barrier on x86-64, so every memory order has the same code.
+ */
+static void read_modify_write(const struct frame *fr, const struct ir_ins *i)
+{
+    static const char *const a[] = { NULL, "%al", "%ax", NULL, "%eax", NULL, NULL, NULL,
+                                     "%rax" };
+    static const char *const d[] = { NULL, "%dl", "%dx", NULL, "%edx", NULL, NULL, NULL,
+                                     "%rdx" };
+    struct cg *g = fr->g;
+    char buf[MEM_TEXT], mn[24];
+    const char *m, *op = i->op == IR_XCHG ? "xchg" : i->op == IR_XADD ? "lock xadd"
+                                                                      : "lock cmpxchg";
+
+    x86_load_reg(fr, i->a, "%eax", "%rax");
+    if (i->op == IR_CMPXCHG)
+        x86_load_reg(fr, i->b, "%edx", "%rdx");
+    m = x86_mem_text(fr, &i->mem, "%rcx", buf);
+    (void)snprintf(mn, sizeof mn, "%s%c", op, i->size == 1 ? 'b' : i->size == 2 ? 'w'
+                                              : i->size == 4 ? 'l' : 'q');
+    x86_ins_fmt(g, mn, "%s, %s", i->op == IR_CMPXCHG ? d[i->size] : a[i->size], m);
+    if (i->size == 1)
+        x86_ins(g, i->sign ? "movsbl" : "movzbl", "%al, %eax");
+    else if (i->size == 2)
+        x86_ins(g, i->sign ? "movswl" : "movzwl", "%ax, %eax");
+    x86_store_reg(fr, i->dst, "%eax", "%rax");
 }
 
 static void ext(const struct frame *fr, const struct ir_ins *i)
@@ -1123,7 +1188,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
                         const struct ir_block *next)
 {
     struct cg *g = fr->g;
-    char h[48], buf[MEM_TEXT];
+    char h[48];
 
     if (fr->ra && x86_reg_instruction(fr, i, next))
         return; /* written with the vregs where the allocation put them (x86reg.c) */
@@ -1132,7 +1197,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         constant(fr, i);
         return;
     case IR_ADDR:
-        x86_ins_fmt(g, "leaq", "%s, %%rax", x86_mem_text(fr, &i->mem, "%rcx", buf));
+        address(fr, &i->mem, "%rax");
         x86_store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_PARAM:
@@ -1243,7 +1308,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         x86_store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_COPYN:
-        x86_ins_fmt(g, "leaq", "%s, %%rdi", x86_mem_text(fr, &i->mem, "%rdi", buf));
+        address(fr, &i->mem, "%rdi");
         x86_load_reg(fr, i->b, NULL, "%rsi");
         x86_load_reg(fr, i->c, NULL, "%rcx");
         x86_ins(g, "rep movsb", NULL);
@@ -1254,6 +1319,13 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
     case IR_ASM:
         asm_code(fr, i);
         return;
+    case IR_XCHG: case IR_XADD: case IR_CMPXCHG:
+        read_modify_write(fr, i);
+        return;
+    case IR_THREADPTR:
+        x86_ins(g, "movq", "%fs:0, %rax");
+        x86_store_reg(fr, i->dst, "%eax", "%rax");
+        return;
     case IR_ITOF: case IR_FTOI: case IR_FCONV:
         float_convert(fr, i);
         return;
@@ -1261,13 +1333,13 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         call(fr, i);
         return;
     case IR_ZERO:
-        x86_ins_fmt(g, "leaq", "%s, %%rdi", x86_mem_text(fr, &i->mem, "%rdi", buf));
+        address(fr, &i->mem, "%rdi");
         count_to_rcx(g, i->imm);
         x86_ins(g, "xorl", "%eax, %eax");
         x86_ins(g, "rep stosb", NULL);
         return;
     case IR_COPYMEM:
-        x86_ins_fmt(g, "leaq", "%s, %%rdi", x86_mem_text(fr, &i->mem, "%rdi", buf));
+        address(fr, &i->mem, "%rdi");
         if (i->imm <= IR_SMALL_COPY && !i->is_volatile) {
             x86_load_reg(fr, i->b, NULL, "%rcx");
             small_copy(g, i->imm);

@@ -46,6 +46,19 @@ int bc_g = 9;
 #endif
 static int bc_zero = 0;
 
+/* Thread-local objects: an initial value (MUT_TLS), a size (MUT_TLSSIZE), a block-scope
+ * one's size (MUT_TLSBLOCK). */
+#ifdef MUT_TLS
+_Thread_local int bc_tls = 6;
+#else
+_Thread_local int bc_tls = 5;
+#endif
+#ifdef MUT_TLSSIZE
+static _Thread_local char bc_tbuf[8];
+#else
+static _Thread_local char bc_tbuf[4];
+#endif
+
 #ifdef MUT_LOCAL
 static int bc_helper2(int x)
 #else
@@ -68,6 +81,11 @@ int bc_one(int x)
 #else
     static int calls[2];
 #endif
+#ifdef MUT_TLSBLOCK
+    static _Thread_local int tcalls[3];
+#else
+    static _Thread_local int tcalls[2];
+#endif
 #ifdef MUT_CONST
     static const int extra[3] = {5, 6, 7};
     x += extra[x & 1];
@@ -76,6 +94,9 @@ int bc_one(int x)
     x += bc_missing();
 #endif
     calls[x & 1]++;
+    tcalls[x & 1]++;
+    bc_tbuf[x & 3]++;
+    x += tcalls[0] + bc_tls++ + bc_tbuf[1];
     return bc_fp(x) + bc_flag + bc_table[x & 3] + *bc_ptr + bc_b + bc_s++ + bc_z++ + bc_g +
            bc_zero++;
 }

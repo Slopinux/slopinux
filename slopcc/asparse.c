@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "as.h"
+#include "aself.h"
 
 static int define_numeric(struct as *as, const char *s, size_t len)
 {
@@ -24,7 +25,7 @@ static int define_numeric(struct as *as, const char *s, size_t len)
     sym = as->fb_next[n];
     as->fb_next[n] = NULL;
     if (sym == NULL) {
-        sym = as_sym_anon(as);
+        sym = as_sym_numeric(as, n);
         if (sym == NULL)
             return -1;
     }
@@ -102,22 +103,44 @@ static int statement(struct as *as, const char *s)
     return -1;
 }
 
+/* A symbol set to another one gets that one's type and size, as GNU as does: a function
+ * type before any other, and a size only if it has none or 0. */
+void as_copy_attrs(struct as_sym *to, const struct as_sym *from)
+{
+    if (from->type != 0xff && (to->type == 0xff || to->type == STT_NOTYPE ||
+                               from->type == STT_FUNC))
+        to->type = from->type;
+    if (from->has_size && (!to->has_size || (to->size.add == NULL && to->size.c == 0))) {
+        to->has_size = 1;
+        to->size = from->size;
+        to->size_line = from->size_line;
+    }
+}
+
 /* `name = expr` and `.set name, expr`. */
 static int assignment(struct as *as, struct as_sym *sym, const char *p)
 {
     struct as_value v;
 
-    if (as_parse_expr(as, &p, &v) < 0)
+    if (sym->len == 1 && sym->name[0] == '.') {
+        /* GNU as moves the location counter */
+        as_error(as, "assignment to . (the location counter) is not supported");
+        return -1;
+    }
+    /* GNU as: first this symbol, then those of the expression */
+    if (as_sym_place(as, sym) < 0 || as_parse_expr(as, &p, &v) < 0)
         return -1;
     p = as_skip_space(p);
     if (*p != '\0') {
         as_error(as, "unexpected text after an expression: %s", p);
         return -1;
     }
-    if (sym->kind != SK_UNDEF) {
-        as_error(as, "symbol %s is already defined", sym->name);
+    if (as_check_defined(as, sym) < 0)
         return -1;
-    }
+    if (as_no_op(as, &v, "a symbol definition") < 0)
+        return -1;
+    if (v.add != NULL && as_sym_place(as, v.add) < 0)
+        return -1;
     if (v.sub != NULL) {
         as_error(as, "symbol %s: a difference of symbols cannot be equated (not supported)",
                  sym->name);
@@ -134,6 +157,10 @@ static int assignment(struct as *as, struct as_sym *sym, const char *p)
     } else {
         sym->kind = SK_EQU;
         sym->equ = v;
+        as_copy_attrs(sym, v.add);
+        sym->on_label = v.add->on_label || v.add->kind == SK_LABEL;
+        sym->late = v.c == 0 && (v.add->kind == SK_UNDEF ||
+                                 (v.add->kind == SK_EQU && v.add->late));
     }
     return 0;
 }
@@ -226,6 +253,12 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
         start = end + 1;
     }
     start = 0;
+    if (len >= 8 && memcmp(text, "#NO_APP\n", 8) == 0) {
+        /* GNU as then reads the text without its comment and space handling */
+        as->line = 1;
+        as_error(as, "#NO_APP on the first line is not supported");
+        return -1;
+    }
     buf = as_alloc(as, as->maxline + 1u);
     if (buf == NULL)
         return -1;
@@ -248,8 +281,8 @@ int as_assemble(struct as *as, const char *file, const char *text, size_t len)
     }
     if (as->stop)
         return -1;
-    if (finish_numeric(as) < 0 || as_lcomm_finish(as) < 0 || as_check_section_names(as) < 0 ||
-        as->errors)
+    if (finish_numeric(as) < 0 || as_lcomm_finish(as) < 0 || as_merge_finish(as) < 0 ||
+        as_check_symbols(as) < 0 || as->errors)
         return -1;
     return as_layout(as);
 }
