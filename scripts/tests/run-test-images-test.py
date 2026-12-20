@@ -73,6 +73,18 @@ TWIN_DEADLINES = {
         "TIMEOUT": (suite_deadline(360), suite_deadline(3480)),
         "LOGIN_TIMEOUT": (None, step_deadline("LOGIN_TIMEOUT", 360)),
         "FAILED_LOGIN_TIMEOUT": (None, step_deadline("FAILED_LOGIN_TIMEOUT", 360))},
+    "run-test-libc-ubsan-slopcc": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(90))},
+    "run-test-slopinit-ubsan-slopcc": {"TIMEOUT": (suite_deadline(120), suite_deadline(150))},
+    "run-test-login-ubsan-slopcc": {
+        "TIMEOUT": (suite_deadline(660), suite_deadline(3990)),
+        "LOGIN_TIMEOUT": (step_deadline("LOGIN_TIMEOUT", 70), step_deadline("LOGIN_TIMEOUT", 375)),
+        "FAILED_LOGIN_TIMEOUT": (step_deadline("FAILED_LOGIN_TIMEOUT", 70),
+                                 step_deadline("FAILED_LOGIN_TIMEOUT", 375))},
+    "run-test-stage6-system-ubsan-slopcc": {
+        "TIMEOUT": (suite_deadline(270), suite_deadline(2040)),
+        "LOGIN_TIMEOUT": (step_deadline("LOGIN_TIMEOUT", 70), step_deadline("LOGIN_TIMEOUT", 375)),
+        "FAILED_LOGIN_TIMEOUT": (step_deadline("FAILED_LOGIN_TIMEOUT", 70),
+                                 step_deadline("FAILED_LOGIN_TIMEOUT", 375))},
     "run-test-stage6-system-slopcc": {
         "TIMEOUT": (suite_deadline(180), suite_deadline(1980)),
         "LOGIN_TIMEOUT": (None, step_deadline("LOGIN_TIMEOUT", 360)),
@@ -218,7 +230,7 @@ def twin_problems(recipes):
             problems.append(f"{path}: no line '{default}'")
     for target in sorted(TWIN_DEADLINES.keys() - set(suites)):
         problems.append(f"{target}: in TWIN_DEADLINES, but no such suite")
-    if len(suites) < 7:
+    if len(suites) < 11:  # 7 of the plain build, 4 of the UBSan build
         problems.append(f"only {len(suites)} suites of the slopcc build found")
     return len(suites), problems
 

@@ -42,8 +42,8 @@ if ! $PYTHON -I tests/sloplog/gen/gen-journal-fuzz.py "$CORPUS" "$COUNT" "$SEED"
     fail "corpus generation failed; log: $log"
 fi
 
-# JOURNAL_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build, Stage 8
-# #14j, has no UBSan build: those stay with GCC until 14k).
+# JOURNAL_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build runs each
+# separately: Stage 8 #14j, D-149; its UBSan build since 14k, D-150).
 bins=${JOURNAL_FUZZ_BINS:-journal-fuzz-debug journal-fuzz-ubsan journal-fuzz}
 for name in $bins; do
     bin=$BUILD/bin/$name

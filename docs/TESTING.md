@@ -122,6 +122,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   | `libc-test-ubsan-debug` | `ubsan-debug` | 216 s | 870 s |
   | slopcc's `libc-test` | `slopcc` | 29.3 s | 120 s |
   | slopcc's `libc-test-debug` | `slopcc-debug` | 666.7 s | 2,670 s |
+  | slopcc's `libc-test-ubsan` (D-150) | `slopcc-ubsan` | 23.5 s | 120 s |
+  | slopcc's `libc-test-ubsan-debug` (D-150) | `slopcc-ubsan-debug` | 488.7 s | 1,980 s |
+
+  `libc-test-ubsan-slopcc` and `slopcc-ubsan-libc` pass the last two tags; the latter also
+  bounds each whole run of the script, on GCC's and slopcc's UBSan builds, by 5,190 s (1,292
+  s measured there).
 
   `make libc-test-limits` (`scripts/tests/libc-test-limits.sh`, part of `make check`) pins
   the table: with a stand-in for `timeout` that only records its limit, every run of every
@@ -363,6 +369,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   the slopcc-built programs in `build/slop/bin`. They run after
   every default-build suite of `make run-tests` (D-149 choice 11), so a slopcc failure
   cannot hide a GCC result.
+- `make run-test-libc-ubsan-slopcc`, `make run-test-slopinit-ubsan-slopcc`,
+  `make run-test-login-ubsan-slopcc`, `make run-test-stage6-system-ubsan-slopcc` (part
+  of `make run-tests`, its last four suites; Stage 8 #14k, D-150 choice 17) — the GCC
+  build's UBSan QEMU suites, with deadlines of their own ("QEMU accelerator and deadlines"
+  below), on images made by the same scripts
+  from the slopcc build's UBSan programs (`build/slop-bin-ubsan/`).
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -818,7 +830,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   object, 1 MiB lines of every kind, one line that is the whole input),
   the option parser and the output file rules (`-o` naming the input, what a failed
   run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
-  encoding and object against GNU `as`. The output of code generator branches (14k) that are not merged
+  encoding and object against GNU `as`. The output of code generator branches (14l) that are not merged
   yet is checked by hand: every assembly their suites write (an `AS` wrapper keeps
   a copy) through slopas and GNU `as`, refused lines blanked and retried so that one
   refusal does not hide the next (docs/slopcc/README.md §11, handoff). `slopas-diff` assembles `gcc -S` of every compile command of
@@ -930,11 +942,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   section kind or size, on both sides, on GCC's side only or missing). Since the merge
   of 14i's source directories, `SLOPB_SOURCE_DIRS` names every directory the components'
   recorded commands read (D-149 choice 10).
+  Since Stage 8 #14k (D-150 choices 12-20) the build also makes the UBSan builds, and:
+  the `-S` form takes `UBSAN_FLAGS` directly after `-S` and writes below
+  `build/slop/obj/ubsan/` exactly when it does, also with the replay from the copy of
+  the source directories (`ubsan-read-outside`: a UBSan compile reading a header
+  outside them fails; `slopcc-build-check-test` 71 cases);
+  the comparison requires a `ud2` in slopcc's assembly of every UBSan object whose GCC
+  build has one and the same linked objects (map `LOAD` lines) in every program
+  (`slopcc-libc-compare-test` 43 cases: a UBSan pair that passes, an object compiled
+  without the flags, a program linking the plain object, and `FOLDED_GLOBAL`'s entries
+  copied to the UBSan twin of their object: listed passes, another section kind or size
+  fails); `slopcc-libc-repro` requires
+  the programs of `build/slop/bin` to be exactly the Makefile's `SLOPB_ALL_PROGRAMS`.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
-  default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
-  D-149 choice 11).
+  default-build suite (all eleven, 14i's `run-test-libc-slopcc` and `-debug` and 14k's four
+  UBSan suites included; D-149 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
   database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
   `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
@@ -955,7 +979,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `UNEXPECTED_PATTERN`; five mutants (a variable gone, another value, another script, a
   variable only the twin has) fail, and so do ten of the deadlines (a slopcc deadline back
   at GCC's value or gone, a deadline or default of GCC's build changed, a longer deadline
-  for a suite the table does not name).
+  for a suite the table does not name). 14k's four UBSan suites, whose deadlines are in the
+  same table, are compared the same way with
+  the GCC UBSan suites (`run-test-login-ubsan-slopcc`: like `run-test-login-ubsan`), and
+  the test needs all eleven slopcc suites.
 - `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
   minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
@@ -992,17 +1019,77 @@ never end up in a runtime image, and the ELF audit enforces that.
   | `SLOPLOG_TEST_QUERY_LIMIT` (one `sloplog`) | 5 s | 1.32 s | 10 s |
   | `SLOPSH_TEST_RUN_LIMIT` (one run of the shell) | 5 s | 3.73 s | 15 s |
 
-- `make component-limits-test` (part of `make check`; Stage 8 #14j) — pins that table. From
-  make's database: each `*-slopcc` target passes its limits, with the override, and no
-  target of GCC's builds passes one. Then each script runs with stand-ins for `timeout`,
-  `sleep`, `python3` and the programs that only write down what they are given: with its
-  defaults and with other limits, every limited step must get the right one (the two
-  suites in Python are loaded, not run, and their limited functions called). A limit of
+- `make component-limits-test` (part of `make check`; Stage 8 #14j, #14k) — pins that table
+  and the one of the UBSan programs below. From make's database: each `*-slopcc` and
+  `*-ubsan-slopcc` target passes its limits, with the override, and no target of GCC's
+  builds passes one (`journal-fuzz-ubsan-slopcc` keeps the default too). Then each script
+  runs with stand-ins for `timeout`, `sleep`, `python3` and the programs that only write
+  down what they are given: with its defaults and with other limits, every limited step must
+  get the right one (the three suites in Python are loaded, not run, and their limited
+  functions called, `slopsh-fuzz`'s with a clock that stands still). A limit of
   `0`, `-5`, `1.5` or `abc` is refused (not checked for the older `JOURNAL_FUZZ_TIMEOUT`).
-  Against the scripts and the Makefile before the change 46 of its 74 checks fail. The
+  Against the scripts and the Makefile before the change 46 of the 74 checks of then fail
+  (92 since 14k). The
   stand-in for `python3` starts late on purpose and the one for `sleep` waits for it: the
   first version counted the polls of a loop that waits for a stand-in to start when there
   were more than 50, which happened only on CI's loaded runners.
+- `make slopcc-components-ubsan-test` (not part of `make check`; part of the CI job
+  `make slopcc-components-test` since 2026-12-20; about 21 minutes one at a time in the
+  emulated dev container; Stage 8 #14k, D-150 choice 16) — the UBSan host suites run
+  the same way on the slopcc build's UBSan programs, with `BUILD=build/slop-ubsan` (a
+  suite and its UBSan twin may use the same work files), one target each:
+  `ubsan-trap-slopcc`, `libc-test-ubsan-slopcc`, `malloc-debug-ubsan-slopcc`,
+  `sloplog-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
+  `slopuser-test-ubsan-slopcc`, `passwd-test-ubsan-slopcc`,
+  `slopuser-auth-test-ubsan-slopcc`, `slopcrypto-test-ubsan-slopcc`,
+  `journal-fuzz-ubsan-slopcc`, `slopgfx-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc`,
+  `userdb-fuzz-ubsan-slopcc`, `config-fuzz-ubsan-slopcc` (slopnet's UBSan programs,
+  the parser and resolver tests, run in 14j's targets above). `MALLOC_DEBUG_BUILDS`
+  (`plain ubsan` by default) selects the builds `malloc-debug-test.sh` runs;
+  `USERDB_FUZZ_BINS` and `CONFIG_FUZZ_BINS` (by default `libc-test-debug
+  libc-test-ubsan libc-test`) those of `userdb-fuzz-test.sh` and `config-fuzz-test.sh`,
+  whose slopcc targets run only `libc-test-ubsan` (D-150 choice 20).
+  `slopsh-test-ubsan-slopcc` leaves out the same three tests as `slopsh-test-slopcc`,
+  and `slopcrypto-test-ubsan-slopcc` uses the same list of jumps (choice 27). Six suites
+  have longer time limits than on GCC's builds, by the rule and with the overrides of 14j's
+  table above (D-150's second open question; README §16 "The time limits" has every
+  measurement); the other suites keep theirs:
+
+  | Limit | GCC's builds | Slowest on the D-070 host | slopcc's UBSan build |
+  |---|---|---|---|
+  | `SLOPCRYPTO_TEST_TIMEOUT` | 120 s | 482.0 s | 1,950 s |
+  | `SLOPUSER_TEST_STEP_LIMIT` | 15 s | 88.3 s | 355 s |
+  | `PASSWD_TEST_STEP_LIMIT` | 15 s | 87.9 s | 355 s |
+  | `PASSWD_TEST_STOP_LIMIT` | 20 s | 172.6 s | 695 s |
+  | `SLOPLOG_TEST_POLL_LIMIT` | 10 s | 4.0 s (plain build; 2.3 s here) | 20 s |
+  | `SLOPLOG_TEST_QUERY_LIMIT` | 5 s | 1.32 s (plain build; 0.76 s here) | 10 s |
+  | `SLOPSH_TEST_RUN_LIMIT` | 5 s | 6.36 s | 30 s |
+  | `SLOPSH_FUZZ_TOTAL_LIMIT` (all inputs) | 90 s | 69.5 s | 300 s |
+- `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
+  `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-150,
+  docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
+  (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
+  refused sanitizer options, five IR dump cases, one case program per check and one for
+  the thread features
+  (`tests/slopcc/ubsan/*.c.in`: `CASE(name, slopcc, gcc, plain)` gives each case's
+  outcome with the checks, GCC's with `UBSAN_FLAGS` — the oracle — and slopcc's without
+  them) and a generated one of every exact float-to-integer bound, each case run in its
+  own process in all three builds. `slopcc-ubsan-fuzz`
+  (`tests/slopcc/ubsan_fuzz.py`): generated cases whose undefined behaviour is known by
+  construction (computed in Python from the operand values), slopcc's and GCC's builds
+  must trap exactly on those (seed 1 and 24 programs by default; `FUZZ_SEED`,
+  `FUZZ_PROGRAMS`, `FUZZ_CASES`). `slopcc-ubsan-sources`
+  (`tests/slopcc/ubsan_sources.py`): every real source compiled with and without the
+  flags and assembled, with the size cost printed. `slopcc-ubsan-libc`
+  (`tests/slopcc/ubsan_libc.py`): libc-test's UBSan build compiled by slopcc, linked
+  against GCC's UBSan sloplibc and against one whose C members are slopcc's too, run by
+  `scripts/tests/libc-test.sh` beside GCC's UBSan builds; every run's standard output and
+  error must be byte for byte GCC's (`RUNNER=qemu-x86_64` runs the binaries through an
+  emulator on hosts that cannot run them). The programs meant to trap run without core
+  dumps, as the shell suites' `ulimit -c 0` does (`tests/slopcc/childrun.py`: the case
+  programs make themselves non-dumpable, the child gets `RLIMIT_CORE` 0), with a
+  per-run timeout reported as a timeout with its elapsed time; each suite prints its
+  number of runs, their time and the host's `core_pattern`.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -1429,7 +1516,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   valid and deliberately incomplete grammar, and truncated and mutated
   commands exercise the lexer and parser without running the input. The test
   requires at least 10,000 distinct inputs and enforces 2 seconds per input
-  and 90 seconds overall. The report lists the seed, counts and run time;
+  and 90 seconds overall (`SLOPSH_FUZZ_TOTAL_LIMIT=N` overrides it; the slopcc build's
+  target passes 300). The report lists the seed, counts and run time;
   failures include the case number and literal input bytes (D-041).
 - `make userdb-fuzz` (part of `make check`) — generates 10,000 deterministic identity
   database files (seed `0x6A10`) and feeds every file to the passwd, group and shadow
@@ -1840,7 +1928,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (forty: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-four: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
@@ -1850,9 +1938,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
-  UBSan images, and last the slopcc build's seven: `run-test-libc-slopcc`,
-  `run-test-libc-slopcc-debug` and 14j's five below, so that their failure hides no
-  default-build suite, D-145 choice 13, D-149 choice 11). The default suites can run in parallel (D-189).
+  UBSan images, and last the slopcc build's eleven: `run-test-libc-slopcc` and
+  `run-test-libc-slopcc-debug` (D-145 choice 13), 14j's five (D-149 choice 11) and
+  14k's four UBSan suites (D-150 choice 17), so that their failure hides no
+  default-build suite). The default suites can run in parallel (D-189).
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -2143,6 +2232,20 @@ never end up in a runtime image, and the ELF audit enforces that.
 
     No x86_64 TCG run yet; a slower one raises them by the rule. The cost of a hang is up
     to 58 minutes in the console login and 33 in a Stage 6 boot, of the CI job's 120.
+  - The UBSan suites of the slopcc build (Stage 8 #14k, D-150's second open question), the
+    same way, 2026-12-20 (docs/slopcc/README.md §16). GCC's UBSan suites keep 60, 120, 660,
+    270 and 70 s.
+
+    | Suite | Governing time | 4 x | Deadline |
+    |---|---|---|---|
+    | `run-test-libc-ubsan-slopcc` | 19 s | 76 | 90 s |
+    | `run-test-slopinit-ubsan-slopcc` | 36 s | 144 | 150 s |
+    | `run-test-login-ubsan-slopcc`, whole run | 995.9 s | 3,983.6 | 3,990 s |
+    | `run-test-stage6-system-ubsan-slopcc`, per boot | 509.3 s (boot 2) | 2,037.3 | 2,040 s |
+    | per PBKDF2 step of these two | 93.2 s | 372.7 | 375 s |
+
+    The cost of a hang is up to 66.5 minutes in the console login and 34 in a Stage 6
+    boot.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements

@@ -39,8 +39,11 @@ if ! "$PYTHON" -I tests/sloplibc/gen/gen-config-fuzz.py "$CORPUS" "$COUNT" "$SEE
     fail "corpus generation failed; log: $log"
 fi
 
-for bin in "$BUILD/bin/libc-test-debug" "$BUILD/bin/libc-test-ubsan" \
-           "$BUILD/bin/libc-test"; do
+# CONFIG_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build's UBSan
+# suite runs only libc-test-ubsan: Stage 8 #14k, D-150 choice 20).
+bins=${CONFIG_FUZZ_BINS:-libc-test-debug libc-test-ubsan libc-test}
+for name in $bins; do
+    bin=$BUILD/bin/$name
     if [ ! -x "$bin" ]; then
         fail "missing binary: $bin"
         continue
@@ -67,7 +70,7 @@ fi
     echo "count: $COUNT"
     echo "seed: $SEED"
     echo "corpus: $CORPUS"
-    echo "binaries: libc-test-debug, libc-test-ubsan, libc-test"
+    echo "binaries: $bins"
     echo "timeout per run: ${TIMEOUT}s"
     echo "result: $result"
     echo "log: $log"
@@ -77,5 +80,5 @@ if [ "$failures" -ne 0 ]; then
     echo "config-fuzz: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "config-fuzz: PASS ($COUNT cases, three builds); report: $report"
+echo "config-fuzz: PASS ($COUNT cases; $bins); report: $report"
 exit 0
