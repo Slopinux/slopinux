@@ -104,12 +104,20 @@ def relink(tool, target):
     return old
 
 
+# A byte changed in one file of each kind: the four tools, the archive, start.o, objects
+# and assembly of the tools and of sloplibc.
+CHANGED = {"tool-" + t: "bin/" + t for t in TOOLS}
+CHANGED.update({"archive": "lib/libsloplibc.a",
+                "start-object": "obj/sloplibc/arch/x86_64/start.o",
+                "object": "obj/slopcc/lex.o", "assembly": "obj/slopcc/ofold.s",
+                "libc-object": "obj/sloplibc/src/malloc.o",
+                "libc-assembly": "obj/sloplibc/src/malloc.s"})
+
+
 def plant(case):
     """Plants the case's difference in B; returns the function that takes it out."""
-    if case in ("tool-binary", "archive", "start-object", "object", "assembly"):
-        rel = {"tool-binary": "bin/slopcc", "archive": "lib/libsloplibc.a",
-               "start-object": "obj/sloplibc/arch/x86_64/start.o",
-               "object": "obj/slopcc/lex.o", "assembly": "obj/slopcc/ofold.s"}[case]
+    if case in CHANGED:
+        rel = CHANGED[case]
         size = os.path.getsize(os.path.join(B, rel))
         old = edit(rel, lambda d: flip(d, size // 2))
         return lambda: edit(rel, lambda d: old)
@@ -137,6 +145,14 @@ def plant(case):
             return b"\0".join(cmds[:3] + cmds[4:])
         old = edit("commands.rec", drop)
         return lambda: edit("commands.rec", lambda d: old)
+    if case == "record-swapped":
+        # the same commands, the second and the third in the other order
+        def swap(d):
+            cmds = d.split(b"\0")
+            assert cmds[1] != cmds[2]
+            return b"\0".join([cmds[0], cmds[2], cmds[1]] + cmds[3:])
+        old = edit("commands.rec", swap)
+        return lambda: edit("commands.rec", lambda d: old)
     if case in ("tools-stage1", "tools-mixed"):
         tool = "slopcc" if case == "tools-stage1" else "slopld"
         old = relink(tool, os.path.join(BUILD, "bin", tool))
@@ -148,18 +164,14 @@ def plant(case):
 
 
 # (case, the messages the comparison must print)
-CASES = [
-    ("tool-binary", ["bin/slopcc differs between"]),
+CASES = [(case, [rel + " differs between"]) for case, rel in CHANGED.items()] + [
     ("longer", ["bin/slopld differs between", "sizes "]),
-    ("archive", ["lib/libsloplibc.a differs between"]),
-    ("start-object", ["obj/sloplibc/arch/x86_64/start.o differs between"]),
-    ("object", ["obj/slopcc/lex.o differs between"]),
-    ("assembly", ["obj/slopcc/ofold.s differs between"]),
     ("map", ["bin/slopas.map differs between", "the tree paths read as DIR"]),
     ("extra-file", ["obj/extra.o has no counterpart"]),
     ("missing-file", ["obj/slopcc/tool.s has no counterpart"]),
     ("record-changed", ["the records of"]),
     ("record-dropped", ["the records of"]),
+    ("record-swapped", ["the records of"]),
     ("tools-stage1", ["toolbin/slopcc is not the link to", "was not made by the tools of"]),
     ("tools-mixed", ["toolbin/slopld is not the link to"]),
     ("unverified", ["are no longer those the check passed"]),
