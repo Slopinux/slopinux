@@ -3309,6 +3309,7 @@ run-test-slopinit-slopcc: $(SLOPCC_SLOPINIT_INITRAMFS)
 	    LABEL="QEMU boot (slopinit, slopcc build)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    UNEXPECTED_PATTERN="slopinit: umount " \
 	    scripts/run-qemu.sh test
 
 # The console-login image of the slopcc build; its own target, as run-login-ubsan (#101).
