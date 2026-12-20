@@ -167,7 +167,7 @@ def twin_problems(recipes):
                                 f"in {twin} {theirs[0].get(name, 'not set')}")
         if ours[1] != theirs[1]:
             problems.append(f"{target}: runs '{ours[1]}', {twin} runs '{theirs[1]}'")
-    if len(suites) < 7:
+    if len(suites) < 11:  # 7 of the plain build, 4 of the UBSan build
         problems.append(f"only {len(suites)} suites of the slopcc build found")
     return len(suites), problems
 
