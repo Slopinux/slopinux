@@ -170,6 +170,8 @@ compare_pair "slopld-ubsan" "$B1/bin/slopld-ubsan" "$B2/bin/slopld-ubsan"
 compare_pair "sloparc" "$B1/bin/sloparc" "$B2/bin/sloparc"
 compare_pair "sloparc-ubsan" "$B1/bin/sloparc-ubsan" "$B2/bin/sloparc-ubsan"
 compare_pair "slopld-fuzz" "$B1/bin/slopld-fuzz" "$B2/bin/slopld-fuzz"
+# The slopcc build of sloplibc (Stage 8 #14i) is compared by slopcc-repro-test.sh
+# (make slopcc-libc-repro), last in make check (D-145 choice 13).
 compare_pair "spam-unit" "$B1/bin/spam-unit" "$B2/bin/spam-unit"
 compare_pair "spam-fuzz" "$B1/bin/spam-fuzz" "$B2/bin/spam-fuzz"
 compare_pair "spam-codec" "$B1/bin/spam-codec" "$B2/bin/spam-codec"

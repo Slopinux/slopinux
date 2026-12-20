@@ -49,6 +49,7 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 
 checks = 0
@@ -268,13 +269,13 @@ def generated(binary):
     # Command line.
     expect("no arguments", [], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("no -E", [ok_c], 2, err_contains="one of -E (preprocess), --dump-tree (parse), "
-           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly) and --dump-ir is "
-           "required")
+           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly), -c (compile to "
+           "an object) and --dump-ir is required")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
     expect("unknown option", ["-E", "-q", ok_c], 2, err="slopcc: unknown option: -q\n" + USAGE)
     expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")
