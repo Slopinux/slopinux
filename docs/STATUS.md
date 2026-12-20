@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**slophello upstream (2026-12-20).** The standalone package now lives in
+`Slopinux/slophello`. The Stage 1 source matches its `v1.0.0` tag byte for byte;
+`make audit-slophello slophello-test` passed. The tag release was queued at
+handoff. Check the [live channel notes](spam/LIVE-REPO.md) before installing.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the

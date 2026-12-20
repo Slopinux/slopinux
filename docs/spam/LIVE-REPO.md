@@ -1,6 +1,33 @@
-# Live SPAM test repository
+# Live SPAM test repositories
 
-`https://spam.piwo.ovh` serves a signed SPAM repository named `main`. This is
+The original `main` endpoint and its archives were retired on 2026-12-20.
+`core`, `extra`, `community` and `dev` are independent repositories at
+`https://spam.piwo.ovh/<name>`. For the standalone
+[slophello](https://github.com/Slopinux/slophello) package, use `dev`:
+
+```sh
+cp -L /etc/ssl/certs/GTS_Root_R4.pem ~/gts-root-r4.pem
+chmod 0444 ~/gts-root-r4.pem
+spam repo add dev https://spam.piwo.ovh/dev --root-sha256 c0254defa77f37ade7dad314b0b9c920fba4cd34678e47c3a66a501711fb5fc1 --ca ~/gts-root-r4.pem
+# Once GitHub Actions has released the tag and the publisher has imported it:
+spam update
+spam install slophello
+```
+
+Only the package key is in the tag-restricted GitHub `dev` environment.
+The server checks releases every five minutes and uses the pinned package
+public key to verify the archive. It checks the package name, tag version,
+architecture and dependencies before promoting a staged `dev` snapshot.
+Only `dev` targets, snapshot and timestamp signing keys are on the server.
+The root signing key stays with the owner. Never publish from an older local
+copy of `dev`; the server maintains the current signing state.
+
+## Historical `main` repository (retired)
+
+The following record describes the old test setup. Its commands, fingerprints,
+package inventory and publication plans do not apply to the live channels.
+
+`https://spam.piwo.ovh` served a signed SPAM repository named `main`. This was
 test infrastructure, not a production trust root: the keys were generated for
 this repository and Slopinux crypto has had no independent review (AGENTS.md §8a).
 
