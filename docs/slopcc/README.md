@@ -3876,7 +3876,7 @@ feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
 | `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
 | `slopcc-run-test` | gains `float` (242 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg, and since 2026-12-19 the sign of 57 zero results of a constant and a converted 0, 19 for each type, stated in the test and not taken from GCC), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
 | `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
-| `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
+| `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails and that a timed-out program fails its unit (issue #383) |
 | `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
 
 **The fuzzer's floating code** (`tests/slopcc/codegen_fuzz.py`, its docstring): each
@@ -6705,9 +6705,10 @@ program the agent or the review could write reaches.
 
 No miscompilation, assembler or linker difference in 14a to 14k was found by the `-O1`
 runs of every slopcc suite, the component suites on `build/slop-O1` and the stage-2 builds.
-One fault in a test of 14f, reported and not changed here: when a generated program runs
-out of time, `build_unit` in `tests/slopcc/codegen_fuzz.py` returns two values where its
-caller takes three, so the suite stops with a Python error instead of naming the program.
+One fault in a test of 14f, reported and not changed here (fixed in issue #383): when a
+generated program runs out of time, `build_unit` in `tests/slopcc/codegen_fuzz.py`
+returned two values where its caller takes three, so the suite stopped with a Python
+error instead of naming the program.
 
 ### Not done in 14l
 
