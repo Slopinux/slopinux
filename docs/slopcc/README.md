@@ -215,7 +215,7 @@ all three jobs: `make check` with `slopcc-ubsan-test` (4,103 checks, 702 of them
 modes on x86-64), and `make run-tests` with the four UBSan QEMU suites of the slopcc
 build, each far inside its deadline under KVM (§16); the maintainer approved PR #218 at
 that head ("merge after its base, #217"). The branch has since merged 14j at
-`635fa26d` and `f0bea241` (2026-12-20), with the thread library: the pointers of the `__atomic_*`
+`635fa26d`, `f0bea241` and `43b5290e` (2026-12-20), with the thread library: the pointers of the `__atomic_*`
 builtins are checked too, and the UBSan host suites run in the CI job `make
 slopcc-components-test` beside 14j's. Its acceptance is still not met: slopsh's three
 small-stack tests are left out until 14l, and four suites have fixed time limits that
@@ -4867,7 +4867,7 @@ build uses `-u`, and the negative test avoids it.
 ## 16. Trap-on-undefined-behaviour instrumentation (14k)
 
 **State (2026-12-20):** implemented on its branch (`stage8-14k-slopcc-ubsan`, which
-merges 14j at `f0bea241`, with the thread library and the thread features of D-200;
+merges 14j at `43b5290e`, with the thread library and the thread features of D-200;
 D-150). The slopcc build (§15, §17) also makes sloplibc's and every C component's UBSan
 builds with `UBSAN_FLAGS`, and their suites run on them, in CI with 14j's suites ("The
 UBSan builds and suites of the slopcc build"). On these builds `ubsan-trap` passes (its

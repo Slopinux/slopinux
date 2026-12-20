@@ -65,6 +65,14 @@ after the merge: `slopcc-libc` (1,848 commands, 559 files hashed, 1,270 replayed
 `slopuser-auth-test-ubsan-slopcc` (with `main`'s fail-closed cases, none skipped) and eight
 quick UBSan host suites. `MIN_RUNS` is 394; `MIN_LINKS` stays 79. Not run locally: QEMU, the
 suites with fixed time limits, `slopcc-libc-repro`, the full `make check` (CI).
+*14j merged a third time (2026-12-20, `43b5290e`, with `main` at `08d0a4d1`):* only `docs/`
+changed; the slopcc row below and the `slopcc-diff` row of docs/slopcc/README.md conflicted,
+both sides kept. PASS in the container: `decisions-check`, `object-deps-test`. CI on
+`14874503` (run 50566119731): `make run-tests` failed in `run-test-stage6-crash` alone, a
+suite of the default build whose programs and script are `main`'s: in boot 1 the test sent
+its record before `sloplogd` had bound its socket ("connect: No such file or directory").
+Not a slopcc or UBSan program, and not changed here; reported to the owner. Every other
+QEMU suite of the run passed, the eleven of the slopcc build among them.
 
 **14j up to date, and four owners' decisions on it (branch `stage8-14j-slopcc-components`,
 PR #217, D-149, 2026-12-19, owner request, Claude Opus 5.5).** Merged 14i (`b7cd2e63`: the
@@ -7635,7 +7643,7 @@ audit intact.
    `stage8-14k-slopcc-ubsan`, PR #218) merges 14j and is implemented, not yet
    accepted: four of its UBSan suites on the slopcc build can exceed fixed time limits
    (D-150's second open question), slopsh's three small-stack tests wait for 14l, and
-   its choices await the owners. It has merged 14j at `f0bea241`. Next is 14l (basic optimisation); handoff in
+   its choices await the owners. It has merged 14j at `43b5290e`. Next is 14l (basic optimisation); handoff in
    docs/slopcc/README.md §7. The owner answered
    every compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the
    archiver is `sloparc` and the criteria wording the agents added is approved; the
