@@ -88,6 +88,9 @@ pub fn open_root(path: &str, policy: Policy, create: bool, public: bool) -> Resu
             Policy::Shared => "system state root must be owned by root with mode 0755",
         }));
     }
+    if matches!(policy, Policy::Private) {
+        root.no_access_acl()?;
+    }
     for old in OLD_LAYOUT {
         match lstat(&root, old) {
             Ok(_) => return Err(Error::OldLayout(format!("{}/{}", normal(path), old))),
@@ -114,10 +117,11 @@ pub fn lock(root: &Fd, create: bool) -> Result<Fd> {
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG
         || st.st_nlink != 1
         || st.st_uid != fs::uid()
-        || st.st_mode & 0o077 != 0
+        || st.st_mode & 0o7777 != 0o600
     {
         return Err(Error::Invalid("unsafe state lock"));
     }
+    lock.no_access_acl()?;
     // SAFETY: lock is an open regular file; LOCK_EX|LOCK_NB never hangs.
     if unsafe { ffi::flock(lock.0, 6) } != 0 {
         return Err(if ffi::errno() == ffi::EAGAIN {

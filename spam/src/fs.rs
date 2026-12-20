@@ -145,13 +145,9 @@ impl Policy {
             Self::Shared => 0,
         }
     }
-    /// A managed directory's permission bits: private ones grant nothing to
-    /// group/other; shared ones are exactly 0755.
+    /// A managed directory's exact permissions, including special bits.
     pub fn dir_ok(self, mode: u32) -> bool {
-        match self {
-            Self::Private => mode & 0o077 == 0,
-            Self::Shared => mode & 0o7777 == 0o755,
-        }
+        mode & 0o7777 == self.dir_mode()
     }
 }
 pub fn uid() -> u32 {
@@ -181,6 +177,30 @@ impl Drop for Fd {
     }
 }
 impl Fd {
+    /// Linux folds mode-only access ACLs into the mode. Refuse an extended
+    /// ACL even when the current mask disables all named entries (#216).
+    pub fn no_access_acl(&self) -> Result<()> {
+        // SAFETY: NUL-terminated constant; size zero queries only the length
+        // on the same descriptor that will be read or written.
+        let size = unsafe {
+            ffi::fgetxattr(self.0, c"system.posix_acl_access".as_ptr(), core::ptr::null_mut(), 0)
+        };
+        if size >= 0 {
+            return Err(Error::Invalid("private file or directory has an extended access ACL"));
+        }
+        match ffi::errno() {
+            ffi::ENODATA | ffi::EOPNOTSUPP => Ok(()),
+            n => Err(Error::Io(n)),
+        }
+    }
+
+    pub fn private_file(&self, mode: u32) -> Result<()> {
+        if !matches!(mode & 0o7777, 0o600 | 0o400) {
+            return Err(Error::Invalid("private file must have mode 0600 or 0400 (chmod 600)"));
+        }
+        self.no_access_acl()
+    }
+
     pub fn close(mut self) -> Result<()> {
         let fd = self.0;
         self.0 = -1;
@@ -248,6 +268,9 @@ impl Fd {
                 Policy::Private => "state directory must be private and owned by the caller",
                 Policy::Shared => "system state directory must be owned by root with mode 0755",
             }));
+        }
+        if matches!(policy, Policy::Private) {
+            fd.no_access_acl()?;
         }
         Ok(fd)
     }
@@ -541,11 +564,12 @@ pub fn read_secret(path: &str, max: usize) -> Result<Vec<u8>> {
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 {
         return Err(Error::Invalid("the signing key must be a single-link regular file"));
     }
-    if st.st_uid != uid() || st.st_mode & 0o077 != 0 {
+    if st.st_uid != uid() || !matches!(st.st_mode & 0o7777, 0o600 | 0o400) {
         return Err(Error::Invalid(
-            "the signing key file must belong to you and be readable by nobody else (chmod 600)",
+            "the signing key file must belong to you and be readable by nobody else, mode 0600 or 0400 (chmod 600)",
         ));
     }
+    fd.no_access_acl()?;
     if st.st_size < 0 || st.st_size as u64 > max as u64 {
         return Err(Error::Invalid("the signing key file is too large"));
     }

@@ -12,12 +12,14 @@ and no private key byte in any output. Packages are made by spam-core-fixture
 (its test seed is the package publisher key). Every path is under
 BUILD/test/spam-core.
 """
+import errno
 import hashlib
 import json
 import os
 import resource
 import shutil
 import signal
+import struct
 import subprocess
 import time
 from runpy import run_path
@@ -132,6 +134,22 @@ def flip(path, needle=None):
 
 
 # ---------------------------------------------------------------------- cases
+def masked_acl(path, default=False):
+    """Linux POSIX ACL v2: a named user entry masked off by mode 0600/0700."""
+    data = struct.pack("<I", 2)
+    for tag, perm, who in [(1, 7 if path.is_dir() else 6, -1), (2, 4, 65534),
+                           (4, 0, -1), (16, 0, -1), (32, 0, -1)]:
+        data += struct.pack("<HHi", tag, perm, who)
+    try:
+        os.setxattr(path, "system.posix_acl_default" if default else "system.posix_acl_access", data)
+    except OSError as e:
+        if e.errno != errno.EOPNOTSUPP:
+            raise
+        print("spam-publish: SKIP ACL fixture: filesystem does not support POSIX ACLs")
+        return False
+    return True
+
+
 def keys(p):
     """key generate: modes, refusal to replace, unsafe places, usage."""
     made = p.value("key", "generate", p.keys / "k1")
@@ -142,6 +160,19 @@ def keys(p):
     assert len(private) == 97 and private.startswith(b"slopinux-ed25519-private-key-v1\n")
     assert p.error("key", "generate", p.keys / "k1")["code"] == "exists"
     assert (p.keys / "k1").read_bytes() == private
+    inherited = p.base / "inherited"
+    inherited.mkdir(mode=0o700)
+    if masked_acl(inherited, default=True):
+        assert "ACL" in p.error("key", "generate", inherited / "key")["message"]
+        assert not list(inherited.iterdir())
+    unsafe = p.base / "unsafe-root"
+    unsafe.mkdir(mode=0o700)
+    unsafe.chmod(0o1700)
+    assert "private" in p.cerr(unsafe, "list")["message"]
+    unsafe.chmod(0o700)
+    if masked_acl(unsafe):
+        assert "ACL" in p.cerr(unsafe, "list")["message"]
+    assert not list(unsafe.iterdir())
     # A FILE without FILE.pub is never overwritten either (exclusive creation).
     (p.keys / "plain").write_bytes(b"user data")
     assert p.error("key", "generate", p.keys / "plain")["code"] == "exists"
@@ -280,6 +311,14 @@ def basics(p):
     # Unsafe signing key files are refused before anything is read.
     loose = p.keys / "loose"
     loose.write_bytes((p.keys / "targets").read_bytes())
+    sign = ("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}", "--signing-key", loose)
+    for mode in (0o700, 0o4600, 0o2600, 0o1600):
+        loose.chmod(mode)
+        assert "chmod 600" in p.error(*sign)["message"]
+    loose.chmod(0o600)
+    if masked_acl(loose):
+        assert loose.stat().st_mode & 0o7777 == 0o600
+        assert "ACL" in p.error(*sign)["message"]
     loose.chmod(0o640)
     assert "chmod 600" in p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
                                   "--signing-key", loose)["message"]

@@ -118,6 +118,7 @@
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_sethostname 170L
 #define SLOP_SYS_gettid     186L
+#define SLOP_SYS_fgetxattr  193L
 #define SLOP_SYS_futex      202L
 #define SLOP_SYS_getdents64 217L
 #define SLOP_SYS_set_tid_address 218L

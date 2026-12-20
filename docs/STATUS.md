@@ -6990,6 +6990,16 @@ cancel the benchmark, and release of the VT no longer reports success. The new
 QEMU assertions failed before the change; 108 now pass. Host suites: 147 each;
 analysis (22 sources), decision and dependency checks passed.
 
+**SPAM private modes and POSIX access ACLs (#216, 2026-12-20).** The publisher
+accepted mode 04600 and masked ACLs before this fix. Signing keys now require
+0600 or 0400, managed private directories 0700 and the scope lock 0600.
+Added sloplibc `fgetxattr` and descriptor-based checks, including inherited
+ACLs before writing generated keys. Local PASS: `libc-test-run`, `spam-unit-run`
+(7,460 checks), `spam-build-run` (2,401 checks), QEMU `run-test-spam-core`
+and `run-test-spam-publish`. On an ACL-capable filesystem verified acceptance
+of 0400 and rejection of 04600, masked access ACLs and inherited extended
+ACLs with no key left behind.
+
 ## In progress
 
 | Agent / model | Since | Task |
