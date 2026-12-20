@@ -695,8 +695,10 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # suites in the same build, run by the same scripts/slopcc-build.py from
 # scripts/slopcc-libc.mk; each object from the source and with the -I/-D options of the
 # GCC build's object of the same path (the UBSan builds since 14k, below). $(call slopb,X) maps
-# the GCC build's objects and archives to the slopcc build's.
-slopb = $(patsubst $(LIBDIR)/%,$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$(SLOPB_OBJ)/%,$(1)))
+# the GCC build's objects and archives to the slopcc build's. Leave the literal
+# $(SLOPB) for the inner make: expanding every prefix in this one shell argument
+# can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
+slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser tests/login \
                         slophello slopfetch tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
@@ -822,13 +824,13 @@ slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
 # objects of libslopcrypto.a; for 14k the objects of the UBSan archives and UBSAN_FLAGS.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_ALL_PROGRAMS)" \
-    SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
-    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
+    SLOPB_CRYPTO_OBJS='$(call slopb,$(SLOPCRYPTO_OBJS))' \
+    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))='$(call slopb,$($(call slopb_var,$(p))))') \
     $(foreach p,$(subst -,_,$(SLOPB_ALL_PROGRAMS)),$(if $(SLOPB_WRAP_$(p)),SLOPB_WRAP_$(p)="$(SLOPB_WRAP_$(p))")) \
     SLOPB_UBSAN_FLAGS="$(UBSAN_FLAGS)" \
-    SLOPB_LIBC_UBSAN_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_OBJS))" \
-    SLOPB_LIBC_UBSAN_DEBUG_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))" \
-    SLOPB_CRYPTO_UBSAN_OBJS="$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))"
+    SLOPB_LIBC_UBSAN_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_OBJS))' \
+    SLOPB_LIBC_UBSAN_DEBUG_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))' \
+    SLOPB_CRYPTO_UBSAN_OBJS='$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))'
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,$(SLOPB_ALL_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,slopuser login passwd \
                           slopuser-ubsan login-ubsan passwd-ubsan)
@@ -1951,7 +1953,10 @@ libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(L
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
 
-.PHONY: libc-test-limits
+.PHONY: libc-test-parallel libc-test-limits
+libc-test-parallel: $(LIBC_TEST_AUDIT)
+	@BUILD="$(BUILD)" timeout 180 sh scripts/tests/libc-test-parallel.sh "$(LIBC_TEST)"
+
 libc-test-limits:
 	@BUILD="$(BUILD)" scripts/tests/libc-test-limits.sh
 
@@ -4111,6 +4116,15 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built scripts/elf-audit.py
 .PHONY: slopcc-packages
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
+ifneq ($(SLOPB_OPT),)
+# The one published recipe has no -O1. Ask the default graph to check its
+# own prerequisites, including when the image requests the manifest directly.
+# Finish the shared stage-2 prerequisite before starting the nested make.
+.PHONY: slopcc-package-default
+$(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-package-default
+slopcc-package-default: $(SLOPCC2)-O0/.built
+	@$(MAKE) --no-print-directory SLOPB_OPT= slopcc-packages
+else
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
         slophello/slophello.c scripts/elf-audit.py scripts/make-slopcc-packages.py \
         $(wildcard spam/recipes/*/*)
@@ -4129,6 +4143,7 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	    --slopas "$(call SLOPCC_PACKAGES_OBJS,$(SLOPAS_OBJS))" \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
+endif
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
 
 # The whole chain inside Slopinux: the starting package in a test repository, spam build
@@ -4755,8 +4770,12 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
-       libc-test-limits malloc-test-run \
+.PHONY: stage6-journal-test
+stage6-journal-test:
+	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
+
+check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+       libc-test-parallel libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        run-test-images-test run-tests-order-test component-limits-test \
        hostcaps-test \

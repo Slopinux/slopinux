@@ -67,6 +67,12 @@ static int add_values(struct as *as, struct as_value *a, const struct as_value *
                  as_op_name(a->op ? a->op : b->op));
         return -1;
     }
+    /* Check before cancellation: GNU as rejects -label+other even when
+     * other-label would fold to a constant in this section. */
+    if (a->sub != NULL && a->add == NULL && sign > 0 && b->add != NULL) {
+        as_error(as, "cannot subtract a symbol before adding one");
+        return -1;
+    }
     a->op |= b->op; /* one of them is OP_NONE */
     if (a->add)
         adds[na++] = a->add;

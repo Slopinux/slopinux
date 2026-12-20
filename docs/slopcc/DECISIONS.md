@@ -3789,6 +3789,14 @@ request had taken that number.
   Unlike copying every assignment, this needs no new slot for ordinary
   `x = y;` or for a call argument already protected by D-144.
 
+## D-220 — Assembly macro separation across empty arguments
+
+- **Date:** 2026-12-20. Supersedes D-214 choice 10 (#361).
+- **Choice:** preserve an empty argument's trailing gap on the previous token
+  when the next token is outside the replacement. Emit these gaps in assembly
+  only: merging `jmp` and `.L` changes the instruction, while adding ordinary
+  spaces during C argument expansion could change stringification.
+
 ## D-219 — slopcc as a SPAM package built from source (Stage 8 #14n)
 
 - **Date:** 2026-12-20 · **Status:** the owners' decisions below are **owner-approved**;
