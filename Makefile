@@ -986,6 +986,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
         slopcc-components slopcc-components-test slopcc-components-images \
+        slopcc-libc-opt slopcc-slopsh-opt-test \
         slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
         slopbox-test-slopcc slopsh-test-slopcc sloplog-test-slopcc \
         slopinit-test-slopcc logfwd-test-slopcc journal-fuzz-slopcc slopcrypto-test-slopcc \
@@ -4069,15 +4070,17 @@ SLOPCC_UBSAN_HOST_SUITES := ubsan-trap-slopcc libc-test-ubsan-slopcc malloc-debu
 SLOPCC_HOST_SUITES += $(SLOPCC_UBSAN_HOST_SUITES)
 $(SLOPCC_UBSAN_HOST_SUITES): private SLOPB_RUN := $(abspath $(BUILD))/slop$(SLOPB_OPT)-ubsan
 
-# The only tests left out of the slopcc build's host suites (D-149 choice 1, the owners'
-# decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
+# The only tests left out of the unoptimised slopcc build's host suites (D-149 choice 1,
+# the owners' decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
 # a 1 MiB stack. slopcc's unoptimised code gives every value its own frame slot, so the
 # shell overflows that stack before it reaches its nesting limits (D-149 open question A).
 # tests/slopsh/test_slopsh.py prints each one as LEFT OUT and fails on a name it has not.
-SLOPSH_SLOPCC_LEFT_OUT := test_deep_recursion_through_nested_bodies \
+# With SLOPB_OPT=-O1 nothing is left out: slopcc-slopsh-opt-test (below) runs both
+# slopsh suites whole on the -O1 build (the owners' decision 329.b, D-151).
+SLOPSH_SLOPCC_LEFT_OUT := $(if $(SLOPB_OPT),,test_deep_recursion_through_nested_bodies \
                           test_eval_and_dot_nesting_with_a_small_stack \
-                          test_nesting_limits_with_a_small_stack
-SLOPSH_SLOPCC_LEFT_OUT_REASON := moves to the -O1 build in 14l
+                          test_nesting_limits_with_a_small_stack)
+SLOPSH_SLOPCC_LEFT_OUT_REASON := runs on the -O1 build, slopcc-slopsh-opt-test
 
 slopcc-components: slopcc-libc
 
@@ -4086,7 +4089,20 @@ slopcc-components: slopcc-libc
 # result.
 SLOPCC_LAST_SUITES := slopsh-test-slopcc slopsh-test-ubsan-slopcc
 slopcc-components-test: $(filter-out $(SLOPCC_LAST_SUITES),$(SLOPCC_HOST_SUITES)) \
-                        .WAIT $(SLOPCC_LAST_SUITES)
+                        $(if $(SLOPB_OPT),,slopcc-libc-opt) .WAIT $(SLOPCC_LAST_SUITES) \
+                        .WAIT $(if $(SLOPB_OPT),,slopcc-slopsh-opt-test)
+
+# The owners' decision 329.b of 2026-12-19 (14l, D-151): the slopsh suites of the slopcc
+# build, plain and UBSan, on the -O1 build (build/slop-O1) with no test left out.
+# slopcc-libc-opt makes that build beside the other suites; the tools are prerequisites
+# here so that the sub-make finds them built and shares no target with this make. (With
+# SLOPB_OPT=-O1 slopcc-components-test already runs these suites on the -O1 build.)
+slopcc-libc-opt: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
+                 $(BUILD)/.audit-sloparc
+	@$(MAKE) --no-print-directory SLOPB_OPT=-O1 slopcc-libc
+
+slopcc-slopsh-opt-test: slopcc-libc-opt $(BUILD)/.audit-spam
+	@$(MAKE) --no-print-directory SLOPB_OPT=-O1 $(SLOPCC_LAST_SUITES)
 
 slopcc-components-ubsan-test: \
     $(filter-out $(SLOPCC_LAST_SUITES),$(SLOPCC_UBSAN_HOST_SUITES)) \
@@ -4115,7 +4131,7 @@ slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
-	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4214,7 +4230,7 @@ slopsh-test-ubsan-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@BUILD="$(SLOPB_RUN)" SLOPSH_UBSAN=1 SLOPSH_SPAM="$(BIN)/spam" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
-	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
 
 slopuser-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
