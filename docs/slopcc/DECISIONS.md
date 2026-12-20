@@ -1107,8 +1107,8 @@ reserved for the compiler; D-113 explains).*
 
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
-*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver, on
-its branch); this entry is D-142, given by the managing agent, and is not renumbered.*
+*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver,
+above); this entry is D-142, given by the managing agent, and is not renumbered.*
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
@@ -1204,7 +1204,7 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
   as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
   one as well). An undefined `.L` symbol that nothing relocates to is written only if
   `.globl` or `.weak` names it. The header
-  definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
+  definitions are slopld's `slopcc/elf.h` (the one file all three tools include); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
   ELF headers (except offsets), sections in order (name, type, flags, alignment, entry
@@ -2293,7 +2293,8 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
   Revised on 2026-12-19: choices 1 and 4 and open question A are owners' decisions now
   (questions 328.d, 330.b and 329.b), choice 15 names what the build leaves out
   (question 338.a), and choices 8 and 9 follow what `main` added, merged through 14i at
-  `b7cd2e63`, `fe3d369e`, `e5a650c1` and `873de1d0`. Open question C added (the suites' time limits).
+  `b7cd2e63`, `fe3d369e`, `e5a650c1`, `873de1d0` and `281ae914`. Open question C added
+  (the suites' time limits).
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and their C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -2637,7 +2638,8 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
     first two from estimates, because that runner's runs were stopped); (c) leave the four suites, or the
     steps that fail, out until 14l's `-O1` build, as open question A does: the password
     and crypto code of the slopcc build would then run in no host suite of 14j; (d) as
-    now, a job that fails on a slow runner. The third run of the job passed (README §17).
+    now, a job that fails on a slow runner. The third run of the job passed, the fourth
+    failed in the same four suites (README §17).
 - **Why:** extending 14i's build keeps one mechanism and one check for "built with
   slopcc alone"; reusing the suites unchanged is the only way the result means "the
   suite passes"; keeping the long runs out of `make check` follows the limit the
