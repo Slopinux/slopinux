@@ -7180,7 +7180,9 @@ Audits stage 2's four tools, then writes `build/slopcc-packages/`
   `slophello`, as `spam build` takes them;
 - `SHA256SUMS` of all of it.
 
-It signs nothing and reads no key. The output depends on the tree only. The recipes'
+It signs nothing and reads no key. The output depends on the tree only. Even with
+`SLOPB_OPT=-O1`, the package uses the ordinary unoptimized `slophello` to match
+its recipe. The recipes'
 fixed parts are in `spam/recipes/`; the checksum of the source archive and the lists of
 objects, in link order, are filled in. How a key holder publishes the packages is in
 [LIVE-REPO.md](../spam/LIVE-REPO.md).

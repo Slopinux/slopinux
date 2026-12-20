@@ -4114,6 +4114,15 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built scripts/elf-audit.py
 .PHONY: slopcc-packages
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
+ifneq ($(SLOPB_OPT),)
+# The one published recipe has no -O1. Ask the default graph to check its
+# own prerequisites, including when the image requests the manifest directly.
+# Finish the shared stage-2 prerequisite before starting the nested make.
+.PHONY: slopcc-package-default
+$(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-package-default
+slopcc-package-default: $(SLOPCC2)-O0/.built
+	@$(MAKE) --no-print-directory SLOPB_OPT= slopcc-packages
+else
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
         slophello/slophello.c scripts/elf-audit.py scripts/make-slopcc-packages.py \
         $(wildcard spam/recipes/*/*)
@@ -4132,6 +4141,7 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	    --slopas "$(call SLOPCC_PACKAGES_OBJS,$(SLOPAS_OBJS))" \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
+endif
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
 
 # The whole chain inside Slopinux: the starting package in a test repository, spam build
