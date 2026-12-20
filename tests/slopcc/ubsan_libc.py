@@ -16,12 +16,12 @@ libc-test-ubsan-debug (LDFLAGS, a linker map, the ELF audit), in two pairs:
 Each pair runs through the project's own scripts/tests/libc-test.sh (every mode of its
 run_suite: no arguments, arguments, the limited-memory run, stderr order, the stdin
 fread, exit, atexit and abort) in a directory laid out like build/, whose bin/ holds
-GCC's UBSan builds under the names libc-test and libc-test-debug (the reference) and
-slopcc's under libc-test-ubsan and libc-test-ubsan-debug. slopcc's builds must behave
-like GCC's: the script's FAIL lines for slopcc's binaries (tags ubsan, ubsan-debug)
-must be exactly those for GCC's (tags normal, debug). On x86-64 Linux both lists are
-empty and the script passes. RUNNER (e.g. `qemu-x86_64`) runs every binary through an
-emulator, for hosts that cannot run them directly.
+GCC's UBSan builds (the reference) and slopcc's, named by the tags the script knows
+them by: ubsan and ubsan-debug, slopcc-ubsan and slopcc-ubsan-debug, so that each run
+has its own build's time limit (D-191). slopcc's builds must behave like GCC's: the
+script's FAIL lines for slopcc's binaries must be exactly those for GCC's. On x86-64
+Linux both lists are empty and the script passes. RUNNER (e.g. `qemu-x86_64`) runs
+every binary through an emulator, for hosts that cannot run them directly.
 """
 
 import os
@@ -32,15 +32,11 @@ import stat
 import sys
 
 import childrun
-import limits
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
-# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
-TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
-SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
+SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
 # runs the suites again with SLOPCC_OPT=-O1.
 S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
@@ -65,9 +61,12 @@ RUNNER = shlex.split(os.environ.get("RUNNER", ""))
 WORK = os.path.join(BUILD, "test", "slopcc", "ubsan-libc")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "slopinit",
             "-I", "sloplog"]
-TIMEOUT = limits.limit("slopcc-ubsan-libc")
-RUN_TIMEOUT = limits.limit("slopcc-ubsan-libc run")
-FAIL_RE = re.compile(r"^libc-test: FAIL: (normal|debug|ubsan|ubsan-debug) (.*)$")
+TIMEOUT = 900
+# One run of libc-test.sh, on both builds of a pair: D-081's rule (1,292 s on the D-070 host).
+SUITE_TIMEOUT = 5190
+# libc-test.sh's tags: GCC's build (the reference) and slopcc's of the same allocator.
+TAGS = {"": ("ubsan", "slopcc-ubsan"), "-debug": ("ubsan-debug", "slopcc-ubsan-debug")}
+FAIL_RE = re.compile(r"^libc-test: FAIL: (ubsan|ubsan-debug|slopcc-ubsan|slopcc-ubsan-debug) (.*)$")
 
 checks = 0
 failures = 0
@@ -84,12 +83,12 @@ def check(ok, what, detail=""):
     return ok
 
 
-def run(args, cwd=ROOT, env=None):
+def run(args, cwd=ROOT, env=None, limit=TIMEOUT):
     """(status, stdout, stderr), without core dumps (childrun); childrun.TIMED_OUT on a
     timeout. libc-test.sh runs each of its programs under its own `ulimit -c 0`."""
-    rc, out, err, secs = childrun.run_program(args, TIMEOUT, cwd=cwd, env=env)
+    rc, out, err, secs = childrun.run_program(args, limit, cwd=cwd, env=env)
     if rc is None:
-        return childrun.TIMED_OUT, "", "timed out after %.1f s (limit %d s)" % (secs, TIMEOUT)
+        return childrun.TIMED_OUT, "", "timed out after %.1f s (limit %d s)" % (secs, limit)
     return rc, out, err
 
 
@@ -149,19 +148,20 @@ def install(binary, path):
 
 
 def suite(name, slopcc_bins):
-    """Runs libc-test.sh with GCC's UBSan builds as normal/debug and slopcc's as
-    ubsan/ubsan-debug; compares the FAIL lines."""
+    """Runs libc-test.sh with GCC's and slopcc's UBSan builds (TAGS); compares the FAIL
+    lines."""
     b = os.path.join(WORK, "run-" + name)
     shutil.rmtree(b, ignore_errors=True)
     os.makedirs(os.path.join(b, "bin"))
-    for tag in ("", "-debug"):
-        install(GCC_BINS[tag], os.path.join(b, "bin", "libc-test" + tag))
-        install(slopcc_bins[tag], os.path.join(b, "bin", "libc-test-ubsan" + tag))
-    env = dict(os.environ, BUILD=b)
-    if RUN_TIMEOUT and not env.get("RUN_TIMEOUT"):
-        env["RUN_TIMEOUT"] = str(RUN_TIMEOUT)
-    rc, so, se = run(["sh", "scripts/tests/libc-test.sh"], env=env)
-    fails = {"normal": [], "debug": [], "ubsan": [], "ubsan-debug": []}
+    suites = []
+    for tag, names in TAGS.items():
+        for build, binary in zip(names, (GCC_BINS[tag], slopcc_bins[tag])):
+            path = os.path.join(b, "bin", build)
+            install(binary, path)
+            suites.append("%s=%s" % (build, path))
+    env = dict(os.environ, BUILD=b, LIBC_TEST_SUITES=" ".join(suites))
+    rc, so, se = run(["sh", "scripts/tests/libc-test.sh"], env=env, limit=SUITE_TIMEOUT)
+    fails = {build: [] for names in TAGS.values() for build in names}
     for line in (so + se).splitlines():
         m = FAIL_RE.match(line)
         if m:
@@ -170,10 +170,10 @@ def suite(name, slopcc_bins):
     # each run's standard output and error, byte for byte (libc-test prints a FAIL line
     # per failed check, so equal files mean the same checks failed)
     out = os.path.join(b, "test", "libc")
-    for ref, mine in (("normal", "ubsan"), ("debug", "ubsan-debug")):
+    for ref, mine in TAGS.values():
         runs = sorted(f[len(ref) + 1:] for f in os.listdir(out)
                       if f.startswith(ref + "-") and f.endswith((".out", ".err")) and
-                      not (ref == "normal" and f.startswith("normal-debug")))
+                      not (ref == "ubsan" and f.startswith("ubsan-debug-")))
         check(len(runs) >= 18, "%s: libc-test.sh ran every mode of %s" % (name, ref),
               " ".join(runs))
         for r in runs:
@@ -183,18 +183,18 @@ def suite(name, slopcc_bins):
                   "GCC's:\n%s\nslopcc's:\n%s" % (
                       open(a, errors="replace").read()[-1500:],
                       open(m, errors="replace").read()[-1500:] if os.path.exists(m) else "-"))
-    for ref, mine in (("normal", "ubsan"), ("debug", "ubsan-debug")):
+    for ref, mine in TAGS.values():
         check(fails[ref] == fails[mine],
               "%s: libc-test.sh fails the same for slopcc's %s as for GCC's %s" % (name, mine, ref),
               "GCC's (%s):\n  %s\nslopcc's (%s):\n  %s" % (ref, "\n  ".join(fails[ref]) or "-",
                                                           mine, "\n  ".join(fails[mine]) or "-"))
     if not RUNNER:
         check(rc == 0, "%s: libc-test.sh passes" % name, (so + se)[-3000:])
-    n = len(fails["ubsan"]) + len(fails["ubsan-debug"])
+    gcc_fails, n = (sum(len(fails[names[i]]) for names in TAGS.values()) for i in (0, 1))
     print("slopcc-ubsan-libc: %s: libc-test.sh status %d; FAIL lines GCC %d, slopcc %d%s" %
-          (name, rc, len(fails["normal"]) + len(fails["debug"]), n,
+          (name, rc, gcc_fails, n,
            "".join("\n    " + s for s in skips)))
-    lines = sorted(set(l for f in os.listdir(out) if f.startswith("ubsan") and f.endswith((".out", ".err"))
+    lines = sorted(set(l for f in os.listdir(out) if f.startswith("slopcc-ubsan") and f.endswith((".out", ".err"))
                        for l in open(os.path.join(out, f), errors="replace").read().splitlines()
                        if "FAIL" in l))
     for l in lines:
