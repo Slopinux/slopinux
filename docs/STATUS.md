@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Stage 7 security fixes (#131, #132, #133, #116, #115).** `cp` creates targets
+exclusively and never grants set-ID bits (D-224); `rm -r` anchors recursive
+removal to open directories (D-224). `slopinit` processes readiness peers
+non-blocking with the timeout enforced (D-225). Expired/max-age/day-zero
+passwords require authenticated renewal through `passwd` before a shell (D-222).
+`sloplogd` separates trusted and untrusted retention rings with a per-uid byte
+quota and merged chronological queries (D-223). Passed: `slopbox-test` and
+UBSan (274 checks each), `sloplog-test` and UBSan (88 checks each),
+`slopuser-auth-test-run` (87 checks), `passwd-test-run` and UBSan, `run-test-login`
+and `run-test-login-ubsan` (58 QEMU checks each), `run-test-slopinit`,
+`run-test-slopinit-ubsan` and `run-test-slopinit-sigterm`.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
@@ -6994,7 +7006,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-20 | Stage 7 #131, #133, #132, #116, #115 (`stage7-security`) |
 
 
 ## Components

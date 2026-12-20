@@ -6,6 +6,26 @@ decision file; the rules and the index of all decisions are in
 
 ---
 
+## D-224 — Symlink-safe cp targets and descriptor-anchored rm recursion
+
+**Date:** 2026-12-20 (#131, #132).
+
+- **cp:** open an existing destination without following a dangling symlink;
+  if absent, create with `O_CREAT | O_EXCL`, which never follows a link even
+  under a name race. Reject non-regular destinations, clear set-ID bits before
+  transferring data, and preserve `-p` permissions with mode 01777 (ownership
+  is not copied, so set-ID bits are never granted).
+- **rm -r:** open the parent and each directory with `O_DIRECTORY | O_NOFOLLOW`
+  and verify dev/ino before reading; remove children relative to the open
+  directory descriptor (`unlinkat`/`fstatat`) and reject a trailing slash on a
+  non-directory rather than following a symlink. A swap during traversal then
+  unlinks the link itself and never descends into its target. Ancestors named
+  by the caller are resolved by the kernel before the first open (path name
+  semantics), but no descendant lookup or removal uses the mutable pathname.
+- **Tests:** host `slopbox-test` covers live and dangling destination symlinks,
+  set-ID clearing with `cp -p`, trailing-slash directory symlinks and nested
+  symlinks; run in regular and UBSan builds.
+
 ## D-021 — slopbox is a multi-call binary with a narrow first command set
 
 - **Date:** 2026-12-03 · **Status:** accepted (owner started Stage 4 while Stage 3

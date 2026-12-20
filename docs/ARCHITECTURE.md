@@ -544,7 +544,10 @@ Common conventions every component follows. Expanded as components appear.
   up to four concurrent ingest connections so no writer displaces PID 1. `sloplog`
   queries `/run/slop/logq.sock` and supports service filtering, the last N records and
   follow mode. `sloplogd` writes checksummed records to `/var/log/slop/`, `fsync`s each
-  one, rotates and recovers a truncated tail (D-053); a `login` writer cannot set a
+  one, rotates and recovers a truncated tail (D-053); trusted root-managed/login records
+  use `journal.log*`, untrusted `/dev/log` and non-root unit records use
+  `untrusted/journal.log*`, with independent rotation within the configured total and a
+  per-uid byte quota for untrusted data (D-223). A `login` writer cannot set a
   managed service name through `/dev/log`. `sloplogd` is an ordinary service; if it is
   absent or dies, PID 1 never blocks: it queues up to 64 KiB of records
   (at most 16 KiB per service name across both streams), tries one non-blocking flush
@@ -635,7 +638,7 @@ Common conventions every component follows. Expanded as components appear.
                 profiles/default/current/tree/bin is on every login PATH
 ~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)
 ~/.local/bin/   symlinks SPAM created for the user's default profile (links.json)
-/var/log/slop/  persistent journal: journal.log plus journal.log.N (0600, Stage 6 #7)
+/var/log/slop/  persistent journal: trusted journal.log* and untrusted/ journal.log* (0600, D-223)
 /var/log        logs
 /home  /root    user homes
 ```
