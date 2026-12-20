@@ -44,6 +44,7 @@ sys.path.insert(0, HERE)
 import elfread  # noqa: E402
 import elfwrite as ew  # noqa: E402
 import ld_diff  # noqa: E402
+import limits  # noqa: E402
 import linkmap  # noqa: E402
 
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
@@ -54,6 +55,7 @@ CC = os.environ.get("CC", "gcc")
 PYTHON = sys.executable
 SLOPLD = os.path.join(TOOLS_DIR, "slopld")
 SLOPLD_UBSAN = os.path.join(BUILD, "bin", "slopld-ubsan")
+RESCAN_TIMEOUT = limits.limit("slopld-test rescan")
 SLOPARC = os.path.join(TOOLS_DIR, "sloparc")
 CASES = os.path.join(HERE, "ld")
 WORK = os.path.join(BUILD, "test", "slopld", "cases")
@@ -1427,8 +1429,8 @@ def run_rescan_bound(d):
     lists each member before the one that needs it takes one pass per member, and the
     3,000,000 index entries of a symbol nobody wants must not be visited again in each
     pass. Visiting every entry in every pass (9e10 visits) takes about 5 minutes (4e9
-    took 14.9 s in the dev container); the bounded rescans take seconds. The limit of
-    60 seconds per link leaves room for a slow host."""
+    took 14.9 s in the dev container); the bounded rescans take seconds. RESCAN_TIMEOUT,
+    the limit per link, leaves room for a slow host."""
     count, junk = 30000, 3000000
     members, idx = [], []
     for i in range(count):
@@ -1454,9 +1456,9 @@ def run_rescan_bound(d):
         checks += 1
         name = "limits bounded rescans (%s)" % os.path.basename(tool)
         try:
-            got = slopld(["-o", "out", "root.o", "rescan.a"], d, tool, timeout=60)
+            got = slopld(["-o", "out", "root.o", "rescan.a"], d, tool, RESCAN_TIMEOUT)
         except subprocess.TimeoutExpired:
-            fail(name, "the link took longer than 60 seconds")
+            fail(name, "the link took longer than %d seconds" % RESCAN_TIMEOUT)
             continue
         if got != (0, ""):
             fail(name, "expected status 0 and no output, got status %d:\n%s" % got)

@@ -506,7 +506,7 @@ SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
 SLOPCC_SEMA_FUZZ_CASES := 12000
 # The directory of the slopcc, slopas, slopld and sloparc the slopcc suites run: the GCC
-# build's, or stage 2's (14m, D-152: make slopcc-stage2-suites sets it in the
+# build's, or stage 2's (14m, D-152: make slopcc-stage2-suites and slopcc-stage2-opt-suites set it in the
 # environment, which the suites' scripts read too; their UBSan builds stay BIN's).
 SLOPCC_TOOLS ?= $(BIN)
 # Real sources the fuzz test mutates, and the include path they need. The fuzz
@@ -942,7 +942,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -987,6 +987,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopcc-opt-test slopcc-opt-suites qemu-insn-count qemu-insn-count-check \
         qemu-insn-count-test slopcc-stage2 slopcc-opt-gain slopcc-stage3 slopcc-selfhost \
         slopcc-selfhost-compare-test slopcc-libc-stage2 slopcc-stage2-suites \
+        slopcc-stage2-opt-suites \
         slopcc-run-test slopcc-float-consts slopcc-abi-matrix slopcc-libc-math \
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
@@ -1949,6 +1950,10 @@ thread-fault-test: $(THREAD_FAULT)
 libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
+
+.PHONY: libc-test-limits
+libc-test-limits:
+	@BUILD="$(BUILD)" scripts/tests/libc-test-limits.sh
 
 $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
@@ -3376,15 +3381,19 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 
 # libc-test of the slopcc build (14i, D-145): sloplibc and the test built, assembled,
 # archived and linked by slopcc, slopas, sloparc and slopld; default and debug allocator.
+# slopcc does not optimise, so its build's suites have deadlines of their own where D-081's
+# rule needs longer ones (README §17); the default build's suites keep theirs.
 run-test-libc-slopcc: $(SLOPCC_LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(call qemu_timeout,90)" \
+	    QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 run-test-libc-slopcc-debug: $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,870)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test-debug, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
@@ -3395,7 +3404,7 @@ run-test-slopcc: $(SLOPCC_INITRAMFS)
 
 run-test-slopinit-slopcc: $(SLOPCC_SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_SLOPINIT_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
+	    INITRAMFS="$(SLOPCC_SLOPINIT_INITRAMFS)" TIMEOUT="$(call qemu_timeout,150)" \
 	    LABEL="QEMU boot (slopinit, slopcc build)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
@@ -3414,7 +3423,9 @@ run-test-login-slopcc: $(SLOPCC_LOGIN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPCC_LOGIN_INITRAMFS)" \
-	    RUN_TARGET=run-login-slopcc TIMEOUT="$(call qemu_timeout,360)" \
+	    RUN_TARGET=run-login-slopcc TIMEOUT="$(call qemu_timeout,3480)" \
+	    LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),360)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),360)" \
 	    LABEL="console login on ttyS0, slopcc build (make run-test-login-slopcc)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
@@ -3429,21 +3440,24 @@ run-test-stage6-system-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(SLOPCC_STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(call qemu_timeout,180)" \
+	    TIMEOUT="$(call qemu_timeout,1980)" \
+	    LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),360)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),360)" \
 	    LABEL="Stage 6 #9 two-boot system integration (slopcc build)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 
 # The UBSan QEMU suites of the slopcc build (14k, D-150): the GCC build's four UBSan
-# suites, with their deadlines, on images of the slopcc build's UBSan programs.
+# suites on images of the slopcc build's UBSan programs, with deadlines of their own by
+# D-081's rule (README §16; run-test-images-test pins both).
 run-test-libc-ubsan-slopcc: $(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,90)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test-ubsan, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-ubsan-slopcc: $(SLOPCC_SLOPINIT_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_SLOPINIT_UBSAN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
+	    INITRAMFS="$(SLOPCC_SLOPINIT_UBSAN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,150)" \
 	    LABEL="QEMU boot (slopinit UBSan, slopcc build)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
@@ -3463,8 +3477,8 @@ run-test-login-ubsan-slopcc: $(SLOPCC_LOGIN_UBSAN_INITRAMFS)
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPCC_LOGIN_UBSAN_INITRAMFS)" \
 	    RUN_TARGET=run-login-ubsan-slopcc \
-	    TIMEOUT="$(call qemu_timeout,660)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),70)" \
-	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),70)" \
+	    TIMEOUT="$(call qemu_timeout,3990)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),375)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),375)" \
 	    LABEL="UBSan console login on ttyS0, slopcc build (make run-test-login-ubsan-slopcc)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
@@ -3474,8 +3488,8 @@ run-test-stage6-system-ubsan-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN)" \
-	    TIMEOUT="$(call qemu_timeout,270)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),70)" \
-	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),70)" \
+	    TIMEOUT="$(call qemu_timeout,2040)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),375)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),375)" \
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries, slopcc build)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 
@@ -3687,6 +3701,10 @@ initramfs-deps-test:
 run-test-images-test:
 	@$(PYTHON) scripts/tests/run-test-images-test.py "$(MAKE)"
 
+# The limits of the component suites, for GCC's build and slopcc's (Stage 8 #14j, D-149).
+component-limits-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
+
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
 	@$(PYTHON) scripts/tests/run-tests-order-test.py
@@ -3742,7 +3760,7 @@ slopcc-diff: $(BUILD)/.audit-slopcc
 
 slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
 	@mkdir -p $(BUILD)/test/slopcc/fuzz
-	@timeout 600 $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
+	@timeout $$($(PYTHON) tests/slopcc/limits.py slopcc-fuzz) $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
 	    -x$(SLOPCC_TOOLS)/slopcc -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
 	    $(SLOPCC_FUZZ_SOURCES)
 
@@ -4172,6 +4190,11 @@ slopcc-opt-gain: slopcc-stage2 $(QEMU_INSN_COUNT) $(BUILD)/.audit-slopcc $(BUILD
 # run in the 14k targets below) or where the program is (SLOPSH_SPAM).
 # slopnet-parser-test and resolv-test are UBSan builds in both builds since 14k (D-150;
 # plain builds here before, D-149 choice 3).
+# Six suites, and slopsh-fuzz among the UBSan ones (14k), get longer limits than on GCC's
+# build, because slopcc's code is not optimised:
+# D-081's rule on the slow D-070 host's times, measured again when 14l brings -O1 (D-149
+# question C and D-150 have the numbers; component-limits-test pins them). NAME=N overrides
+# each.
 SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
                       slopbox-test-slopcc slopsh-test-slopcc \
                       sloplog-test-slopcc slopinit-test-slopcc logfwd-test-slopcc \
@@ -4261,11 +4284,14 @@ slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
+	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),15)" \
 	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
+	@BUILD="$(SLOPB_RUN)" SLOPLOG_TEST_POLL_LIMIT="$(or $(SLOPLOG_TEST_POLL_LIMIT),20)" \
+	    SLOPLOG_TEST_QUERY_LIMIT="$(or $(SLOPLOG_TEST_QUERY_LIMIT),10)" \
+	    scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4278,6 +4304,7 @@ logfwd-test-slopcc: $(SLOPB_AUDITS)
 journal-fuzz-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" JOURNAL_FUZZ_BINS="journal-fuzz-debug journal-fuzz" \
+	    JOURNAL_FUZZ_TIMEOUT="$(or $(JOURNAL_FUZZ_TIMEOUT),600)" \
 	    scripts/tests/suite-time.sh $@ scripts/tests/journal-fuzz-test.sh
 
 slopcrypto-test-slopcc: $(SLOPB_AUDITS)
@@ -4285,11 +4312,13 @@ slopcrypto-test-slopcc: $(SLOPB_AUDITS)
 	@BUILD="$(SLOPB_RUN)" SLOPCRYPTO_TEST_BINS=slopcrypto-test \
 	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto.a \
 	    SLOPCRYPTO_BRANCH_LIST=scripts/tests/slopcrypto-branches-slopcc.txt \
+	    SLOPCRYPTO_TEST_TIMEOUT="$(or $(SLOPCRYPTO_TEST_TIMEOUT),1200)" \
 	    scripts/tests/suite-time.sh $@ scripts/tests/slopcrypto-test.sh
 
 slopuser-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
+	@BUILD="$(SLOPB_RUN)" SLOPUSER_TEST_STEP_LIMIT="$(or $(SLOPUSER_TEST_STEP_LIMIT),330)" \
+	    scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
 
 slopuser-auth-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4297,7 +4326,9 @@ slopuser-auth-test-slopcc: $(SLOPB_AUDITS)
 
 passwd-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
+	@BUILD="$(SLOPB_RUN)" PASSWD_TEST_STEP_LIMIT="$(or $(PASSWD_TEST_STEP_LIMIT),330)" \
+	    PASSWD_TEST_STOP_LIMIT="$(or $(PASSWD_TEST_STOP_LIMIT),505)" \
+	    scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
 
 slopnet-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4335,7 +4366,7 @@ ubsan-trap-slopcc: $(SLOPB_AUDITS)
 libc-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" \
-	    LIBC_TEST_SUITES="ubsan=$(SLOPB)/bin/libc-test-ubsan ubsan-debug=$(SLOPB)/bin/libc-test-ubsan-debug" \
+	    LIBC_TEST_SUITES="slopcc-ubsan=$(SLOPB)/bin/libc-test-ubsan slopcc-ubsan-debug=$(SLOPB)/bin/libc-test-ubsan-debug" \
 	    scripts/tests/suite-time.sh $@ scripts/tests/libc-test.sh
 
 malloc-debug-ubsan-slopcc: $(SLOPB_AUDITS)
@@ -4346,6 +4377,8 @@ sloplog-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" SLOPLOG_LOGD="$(SLOPB)/bin/sloplogd-ubsan" \
 	    SLOPLOG_RATELIMIT_TEST="$(SLOPB)/bin/ratelimit-test-ubsan" \
+	    SLOPLOG_TEST_POLL_LIMIT="$(or $(SLOPLOG_TEST_POLL_LIMIT),20)" \
+	    SLOPLOG_TEST_QUERY_LIMIT="$(or $(SLOPLOG_TEST_QUERY_LIMIT),10)" \
 	    scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
 
 slopbox-test-ubsan-slopcc: $(SLOPB_AUDITS)
@@ -4360,17 +4393,23 @@ slopsh-test-ubsan-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@BUILD="$(SLOPB_RUN)" SLOPSH_UBSAN=1 SLOPSH_SPAM="$(BIN)/spam" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
+	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),30)" \
 	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
 
 slopuser-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PROD="$(SLOPB)/bin/slopuser-ubsan" \
-	    SLOPUSER_TEST_BIN="$(SLOPB)/bin/slopuser-test-ubsan" scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
+	    SLOPUSER_TEST_BIN="$(SLOPB)/bin/slopuser-test-ubsan" \
+	    SLOPUSER_TEST_STEP_LIMIT="$(or $(SLOPUSER_TEST_STEP_LIMIT),355)" \
+	    scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
 
 passwd-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PROD="$(SLOPB)/bin/passwd-ubsan" \
-	    PASSWD_TEST_BIN="$(SLOPB)/bin/passwd-test-ubsan" scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
+	    PASSWD_TEST_BIN="$(SLOPB)/bin/passwd-test-ubsan" \
+	    PASSWD_TEST_STEP_LIMIT="$(or $(PASSWD_TEST_STEP_LIMIT),355)" \
+	    PASSWD_TEST_STOP_LIMIT="$(or $(PASSWD_TEST_STOP_LIMIT),695)" \
+	    scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
 
 slopuser-auth-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4381,6 +4420,7 @@ slopcrypto-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@BUILD="$(SLOPB_RUN)" SLOPCRYPTO_TEST_BINS=slopcrypto-test-ubsan \
 	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto-ubsan.a \
 	    SLOPCRYPTO_BRANCH_LIST=scripts/tests/slopcrypto-branches-slopcc.txt \
+	    SLOPCRYPTO_TEST_TIMEOUT="$(or $(SLOPCRYPTO_TEST_TIMEOUT),1950)" \
 	    scripts/tests/suite-time.sh $@ scripts/tests/slopcrypto-test.sh
 
 journal-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
@@ -4394,10 +4434,12 @@ slopgfx-test-ubsan-slopcc: $(SLOPB_AUDITS)
 
 # slopsh-fuzz reads $(BUILD)/bin/slopsh-ubsan and $(BUILD)/obj/ubsan/slopsh/ (the
 # slop-ubsan links); userdb-fuzz and config-fuzz run only the UBSan libc-test here
-# (D-150 choice 20). Their time budgets are the GCC targets' (90 s each).
+# (D-150 choice 20). Those two and journal-fuzz keep the GCC targets' limits, which hold
+# for the slopcc build too (README §16 "The time limits").
 slopsh-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/fuzz_slopsh.py
+	@BUILD="$(SLOPB_RUN)" SLOPSH_FUZZ_TOTAL_LIMIT="$(or $(SLOPSH_FUZZ_TOTAL_LIMIT),300)" \
+	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
 userdb-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4571,22 +4613,28 @@ sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.au
 # 14m: "stage 2 passes every slopcc test" (D-152 choices 6, 7 and 12, README §19). Every
 # slopcc suite of make check that runs slopcc, slopas, slopld or sloparc, again with stage
 # 2's (-O0) through SLOPCC_TOOLS, and then those of slopcc-opt-suites with SLOPCC_OPT=-O1
-# on stage 2 too. A CI job of its own runs them, as 14j's slopcc-components-test: they do
-# not fit into make check's time limit there. Each is a target, stage2-NAME or
-# stage2-opt-NAME, so that they run side by side, one failure does not hide the others
-# (-k) and each prints its time and result (suite-time.sh). The two runs of a suite share
-# its scratch directory, so .WAIT separates them, and goals named beside these run first.
+# on stage 2 too. CI jobs of their own run them, as 14j's slopcc-components-test: they do
+# not fit into make check's time limit there, nor with a margin into one job, so two jobs
+# share them: slopcc-stage2-suites has the plain runs, slopcc-stage2-opt-suites the -O1
+# runs and one of the two long plain fuzzers (SLOPCC_STAGE2_SECOND), for about equal time.
+# Each suite is a target, stage2-NAME or stage2-opt-NAME, so that they run side by side,
+# one failure does not hide the others (-k) and each prints its time and result
+# (suite-time.sh). The two runs of a suite share its scratch directory, so .WAIT separates
+# them, the first job's target runs first when both are goals, and goals named beside
+# these run before them.
 # First, stage2-no-tools-NAME: each suite must fail when SLOPCC_TOOLS names no directory;
 # stage2-NAME, which differs in nothing else, shows that the missing tools are why.
 # make slopcc-stage2-suites-check (in make check) compares this list with make check's
-# suites; the suites left out are there, each with its reason.
-SLOPCC_STAGE2_SUITES := slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-    slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-run-test slopcc-codegen-test \
-    slopcc-codegen-fuzz slopcc-codegen-sources slopcc-float-consts slopcc-abi-matrix \
-    slopcc-libc-math slopas-test slopas-diff slopas-fuzz slopld-diff slopld-test \
-    sloparc-test slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
-    slopcc-opt-test slopcc-codegen-fuzz-opt qemu-insn-count-test slopcc-build-check-test \
-    slopcc-libc-compare-test
+# suites; the suites left out are there, each with its reason. slopcc-ubsan-libc is first
+# because it is one long sequence of single programs.
+SLOPCC_STAGE2_SUITES := slopcc-ubsan-libc slopcc-test slopcc-diff slopcc-fuzz \
+    slopcc-parse-test slopcc-parse slopcc-sema-test slopcc-sema slopcc-sema-diff \
+    slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
+    slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopas-test slopas-diff \
+    slopas-fuzz slopld-diff slopld-test sloparc-test slopcc-ubsan-test slopcc-ubsan-fuzz \
+    slopcc-ubsan-sources slopcc-opt-test slopcc-codegen-fuzz-opt qemu-insn-count-test \
+    slopcc-build-check-test slopcc-libc-compare-test
+SLOPCC_STAGE2_SECOND   := stage2-slopcc-codegen-fuzz
 SLOPCC_STAGE2_RUNS     := $(SLOPCC_STAGE2_SUITES:%=stage2-%)
 SLOPCC_STAGE2_OPT_RUNS := $(SLOPCC_OPT_SUITES:%=stage2-opt-%)
 SLOPCC_NO_TOOLS_RUNS   := $(SLOPCC_STAGE2_SUITES:%=stage2-no-tools-%)
@@ -4599,17 +4647,21 @@ SLOPCC_STAGE2_NEEDS := all $(PROBE) \
     $(filter check slopcc-opt-suites $(SLOPCC_STAGE2_SUITES),$(MAKECMDGOALS))
 .PHONY: slopcc-stage2-suites-check $(SLOPCC_NO_TOOLS_RUNS) $(SLOPCC_STAGE2_RUNS) \
         $(SLOPCC_STAGE2_OPT_RUNS)
-slopcc-stage2-suites: slopcc-selfhost .WAIT $(SLOPCC_NO_TOOLS_RUNS) .WAIT $(SLOPCC_STAGE2_RUNS) \
-                      .WAIT $(SLOPCC_STAGE2_OPT_RUNS)
-	@echo "slopcc-stage2-suites: PASS ($(words $(SLOPCC_STAGE2_RUNS)) suites, and $(words $(SLOPCC_STAGE2_OPT_RUNS)) again with -O1, on stage 2's tools)"
+slopcc-stage2-suites: slopcc-selfhost .WAIT $(SLOPCC_NO_TOOLS_RUNS) .WAIT \
+                      $(filter-out $(SLOPCC_STAGE2_SECOND),$(SLOPCC_STAGE2_RUNS))
+	@echo "$@: PASS ($(words $(filter stage2-slop% stage2-qemu%,$^)) suites on stage 2's tools; slopcc-stage2-opt-suites runs the rest)"
+
+slopcc-stage2-opt-suites: $(SLOPCC_STAGE2_SECOND) .WAIT $(SLOPCC_STAGE2_OPT_RUNS)
+	@echo "$@: PASS ($(words $(SLOPCC_STAGE2_OPT_RUNS)) suites with -O1 and $(words $(SLOPCC_STAGE2_SECOND)) more on stage 2's tools; slopcc-stage2-suites runs the rest)"
+$(SLOPCC_STAGE2_SECOND) $(SLOPCC_STAGE2_OPT_RUNS): | $(filter slopcc-stage2-suites,$(MAKECMDGOALS))
 
 $(SLOPCC_STAGE2_RUNS): stage2-%: $(SLOPCC2)-O0/.built $(SLOPCC_STAGE2_NEEDS)
-	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin scripts/tests/suite-time.sh $@ \
+	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_LIMITS=stage2 scripts/tests/suite-time.sh $@ \
 	    $(MAKE) --no-print-directory $*
 
 $(SLOPCC_STAGE2_OPT_RUNS): stage2-opt-%: $(SLOPCC2)-O0/.built $(SLOPCC_STAGE2_NEEDS)
-	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_OPT=-O1 scripts/tests/suite-time.sh $@ \
-	    $(MAKE) --no-print-directory $*
+	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_LIMITS=stage2 SLOPCC_OPT=-O1 \
+	    scripts/tests/suite-time.sh $@ $(MAKE) --no-print-directory $*
 
 $(SLOPCC_NO_TOOLS_RUNS): stage2-no-tools-%: $(SLOPCC_STAGE2_NEEDS)
 	@if SLOPCC_TOOLS=$(BUILD)/no-such-tools $(MAKE) --no-print-directory $* \
@@ -4617,6 +4669,10 @@ $(SLOPCC_NO_TOOLS_RUNS): stage2-no-tools-%: $(SLOPCC_STAGE2_NEEDS)
 	    echo "$@: FAIL: $* passes without the tools SLOPCC_TOOLS names"; exit 1; \
 	fi
 	@echo "$@: $* fails without its tools, as it must"
+
+.PHONY: slopcc-limits-test
+slopcc-limits-test:
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/limits_test.py
 
 slopcc-stage2-suites-check:
 	@$(PYTHON) scripts/tests/stage2-suites-check.py "$(MAKE_COMMAND)"
@@ -4643,8 +4699,8 @@ slopas-diff: $(SLOPAS_AUDITS) $(BUILD)/.audit-slopcc
 # slopas: grammar-directed programs from the instruction table compared with GNU as, then
 # generated, mutated and garbage inputs through the UBSan build (docs/slopcc/README.md §11).
 slopas-fuzz: $(SLOPAS_AUDITS)
-	@timeout 1200 env BUILD="$(BUILD)" $(PYTHON) tests/slopcc/slopas_fuzz_gas.py \
-	    $(SLOPAS_FUZZ_GAS_CASES)
+	@timeout $$($(PYTHON) tests/slopcc/limits.py slopas-fuzz) env BUILD="$(BUILD)" \
+	    $(PYTHON) tests/slopcc/slopas_fuzz_gas.py $(SLOPAS_FUZZ_GAS_CASES)
 	@rm -rf $(BUILD)/test/slopas/fuzz
 	@mkdir -p $(BUILD)/test/slopas/fuzz
 	@timeout 900 $(SLOPAS_FUZZ) $(SLOPAS_FUZZ_CASES) -w$(BUILD)/test/slopas/fuzz \
@@ -4700,9 +4756,9 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
-       malloc-test-run \
+       libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test \
+       run-test-images-test run-tests-order-test component-limits-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
@@ -4729,7 +4785,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
        slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
        slopcc-opt-gain slopcc-stage3 slopcc-selfhost slopcc-selfhost-compare-test \
-       slopcc-libc-stage2 slopcc-stage2-suites-check \
+       slopcc-libc-stage2 slopcc-stage2-suites-check slopcc-limits-test \
        .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 

@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import elfread  # noqa: E402
+import limits  # noqa: E402
 import linkmap  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
@@ -75,6 +76,7 @@ PYTHON = sys.executable
 SLOPLD = os.path.join(TOOLS_DIR, "slopld")
 WORK = os.path.join(BUILD, "test", "slopld", "diff")
 TIMEOUT = 300
+RUN_TIMEOUT = limits.limit("slopld-diff run")
 MIN_LINKS = 79
 LDFLAGS = {"-static", "-no-pie", "-nostdlib", "-nostartfiles", "-nodefaultlibs"}
 GNU_DEFINED = {"__bss_start", "_edata", "_end"}
@@ -543,7 +545,7 @@ def run_program(binary, args, stdin, tag):
             "-I" + os.path.join(ROOT, a[2:]) if a.startswith("-I") else a for a in args]
     try:
         p = subprocess.run([binary] + args, cwd=d, input=stdin, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=120,
+                           stderr=subprocess.PIPE, timeout=RUN_TIMEOUT,
                            env={"PATH": "/nonexistent", "SLOP_TEST": "1"})
     except subprocess.TimeoutExpired:
         return ("timeout", b"", b"")

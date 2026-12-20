@@ -11,6 +11,14 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
+# The limit of one run of the vectors, in seconds (D-081). The slopcc build's target
+# passes its own: its code is not optimised (Stage 8 #14j, D-149).
+TIMEOUT=${SLOPCRYPTO_TEST_TIMEOUT:-120}
+case "$TIMEOUT" in
+    *[!0-9]* | 0*)
+        echo "slopcrypto-test: SLOPCRYPTO_TEST_TIMEOUT='$TIMEOUT': expected a positive integer" >&2
+        exit 2 ;;
+esac
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -38,7 +46,7 @@ for name in $bins; do
         fail "missing binary: $bin"
         continue
     fi
-    if timeout 120 "$bin" >"$log.run" 2>>"$log"; then
+    if timeout "$TIMEOUT" "$bin" >"$log.run" 2>>"$log"; then
         if ! grep -qx 'slopcrypto-test: PASS' "$log.run"; then
             fail "$(basename "$bin") did not print the PASS line"
         fi
@@ -47,7 +55,7 @@ for name in $bins; do
             tee -a "$log"
     else
         status=$?
-        fail "$(basename "$bin") exited $status"
+        fail "$(basename "$bin") exited $status (timeout ${TIMEOUT}s)"
     fi
 done
 
@@ -319,6 +327,7 @@ fi
     echo "when: $stamp"
     echo "binaries: $bins"
     echo "archives: $archives"
+    echo "timeout per run: ${TIMEOUT}s"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

@@ -142,6 +142,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import limits  # noqa: E402
 import optkeep  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
@@ -177,7 +178,7 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
 KNOWN_GCC_O2 = {}
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz-opt" if OPT_DIFF else "codegen-fuzz")
 PER_UNIT = 100
-TIMEOUT = 300
+TIMEOUT = limits.limit("slopcc-codegen-fuzz")
 
 # name, rank, signed, bits
 TYPES = [

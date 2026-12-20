@@ -1,30 +1,34 @@
 #!/usr/bin/env python3
-"""Check that `make slopcc-stage2-suites` (the CI job of Stage 8 #14m, D-152 choices 6, 7
-and 12) runs every slopcc suite of `make check` on stage 2's tools.
+"""Check that `make slopcc-stage2-suites` and `make slopcc-stage2-opt-suites` (the two CI
+jobs of Stage 8 #14m, D-152 choices 6, 7 and 12) together run every slopcc suite of `make
+check` on stage 2's tools.
 
-The job's list is written by hand, so a new suite of `make check`, or one dropped from the
-list, would be missing from the job without a failure. From make's database (`make -pq`,
-which runs no recipe) this requires:
+The jobs' list is written by hand and shared out between them, so a new suite of `make
+check`, or one dropped from the list or from the sharing, would be missing without a
+failure. From make's database (`make -pq`, which runs no recipe) this requires:
 1. every compiler suite of `make check` (a name that begins with slopcc-, slopas-, slopld-,
-   sloparc- or qemu-insn-, or a recipe that runs a script of tests/slopcc/) is in the job
+   sloparc- or qemu-insn-, or a recipe that runs a script of tests/slopcc/) is in a job
    or in LEFT_OUT below, with its reason, and not in both; LEFT_OUT names no other suite;
-2. the job runs each suite of its list on stage 2's tools, every suite of
-   slopcc-opt-suites again with SLOPCC_OPT=-O1, and each suite of its list without tools;
-3. whatever a suite is built from is built before the job's first suite starts, so that
+2. the jobs run each suite of the list on stage 2's tools and with their time limits
+   (SLOPCC_LIMITS, slopcc-limits-test), every suite of
+   slopcc-opt-suites again with SLOPCC_OPT=-O1, and each suite of the list without tools,
+   each of these runs in one job only; runs of one suite in one job, which share its
+   scratch directory, have a .WAIT between them;
+3. whatever a suite is built from is built before a job's first suite starts, so that
    two suites never build one file at once;
-4. no suite of the job names the GCC build's slopcc, slopas, slopld or sloparc, in its
+4. no suite of the jobs names the GCC build's slopcc, slopas, slopld or sloparc, in its
    recipe or its script: they are found through SLOPCC_TOOLS alone. (That a suite fails
-   without the tools is checked by the job's stage2-no-tools-NAME targets.)
-5. .github/workflows/ci.yml has a job for the target;
+   without the tools is checked by the first job's stage2-no-tools-NAME targets.)
+5. .github/workflows/ci.yml has a job for each of the two targets;
 6. slopcc-libc-stage2 compares two builds of the same level, also with SLOPB_OPT=-O1 (from
    `make -n` with `echo` in place of the make its recipe starts).
-Then it takes each suite out of a copy of the job and requires the check to notice.
+Then it takes each run out of a copy of its job and requires the check to notice.
 
 Usage: stage2-suites-check.py MAKE
 """
 
 import ast
-import copy
+import functools
 import importlib.util
 import os
 import re
@@ -33,14 +37,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-JOB = "slopcc-stage2-suites"
+JOBS = ("slopcc-stage2-suites", "slopcc-stage2-opt-suites")
+JOB = " and ".join(JOBS)
 TOOLS = ("slopcc", "slopas", "slopld", "sloparc")
 FORBIDDEN = tuple("bin/" + t for t in TOOLS)
 NAME_RE = re.compile(r"^(slopcc|slopas|slopld|sloparc|qemu-insn)-")
 IN_PROCESS = "an in-process fuzzer: GCC-compiled code of the tools, none of the programs"
 SLOP_BUILD = ("runs on build/slop, which slopcc-libc-stage2 makes again with stage 2's "
               "tools and requires to be the same files")
-# The compiler suites of make check that are not in the job, and why.
+# The compiler suites of make check that are not in the jobs, and why.
 LEFT_OUT = {
     "slopcc-parse-fuzz": IN_PROCESS,
     "slopcc-sema-fuzz": IN_PROCESS,
@@ -49,7 +54,7 @@ LEFT_OUT = {
     "slopcc-libc-test": SLOP_BUILD,
     "slopcc-libc-compare": SLOP_BUILD,
     "slopcc-libc-repro": SLOP_BUILD,
-    "slopcc-opt-suites": "the suites again with -O1: the job's stage2-opt-NAME targets",
+    "slopcc-opt-suites": "the suites again with -O1: the jobs' stage2-opt-NAME targets",
     "slopcc-opt-gain": "measures the two stage-2 builds; stage 1's tools only make the "
                        "reference output and size it compares them with",
     "slopcc-stage3": "a build: 14m's own",
@@ -57,6 +62,7 @@ LEFT_OUT = {
     "slopcc-selfhost-compare-test": "14m's own test of that comparison",
     "slopcc-libc-stage2": "runs stage 2's tools itself",
     "slopcc-stage2-suites-check": "this check",
+    "slopcc-limits-test": "14m's own test of the suites' time limits; runs no tool",
 }
 
 
@@ -83,6 +89,7 @@ def closure(name, prereqs):
     return seen
 
 
+@functools.cache
 def script_problems(path):
     """The GCC build's four tools, or its whole bin directory, named in a suite's script or
     in a module of tests/slopcc/ it imports."""
@@ -110,16 +117,30 @@ def script_problems(path):
             if "BUILD" in names and "/".join(map(str, parts)) in ("bin", *FORBIDDEN):
                 problems.append("%s:%d names the GCC build's tools; use TOOLS_DIR" %
                                 (path.relative_to(ROOT), node.lineno))
-    return problems
+    return tuple(problems)
 
 
 def check(prereqs, recipes, workflow):
     problems = []
-    order = [p for p in prereqs.get(JOB, []) if p != ".WAIT"]
-    runs = {p[len("stage2-"):] for p in order
-            if p.startswith("stage2-") and not p.startswith(("stage2-opt-", "stage2-no-tools-"))}
-    opt_runs = {p[len("stage2-opt-"):] for p in order if p.startswith("stage2-opt-")}
-    no_tools = {p[len("stage2-no-tools-"):] for p in order if p.startswith("stage2-no-tools-")}
+    runs, opt_runs, no_tools = set(), set(), set()
+    for job in JOBS:
+        started = {}        # suite: what runs it since the job's last .WAIT
+        for p in prereqs.get(job, []):
+            if p == ".WAIT":
+                started = {}
+            for prefix, names in (("stage2-opt-", opt_runs), ("stage2-no-tools-", no_tools),
+                                  ("stage2-", runs)):
+                if not p.startswith(prefix):
+                    continue
+                name = p[len(prefix):]
+                if name in names:
+                    problems.append(f"{p} is in both of {JOB}, or twice in one")
+                if name in started:
+                    problems.append(f"{job} runs {p} beside {started[name]}: they share a "
+                                    "scratch directory; put a .WAIT between them")
+                names.add(name)
+                started[name] = p
+                break
 
     suites = {p for p in prereqs.get("check", []) if NAME_RE.match(p) or
               "tests/slopcc/" in recipe_text(p, recipes)}
@@ -140,8 +161,9 @@ def check(prereqs, recipes, workflow):
                         f"{sorted(no_tools ^ runs)}")
 
     for kind, names, want in (
-            ("stage2-", runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin "]),
-            ("stage2-opt-", opt_runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin ", "SLOPCC_OPT=-O1 "]),
+            ("stage2-", runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin ", "SLOPCC_LIMITS=stage2 "]),
+            ("stage2-opt-", opt_runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin ", "SLOPCC_LIMITS=stage2 ",
+                                    "SLOPCC_OPT=-O1 "]),
             ("stage2-no-tools-", no_tools, ["SLOPCC_TOOLS=$(BUILD)/no-such-tools "])):
         for name in sorted(names):
             text = recipe_text(kind + name, recipes)
@@ -160,8 +182,9 @@ def check(prereqs, recipes, workflow):
         for script in re.findall(r"tests/slopcc/\w+\.py", text):
             problems += [f"{name}: {p}" for p in script_problems(ROOT / script)]
 
-    if not re.search(r"^ *- target: %s$" % JOB, workflow, re.M):
-        problems.append(f".github/workflows/ci.yml has no job for {JOB}")
+    for job in JOBS:
+        if not re.search(r"^ *- target: %s$" % job, workflow, re.M):
+            problems.append(f".github/workflows/ci.yml has no job for {job}")
     return problems, runs, opt_runs
 
 
@@ -187,22 +210,28 @@ def level_problems(make):
     return problems
 
 
-def self_test(prereqs, recipes, workflow, runs, opt_runs):
-    """Each suite taken out of the job, and the job out of CI, must be noticed."""
+def self_test(prereqs, recipes, workflow):
+    """Each run taken out of its job, given to both jobs or run beside another of the same
+    suite, and each job taken out of CI, must be noticed."""
     missed = []
-    for target, names in (("stage2-", runs), ("stage2-opt-", opt_runs)):
-        for name in sorted(names):
-            fewer = copy.copy(prereqs)
-            fewer[JOB] = [p for p in prereqs[JOB] if p != target + name]
-            found = check(fewer, recipes, workflow)[0]
-            if not any(name in p for p in found):
-                missed.append(f"{target}{name} taken out of {JOB} is not noticed")
-    more = copy.copy(prereqs)
-    more["check"] = prereqs["check"] + ["slopcc-new-test"]
+    for job, other in (JOBS, JOBS[::-1]):
+        for run in sorted(p for p in prereqs[job] if p.startswith("stage2-")):
+            name = re.sub("^stage2-(opt-|no-tools-)?", "", run)
+            for what, change in (
+                    ("taken out of " + job, {job: [p for p in prereqs[job] if p != run]}),
+                    ("in both jobs", {other: [run, ".WAIT"] + prereqs[other]})):
+                found = check({**prereqs, **change}, recipes, workflow)[0]
+                if not any(name in p for p in found):
+                    missed.append(f"{run} {what} is not noticed")
+        unwaited = {job: [p for p in prereqs[job] if p != ".WAIT"]}
+        if not check({**prereqs, **unwaited}, recipes, workflow)[0]:
+            missed.append(f"{job} without .WAIT is not noticed")
+        if not check(prereqs, recipes, workflow.replace("target: %s\n" % job,
+                                                        "target: other\n"))[0]:
+            missed.append(f"the missing CI job {job} is not noticed")
+    more = {**prereqs, "check": prereqs["check"] + ["slopcc-new-test"]}
     if not check(more, recipes, workflow)[0]:
         missed.append("a new compiler suite of make check is not noticed")
-    if not check(prereqs, recipes, workflow.replace("target: " + JOB, "target: other"))[0]:
-        missed.append("the missing CI job is not noticed")
     return missed
 
 
@@ -215,14 +244,14 @@ def main():
     found, runs, opt_runs = check(prereqs, recipes, workflow)
     problems += found + level_problems(sys.argv[1])
     if not problems:
-        problems = self_test(prereqs, recipes, workflow, runs, opt_runs)
+        problems = self_test(prereqs, recipes, workflow)
     for p in problems:
         print("stage2-suites-check: FAIL: " + p)
     if problems:
         return 1
     print("stage2-suites-check: PASS (%d suites on stage 2's tools, %d of them again with "
-          "-O1, %d of make check left out with a reason; each one taken out of the job is "
-          "noticed)" % (len(runs), len(opt_runs), len(LEFT_OUT)))
+          "-O1, in two CI jobs; %d of make check left out with a reason; each run taken out of "
+          "its job is noticed)" % (len(runs), len(opt_runs), len(LEFT_OUT)))
     return 0
 
 

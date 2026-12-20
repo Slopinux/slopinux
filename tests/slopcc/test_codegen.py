@@ -34,6 +34,8 @@ import signal
 import subprocess
 import sys
 
+import limits
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
@@ -45,7 +47,7 @@ CASES = os.path.join("tests", "slopcc", "codegen")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen")
 AS = os.environ.get("AS", "as")
 READELF = os.environ.get("READELF", "readelf")
-TIMEOUT = 300
+TIMEOUT = limits.limit("slopcc-codegen-test")
 OPTS = shlex.split(os.environ.get("SLOPCC_OPT", ""))
 OPTIMISED = [o for o in OPTS if o.startswith("-O")][-1:] not in ([], ["-O0"])
 UMASK = os.umask(0o022)
