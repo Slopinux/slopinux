@@ -998,8 +998,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (Makefile) and printed
   as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
   `test_eval_and_dot_nesting_with_a_small_stack` and
-  `test_nesting_limits_with_a_small_stack` (a 1 MiB stack; they move to the `-O1` build
-  in 14l, D-149 open question A). `slopcrypto-test-slopcc` runs the branch audit of
+  `test_nesting_limits_with_a_small_stack` (a 1 MiB stack, D-149 open question A).
+  **On the `-O1` build** (Stage 8 #14l, owners' decision of 2026-12-19, D-151 choice 28) the
+  job's last step, `make slopcc-slopsh-opt-test`, runs `slopsh-test-slopcc` and
+  `slopsh-test-ubsan-slopcc` with no test left out (`build/slop-O1`, `build/slop-O1-run`,
+  `build/slop-O1-ubsan`; their `suite-time:` lines end in `-O1`). They keep the limits of
+  the two tables below: `slopsh-test` on the `-O1` build needs at most 0.81 s (plain) and
+  1.09 s (UBSan) for a run of the shell on the D-070 host, and 0.25 s of 20 s for one with
+  a 1 MiB stack (D-151 choice 30). `slopcrypto-test-slopcc` runs the branch audit of
   `slopcrypto-test-run` with a list of its own,
   `scripts/tests/slopcrypto-branches-slopcc.txt` (`SLOPCRYPTO_BRANCH_LIST`): for each
   function the number of conditional jumps, their instructions and their reviewed
@@ -1090,6 +1096,39 @@ never end up in a runtime image, and the ELF audit enforces that.
   programs make themselves non-dumpable, the child gets `RLIMIT_CORE` 0), with a
   per-run timeout reported as a timeout with its elapsed time; each suite prints its
   number of runs, their time and the host's `core_pattern`.
+- `make slopcc-opt-test`, `slopcc-codegen-fuzz-opt`, `slopcc-opt-suites`,
+  `qemu-insn-count-test` and `slopcc-opt-gain` (all part of `make check`; Stage 8 #14l,
+  D-151, docs/slopcc/README.md §18) — slopcc's `-O1`. `slopcc-opt-test`
+  (`tests/slopcc/test_opt.py`): case programs (`tests/slopcc/opt/*.c.in`) built with
+  `-O0`, `-O1` and each `--opt-passes=` subset, assembled by GNU `as` and by slopas
+  (objects compared through `tests/slopcc/as_elf.py`) and run (output and status fixed
+  by the case), `ir`/`asm` directives on the IR dump and assembly of single functions, golden
+  IR dumps before and after each transformation, the negative cases (volatile,
+  address-taken, live across calls, `__asm__`, variadic, x87, `__int128`, bit-fields,
+  14k's traps), atomic and thread-local objects, traps and file-scope `__asm__`, 1,800
+  generated atomic accesses of every width, order and kind of object, what `-O1` may not
+  touch in every case program (`tests/slopcc/optkeep.py`), the options, a table of 6,535 integer expressions folded at `-O1` and
+  compared with `-O0`, and floating expressions that must and must not fold
+  (`RUNNER=qemu-x86_64` runs the case programs on hosts that cannot run them).
+  `slopcc-codegen-fuzz-opt`: 10,000 generated programs built at `-O0` and `-O1`, which
+  must agree and keep the same accesses (`optkeep.py`), and slopcc-ubsan `-O1` must give
+  slopcc `-O1`'s text. `slopcc-opt-suites`:
+  eleven slopcc suites again with `SLOPCC_OPT=-O1` (golden files stay `-O0`).
+  `qemu-insn-count-test` (`tests/slopcc/insn_count_test.py`): the instruction counter
+  (`scripts/count-insns.sh` with the plugin `scripts/qemu-insn-count.c`) on a probe of
+  known count, status passthrough, errors and determinism, and a bound on the work of
+  liveness (a 2,000-block backward jump chain: `-O1` under 4 times `-O0`'s
+  instructions). `slopcc-opt-gain`
+  (`tests/slopcc/opt_gain.py`): criterion 12.6 on the two stage-2 builds of
+  `make slopcc-stage2`; fails if the `-O1` build does not execute at least 2 times
+  fewer instructions on the workload or its slopcc `.text` is not at least 25% smaller,
+  or if any output of the four builds differs. `SLOPB_OPT=-O1` (not in `make check`; CI runs Slopsh's suites on it)
+  builds the slopcc build of 14i and 14j at `-O1` in `build/slop-O1`, so that
+  `slopcc-components-test` and every `*-slopcc` suite can run on optimised code. The fixed
+  time limits that runs with `-O1` meet were checked against D-081's rule on the D-070 host
+  on 2026-12-20; none was changed. docs/slopcc/README.md §18 has the table, what was not
+  measured there, and the four limits of older suites that GCC's own compiles do not meet
+  4 times over.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -4237,7 +4276,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it, each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `build/slop-run/reports/` and `logs/`) |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and Slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The

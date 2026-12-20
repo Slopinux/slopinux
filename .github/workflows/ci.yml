@@ -106,10 +106,11 @@ jobs:
           pacman -Suu --noconfirm --needed \
               gcc binutils make python git cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              linux-zen rustup openssl
+              qemu-user linux-zen rustup openssl
           # linux-zen's mkinitcpio hook installs D-010's default kernel path.
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup openssl
+          pacman -Q gcc binutils python qemu-system-x86 qemu-user linux-zen fakeroot rustup \
+              openssl
 
       - uses: actions/checkout@v7
         with:
@@ -245,5 +246,9 @@ jobs:
             ${{ matrix.dir }}/build/slop-run/logs/
             ${{ matrix.dir }}/build/slop-ubsan/reports/
             ${{ matrix.dir }}/build/slop-ubsan/logs/
+            ${{ matrix.dir }}/build/slop-O1-run/reports/
+            ${{ matrix.dir }}/build/slop-O1-run/logs/
+            ${{ matrix.dir }}/build/slop-O1-ubsan/reports/
+            ${{ matrix.dir }}/build/slop-O1-ubsan/logs/
           if-no-files-found: ignore
           retention-days: 14

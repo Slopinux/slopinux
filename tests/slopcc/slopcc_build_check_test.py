@@ -114,6 +114,14 @@ CASES = [
      "a slopcc command added to the record"),
     ("include-outside", "fail", ["is not -I DIR (in the source tree)"], None, False,
      "slopcc -I/usr/include"),
+    # 14l (D-151): the optimisation option of the stage-2 build, one -O0 or -O1 directly
+    # after -S (and after the sanitizer options).
+    ("good-opt", "pass", [], None, False, "slopcc -S -O1"),
+    ("good-opt0", "pass", [], None, False, "slopcc -S -O0"),
+    ("opt-other", "fail", ["option -O2 is not -I DIR"], None, False, "slopcc -S -O2"),
+    ("opt-repeated", "fail", ["option -O1 is not -I DIR"], None, False, "slopcc -S -O1 -O1"),
+    ("opt-misplaced", "fail", ["option -O1 is not -I DIR"], None, False,
+     "slopcc -S -I... -D... -O1"),
     ("written-twice", "fail", ["is written twice"], None, False,
      "a well-formed slopas command writing a.o again"),
     ("toolbin-relinked", "fail", ["is no longer the link"], None, False,
@@ -182,6 +190,14 @@ CASES = [
      "that header changed by the build before the compile"),
     ("ubsan-read-outside", "fail", [OUTSIDE], "obj/ubsan/r.o", False,
      "the UBSan form below obj/ubsan/ reading that header"),
+    ("ubsan-opt", "pass", [], "obj/ubsan/a.o", False,
+     "slopcc -S with the two options, then -O1"),
+    ("opt-before-ubsan", "fail", [OPTION], UB, False, "slopcc -S -O1 before the two options"),
+    ("opt-preprocess", "fail", [OPTION], "obj/ubsan/s.s", False, "slopcc -E -P -O1"),
+    ("opt-ubsan-plain-path", "fail", ["with UBSAN_FLAGS writes"], "obj/plain/a.s", False,
+     "slopcc -S with the two options and -O1 writing outside obj/ubsan/"),
+    ("opt-path-plain", "fail", ["without UBSAN_FLAGS writes"], UB, False,
+     "slopcc -S -O1 without the two options writing below obj/ubsan/"),
 ]
 
 

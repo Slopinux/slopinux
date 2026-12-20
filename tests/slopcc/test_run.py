@@ -45,6 +45,9 @@ import childrun  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
 CFLAGS = [f for f in shlex.split(os.environ.get("CFLAGS", "")) if f not in ("-MMD", "-MP")]
@@ -117,12 +120,12 @@ def programs():
 
 
 def slopcc_compile(src, out, tag):
-    rc, so, se = run([SLOPCC, "-S", "-DRUNTEST_SLOPCC"] + INCLUDES + [src, "-o", out])
+    rc, so, se = run([SLOPCC, *S_OPT, "-DRUNTEST_SLOPCC"] + INCLUDES + [src, "-o", out])
     if not check(rc == 0 and se == b"", "%s: slopcc -S %s" % (tag, src),
                  "status %d\n%s" % (rc, se.decode("utf-8", "replace"))):
         return False
     alt = out + ".ubsan.s"
-    rc, so, se = run([SLOPCC_UBSAN, "-S", "-DRUNTEST_SLOPCC"] + INCLUDES + [src, "-o", alt])
+    rc, so, se = run([SLOPCC_UBSAN, *S_OPT, "-DRUNTEST_SLOPCC"] + INCLUDES + [src, "-o", alt])
     same = rc == 0 and se == b"" and read(out) == read(alt)
     check(same, "%s: slopcc-ubsan -S %s gives the same assembly" % (tag, src),
           "status %d\n%s" % (rc, se.decode("utf-8", "replace")))

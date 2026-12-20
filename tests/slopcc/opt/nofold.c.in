@@ -1,0 +1,75 @@
+/* Operations on constants that folding must leave alone: a shift by a count outside 0
+ * to width - 1 (x86 masks the count, C leaves it undefined, 14k checks it), a division
+ * or remainder by 0 and MIN / -1, MIN % -1 (they raise SIGFPE), clz and ctz of 0 (bsr
+ * and bsf leave the result undefined). Each is in a function that is never called: the
+ * IR and the code must still do the operation at run time. */
+//! ir sh32 -O1 has = shl v[0-9]+, v[0-9]+
+//! asm sh32 -O1 has \tshll\t%cl,
+//! ir sh64 -O1 has = sar v[0-9]+, v[0-9]+
+//! ir shneg -O1 has = shr v[0-9]+, v[0-9]+
+//! ir div0 -O1 has = sdiv v[0-9]+, v[0-9]+
+//! asm div0 -O1 has \tidivl\t
+//! ir rem0 -O1 has = urem v[0-9]+, v[0-9]+
+//! ir divmin -O1 has = sdiv v[0-9]+, v[0-9]+
+//! ir remmin -O1 has = srem v[0-9]+, v[0-9]+
+//! ir clz0 -O1 has = clz v[0-9]+
+//! ir ctz0 -O1 has = ctz v[0-9]+
+int sh32(void)
+{
+    int x = 1, n = 32;
+    return x << n;
+}
+
+long sh64(void)
+{
+    long x = 1, n = 64;
+    return x >> n;
+}
+
+unsigned shneg(void)
+{
+    unsigned x = 8;
+    int n = -1;
+    return x >> n;
+}
+
+int div0(void)
+{
+    int x = 7, y = 0;
+    return x / y;
+}
+
+int rem0(void)
+{
+    unsigned x = 7, y = 0;
+    return x % y;
+}
+
+int divmin(void)
+{
+    int x = -2147483647 - 1, y = -1;
+    return x / y;
+}
+
+long remmin(void)
+{
+    long x = -9223372036854775807L - 1, y = -1;
+    return x % y;
+}
+
+int clz0(void)
+{
+    unsigned x = 0;
+    return __builtin_clz(x);
+}
+
+int ctz0(void)
+{
+    unsigned long x = 0;
+    return __builtin_ctzl(x);
+}
+
+int main(void)
+{
+    return 0;
+}

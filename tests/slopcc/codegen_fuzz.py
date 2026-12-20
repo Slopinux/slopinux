@@ -117,6 +117,16 @@ runs it: what the orders and the lock prefix are for is checked by
 tests/slopcc/run/atomics.c.in and by test_codegen.py.
 
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
+
+With FUZZ_OPT_DIFF=1 (make slopcc-codegen-fuzz-opt, 14l, README §18) the oracle is
+slopcc itself: each unit is built by slopcc without optimisation and by slopcc -O1 (and
+slopcc-ubsan -O1, which must give the same text), and the two programs must print the
+same lines and exit with the same status; GCC is not involved, so a program on which
+GCC -O2 is known to differ (KNOWN_GCC_O2) is compared like every other. The programs have
+the same three sections, so also thread-local and _Atomic objects and the __atomic_*
+builtins; besides their results, optkeep.py compares the two assembly texts (the locked
+instructions and what stands outside functions) and the two IR dumps (every access with an
+order, volatile access, store, call and trap).
 """
 
 import concurrent.futures
@@ -132,10 +142,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import optkeep  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
+OPT_DIFF = os.environ.get("FUZZ_OPT_DIFF", "") == "1"
 CC = os.environ.get("CC", "gcc")
 # -frounding-math: without it GCC folds a constant zero and a negated +0 to -0 (D-143
 # choice 13)
@@ -157,7 +172,7 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
 # is known. Only these may pass on the check build; any other disagreement fails its
 # unit. Empty since GCC runs with -frounding-math (D-143 choice 12, README §13).
 KNOWN_GCC_O2 = {}
-SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz")
+SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz-opt" if OPT_DIFF else "codegen-fuzz")
 PER_UNIT = 100
 TIMEOUT = 300
 
@@ -1529,10 +1544,10 @@ def build_unit(seed, first, count):
     lines = sum(1 for _ in open(src))
     base = os.path.join(SCRATCH, "u%d" % first)
     inc = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "tests/slopcc/run"]
-    rc, so, se = run([SLOPCC, "-S"] + inc + ["-o", base + ".s", src])
+    rc, so, se = run([SLOPCC, *S_OPT] + inc + ["-o", base + ".s", src])
     if rc != 0:
         return "slopcc -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
-    rc, so, se = run([SLOPCC_UBSAN, "-S"] + inc + ["-o", base + ".u.s", src])
+    rc, so, se = run([SLOPCC_UBSAN, *S_OPT] + inc + ["-o", base + ".u.s", src])
     if rc != 0:
         return "slopcc-ubsan -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
     if open(base + ".s", "rb").read() != open(base + ".u.s", "rb").read():
@@ -1591,6 +1606,60 @@ def build_unit(seed, first, count):
     return None, lines, notes
 
 
+def build_unit_opt_diff(seed, first, count):
+    """FUZZ_OPT_DIFF: slopcc -O1 against slopcc unoptimised; (error text or None, lines)."""
+    src = os.path.join(SCRATCH, "u%d.c" % first)
+    with open(src, "w") as f:
+        f.write(unit(seed, first, count))
+    lines = sum(1 for _ in open(src))
+    base = os.path.join(SCRATCH, "u%d" % first)
+    inc = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "tests/slopcc/run"]
+    builds = (("O0", SLOPCC, ["-S"]), ("O1", SLOPCC, ["-S", "-O1"]),
+              ("O1u", SLOPCC_UBSAN, ["-S", "-O1"]))
+    for tag, binary, opts in builds:
+        rc, so, se = run([binary] + opts + inc + ["-o", "%s.%s.s" % (base, tag), src])
+        if rc != 0:
+            return "%s %s: status %d\n%s" % (binary, " ".join(opts), rc,
+                                             se.decode("utf-8", "replace")), lines, []
+    if open(base + ".O1.s", "rb").read() != open(base + ".O1u.s", "rb").read():
+        return "slopcc -O1 and slopcc-ubsan -O1 give different assembly", lines, []
+    texts = [open("%s.%s.s" % (base, tag)).read() for tag in ("O0", "O1")]
+    touched = optkeep.asm(*texts)
+    if not touched:
+        dumps = [run([SLOPCC, "--dump-ir"] + opts + inc + [src])[1].decode()
+                 for opts in ([], ["-O1"])]
+        touched = optkeep.ir(*dumps)
+    if touched:
+        return "-O1 changes what it may not:\n" + "\n".join(touched[:5]), lines, []
+    outs = []
+    for tag in ("O0", "O1"):
+        rc, so, se = run([AS, "--64", "-o", "%s.%s.o" % (base, tag), "%s.%s.s" % (base, tag)])
+        if rc != 0:
+            return "as (%s): status %d\n%s" % (tag, rc, se.decode("utf-8", "replace")), lines, []
+        exe = "%s-%s" % (base, tag)
+        rc, so, se = run([CC] + LDFLAGS + ["-o", exe, START, "%s.%s.o" % (base, tag), LIBC])
+        if rc != 0:
+            return "link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines, []
+        rc, so, se = run([exe], timeout=60)
+        outs.append((rc, so))
+    if outs[0][0] != 0:
+        return "the unoptimised slopcc build exits with status %d" % outs[0][0], lines, []
+    if outs[0] != outs[1]:
+        a = outs[0][1].decode().splitlines()
+        o = outs[1][1].decode().splitlines()
+        return ("unoptimised: status %d, -O1: status %d, %d and %d lines\n" %
+                (outs[0][0], outs[1][0], len(a), len(o)) +
+                "".join("  -O0 %s / -O1 %s\n" % (x, y) for x, y in zip(a, o) if x != y),
+                lines, [])
+    for tag in ("O0", "O1", "O1u"):
+        os.unlink("%s.%s.s" % (base, tag))
+    for tag in ("O0", "O1"):
+        os.unlink("%s.%s.o" % (base, tag))
+        os.unlink("%s-%s" % (base, tag))
+    os.unlink(src)
+    return None, lines, []
+
+
 def main():
     total = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("FUZZ_PROGRAMS", "10000"))
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else int(os.environ.get("FUZZ_SEED", "14"))
@@ -1607,7 +1676,8 @@ def main():
     lines = 0
     disagreements = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        results = pool.map(lambda u: build_unit(seed, u[0], u[1]), units)
+        builder = build_unit_opt_diff if OPT_DIFF else build_unit
+        results = pool.map(lambda u: builder(seed, u[0], u[1]), units)
         for (first, count), (err, n, notes) in zip(units, results):
             lines += n
             disagreements += notes
@@ -1623,6 +1693,12 @@ def main():
         print("slopcc-codegen-fuzz: FAIL (%d of %d translation units; seed %d)" %
               (failures, len(units), seed))
         return 1
+    if OPT_DIFF:
+        print("slopcc-codegen-fuzz: PASS (FUZZ_OPT_DIFF: %d programs, seed %d, in %d "
+              "translation units of %d lines in all; slopcc -O1 and slopcc unoptimised agree, "
+              "slopcc-ubsan -O1 gives the same text; %d jobs, %.0f s)" %
+              (total, seed, len(units), lines, jobs, took))
+        return 0
     print("slopcc-codegen-fuzz: PASS (%d programs, seed %d, in %d translation units of %d lines "
           "in all; slopcc, slopcc-ubsan and GCC agree%s; %d jobs, %.0f s)" %
           (total, seed, len(units), lines,

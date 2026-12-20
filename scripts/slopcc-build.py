@@ -31,8 +31,12 @@ build, in this order; any failure fails the build and nothing is written to DIR/
      form with or without UBSAN, the two words of the project's UBSAN_FLAGS, directly
      after -S, for the instrumented builds of 14k; the form with them writes below
      DIR/obj/ubsan/ and only there, the form without never there): only the characters
-     of SAFE, so no quoting, expansion, glob, redirection, pipe or second command; a program by its bare name; paths below DIR, or relative paths into the
-     source tree. Each output is written by one command, and every input below DIR is
+     of SAFE, so no quoting, expansion, glob, redirection, pipe or second command; a
+     program by its bare name; paths below DIR, or relative paths into the source tree.
+     slopcc's options are -I DIR (in the source tree), -D and -U; the -S form may also
+     take one -O0 or -O1, after -S and the UBSAN words (14l, D-151: the stage-2
+     compiler of scripts/slopcc-stage2.mk, SLOPB_OPT=-O1). Each output is written by
+     one command, and every input below DIR is
      the output of an earlier command (slopas reads slopcc's assembly, sloparc
      slopas's objects, slopld those objects and sloparc's archives). Every source of
      --sources is compiled and every file of --outputs is written.
@@ -95,7 +99,7 @@ NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # instrumented builds (14k, D-150): both, in this order, directly after -S, or neither.
 UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 FORMS = ("mkdir -p DIR...",
-         "slopcc -S [%s] OPTION... -o FILE.s SOURCE.c" % " ".join(UBSAN),
+         "slopcc -S [%s] [-O0|-O1] OPTION... -o FILE.s SOURCE.c" % " ".join(UBSAN),
          "slopcc -E -P OPTION... -o FILE.s SOURCE.S",
          "slopas -o FILE.o FILE.s",
          "sloparc rcs FILE.a FILE.o...",
@@ -237,13 +241,16 @@ class Build:
                 mode, rest, ext = "slopcc -E -P", args[2:], ".S"
             else:
                 mode = None
+            if mode in ("slopcc -S", "slopcc -S UBSAN_FLAGS") and rest[:1] in (["-O0"], ["-O1"]):
+                rest = rest[1:]  # the optimisation level (14l): once, in this place
             if mode and len(rest) >= 3 and rest[-3] == "-o":
                 opts, out, src = rest[:-3], rest[-2], rest[-1]
                 bad = [o for o in opts if not self.option_ok(o)]
                 if bad:
                     fail("slopcc option %s is not -I DIR (in the source tree), -D NAME"
-                         "[=VALUE] or -U NAME (the -S form's sanitizer options are %s, "
-                         "directly after -S): %s" % (bad[0], " ".join(UBSAN), cmd[:300]))
+                         "[=VALUE] or -U NAME (the -S form takes the sanitizer options %s "
+                         "directly after -S, then one -O0 or -O1): %s" %
+                         (bad[0], " ".join(UBSAN), cmd[:300]))
                     return None
                 if not (in_dir(out, d) and out.endswith(".s")):
                     fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
