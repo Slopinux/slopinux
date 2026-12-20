@@ -33,6 +33,13 @@ reduce to a constant (none of its operations is left in the -O1 IR) and whose va
 must be the unoptimised build's; and floating expressions it must not fold (inexact
 or flag-raising ones, D-143's rules), which must stay operations.
 
+The accesses -O1 may not touch (README §14 "Atomic builtins", §18): kept() compares the
+IR dumps and the assembly of every case program of slopcc's suites, unoptimised and with
+each set of transformations, through optkeep.py; atomics() compiles every __atomic_*
+builtin and every read and `=` of an _Atomic object, at every width, with every memory
+order, through a pointer, on a global, a volatile and a thread-local object, the result
+used and unused, and wants one access of the right width by the right instruction.
+
 Inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
 """
 
@@ -43,6 +50,7 @@ import subprocess
 import sys
 
 import as_elf
+import optkeep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -431,6 +439,136 @@ def table(name, src_text, d, nfuncs, prefix, keep=()):
                     zip(outs[0][1].split("\n"), outs[1][1].split("\n")) if x != y)[:3000])
 
 
+SANITIZE = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
+
+
+def kept():
+    """Every case program of the suites: what -O1 may not touch is the same (optkeep.py)."""
+    sources = []
+    for sub, flags in (("opt", []), ("run", []), ("codegen", []), ("ubsan", SANITIZE)):
+        for n in sorted(os.listdir(os.path.join(ROOT, "tests", "slopcc", sub))):
+            if n.endswith(".c.in") and not n.endswith(".gcc.c.in"):
+                sources.append((os.path.join("tests", "slopcc", sub, n), flags))
+    bad = []
+    n = 0
+    for src, flags in sources:
+        inc = INCLUDES + ["-I", "tests/slopcc/run"] + flags
+        text = {}
+        for mode in ("--dump-ir", "-S"):
+            for opts in VARIANTS:
+                rc, o, e = run([SLOPCC, mode] + opts + inc + ["-o", "/dev/stdout", src])
+                if rc != 0:
+                    bad.append("%s %s: status %d\n%s" % (src, " ".join(opts), rc, e))
+                    break
+                text[mode, tuple(opts)] = o
+        if len(text) != 2 * len(VARIANTS):
+            continue
+        for mode, compare in (("--dump-ir", optkeep.ir), ("-S", optkeep.asm)):
+            for opts in VARIANTS[1:]:
+                n += 1
+                for p in compare(text[mode, ("-O0",)], text[mode, tuple(opts)]):
+                    bad.append("%s %s %s: %s" % (src, mode, " ".join(opts), p))
+    check(not bad, "kept: the operations -O1 may not touch, in %d comparisons of %d sources" %
+          (n, len(sources)), "\n".join(bad[:10]) + "\n(%d problems)" % len(bad))
+    return len(sources)
+
+
+# C type, instruction suffix, the mov that reads an object of it into a 32- or 64-bit register
+ATOMIC_TYPES = [("signed char", "b", "movsbl"), ("unsigned char", "b", "movzbl"),
+                ("short", "w", "movswl"), ("unsigned short", "w", "movzwl"),
+                ("int", "l", "movl"), ("unsigned", "l", "movl"), ("long", "q", "movq"),
+                ("unsigned long", "q", "movq"), ("int *", "q", "movq")]
+# an operand that is the object: through a register that holds its address, or by name
+OBJECT = r"(?:-?\d*\((?!%rbp|%rip)%\w+\)|g\d+\(%rip\)|%fs:g\d+@tpoff)"
+
+
+def atomics(d):
+    src, want = [], []
+
+    def case(text, pattern, accesses=1):
+        """One function and the instruction that must be its only access to the object
+        (cmpxchg: the expected value is read before and written back after a failure)."""
+        src.append(text.replace("@", str(len(want))))
+        want.append((pattern, accesses))
+
+    for t, s, mov in ATOMIC_TYPES:
+        sep = "" if t.endswith("*") else " "
+        for storage in ("", "volatile", "_Thread_local"):
+            # the object, declared per function, and the two ways to name it
+            vt = t + " volatile" if t.endswith("*") else "volatile " + t
+            ot = vt if storage == "volatile" else t
+            tls = "_Thread_local " if storage == "_Thread_local" else ""
+            forms = [("extern %s%s g@; " % (tls, ot), "&g@", "void")]
+            if storage != "_Thread_local":
+                forms.append(("", "p", "%s *p" % ot))
+            for decl, ptr, params in forms:
+                with_v = "%s v" % t if params == "void" else "%s, %s v" % (params, t)
+                for o in ("RELAXED", "ACQUIRE"):
+                    for body in ("return __atomic_load_n(%s, __ATOMIC_%s);",
+                                 "(void)__atomic_load_n(%s, __ATOMIC_%s); return 0;"):
+                        case("%s%s%sf@(%s) { %s }" % (decl, t, sep, params, body % (ptr, o)),
+                             r"\t%s\t%s, %%\w+" % (mov, OBJECT))
+                for o in ("RELAXED", "RELEASE"):
+                    for v in ("v", "0"):
+                        case("%svoid f@(%s) { __atomic_store_n(%s, %s, __ATOMIC_%s); }" %
+                             (decl, with_v, ptr, v, o),
+                             r"\tmov%s\t(?:%%\w+|\$0), %s" % (s, OBJECT))
+                ops = [("exchange_n", "xchg")]
+                if not t.endswith("*"):
+                    ops += [("add_fetch", "lock xadd"), ("sub_fetch", "lock xadd")]
+                for o in ("RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"):
+                    for name, ins in ops:
+                        call = "__atomic_%s(%s, %s, __ATOMIC_%s)" % (name, ptr, "v", o)
+                        for body in ("return %s;" % call, "%s; return 0;" % call):
+                            case("%s%s%sf@(%s) { %s }" % (decl, t, sep, with_v, body),
+                                 r"\t%s%s\t%%\w+, %s" % (ins, s, OBJECT))
+                for o, f in (("RELAXED", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
+                             ("RELEASE", "RELAXED"), ("ACQ_REL", "ACQUIRE")):
+                    call = "__atomic_compare_exchange_n(%s, e, v, 0, __ATOMIC_%s, " \
+                           "__ATOMIC_%s)" % (ptr, o, f)
+                    for body in ("return %s;" % call, "(void)%s; return 0;" % call):
+                        case("%s_Bool f@(%s, %s *e) { %s }" % (decl, with_v, t, body),
+                             r"\tlock cmpxchg%s\t%%\w+, %s" % (s, OBJECT), 3)
+            if t.endswith("*") or storage == "volatile":
+                continue
+            # an _Atomic object: a read is one mov, an `=` one xchg, the constant included
+            decl = "extern %s_Atomic %s g@; " % (tls, t)
+            for body in ("return g@;", "g@; return 0;"):
+                case("%s%s f@(void) { %s }" % (decl, t, body),
+                     r"\t%s\t%s, %%\w+" % (mov, OBJECT))
+            for v in ("v", "7", "0"):
+                case("%svoid f@(%s v) { g@ = %s; }" % (decl, t, v),
+                     r"\txchg%s\t%%\w+, %s" % (s, OBJECT))
+    path = os.path.join(d, "atomics.c")
+    write(path, "\n".join(src) + "\n")
+    for opts in VARIANTS:
+        rc, o, e = compile_asm(SLOPCC, opts, path, path + ".s")
+        text = read(path + ".s") if rc == 0 else ""
+        rc2, o2, e2 = run([SLOPCC, "--dump-ir"] + opts + [path])
+        wrong = []
+        bodies = dict(re.findall(r"^(f\d+):\n(.*?)(?=^\t\.|\Z)", text, re.M | re.S))
+        for k, (pattern, accesses) in enumerate(want):
+            body = bodies.get("f%d" % k, "")
+            body = re.sub(r"^\tleaq\t.*\n", "", body, flags=re.M)  # an address, no access
+            locked = len(re.findall(r"^\t(?:lock |xchg)", body, re.M))
+            if len(re.findall("^" + pattern + "$", body, re.M)) != 1 or \
+                    len(re.findall(OBJECT, body)) != accesses or \
+                    locked != ("lock" in pattern or "xchg" in pattern) or "fence" in body:
+                wrong.append("%s\nwants /%s/:\n%s" % (src[k], pattern, body))
+        check(rc == 0 and rc2 == 0 and not wrong,
+              "atomics %s: the one access of each of %d functions" % (" ".join(opts), len(want)),
+              "%d wrong\n%s" % (len(wrong), e + e2 + "\n".join(wrong[:4])))
+        for tool, out in ((AS, ".o"), (SLOPAS, ".slopas.o")):
+            rc, o, e = run([tool, "--64", "-o", path + out, path + ".s"])
+            check(rc == 0, "atomics %s: %s accepts them" % (" ".join(opts),
+                                                            os.path.basename(tool)), e)
+        diffs = as_elf.compare_files(os.path.join(ROOT, path + ".o"),
+                                     os.path.join(ROOT, path + ".slopas.o"))
+        check(not diffs, "atomics %s: slopas's object is GNU as's" % " ".join(opts),
+              "\n".join(diffs[:10]))
+    return len(want)
+
+
 def main():
     for b in (SLOPCC, SLOPCC_UBSAN, SLOPAS):
         if not os.access(b, os.X_OK):
@@ -444,6 +582,8 @@ def main():
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
         case(name, d)
     options(SCRATCH)
+    nkept = kept()
+    natomic = atomics(SCRATCH)
     text, n = fold_table()
     table("fold-int", text, SCRATCH, n, "f")
     ftext, fn, keep = float_table()
@@ -452,8 +592,9 @@ def main():
         print("slopcc-opt-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
     print("slopcc-opt-test: PASS (%d checks: %d case programs, each built 6 ways; the "
-          "options; %d integer and %d floating expressions folded, %d not)" %
-          (checks, len(names), n, fn - len(keep), len(keep)))
+          "options; what -O1 may not touch in %d sources; %d atomic accesses; %d integer "
+          "and %d floating expressions folded, %d not)" %
+          (checks, len(names), nkept, natomic, n, fn - len(keep), len(keep)))
     return 0
 
 
