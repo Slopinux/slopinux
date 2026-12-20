@@ -3306,6 +3306,26 @@ skipped); `slopld-diff` PASS (76 links, 26 runs identical; slopld 332,446 reloca
 exact, 19,439,700 bytes); `slopld-fuzz` PASS (12,000 inputs, 3,021 links and 2,992 archives
 accepted, 0 failures; 400 saved links, 7,960 relocations exact); `sloparc-test` PASS (133 checks); `decisions-check` and `object-deps-test` (712 files)
 PASS. Not run: `slopcc-codegen-fuzz`, `slopcc-diff` and the other suites; CI runs them.
+*Merge of `main` with 14g (2026-12-20, `c3f1a5f2`; `main` at `08d0a4d1`; Claude Opus 5.5):*
+conflicts in the eight files of before, `README.md` and `repro-test.sh` (both tools' object
+lists, rules, suites and comparisons kept); README §11 is the assembler's text, then §12.
+Both branches had added `slopcc/elf.h`, byte for byte the same file. No source of a tool
+changed. `MIN_RUNS` is 388, `MIN_LINKS` 79 (the three `slopas` binaries). slopcc's usage
+messages still say that `slopas` (`-c`) and `slopas` and `slopld` (no mode given) "do not exist
+yet"; they exist, but slopcc does not run them before 14i, which rewrites the text. Dev
+container, one suite at a time: `slopcc-test` PASS (422 checks); `slopcc-sema` PASS (388 runs of 347 sources, 9,265 items
+of the sources and 479 of the cases);
+`slopcc-codegen-test` PASS (561 checks); `slopcc-codegen-sources` PASS (388 runs: 102
+compiled, 286 refused, 0 failed); `slopas-test` PASS (6,612 checks); `slopas-diff` PASS
+(699 inputs: 669 `gcc -S` runs, the 4 `.S` files and 26 assemblies of `slopcc -S`, all
+the same; 770,860 instructions, 9,629,177 bytes);
+`slopld-test` PASS (848 checks, 3 skipped); `slopld-diff` PASS (79 links, 26 runs
+identical; slopld 346,172 relocations exact, 19,947,370 bytes); `slopld-fuzz` PASS
+(12,000 inputs, 3,021 links and 2,992 archives accepted, 0 failures; 400 saved links, 7,960
+relocations exact);
+`sloparc-test` PASS (133 checks); `decisions-check` and `object-deps-test` (735 files)
+PASS. Not run: `slopas-fuzz`, `slopcc-run-test`, `slopcc-float-consts`,
+`slopcc-codegen-fuzz`, `slopcc-diff` and the other suites; CI runs them.
 
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded

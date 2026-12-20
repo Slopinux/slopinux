@@ -1106,8 +1106,8 @@ reserved for the compiler; D-113 explains).*
 
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
-*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver, on
-its branch); this entry is D-142, given by the managing agent, and is not renumbered.*
+*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver,
+above); this entry is D-142, given by the managing agent, and is not renumbered.*
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
@@ -1203,7 +1203,7 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
   as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
   one as well). An undefined `.L` symbol that nothing relocates to is written only if
   `.globl` or `.weak` names it. The header
-  definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
+  definitions are slopld's `slopcc/elf.h` (the one file all three tools include); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
   ELF headers (except offsets), sections in order (name, type, flags, alignment, entry
