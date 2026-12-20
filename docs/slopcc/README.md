@@ -193,9 +193,8 @@ held to fixed forms and every file reproduced by a replay; under `qemu-x86_64` t
 slopcc-built libc-test gives exactly the GCC build's output. CI booted both
 slopcc-built libc-tests in QEMU and passed `slopcc-libc`; on `c71a9d34`, with D-145's
 questions A and B decided and merged, all three jobs passed, `slopcc-libc-test`,
-`slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j is implemented and in
-review (PR #217 against `main`, branch `stage8-14j-slopcc-components`, §17, D-149): every
-other C component
+`slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j is merged (PR #217,
+branch `stage8-14j-slopcc-components`, §17, D-149): every other C component
 and the components' C test programs in the same build, their suites and QEMU boots
 (§17). CI run 49096622584 on `96bae894` passed all three jobs: `make check` with
 `slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare` and
@@ -217,12 +216,14 @@ all three jobs: `make check` with `slopcc-ubsan-test` (4,103 checks, 702 of them
 modes on x86-64), and `make run-tests` with the four UBSan QEMU suites of the slopcc
 build, each far inside its deadline under KVM (§16); the maintainer approved PR #218 at
 that head ("merge after its base, #217"). The branch has since merged 14j at
-`635fa26d`, `f0bea241` and `43b5290e` (2026-12-20), with the thread library: the pointers of the `__atomic_*`
+`635fa26d`, `f0bea241`, `43b5290e` and `6148996d`, and `main` with 14j in it at `ff3bf590`
+(2026-12-20), with the thread library: the pointers of the `__atomic_*`
 builtins are checked too, and the UBSan host suites run in the CI job `make
 slopcc-components-test` beside 14j's. Its acceptance is still not met: slopsh's three
-small-stack tests are left out until 14l, and four suites have fixed time limits that
-slopcc's unoptimised code can exceed (§16 "What is open"). A missing return value is
-not checked (the owners' decision of 2026-12-19, D-150). 14l to 14n have not started.
+small-stack tests are left out until 14l (§16 "What is open"). The suites whose time limits
+fitted GCC's code have limits of their own since 2026-12-20 (§16 "The time limits"). A
+missing return value is not checked (the owners' decision of 2026-12-19, D-150). 14l to 14n
+have not started.
 
 ## 3. Design
 
@@ -1037,7 +1038,7 @@ that carry a name are internal errors no program reaches.
 ## 7. Handoff (for 14k and later sub-items)
 
 **14j is implemented** (2026-12-13, revised 2026-12-19, branch
-`stage8-14j-slopcc-components`, PR #217 against `main`; §17, D-149): `make slopcc-libc` builds
+`stage8-14j-slopcc-components`, PR #217, merged; §17, D-149): `make slopcc-libc` builds
 every C component and the components' C test programs in `build/slop/` through 14i's driver (the
 components' rules in `scripts/slopcc-libc.mk`, each program's inputs passed as
 `SLOPB_LINK_<name>`), `slopcc-libc-compare` compares them all with the GCC build, and
@@ -4889,17 +4890,17 @@ build uses `-u`, and the negative test avoids it.
 
 ## 16. Trap-on-undefined-behaviour instrumentation (14k)
 
-**State (2026-12-20):** implemented on its branch (`stage8-14k-slopcc-ubsan`, which
-merges 14j at `43b5290e`, with the thread library and the thread features of D-200;
-D-150). The slopcc build (§15, §17) also makes sloplibc's and every C component's UBSan
-builds with `UBSAN_FLAGS`, and their suites run on them, in CI with 14j's suites ("The
-UBSan builds and suites of the slopcc build"). On these builds `ubsan-trap` passes (its
-probes trap, one inside sloplibc, with no sanitizer runtime), slopcrypto's branch audit
-passes with slopcc's reviewed list, and no check traps in a slopcc-built program where
-GCC's does not. Its acceptance test (§2) waits for two things ("What is open"): the
-suites with fixed time limits, and slopsh's three small-stack tests, left out by name
-until the `-O1` build of 14l. There is no check for a missing return value, by the
-owners' decision of 2026-12-19, which also corrected the plan row (D-150). §15 is 14i's.
+**State (2026-12-20):** implemented on its branch (`stage8-14k-slopcc-ubsan`, PR #218
+against `main`, which it contains at `ff3bf590`, with 14j, the thread library and the thread
+features of D-200; D-150). The slopcc build (§15, §17) also makes sloplibc's and every C
+component's UBSan builds with `UBSAN_FLAGS`, and their suites run on them, in CI with 14j's
+suites ("The UBSan builds and suites of the slopcc build"). On these builds `ubsan-trap`
+passes (its probes trap, one inside sloplibc, with no sanitizer runtime), slopcrypto's
+branch audit passes with slopcc's reviewed list, and no check traps in a slopcc-built
+program where GCC's does not. Its acceptance test (§2) waits for slopsh's three small-stack
+tests, left out by name until the `-O1` build of 14l ("What is open"). There is no check for
+a missing return value, by the owners' decision of 2026-12-19, which also corrected the plan
+row (D-150). §15 is 14i's.
 
 `slopcc -S`, `-c` and `--dump-ir` with the project's `UBSAN_FLAGS`
 (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`) add a check before
@@ -5447,27 +5448,88 @@ The CI job failed in 18 min 38 s because of `slopuser-test` alone, on both build
 step: `slopuser passwd`, which must give up after waiting 1 s for a lock another process
 holds, was stopped by the test's `timeout 15` (status 124). The suite's log shows both
 password prompts answered ("New password: Retype new password: "), so it was computing the
-password hash; the step passed on 14j's faster runs of the job (§17). It is the fixed limit
-below, not a wrong result. `make run-tests` passed. Both `make check` jobs failed in
-`slopcc-libc-test` alone (`slopcc-debug limited` stopped at 60 s, §15); among the rest
-`slopcc-ubsan-libc` (473 checks), `slopcc-ubsan-test`, `-fuzz` and `-sources` and
-`slopcc-libc-repro` passed.
+password hash; the step passed on 14j's faster runs of the job (§17). It was the fixed limit
+of that day, not a wrong result ("The time limits" below). `make run-tests` passed. Both
+`make check` jobs failed in `slopcc-libc-test` alone (`slopcc-debug limited` stopped at 60
+s, §15); among the rest `slopcc-ubsan-libc` (473 checks), `slopcc-ubsan-test`, `-fuzz` and
+`-sources` and `slopcc-libc-repro` passed.
 
 libc-test's two UBSan builds were run through `slopcc-ubsan-libc` under `qemu-x86_64`:
 459 of 463 checks pass. The 4 others compare standard error with GCC's, and both sides
 contain an assertion of the emulator itself (`qemu_plugin_vcpu_exit_hook`, in the thread
 tests) and failures that change from run to run with it; CI runs the suite natively.
 
-**The fixed time limits** (D-150's second open question). Seconds, dev container;
-nothing hangs and no result is wrong. No limit was changed and no test left out for time:
+**The time limits (2026-12-20).** They answer D-150's second open question by the project's
+own rule, as §17 "Time limits" does for the plain build: a limit is 4 times the slowest time
+measured on the slowest supported host, rounded up to 30 s for a whole run (at least 60 s)
+and to 5 s for a step (D-081), and each build has its own (D-191). Measured in the test VM
+of D-070 (`qemu-system-x86_64` with TCG, 2 CPUs, 1 GB) with every limit lifted: the password
+steps, `slopcrypto-test` and the fuzzers alone, the steps of `sloplog-test`, `slopsh-test`
+and libc-test in runs of the whole suite, one run at a time. Every step ended with the
+expected result. All of it ran on 2026-12-20 between 07:00 and 09:40 (the host's clock),
+while other agents' containers used one to two and a half of Docker's four CPUs, which by
+the rule counts. The VM's speed varies from session to session (GCC's
+`libc-test-ubsan-debug` needed 216 s for D-191 and 96 s here), so compare these
+numbers with each other and not with other sessions'.
 
-| Step (its limit) | GCC | GCC UBSan | slopcc | slopcc UBSan | slopcc UBSan, four at once |
-|---|---|---|---|---|---|
-| `slopcrypto-test`, whole run (120 s) | 1.6 | 3.4 | 81.6 | 97.5 | over 120 (beside three suites) |
-| one password hash, `slopuser passwd` (15 s with a 1 s lock wait) | 0.4 | 0.6 | 11.1 | 13.3 | 16.6 to 18.0 |
-| `slopsh-fuzz`, 12,288 inputs, both builds at once (90 s) | | 162 | | 211 | |
+| Limit | What it bounds | GCC's builds | Plain slopcc | Slowest of the runs, UBSan slopcc | 4 x | UBSan slopcc |
+|---|---|---|---|---|---|---|
+| `SLOPCRYPTO_TEST_TIMEOUT` | one run of `slopcrypto-test-ubsan` | 120 s | 1,200 s | **482.0**, 356.0, 358.9 s | 1,927.9 | **1,950 s** |
+| `SLOPUSER_TEST_STEP_LIMIT` | `slopuser passwd` with the lock held: one hash and a 1 s wait | 15 s | 330 s | 88.0, **88.3**, 85.4 s | 353.1 | **355 s** |
+| `PASSWD_TEST_STEP_LIMIT` | the steps of `passwd` with one hash: root's change with the lock held (85.6, 84.1, 84.3 s) and behind a stopped `passwd` (85.4, 85.0, 84.7 s); the check of the old password (83.5, 87.9, 84.2 s) | 15 s | 330 s | **87.9** s | 351.7 | **355 s** |
+| `PASSWD_TEST_STOP_LIMIT` | `passwd` until it stops itself under the lock: two hashes | 20 s | 505 s | **172.6**, 170.7, 170.9 s | 690.5 | **695 s** |
+| `SLOPLOG_TEST_POLL_LIMIT` | a poll of `sloplog-test` for a record or the daemon's start | 10 s | 20 s | at most 2.31 s here; **4.00** s in the plain build's runs (§17) | 15.98 | **20 s** |
+| `SLOPLOG_TEST_QUERY_LIMIT` | one run of `sloplog` in `sloplog-test` | 5 s | 10 s | at most 0.76 s here; **1.32** s in the plain build's runs (§17) | 5.27 | **10 s** |
+| `SLOPSH_TEST_RUN_LIMIT` | one run of the shell in `slopsh-test` | 5 s | 15 s | **6.36**, 6.00, 5.98 s | 25.4 | **30 s** |
+| `SLOPSH_FUZZ_TOTAL_LIMIT` (new) | the 12,288 inputs of `slopsh-fuzz` | 90 s | no target | 68.8, **69.5** s | 278.0 | **300 s** |
+| tag `slopcc-ubsan` of `libc-test.sh` (new) | one run of `libc-test-ubsan` | 60 s | 120 s | 8.2 to 23.5 s | 94.1 | **120 s** |
+| tag `slopcc-ubsan-debug` (new) | one run of `libc-test-ubsan-debug` | 870 s | 2,670 s | 138 to 488.7 s | 1,954.7 | **1,980 s** |
+| `SUITE_TIMEOUT` of `slopcc-ubsan-libc` | one whole `libc-test.sh` on a pair of builds | 900 s before | | 1,126, **1,292** s | 5,168 | **5,190 s** |
 
-`passwd-test`'s step (15 s, 1 s lock wait) also computes one password hash.
+Every other limited step of the UBSan suites keeps its limit, which holds there:
+
+| Suite | Slowest limited step | 4 x | Limit |
+|---|---|---|---|
+| `journal-fuzz-ubsan-slopcc` (no debug-allocator build) | 2.3 s | 9.0 | 90 s |
+| `userdb-fuzz-ubsan-slopcc` | 15.1 s | 60.5 | 510 s |
+| `config-fuzz-ubsan-slopcc` | 1.7 s | 6.7 | 90 s |
+| `ubsan-trap-slopcc`, one probe | 0.1 s | 0.4 | 10 s |
+| `slopsh-fuzz-ubsan-slopcc`, one input | 0.41 s | 1.6 | 2 s |
+| `slopsh-test-ubsan-slopcc`, terminal | 1.05 s | 4.2 | 5 s |
+| `sloplog-test-ubsan-slopcc`, its other steps | 0.32 s | 1.3 | 30 s |
+| `slopnet-fuzz-slopcc`, `resolv-fuzz-slopcc` (UBSan programs since choice 15) | 8.7 s, 6.4 s | 34.7, 25.4 | 600 s |
+
+`sloplog-test`'s two limits are the plain build's, because the slowest recorded run counts:
+seven runs of the UBSan build that day needed at most 2.31 s and 0.76 s, for which 10 s and
+5 s would do, but §17 has 4.00 s and 1.32 s for the same steps of the plain build on the
+same host, and the UBSan build does that work and its checks as well. Five more runs passed,
+but their slowest steps were not written down, and one of them was the slowest of all (82 s
+for the suite instead of 48 to 55 s).
+
+The limits of GCC's builds are unchanged and `NAME=N` overrides each in every build. The
+targets pass them as the plain build's do, and `make component-limits-test` and `make
+libc-test-limits` pin them. `slopsh-fuzz`'s 90 s was a constant; the variable is new and its
+default is the old value. `slopcc-ubsan-libc` ran GCC's UBSan builds, its reference, under
+the tags of GCC's plain builds and slopcc's under the tags of GCC's UBSan builds; each now
+runs under its own build's tag, so GCC's `libc-test-ubsan-debug` there has its own 870 s
+instead of the 360 s of the plain debug build. The
+whole `libc-test.sh` run was measured twice on this day in the same VM: 1,126 s here (08:54
+to 09:13, the pair with slopcc's libc, passed) and 1,292 s by the agent of 14m, whose
+longest program run needed 421.0 s. The slower one governs.
+
+In the dev container under Rosetta, where the limits were first met, the same steps took
+(GCC, GCC UBSan, slopcc, slopcc UBSan): `slopcrypto-test` 1.6, 3.4, 81.6 and 97.5 s; one
+password hash 0.4, 0.6, 11.1 and 13.3 s; `slopsh-fuzz` 162 s with GCC's and 211 s with
+slopcc's UBSan build side by side, inside the new 300 s, though not 4 times (process
+creation is slow there; the rule's host for these suites is the test VM, the agent's choice,
+D-150).
+
+**What a hang costs now:** a hung `slopcrypto-test` is reported after 32.5 minutes instead
+of 2, a password step after 6, a `passwd` that never stops under the lock after 11.6, a
+debug-allocator run of libc-test after 33, a hung `slopsh-fuzz` after 5.
+A hung `libc-test.sh` of `slopcc-ubsan-libc` is stopped after 86.5 minutes. One such hang
+still fits CI's job of 120 minutes; several in one run may not, and then the job's own
+limit reports them.
 
 **Results of 2026-12-13.** Run in the dev container, one suite at a time, GCC build first, with
 `build/test`, `build/slop-run` and (for GCC's `sloplog-test`, whose Unix sockets do not
@@ -5514,7 +5576,7 @@ times slower per input. The GCC targets with all three builds took 32.0 s (`user
 and 4.9 s (`config-fuzz`); run on the slopcc build with all three builds,
 `config-fuzz` passes (6.5 s) and `userdb-fuzz` fails: the plain debug-allocator
 `libc-test-debug` exceeds its 90 s (GCC's: 17 s by the reviewer's measurement), which is
-the plain build's matter (14j) and is open (D-150's second open question).
+the plain build's matter (14j). `userdb-fuzz`'s limit is 510 s since (`main`, 2026-12-17).
 
 - **No trap of a slopcc-built UBSan program where GCC's has none.** No suite output of
   either build shows a `SIGILL` (or status 132 or -4) outside `ubsan-trap`'s probes,
@@ -5538,31 +5600,44 @@ the plain build's matter (14j) and is open (D-150's second open question).
 - **`slopsh-fuzz` is a time budget, not a difference of results:** no input failed on
   either build before the budget ran out, and the reviewer's runs with the budget
   raised pass on both. On x86-64 slopcc's build meets the 90 s: 22 s in CI on 2026-12-20
-  (the table above). `userdb-fuzz` with the plain slopcc `libc-test-debug` runs in no CI
-  job; its budget is the owners' question (D-150's second open question).
+  (the table above). `userdb-fuzz` with the plain slopcc `libc-test-debug` runs in no
+  target (D-150 choice 20).
 - **The container's failures** (slopsh's 2, passwd's 2) are the GCC build's too.
 
 **The QEMU suites.** `run-test-libc-ubsan-slopcc`, `run-test-slopinit-ubsan-slopcc`,
 `run-test-login-ubsan-slopcc` (with the interactive `run-login-ubsan-slopcc`) and
 `run-test-stage6-system-ubsan-slopcc` boot images the GCC build's image scripts make
 from the slopcc build's UBSan programs (`build/slop-bin-ubsan/` names them as
-`build/bin-ubsan/` names the GCC build's), with the GCC UBSan suites' deadlines
-(choice 17). They are the last four of `make run-tests`, after the slopcc build's seven
-before them (14i's two and 14j's five; `run-tests-order-test`: 44 suites, the 11 of the slopcc build last;
+`build/bin-ubsan/` names the GCC build's), with deadlines of their own (below). They are the
+last four of `make run-tests`, after the slopcc build's seven before them (14i's two and
+14j's five; `run-tests-order-test`: 44 suites, the 11 of the slopcc build last;
 `run-test-images-test`: 54 images, each made by a prerequisite, and each of the four boots
 with the command and the variables of the GCC UBSan suite of the same name without
-`-slopcc`). `make -n` of each from
-an empty `BUILD` lists the slopcc build, the image and the boot, in that order; the
-three initramfs images were built here (the stage 6 image needs `fakeroot`, which the
-container lacks). No boot ran locally. The deadlines rested on indirect evidence only
-(14j's plain slopcc suites passed CI with the same deadlines); CI run 49100100593 on `195c207e` answered
-that under KVM, every boot far inside its deadline: `QEMU boot (libc-test-ubsan, slopcc
-build)` 1 s of 60 s; `QEMU boot (slopinit UBSan, slopcc build)` 13 s of 120 s; `UBSan
-console login on ttyS0, slopcc build`, whole run 109.31 s of 660 s; `Stage 6 #9 two-boot
-system integration (UBSan binaries, slopcc build)`, boot 1 21.90 s and boot 2 62.06 s of
-270 s. No TCG run of them exists yet. The host suite's slopcc `libc-test-ubsan-debug` run
-takes 56.6 to 57 s of `libc-test.sh`'s 60 s per run under `qemu-x86_64`; natively, in
-the same CI run, `slopcc-ubsan-libc` passed. No budget was changed.
+`-slopcc`). `make -n` of each from an empty `BUILD` lists the slopcc build, the image and
+the boot, in that order; the three initramfs images were built here (the stage 6 image needs
+`fakeroot`, which the container lacks). CI run 49100100593 on `195c207e` ran them under KVM:
+`QEMU boot (libc-test-ubsan, slopcc build)` 1 s; `QEMU boot (slopinit UBSan, slopcc build)`
+13 s; `UBSan console login on ttyS0, slopcc build`, whole run 109.31 s; `Stage 6 #9 two-boot
+system integration (UBSan binaries, slopcc build)`, boot 1 21.90 s and boot 2 62.06 s.
+
+*Their deadlines (2026-12-20)* follow D-081's rule from their own TCG times, as §17 does for
+the plain images: `QEMU_ACCEL=tcg` in the dev container on the D-070 host, one suite at a
+time, every deadline raised by its override, one run of each. All four passed. (The stage 6
+image was made by the same script as root in a throwaway container with a `fakeroot` that
+only runs its command; CI makes it by the normal rule.)
+
+| Suite | What the deadline bounds | GCC's UBSan build | Slowest, TCG | 4 x | slopcc's UBSan build |
+|---|---|---|---|---|---|
+| `run-test-libc-ubsan-slopcc` | the boot | 60 s | 19 s | 76 | **90 s** |
+| `run-test-slopinit-ubsan-slopcc` | the boot | 120 s | 36 s | 144 | **150 s** |
+| `run-test-login-ubsan-slopcc` | the whole run | 660 s | 995.9 s | 3,983.6 | **3,990 s** |
+| `run-test-stage6-system-ubsan-slopcc` | each boot (boot 2 is the slower) | 270 s | 190.9, **509.3** s | 2,037.3 | **2,040 s** |
+| both console suites | a password step | 70 s | 84.2 to 93.2 s | 372.7 | **375 s** |
+
+CI's KVM times above are far shorter and do not govern. The GCC build's suites keep their
+deadlines. `make run-test-images-test` names both values of each suite in `TWIN_DEADLINES`
+and still compares everything else with the twin. A hang is reported after up to 66.5
+minutes in the console login, 34 in a Stage 6 boot and 6.3 in a password step.
 
 ### What is open
 
@@ -5576,10 +5651,8 @@ the same CI run, `slopcc-ubsan-libc` passed. No budget was changed.
    library, and of every C component, built by slopcc's tools alone and compared with
    GCC's; every UBSan host suite of `make check` runs on them, in CI too. Not met:
    slopsh's three small-stack tests, left out by name until the `-O1` build of 14l
-   (D-149 open question A); and the suites whose fixed time limits fit GCC's code
-   (`slopcrypto-test`, `slopuser-test`, `passwd-test`, `slopsh-fuzz`), which pass or
-   fail with the speed of the machine: CI's run on `e0b03289` passed all but
-   `slopuser-test` (D-150's second open question, with D-149's open question C).
+   (D-149 open question A). The suites whose fixed time limits fitted GCC's code have
+   limits of their own since 2026-12-20 ("The time limits" above).
 
 ### Bugs found in earlier sub-items
 
