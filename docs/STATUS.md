@@ -6994,6 +6994,7 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-20 | Owner's ordered fixes #361, #362, #364–366, #377–379, #381–382, #390, #401 |
 
 
 ## Components

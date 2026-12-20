@@ -622,6 +622,7 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
                               const struct tok *name, struct hideset *hs)
 {
     struct tok *head = NULL, *tail = NULL, *t, **link;
+    int empty_first = 0;
     unsigned i;
 
     for (i = 0; i < m->nbody && !pp->fatal; i++) {
@@ -672,6 +673,11 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
                 list->flags = (unsigned char)((list->flags & ~(TF_SPACE | TF_APART)) |
                                               (b->flags & TF_SPACE));
                 append(&head, &tail, list);
+            } else if (pp->assembly) {
+                if (tail == NULL)
+                    empty_first = 1;
+                else if (b->flags & TF_SPACE)
+                    tail->flags |= TF_AFTER;
             }
         } else {
             append(&head, &tail, pp_new_tok(pp, b));
@@ -693,9 +699,13 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
         t->flags &= (unsigned char)~(TF_BOL | TF_DIRECTIVE);
         link = &t->next;
     }
-    if (head != NULL)
+    if (head != NULL) {
+        /* An empty leading argument exposes the next token's own spacing. */
+        unsigned gap = empty_first && (head->flags & TF_SPACE) ? TF_APART : 0u;
         head->flags = (unsigned char)((head->flags & ~(TF_SPACE | TF_BOL | TF_APART)) |
+                                      gap |
                                       (name->flags & (TF_SPACE | TF_BOL | TF_APART)));
+    }
     return head;
 }
 
@@ -807,6 +817,7 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
 {
     for (;;) {
         struct tok *t = next_raw(pp, ts, RAW_NORMAL);
+        struct tok *last = t;
         struct macro *m;
         struct hideset *hs;
         struct tok *list;
@@ -840,14 +851,22 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
                 continue;
             }
             hs = hs_intersect(pp, t->hs, rparen->hs);
+            last = rparen;
             hs = pp->fatal ? NULL : hs_add(pp, hs, t->id);
             list = pp->fatal ? NULL : substitute(pp, m, args, t, hs);
         }
         if (pp->fatal)
             return &pp->eof;
-        if (list == NULL)
+        if (list == NULL) {
             ts->carry |= (unsigned char)((t->flags & (TF_BOL | TF_APART)) |
-                                         ((t->flags & TF_SPACE) != 0 ? TF_APART : 0u));
+                                         ((t->flags & TF_SPACE) || (last->flags & TF_AFTER)
+                                              ? TF_APART : 0u));
+        } else if (last->flags & TF_AFTER) {
+            struct tok *end = list;
+            while (end->next != NULL)
+                end = end->next;
+            end->flags |= TF_AFTER;
+        }
         push_front(ts, list);
     }
 }
@@ -879,6 +898,8 @@ struct tok *expand_list(struct pp *pp, struct tok *list)
         append(&head, &tail, t);
     }
     pp->expand_depth--;
+    if (pp->assembly && tail != NULL && (ts.carry & TF_APART))
+        tail->flags |= TF_AFTER;
     return pp->fatal ? NULL : head;
 }
 

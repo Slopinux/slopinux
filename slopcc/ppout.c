@@ -205,10 +205,13 @@ int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
             prev = NULL;
             continue;
         }
-        if (pp->assembly && !w.at_bol && prev != NULL && dollar_joined(prev, t))
+        int apart = pp->assembly && prev != NULL &&
+                    ((t->flags & TF_APART) || (prev->flags & TF_AFTER));
+        if (pp->assembly && !apart && !w.at_bol && prev != NULL && dollar_joined(prev, t))
             pp_error_tok(pp, t, "'$' in an identifier is not supported");
         if (!w.at_bol && prev != NULL &&
-            ((t->flags & TF_SPACE) != 0 || would_paste(pp, prev, t) || forms_trigraph(&w, t)) &&
+            (apart || (t->flags & TF_SPACE) != 0 || would_paste(pp, prev, t) ||
+             forms_trigraph(&w, t)) &&
             put(&w, " ", 1) < 0)
             return -1;
         if (put_text(&w, t->text, t->len) < 0)

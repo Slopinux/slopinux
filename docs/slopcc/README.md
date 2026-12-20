@@ -463,9 +463,9 @@ Two things differ from C:
 | `$ ## x` | error: not a valid token | error: not a valid token |
 | `$` in `#if`, or as a macro name | error | error |
 
-White space between the two keeps them apart (`G(a) $N`), except around an empty argument or
-macro inside another macro, which slopcc does not see: with `#define PAIR(x, y) x y`,
-`PAIR(a,)$N` is an error too. GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
+White space between the two keeps them apart (`G(a) $N`), including across an empty
+argument: with `#define PAIR(x, y) x y`, `PAIR(a,)$N` gives `a $56`.
+GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
 in a `.S` file. It also accepts lines like
 `# comment`, a lone `'`, and `#y` where `y` is not a parameter; slopcc refuses those as in
 C, because no Slopinux source uses them. The `-E` output of a `.S` file reads back as the
