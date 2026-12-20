@@ -917,7 +917,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   outside them fails; `slopcc-build-check-test` 71 cases);
   the comparison requires a `ud2` in slopcc's assembly of every UBSan object whose GCC
   build has one and the same linked objects (map `LOAD` lines) in every program
-  (`slopcc-libc-compare-test` 36 cases: a UBSan pair that passes, an object compiled
+  (`slopcc-libc-compare-test` 43 cases: a UBSan pair that passes, an object compiled
   without the flags, a program linking the plain object, and `FOLDED_GLOBAL`'s entries
   copied to the UBSan twin of their object: listed passes, another section kind or size
   fails); `slopcc-libc-repro` requires
@@ -960,9 +960,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   function the number of conditional jumps, their instructions and their reviewed
   conditions. It is a review of the jumps in today's output, not a statement about timing
   (D-149 choice 4).
-- `make slopcc-components-ubsan-test` (not part of `make check`: about 21 minutes in
-  the emulated dev container; Stage 8 #14k, D-150 choice 16) — the UBSan host suites run
-  the same way on the slopcc build's UBSan programs, one target each:
+- `make slopcc-components-ubsan-test` (not part of `make check`; part of the CI job
+  `make slopcc-components-test` since 2026-12-20; about 21 minutes one at a time in the
+  emulated dev container; Stage 8 #14k, D-150 choice 16) — the UBSan host suites run
+  the same way on the slopcc build's UBSan programs, with `BUILD=build/slop-ubsan` (a
+  suite and its UBSan twin may use the same work files), one target each:
   `ubsan-trap-slopcc`, `libc-test-ubsan-slopcc`, `malloc-debug-ubsan-slopcc`,
   `sloplog-test-ubsan-slopcc`, `slopbox-test-ubsan-slopcc`, `slopsh-test-ubsan-slopcc`,
   `slopuser-test-ubsan-slopcc`, `passwd-test-ubsan-slopcc`,
@@ -973,14 +975,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`plain ubsan` by default) selects the builds `malloc-debug-test.sh` runs;
   `USERDB_FUZZ_BINS` and `CONFIG_FUZZ_BINS` (by default `libc-test-debug
   libc-test-ubsan libc-test`) those of `userdb-fuzz-test.sh` and `config-fuzz-test.sh`,
-  whose slopcc targets run only `libc-test-ubsan` (D-150 choice 20). The same two
-  suites fail as on the plain slopcc build, and `slopsh-fuzz`'s fixed 90 s budget is
-  exceeded on both builds under Rosetta (D-150's second open question).
+  whose slopcc targets run only `libc-test-ubsan` (D-150 choice 20).
+  `slopsh-test-ubsan-slopcc` leaves out the same three tests as `slopsh-test-slopcc`,
+  and `slopcrypto-test-ubsan-slopcc` uses the same list of jumps (choice 27). The fixed
+  limits of `slopcrypto-test` (120 s), `slopuser-test` and `passwd-test` (15 s a step) and
+  `slopsh-fuzz` (90 s) can stop them on a slow machine (D-150's second open question).
 - `make slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources` and
   `slopcc-ubsan-libc` (all part of `make check`; Stage 8 #14k, D-150,
   docs/slopcc/README.md §16) — slopcc's trap-on-undefined-behaviour instrumentation
   (`UBSAN_FLAGS`). `slopcc-ubsan-test` (`tests/slopcc/test_ubsan.py`): the accepted and
-  refused sanitizer options, four IR dump cases, one case program per check
+  refused sanitizer options, five IR dump cases, one case program per check and one for
+  the thread features
   (`tests/slopcc/ubsan/*.c.in`: `CASE(name, slopcc, gcc, plain)` gives each case's
   outcome with the checks, GCC's with `UBSAN_FLAGS` — the oracle — and slopcc's without
   them) and a generated one of every exact float-to-integer bound, each case run in its
