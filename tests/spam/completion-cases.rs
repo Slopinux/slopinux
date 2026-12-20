@@ -402,7 +402,7 @@ fn building(c: &mut Checks) {
     c.check(
         offered(&["build", "/r"], "--")
             == list(&[
-                "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--time-limit",
+                "--ca", "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--time-limit",
                 "--user", "--verbose",
             ]),
         "completion: build options (no --system or --dry-run; --profile only with --install, which the parser requires)",
@@ -423,7 +423,7 @@ fn building(c: &mut Checks) {
         offered(&["package", "/r"], "--") == list(&["--json", "--output", "--sign-key", "--verbose"]),
         "completion: package options (no scope, root or profile)",
     );
-    for option in ["--sign-key", "--output", "--option", "--time-limit"] {
+    for option in ["--sign-key", "--ca", "--output", "--option", "--time-limit"] {
         c.check(
             offered(&["build", "/r", option], "") == list(&[]),
             &format!("completion: build {} takes a value", option),

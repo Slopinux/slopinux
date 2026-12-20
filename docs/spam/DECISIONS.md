@@ -1877,6 +1877,13 @@ writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
 
 ## D-133 — Recipes, `spam build` and `spam package` (Stage 8 #11 part 3)
 
+**HTTPS sources (2026-12-20, proposed option a below, awaiting owner review).**
+The caller supplies `build --ca FILE` for HTTPS recipes, including cached builds.
+Reuse the trusted PEM reader and TLS client. A recipe cannot supply its own
+trust anchors. Keep repository CA settings separate. With this option restrict
+each source to same-origin redirects, including HTTP sources in mixed recipes.
+The SHA-256 check still precedes extraction. No change to HTTP-only recipes.
+
 - **Date:** 2026-12-12 · **Status:** implemented on `stage8-11c-build` (stacked on
   `stage8-11b-archives`). The owners' answers below are decided; every item marked
   **agent's choice** is the implementing agent's most conservative reading,

@@ -1,6 +1,6 @@
 //! `spam build` and `spam package` (Stage 8 #11 part 3, D-133; specification §7,
 //! §8). A build checks the recipe, reads the signing key's public half, verifies
-//! every source's SHA-256 (downloading `http://` ones) and unpacks and patches
+//! every source's SHA-256 (downloading HTTP and HTTPS ones) and unpacks and patches
 //! them into a fresh private build area, all before the build script starts; the
 //! script then runs in the isolated sandbox (D-112) with a fixed environment, and
 //! only what it installed into `$DESTDIR` becomes the signed package. Declared build
@@ -47,7 +47,7 @@ pub const DEPS_INSIDE: &str = build_deps::INSIDE;
 pub const BASE_BIN: &str = "/bin";
 /// The umask the script starts with, so modes do not depend on the caller's.
 pub const UMASK: u32 = 0o022;
-/// Most `http://` sources downloaded at the same time.
+/// Most remote sources downloaded at the same time.
 const CONCURRENCY: usize = 4;
 const SIGNING_KEY_MAX: usize = 128;
 
@@ -109,6 +109,8 @@ pub fn sandbox_runner(job: &Job) -> core::result::Result<Outcome, sandbox::Error
 
 /// What `spam build` was asked for.
 pub struct Request<'a> {
+    /// Explicit `build --ca FILE` trust, only for recipe sources.
+    pub source_anchors: Option<alloc::rc::Rc<sloptls::TrustAnchors>>,
     pub recipe: &'a str,
     /// The scope's state directory (cache and private build directories).
     pub state: &'a str,
@@ -499,9 +501,9 @@ fn local_source(dir: &Fd, n: usize, name: &str, sha256: &[u8; 32]) -> Result<Vec
     Ok(bytes)
 }
 
-/// Fetch every `http://` source into `downloads/N` (before the sandbox starts)
+/// Fetch every remote source into `downloads/N` (before the sandbox starts)
 /// and check its SHA-256.
-fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
+fn fetch(inputs: &Inputs, work: &Fd, request: &Request) -> Result<BTreeMap<usize, Vec<u8>>> {
     let mut wanted = Vec::new();
     for (i, s) in inputs.recipe.sources.iter().enumerate() {
         if let Origin::Url(url) = &s.origin {
@@ -526,7 +528,9 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         .iter()
         .zip(&sinks)
         .map(|((_, url, _), sink)| Download {
-            redirect_origins: None,
+            // A recipe declares one origin per source, not a set of mirrors.
+            // In mixed builds never let an HTTP redirect borrow HTTPS trust.
+            redirect_origins: request.source_anchors.as_ref().map(|_| alloc::rc::Rc::from(core::slice::from_ref(url))),
             urls: alloc::vec![url.clone()],
             sink: sink.0,
             content: Content::Bounded { max_size: tar::MAX_ARCHIVE as u64 },
@@ -542,8 +546,7 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         hosts: None,
         resolv: None,
         dns_port: 0,
-        // https:// sources are refused (`Recipe::parse`), so no CA certificates.
-        anchors: None,
+        anchors: request.source_anchors.clone(),
         stop_after_failure: false,
     };
     let results = download::run(&jobs, &options, &mut |_| {}).map_err(|e| fail(format!("downloading sources failed: {}", e)))?;
@@ -589,6 +592,12 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     sandbox::identity().map_err(sandbox_text)?;
     let dir = open_dir(request.recipe, "recipe directory")?;
     let inputs = read_inputs(&dir, request.options)?;
+    let https = inputs.recipe.sources.iter().any(|s| matches!(&s.origin, Origin::Url(url) if url.is_https()));
+    match (https, request.source_anchors.is_some()) {
+        (true, false) => return Err(fail("https:// sources require --ca FILE (trusted PEM certificates)".to_string())),
+        (false, true) => return Err(fail("--ca FILE requires an https:// source in package.toml".to_string())),
+        _ => {}
+    }
     let public = public_key(request.sign_key)?;
     let mut local = BTreeMap::new();
     for (i, s) in inputs.recipe.sources.iter().enumerate() {
@@ -677,7 +686,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     let work_fd = builds.mkdir_mode(&name, 0o700)?;
     let work = Work { parent: builds.dir(".")?, name: name.clone() };
     let base = format!("{}/build/{}", state, name);
-    let remote = fetch(&inputs, &work_fd)?;
+    let remote = fetch(&inputs, &work_fd, request)?;
     // The script, alone in a read-only directory.
     let recipe_dir = work_fd.mkdir_mode("recipe", 0o700)?;
     recipe_dir.write_new_mode(&inputs.recipe.script, &inputs.script, 0o500)?;

@@ -237,7 +237,7 @@ impl fmt::Display for Error {
             Self::MissingLocation => f.write_str("redirect without a single Location"),
             Self::TooManyRedirects => f.write_str("too many redirects"),
             Self::RedirectLoop => f.write_str("redirect loop"),
-            Self::RedirectOrigin => f.write_str("refused a repository redirect to an unconfigured origin"),
+            Self::RedirectOrigin => f.write_str("refused a redirect to an unconfigured origin"),
             Self::TooLarge => f.write_str("file larger than allowed"),
             Self::BadContentRange => f.write_str("invalid Content-Range"),
             Self::UnexpectedPartial => f.write_str("partial content that was not requested"),

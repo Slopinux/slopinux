@@ -42,8 +42,8 @@ per-attempt download limits as the only settings; #12 part 5 adds `spam doctor` 
 `spam env shell` (D-136); #12 part 6 adds `spam completion` with a Slopsh completion
 hook and supported metapackages (D-137); #12 part 7 adds `spam cache clean`
 (D-138). `spam install --build NAME` and `install NAME --build`/`--binary` are
-unfinished (how a repository carries a recipe is an owners' question in D-139), and
-so are `https://` recipe sources (D-133); named groups are postponed (D-137). The
+unfinished (how a repository carries a recipe is an owners' question in D-139).
+HTTPS recipe sources use `build --ca FILE` (D-133); named groups are postponed (D-137). The
 rest remains. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
@@ -944,7 +944,7 @@ build = ["cc", "libz@>=1.2"]  # NAME or NAME@CONSTRAINT, from the scope's reposi
 optional = []
 
 [[source]]                # or one [source] table; 1 to 16 sources
-url = "http://example.com/xyz-1.2.3.tar.gz"  # or: file = "xyz-1.2.3.tar.gz" in sources/
+url = "https://example.com/xyz-1.2.3.tar.gz"  # or: file = "xyz-1.2.3.tar.gz" in sources/
 sha256 = "64 lowercase hex digits"
 patches = ["fix-build.patch"]  # file names in patches/, applied in this order
 
@@ -956,15 +956,28 @@ GREETING = "hello"
 ```
 
 Refused: any other top-level table or key (also `[local-build]`, which SPAM writes);
-unknown keys in a source or in `[build]`; `https://` sources (no option names their CA
-certificates yet; D-133) and other schemes; source file names other than `*.tar` and `*.tar.gz` (letters, digits,
+unknown keys in a source or in `[build]`; schemes other than HTTP and HTTPS;
+source file names other than `*.tar` and `*.tar.gz` (letters, digits,
 `. _ + -`); a source without `sha256`; the same URL, file, checksum or patch twice;
 more than 64 patches; option names other than `[A-Z][A-Z0-9_]*` (at most 64 bytes)
 and values other than printable ASCII (at most 256 bytes); more than 64 options;
 `package.toml` over 64 KiB, a script over 1 MiB, a patch over 4 MiB; symbolic links
 for any file or directory SPAM reads.
 
-**`spam build DIR --sign-key FILE`** `[--option NAME=VALUE]... [--output DIR]
+For recipes with HTTPS sources, supply `--ca FILE` even on a cache hit:
+
+```sh
+spam build ./xyz --sign-key ~/keys/build --ca ~/keys/source-ca.pem
+```
+
+The PEM file follows the `repo add --ca` rules, applies only to source
+downloads for this invocation and is required exactly when a recipe uses
+HTTPS. Dependency repositories retain their own CA settings. With `--ca`,
+each remote source may redirect only within its original scheme, host and
+port. Use the final archive URL for a CDN. SHA-256 remains mandatory.
+Skipped certificates appear in `source_ca_warnings` in successful JSON output.
+
+**`spam build DIR --sign-key FILE`** `[--ca FILE] [--option NAME=VALUE]... [--output DIR]
 [--no-cache] [--time-limit SECONDS] [--install [--profile NAME]] [--json]`, as an
 ordinary user only (user or group ID 0, also as a supplementary group, is refused
 before anything is read). In order:
@@ -984,7 +997,7 @@ before anything is read). In order:
 4. The chosen dependency archives are fetched (package cache, local repository or
    HTTP), checked against their signed entries, kept in the package cache and
    unpacked into the store; then the scope lock is released.
-5. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
+5. A private build directory `STATE/build/build-RANDOM` (0700) is created; HTTP and HTTPS
    sources are downloaded into it (at most 4 at once, each at most 320 MiB; each
    attempt has the per-attempt download limits in effect, by default up to an hour
    and configurable with `spam config`, D-132; `--time-limit` does not count this
@@ -2226,7 +2239,8 @@ redirect before DNS or connection. The scheme, host and effective port must
 match the repository or one of its configured mirrors, even for loopback or
 private addresses. Paths may change. Configure a CDN as a mirror before
 redirecting to it. An unconfigured origin fails that mirror only. The generic
-HTTP library and local recipe sources have no repository allowlist.
+HTTP library and HTTP-only recipes have no repository allowlist. With
+`build --ca`, each source is limited to its own origin.
 
 **What success means.** The sink never exceeds the size bound. A `Content-Length`
 body succeeds only when complete; a chunked body only after its last chunk; a 206

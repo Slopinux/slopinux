@@ -2982,9 +2982,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `stage8-11-build`): dependencies from an `https://` repository added with `repo
   add --ca FILE` (a loopback TLS 1.3 server whose CA and certificate for 127.0.0.1
   the suite makes with `openssl`): built, handshakes seen, the dependency and its
-  runtime dependency in the store and in the answer; and the `https://` source
-  refusal names its real reason (no option names CA certificates). 2,278 checks as
-  uid 1000 (2026-12-12; the root branch was not rerun).
+  runtime dependency in the store and in the answer. The source tests now use
+  a separate TLS server: explicit source CA, malformed or missing CA before
+  connection, unrelated CA, downgrade and cross-port refusal, digest mismatch
+  before the runner, same-origin redirect and packaged output. A local-only
+  recipe refuses an unused CA.
 - `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
   `spam package` of a dependency (`greeter`) and of its runtime dependency
   (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo

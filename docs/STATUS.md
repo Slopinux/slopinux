@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM HTTPS recipe sources (2026-12-20, D-133 option a, stacked on #426).**
+`spam build DIR --ca FILE --sign-key FILE` uses explicit source trust and
+same-origin redirects. Local PASS: `spam-unit-run` (7,480 checks),
+`spam-build-run` (2,412 checks, non-root, loopback TLS and stand-in runner),
+`run-test-spam-build` (62 checks in QEMU), `decisions-check`. Recipe
+distribution and `install --build NAME` are still open (D-139).
+
 **SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
 Before the fix a redirect to an unconfigured loopback port succeeded. Check
 scheme, host and effective port on every hop against this repository's own

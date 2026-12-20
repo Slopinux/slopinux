@@ -446,7 +446,7 @@ def refusals():
             assert old in t, (old, t)
             p.write_text(t.replace(old, new))
         return f
-    case("https", "https:// sources are refused: spam build has no option yet to name the CA certificates that verify them (SPAM ships none, D-094)", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
+    case("https", "https:// sources require --ca FILE", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
     case("build-deps", "this scope has no repository configured", build_deps='"cc"')
     case("two-archs", "exactly one entry", arch='"x86_64", "aarch64"')
     case("local-build", "[local-build] is written by spam build", extra='\n[local-build]\ntarget = "x86_64"\n')
@@ -1293,6 +1293,49 @@ def https_dependencies(repo):
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain(certs / "server.pem", certs / "server.key")
     ctx.set_alpn_protocols(["http/1.1"])
+    # Source trust is supplied by the user, independently of any repository.
+    openssl("genpkey", *ec, "-out", "other.key")
+    openssl("req", "-new", "-key", "other.key", "-subj", "/CN=other CA", "-out", "other.csr")
+    openssl("x509", "-req", "-sha256", "-in", "other.csr", "-key", "other.key", "-days", "30",
+            "-extfile", "ca.ext", "-out", "other.pem")
+    source = httpfixture.RepoServer(served, tls=ctx)
+    try:
+        data = tar_bytes("secure-1", {"fake-install": b"file verified.txt 644 verified\n"}, gz=True)
+        path = "/secure.tar.gz"
+        _, r, out = recipe("source-https", [("url", "secure.tar.gz", data, [], source.url + path)])
+        cmd = ["build", r, "--sign-key", key, "--output", out, "--no-cache"]
+        ca = ["--ca", certs / "ca.pem"]
+        for args, why in [([], "require --ca"), (["--ca", key], "CA file")]:
+            res = spam(cmd + args, status=1)
+            check(why in err(res) and source.accepted == 0, f"source CA before connection: {err(res)}")
+        res = spam(cmd + ["--ca", certs / "other.pem"], status=1)
+        check("downloading" in err(res) and not source.paths() and "stand-in:" not in err(res), f"wrong source CA: {err(res)}")
+        other = httpfixture.RepoServer(served, tls=ctx)
+        try:
+            source.rule(path, "redirect", other.url + path, times=1)
+            res = spam(cmd + ca, status=1)
+            check("unconfigured origin" in err(res) and other.accepted == 0, f"source cross-origin redirect: {err(res)}")
+        finally:
+            other.stop()
+        source.rule(path, "redirect", base_url + path, times=1)
+        res = spam(cmd + ca, status=1)
+        check("https:// to http://" in err(res) and "stand-in:" not in err(res), f"source downgrade: {err(res)}")
+        (served / "secure.tar.gz").write_bytes(data + b"x")
+        res = spam(cmd + ca, status=1)
+        check("SHA-256" in err(res) and "stand-in:" not in err(res), f"source digest: {err(res)}")
+        nothing_left(out, "refused TLS sources")
+        (served / "secure.tar.gz").write_bytes(data)
+        source.rule(path, "redirect", "/same-origin.tar.gz", times=1)
+        source.rule("/same-origin.tar.gz", "serve", "secure.tar.gz", times=1)
+        res = spam(cmd + ca + ["--json"])
+        check(json.loads(res.stdout)["source_ca_warnings"] == [], "source CA without warnings")
+        files = read_slpkg(out / "hello-1.0-x86_64.slpkg")[1]
+        check(files["verified.txt"][2] == b"verified\n" and source.paths()[-1] == "/same-origin.tar.gz", "source downloaded and packaged over TLS")
+        _, local, dest = recipe("local-ca", [("file", "local.tar.gz", data, [], None)])
+        res = spam(["build", local, "--sign-key", key, "--output", dest, *ca], status=1)
+        check("requires an https:// source" in err(res), "unused source CA refused")
+    finally:
+        source.stop()
     tls = httpfixture.RepoServer(repo.dir.parent, tls=ctx)
     try:
         st = fresh("deps-https") / "state"
