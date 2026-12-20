@@ -4607,11 +4607,11 @@ With 14a to 14e in `main`, 14f at `02f61e34` (the classes of nested packed membe
 | `slopas-diff` | PASS: 718 of 718 objects the same, 890,796 instructions |
 | `slopld-diff` | PASS: 79 links, 78 with a `PT_TLS`, 26 runs identical; slopld 353,611 relocations exact, 20,248,010 bytes |
 
-**Run times of `libc-test` (time limit: the owners' decision, nothing changed).** CI on
-`e5a650c1` failed `slopcc-libc-test` with `slopcc-debug limited exited 124`: the run under
+**Run times and limits of `slopcc-libc-test`.** CI on
+`e5a650c1` failed it with `slopcc-debug limited exited 124`: the run under
 `ulimit -v 32768` was killed at the 60 s that `limit_for_tag` in
-`scripts/tests/libc-test.sh` gives every tag without an entry of its own. The slopcc build
-has two tags, `slopcc` and `slopcc-debug`, and neither has an entry. Measured with the
+`scripts/tests/libc-test.sh` gives every tag without an entry of its own, and neither tag
+of the slopcc build, `slopcc` and `slopcc-debug`, had one. Measured with the
 script's own commands in the test VM of D-070 (`qemu-system-x86_64` with TCG, 2 CPUs, 1 GB,
 other containers running); every run passed:
 
@@ -4622,9 +4622,18 @@ other containers running); every run passed:
 | debug, no arguments | 13.8 s | 172.4 s |
 | debug, limited | 51.2, 46.0, 38.9 s | 666.7, 625.0 s |
 
-The rule of D-081 (4 × the slowest run, rounded up to 30 s, at least 60 s) gives 120 s for
-`slopcc` and 2,670 s for `slopcc-debug`. GCC's `debug` keeps its 360 s (D-191 measured 86 s
-at the slowest).
+The rule of D-081 and D-191 (4 × the slowest run, rounded up to 30 s, at least 60 s) gives
+`slopcc` 120 s (117.2) and `slopcc-debug` 2,670 s (2,666.8); both are in `limit_for_tag`
+since 2026-12-20 (D-145), and `make libc-test-limits` pins them. GCC's limits are
+unchanged (`debug` 360 s: D-191 measured 86 s at the slowest).
+
+What this costs on CI: no run there has finished with the new limits yet. With the
+memory-limited `slopcc-debug` run killed at 60 s, `slopcc-libc-test` took 163 to 220 s in
+five of the six `make check` jobs of `e5a650c1`, `873de1d0` and `281ae914`, and 272 s in the sixth, where all four
+long `slopcc-debug` runs were killed; GCC's four builds took 99 to 193 s in the same jobs. In
+the VM the memory-limited run takes 3.9 times the plain one, so the whole suite should
+take 4 to 8 minutes on CI (an estimate), beside other suites of a `make check` job of 35
+to 37 minutes. A hung `slopcc-debug` run is reported only after 44.5 minutes.
 
 ### Results with `main` at `08d0a4d1` (2026-12-20)
 
@@ -4634,7 +4643,7 @@ and every suite of the table above gives the same result and counts, as does
 `sloparc-test` (133 checks). slopas and slopld refuse nothing of the merged output: 718 of
 718 inputs of `slopas-diff`, every `slopcc -c` of the 393 runs and all 79 links. CI on
 `873de1d0` (run 50561838554, the same code) passed `make run-tests` and every suite of `make
-check` but `slopcc-libc-test`, whose only failure is the 60 s limit of `slopcc-debug
+check` but `slopcc-libc-test`, whose only failure was the 60 s limit of `slopcc-debug
 limited` (above).
 
 ### Results (2026-12-13)
@@ -4767,8 +4776,7 @@ Local results, dev container, on the head after the merge of 14f's review round:
   was a `rep movsb` with a count of 8 inside about 43 instructions per word; 14f's
   review round made constant-size copies up to 16 bytes plain loads and stores (D-144
   choice 15), and it is now 2.3 times GCC `-O0`'s. The CI margin before that change was
-  34 s of 60 s for the QEMU boot of the debug build; it has not been measured on CI
-  since (an open point, D-145).
+  34 s of 60 s for the QEMU boot of the debug build, and 9 to 30 s since (D-145 O2).
 - **An intermittent failure of the environment:** in 2 of the 9 debug-allocator runs
   timed for this round under `qemu-x86_64` (and once in the reviewer's five), three
   `getcwd` checks
