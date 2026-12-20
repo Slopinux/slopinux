@@ -973,7 +973,29 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/tests/slopcrypto-branches-slopcc.txt` (`SLOPCRYPTO_BRANCH_LIST`): for each
   function the number of conditional jumps, their instructions and their reviewed
   conditions. It is a review of the jumps in today's output, not a statement about timing
-  (D-149 choice 4).
+  (D-149 choice 4). Six suites have longer time limits than on GCC's builds, because
+  slopcc's code is not optimised (D-081's rule on the D-070 host, per build as in D-191;
+  D-149 question C). `NAME=N` (command line or environment) overrides each:
+
+  | Limit | GCC's builds | Slowest on the D-070 host with slopcc | slopcc's build |
+  |---|---|---|---|
+  | `JOURNAL_FUZZ_TIMEOUT` (one run) | 90 s | 142.6 s | 600 s |
+  | `SLOPCRYPTO_TEST_TIMEOUT` (one run) | 120 s | 296.9 s | 1,200 s |
+  | `SLOPUSER_TEST_STEP_LIMIT` (one password hash) | 15 s | 81.6 s | 330 s |
+  | `PASSWD_TEST_STEP_LIMIT` (one password hash) | 15 s | 81.7 s | 330 s |
+  | `PASSWD_TEST_STOP_LIMIT` (two, until `passwd` stops under the lock) | 20 s | 125.8 s | 505 s |
+  | `SLOPLOG_TEST_POLL_LIMIT` (a poll for a record) | 10 s | 4.0 s | 20 s |
+  | `SLOPLOG_TEST_QUERY_LIMIT` (one `sloplog`) | 5 s | 1.32 s | 10 s |
+  | `SLOPSH_TEST_RUN_LIMIT` (one run of the shell) | 5 s | 3.73 s | 15 s |
+
+- `make component-limits-test` (part of `make check`; Stage 8 #14j) — pins that table. From
+  make's database: each `*-slopcc` target passes its limits, with the override, and no
+  target of GCC's builds passes one. Then each script runs with stand-ins for `timeout`,
+  `sleep`, `python3` and the programs that only write down what they are given: with its
+  defaults and with other limits, every limited step must get the right one (the two
+  suites in Python are loaded, not run, and their limited functions called). A limit of
+  `0`, `-5`, `1.5` or `abc` is refused (not checked for the older `JOURNAL_FUZZ_TIMEOUT`).
+  Against the scripts and the Makefile before the change 46 of its 74 checks fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -4088,7 +4110,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it, each with a `suite-time:` line (D-149 choice 1); four suites can exceed their time limits on a slow runner (D-149 open question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `build/slop-run/reports/` and `logs/`) |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it, each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `build/slop-run/reports/` and `logs/`) |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
