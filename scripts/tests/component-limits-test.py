@@ -81,6 +81,8 @@ sleep() { echo "poll ${tries:-0}" >>"$LIMITS_SEEN"; [ -z "${!:-}" ] || wait "$!"
 python3() {
     # The blocked-stderr probe takes BIN, ETC and the per-hash limit, not a ready file.
     case "$2" in */bin/passwd-test) echo "diagnostic $4" >>"$LIMITS_SEEN"; return;; esac
+    # The signal-mask probe takes just the stopped child's PID.
+    if [ "$#" -eq 2 ]; then echo "signal-mask" >>"$LIMITS_SEEN"; return; fi
     command sleep 0.2
     [ "$#" -ne 5 ] || echo "holder $5" >>"$LIMITS_SEEN"
     : >"$3"
@@ -167,16 +169,17 @@ def expected(suite, limits, state=""):
         # 0.5 s: the step that must still be waiting when it is stopped.
         return {f"timeout {limits[0]}": 2, "timeout 0.5": 1, f"holder {4 * limits[0]}": 1}
     step, stop = limits
-    # Three initial prompts, a post-verification prompt and the full-pipe probe.
+    # Three initial prompts, a post-verification prompt and both full-pipe cases.
     seen = {f"holder {4 * step}": 3, "200 polls": 3, f"{20 * step} polls": 1,
-            f"diagnostic {step}": 1}
+            f"diagnostic {step}": 2}
     if state == "T":
         # Another edit at the prompt, with a busy lock, after staging and after rename.
         seen[f"timeout {step}"] = 4
+        seen["signal-mask"] = 1
     else:
-        # One prompt stop plus the kill and continue cases at both locked stages.
+        # Prompt, attempt charge, and kill/continue at both locked stages.
         seen[f"timeout {step}"] = 1
-        seen[f"{20 * stop} polls"] = 5
+        seen[f"{20 * stop} polls"] = 6
     return seen
 
 
