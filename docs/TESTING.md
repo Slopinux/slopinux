@@ -1129,7 +1129,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`scripts/count-insns.sh` with the plugin `scripts/qemu-insn-count.c`) on a probe of
   known count, status passthrough, errors and determinism, and a bound on the work of
   liveness (a 2,000-block backward jump chain: `-O1` under 4 times `-O0`'s
-  instructions). `slopcc-opt-gain`
+  instructions); a wrapper emulator (`QEMU_USER`) runs every counted phase of the test
+  and of `opt_gain.py`'s compile and assemble runs, and is not passed to the guest.
+  `slopcc-opt-gain`
   (`tests/slopcc/opt_gain.py`): criterion 12.6 on the two stage-2 builds of
   `make slopcc-stage2`; fails if the `-O1` build does not execute at least 2 times
   fewer instructions on the workload or its slopcc `.text` is not at least 25% smaller,
