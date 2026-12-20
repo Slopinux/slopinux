@@ -122,7 +122,11 @@ With FUZZ_OPT_DIFF=1 (make slopcc-codegen-fuzz-opt, 14l, README §18) the oracle
 slopcc itself: each unit is built by slopcc without optimisation and by slopcc -O1 (and
 slopcc-ubsan -O1, which must give the same text), and the two programs must print the
 same lines and exit with the same status; GCC is not involved, so a program on which
-GCC -O2 is known to differ (KNOWN_GCC_O2) is compared like every other.
+GCC -O2 is known to differ (KNOWN_GCC_O2) is compared like every other. The programs have
+the same three sections, so also thread-local and _Atomic objects and the __atomic_*
+builtins; besides their results, optkeep.py compares the two assembly texts (the locked
+instructions and what stands outside functions) and the two IR dumps (every access with an
+order, volatile access, store, call and trap).
 """
 
 import concurrent.futures
@@ -138,6 +142,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import optkeep  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
@@ -1618,6 +1623,14 @@ def build_unit_opt_diff(seed, first, count):
                                              se.decode("utf-8", "replace")), lines, []
     if open(base + ".O1.s", "rb").read() != open(base + ".O1u.s", "rb").read():
         return "slopcc -O1 and slopcc-ubsan -O1 give different assembly", lines, []
+    texts = [open("%s.%s.s" % (base, tag)).read() for tag in ("O0", "O1")]
+    touched = optkeep.asm(*texts)
+    if not touched:
+        dumps = [run([SLOPCC, "--dump-ir"] + opts + inc + [src])[1].decode()
+                 for opts in ([], ["-O1"])]
+        touched = optkeep.ir(*dumps)
+    if touched:
+        return "-O1 changes what it may not:\n" + "\n".join(touched[:5]), lines, []
     outs = []
     for tag in ("O0", "O1"):
         rc, so, se = run([AS, "--64", "-o", "%s.%s.o" % (base, tag), "%s.%s.s" % (base, tag)])
