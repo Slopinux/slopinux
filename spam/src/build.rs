@@ -21,6 +21,7 @@ use crate::keyfile;
 use crate::package;
 use crate::patch;
 use crate::recipe::{self, CacheInput, Origin, Recipe};
+use crate::recipe_archive;
 use crate::sandbox::{self, Bind, Limits, Outcome, Spec};
 use crate::store::{self, Hook};
 use crate::tar;
@@ -198,6 +199,10 @@ fn signing_key_error(path: &str, e: Error) -> Error {
 /// `.pub` and mode 0600 from being accepted as a seed; that legacy rule is the
 /// owners' open question in D-146.
 fn read_seed(path: &str) -> Result<[u8; 32]> {
+    read_seed_checked(path, None)
+}
+
+fn read_seed_checked(path: &str, inputs: Option<&[[u8; 32]]>) -> Result<[u8; 32]> {
     if path.ends_with(".pub") {
         return Err(Error::Invalid(
             "the signing key file is named like a public key (.pub); a public key cannot sign a package (use the 97-byte private key file from spam key generate)",
@@ -211,6 +216,10 @@ fn read_seed(path: &str) -> Result<[u8; 32]> {
         other => signing_key_error(path, other),
     })?);
     let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| signing_key_error(path, e))?;
+    if inputs.is_some_and(|files| files.contains(&package::sha256(&raw))) {
+        fs::wipe(&mut raw);
+        return Err(Error::Invalid("the recipe includes the signing key"));
+    }
     if raw == keyfile::PRIVATE_HEADER {
         fs::wipe(&mut raw);
         return Err(Error::Invalid(
@@ -738,6 +747,56 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
         }
     }
     finish(&bytes, false)
+}
+
+impl From<recipe_archive::Error> for Error {
+    fn from(error: recipe_archive::Error) -> Self {
+        use recipe_archive::Error::*;
+        Self::Invalid(match error {
+            Limit => "recipe archive exceeds its size limit",
+            Format => "invalid recipe archive framing",
+            Manifest => "invalid recipe manifest, reserved script name or repeated local source",
+            Source => "local recipe source SHA-256 differs from package.toml",
+            Signature => "recipe archive signature failed",
+            Target => "recipe archive differs from its signed target",
+        })
+    }
+}
+
+pub fn package_recipe(path: &str, output: &str, sign_key: &str, hook: Hook) -> Result<Built> {
+    refuse_root("package")?;
+    let dir = open_dir(path, "recipe directory")?;
+    let out = open_dir(output, "output directory")?;
+    let manifest = read_in(&dir, "package.toml", recipe::MAX_RECIPE, "package.toml")?;
+    let recipe = Recipe::parse(&manifest).map_err(|e| fail(e.message()))?;
+    build_deps::requirements(&recipe)?;
+    let mut inputs = alloc::vec![package::sha256(&manifest)];
+    let prepared = recipe_archive::prepare(&manifest, |file, limit| -> Result<_> {
+        let parent = file.directory.map(|d| dir.dir(d)).transpose()?;
+        let data = read_in(parent.as_ref().unwrap_or(&dir), file.name, limit, file.name)?;
+        if data.len() <= SIGNING_KEY_MAX {
+            inputs.push(package::sha256(&data));
+        }
+        Ok(data)
+    })?;
+    let mut seed = read_seed_checked(sign_key, Some(&inputs))?;
+    let public = package::public_key(&seed);
+    let bytes = prepared.sign(&seed);
+    wipe_seed(&mut seed);
+    recipe_archive::verify(&bytes, &[public])?;
+    let sha256 = hex(&package::sha256(&bytes));
+    let file = format!("{}.slrecipe", sha256);
+    publish(&out, &file, &bytes, hook, "package-output")?;
+    Ok(Built {
+        path: format!("{}/{}", output.trim_end_matches('/'), file),
+        name: recipe.name,
+        version: recipe.version,
+        architecture: recipe.target,
+        sha256,
+        cached: false,
+        public_key: public,
+        dependencies: Vec::new(),
+    })
 }
 
 /// `spam package DIR`: `DIR/package.toml` (package metadata; no `[local-build]`)

@@ -244,7 +244,71 @@ fn cache(c: &mut Checks) {
     c.check(with(&[one, near]) != with(&pair), "cache key: one bit of a dependency digest changes the key");
 }
 
+fn archives(c: &mut Checks) {
+    use spam::{package, recipe_archive::{prepare, verify, verify_target, Error as ArchiveError}, repo_metadata::{hex, RecipeTarget}};
+    let data = b"example source";
+    let manifest = recipe(&format!("{}{}", SOURCE, BUILD)).replace(SHA, &hex(&package::sha256(data)));
+    let seed = [12; 32];
+    let key = package::public_key(&seed);
+    let wrong = package::public_key(&[13; 32]);
+    let make = || prepare::<ArchiveError>(manifest.as_bytes(), |file, _| {
+        Ok(if file.directory.is_some() { data.to_vec() } else { b"echo hi".to_vec() })
+    }).unwrap().sign(&seed);
+    let bytes = make();
+    c.check(bytes == make(), "slrecipe: deterministic signing");
+    let mut target = RecipeTarget {
+        name: "hello".to_string(), version: "1.2.3".to_string(), architecture: "x86_64".to_string(),
+        length: bytes.len() as u64, sha256: package::sha256(&bytes), keys: alloc::vec![wrong, key],
+    };
+    let checked = verify_target(&bytes, &target).unwrap();
+    c.check(checked.files.len() == 3 && checked.files[0].1 == manifest.as_bytes()
+        && checked.files[1].0 == "build.sh" && checked.files[1].1 == b"echo hi"
+        && checked.files[2].0 == "sources/hello-1.2.3.tar.gz" && checked.files[2].1 == data,
+        "slrecipe: exact inputs, second trusted key");
+    target.version.push_str("+other");
+    c.check(matches!(verify_target(&bytes, &target), Err(ArchiveError::Target)), "slrecipe: exact target identity");
+    target.version = "1.2.3".to_string();
+    target.sha256[0] ^= 1;
+    c.check(matches!(verify_target(&bytes, &target), Err(ArchiveError::Target)), "slrecipe: wrong target digest");
+    c.check(matches!(verify(&bytes, &[wrong]), Err(ArchiveError::Signature)), "slrecipe: wrong publisher");
+    c.check(verify(&bytes, &[]).is_err(), "slrecipe: no trust anchors");
+    for i in [0, 5, 8, 12, bytes.len() - 65, bytes.len() - 1] {
+        let mut changed = bytes.clone();
+        changed[i] ^= 1;
+        c.check(verify(&changed, &[key]).is_err(), "slrecipe: tampering refused");
+        c.check(verify(&bytes[..i], &[key]).is_err(), "slrecipe: truncation refused");
+    }
+    // A trusted publisher can still produce malformed frames.
+    let resign = |mut body: Vec<u8>| {
+        let mut msg = b"Slopinux .slrecipe v1\0".to_vec();
+        msg.extend_from_slice(&package::sha256(&body));
+        let mut signature = [0; 64];
+        // SAFETY: fixed-size key and signature, valid message slice.
+        unsafe {
+            sloplibc::ffi::slop_ed25519_sign(seed.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_mut_ptr());
+        }
+        body.extend_from_slice(&signature);
+        body
+    };
+    let body = &bytes[..bytes.len() - 64];
+    let mut huge = body.to_vec();
+    huge[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    c.check(matches!(verify(&resign(huge), &[key]), Err(ArchiveError::Format)), "slrecipe: signed oversized frame");
+    let mut trailing = body.to_vec();
+    trailing.extend_from_slice(&[0; 4]);
+    c.check(matches!(verify(&resign(trailing), &[key]), Err(ArchiveError::Format)), "slrecipe: signed extra frame");
+    let mut changed = body.to_vec();
+    changed[body.len() - 1] ^= 1;
+    c.check(matches!(verify(&resign(changed), &[key]), Err(ArchiveError::Source)), "slrecipe: signed source mismatch");
+    let mut extra = bytes;
+    extra.push(0);
+    c.check(verify(&extra, &[key]).is_err(), "slrecipe: trailing data refused");
+    c.check(matches!(prepare::<ArchiveError>(manifest.as_bytes(), |_, _| Ok(Vec::new())),
+        Err(ArchiveError::Source)), "slrecipe: mismatched local digest refused before signing");
+}
+
 pub fn run(c: &mut Checks) {
+    archives(c);
     valid(c);
     refused(c);
     options(c);

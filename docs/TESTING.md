@@ -2985,6 +2985,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   runtime dependency in the store and in the answer; and the `https://` source
   refusal names its real reason (no option names CA certificates). 2,278 checks as
   uid 1000 (2026-12-12; the root branch was not rerun).
+- `make spam-unit-run` covers `.slrecipe` signature, target binding, framing
+  and local source checks. `make spam-build-run` exercises `package --recipe`
+  as an ordinary user, including reproducibility, declared inputs, an
+  unreachable remote URL, a script symlink, accidental inclusion of the
+  signing key and a changed local source.
 - `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
   `spam package` of a dependency (`greeter`) and of its runtime dependency
   (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo

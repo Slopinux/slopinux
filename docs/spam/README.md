@@ -1259,7 +1259,30 @@ errors. Every document has:
   the same repository, name, exact version text and compatible architecture.
   Recipe-only names remain unsupported for binary installation. The existing
   publisher preserves recipe entries and refuses changes to them in pending
-  releases. Archive creation, publication and source installation are separate work.
+  releases. Publication and source installation are separate work.
+
+  **Creating a recipe archive** (proposed D-139 format 1):
+
+  ```sh
+  spam package ./hello --recipe --sign-key ~/keys/publisher --output ./out --json
+  ```
+
+  Run as an ordinary user. Keep secrets outside the recipe directory and
+  review all declared inputs before signing. `out` must already exist.
+  The result is `<sha256>.slrecipe` (`recipe` in JSON). The command neither
+  executes the script nor contacts source servers. Local sources must match
+  their declared SHA-256. Ordinary `spam package` still packages `payload/`.
+
+  Wire format, at most 128 MiB including the signature:
+  `SLREC\x01\r\n`, then frames (little-endian u32 length followed by that
+  many raw bytes), then a 64-byte Ed25519 signature. The frames are
+  `package.toml`, the build script, then for each source in declaration order
+  its patches in order (first occurrence only), followed by its archive if
+  local. Local filenames cannot repeat. Script names `package.toml`, `sources`
+  and `patches` are reserved. There is no separate path index. Sign the bytes
+  `Slopinux .slrecipe v1\0` followed by the raw SHA-256 of everything preceding
+  the signature. Verification against a signed reference checks length, hash,
+  allowed publisher, framing, local digests and exact package identity.
 
   Unversioned recipe placeholders, future recipe formats and unknown kinds
   (the kind must be a string under the package-name

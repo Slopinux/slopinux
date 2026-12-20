@@ -420,7 +420,7 @@ fn building(c: &mut Checks) {
         "completion: --install as --output's value does not offer --profile",
     );
     c.check(
-        offered(&["package", "/r"], "--") == list(&["--json", "--output", "--sign-key", "--verbose"]),
+        offered(&["package", "/r"], "--") == list(&["--json", "--output", "--recipe", "--sign-key", "--verbose"]),
         "completion: package options (no scope, root or profile)",
     );
     for option in ["--sign-key", "--output", "--option", "--time-limit"] {

@@ -7000,6 +7000,15 @@ from #426 and this branch installed and verified the paired binary; only
 the new client returned the recipe. No recipe archive publication or build
 by repository name yet.
 
+**SPAM recipe archives (2026-12-20, D-139 proposal, stacked on #429).**
+`spam package DIR --recipe --sign-key FILE` produces a signed `.slrecipe`.
+The library verifies it against a recipe target. Local PASS: `spam-unit-run`
+(7,501), `spam-build-run` (2,408, ordinary user), QEMU `run-test-spam-build`
+(62 existing regression checks), `clippy-spam-library`, `clippy-spam-unit`,
+`decisions-check`. Also checked a CLI archive's frames in Python and its
+signature with OpenSSL. Full check and run-tests left to CI. Repository
+publication, fetching and building by name remain open.
+
 ## In progress
 
 | Agent / model | Since | Task |

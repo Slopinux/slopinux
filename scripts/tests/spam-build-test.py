@@ -249,6 +249,7 @@ def usage():
     cases = [
         (["build", r], "build needs --sign-key FILE"),
         (["package", r], "package needs --sign-key FILE"),
+        (["build", r, "--recipe", "--sign-key", key], "--recipe requires package"),
         (["build", r, "--sign-key", key, "--key", key], "--key is only valid for local install"),
         (["list", "--sign-key", key], "--sign-key and --output require build or package"),
         (["list", "--no-cache"], "--option, --no-cache, --install and --time-limit require build"),
@@ -762,6 +763,40 @@ def install():
     res = subprocess.run([str(fixture), "build", str(r), "--sign-key", str(key), "--output", str(o2), "--install", "--profile", "dev", "--root", str(istate)],
                          env=env, capture_output=True)
     check(res.returncode == 0 and (istate / "profiles/dev/current/tree/bin/built").exists(), f"install: --profile {res.stderr}")
+
+
+def package_recipe():
+    data = tar_bytes("hello", SRC)
+    _, r, out = recipe("package-recipe", [
+        ("file", "hello.tar", data, ["fix.patch"], None),
+        ("url", "remote.tar", b"remote bytes", [], "http://127.0.0.1:1/remote.tar"),
+    ], patches={"fix.patch": "patch data\n"})
+    (r / "irrelevant").write_bytes(b"private unrelated file")
+    cmd = ["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"]
+    def pack(status=0):
+        return spam(cmd, root_state=False, status=status)
+    result = json.loads(pack().stdout)
+    path = Path(result["recipe"])
+    raw = path.read_bytes()
+    check(path == out / (hashlib.sha256(raw).hexdigest() + ".slrecipe"), "recipe: content-addressed output")
+    check(raw.startswith(b"SLREC\x01\r\n") and b"private unrelated file" not in raw
+          and b"remote bytes" not in raw and b"patch data\n" in raw and data in raw, "recipe: declared local inputs only")
+    pack(1)
+    check(path.read_bytes() == raw, "recipe: refuses existing output")
+    path.unlink()
+    pack()
+    check(path.read_bytes() == raw, "recipe: repeatable bytes")
+    path.unlink()
+    script = r / "build.sh"
+    script.write_bytes(key.read_bytes())
+    check("signing key" in err(pack(1)), "recipe: refuses signing key among inputs")
+    script.unlink()
+    script.symlink_to(key)
+    check("symbolic link" in err(pack(1)), "recipe: refuses script symlink")
+    script.unlink()
+    script.write_text("exit 99\n")
+    (r / "sources/hello.tar").write_bytes(b"changed")
+    check("SHA-256" in err(pack(1)) and not list(out.iterdir()), "recipe: checks source digest before output")
 
 
 def package_cmd():
@@ -1662,6 +1697,7 @@ else:
     key_changed()
     install()
     package_cmd()
+    package_recipe()
     faults()
     main_repo = dependencies()
     dependency_limits(main_repo)

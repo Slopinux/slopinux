@@ -62,7 +62,7 @@ Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERS
 Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
 Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.
 Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-cache]
-       [--time-limit SECONDS] [--install [--profile NAME]]; package DIR --sign-key FILE [--output DIR].
+       [--time-limit SECONDS] [--install [--profile NAME]]; package DIR [--recipe] --sign-key FILE [--output DIR].
 build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
 package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
 private Ed25519 seed (32 raw bytes, 64 lowercase hex digits, or a 97-byte key file from
@@ -110,6 +110,7 @@ struct Options {
     /// `--option NAME=VALUE`, checked, in the order given.
     build_options: Vec<(String, String)>,
     no_cache: bool,
+    recipe: bool,
     install_after: bool,
     time_limit: Option<u32>,
     /// The second operand of `repo add NAME DIRECTORY`.
@@ -146,6 +147,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         output: None,
         build_options: Vec::new(),
         no_cache: false,
+        recipe: false,
         install_after: false,
         time_limit: None,
         extra: None,
@@ -240,6 +242,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 }
                 "--with-optional" => o.optional = true,
                 "--no-cache" => o.no_cache = true,
+                "--recipe" => o.recipe = true,
                 "--install" => o.install_after = true,
                 "--json" => o.json = true,
                 "--dry-run" => o.dry = true,
@@ -401,6 +404,9 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
     }
     let building = o.command == "build";
+    if o.recipe && o.command != "package" {
+        return Err("--recipe requires package".to_string());
+    }
     if !building && o.command != "package" && (o.sign_key.is_some() || o.output.is_some()) {
         return Err("--sign-key and --output require build or package".to_string());
     }
@@ -1285,10 +1291,10 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
     broken.map_or(Ok(()), |m| Err(config::refusal(&m)))
 }
 /// What `spam build` and `spam package` print about the package.
-fn built_answer(b: &build::Built, verb: &str) -> (Vec<(&'static str, Json)>, String) {
+fn built_answer(b: &build::Built, verb: &str, kind: &'static str) -> (Vec<(&'static str, Json)>, String) {
     let mut fields = alloc::vec![
         ("ok", Json::Bool(true)),
-        ("package", text(&b.path)),
+        (kind, text(&b.path)),
         ("name", text(&b.name)),
         ("version", text(&b.version)),
         ("architecture", text(&b.architecture)),
@@ -1352,8 +1358,12 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     let sign_key = o.sign_key.as_deref().unwrap_or("");
     let output_dir = o.output.as_deref().unwrap_or(".");
     if o.command == "package" {
-        let built = build::package_tree(argument, output_dir, sign_key, hook)?;
-        let (fields, human) = built_answer(&built, "packaged");
+        let (built, kind) = if o.recipe {
+            (build::package_recipe(argument, output_dir, sign_key, hook)?, "recipe")
+        } else {
+            (build::package_tree(argument, output_dir, sign_key, hook)?, "package")
+        };
+        let (fields, human) = built_answer(&built, "packaged", kind);
         return output(o, database::object(&fields), &human);
     }
     let target = target(o)?;
@@ -1373,7 +1383,7 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         warnings: !o.json,
     };
     let built = build::build(&request, runner, hook)?;
-    let (mut fields, mut human) = built_answer(&built, "built");
+    let (mut fields, mut human) = built_answer(&built, "built", "package");
     if o.install_after {
         let request = Request::File(built.path.clone());
         let (value, text) = install(o, &target, &request, Some(&built.public_key), hook)?;

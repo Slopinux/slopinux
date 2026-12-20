@@ -3624,6 +3624,15 @@ trust roles or snapshot format. The existing publisher may preserve recipe
 references but cannot add, replace or remove them until archive verification
 is implemented. See README.md, “Recipe references”.
 
+**Archive proposal (2026-12-20, stacked on #429).** `package --recipe`
+creates a deterministic `.slrecipe` using the existing Ed25519 and SHA-256
+implementations with a separate signing domain. Use the checked manifest
+as the sole file list, with length-prefixed raw frames. This avoids
+conflicting paths and a second decompressor; embedded source tarballs
+remain intact. The trade-off is a 128 MiB total limit including local
+sources. The verifier has no filesystem or network access. No change to
+the `.slpkg` reader. Archive creation is independent of repository publication.
+
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
 NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
 read only targets entries of kind `package`, skip entries of any other kind (the

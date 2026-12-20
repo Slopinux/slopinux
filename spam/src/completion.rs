@@ -134,7 +134,7 @@ pub const COMMANDS: &[Command] = &[
         &["--sign-key", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
         Nothing,
     ),
-    command("package", PUBLISHER, &["--sign-key", "--output"], Nothing),
+    command("package", PUBLISHER, &["--sign-key", "--output", "--recipe"], Nothing),
     command("key generate", PUBLISHER, &[], Nothing),
     command("repo create", PUBLISHER, &["--name", "--role-key", "--threshold", "--expires", "--signing-key"], Nothing),
     command("repo publish", PUBLISHER, &["--root-sha256", "--publisher-key", "--expires", "--signing-key"], Nothing),
