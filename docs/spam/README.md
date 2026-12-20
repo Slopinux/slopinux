@@ -41,8 +41,8 @@ upgrade [NAME]` and optional dependencies shown as recommendations; #12 part 3
 per-attempt download limits as the only settings; #12 part 5 adds `spam doctor` and
 `spam env shell` (D-136); #12 part 6 adds `spam completion` with a Slopsh completion
 hook and supported metapackages (D-137); #12 part 7 adds `spam cache clean`
-(D-138). `spam install --build NAME` and `install NAME --build`/`--binary` are
-unfinished (how a repository carries a recipe is an owners' question in D-139).
+(D-138). `spam build NAME`, `spam install --build NAME` and `install NAME
+--binary` use signed repository targets (D-139 proposal).
 HTTPS recipe sources use `build --ca FILE` (D-133); named groups are postponed (D-137). The
 rest remains. See
 STATUS.md for validation evidence;
@@ -854,9 +854,7 @@ build area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, plus `DESTDIR`, `SPAM_TARGE
 `SPAM_OPT_*`, no user variables), the base system's `/bin` as `Spec::base_bin`, a fresh
 private build area per build of which only `$DESTDIR` is copied out, and
 byte-identical builds. Build dependencies resolved from repositories are done (part
-4, D-139). **Still to do:** signed recipes in repositories (`install --build NAME`,
-decision 7; how a repository carries them is an owners' question in D-139) and a
-minimal seccomp filter.
+4, D-139). The minimal seccomp filter is still pending.
 
 ### Source archives and patches (Stage 8 #11 part 2, D-129)
 
@@ -921,9 +919,40 @@ per file, 256 MiB of results.
 
 `spam/src/{recipe,build,build_tree}.rs` and the two commands. The owners' answers and
 every agent's choice (marked as awaiting the owners) are in D-133; build
-dependencies (part 4) are in D-139 and the section after this one. **Unfinished:**
-`spam install --build NAME` and `spam install NAME --build`/`--binary` (repository
-recipes; the owners' question in D-139) and seccomp (D-112).
+dependencies (part 4) are in D-139 and the section after this one.
+
+**Building by repository name (D-139 proposal).** Use an ordinary user
+account, an existing local signing key and a configured repository that
+publishes paired recipes. For example:
+
+```sh
+spam build hello --sign-key ~/keys/build
+spam install --build hello@1.0.0 --sign-key ~/keys/build
+spam install --binary hello@1.0.0
+```
+
+`build NAME[@VERSION]` selects the same signed recipe as `fetch-recipe`,
+verifies it even on a cache hit and stages the declared files in a private
+directory under `STATE/build`. The usual sandbox, options, source digest
+checks and local signing rules apply. Supply `--ca FILE` for HTTPS sources;
+the repository uses its own stored CA. In named builds, each source may
+redirect only within its own scheme, host and port. A missing or invalid recipe stops
+the command. To build a local directory, include a slash (`./hello`), or
+use `.` or `..`. A bare name always selects a repository, even when the
+working directory contains a directory with that name.
+
+`install NAME --build` also installs the signed result. Its temporary
+package is removed after the transaction unless `--output DIR` is given.
+`build NAME --install` keeps its normal output. Both resolve runtime
+dependencies from the profile and configured repositories. JSON includes
+`recipe_repository`, `recipe`, `recipe_warnings` and, on installation,
+`install`. `--dry-run`, `--system` and local `--with` archives are
+unavailable with `install --build`.
+
+`install NAME --binary` selects the repository binary even when the same
+version is already installed from a local build. It never requests a
+recipe. `--dry-run` and profile locks apply. Ordinary `install NAME`
+retains its installed-version preference. Choose at most one mode.
 
 **Recipe directory.** `package.toml`, the build script, `sources/` (local source
 archives) and `patches/`; nothing else is read. Checksums live only in `package.toml`
@@ -1167,9 +1196,6 @@ choice awaiting the owners (D-139 lists the alternatives).
   `download-started`, `download-finished`, `cache-written`, `locked`,
   `store-created`, `store-extracted`, `archive-written`, `store-published`.
 
-**Not built:** `spam install --build NAME` and `spam install NAME --build`/`--binary`
-need a way for repositories to carry recipes; D-139 asks the owners to choose one.
-
 ### Repository metadata (Stage 8 #9 part 1, D-091)
 
 The library (`spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs`); the
@@ -1182,8 +1208,8 @@ signing keys are caller-chosen files never read by the library, expired metadata
 an obviously wrong clock always fails (300-second tolerance), no maximum validity
 period, and the first configured repository that lists a package name for the
 architecture wins entirely. Signed `recipe` references are separate from binary
-packages (D-139 option a). The client reports them without downloading or
-executing them. `install --build NAME` is not implemented yet.
+packages (D-139 option a). `info` reports them without downloading or
+executing them.
 
 **Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118,
 or an `https://` one since D-120):
@@ -1489,8 +1515,7 @@ library never generates, stores or looks for private keys (decision 5).
 and the persisting of `Update::state` after every update are in the next section
 (D-114); the publisher commands and key files in "Publishing a repository"
 (D-116); HTTP repositories in "HTTP repositories" (D-118); HTTPS repositories in
-"HTTPS repositories" (D-120). Not built: recipes in repositories (`install --build
-NAME`, the owners' question in D-139).
+"HTTPS repositories" (D-120). See D-139 for paired recipes.
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -1791,8 +1816,7 @@ cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
 
 (a test state with `hello` 1.0.0 and `libgreet` installed; digests shortened.)
 
-**Not built:** removing build caches with `spam cache clean` (D-138, question 6) and
-`install --build NAME` (the owners' question in D-139).
+**Not built:** removing build caches with `spam cache clean` (D-138, question 6).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),

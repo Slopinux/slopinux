@@ -300,6 +300,9 @@ fn positions(c: &mut Checks) {
     // Options.
     c.check(offered(&[], "--h") == list(&["--help"]), "completion: options before the command");
     c.check(offered(&["install"], "--w") == list(&["--with", "--with-optional"]), "completion: install options");
+    c.check(offered(&["install"], "--b") == list(&["--binary", "--build"]), "completion: install modes");
+    c.check(offered(&["install", "--build"], "--s") == list(&["--sign-key"]), "completion: sign local build");
+    c.check(offered(&["install", "--binary"], "--b").is_empty(), "completion: one install mode");
     c.check(offered(&["list"], "--e") == list(&["--explicit"]), "completion: list options");
     c.check(
         offered(&["repo", "remove"], "--") == list(&["--forget", "--json", "--root", "--system", "--user", "--verbose"]),

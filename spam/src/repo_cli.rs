@@ -1057,9 +1057,11 @@ fn offer<'a>(loaded: &'a Loaded, spec: &Spec) -> Result<(usize, Vec<&'a Offer>, 
     Ok((i, offers, pick))
 }
 
-/// Read from the repository only. No source requests or script execution.
-pub fn fetch_recipe(target: &Target, spec: &Spec, output: &str) -> Result<Answer> {
-    let dir = Fd(ffi::AT_FDCWD).dir(output)?;
+/// The verified archive borrows the downloaded bytes only for this call.
+pub(crate) fn with_recipe<T>(
+    target: &Target, spec: &Spec,
+    use_recipe: impl FnOnce(&str, &crate::repo_metadata::RecipeTarget, &[u8], crate::recipe_archive::Verified<'_>, &[String]) -> Result<T>,
+) -> Result<T> {
     let (repos, loaded) = snapshot(target, fs::now()?)?;
     let (i, offers, pick) = offer(&loaded, spec)?;
     let t = offers[pick];
@@ -1075,25 +1077,38 @@ pub fn fetch_recipe(target: &Target, spec: &Spec, output: &str) -> Result<Answer
         let why = repo.failure().map(String::from).unwrap_or_else(|| format!("{:?}", e));
         repos::error("unavailable", format!("repository {}: fetching {} failed: {}", entry.name, path, why))
     })?;
-    crate::recipe_archive::verify_target(&bytes, recipe)
+    let verified = crate::recipe_archive::verify_target(&bytes, recipe)
         .map_err(|why| repos::error("untrusted", format!("repository {}: {} failed recipe verification: {:?}", entry.name, path, why)))?;
+    use_recipe(&entry.name, recipe, &bytes, verified, repo.warnings())
+}
+
+/// Read from the repository only. No source requests or script execution.
+pub fn fetch_recipe(target: &Target, spec: &Spec, output: &str) -> Result<Answer> {
+    let dir = Fd(ffi::AT_FDCWD).dir(output)?;
+    with_recipe(target, spec, |repository, recipe, bytes, _, warnings| {
+        save_recipe(&dir, output, repository, recipe, bytes, warnings)
+    })
+}
+
+fn save_recipe(dir: &Fd, output: &str, repository: &str, recipe: &crate::repo_metadata::RecipeTarget,
+               bytes: &[u8], warnings: &[String]) -> Result<Answer> {
     let file = format!("{}.slrecipe", crate::repo_metadata::hex(&recipe.sha256));
     let destination = format!("{}/{}", output.trim_end_matches('/'), file);
     // Same exclusive creation and cleanup on write failure as `spam export`.
-    crate::keyfile::create(&dir, &file, &bytes, 0o600).map_err(|e| match e {
+    crate::keyfile::create(dir, &file, bytes, 0o600).map_err(|e| match e {
         Error::Io(ffi::EEXIST) => repos::error("exists", format!("{} already exists", destination)),
         other => other,
     })?;
     dir.sync()?;
-    let mut human = format!("saved verified recipe for {} {} from {}: {}", t.name, t.version, entry.name, destination);
-    for warning in repo.warnings() {
+    let mut human = format!("saved verified recipe for {} {} from {}: {}", recipe.name, recipe.version, repository, destination);
+    for warning in warnings {
         human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));
     }
     let value = database::object(&[
-        ("repository", text(&entry.name)),
+        ("repository", text(repository)),
         ("path", text(&destination)),
         ("recipe", recipe.to_json()),
-        ("warnings", Json::Array(repo.warnings().iter().map(|w| text(w)).collect())),
+        ("warnings", Json::Array(warnings.iter().map(|w| text(w)).collect())),
     ]);
     Ok((value, human))
 }

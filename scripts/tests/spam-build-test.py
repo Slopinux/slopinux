@@ -248,6 +248,13 @@ def usage():
     d, r, out = recipe("usage", [("file", "hello-1.0.tar", tar_bytes("hello-1.0", SRC), [], None)])
     cases = [
         (["build", r], "build needs --sign-key FILE"),
+        (["install", "--build", "hello"], "needs --sign-key FILE"),
+        (["install", "--build", "hello", "--binary"], "choose one"),
+        (["install", "hello", "--build", "--dry-run", "--sign-key", key], "does not accept"),
+        (["install", "--binary", "./local.slpkg"], "require a repository"),
+        (["install", "--build", "hello", "--with", "/tmp/file"], "require a repository"),
+        (["build", "--binary", "hello"], "choose one"),
+        (["install", "--binary", "hello", "--binary"], "duplicate --binary"),
         (["package", r], "package needs --sign-key FILE"),
         (["build", r, "--recipe", "--sign-key", key], "--recipe requires package"),
         (["build", r, "--sign-key", key, "--key", key], "--key is only valid for local install"),
@@ -393,7 +400,7 @@ def success():
     check("already exists" in err(res) and "stand-in:" not in err(res), "output: an existing package is never replaced")
     check(pkg.read_bytes() == (o2 / pkg.name).read_bytes(), "output: unchanged")
     # Default output: the working directory; --time-limit reaches the runner.
-    res = spam(["build", "recipe", "--sign-key", key, "--no-cache", "--time-limit", "5"], cwd=d)
+    res = spam(["build", "./recipe", "--sign-key", key, "--no-cache", "--time-limit", "5"], cwd=d)
     check((d / pkg.name).exists() and "seconds=5" in err(res), "output: the working directory by default; --time-limit")
     return pkg, j["public_key"]
 
@@ -859,6 +866,8 @@ def as_root():
         res = spam([command, r, "--sign-key", key, "--output", out], status=1, root_state=command == "build")
         check(f"spam {command} refuses to run as root" in err(res), f"root: {command} is refused")
     nothing_left(out, "root")
+    res = spam(["install", "--build", "hello", "--sign-key", key], status=1)
+    check("refuses to run as root" in err(res), "root: install --build cannot start a fetch")
     check(not (state / "build-cache").exists(), "root: no state is written")
     # An ordinary user whose group is 0 (D-112: group 0 is refused, also as a
     # supplementary group): spam build refuses before any source is read, any
@@ -1302,6 +1311,52 @@ def dependency_refusals(repo):
     shutil.rmtree(obj)
 
 
+def named_builds():
+    data = tar_bytes("hello-1", SRC)
+    _, r, out = recipe("named", [("file", "hello.tar", data, ["one.patch"], None)],
+                       patches={"one.patch": PATCH1}, build_deps='"cc"')
+    manifest = r / "package.toml"
+    manifest.write_text(manifest.read_text().replace("runtime = []", 'runtime = ["libcc"]'))
+    packed = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+    signed = Path(json.loads(packed.stdout)["recipe"])
+    binary = make_package("hello", "1.0", {"bin/hello": b"binary\n"})
+    repo = Repo("named", [binary, signed, PKGS["cc1"], PKGS["lib"]])
+    st = client("named-state", [repo])
+    stored = repo.dir / "recipes" / signed.name
+    stored.write_bytes(b"X" + signed.read_bytes()[1:])
+    failed = run(st, "install", "--build", "hello", "--sign-key", key, status=1, exe=fixture)
+    check("verification" in err(failed) and "stand-in:" not in err(failed) and not generation(st),
+          "named: reject changed archive before execution")
+    stored.write_bytes(signed.read_bytes())
+    # A same-name directory in the working directory cannot supply the script.
+    (scratch / "hello").mkdir(exist_ok=True)
+    j = json.loads(build_in(st, "hello@1.0", out, "--json").stdout)
+    check(j["recipe_repository"] == "named" and j["recipe"]["sha256"] == sha(signed) and not generation(st),
+          "named: build only with signed recipe provenance")
+    pkg = Path(j["package"])
+    check(read_slpkg(pkg)[1]["bin/hello"][2] == b"echo hello, patched\n", "named: signed source and patch")
+    source = ["install", "hello", "--build", "--sign-key", key, "--json"]
+    j = json.loads(run(st, *source, exe=fixture).stdout)
+    tree = st / "profiles/default/current/tree"
+    check(j["cached"] and "package" not in j and j["install"]["changed"], "named: install cached build without external output")
+    check((tree / "bin/hello").read_bytes() == b"echo hello, patched\n" and (tree / "lib/libcc").is_file()
+          and not (tree / "bin/cc").exists(), "named: install runtime dependency, keep build dependency private")
+    run(st, "lock")
+    frozen = generation(st)
+    run(st, "install", "--binary", "hello", status=1)
+    check(generation(st) == frozen, "named: --binary respects a profile locked to the source build")
+    run(st, "unlock")
+    stored.unlink()
+    before = generation(st)
+    run(st, *source, exe=fixture, status=1)
+    check(generation(st) == before and not list((st / "build").iterdir()), "named: no binary fallback, private build cleanup")
+    run(st, "install", "--binary", "hello", "--dry-run")
+    check(generation(st) == before, "named: dry-run keeps source build")
+    run(st, "install", "hello", "--binary")
+    check((tree / "bin/hello").read_bytes() == b"binary\n", "named: replace same version with binary without recipe")
+    run(st, "verify", "hello")
+
+
 def https_dependencies(repo):
     """Build dependencies from an https:// repository take the path of `install
     NAME` (D-120): `repo add --ca FILE` stores the CA certificate, and the build
@@ -1370,12 +1425,20 @@ def https_dependencies(repo):
         _, local, dest = recipe("local-ca", [("file", "local.tar.gz", data, [], None)])
         res = spam(["build", local, "--sign-key", key, "--output", dest, *ca], status=1)
         check("requires an https:// source" in err(res), "unused source CA refused")
+        archive = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+        name_repo = Repo("secure", [out / "hello-1.0-x86_64.slpkg", Path(json.loads(archive.stdout)["recipe"])])
+        secure_state = client("secure-named", [name_repo])
+        command = ["install", "--build", "hello", "--sign-key", key, "--no-cache"]
+        missing = run(secure_state, *command, exe=fixture, status=1)
+        check("require --ca" in err(missing) and not generation(secure_state), "named: explicit HTTPS trust required")
+        run(secure_state, *command, *ca, exe=fixture)
+        check((secure_state / "profiles/default/current/tree/verified.txt").read_bytes() == b"verified\n",
+              "named: HTTPS source installed")
     finally:
         source.stop()
     # Fetching a recipe needs only the repository CA. Its source server
     # has stopped; fetching the recipe must not access the source at all.
-    packaged = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
-    signed = Path(json.loads(packaged.stdout)["recipe"])
+    signed = Path(json.loads(archive.stdout)["recipe"])
     paired = Repo("recipes", [make_package("hello", "1.0", {"bin/hello": b"unused"}), signed,
                               make_package("hello", "2.0", {"bin/hello": b"newer"})])
     fetched = fresh("fetched")
@@ -1769,6 +1832,7 @@ else:
     package_recipe()
     faults()
     main_repo = dependencies()
+    named_builds()
     dependency_limits(main_repo)
     dependency_refusals(main_repo)
     https_dependencies(main_repo)

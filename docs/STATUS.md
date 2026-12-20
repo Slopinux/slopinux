@@ -7050,6 +7050,16 @@ HTTP and TLS), local `paired_recipes` integration, `run-test-spam-repo`
 (61 existing QEMU checks), `clippy-spam-library`, `clippy-spam-unit`,
 `decisions-check`. `install --build` and web catalog support remain open.
 
+**SPAM named builds (2026-12-20, D-139, stacked on #433).** `build NAME`
+and `install --build NAME` verify a signed repository recipe and require
+`--sign-key FILE`; `install --binary NAME` explicitly selects a repository
+binary. Local directories now need a path such as `./hello`. Local PASS:
+`spam-unit-run` (7,538), `spam-build-run` (2,488 non-root), QEMU
+`run-test-spam-build` (72, including a named build and switching modes)
+and `run-test-spam-core` (218), Clippy for spam-library, spam-unit and
+spam-build-selftest, `decisions-check`. Production publication of recipe
+archives and catalog integration remain separate.
+
 ## In progress
 
 | Agent / model | Since | Task |

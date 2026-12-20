@@ -3393,10 +3393,9 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
 - **Date:** 2026-12-12 · **Status:** implemented on `stage8-11d-build-deps` (stacked on
   `stage8-11c-build`, with `stage8-10b-http-repos` merged in). The owners' answers
   below are decided; every item marked **agent's choice** is the implementing
-  agent's most conservative reading, **awaiting the owners**. **Unfinished:** `spam
-  install --build NAME` and `spam install NAME --build` / `--binary` are not built:
-  how a repository carries a recipe is the owners' question at the end of this
-  entry. The sandbox's seccomp filter (D-112) stays unfinished.
+  agent's most conservative reading, **awaiting the owners**. The proposal
+  for paired repository recipes is at the end of this entry. The sandbox's
+  seccomp filter (D-112) stays unfinished.
 - **Problem:** D-133 refused every recipe that declares build dependencies and left an
   empty build-dependency field in the cache key, because resolving them needs
   repositories (#9, #10). With repositories in place, a recipe's `[dependencies]
@@ -3666,8 +3665,20 @@ new file exclusively. This gives users a way to obtain the signed bytes
 independently of running any build. The command does not populate the
 binary cache or change repository state.
 
-**Owners' question: how does a repository carry a recipe?** (`spam install --build
-NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
+**Named builds (2026-12-20, owner request, proposed CLI details).** A bare
+name always selects repository metadata. Require `./name` for a local
+directory of that name, so a working directory cannot supply an unexpected
+script. Retain the D-112 caller-supplied signing key. Build under the same
+sandbox and cache rules as local recipes. `install --build` uses private
+temporary output by default, checks the built archive digest again at
+installation, and resolves runtime dependencies through the usual repository
+planner. `install --binary` excludes installed copies only from root
+selection, allowing replacement of a local build of the same version.
+Neither explicit mode silently changes to the other. Restrict every
+source in a named build to same-origin redirects, including HTTP.
+
+**Original owners' question: how does a repository carry a recipe?** (`spam install --build
+NAME`, `install NAME --build` / `--binary`.) Earlier clients (D-091)
 read only targets entries of kind `package`, skip entries of any other kind (the
 kind `recipe` is reserved for this), and refuse the whole targets file if a
 `package` entry has a field they do not know; the snapshot has exactly one member,

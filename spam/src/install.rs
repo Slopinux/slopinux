@@ -25,6 +25,11 @@ use alloc::{
 pub enum Request {
     File(String),
     Package(Spec),
+    /// Only repository candidates can supply the requested package.
+    Binary(Spec),
+    /// Locally signed build output and its expected digest. Resolve its
+    /// runtime dependencies from the configured repositories.
+    Built(String, String),
 }
 #[derive(Clone)]
 pub(crate) struct Candidate {
@@ -139,10 +144,10 @@ impl Prepared {
         // Verify all supplied candidates, including unused ones. No untrusted
         // archive can expand the trusted key set or silently be ignored as valid.
         let files: Vec<&str> = match request {
-            Request::File(path) => core::iter::once(path.as_str())
+            Request::File(path) | Request::Built(path, _) => core::iter::once(path.as_str())
                 .chain(paths.iter().map(String::as_str))
                 .collect(),
-            Request::Package(_) => paths.iter().map(String::as_str).collect(),
+            Request::Package(_) | Request::Binary(_) => paths.iter().map(String::as_str).collect(),
         };
         if !files.is_empty() && key.is_none() {
             return Err(Error::Invalid("local archives require --key FILE"));
@@ -159,10 +164,14 @@ impl Prepared {
                 return Err(Error::Invalid("local candidate archives exceed 128 MiB"));
             }
             let verified = package::verify(&raw, key)?;
+            let digest = database::hex(&package::sha256(&raw));
+            if matches!(request, Request::Built(_, expected) if expected != &digest) {
+                return Err(Error::Invalid("the built package changed before installation"));
+            }
             installable(&verified, target.policy())?;
             let mut record = Record::from_package(
                 &verified,
-                &database::hex(&package::sha256(&raw)),
+                &digest,
                 &database::hex(key),
             )?;
             record.with_optional = optional;
@@ -175,9 +184,9 @@ impl Prepared {
                 cache: false,
             });
         }
-        let file = match request {
-            Request::File(_) => Some(supplied.remove(0)),
-            Request::Package(_) => None,
+        let mut file = match request {
+            Request::File(_) | Request::Built(..) => Some(supplied.remove(0)),
+            Request::Package(_) | Request::Binary(_) => None,
         };
         // Planning never creates anything: a missing or inactive profile is
         // planned as empty and created only by commit, after every check that
@@ -185,7 +194,7 @@ impl Prepared {
         // the scope's repositories, read under the scope lock that is then
         // kept until the commit.
         let access = if dry { Access::Read } else { Access::Write };
-        let by_name = matches!(request, Request::Package(_)) && paths.is_empty();
+        let by_name = !matches!(request, Request::File(_)) && paths.is_empty();
         let (store, scope_root, lock) = if by_name {
             let o = store::open_scope(target, access)?;
             (o.store, o.root, o.lock)
@@ -228,7 +237,7 @@ impl Prepared {
         let mut claimed = alloc::collections::BTreeSet::new();
         let mut chosen = None;
         let repositories = match (&scope_root, request) {
-            (Some(root), Request::Package(spec)) if by_name => {
+            (Some(root), _) if by_name => {
                 let repos = Repos::open(root, &target.shown_state(), target.policy(), false)?;
                 if repos.list.entries.is_empty() {
                     None
@@ -236,31 +245,35 @@ impl Prepared {
                     let loaded = Loaded::load(&repos, fs::now()?);
                     let sources = loaded.sources();
                     let stop = |stop| repo_install::stopped(stop, &loaded);
-                    let mut offers = repo_install::requested(&sources, &spec.name, repos::ARCHITECTURE).map_err(stop)?;
-                    let considered = installed.len() + offers.len();
-                    if considered > resolver::MAX_CANDIDATES {
-                        return Err(stop(repo_install::Stop::Limit));
-                    }
-                    // Select on name and version first (review round 3, finding
-                    // P2; owners' answer 190.b): only the chosen version's entries
-                    // get resolver metadata, so another version's relations are
-                    // never parsed.
-                    if let Some(l) = &locked {
-                        let all = chosen_version(spec, &installed, &offers)?;
-                        offers.retain(|o| offered(l, o.target));
-                        if let (None, Some(v)) = (chosen_version(spec, &installed, &offers)?, all) {
-                            return Err(crate::lockfile::refused(&spec.name, &v, None, l, &lock_path));
+                    let (picked, considered) = if let Request::Package(spec) | Request::Binary(spec) = request {
+                        // --binary excludes installed copies only for the requested
+                        // package. Dependencies still use the full installed set.
+                        let existing = if matches!(request, Request::Binary(_)) { &[][..] } else { installed.as_slice() };
+                        let mut offers = repo_install::requested(&sources, &spec.name, repos::ARCHITECTURE).map_err(stop)?;
+                        let considered = installed.len() + offers.len();
+                        if considered > resolver::MAX_CANDIDATES {
+                            return Err(stop(repo_install::Stop::Limit));
                         }
-                    }
-                    let version = chosen_version(spec, &installed, &offers)?;
-                    let mut pool = Vec::new();
-                    for offer in &offers {
-                        if version.as_deref() == Some(offer.target.version.as_str()) {
-                            pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                        // D-114, 190.b: parse relations only for the chosen version.
+                        if let Some(l) = &locked {
+                            let all = chosen_version(spec, existing, &offers)?;
+                            offers.retain(|o| offered(l, o.target));
+                            if let (None, Some(v)) = (chosen_version(spec, existing, &offers)?, all) {
+                                return Err(crate::lockfile::refused(&spec.name, &v, None, l, &lock_path));
+                            }
                         }
-                    }
-                    sort_candidates(&mut pool);
-                    let picked = choose(spec, &installed, &mut pool)?;
+                        let version = chosen_version(spec, existing, &offers)?;
+                        let mut pool = Vec::new();
+                        for offer in &offers {
+                            if version.as_deref() == Some(offer.target.version.as_str()) {
+                                pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                            }
+                        }
+                        sort_candidates(&mut pool);
+                        (choose(spec, existing, &mut pool)?, considered)
+                    } else {
+                        (file.take().ok_or(Error::Invalid("missing build output"))?, installed.len() + 1)
+                    };
                     let metadata: Vec<Package> = installed.iter().map(|c| c.metadata.clone()).collect();
                     let found = repo_install::discover(
                         &sources,
@@ -291,7 +304,8 @@ impl Prepared {
             (Some(c), _, _) => c,
             (None, Some(c), _) => c,
             (None, None, Request::Package(spec)) => choose(spec, &installed, &mut supplied)?,
-            (None, None, Request::File(_)) => return Err(Error::Invalid("missing archive")),
+            (None, None, Request::Binary(spec)) => return Err(Error::Missing(spec.text())),
+            (None, None, Request::File(_) | Request::Built(..)) => return Err(Error::Invalid("missing archive")),
         };
         // Reason, protection and optional selection belong to one installed
         // record; only a replacement archive of that same name@version inherits.

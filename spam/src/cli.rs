@@ -62,9 +62,10 @@ Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERS
 --profile NAME selects one (default: default). --root DIR selects another state directory.
 Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
 Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.
-Build: build DIR --sign-key FILE [--ca FILE] [--output DIR] [--option NAME=VALUE]... [--no-cache]
+Install mode: install --binary NAME[@VERSION] or install --build NAME[@VERSION] --sign-key FILE [build options].
+Build: build NAME[@VERSION]|./DIR --sign-key FILE [--ca FILE] [--output DIR] [--option NAME=VALUE]... [--no-cache]
        [--time-limit SECONDS] [--install [--profile NAME]]; package DIR [--recipe] --sign-key FILE [--output DIR].
-build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
+build runs a signed repository recipe or ./DIR/package.toml in the sandbox and writes NAME-VERSION-ARCH.slpkg;
 package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
 private Ed25519 seed (32 raw bytes, 64 lowercase hex digits, or a 97-byte key file from
 spam key generate; mode 0600).
@@ -113,6 +114,8 @@ struct Options {
     no_cache: bool,
     recipe: bool,
     install_after: bool,
+    source_install: bool,
+    binary: bool,
     time_limit: Option<u32>,
     /// The second operand of `repo add NAME DIRECTORY`.
     extra: Option<String>,
@@ -150,6 +153,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         no_cache: false,
         recipe: false,
         install_after: false,
+        source_install: false,
+        binary: false,
         time_limit: None,
         extra: None,
         root_sha256: None,
@@ -245,6 +250,9 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                 "--no-cache" => o.no_cache = true,
                 "--recipe" => o.recipe = true,
                 "--install" => o.install_after = true,
+                "--build" if !o.source_install => o.source_install = true,
+                "--binary" if !o.binary => o.binary = true,
+                "--build" | "--binary" => return Err(format!("duplicate {}", text)),
                 "--json" => o.json = true,
                 "--dry-run" => o.dry = true,
                 "--verbose" => o.verbose = true,
@@ -395,6 +403,17 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.command != "install" && o.key.is_some() {
         return Err("--key is only valid for local install".to_string());
     }
+    if o.source_install || o.binary {
+        if o.command != "install" || (o.source_install && o.binary) {
+            return Err("choose one of --build or --binary with install".to_string());
+        }
+        if archive_path(argument) || !o.candidates.is_empty() || o.key.is_some() {
+            return Err("--build and --binary require a repository package name without --key or --with".to_string());
+        }
+        if o.source_install && (o.dry || o.install_after || o.system) {
+            return Err("install --build does not accept --dry-run, --install or --system".to_string());
+        }
+    }
     if o.command == "install" {
         let archives = archive_path(argument) || !o.candidates.is_empty();
         if archives && o.key.is_none() {
@@ -404,7 +423,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             return Err("--key needs a local archive (FILE.slpkg or --with)".to_string());
         }
     }
-    let building = o.command == "build";
+    let building = o.command == "build" || o.source_install;
     if o.recipe && o.command != "package" {
         return Err("--recipe requires package".to_string());
     }
@@ -418,9 +437,10 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         return Err("--option, --no-cache, --install and --time-limit require build".to_string());
     }
     if (building || o.command == "package") && o.sign_key.is_none() {
-        return Err(format!("{} needs --sign-key FILE (owners' decision, D-112)", o.command));
+        let command = if o.source_install { "install --build" } else { &o.command };
+        return Err(format!("{} needs --sign-key FILE (owners' decision, D-112)", command));
     }
-    if building && o.profile.is_some() && !o.install_after {
+    if o.command == "build" && o.profile.is_some() && !o.install_after {
         return Err("--profile with build requires --install".to_string());
     }
     if o.command == "package" && (o.root.is_some() || o.profile.is_some() || o.user || o.system) {
@@ -470,7 +490,7 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
             return Err("mirrors may not mix http:// and https://".to_string());
         }
     }
-    if o.ca.is_some() && !add && o.command != "build" {
+    if o.ca.is_some() && !add && o.command != "build" && !o.source_install {
         return Err("--ca is only valid for repo add or build (to change a repository's CA file: repo set-ca NAME FILE)".to_string());
     }
     if o.command == "repo" && o.sub.as_deref() == Some("set-ca") && o.extra.is_none() {
@@ -1295,10 +1315,9 @@ fn configuration(o: &Options, target: &Target, home: Option<&str>, hook: Hook) -
     broken.map_or(Ok(()), |m| Err(config::refusal(&m)))
 }
 /// What `spam build` and `spam package` print about the package.
-fn built_answer(b: &build::Built, verb: &str, kind: &'static str) -> (Vec<(&'static str, Json)>, String) {
+fn built_answer(b: &build::Built, verb: &str, kind: Option<&'static str>) -> (Vec<(&'static str, Json)>, String) {
     let mut fields = alloc::vec![
         ("ok", Json::Bool(true)),
-        (kind, text(&b.path)),
         ("name", text(&b.name)),
         ("version", text(&b.version)),
         ("architecture", text(&b.architecture)),
@@ -1306,10 +1325,16 @@ fn built_answer(b: &build::Built, verb: &str, kind: &'static str) -> (Vec<(&'sta
         ("cached", Json::Bool(b.cached)),
         ("public_key", text(&database::hex(&b.public_key))),
     ];
+    let shown = if let Some(kind) = kind {
+        fields.push((kind, text(&b.path)));
+        b.path.clone()
+    } else {
+        format!("{} {}", b.name, b.version)
+    };
     let first = crate::display::line(&format!(
         "{} {}{}",
         verb,
-        b.path,
+        shown,
         if b.cached { " (reused from the build cache)" } else { "" }
     ));
     let human = format!(
@@ -1367,7 +1392,7 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         } else {
             (build::package_tree(argument, output_dir, sign_key, hook)?, "package")
         };
-        let (fields, human) = built_answer(&built, "packaged", kind);
+        let (fields, human) = built_answer(&built, "packaged", Some(kind));
         return output(o, database::object(&fields), &human);
     }
     let target = target(o)?;
@@ -1388,16 +1413,44 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         progress: if o.json { None } else { crate::progress::stderr_terminal() },
         warnings: !o.json,
     };
-    let built = build::build(&request, runner, hook)?;
-    let (mut fields, mut human) = built_answer(&built, "built", "package");
+    let named = o.source_install || (!argument.contains('/') && !matches!(argument, "." | ".."));
+    let temporary = o.source_install && o.output.is_none();
+    let staged;
+    let local;
+    let mut origin = None;
+    let built = if named {
+        build::check_identity()?;
+        staged = repo_cli::with_recipe(&target, &Spec::parse(argument)?, |repository, recipe, _, verified, warnings| {
+            origin = Some((repository.to_string(), recipe.to_json(), warnings.to_vec()));
+            build::from_repository(&request, verified, runner, hook, temporary)
+        })?;
+        &staged.built
+    } else {
+        local = build::build(&request, runner, hook)?;
+        &local
+    };
+    let (mut fields, mut human) = built_answer(built, "built", (!temporary).then_some("package"));
+    if let Some((repository, recipe, warnings)) = origin {
+        fields.push(("recipe_repository", text(&repository)));
+        fields.push(("recipe", recipe));
+        fields.push(("recipe_warnings", Json::Array(warnings.iter().map(|w| text(w)).collect())));
+        human.push_str(&format!("\nrecipe repository: {}", repository));
+        for warning in warnings {
+            human.push_str(&format!("\nwarning: {}", crate::display::line(&warning)));
+        }
+    }
     if let Some(file) = ca {
         for warning in &file.skipped {
             human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));
         }
         fields.push(("source_ca_warnings", Json::Array(file.skipped.iter().map(|w| text(w)).collect())));
     }
-    if o.install_after {
-        let request = Request::File(built.path.clone());
+    if o.install_after || o.source_install {
+        let request = if named {
+            Request::Built(built.path.clone(), built.sha256.clone())
+        } else {
+            Request::File(built.path.clone())
+        };
         let (value, text) = install(o, &target, &request, Some(&built.public_key), hook)?;
         fields.push(("install", value));
         human = format!("{}\n{}", human, text);
@@ -1810,7 +1863,7 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     if o.command == "version" {
         return output(o, text("spam 0.1.0"), "spam 0.1.0");
     }
-    if o.command == "build" || o.command == "package" {
+    if o.command == "build" || o.command == "package" || o.source_install {
         return build_command(o, hook, runner);
     }
     let target = target(o)?;
@@ -1851,7 +1904,9 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
             Some(path) => Some(trusted_key(path)?),
             None => None,
         };
-        let request = if archive_path(argument) {
+        let request = if o.binary {
+            Request::Binary(Spec::parse(argument)?)
+        } else if archive_path(argument) {
             Request::File(argument.to_string())
         } else {
             Request::Package(Spec::parse(argument)?)
@@ -2149,7 +2204,7 @@ pub fn run_with(args: sloplibc::args::Args, hook: Hook, runner: Runner) -> i32 {
         Ok(()) => 0,
         Err(e) => fail(
             options.json,
-            options.command == "build" || options.command == "package",
+            options.command == "build" || options.command == "package" || options.source_install,
             !read_only(&options),
             &e,
         ),

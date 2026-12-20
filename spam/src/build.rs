@@ -512,7 +512,7 @@ fn local_source(dir: &Fd, n: usize, name: &str, sha256: &[u8; 32]) -> Result<Vec
 
 /// Fetch every remote source into `downloads/N` (before the sandbox starts)
 /// and check its SHA-256.
-fn fetch(inputs: &Inputs, work: &Fd, request: &Request) -> Result<BTreeMap<usize, Vec<u8>>> {
+fn fetch(inputs: &Inputs, work: &Fd, request: &Request, named: bool) -> Result<BTreeMap<usize, Vec<u8>>> {
     let mut wanted = Vec::new();
     for (i, s) in inputs.recipe.sources.iter().enumerate() {
         if let Origin::Url(url) = &s.origin {
@@ -539,7 +539,8 @@ fn fetch(inputs: &Inputs, work: &Fd, request: &Request) -> Result<BTreeMap<usize
         .map(|((_, url, _), sink)| Download {
             // A recipe declares one origin per source, not a set of mirrors.
             // In mixed builds never let an HTTP redirect borrow HTTPS trust.
-            redirect_origins: request.source_anchors.as_ref().map(|_| alloc::rc::Rc::from(core::slice::from_ref(url))),
+            redirect_origins: (named || request.source_anchors.is_some())
+                .then(|| alloc::rc::Rc::from(core::slice::from_ref(url))),
             urls: alloc::vec![url.clone()],
             sink: sink.0,
             content: Content::Bounded { max_size: tar::MAX_ARCHIVE as u64 },
@@ -593,13 +594,61 @@ impl Drop for Work {
     }
 }
 
-/// `spam build DIR`: see the module documentation.
-pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
+pub(crate) fn check_identity() -> Result<()> {
     refuse_root("build")?;
     // The sandbox's own refusal of ID 0, also as a group or a supplementary group
     // (D-112), checked here too so that nothing is read, fetched or unpacked first.
-    sandbox::identity().map_err(sandbox_text)?;
+    sandbox::identity().map(|_| ()).map_err(sandbox_text)
+}
+
+/// `spam build DIR`: see the module documentation.
+pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
+    check_identity()?;
     let dir = open_dir(request.recipe, "recipe directory")?;
+    from_dir(request, dir, runner, hook, false)
+}
+
+pub(crate) struct Staged {
+    pub built: Built,
+    _work: Work,
+}
+
+/// Only manifest-derived names enter this fresh private directory. The
+/// sandbox sees the same inputs as a local build, never the archive itself.
+pub(crate) fn from_repository(
+    request: &Request, verified: recipe_archive::Verified<'_>, runner: Runner, hook: Hook,
+    temporary_output: bool,
+) -> Result<Staged> {
+    let root = store::open_root(request.state, fs::Policy::Private, true, false)?.ok_or(Error::Invalid("state root"))?;
+    let parent = root.private_dir("build", true)?;
+    let name = fs::random_name("recipe-")?;
+    let dir = parent.mkdir_mode(&name, 0o700)?;
+    let work = Work { parent, name };
+    let patches = dir.mkdir_mode("patches", 0o700)?;
+    let sources = dir.mkdir_mode("sources", 0o700)?;
+    for (path, data) in verified.files {
+        let (parent, leaf) = match path.split_once('/') {
+            None => (&dir, path.as_str()),
+            Some(("patches", leaf)) => (&patches, leaf),
+            Some(("sources", leaf)) => (&sources, leaf),
+            _ => return Err(Error::Invalid("unexpected recipe path")),
+        };
+        if !recipe::valid_file_name(leaf) {
+            return Err(Error::Invalid("invalid recipe file name"));
+        }
+        parent.write_new(leaf, data)?;
+    }
+    let output = format!("{}/build/{}", store::normal(request.state), work.name);
+    let request = Request {
+        output: if temporary_output { &output } else { request.output },
+        source_anchors: request.source_anchors.clone(),
+        ..*request
+    };
+    let built = from_dir(&request, dir, runner, hook, true)?;
+    Ok(Staged { built, _work: work })
+}
+
+fn from_dir(request: &Request, dir: Fd, runner: Runner, hook: Hook, named: bool) -> Result<Built> {
     let inputs = read_inputs(&dir, request.options)?;
     let https = inputs.recipe.sources.iter().any(|s| matches!(&s.origin, Origin::Url(url) if url.is_https()));
     match (https, request.source_anchors.is_some()) {
@@ -695,7 +744,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     let work_fd = builds.mkdir_mode(&name, 0o700)?;
     let work = Work { parent: builds.dir(".")?, name: name.clone() };
     let base = format!("{}/build/{}", state, name);
-    let remote = fetch(&inputs, &work_fd, request)?;
+    let remote = fetch(&inputs, &work_fd, request, named)?;
     // The script, alone in a read-only directory.
     let recipe_dir = work_fd.mkdir_mode("recipe", 0o700)?;
     recipe_dir.write_new_mode(&inputs.recipe.script, &inputs.script, 0o500)?;

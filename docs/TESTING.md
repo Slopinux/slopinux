@@ -2987,6 +2987,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   connection, unrelated CA, downgrade and cross-port refusal, digest mismatch
   before the runner, same-origin redirect and packaged output. A local-only
   recipe refuses an unused CA.
+- `make run-test-spam-build` publishes a signed `hello` recipe and binary
+  inside QEMU. `build hello@1.0` must reproduce the local package byte for
+  byte in the real sandbox. `install --build` changes an option visible
+  in the active tree, then `install --binary` restores the published bytes
+  for the same version. Both private build directories must be gone.
+- `spam-build-run` checks named builds with a stand-in runner: source
+  patches, cache reuse, damaged and missing recipes, build and runtime
+  dependencies, locked profiles, binary dry runs, explicit HTTPS source
+  CA and incompatible flags.
 - `fetch-recipe`: `spam-build-run` checks HTTP and TLS repositories,
   exact bytes and no request for an older recipe when the newest package
   has none. `spam-core-run` checks local tampering, symlinks, exclusive
