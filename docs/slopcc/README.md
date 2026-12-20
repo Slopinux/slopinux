@@ -6532,17 +6532,60 @@ another, without a limit (elapsed seconds; the first two rows while another cont
 kept the machine busy, with the same processor time as elapsed time; Rosetta 2 in the dev
 container, libc-test under `qemu-x86_64`, where all three builds fail the same checks):
 
-| Step (its limit) | GCC | slopcc | slopcc `-O1` |
+| Step (the limits of GCC's build and of slopcc's) | GCC | slopcc | slopcc `-O1` |
 |---|---|---|---|
-| `slopcrypto-test`, whole run (120 s) | 1.7 | 80.6 | 17.2 |
-| one password hash, `slopuser passwd` (15 s with a 1 s lock wait) | 0.3 | 11.2 | 2.2 |
+| `slopcrypto-test`, whole run (120 s, 1,200 s) | 1.7 | 80.6 | 17.2 |
+| one password hash, `slopuser passwd` (15 s, 330 s, with a 1 s lock wait) | 0.3 | 11.2 | 2.2 |
 | one password hash, `passwd` (the same) | 0.3 | 11.3 | 2.2 |
-| `journal-fuzz-debug`, 10,000 cases (90 s) | 3.8 | 31.7 | 7.0 |
-| `slopsh-fuzz`, 12,288 inputs, UBSan build (90 s) | 126.6 | 171.1 | 152.8 |
-| `libc-test-debug`, one run (360 s for GCC's; `slopcc-debug` has no entry and gets 60 s) | 15.6 | 86.1 | 29.4 |
+| `journal-fuzz-debug`, 10,000 cases (90 s, 600 s) | 3.8 | 31.7 | 7.0 |
+| `slopsh-fuzz`, 12,288 inputs, UBSan build (90 s, 300 s) | 126.6 | 171.1 | 152.8 |
+| `libc-test-debug`, one run (360 s, 2,670 s) | 15.6 | 86.1 | 29.4 |
 
-No limit was changed and no test left out for time; whether these suites should run on the
-`-O1` build is part of D-149's open question C and D-150's second one.
+**The time limits of the `-O1` runs (2026-12-20).** The rule is §16's and §17's: a limit is
+4 times the slowest time measured on the slowest supported host (D-081), and each build has
+its own (D-191).
+
+- *The `-O1` build's host suites* run through the `*-slopcc` and `*-ubsan-slopcc` targets, so
+  they have the limits of the unoptimised build, which are long enough for faster code.
+  They were not shortened (D-151 choice 30).
+- *Every other limit a run with `-O1` meets* was checked in the test VM of D-070 (TCG, 2 CPUs,
+  1 GB), one run at a time with no other container running, 2026-12-20, 14:05 to 14:35 (the
+  host's clock). The VM's speed varies between sessions, so compare these numbers with each
+  other only. All of these hold, and none was changed:
+
+| Suite | Limit | Slowest step it bounds | Seconds | 4 x |
+|---|---|---|---|---|
+| `slopcc-slopsh-opt-test`, the three tests with a 1 MiB stack that run on no other slopcc build | 20 s | one shell, plain (UBSan 0.19) | 0.25 | 1.0 |
+| the same, plain, every other run of the shell | 15 s | `test_read` | 0.81 | 3.2 |
+| the same, UBSan | 30 s | `test_glob_errors` | 1.09 | 4.3 |
+| the same, both, a wait at the terminal | 5 s | a completion hook stopped after 1 s | 1.06 | 4.2 |
+| the same, both, other fixed limits | 5 s, 60 s | `test_test_files`; `test_job_table_limit_and_many_job_operands` | 0.17; 0.57 | 0.7; 2.3 |
+| `slopcc-opt-test` | 120 s | `as` on the folded-expression table | 2.91 | 11.6 |
+| `qemu-insn-count-test` | 600 s | `slopcc -S -O1` on the jump chain under `qemu-x86_64` | 8.31 | 33.2 |
+| `slopcc-codegen-fuzz-opt`, its largest unit | 300 s | `as` on the unoptimised text (`slopcc-ubsan -S -O1` 20.5) | 20.7 | 83.0 |
+| the same, a generated program's run | 60 s | the unoptimised build | 6.46 | 25.8 |
+| `slopcc-abi-matrix` with `-O1` | 600 s | `slopcc-ubsan -S -O1` (a program's run 3.56) | 15.9 | 63.4 |
+| `slopcc-codegen-sources`, `slopcc-ubsan-sources` with `-O1` | 300 s | `slopcc -S -O1` on `libc-test-mtrans.c`, the slowest source | 7.64 | 30.6 |
+| `slopcc-libc-math` with `-O1` | 300 s | one libc-test run | 5.88 | 23.5 |
+| `slopcc-codegen-test` with `-O1` | 300 s | the memory-limit case | 4.07 | 16.3 |
+| `slopcc-float-consts` with `-O1` | 300 s | `slopcc-ubsan -S -O1` | 1.03 | 4.1 |
+| `slopcc-run-test` with `-O1` | 120 s | the `int128` program (compiling takes 0.43) | 1.04 | 4.2 |
+
+`slopcc-ubsan-test` and `slopcc-ubsan-fuzz` with `-O1` were timed in the dev container only:
+at most 0.15 s for a compile (120 s) and 0.04 s for a case (30 s); so was the `make -pq` with
+which `slopcc-codegen-sources` and `slopcc-ubsan-sources` start (2.4 s of 300 s; their time
+for a source is above). `slopcc-codegen-fuzz` with
+`-O1` runs slopcc on units of the same generator as `slopcc-codegen-fuzz-opt`.
+`slopcc-ubsan-libc` with `-O1` has the unoptimised build's 5,190 s and tags and was not
+measured. `slopcc-opt-gain`, `scripts/count-insns.sh` and `scripts/slopcc-build.py` have no
+limit.
+
+**Four limits do not hold 4 times over, all for GCC compiling a test program**, with or
+without `-O1`: `slopcc-codegen-fuzz` (300 s; 381.4 s there), `slopcc-abi-matrix` (600 s; 382.9)
+and `slopcc-run-test` (120 s; 31.0), measured on 2026-12-20 by 14m's agent and reported, and
+`slopcc-ubsan-test` (120 s; the generated file of float-to-integer bounds needed 49.9, 38.3
+and 36.3 s in three runs here, the first with a cold cache). They are limits of lower layers
+for GCC's work and were not changed.
 
 ### Mutation check
 
@@ -6644,7 +6687,7 @@ caller takes three, so the suite stops with a Python error instead of naming the
 
 ### Not done in 14l
 
-- The owners' answers to D-151's 29 numbered choices (28 is their own decision), among them where the dev
+- The owners' answers to D-151's 30 numbered choices (28 is their own decision), among them where the dev
   container definition lives (choice 14: only CI installs `qemu-user`) and the
   instruction selector's share of the gain, which is not measured (choice 15).
 - Optimisation is off by default (choice 1): every build, suite and golden file stays

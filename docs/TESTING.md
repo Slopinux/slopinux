@@ -1002,7 +1002,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   **On the `-O1` build** (Stage 8 #14l, owners' decision of 2026-12-19, D-151 choice 28) the
   job's last step, `make slopcc-slopsh-opt-test`, runs `slopsh-test-slopcc` and
   `slopsh-test-ubsan-slopcc` with no test left out (`build/slop-O1`, `build/slop-O1-run`,
-  `build/slop-O1-ubsan`; their `suite-time:` lines end in `-O1`). `slopcrypto-test-slopcc` runs the branch audit of
+  `build/slop-O1-ubsan`; their `suite-time:` lines end in `-O1`). They keep the limits of
+  the two tables below: `slopsh-test` on the `-O1` build needs at most 0.81 s (plain) and
+  1.09 s (UBSan) for a run of the shell on the D-070 host, and 0.25 s of 20 s for one with
+  a 1 MiB stack (D-151 choice 30). `slopcrypto-test-slopcc` runs the branch audit of
   `slopcrypto-test-run` with a list of its own,
   `scripts/tests/slopcrypto-branches-slopcc.txt` (`SLOPCRYPTO_BRANCH_LIST`): for each
   function the number of conditional jumps, their instructions and their reviewed
@@ -1121,7 +1124,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   fewer instructions on the workload or its slopcc `.text` is not at least 25% smaller,
   or if any output of the four builds differs. `SLOPB_OPT=-O1` (not in `make check`; CI runs Slopsh's suites on it)
   builds the slopcc build of 14i and 14j at `-O1` in `build/slop-O1`, so that
-  `slopcc-components-test` and every `*-slopcc` suite can run on optimised code.
+  `slopcc-components-test` and every `*-slopcc` suite can run on optimised code. The fixed
+  time limits that runs with `-O1` meet were checked against D-081's rule on the D-070 host
+  on 2026-12-20; none was changed. docs/slopcc/README.md §18 has the table, what was not
+  measured there, and the four limits of older suites that GCC's own compiles do not meet
+  4 times over.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also

@@ -3339,7 +3339,7 @@ D-149 14j's).*
       scripts`).
 
   *Added 2026-12-20, with 14k's thread features (D-200) merged; choice 28 is the owners',
-  25 to 27 and 29 are the agent's and await them:*
+  25 to 27, 29 and 30 are the agent's and await them:*
 
   25. **`-O1` leaves every access with a memory order alone.** README §14 "Atomic
       builtins" forbids removing, duplicating, splitting, widening and merging one; the
@@ -3377,6 +3377,17 @@ D-149 14j's).*
       build: it was not before, and it would need a list reviewed from the `-O1` code.
       Alternatives: (a) as now; (b) only the `-O1` runs (shorter; the unoptimised Slopsh
       then runs in QEMU only); (c) every component suite on the `-O1` build too.
+  30. **The `-O1` build keeps the time limits of the unoptimised slopcc build.** Its suites
+      run through the same targets, whose limits follow D-081's rule for slower code, so
+      they hold a fortiori. The limits that only `-O1` runs meet, and the defaults where
+      such a run uses them, were checked on the D-070 host and hold 4 times over for every
+      step of slopcc, the assembler and the programs (README §18 "The time limits of the
+      `-O1` runs", with four that do not for GCC's compiles); none was changed. The cost is
+      that a hang on the `-O1` build is reported as late as on the unoptimised one.
+      Alternatives: (a) as now; (b)
+      limits of its own for the `-O1` build by the same rule, shorter (a password hash, for
+      example, takes a fifth of the time), which needs a new set of slow-host measurements
+      and a third column in `component-limits-test`.
 - **Why:** the most conservative reading of every point the owners left open: one
   level, off by default; only what the measurements need (integers in registers, the
   three listed transformations); every transformation exact (no folding that could

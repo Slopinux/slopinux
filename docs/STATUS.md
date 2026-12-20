@@ -4,8 +4,8 @@ Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
 **14l up to date with the thread features, and Slopsh's tests on the `-O1` build (branch
 `stage8-14l-slopcc-opt`, PR #221, D-151, 2026-12-20, owner request, Claude Opus 5.5).**
-Merged 14k three times (`e0b03289`, `14874503`, `db703960`). *The optimiser and the new IR operations
-(docs/slopcc/README.md §18 "Atomic and thread-local objects"):* five faults, all wrong code
+Merged 14k four times (`e0b03289`, `14874503`, `db703960`, `8f954a76`). *The optimiser and
+the new IR operations (docs/slopcc/README.md §18 "Atomic and thread-local objects"):* five faults, all wrong code
 at `-O1` only, found by reading each pass and fixed: the operands of `xchg`, `xadd` and
 `cmpxchg` were not counted as read, so their computation was deleted; an unused load with a
 memory order was deleted; an `_Atomic` local became a register and its accesses vanished; a
@@ -22,7 +22,12 @@ objects, 60 programs).
 `slopcc-slopsh-opt-test`, both Slopsh suites on the `-O1` build with no test left out; the
 three tests with a 1 MiB stack pass there, plain and UBSan. slopcrypto's branch audit does
 not run on the `-O1` build (its list is a review of unoptimised output) and was not added.
-D-151 choices 25 to 27 and 29 await the owners.
+*Time limits (2026-12-20):* the `-O1` build's suites keep the limits 14i, 14j and 14k
+measured for unoptimised code. The other limits that runs with `-O1` meet were checked in
+the D-070 test VM, one run at a time: they hold 4 times over, except four for GCC's own
+compiles (Known issues); none was changed (README §18 "The time limits of the `-O1` runs",
+which names what was not measured there). The three 1 MiB-stack tests need 0.25 s of 20 s.
+D-151 choices 25 to 27, 29 and 30 await the owners.
 *PASS in the `slopinux-dev` container:* `slopcc-opt-test` (1,395 checks, 31 case programs), with `-O1`
 `slopcc-run-test` (490 checks), `slopcc-codegen-test` (683), `slopcc-codegen-sources` (400
 runs), `slopcc-codegen-fuzz` (600 programs), `slopcc-float-consts`, `slopcc-abi-matrix`
@@ -38,9 +43,17 @@ CI on `d5082573` (run 50566540771): `make slopcc-components-test` passed, in it 
 and `slopsh-test-ubsan` of the `-O1` build with 183 tests each, none left out; `make
 run-tests` passed; the two `make check` jobs had not finished when the next push replaced
 the run.
+CI on `5ff749aa` (run 50568205153): `make run-tests` passed; both `make check` jobs and
+`make slopcc-components-test` failed only on the time limits that 14i to 14k have raised
+since.
+After the last merge, PASS: `component-limits-test` (92 checks), `libc-test-limits` (20),
+`run-test-images-test` (54 images), `run-tests-order-test` (44), `decisions-check`; in the
+test VM `slopcc-opt-test` (1,395), `slopcc-codegen-test` with `-O1` (683), and both Slopsh
+suites on the `-O1` build, 182 of 183 tests each: `test_completion_hook_with_the_real_spam`
+fails there with GCC's build too (spam refuses the VM's work directory as unsafe).
 Not run locally: the full `make check` and `make run-tests`, `slopcc-opt-suites` as a whole,
-`slopcc-libc-repro`, any QEMU boot, the component suites other than Slopsh's on the `-O1`
-build.
+`slopcc-libc-repro`, any Slopinux image in QEMU, the component suites other than Slopsh's
+on the `-O1` build.
 
 **14k with the thread library, and two owners' decisions (branch
 `stage8-14k-slopcc-ubsan`, PR #218, D-150, 2026-12-20, owner request, Claude Opus 5.5).**
@@ -7318,6 +7331,11 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   error (14f's layer, found 2026-12-20):** `build_unit` in `tests/slopcc/codegen_fuzz.py`
   returns two values there, its caller takes three. The suite still fails, but does not name
   the program. Reported, not changed.
+- **Four limits for GCC's compiles in slopcc's suites are below 4 times the slowest time
+  (found 2026-12-20, reported, not changed):** `slopcc-codegen-fuzz` (300 s, 381.4 s in the
+  D-070 test VM), `slopcc-abi-matrix` (600 s, 382.9 s), `slopcc-run-test` (120 s, 31.0 s) and
+  `slopcc-ubsan-test` (120 s, 49.9 s). CI's run on `5ff749aa` passed all
+  four suites (docs/slopcc/README.md §18).
 - **`make check` takes 83 minutes on the 14l branch (CI, `6857a2b1`, 2026-12-13):**
   11:28:18 to 12:51:49 UTC (the root job 62 minutes), against 43 minutes on 14i and 14j
   and 62 on 14k. 14l adds two stage-2 builds, eleven slopcc suites again with `-O1`, a
