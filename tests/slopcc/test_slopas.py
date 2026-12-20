@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import as_elf  # noqa: E402
+import limits  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 # The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
@@ -36,6 +37,7 @@ BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CASES = os.path.join(HERE, "as")
 SCRATCH = os.path.join(BUILD, "test", "slopas", "cases")
+TIMEOUT = limits.limit("slopas-test")
 USE_GAS = os.environ.get("SLOPAS_TEST_GAS") == "1"
 BINARIES = [os.path.join(TOOLS_DIR, "slopas"), os.path.join(BUILD, "bin", "slopas-ubsan")]
 
@@ -79,7 +81,8 @@ def check(ok, what, detail=""):
 
 
 def run(cmd):
-    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=TIMEOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 

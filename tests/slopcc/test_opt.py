@@ -50,6 +50,7 @@ import subprocess
 import sys
 
 import as_elf
+import limits
 import optkeep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,7 +73,7 @@ RUNNER = shlex.split(os.environ.get("RUNNER", ""))
 CASES = os.path.join("tests", "slopcc", "opt")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "opt")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64"]
-TIMEOUT = 120
+TIMEOUT = limits.limit("slopcc-opt-test")
 VARIANTS = [["-O0"], ["-O1"], ["-O1", "--opt-passes=fold"], ["-O1", "--opt-passes=dce"],
             ["-O1", "--opt-passes=regalloc"], ["-O1", "--opt-passes=fold,dce"]]
 

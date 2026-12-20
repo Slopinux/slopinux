@@ -48,6 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import limits  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 # The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
@@ -68,7 +69,7 @@ LIBC = os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib", "libsloplibc.a"
 AS = os.environ.get("AS", "as")
 WORK = os.path.join(BUILD, "test", "slopcc", "abi-matrix")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64"]
-TIMEOUT = 600
+TIMEOUT = limits.limit("slopcc-abi-matrix")
 
 # ------------------------------------------------------------------ the types
 

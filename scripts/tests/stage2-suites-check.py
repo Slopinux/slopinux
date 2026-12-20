@@ -57,6 +57,7 @@ LEFT_OUT = {
     "slopcc-selfhost-compare-test": "14m's own test of that comparison",
     "slopcc-libc-stage2": "runs stage 2's tools itself",
     "slopcc-stage2-suites-check": "this check",
+    "slopcc-limits-test": "14m's own test of the suites' time limits; runs no tool",
 }
 
 
@@ -140,8 +141,9 @@ def check(prereqs, recipes, workflow):
                         f"{sorted(no_tools ^ runs)}")
 
     for kind, names, want in (
-            ("stage2-", runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin "]),
-            ("stage2-opt-", opt_runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin ", "SLOPCC_OPT=-O1 "]),
+            ("stage2-", runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin ", "SLOPCC_LIMITS=stage2 "]),
+            ("stage2-opt-", opt_runs, ["SLOPCC_TOOLS=$(SLOPCC2)-O0/bin ", "SLOPCC_LIMITS=stage2 ",
+                                    "SLOPCC_OPT=-O1 "]),
             ("stage2-no-tools-", no_tools, ["SLOPCC_TOOLS=$(BUILD)/no-such-tools "])):
         for name in sorted(names):
             text = recipe_text(kind + name, recipes)

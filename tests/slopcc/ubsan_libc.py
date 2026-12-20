@@ -32,6 +32,7 @@ import stat
 import sys
 
 import childrun
+import limits
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -64,7 +65,8 @@ RUNNER = shlex.split(os.environ.get("RUNNER", ""))
 WORK = os.path.join(BUILD, "test", "slopcc", "ubsan-libc")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "slopinit",
             "-I", "sloplog"]
-TIMEOUT = 900
+TIMEOUT = limits.limit("slopcc-ubsan-libc")
+RUN_TIMEOUT = limits.limit("slopcc-ubsan-libc run")
 FAIL_RE = re.compile(r"^libc-test: FAIL: (normal|debug|ubsan|ubsan-debug) (.*)$")
 
 checks = 0
@@ -156,6 +158,8 @@ def suite(name, slopcc_bins):
         install(GCC_BINS[tag], os.path.join(b, "bin", "libc-test" + tag))
         install(slopcc_bins[tag], os.path.join(b, "bin", "libc-test-ubsan" + tag))
     env = dict(os.environ, BUILD=b)
+    if RUN_TIMEOUT and not env.get("RUN_TIMEOUT"):
+        env["RUN_TIMEOUT"] = str(RUN_TIMEOUT)
     rc, so, se = run(["sh", "scripts/tests/libc-test.sh"], env=env)
     fails = {"normal": [], "debug": [], "ubsan": [], "ubsan-debug": []}
     for line in (so + se).splitlines():

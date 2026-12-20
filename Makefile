@@ -3741,7 +3741,7 @@ slopcc-diff: $(BUILD)/.audit-slopcc
 
 slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
 	@mkdir -p $(BUILD)/test/slopcc/fuzz
-	@timeout 600 $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
+	@timeout $$($(PYTHON) tests/slopcc/limits.py slopcc-fuzz) $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
 	    -x$(SLOPCC_TOOLS)/slopcc -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
 	    $(SLOPCC_FUZZ_SOURCES)
 
@@ -4559,12 +4559,12 @@ slopcc-stage2-suites: slopcc-selfhost .WAIT $(SLOPCC_NO_TOOLS_RUNS) .WAIT $(SLOP
 	@echo "slopcc-stage2-suites: PASS ($(words $(SLOPCC_STAGE2_RUNS)) suites, and $(words $(SLOPCC_STAGE2_OPT_RUNS)) again with -O1, on stage 2's tools)"
 
 $(SLOPCC_STAGE2_RUNS): stage2-%: $(SLOPCC2)-O0/.built $(SLOPCC_STAGE2_NEEDS)
-	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin scripts/tests/suite-time.sh $@ \
+	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_LIMITS=stage2 scripts/tests/suite-time.sh $@ \
 	    $(MAKE) --no-print-directory $*
 
 $(SLOPCC_STAGE2_OPT_RUNS): stage2-opt-%: $(SLOPCC2)-O0/.built $(SLOPCC_STAGE2_NEEDS)
-	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_OPT=-O1 scripts/tests/suite-time.sh $@ \
-	    $(MAKE) --no-print-directory $*
+	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_LIMITS=stage2 SLOPCC_OPT=-O1 \
+	    scripts/tests/suite-time.sh $@ $(MAKE) --no-print-directory $*
 
 $(SLOPCC_NO_TOOLS_RUNS): stage2-no-tools-%: $(SLOPCC_STAGE2_NEEDS)
 	@if SLOPCC_TOOLS=$(BUILD)/no-such-tools $(MAKE) --no-print-directory $* \
@@ -4572,6 +4572,10 @@ $(SLOPCC_NO_TOOLS_RUNS): stage2-no-tools-%: $(SLOPCC_STAGE2_NEEDS)
 	    echo "$@: FAIL: $* passes without the tools SLOPCC_TOOLS names"; exit 1; \
 	fi
 	@echo "$@: $* fails without its tools, as it must"
+
+.PHONY: slopcc-limits-test
+slopcc-limits-test:
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/limits_test.py
 
 slopcc-stage2-suites-check:
 	@$(PYTHON) scripts/tests/stage2-suites-check.py "$(MAKE_COMMAND)"
@@ -4598,8 +4602,8 @@ slopas-diff: $(SLOPAS_AUDITS) $(BUILD)/.audit-slopcc
 # slopas: grammar-directed programs from the instruction table compared with GNU as, then
 # generated, mutated and garbage inputs through the UBSan build (docs/slopcc/README.md §11).
 slopas-fuzz: $(SLOPAS_AUDITS)
-	@timeout 1200 env BUILD="$(BUILD)" $(PYTHON) tests/slopcc/slopas_fuzz_gas.py \
-	    $(SLOPAS_FUZZ_GAS_CASES)
+	@timeout $$($(PYTHON) tests/slopcc/limits.py slopas-fuzz) env BUILD="$(BUILD)" \
+	    $(PYTHON) tests/slopcc/slopas_fuzz_gas.py $(SLOPAS_FUZZ_GAS_CASES)
 	@rm -rf $(BUILD)/test/slopas/fuzz
 	@mkdir -p $(BUILD)/test/slopas/fuzz
 	@timeout 900 $(SLOPAS_FUZZ) $(SLOPAS_FUZZ_CASES) -w$(BUILD)/test/slopas/fuzz \
@@ -4684,7 +4688,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
        slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
        slopcc-opt-gain slopcc-stage3 slopcc-selfhost slopcc-selfhost-compare-test \
-       slopcc-libc-stage2 slopcc-stage2-suites-check \
+       slopcc-libc-stage2 slopcc-stage2-suites-check slopcc-limits-test \
        .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 
