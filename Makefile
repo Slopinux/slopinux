@@ -3810,11 +3810,12 @@ slopcc-ubsan-sources: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 
 # 14k: libc-test's UBSan build compiled by slopcc, linked against GCC's UBSan sloplibc
 # and against one whose C members are slopcc's too; run by scripts/tests/libc-test.sh
-# beside GCC's UBSan builds, which it must behave like.
+# beside GCC's UBSan builds, which it must behave like. The links need --wrap=free
+# like $(LIBC_TEST)'s.
 slopcc-ubsan-libc: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(LIBC_TEST_UBSAN_AUDIT) \
                    $(LIBC_TEST_UBSAN_DEBUG_AUDIT) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB) \
                    $(SLOPLIBC_UBSAN_DEBUG_LIB)
-	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" UBSAN_FLAGS="$(UBSAN_FLAGS)" LDFLAGS="$(LDFLAGS)" \
+	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" UBSAN_FLAGS="$(UBSAN_FLAGS)" LDFLAGS="$(LDFLAGS) -Wl,--wrap=free" \
 	    SLOPLIBC_UBSAN_START="$(SLOPLIBC_UBSAN_START)" SLOPLIBC_UBSAN_LIB="$(SLOPLIBC_UBSAN_LIB)" \
 	    SLOPLIBC_UBSAN_DEBUG_LIB="$(SLOPLIBC_UBSAN_DEBUG_LIB)" LIBC_TEST_SRCS="$(LIBC_TEST_SRCS)" \
 	    $(PYTHON) tests/slopcc/ubsan_libc.py
