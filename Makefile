@@ -695,8 +695,10 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # suites in the same build, run by the same scripts/slopcc-build.py from
 # scripts/slopcc-libc.mk; each object from the source and with the -I/-D options of the
 # GCC build's object of the same path (the UBSan builds since 14k, below). $(call slopb,X) maps
-# the GCC build's objects and archives to the slopcc build's.
-slopb = $(patsubst $(LIBDIR)/%,$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$(SLOPB_OBJ)/%,$(1)))
+# the GCC build's objects and archives to the slopcc build's. Leave the literal
+# $(SLOPB) for the inner make: expanding every prefix in this one shell argument
+# can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
+slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser tests/login \
                         slophello slopfetch tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
@@ -822,13 +824,13 @@ slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
 # objects of libslopcrypto.a; for 14k the objects of the UBSan archives and UBSAN_FLAGS.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_ALL_PROGRAMS)" \
-    SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
-    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
+    SLOPB_CRYPTO_OBJS='$(call slopb,$(SLOPCRYPTO_OBJS))' \
+    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))='$(call slopb,$($(call slopb_var,$(p))))') \
     $(foreach p,$(subst -,_,$(SLOPB_ALL_PROGRAMS)),$(if $(SLOPB_WRAP_$(p)),SLOPB_WRAP_$(p)="$(SLOPB_WRAP_$(p))")) \
     SLOPB_UBSAN_FLAGS="$(UBSAN_FLAGS)" \
-    SLOPB_LIBC_UBSAN_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_OBJS))" \
-    SLOPB_LIBC_UBSAN_DEBUG_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))" \
-    SLOPB_CRYPTO_UBSAN_OBJS="$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))"
+    SLOPB_LIBC_UBSAN_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_OBJS))' \
+    SLOPB_LIBC_UBSAN_DEBUG_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))' \
+    SLOPB_CRYPTO_UBSAN_OBJS='$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))'
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,$(SLOPB_ALL_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,slopuser login passwd \
                           slopuser-ubsan login-ubsan passwd-ubsan)

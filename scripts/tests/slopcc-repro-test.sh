@@ -28,7 +28,9 @@ esac
 
 TMP=$BUILD/test/repro-slopcc
 B1=$TMP/b1
-B2=$TMP/b2
+# Exercise a deep checkout: repeating this prefix on each component input
+# used to exceed Linux's per-argument limit for the outer shell command.
+B2=$TMP/b2/long-build-directory-for-slopcc-component-input-lists-in-nested-worktrees
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 NOTES=$TMP/failures
