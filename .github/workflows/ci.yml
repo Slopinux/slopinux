@@ -243,5 +243,7 @@ jobs:
             ${{ matrix.dir }}/build/logs/
             ${{ matrix.dir }}/build/slop-run/reports/
             ${{ matrix.dir }}/build/slop-run/logs/
+            ${{ matrix.dir }}/build/slop-ubsan/reports/
+            ${{ matrix.dir }}/build/slop-ubsan/logs/
           if-no-files-found: ignore
           retention-days: 14

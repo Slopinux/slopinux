@@ -1,0 +1,79 @@
+/* -fsanitize=null (C17 6.5.3.2p4, 6.5.2.3p4): the operand of unary * or -> is a null
+ * pointer. Like GCC, slopcc checks the pointer an lvalue designates through when the
+ * object is accessed or a member's address is taken (&p->m, &(*p).m are undefined:
+ * the member access itself needs an object), not for &*p (6.5.3.2p3: neither operator
+ * is evaluated) or the decay of *p to a pointer to its first element. p[i] is *(p + i):
+ * the address checked is p + i, not null when i is not zero, so np[1] faults instead.
+ * Null pointer arithmetic is pointer-overflow.c.in's. */
+#include "ubcase.h"
+
+struct s2 { int a; int b; };
+static int *np(void) { return vp(NULL); }
+static struct s2 *nsp(void) { return vp(NULL); }
+
+CASE(load, trap, same, sigsegv) { return *np(); }
+CASE(store, trap, same, sigsegv) { *np() = 1; return 0; }
+CASE(load_char, trap, same, sigsegv) { return *(char *)vp(NULL); }
+CASE(load_volatile, trap, same, sigsegv) { return *(volatile int *)np(); }
+CASE(load_double, trap, same, sigsegv) { return (long)*(double *)vp(NULL); }
+CASE(load_ld, trap, same, sigsegv) { return (long)*(long double *)vp(NULL); }
+CASE(load_i128, trap, same, sigsegv) { return (long)*(__int128 *)vp(NULL); }
+CASE(inc, trap, same, sigsegv) { (*np())++; return 0; }
+CASE(compound, trap, same, sigsegv) { *np() += 2; return 0; }
+CASE(arrow, trap, same, sigsegv) { return nsp()->b; }
+CASE(arrow_first, trap, same, sigsegv) { return nsp()->a; }
+CASE(arrow_store, trap, same, sigsegv) { nsp()->b = 3; return 0; }
+CASE(star_dot, trap, same, sigsegv) { return (*nsp()).b; }
+CASE(index0_dot, trap, same, sigsegv) { return nsp()[vi(0)].b; }
+CASE(index0, trap, same, sigsegv) { return np()[vi(0)]; }
+CASE(addr_arrow, trap, same, ok) { return (long)&nsp()->b; }
+CASE(addr_arrow_first, trap, same, ok) { return (long)&nsp()->a; }
+CASE(addr_star_dot, trap, same, ok) { return (long)&(*nsp()).b; }
+CASE(addr_index0_dot, trap, same, ok) { return (long)&nsp()[vi(0)].b; }
+CASE(struct_copy_from, trap, same, sigsegv) { struct s2 t = *nsp(); return t.a; }
+CASE(struct_copy_to, trap, same, sigsegv) { struct s2 t = {1, 2}; *nsp() = t; return 0; }
+CASE(struct_arg, trap, same, sigsegv)
+{
+    struct s2 t = {1, 2};
+    struct s2 *p = nsp();
+    return t.a + (p->a = 1);
+}
+CASE(ptr_to_array_index, trap, same, sigsegv)
+{
+    int (*p)[4] = vp(NULL);
+    return (*p)[vi(1)];
+}
+CASE(ptr_to_array_addr, trap, same, ok)
+{
+    int (*p)[4] = vp(NULL);
+    return (long)&(*p)[vi(1)];
+}
+CASE(ptr_to_array_decay_ok, ok, same, ok)
+{
+    int (*p)[4] = vp(NULL);
+    int *q = *p;
+    return (long)q;
+}
+CASE(addr_star_ok, ok, same, ok) { return (long)&*np(); }
+CASE(addr_index_ok, ok, same, ok) { return (long)&np()[vi(1)]; }
+CASE(index1_faults, sigsegv, same, sigsegv) { return np()[vi(1)]; }
+CASE(sizeof_ok, ok, same, ok) { return sizeof *np(); }
+CASE(nonnull_ok, ok, same, ok) { static int x = 5; return *(int *)vp(&x); }
+CASE(compare_ok, ok, same, ok) { return np() == NULL; }
+/* an address constant (6.6p9) from a constant pointer, the offsetof idiom: GCC folds it
+ * and checks nothing (null, alignment, bounds, wrap-around); slopcc does the same. Only
+ * the address is constant: an access through the pointer is still checked */
+struct off_in { char c; int x; };
+struct off { char c; long l; struct off_in in; int a[2]; struct off_in ia[2]; };
+CASE(offsetof_member, ok, same, ok) { return (long)&((struct off *)0)->l; }
+CASE(offsetof_nested, ok, same, ok) { return (long)&((struct off *)0)->in.x; }
+CASE(offsetof_element, ok, same, ok) { return (long)&((struct off *)0)->ia[1].x; }
+CASE(offsetof_past_end, ok, same, ok) { return (long)&((struct off *)0)->a[5]; }
+CASE(offsetof_star, ok, same, ok) { return (long)&(*(struct off *)0).l; }
+CASE(offsetof_decay, ok, same, ok) { return (long)((struct off *)0)->a; }
+CASE(offsetof_misaligned, ok, same, ok) { return (long)&((struct off *)1)->l; }
+CASE(offsetof_difference, ok, same, ok) { return (char *)&((struct off *)0)->l - (char *)0; }
+CASE(offsetof_wrap, ok, same, ok) { return (long)&((struct off *)-8)->in.x; }
+CASE(const_null_access, trap, same, sigsegv) { return ((struct off *)0)->l; }
+CASE(const_null_var_index, trap, ok, ok) { return (long)&((struct off *)0)->a[vi(1)]; }
+CASE(cast_null_member_addr, trap, same, ok) { return (long)&((struct off *)vp(0))->l; }

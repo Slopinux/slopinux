@@ -50,7 +50,9 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
          "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
-         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
+         "-S, -c and --dump-ir add the checks\n")
 
 checks = 0
 failures = 0

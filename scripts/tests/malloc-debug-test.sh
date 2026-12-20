@@ -75,8 +75,17 @@ run_probes() {
     done
 }
 
-run_probes "$BIN_PLAIN" plain
-run_probes "$BIN_UBSAN" ubsan
+# MALLOC_DEBUG_BUILDS names the builds to run, plain and ubsan by default (the slopcc
+# build of Stage 8 #14k, D-150, makes only the UBSan one).
+binaries=""
+for build in ${MALLOC_DEBUG_BUILDS:-plain ubsan}; do
+    case "$build" in
+        plain) run_probes "$BIN_PLAIN" plain; bin=$BIN_PLAIN ;;
+        ubsan) run_probes "$BIN_UBSAN" ubsan; bin=$BIN_UBSAN ;;
+        *) fail "MALLOC_DEBUG_BUILDS: unknown build '$build'"; continue ;;
+    esac
+    binaries="$binaries${binaries:+, }$bin"
+done
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -87,7 +96,7 @@ fi
 {
     echo "test: allocator debug mode"
     echo "when: $stamp"
-    echo "binaries: $BIN_PLAIN, $BIN_UBSAN"
+    echo "binaries: $binaries"
     echo "checks: normal allocation passes; canary overwrite (including alignment slack), double free, write-after-free (including the first and the last byte of a freed payload) and realloc-after-free abort with a diagnostic; probes built against the debug allocator, with and without UBSan traps"
     echo "result: $result"
     echo "log: $log"

@@ -1,7 +1,8 @@
 /* A source of the slopcc build check's test build (tests/slopcc/slopcc_build_check_test.py):
- * compiled only in the "read-outside" cases. It includes a header outside the build's
- * source directories (copied there from out.h.in by the test), which the check must
- * refuse: a file the build reads must lie where the check hashes it. */
+ * compiled only in the "read-outside" cases ("ubsan-read-outside" with UBSAN_FLAGS). It
+ * includes a header outside the build's source directories (copied there from out.h.in
+ * by the test), which the check must refuse: a file the build reads must lie where the
+ * check hashes it. */
 #include "../bcout/out.h"
 
 int bc_read(void)

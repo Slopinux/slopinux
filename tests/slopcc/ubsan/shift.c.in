@@ -1,0 +1,76 @@
+/* -fsanitize=shift (C17 6.5.7p3-4): a count that is negative or not less than the
+ * width of the promoted left operand (shift-exponent), and a left shift of a negative
+ * signed value or one whose result is not representable (shift-base). A right shift of
+ * a negative value is implementation-defined, never trapped. Constant shifts are in
+ * constant.c.in. */
+#include "ubcase.h"
+
+CASE(shl_count_width, trap, same, ok) { return vi(1) << vi(32); }
+CASE(shl_count_neg, trap, same, ok) { return vi(1) << vi(-1); }
+CASE(shl_count_big, trap, same, ok) { return vi(0) << vi(1000); }
+CASE(shl_count_long, trap, same, ok) { return vi(1) << vl(0x100000000L); }
+CASE(shl_count_last_ok, ok, same, ok) { return vi(0) << vi(31); }
+CASE(shr_count_width, trap, same, ok) { return vi(1) >> vi(32); }
+CASE(shr_count_neg, trap, same, ok) { return vi(1) >> vi(-5); }
+CASE(shr_count_last_ok, ok, same, ok) { return vi(IMIN) >> vi(31); }
+CASE(shr_negative_ok, ok, same, ok) { return vi(-1) >> vi(1); }
+CASE(shlu_count_width, trap, same, ok) { return vu(1) << vi(32); }
+CASE(shlu_last_ok, ok, same, ok) { return vu(1) << vi(31); }
+CASE(shlu_wrap_ok, ok, same, ok) { return vu(UMAX) << vi(4); }
+CASE(shl_long_count, trap, same, ok) { return vl(1) << vi(64); }
+CASE(shl_long_count_ok, ok, same, ok) { return (long)(vul(1) << vi(63)); }
+CASE(shr_ulong_count, trap, same, ok) { return (long)(vul(1) >> vi(64)); }
+
+/* shift-base */
+CASE(shl_into_sign, trap, same, ok) { return vi(1) << vi(31); }
+CASE(shl_past_sign, trap, same, ok) { return vi(2) << vi(30); }
+CASE(shl_big_base, trap, same, ok) { return vi(0x10000) << vi(16); }
+CASE(shl_fits_ok, ok, same, ok) { return vi(1) << vi(30); }
+CASE(shl_fits2_ok, ok, same, ok) { return vi(0x7fff) << vi(16); }
+CASE(shl_neg_zero, trap, same, ok) { return vi(-1) << vi(0); }
+CASE(shl_neg, trap, same, ok) { return vi(-4) << vi(1); }
+CASE(shl_zero_ok, ok, same, ok) { return vi(0) << vi(31); }
+CASE(shl_long_sign, trap, same, ok) { return vl(1) << vi(63); }
+CASE(shl_long_fits_ok, ok, same, ok) { return vl(1) << vi(62); }
+CASE(shl_long_neg, trap, same, ok) { return vl(-1) << vi(3); }
+CASE(shl_short_promoted_ok, ok, same, ok) { short s = (short)vi(1); return s << vi(30); }
+CASE(shl_schar_neg, trap, same, ok) { signed char c = (signed char)vi(-1); return c << vi(1); }
+CASE(shl_uchar_ok, ok, same, ok) { unsigned char c = (unsigned char)vi(255); return c << vi(23); }
+CASE(shl_uchar_sign, trap, same, ok) { unsigned char c = (unsigned char)vi(255); return c << vi(24); }
+CASE(shl_bitfield_neg, trap, same, ok)
+{
+    struct { int b : 3; } s;
+    s.b = vi(-1);
+    return s.b << 1;
+}
+CASE(shl_ubitfield_ok, ok, same, ok)    /* unsigned:3 promotes to int: 7 << 28 fits */
+{
+    struct { unsigned b : 3; } s;
+    s.b = vu(7);
+    return s.b << vi(28);
+}
+
+/* compound assignment and the count's own type */
+CASE(compound_shl, trap, same, ok) { int i = vi(1); i <<= vi(31); return i; }
+CASE(compound_shl_ok, ok, same, ok) { int i = vi(1); i <<= vi(30); return i; }
+CASE(compound_shr_count, trap, same, ok) { long l = vl(1); l >>= vi(64); return l; }
+CASE(compound_shl_char_ok, ok, same, ok)  /* computed in int, converted back */
+{
+    signed char c = (signed char)vi(64);
+    c <<= vi(1);
+    return c;
+}
+CASE(count_unsigned_big, trap, same, ok) { return vi(1) << vu(0x80000000u); }
+CASE(count_char_neg, trap, same, ok) { signed char n = (signed char)vi(-1); return vi(1) << n; }
+
+/* __int128 */
+CASE(shl_i128_count, trap, same, ok) { return (long)(vi128(1) << vi(128)); }
+CASE(shl_i128_count_neg, trap, same, ok) { return (long)(vi128(1) << vi(-1)); }
+CASE(shl_i128_sign, trap, same, ok) { return (long)(vi128(1) << vi(127)); }
+CASE(shl_i128_fits_ok, ok, same, ok) { return (long)(vi128(1) << vi(126) >> 64); }
+CASE(shl_i128_high_sign, trap, same, ok) { return (long)(vi128((__int128)1 << 64) << vi(63)); }
+CASE(shl_i128_neg, trap, same, ok) { return (long)(vi128(-1) << vi(1)); }
+CASE(shl_u128_ok, ok, same, ok) { return (long)(vu128(1) << vi(127) >> 64); }
+CASE(shr_i128_count, trap, same, ok) { return (long)(vi128(1) >> vi(128)); }
+CASE(shr_i128_neg_ok, ok, same, ok) { return (long)(vi128(-1) >> vi(127)); }
+CASE(count_i128, trap, same, ok) { return vi(1) << vi128((__int128)1 << 64); }

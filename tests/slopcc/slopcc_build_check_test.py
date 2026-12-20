@@ -65,6 +65,8 @@ FORMS = "none of the allowed forms"
 UNRECORDED = "was not written by a recorded"
 DIFFERS = "differs from what the recorded commands make"
 WRAP_NAME = "is not a C identifier"
+OPTION = "is not -I DIR (in the source tree)"
+UB = "obj/ubsan/a.s"
 OUTSIDE = "outside the source directories"
 CASES = [
     ("good", "pass", [], None, False, "the good build"),
@@ -148,6 +150,28 @@ CASES = [
      "slopld --wrap=bc_get followed by -static"),
     ("wrap-then-word", "fail", [FORMS], None, False,
      "slopld --wrap=bc_get followed by a bare word"),
+    # 14k (D-150): the -S form's sanitizer options, exactly UBSAN_FLAGS directly after -S.
+    # "obj/ubsan/a.s" where slopcc itself takes the spelling and compiles a.c.
+    ("ubsan", "pass", [], "obj/ubsan/a.o", False,
+     "slopcc -S -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all"),
+    ("ubsan-sanitize-only", "fail", [OPTION], None, False,
+     "slopcc -S -fsanitize=undefined,float-cast-overflow alone"),
+    ("ubsan-trap-only", "fail", [OPTION], UB, False, "slopcc -S -fsanitize-trap=all alone"),
+    ("ubsan-swapped", "fail", [OPTION], UB, False, "the two options in the other order"),
+    ("ubsan-after-options", "fail", [OPTION], UB, False, "the two options after -I and -D"),
+    ("ubsan-split", "fail", [OPTION], UB, False, "-I and -D between the two options"),
+    ("ubsan-twice", "fail", [OPTION], UB, False, "the two options twice"),
+    ("ubsan-subset", "fail", [OPTION], UB, False, "-fsanitize=undefined -fsanitize-trap=all"),
+    ("ubsan-other", "fail", [OPTION], None, False, "-fsanitize=address -fsanitize-trap=all"),
+    ("ubsan-one-word", "fail", [OPTION], None, False, "the two options as one word"),
+    ("ubsan-more", "fail", [OPTION], None, False,
+     "the two options and -fno-sanitize-recover=all"),
+    ("ubsan-preprocess", "fail", [OPTION], "obj/ubsan/s.s", False,
+     "slopcc -E -P with the two options"),
+    ("ubsan-plain-path", "fail", ["with UBSAN_FLAGS writes"], "obj/plain/a.s", False,
+     "slopcc -S with the two options writing outside obj/ubsan/"),
+    ("ubsan-path-plain", "fail", ["without UBSAN_FLAGS writes"], UB, False,
+     "slopcc -S without the two options writing below obj/ubsan/"),
     ("ignored-write", "pass", [], "../../.claude/worktrees/agent/build/x", False,
      "a write below a directory the build does not read"),
     ("source-changed", "fail", ["the build changed tests/slopcc/buildcheck/c.c"], None,
@@ -156,6 +180,8 @@ CASES = [
      "a compile reads a header outside the source directories"),
     ("read-outside-changed", "fail", [OUTSIDE], None, False,
      "that header changed by the build before the compile"),
+    ("ubsan-read-outside", "fail", [OUTSIDE], "obj/ubsan/r.o", False,
+     "the UBSan form below obj/ubsan/ reading that header"),
 ]
 
 
@@ -246,7 +272,7 @@ def main():
         d = os.path.join(TREE, "build", case)
         sources = SOURCES + (["%s/c.c" % BC] if case == "uncompiled-source" else []) + \
             (WRAP_SOURCES if case.startswith("wrap") else []) + \
-            (["%s/r.c" % BC] if case.startswith("read-outside") else [])
+            (["%s/r.c" % BC] if "read-outside" in case else [])
         passed, out = build_and_check(case, d, sources)
         verdict = "PASS" if passed else "FAIL"
         if expect == "fail-later" and passed:

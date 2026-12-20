@@ -1,0 +1,61 @@
+/* -fsanitize=integer-divide-by-zero (C17 6.5.5p5) and the INT_MIN / -1 case of
+ * -fsanitize=signed-integer-overflow (6.5.5p6: the quotient is not representable, and
+ * so a % b is undefined too). Without the instrumentation the processor raises #DE,
+ * SIGFPE. Floating division by zero is not part of -fsanitize=undefined
+ * (float-divide-by-zero is a separate option) and gives an infinity under Annex F. */
+#include "ubcase.h"
+
+CASE(div_zero, trap, same, sigfpe) { return vi(1) / vi(0); }
+CASE(rem_zero, trap, same, sigfpe) { return vi(1) % vi(0); }
+CASE(div_zero_zero, trap, same, sigfpe) { return vi(0) / vi(0); }
+CASE(udiv_zero, trap, same, sigfpe) { return vu(1) / vu(0); }
+CASE(urem_zero, trap, same, sigfpe) { return vu(1) % vu(0); }
+CASE(ldiv_zero, trap, same, sigfpe) { return vl(1) / vl(0); }
+CASE(uldiv_zero, trap, same, sigfpe) { return (long)(vul(1) % vul(0)); }
+CASE(char_div_zero, trap, same, sigfpe)
+{
+    signed char a = (signed char)vi(5), b = (signed char)vi(0);
+    return a / b;
+}
+CASE(div_ok, ok, same, ok) { return vi(7) / vi(-2); }
+CASE(rem_ok, ok, same, ok) { return vi(-7) % vi(2); }
+CASE(div_min_m1, trap, same, sigfpe) { return vi(IMIN) / vi(-1); }
+CASE(rem_min_m1, trap, same, sigfpe) { return vi(IMIN) % vi(-1); }
+CASE(ldiv_min_m1, trap, same, sigfpe) { return vl(LMIN) / vl(-1); }
+CASE(lrem_min_m1, trap, same, sigfpe) { return vl(LMIN) % vl(-1); }
+CASE(div_min_1_ok, ok, same, ok) { return vi(IMIN) / vi(1); }
+CASE(div_min_m2_ok, ok, same, ok) { return vi(IMIN) / vi(-2); }
+CASE(div_m1_ok, ok, same, ok) { return vi(IMIN + 1) / vi(-1); }
+CASE(udiv_big_ok, ok, same, ok) { return vu(0x80000000u) / vu(UMAX); }
+CASE(short_min_m1_ok, ok, same, ok)     /* -32768 / -1 in int */
+{
+    short a = (short)vi(-32768), b = (short)vi(-1);
+    return a / b;
+}
+CASE(int_long_min_ok, ok, same, ok) { return vi(IMIN) / vl(-1); }
+CASE(compound_div_zero, trap, same, sigfpe) { int i = vi(1); i /= vi(0); return i; }
+CASE(compound_rem_min, trap, same, sigfpe) { int i = vi(IMIN); i %= vi(-1); return i; }
+CASE(compound_mem_div, trap, same, sigfpe)
+{
+    static long a[2];
+    long *p = vp(a);
+    p[1] = 9;
+    p[vi(1)] /= vl(0);
+    return a[1];
+}
+CASE(float_div_zero_ok, ok, same, ok) { return vd(1.0) / vd(0.0) > 0; }
+
+/* __int128: GCC calls libgcc's __divti3/__modti3, which a Slopinux program cannot
+ * link, so GCC is not compared; slopcc divides inline (D-143). */
+#ifdef RUNTEST_SLOPCC
+CASE(i128_div_zero, trap, skip, sigfpe) { return (long)(vi128(1) / vi128(0)); }
+CASE(i128_rem_zero, trap, skip, sigfpe) { return (long)(vi128(1) % vi128(0)); }
+CASE(u128_div_zero, trap, skip, sigfpe) { return (long)(vu128(1) / vu128(0)); }
+CASE(i128_div_min_m1, trap, skip, ok) { return (long)(vi128(I128MIN) / vi128(-1)); }
+CASE(i128_rem_min_m1, trap, skip, ok) { return (long)(vi128(I128MIN) % vi128(-1)); }
+CASE(i128_div_ok, ok, skip, ok) { return (long)(vi128(I128MIN) / vi128(-2) >> 64); }
+CASE(i128_div_high_ok, ok, skip, ok)    /* a divisor whose low half is zero */
+{
+    return (long)(vi128(1) / vi128((__int128)1 << 64));
+}
+#endif
