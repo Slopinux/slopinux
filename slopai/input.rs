@@ -52,6 +52,27 @@ pub fn prompt() -> Result<Option<String>> {
         .map_err(|_| "expected UTF-8 input")
 }
 
+pub fn require_terminal() -> Result<()> {
+    // SAFETY: isatty takes plain descriptors.
+    if unsafe { ffi::isatty(0) != 1 || ffi::isatty(2) != 1 } {
+        return Err("agent requires an interactive terminal");
+    }
+    Ok(())
+}
+
+pub fn confirm(question: &str) -> Result<bool> {
+    require_terminal()?;
+    let mut mode = Termios::default();
+    // SAFETY: same terminal, valid termios. TCSAFLUSH discards any typeahead
+    // so pasted prompts cannot also approve the next action.
+    if unsafe { tcgetattr(0, &mut mode) != 0 || tcsetattr(0, 2, &mode) != 0 } {
+        return Err("cannot prepare confirmation");
+    }
+    io::write_all(2, question.as_bytes()).map_err(|_| "output failed")?;
+    let mut data = Vec::with_capacity(64);
+    Ok(read(&mut data)? && data == b"yes")
+}
+
 fn hidden() -> Result<Secret> {
     let mut old = Termios::default();
     // SAFETY: old is a writable sloplibc termios.
@@ -59,8 +80,9 @@ fn hidden() -> Result<Secret> {
         return Err("need a terminal or --key-file PATH");
     }
     let mut quiet = old;
-    quiet.local &= !(0o10 | 0o100 | 1); // ECHO, ECHONL, ISIG
-                                        // SAFETY: valid termios from tcgetattr, TCSANOW.
+    // ECHO, ECHONL, ISIG
+    quiet.local &= !(0o10 | 0o100 | 1);
+    // SAFETY: valid termios from tcgetattr, TCSANOW.
     if unsafe { tcsetattr(0, 0, &quiet) } != 0 {
         return Err("cannot hide input");
     }

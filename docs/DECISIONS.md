@@ -194,8 +194,28 @@ one and mark the old one `Superseded by D-NNN`.
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-220 | Experimental OpenCode serial client as an optional SPAM package | project (this file) |
 | D-221 | Native slopai coding chat over OpenCode Go HTTPS | project (this file) |
+| D-222 | Opt-in SlopAI file and shell calls with separate result sharing | project (this file) |
 
 ---
+
+## D-222 — Opt-in SlopAI file and shell calls with separate result sharing
+
+- **Date:** 2026-12-20 · **Status:** implemented, owner request. Extends D-221
+  for `agent` only. `chat` and `ask` remain text-only.
+- **Choice:** use structured Chat Completions functions, never parse commands
+  from prose. Show each validated one-line request on the local terminal and
+  require a fresh `yes`. Separately ask before including the escaped preview's
+  underlying result in the conversation. Reject terminal control characters
+  in arguments, clear typeahead, cap calls, output and execution time.
+- **Boundary:** `read_file` walks relative components using no-follow directory
+  descriptors. An approved command runs with the caller's full privileges
+  (including UID 0 in the existing demo shell), not confined to that tree.
+  Shell redirection supports edits without a second file-writing interface.
+  No elevated executable, inherited API key environment, host bridge or
+  listener. A new session, minimal environment, closed unrelated descriptors
+  and `/dev/null` stdin separate the shell from the conversation. Commands
+  themselves can modify files or send data; withholding output only prevents
+  SlopAI from returning that output to the provider.
 
 ## D-221 — Native slopai coding chat over OpenCode Go HTTPS
 

@@ -37,10 +37,39 @@ slopctl poweroff
 
 The client sends only the conversation, with up to eight previous
 question/answer pairs (128 KiB encoded), a 16 KiB prompt limit and 64 KiB
-answer limit. The terminal may impose a shorter line limit. There is no
-streaming, local command execution, automatic file access or saved history.
+answer limit. The terminal may impose a shorter line limit. `chat` and
+`ask` have no tools. There is no streaming or saved history.
 Use `chat` to avoid putting questions in shell history. Check the provider's
 model-specific retention and allowance terms.
+
+## Local tools (0.2.0)
+
+Start in the directory you want to work in and choose a Go model with
+function calling:
+
+```sh
+slopai agent kimi-k3
+```
+
+For example, ask: `List this directory, read README.md and summarize the build steps.`
+Only structured `read_file` and `shell` requests are actionable. SlopAI
+shows the path or exact command and asks `Execute locally? [yes/no]`.
+Only `yes` runs it. Review the escaped result and answer `Send this result
+to Go? [yes/no]`. Declining sends a refusal instead of the contents. It
+does not undo a command. Approved results remain in the conversation until
+eviction, `/new` or `/quit`. Each tool round uses another Go request.
+
+- `read_file` accepts a relative path to a single-link regular UTF-8 file
+  under the current directory, without symlinks or `..`, up to 16 KiB.
+- `shell` runs the displayed command as the current user, **root in the demo**.
+  It can read or change other files, redirect output, and use the network
+  independently of result sharing. This is not a sandbox. Review the entire
+  command before approving. Each invocation gets a fresh `/bin/slopsh -c`,
+  minimal `PATH` and `TERM`, no terminal input, a 15-second deadline and
+  a 16 KiB combined stdout/stderr limit. The client stops the shell process
+  group on timeout or excess output; avoid background jobs.
+- Up to six calls per prompt. Tool arguments are limited to 2048 bytes on
+  one line. The agent requires an interactive terminal for approvals.
 
 ## Package and tests
 

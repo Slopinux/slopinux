@@ -406,7 +406,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   terminal, header injection and file permissions. `make run-test-slopai`
   installs the signed package in QEMU and checks the TLS issuer, HTTP headers,
   chunked replies, hidden key, JSON quoting, conversation context and reset,
-  401 and removal against a local provider. `make run-live-slopai` separately
+  401 and removal against a local provider. Agent scenarios exercise real
+  guest shell redirection, reading the result, refusing an overwrite, withholding
+  output, rejecting parent traversal, output and time limits and recovery.
+  `make run-live-slopai` separately
   fetches the public Go catalog in QEMU without credentials.
 - `make opencode-test` (part of `make check`) — host-only usage, input bounds
   and serial framing checks. `make run-test-opencode` is opt-in because it

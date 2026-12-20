@@ -141,7 +141,7 @@ pub fn request(key: &str, session: &str, body: &str) -> Vec<u8> {
     } else {
         let _ = write!(text, "POST /inference/go/openai/v1/chat/completions HTTP/1.1\r\nAuthorization: Bearer {key}\r\nx-opencode-session: {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len());
     }
-    text.push_str("Host: opencode.ai\r\nUser-Agent: slopai/0.1.0\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+    text.push_str("Host: opencode.ai\r\nUser-Agent: slopai/0.2.0\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
     text.push_str(body);
     text.into_bytes()
 }

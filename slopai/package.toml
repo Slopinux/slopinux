@@ -1,6 +1,6 @@
 [package]
 name = "slopai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Native Slopinux coding chat client for OpenCode Go"
 license = "MIT"
 maintainer = "Slopinux"

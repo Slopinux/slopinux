@@ -9,8 +9,10 @@ use spam::{
     fs,
     json::{self, Json},
 };
+mod agent;
 mod https;
 mod input;
+mod shell;
 type Result<T> = core::result::Result<T, &'static str>;
 sloplibc::entry!(main_ai);
 
@@ -48,20 +50,22 @@ fn models(ca: &str) -> Result<()> {
     }
 }
 
-const HELP: &str = "slopai 0.1.0 | OpenCode Go coding assistant
-slopai [--ca PEM] [--key-file FILE] models | chat MODEL | ask MODEL \"prompt\"
+const HELP: &str = "slopai 0.2.0 | OpenCode Go coding assistant
+slopai [--ca PEM] [--key-file FILE] models | chat MODEL | agent MODEL | ask MODEL \"prompt\"
+Agent: confirm local reads and shell commands, then review results before sending.
 Chat: /new clears context, /quit exits. The API key is requested with echo off.";
 
-fn answer(data: &[u8]) -> Result<String> {
-    let json = json::parse(data).map_err(|_| "invalid reply JSON")?;
-    let choice = json
-        .get("choices")
+fn message(json: &Json) -> Result<&Json> {
+    json.get("choices")
         .and_then(Json::as_array)
         .and_then(|a| a.first())
-        .ok_or("missing chat choices")?;
-    let text = choice
-        .get("message")
-        .and_then(|m| m.get("content"))
+        .and_then(|c| c.get("message"))
+        .ok_or("missing chat message")
+}
+
+fn answer(msg: &Json) -> Result<String> {
+    let text = msg
+        .get("content")
         .and_then(Json::as_str)
         .filter(|s| !s.is_empty())
         .ok_or("model returned no text")?;
@@ -70,13 +74,21 @@ fn answer(data: &[u8]) -> Result<String> {
     }
     Ok(text
         .chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .filter(|c| !spam::display::unsafe_char(*c) || matches!(c, '\n' | '\t'))
         .collect())
 }
 
-fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>) -> Result<()> {
+fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>, tools: bool) -> Result<()> {
     if !valid_model(model) {
         return Err("invalid model id; see slopai models");
+    }
+    if tools {
+        input::require_terminal()?;
+        errln!(
+            "Agent: local commands run as uid {} and can change files. Only 'yes' approves.",
+            fs::uid()
+        )
+        .map_err(|_| "output failed")?;
     }
     let key = input::key(path)?;
     let token = str::from_utf8(&key.0).map_err(|_| "invalid key")?;
@@ -108,14 +120,44 @@ fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>) -> Result
         let mut turn = String::from(",{\"role\":\"user\",\"content\":");
         json::write_string(&mut turn, prompt);
         turn.push('}');
-        let mut body = format!("{{\"model\":\"{model}\",\"stream\":false,\"messages\":[{{\"role\":\"system\",\"content\":\"You are a coding assistant on Slopinux. Explain code and suggest commands. You cannot run commands or read files.\"}}");
-        for pair in &turns {
-            body.push_str(pair);
+        let mut prefix = format!("{{\"model\":\"{model}\",\"stream\":false");
+        if tools {
+            prefix.push_str(agent::TOOLS);
         }
-        body.push_str(&turn);
-        body.push_str("]}");
-        let request = input::Secret(https::request(token, &session, &body));
-        let reply = answer(&https::exchange(ca, &request.0)?)?;
+        prefix.push_str(",\"messages\":[{\"role\":\"system\",\"content\":");
+        json::write_string(
+            &mut prefix,
+            if tools {
+                agent::SYSTEM
+            } else {
+                "You are a coding assistant on Slopinux. Explain code and suggest commands. You cannot run commands or read files."
+            },
+        );
+        prefix.push('}');
+        for pair in &turns {
+            prefix.push_str(pair);
+        }
+        let mut remaining = 6;
+        let reply = loop {
+            if turn.len() > 256 * 1024 {
+                return Err("tool context exceeds 256 KiB");
+            }
+            let body = format!("{prefix}{turn}]}}");
+            let request = input::Secret(https::request(token, &session, &body));
+            let json =
+                json::parse(&https::exchange(ca, &request.0)?).map_err(|_| "invalid reply JSON")?;
+            let msg = message(&json)?;
+            if tools
+                && msg
+                    .get("tool_calls")
+                    .and_then(Json::as_array)
+                    .is_some_and(|a| !a.is_empty())
+            {
+                agent::step(msg, &mut turn, token, &mut remaining)?;
+                continue;
+            }
+            break answer(msg)?;
+        };
         outln!("{}", reply).map_err(|_| "output failed")?;
         if once.is_some() {
             return Ok(());
@@ -149,8 +191,9 @@ fn run(args: sloplibc::args::Args) -> Result<()> {
     match args {
         [] | ["--help"] => outln!("{}", HELP).map_err(|_| "output failed"),
         ["models"] => models(ca),
-        ["ask", model, prompt] => chat(ca, file, model, Some(prompt)),
-        ["chat", model] => chat(ca, file, model, None),
+        ["ask", model, prompt] => chat(ca, file, model, Some(prompt), false),
+        ["chat", model] => chat(ca, file, model, None, false),
+        ["agent", model] => chat(ca, file, model, None, true),
         _ => Err(HELP),
     }
 }

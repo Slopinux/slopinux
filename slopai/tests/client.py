@@ -15,6 +15,7 @@ def reject(args, reason):
 
 reject(["chat", "model\r\nInjected: test"], b"invalid model")
 reject(["ask", "model", "test"], b"terminal")
+reject(["agent", "model"], b"interactive terminal")
 with tempfile.TemporaryDirectory(dir=binary.parent) as tmp:
     key = Path(tmp) / "key"
     key.write_bytes(b"dummy-token\nInjected: value")
