@@ -51,6 +51,14 @@ signatures) and `slopcc-parse-test` (450). `MIN_RUNS` stays 393 and `MIN_LINKS` 
 667 s (GCC's `debug`: 51 s); the rule of D-081 gives 2,670 s, and 120 s for `slopcc`. No
 limit is changed until the owners decide; until then `slopcc-libc-test` fails in CI
 (README §15).
+*Then 14f `3610d2fa` and 14h `e3e5328f` (2026-12-20), each with `main` at `08d0a4d1` (14g
+merged):* only the `Makefile`'s lists, a comment of `repro-test.sh`, `MIN_RUNS` and the docs
+conflicted; 14g was already part of this branch, so nothing outside `docs/` changed. `MIN_RUNS` (393),
+`MIN_LINKS` (79) and every count stay. A new build of `build/slop/` gives the same 254
+files byte for byte. PASS in the container: the suites of the entry above and
+`sloparc-test` (133 checks). CI on `873de1d0`, the same tree but for `docs/`: `make
+run-tests` passed; both `make check` jobs failed only at `slopcc-debug limited`, with
+`slopcc-libc-math`, `slopcc-libc-repro` and every fuzz suite of the compiler passing.
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six

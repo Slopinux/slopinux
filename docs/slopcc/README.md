@@ -209,8 +209,8 @@ file.c ─► preprocessor ─► parser ─► semantic analysis ─► IR ─�
   is a command too, `sloparc`. When asked to assemble (`-c`) or link,
   `slopcc` does what users of other C compilers expect: it writes the assembly text
   and invokes `slopas`, then `slopld` with sloplibc's `start.o` and `libsloplibc.a`.
-  These are separate binaries (D-141, D-142), not one multi-call binary; slopcc does not
-  invoke them yet: `-c` is refused and there is no linking mode (14i). The
+  These are separate binaries (D-141, D-142), not one multi-call binary; slopcc
+  invokes `slopas` for `-c` since 14i (§15), and there is no linking mode yet. The
   preprocessor keeps the whole translation unit in one arena and hands the parser a
   stream of tokens (`pp_next()`), so the compiler does not re-lex text.
 - **Syntax tree, then IR.** The parser builds a typed syntax tree; semantic analysis
@@ -1297,7 +1297,7 @@ the archiver, §12).
   column; the trap messages of 14k will therefore name lines only unless columns are
   added to the token (a change to the lexer and `struct tok`, then to every node).
 - **Open questions and known limits:** the choices awaiting the owners are in §8,
-  D-140 (14d's), D-143 (14e's) and D-144 (14f's), none blocks 14h; the answers of
+  D-140 (14d's), D-143 (14e's), D-144 (14f's) and D-145 (14i's), none blocks 14j; the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
   defined without a prototype, C17 rather than GCC where GCC refuses more, the archiver
   `sloparc`, the approved criteria wording). Limits: §5 and §9 (the parser's nesting and
@@ -1314,12 +1314,12 @@ the archiver, §12).
   (`tests/slopcc/oracle.py`); extend it rather than adding another.
 - **14g, the assembler (§11, D-142), for the code generator and 14i.** `slopas` is
   done and tested against GNU `as` on the assembly of every C source of the build, the
-  `.S` files and slopcc's own assembly of the run-test programs, 14f's included; nothing
-  in the build uses it yet. §11
+  `.S` files and slopcc's own assembly of the run-test programs, 14f's included; in
+  the build only 14i's `build/slop/` (§15) uses it so far. §11
   "Handoff" says what the code generator must keep to and how 14i assembles with it.
 - **14h, the linker and the archiver (§12, D-141), for 14g and 14i.** `slopld` and
   `sloparc` are done and tested against GNU ld and GNU ar on every link and archive of
-  the build; nothing in the build uses them yet.
+  the build; in the build only 14i's `build/slop/` (§15) uses them so far.
   - **What `slopas` (14g) must produce so that slopld links it** (slopld refuses
     anything else, naming the file and the feature): ELF64, little endian, version 1,
     **OS/ABI 0** with ABI version 0 (GNU `as` writes 3, "GNU", when a source uses
@@ -1386,49 +1386,7 @@ the archiver, §12).
 ## 8. Open questions
 
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
-most conservative reading and recorded with its alternatives; none blocks 14h:
-
-- 14g (D-142, 24 numbered choices with alternatives; 12-23 added by the review round
-  of 2026-12-12, 24 on 2026-12-13): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
-  no DWARF); `-o` required, one input file, standard input not read; values that do
-  not fit their field are errors, `.fill` values included (GNU `as` warns and
-  truncates); a symbol defined twice and an undefined `.L` symbol are errors; numeric
-  labels 0-99; `R_X86_64_8`/`16`, alignments up to 2^28, sections outside slopld's
-  whitelist, symbols outside their section and relocations in sections slopld drops
-  are written although slopld refuses them; `.note.gnu.property` always written;
-  string tables without suffix merging; (new) `-o` naming the input refused; a failed
-  run leaves an existing output file as it was (GNU removes it); new objects 0666 less
-  the umask; `>>` logical; no `$` in names, lower case only; diagnostics escaped and
-  cut at 1,024 bytes as slopld's; section names GNU treats specially accepted only with
-  the attributes GNU keeps; unsigned shift counts; octal escapes with 8 or 9 refused;
-  fifteen more refusals where GNU accepts; the limit values; which line an error
-  after the last line names; (new) `fnstsw` only with a memory operand or `%ax`.
-  Decided by the owners on 2026-12-13: no line limit (lines of any length within the
-  64 MiB input, choice 22); 32-bit address registers stay refused by slopas, and slopcc
-  refuses them in `__asm__`.
-
-- 14h (D-141, 35 numbered choices with alternatives; 23 to 35 added in the fix round
-  after the independent review): two separate binaries in
-  `slopcc/`; the fixed three-segment layout at 0x400000 with a page per segment and a
-  `.bss`-only segment whose offset may lie past the end of the file; mergeable sections
-  not merged, no garbage collection, `.comment` and the property note dropped, debug
-  sections refused; an executable-stack note refused, a missing note accepted; an
-  undefined weak reference is an error; GNU ld's archive rule without `--start-group`,
-  an archive needs an index; exactly the options `-static`, `-Map`, `--wrap`, `-o`
-  (required); entry `_start` in `.text`; no linker-defined symbols; hidden symbols
-  made local; the output symbol table's contents; the section whitelist; the limits;
-  relocation values modulo 2^64; control bytes escaped in diagnostics but not in the
-  map; output files written only after success; `sloparc` only creates (`rcs`) and is
-  deterministic. Added: `--wrap` twice is an error; no empty archive; output and map
-  may not be an input or each other (new behaviour); `STT_COMMON` and weak commons
-  refused; an empty `.text` refused; a stack note with any flag refused; a hidden
-  global keeps its definition's visibility bits; sloparc refuses unknown bindings (new
-  behaviour); names starting with `-` are options; a definition replacing a common
-  symbol keeps its own size and type (GNU ld keeps the common's for a size-0
-  definition); empty output sections with a symbol get a header; the rescans' memory;
-  no warnings. Item 10 (now GNU ld's observed rule for common symbols too), 20 (usage
-  messages escaped, long diagnostics cut with a mark) and 21 (non-atomic writes; the
-  temporary-name-and-rename alternative) changed.
+most conservative reading and recorded with its alternatives; none blocks 14j:
 
 - 14g (D-142, 41 numbered choices with alternatives; 12-23 added by the review round
   of 2026-12-12, 24 and 25 on 2026-12-13, 26-34, the thread features, and 35-41, the reviews
@@ -4654,6 +4612,17 @@ other containers running); every run passed:
 The rule of D-081 (4 × the slowest run, rounded up to 30 s, at least 60 s) gives 120 s for
 `slopcc` and 2,670 s for `slopcc-debug`. GCC's `debug` keeps its 360 s (D-191 measured 86 s
 at the slowest).
+
+### Results with `main` at `08d0a4d1` (2026-12-20)
+
+With 14f at `3610d2fa` and 14h at `e3e5328f` merged, which both carry 14g from `main`.
+Nothing outside `docs/` changed, the 254 files of a new `build/slop/` are byte-identical,
+and every suite of the table above gives the same result and counts, as does
+`sloparc-test` (133 checks). slopas and slopld refuse nothing of the merged output: 718 of
+718 inputs of `slopas-diff`, every `slopcc -c` of the 393 runs and all 79 links. CI on
+`873de1d0` (run 50561838554, the same code) passed `make run-tests` and every suite of `make
+check` but `slopcc-libc-test`, whose only failure is the 60 s limit of `slopcc-debug
+limited` (above).
 
 ### Results (2026-12-13)
 
