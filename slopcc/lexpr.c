@@ -489,13 +489,7 @@ unsigned lower_assign(struct cg *g, struct node *e)
         return ir_addr(g, &lv.mem);
     }
     if (e->op == P_ASSIGN) {
-        const struct node *lhs = e->a;
-        const struct decl *f;
-
-        while (lhs->kind == N_GENERIC && lhs->c != NULL)
-            lhs = lhs->c;
-        f = lhs->kind == N_MEMBER && lhs->decl != NULL && lhs->decl->bitfield
-            ? lhs->decl : NULL;
+        const struct decl *f = selected_bitfield(e->a);
 
         /* a floating value stored into a bit-field must fit its width (14k) */
         v = f != NULL ? chk_field_value(g, e->b, f->type, f->bwidth) : lower_rvalue(g, e->b);
