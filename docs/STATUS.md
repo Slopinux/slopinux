@@ -2,6 +2,34 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Stage 7 ordered fixes (2026-12-20, branch `stage7-medium-issues`).**
+Assembly output keeps empty macro gaps (#361, D-220). The pragma writer
+protects trailing backslashes (#362); the current directive filter already
+rejects the reported `#pragma foo`, so the regression feeds the writer directly.
+Anonymous member qualifiers, selected `_Generic` lvalues, `_Alignas` across
+declarations and static `_Bool` fields are covered by #364–366 and #377.
+Empty `.data` after TLS and overlapping wrap names now respect alignment
+and exact matches (#378–379); slopas rejects subtraction-first symbol
+expressions (#381). Passed: `slopcc-test` (426), `slopcc-diff` (400 runs),
+`slopcc-sema-test` (876), `slopcc-sema-diff`, `slopcc-codegen-test` (687),
+`slopld-test` (851), `slopas-test` with GNU as (7,168).
+Stage 6 retries logger startup and excludes old console echoes (#382):
+the two replay cases and QEMU crash (93) and system (54) checks passed.
+Private libc fixtures (#390) passed forced overlap, limits and all four
+GCC variants. `slopcc-packages` pins the unoptimized recipe input (#401);
+the prepared tools reproduced the packaged `slophello` byte for byte
+after default → `-O1` → default builds in one directory.
+The owner's extra build fix defers repeated `$(SLOPB)` prefixes to the inner
+make. The deep worktree reproducer failed with `Argument list too long`
+before the fix and passed afterwards, including command replay. The second
+clean slopcc build now exercises a long path. Keep tagged libc outputs for
+the post-run UBSan comparison; only the two stream fixtures are private.
+Full `make run-tests` passed on KVM (7.3.8-zen1-1-zen). After the host
+toolchain update and installation of qemu-user 11.1.4, full `make -k -j7
+check` passed in a fresh build tree (Rust 1.100.1, 7.3.9-zen1-1-zen),
+including instruction counts, both reproducibility tests, UBSan comparisons
+and byte-identical stage 2/3 tools at both optimization levels.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
@@ -6994,7 +7022,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-20 | Owner's ordered fixes #361, #362, #364–366, #377–379, #381–382, #390, #401 |
 
 
 ## Components
