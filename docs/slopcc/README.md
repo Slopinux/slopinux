@@ -911,7 +911,7 @@ on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
 365 of 324 (3,738,400 tokens) on 14f's, 362 of 321
 (3,617,768 tokens) on 14g's, 365 of 324 (3,609,530 tokens) on 14h's (376 of 335
 with 14d's and 14e's) and 393 of 352
-(3,894,164 tokens) on 14i's. The literals of
+(3,894,660 tokens) on 14i's. The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
@@ -4601,6 +4601,45 @@ otherwise:
 At first the last two suites failed on `main`'s new `tests/rust/optional-init.c`, which uses
 `__atomic_load_n` and `__atomic_store_n` on a `volatile int`; since 14c's `1fd09fcb` the
 `__atomic_*` builtins accept `volatile` objects (D-200).
+
+### Results with `main` at `69735db1` (2026-12-20)
+
+With 14a to 14e in `main`, 14f at `02f61e34` (the classes of nested packed members, §14),
+14g at `6673fdd4` and 14h at `14954e08` merged. Every one of the 254 files below
+`build/slop/` is byte-identical to the build before the merges. Dev container:
+
+| Target | Result |
+|---|---|
+| `slopcc-libc` | PASS: 377 commands, 335 files hashed, 252 files replayed |
+| `slopcc-libc-compare` | PASS: every count as above, no new difference |
+| `slopcc-libc-compare-test`, `slopcc-build-check-test` | PASS: 23 and 52 cases |
+| `slopcc-test`, `slopcc-parse-test`, `slopcc-sema-test`, `slopcc-codegen-test` | PASS: 422, 450, 852 and 683 checks |
+| `slopcc-abi-matrix` | PASS: 1,595 signatures, 3,190 calls in each of 4 builds |
+| `slopas-test`, `slopld-test` | PASS: 6,612 and 848 checks (3 of `slopld-test` skipped under Rosetta) |
+| `slopcc-diff` | PASS: 393 runs of 352 sources, 3,894,660 tokens, 4 `.S` objects |
+| `slopcc-sema` | PASS: 393 runs, 9,435 items of the sources and 479 of the cases equal to GCC's |
+| `slopcc-codegen-sources` | PASS: 393 runs, all compiled, 2,339,685 lines of assembly; `slopcc -c` gives slopas's object for each |
+| `slopas-diff` | PASS: 718 of 718 objects the same, 890,796 instructions |
+| `slopld-diff` | PASS: 79 links, 78 with a `PT_TLS`, 26 runs identical; slopld 353,611 relocations exact, 20,248,010 bytes |
+
+**Run times of `libc-test` (time limit: the owners' decision, nothing changed).** CI on
+`e5a650c1` failed `slopcc-libc-test` with `slopcc-debug limited exited 124`: the run under
+`ulimit -v 32768` was killed at the 60 s that `limit_for_tag` in
+`scripts/tests/libc-test.sh` gives every tag without an entry of its own. The slopcc build
+has two tags, `slopcc` and `slopcc-debug`, and neither has an entry. Measured with the
+script's own commands in the test VM of D-070 (`qemu-system-x86_64` with TCG, 2 CPUs, 1 GB,
+other containers running); every run passed:
+
+| Run | GCC | slopcc |
+|---|---|---|
+| default, no arguments | 2.8 s | 10.3 s |
+| default, limited | 8.0 s | 29.3 s |
+| debug, no arguments | 13.8 s | 172.4 s |
+| debug, limited | 51.2, 46.0, 38.9 s | 666.7, 625.0 s |
+
+The rule of D-081 (4 × the slowest run, rounded up to 30 s, at least 60 s) gives 120 s for
+`slopcc` and 2,670 s for `slopcc-debug`. GCC's `debug` keeps its 360 s (D-191 measured 86 s
+at the slowest).
 
 ### Results (2026-12-13)
 

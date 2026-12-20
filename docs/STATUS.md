@@ -40,6 +40,17 @@ above PASS again with the same counts, and now `slopcc-codegen-sources` (393 run
 compiled), `slopcc-sema` (393 runs), `slopcc-sema-test` (852), `slopcc-codegen-test` (683)
 and `slopld-test` (848, 3 skipped). Not run locally: `slopcc-libc-math`, the fuzz suites,
 `slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
+*Then 14f `02f61e34`, 14g `6673fdd4` and 14h `14954e08` (2026-12-20), the last two with
+`main` at `69735db1` (14a to 14e):* conflicts in the `Makefile`'s lists, `MIN_RUNS`,
+README.md and the docs, the text of every layer kept. Every file of `build/slop/` stayed
+byte-identical, 14f's new classes for nested packed members included. PASS in the
+container: the suites above with the same counts (README §15), `slopcc-abi-matrix` (1,595
+signatures) and `slopcc-parse-test` (450). `MIN_RUNS` stays 393 and `MIN_LINKS` 79.
+*Open: the time limit of `slopcc-debug` in `libc-test`.* CI on `e5a650c1` failed only there
+(`slopcc-debug limited` killed at the default 60 s). In the test VM the run passes and takes
+667 s (GCC's `debug`: 51 s); the rule of D-081 gives 2,670 s, and 120 s for `slopcc`. No
+limit is changed until the owners decide; until then `slopcc-libc-test` fails in CI
+(README §15).
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six
