@@ -8,6 +8,10 @@ same-origin redirects. Local PASS: `spam-unit-run` (7,480 checks),
 `spam-build-run` (2,412 checks, non-root, loopback TLS and stand-in runner),
 `run-test-spam-build` (62 checks in QEMU), `decisions-check`. Recipe
 distribution and `install --build NAME` are still open (D-139).
+CI follow-up (#428, 2026-12-21): reproduced the obsolete HTTP-only
+recipe fuzz invariant with seed `0x5a3`. Check the serialized scheme
+against the parsed TLS flag. `spam-fuzz-run` PASS (12,000 inputs per
+family), `clippy-spam-fuzz` and `decisions-check` PASS.
 
 **SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
 Before the fix a redirect to an unconfigured loopback port succeeded. Check
@@ -189,6 +193,14 @@ suite of the default build whose programs and script are `main`'s: in boot 1 the
 its record before `sloplogd` had bound its socket ("connect: No such file or directory").
 Not a slopcc or UBSan program, and not changed here; reported to the owner. Every other
 QEMU suite of the run passed, the eleven of the slopcc build among them.
+
+**Stage 6 journal race (#382, 2026-12-21).** The same failure occurred
+in #432, run 50682572005. Reuse #425's isolated startup fix (`dbe3960b`)
+and check the service, PID and message even when slopsh displays a history
+suggestion during the query. The history and wrong-service cases failed
+before the stricter check. Local PASS: `stage6-journal-test` (4), QEMU
+`run-test-stage6-crash` (93), `run-test-stage6-system` (54), `decisions-check`.
+
 *14j is merged, and the UBSan suites have time limits of their own (2026-12-20):* merged 14j
 at `6148996d` and then `main` at `ff3bf590` (PR #217, the same tree); the Makefile comment
 above the suites, `run-test-images-test` and the docs conflicted, both sides kept. CI on
