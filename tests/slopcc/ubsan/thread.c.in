@@ -2,7 +2,7 @@
  * accesses the object its pointer designates, `*p` in GCC's documentation, so slopcc
  * checks that pointer, and the expected value's, for null and alignment like the
  * pointer of any access; GCC's sanitizer does not look at the builtins. The arithmetic
- * of add_fetch and sub_fetch wraps by GCC's documentation and is not checked. An
+ * of add_fetch and sub_fetch wraps, as C17 7.17.7.5p3 says for atomic_fetch_add. An
  * _Atomic object read or assigned through an lvalue and a thread-local object are
  * checked like any other object (GCC turns the _Atomic access into a builtin first, so
  * it checks neither the pointer of `*p` nor a _Bool's byte there); __builtin_trap traps

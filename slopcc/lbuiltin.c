@@ -382,8 +382,8 @@ static unsigned atomic_builtin(struct cg *g, struct node *e)
     case B_ATOMIC_EXCHANGE_N:
         return atomic_rmw(g, IR_XCHG, t, &m, v, 0, order_of(g, arg), MO_NONE);
     case B_ATOMIC_ADD_FETCH: case B_ATOMIC_SUB_FETCH:
-        /* the new value: the old one plus the operand, modulo 2^N (GCC's documentation
-         * makes it wrap also for a signed type: no overflow check) */
+        /* the new value: the old one plus the operand, modulo 2^N, for a signed type
+         * too (as C17 7.17.7.5p3 for atomic_fetch_add): no overflow check */
         if (e->builtin == B_ATOMIC_SUB_FETCH)
             v = ir_unop(g, IR_NEG, it, v);
         old = atomic_rmw(g, IR_XADD, t, &m, v, 0, order_of(g, arg), MO_NONE);
