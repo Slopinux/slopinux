@@ -2580,11 +2580,11 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
       itself is 14m.
 - **Open questions (A and B are resolved, C is open):**
   - **A. slopsh's nesting limits with a small stack (owners' decision of 2026-12-19,
-    question 329.b): Slopsh's tests run on the `-O1` build.** That build comes with 14l;
-    nothing is built for it here. Until then `test_deep_recursion_through_nested_bodies`,
+    question 329.b): Slopsh's tests run on the `-O1` build.** 14l runs them there, all of
+    them (D-151 choices 28 and 29). On the unoptimised build `test_deep_recursion_through_nested_bodies`,
     `test_eval_and_dot_nesting_with_a_small_stack` and
     `test_nesting_limits_with_a_small_stack` are left out of `slopsh-test-slopcc`
-    (choice 1), with the note "moves to the `-O1` build in 14l"; the GCC build runs them
+    (choice 1), with a note that names the `-O1` suite; the GCC build runs them
     as before. *As first recorded:* Three slopsh tests run the shell
     with a 1 MiB stack and expect its documented nesting limits to be reached with a
     diagnostic; the slopcc-built slopsh overflows the stack first (`SIGSEGV`). Not a
@@ -3129,7 +3129,7 @@ D-149 14j's).*
   11. **`SLOPB_OPT=-O1`** builds 14i's and 14j's slopcc build with `-O1` in its own
       trees (`build/slop-O1`, `build/slop-O1-run`, its own audit stamps and image
       names), so that every component suite can run on optimised code. It is not part
-      of `make check`; empty, the default, keeps 14i's and 14j's commands exactly.
+      of `make check` (since 2026-12-20 CI runs Slopsh's suites on it, choice 28); empty, the default, keeps 14i's and 14j's commands exactly.
       Alternatives: (a) as now; (b) the slopcc build optimised by default; (c) both
       builds in `make check` (doubles the slopcc build's time).
   12. **`imul` never takes an immediate.** The two-operand `imul` has no immediate form;
@@ -3237,15 +3237,55 @@ D-149 14j's).*
       replay passes without either); they are kept, as 14j's rule asks. Alternatives:
       (a) as now; (b) only the directories the replay needs (`slopcc sloplibc
       scripts`).
+
+  *Added 2026-12-20, with 14k's thread features (D-200) merged; choice 28 is the owners',
+  25 to 27 and 29 are the agent's and await them:*
+
+  25. **`-O1` leaves every access with a memory order alone.** README §14 "Atomic
+      builtins" forbids removing, duplicating, splitting, widening and merging one; the
+      passes keep to the plainest reading: an unused load with an order stays, `relaxed`
+      too; an object with one such access stays in memory, also a local whose address
+      nobody takes; a `seq_cst` store is always the `xchg` of the unoptimised code; and no
+      pass moves any instruction, so no order has to be reasoned about. Before this the
+      optimiser got all of it wrong but the moves (README §18). Alternatives: (a) as now;
+      (b) remove an unused `relaxed` load that is not `volatile`, and promote an `_Atomic`
+      local that cannot be shared (both allowed by C17, for code no source has).
+  26. **The address of a thread-local object is an ordinary value once computed.** It is
+      computed where the source takes it, from `%fs:0`, and may stay in a register until
+      the function returns, also across calls. This relies on one call of a function
+      running on one thread throughout, which the kernel's threads give. It is never a
+      constant to the folder, and reads of `__builtin_thread_pointer` are never removed or
+      joined. Alternatives: (a) as now; (b) compute the address again after every call
+      (needed only with a user-level scheduler that moves running functions between
+      threads).
+  27. **What `-O1` may not touch is compared, not only sampled**
+      (`tests/slopcc/optkeep.py`): the IR dump and the assembly with and without `-O1`
+      must hold the same atomic and volatile accesses, stores, calls, block operations,
+      traps and thread-pointer reads, in order, in every block that is left. It runs on
+      the case programs, on every C source and on the fuzzer's units. An optimisation that
+      is allowed to change one of these later must change this check too. Alternatives:
+      (a) as now; (b) single cases only.
+  28. **Slopsh's tests run on the `-O1` build (the owners' decision of 2026-12-19,
+      question 329.b: "For the slopcc build, the Slopsh tests are run on the `-O1` build
+      (no change to the compiler).")** `slopcc-slopsh-opt-test` runs both Slopsh suites,
+      plain and UBSan, on `build/slop-O1` with no test left out.
+  29. **Where and beside what they run.** In 14j's CI job, as the last step of
+      `slopcc-components-test`, after the build of `build/slop-O1` (`slopcc-libc-opt`),
+      which runs beside the other suites. The unoptimised build keeps its two Slopsh runs
+      without the three small-stack tests, because it is the build the components' other
+      suites and the QEMU suites use. slopcrypto's branch audit is not run on the `-O1`
+      build: it was not before, and it would need a list reviewed from the `-O1` code.
+      Alternatives: (a) as now; (b) only the `-O1` runs (shorter; the unoptimised Slopsh
+      then runs in QEMU only); (c) every component suite on the `-O1` build too.
 - **Why:** the most conservative reading of every point the owners left open: one
   level, off by default; only what the measurements need (integers in registers, the
   three listed transformations); every transformation exact (no folding that could
   change a result, a trap or an exception flag); the existing builds, golden files and
   suites unchanged; the gain measured on exactly the owners' workload and checked by
   `make check`.
-- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.973 times fewer
-  instructions on the workload than built with `-O0` and its `.text` is 64.1% smaller
-  (README §18); both thresholds are met. `make check` takes longer (the `-O1` suites,
+- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.990 times fewer
+  instructions on the workload than built with `-O0` and its `.text` is 63.9% smaller
+  (README §18, 2026-12-20; 2.973 and 64.1% on 2026-12-13); both thresholds are met. `make check` takes longer (the `-O1` suites,
   the 10,000-program fuzz, two stage-2 builds and 236 counted runs under
   `qemu-x86_64`). CI needs `qemu-user`.
 
