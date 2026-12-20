@@ -656,6 +656,26 @@ fn cosigning(c: &mut Checks) {
     let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
     c.check(done.as_ref().is_ok_and(|r| r.added.len() == 1 && r.added[0].name == "smuggled" && r.unpublished.is_empty()), "cosigning: holder B's repo sign names an entry added to a renewal");
     pf::remove_tree(&top, "repo");
+    // A valid first signature cannot turn a renewal into a recipe-only release.
+    let Some((top, dir, anchor)) = setup("cosign-unpaired-recipe") else {
+        c.check(false, "cosigning: populated repository");
+        return;
+    };
+    let _ = pf::sign(&dir, &anchor, &[Role::Targets], &[5], now + 1);
+    let forged = forge_pending(&top, |t| {
+        t.recipes.push(spam::repo_metadata::RecipeTarget {
+            name: "unpaired".to_string(),
+            version: "1.0.0".to_string(),
+            architecture: "x86_64".to_string(),
+            length: 123,
+            sha256: [7; 32],
+            keys: vec![pf::key(5)],
+        });
+    });
+    let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
+    c.check(forged && matches!(done, Err(Error::Repo("repository", ref msg)) if msg.contains("matching binary")),
+        "cosigning: reject unpaired recipe in pending targets before fetching it");
+    pf::remove_tree(&top, "repo");
 }
 
 /// Review finding P2-1 (b): a pending release whose plan lists root is a key

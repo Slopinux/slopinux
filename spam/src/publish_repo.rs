@@ -19,7 +19,7 @@
 //! into place and its directory synced; clients read a repository file by file,
 //! later over HTTP):
 //!
-//! 1. archives (`packages/<SHA-256>.slpkg`, content-addressed, never replaced);
+//! 1. content-addressed archives in `packages/` and `recipes/`, never replaced;
 //! 2. the pending release (`pending/`, written whole as a temporary directory and
 //!    renamed), the write-ahead record that lets any later run finish the commit;
 //! 3. new versioned targets, then snapshot files (`metadata/ROLE/N.json`), which
@@ -45,10 +45,10 @@
 use crate::{
     fs::{self, Error, Fd, Result},
     keyfile::Seed,
-    package,
+    package, recipe_archive,
     publish::{self, Base, Create, Plan, Release, Status, ORDER},
     repo_config,
-    repo_metadata::{hex, Document, Error as MetaError, Key, Removed, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
+    repo_metadata::{hex, Document, Error as MetaError, Key, RecipeTarget, Removed, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
     repo_sign::Envelope,
     repo_trust::{self, Verified, MAX_ROOT_STEPS},
     repository::{self, FetchError, LocalDirectory, Transport},
@@ -223,7 +223,7 @@ impl Opened {
                 self.removed.push(name);
             }
         }
-        for sub in ["metadata/root", "metadata/snapshot", "metadata/targets", "packages", PENDING] {
+        for sub in ["metadata/root", "metadata/snapshot", "metadata/targets", "packages", "recipes", PENDING] {
             let parts: Vec<&str> = sub.split('/').collect();
             let Ok(Some(d)) = self.sub(&parts, false) else {
                 continue;
@@ -574,8 +574,13 @@ impl Opened {
             return Ok(Start { base: Some(base), pending: None, newest: Some(newest) });
         };
         let check = |t: &mut LocalDirectory, base: Option<&Base>| {
-            publish::check_pending(&release, base, &mut |entry: &Target| {
-                repository::fetch_package(t, entry).map(|_| ()).map_err(|e| {
+            publish::check_pending(&release, base, &mut |added| match added {
+                publish::Addition::Recipe(entry) => {
+                    let bad = || refuse("untrusted", format!("the pending recipe {} {} does not verify", entry.name, entry.version));
+                    let bytes = t.fetch(&entry.path(), entry.length as usize).map_err(|_| bad())?;
+                    recipe_archive::verify_target(&bytes, entry).map(|_| ()).map_err(|_| bad())
+                }
+                publish::Addition::Package(entry) => repository::fetch_package(t, entry).map(|_| ()).map_err(|e| {
                     refuse(
                         "untrusted",
                         format!("the archive of the pending entry {} {} does not verify: {}", entry.name, entry.version, repo_config::describe(e)),
@@ -657,6 +662,7 @@ pub struct Report {
     pub committed: bool,
     pub status: Vec<Status>,
     pub added: Vec<Target>,
+    pub recipes: Vec<RecipeTarget>,
     /// The removal records this run added (`spam repo unpublish`, D-130).
     pub unpublished: Vec<Removed>,
     /// The fingerprint to hand out: the SHA-256 of the newest root file in
@@ -910,7 +916,7 @@ fn finish(
     start: Start,
     fresh: Option<Release>,
     create: &Create,
-    archives: &[(Target, Vec<u8>)],
+    archives: &[(String, &[u8])],
     anchor: Option<&[u8; 32]>,
     signing: &Signing,
 ) -> Result<Report> {
@@ -972,10 +978,10 @@ fn finish(
             renew = Some(hex(anchor));
         }
     }
-    for (entry, bytes) in archives {
-        let name = publish::archive_path(&entry.sha256);
-        let leaf = name.trim_start_matches("packages/");
-        repo.put(&["packages"], leaf, bytes)?;
+    for (name, bytes) in archives {
+        // Paths are derived locally from digests, never from CLI operands.
+        let (dir, leaf) = name.split_once('/').ok_or(Error::Invalid("archive path"))?;
+        repo.put(&[dir], leaf, bytes)?;
         hook("archive-written")?;
     }
     let base_bytes = base.map(|b| b.timestamp.bytes.clone());
@@ -1002,13 +1008,14 @@ fn finish(
     // Every entry the release adds or removes, whichever command made it
     // (review finding P2-1): a holder who signs or completes someone else's
     // pending release sees what it changes.
-    let (added, unpublished) = publish::changes(&release, base);
+    let (added, unpublished, recipes) = publish::changes(&release, base);
     Ok(Report {
         repository: release.plan.repository.clone(),
         directory: repo.path.clone(),
         committed,
         status: release.status(base),
         added,
+        recipes,
         unpublished,
         root_sha256,
         root_version,
@@ -1102,6 +1109,37 @@ pub fn entry_for(archive: &[u8], keys: &[Key]) -> Result<Target> {
 /// `spam repo publish DIR FILE.slpkg …`: new targets with the archives' entries
 /// (and, when given their dates, snapshot and timestamp).
 pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)>, signing: &Signing) -> Result<Report> {
+    publish_with_recipes(repo, anchor, archives, Vec::new(), signing)
+}
+
+/// Only a verified archive can supply a recipe entry to a fresh release.
+pub(crate) struct RecipeArchive(RecipeTarget, Vec<u8>);
+
+pub(crate) fn recipe_for(bytes: Vec<u8>, keys: &[Key]) -> Result<RecipeArchive> {
+    for key in keys {
+        match recipe_archive::verify(&bytes, core::slice::from_ref(key)) {
+            Ok(verified) => {
+                let recipe = verified.recipe;
+                let target = RecipeTarget {
+                    name: recipe.name,
+                    version: recipe.version,
+                    architecture: recipe.target,
+                    length: bytes.len() as u64,
+                    sha256: package::sha256(&bytes),
+                    keys: alloc::vec![*key],
+                };
+                return Ok(RecipeArchive(target, bytes));
+            }
+            Err(recipe_archive::Error::Signature) => continue,
+            Err(_) => return Err(refuse("untrusted", "invalid recipe archive".to_string())),
+        }
+    }
+    Err(refuse("untrusted", "the recipe is not signed by any --publisher-key given".to_string()))
+}
+
+pub(crate) fn publish_with_recipes(
+    repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)>, recipes: Vec<RecipeArchive>, signing: &Signing,
+) -> Result<Report> {
     let (expires, now) = (signing.expires, signing.now);
     future(expires, now)?;
     let start = repo.start(anchor, now)?;
@@ -1138,6 +1176,18 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
         }
         targets.packages.push(entry.clone());
     }
+    let mut files: Vec<_> = archives.iter().map(|(entry, data)| (publish::archive_path(&entry.sha256), data.as_slice())).collect();
+    for RecipeArchive(entry, data) in &recipes {
+        if !publish::paired(&targets, entry) {
+            return Err(refuse("invalid", format!("recipe {} {} needs a matching binary for {}", entry.name, entry.version, entry.architecture)));
+        }
+        if targets.recipes.iter().any(|r| r.name == entry.name && r.version == entry.version
+            && (r.architecture == entry.architecture || r.architecture == "any" || entry.architecture == "any")) {
+            return Err(refuse("exists", format!("recipe {} {} overlaps an existing recipe", entry.name, entry.version)));
+        }
+        files.push((entry.path(), data.as_slice()));
+        targets.recipes.push(entry.clone());
+    }
     let plan = Plan {
         repository: base.root.doc.header.repository.clone(),
         base: Some(package::sha256(&base.timestamp.bytes)),
@@ -1145,7 +1195,7 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
         roles: publish::closure(&[Role::Targets]),
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
-    finish(repo, start, Some(Release::new(plan)), &make, &archives, Some(anchor), signing)
+    finish(repo, start, Some(Release::new(plan)), &make, &files, Some(anchor), signing)
 }
 
 /// What `spam repo unpublish` removes (D-130): the operands, the reason stored

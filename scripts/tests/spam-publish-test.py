@@ -235,6 +235,88 @@ def snapshot(path):
     return out
 
 
+def paired_recipes(p):
+    """A signed recipe and binary share one targets release; cosigners recheck both."""
+    if os.getuid() == 0:
+        return  # spam package refuses root.
+    directory = p.base / "paired"
+    digest = p.create(directory)
+    source = p.base / "recipe"
+    source.mkdir()
+    (source / "package.toml").write_text(f"""[package]
+name = "paired"
+version = "1.0.0"
+description = "paired"
+license = "MIT"
+maintainer = "m"
+architecture = ["x86_64"]
+[dependencies]
+runtime = []
+build = []
+optional = []
+[source]
+url = "http://127.0.0.1:1/source.tar"
+sha256 = "{'ab' * 32}"
+[build]
+script = "./build.sh"
+""")
+    (source / "build.sh").write_text("exit 99\n")
+    made = p.value("package", source, "--recipe", "--output", source, "--sign-key", p.key("author"))
+    archive = source / (made["sha256"] + ".slrecipe")
+    binary = p.archive("paired")
+    old = (directory / "repository.json").read_bytes()
+    flags = ["--root-sha256", digest, "--publisher-key", p.publisher,
+             "--expires", f"targets={p.far}", "--signing-key", p.key("targets")]
+    assert p.error("repo", "publish", directory, archive, binary, *flags)["code"] == "untrusted"
+    flags += ["--publisher-key", p.pub("author")]
+    assert p.error("repo", "publish", directory, archive, *flags)["code"] == "invalid"
+    for other in (p.archive("paired", "2.0.0"), p.archive("paired", architecture="aarch64")):
+        assert p.error("repo", "publish", directory, other, archive, *flags)["code"] == "invalid"
+    broken = source / "broken.slrecipe"
+    broken.write_bytes(archive.read_bytes()[:-1])
+    assert p.error("repo", "publish", directory, binary, broken, *flags)["code"] == "untrusted"
+    assert p.error("repo", "publish", directory, archive, binary, archive, *flags)["code"] == "exists"
+    assert not (directory / "recipes").exists()
+    # Interrupt after either archive write. Retrying must reuse identical
+    # files without making a partial release visible.
+    for step in (1, 2):
+        env = dict(p.c["env"], SPAM_TEST_STEP=str(step), SPAM_TEST_KILL="1")
+        killed = p.spam("repo", "publish", directory, archive, binary, *flags,
+                        environment=env, executable=p.c["fault"], status=-9)
+        assert f"fault-step: {step} archive-written" in killed.stderr.decode()
+        assert (directory / "repository.json").read_bytes() == old and not (directory / "pending").exists()
+    pending = p.value("repo", "publish", directory, archive, binary, *flags, status=1)
+    ref, = pending["recipes"]
+    assert ref["keys"] == [made["public_key"]] and ref["url"] == f"recipes/{archive.name}"
+    stored = directory / ref["url"]
+    assert stored.read_bytes() == archive.read_bytes()
+    sign = ["repo", "sign", directory, "--root-sha256", digest]
+    for role in ("snapshot", "timestamp"):
+        sign += ["--expires", f"{role}={p.far}", "--signing-key", p.key(role)]
+    stored.write_bytes(b"X" + archive.read_bytes()[1:])
+    assert p.error(*sign)["code"] == "untrusted"
+    assert (directory / "repository.json").read_bytes() == old
+    stored.write_bytes(archive.read_bytes())
+    done = p.value(*sign)
+    assert done["committed"] and done["recipes"] == [ref]
+    assert p.error("repo", "publish", directory, archive, *flags)["code"] == "exists"
+    state = p.client("paired")
+    p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
+    assert p.cval(state, "info", "paired")["recipe"] == ref
+    p.cval(state, "install", "paired")
+    p.cval(state, "verify", "paired")
+    p.value("repo", "unpublish", directory, "paired@1.0.0", "--reason", "withdrawn",
+            "--root-sha256", digest, "--expires", f"targets={p.far}", "--signing-key", p.key("targets"), status=1)
+    assert p.value(*sign)["committed"]
+    assert made["sha256"] not in (directory / "metadata/targets/3.json").read_text()
+    assert stored.read_bytes() == archive.read_bytes()
+    later = p.base / "later"
+    root = p.create(later)
+    p.publish(later, root, [binary])
+    result = p.publish(later, root, [archive], extra=["--publisher-key", p.pub("author")])
+    assert result["added"] == [] and result["recipes"] == [ref] and result["committed"]
+
+
 def basics(p):
     """create, publish, a client installs (criterion 7's local half with no fixture
     program writing metadata), sign, rotate-key, unsafe signing keys."""
@@ -838,6 +920,7 @@ def test(c):
     p = Pub(c)
     keys(p)
     directory, digest, _ = basics(p)
+    paired_recipes(p)
     thresholds(p)
     criterion9(p)
     concurrency(p, directory, digest)

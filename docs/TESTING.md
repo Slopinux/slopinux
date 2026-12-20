@@ -2985,6 +2985,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   runtime dependency in the store and in the answer; and the `https://` source
   refusal names its real reason (no option names CA certificates). 2,278 checks as
   uid 1000 (2026-12-12; the root branch was not rerun).
+- `make spam-core-run` includes `paired_recipes` in the non-root publisher
+  suite: separate publisher keys, a mixed pending release, tamper detection
+  before cosigning, client discovery, binary installation and withdrawal.
 - `make spam-unit-run` covers `.slrecipe` signature, target binding, framing
   and local source checks. `make spam-build-run` exercises `package --recipe`
   as an ordinary user, including reproducibility, declared inputs, an

@@ -71,7 +71,7 @@ Publishing (a repository directory and key files; no scope, profile or state):
           key generate FILE (FILE mode 0600 and FILE.pub),
           repo create DIR --name NAME --role-key ROLE=FILE.pub ... [--threshold ROLE=M]
             --expires ROLE=DATE ... --signing-key FILE ...,
-          repo publish DIR FILE.slpkg ... --root-sha256 HEX --publisher-key FILE.pub
+          repo publish DIR FILE.slpkg|FILE.slrecipe ... --root-sha256 HEX --publisher-key FILE.pub
             --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE] --signing-key FILE ...,
           repo sign DIR --root-sha256 HEX [--expires ROLE=DATE ...] [--signing-key FILE ...],
           repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub

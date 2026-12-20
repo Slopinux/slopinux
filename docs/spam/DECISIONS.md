@@ -3620,9 +3620,7 @@ option (a) below for signed metadata and discovery first. `recipe_format: 1`
 distinguishes strictly checked entries from the old opaque placeholders.
 Use one architecture per recipe, matching the local recipe parser, and
 content-addressed relative paths. No change to the binary target schema,
-trust roles or snapshot format. The existing publisher may preserve recipe
-references but cannot add, replace or remove them until archive verification
-is implemented. See README.md, “Recipe references”.
+trust roles or snapshot format. See README.md, “Recipe references”.
 
 **Archive proposal (2026-12-20, stacked on #429).** `package --recipe`
 creates a deterministic `.slrecipe` using the existing Ed25519 and SHA-256
@@ -3632,6 +3630,15 @@ conflicting paths and a second decompressor; embedded source tarballs
 remain intact. The trade-off is a 128 MiB total limit including local
 sources. The verifier has no filesystem or network access. No change to
 the `.slpkg` reader. Archive creation is independent of repository publication.
+
+**Publisher proposal (2026-12-20, stacked on #431).** Accept paired recipes
+in the existing `repo publish` transaction, including for previously
+published binaries. Require a matching binary until independent recipe
+withdrawal has its own policy. Keep one signer per archive. Recheck new
+recipe bytes against pending targets on resume. Existing references are
+immutable except that removing a binary version also removes its recipes.
+Keep recipe bytes on disk: D-130 removal records cover binary digests only.
+This does not assert that a binary was built from its paired recipe.
 
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
 NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)

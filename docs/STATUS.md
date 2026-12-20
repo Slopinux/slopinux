@@ -7009,6 +7009,15 @@ The library verifies it against a recipe target. Local PASS: `spam-unit-run`
 signature with OpenSSL. Full check and run-tests left to CI. Repository
 publication, fetching and building by name remain open.
 
+**SPAM paired publication (2026-12-20, D-139 proposal, stacked on #431).**
+`repo publish` accepts `.slrecipe` for an existing or simultaneously
+published binary. `repo sign` rechecks pending additions; `repo unpublish`
+withdraws paired references. Local PASS: 7,502 unit checks, QEMU
+`run-test-spam-publish` (45 existing checks), `paired_recipes` (24 publisher
+commands including SIGKILL after each archive write), `clippy-spam-library`,
+`clippy-spam-unit`, `decisions-check`. No production changes. Client
+fetch/build by name, recipe archive cleanup and catalog support remain open.
+
 ## In progress
 
 | Agent / model | Since | Task |

@@ -1257,9 +1257,9 @@ errors. Every document has:
   uninstalled binary `spam info NAME` reports a matching recipe path and
   size; `--json` includes the signed entry as `recipe`. Matching requires
   the same repository, name, exact version text and compatible architecture.
-  Recipe-only names remain unsupported for binary installation. The existing
-  publisher preserves recipe entries and refuses changes to them in pending
-  releases. Publication and source installation are separate work.
+  Recipe-only names remain unsupported for binary installation. The publisher
+  supports paired recipes (see `repo publish` below). Building by repository
+  name is separate work.
 
   **Creating a recipe archive** (proposed D-139 format 1):
 
@@ -1842,7 +1842,7 @@ public key their signature must verify with.
   needs `--threshold`; one key may serve only one role (answered 2026-12-07). The whole
   root threshold must sign in this run (the root file's SHA-256 is the
   fingerprint).
-- `repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub …
+- `repo publish DIR FILE.slpkg|FILE.slrecipe … --root-sha256 HEX --publisher-key FILE.pub …
   --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE]
   --signing-key FILE …`: new targets with one entry per archive (at most 64), each
   derived from the verified archive: name, version, description, architectures and
@@ -1857,6 +1857,25 @@ public key their signature must verify with.
   one run or several. A name and version that `repo unpublish` removed is never
   published again (`exists`, naming the reason; answer 154.a, D-130). Snapshot and timestamp are signed in the same run when their
   dates and keys are given (answered 2026-12-07); otherwise the release waits.
+  Include a `.slrecipe` operand to publish the recipe alongside its binary:
+
+  ```sh
+  spam repo publish "$repo" "$binary" "$recipe" --root-sha256 "$root" \
+    --publisher-key "$binary_pub" --publisher-key "$recipe_pub" \
+    --expires "targets=$expiry" --expires "snapshot=$expiry" --expires "timestamp=$expiry" \
+    --signing-key "$targets_key" --signing-key "$snapshot_key" --signing-key "$timestamp_key"
+  ```
+
+  Each supplied publisher key is trusted for either archive kind. Only the
+  actual signer is recorded per entry. A recipe requires a binary with the
+  same name and exact version supporting its architecture, already present
+  or in this command (either order). The publisher verifies the signed
+  archive and copies it to `recipes/<SHA-256>.slrecipe`. `repo sign` verifies
+  new recipe files again before resuming the release. Both commands report
+  additions under `recipes` in JSON. `repo unpublish` withdraws the matching
+  recipe references with the binary version; `repo clean` leaves recipe
+  archives on disk. Use upgraded writers for all operations on repositories
+  with recipes. Check the web server and catalog support this kind before use.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
   with a pending release (below), adds the given keys' signatures, creates the
   documents whose dates are given, and puts the release in place once complete
