@@ -6999,6 +6999,10 @@ ACLs before writing generated keys. Local PASS: `libc-test-run`, `spam-unit-run`
 and `run-test-spam-publish`. On an ACL-capable filesystem verified acceptance
 of 0400 and rejection of 04600, masked access ACLs and inherited extended
 ACLs with no key left behind.
+CI follow-up (#427, 2026-12-21): explicitly select `--user` for the
+private state mode and ACL tests. Reproduced the system-scope diagnostic
+as namespace uid 0 and verified both private refusals there after the fix.
+Non-root `spam-core-run` PASS (11,664 commands); `decisions-check` PASS.
 
 ## In progress
 

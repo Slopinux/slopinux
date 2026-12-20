@@ -168,10 +168,11 @@ def keys(p):
     unsafe = p.base / "unsafe-root"
     unsafe.mkdir(mode=0o700)
     unsafe.chmod(0o1700)
-    assert "private" in p.cerr(unsafe, "list")["message"]
+    # --root changes the path only. uid 0 defaults to the shared system scope.
+    assert "private" in p.cerr(unsafe, "list", "--user")["message"]
     unsafe.chmod(0o700)
     if masked_acl(unsafe):
-        assert "ACL" in p.cerr(unsafe, "list")["message"]
+        assert "ACL" in p.cerr(unsafe, "list", "--user")["message"]
     assert not list(unsafe.iterdir())
     # A FILE without FILE.pub is never overwritten either (exclusive creation).
     (p.keys / "plain").write_bytes(b"user data")
