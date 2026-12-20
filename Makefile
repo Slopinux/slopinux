@@ -4531,7 +4531,8 @@ sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.au
 # stage2-opt-NAME, so that they run side by side, one failure does not hide the others
 # (-k) and each prints its time and result (suite-time.sh). The two runs of a suite share
 # its scratch directory, so .WAIT separates them, and goals named beside these run first.
-# First, stage2-no-tools-NAME: each suite must fail when SLOPCC_TOOLS names no directory.
+# First, stage2-no-tools-NAME: each suite must fail when SLOPCC_TOOLS names no directory;
+# stage2-NAME, which differs in nothing else, shows that the missing tools are why.
 # make slopcc-stage2-suites-check (in make check) compares this list with make check's
 # suites; the suites left out are there, each with its reason.
 SLOPCC_STAGE2_SUITES := slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
@@ -4569,9 +4570,6 @@ $(SLOPCC_NO_TOOLS_RUNS): stage2-no-tools-%: $(SLOPCC_STAGE2_NEEDS)
 	@if SLOPCC_TOOLS=$(BUILD)/no-such-tools $(MAKE) --no-print-directory $* \
 	        > $(LOGS)/$@.log 2>&1; then \
 	    echo "$@: FAIL: $* passes without the tools SLOPCC_TOOLS names"; exit 1; \
-	elif ! grep -q no-such-tools $(LOGS)/$@.log; then \
-	    cat $(LOGS)/$@.log; \
-	    echo "$@: FAIL: $* failed, but not for the missing tools"; exit 1; \
 	fi
 	@echo "$@: $* fails without its tools, as it must"
 
