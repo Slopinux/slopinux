@@ -349,7 +349,7 @@ int main(int argc, char **argv)
                 count++;
             }
             if (table.services[i].notify_fd >= 0) {
-                fds[count].fd = table.services[i].notify_fd;
+                fds[count].fd = supervise_notify_fd(&table.services[i]);
                 fds[count].events = POLLIN;
                 fds[count].revents = 0;
                 indexes[count] = i;
@@ -398,7 +398,7 @@ int main(int argc, char **argv)
                 struct service *svc = &table.services[indexes[i]];
 
                 if (is_err[i] == 2) {
-                    if (fds[i].fd == svc->notify_fd)
+                    if (fds[i].fd == supervise_notify_fd(svc))
                         (void)supervise_notify_event(svc);
                 } else {
                     int current = is_err[i] ? svc->err_fd : svc->out_fd;

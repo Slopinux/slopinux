@@ -25,7 +25,6 @@
 #include "util.h"
 
 #define NOTIFY_DIR "/run/slop/notify"
-#define NOTIFY_MESSAGE_MAX 4096
 
 static void sleep_ms(unsigned int ms)
 {
@@ -156,11 +155,20 @@ static int notify_path(const char *name, char *path, size_t cap)
     return n > 0 && (size_t)n < cap ? 0 : -1;
 }
 
+static void peer_close(struct service *svc)
+{
+    if (svc->notify_peer >= 0)
+        (void)close(svc->notify_peer);
+    svc->notify_peer = -1;
+    svc->notify_used = 0;
+}
+
 static void notify_close(struct service *svc)
 {
     char path[SLOP_PATH_MAX];
 
     if (svc->notify_fd >= 0) {
+        peer_close(svc);
         (void)close(svc->notify_fd);
         svc->notify_fd = -1;
     }
@@ -355,58 +363,44 @@ static int notify_message_ready(const char *data, size_t length)
     return 0;
 }
 
+int supervise_notify_fd(const struct service *svc)
+{
+    return svc->notify_peer >= 0 ? svc->notify_peer : svc->notify_fd;
+}
+
+/* At most one accept and one nonblocking read per dispatch. Retain the
+ * partial message while the outer loop services signals and deadlines. */
 int supervise_notify_event(struct service *svc)
 {
+    ssize_t n;
+    size_t limit = sizeof svc->notify_message - 1;
+
     if (svc->notify_fd < 0)
         return 0;
-    for (;;) {
-        char message[NOTIFY_MESSAGE_MAX];
-        size_t used = 0;
-        int ready = 0;
+    if (svc->notify_peer < 0) {
         int fd = accept4(svc->notify_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 
         if (fd < 0) {
-            if (errno == EINTR)
-                continue;
-            if (errno != EAGAIN && errno != EWOULDBLOCK)
+            if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
                 slop_log("slopinit: %s: accept on the readiness socket failed: "
                          "errno %d\n", svc->name, errno);
             return 0;
         }
         if (!notify_peer_allowed(svc, fd)) {
             (void)close(fd);
-            continue;
+            return 0;
         }
-        for (;;) {
-            ssize_t n;
-
-            if (used + 1 >= sizeof message)
-                break;
-            n = read(fd, message + used, sizeof message - 1 - used);
-            if (n > 0) {
-                used += (size_t)n;
-                if (notify_message_ready(message, used)) {
-                    ready = 1;
-                    break;
-                }
-                continue;
-            }
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                struct pollfd pfd;
-
-                pfd.fd = fd;
-                pfd.events = POLLIN;
-                pfd.revents = 0;
-                if (poll(&pfd, 1, 1000) <= 0)
-                    break;
-                continue;
-            }
-            break;
-        }
-        (void)close(fd);
-        if (ready) {
+        svc->notify_peer = fd;
+    }
+    n = read(svc->notify_peer, svc->notify_message + svc->notify_used,
+             limit - svc->notify_used);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+        return 0;
+    if (n > 0) {
+        svc->notify_used += (size_t)n;
+        if (notify_message_ready(svc->notify_message, svc->notify_used) &&
+            (!svc->ready_timeout_ms ||
+             slop_now_ms() < svc->start_time_ms + svc->ready_timeout_ms)) {
             if (svc->state == SERVICE_STARTING) {
                 svc->state = SERVICE_RUNNING;
                 slop_log("slopinit: %s ready\n", svc->name);
@@ -414,7 +408,11 @@ int supervise_notify_event(struct service *svc)
             notify_close(svc);
             return 1;
         }
+        if (svc->notify_used < limit)
+            return 0;
     }
+    peer_close(svc);
+    return 0;
 }
 
 static void child_fail(struct service *svc, const char *what, int error)
@@ -777,7 +775,7 @@ static int wait_notify_ready(struct service_table *table, struct service *svc)
         if (svc->notify_fd >= 0) {
             struct pollfd pfd;
 
-            pfd.fd = svc->notify_fd;
+            pfd.fd = supervise_notify_fd(svc);
             pfd.events = POLLIN;
             pfd.revents = 0;
             if (poll(&pfd, 1, wait) > 0)

@@ -136,7 +136,7 @@ static unsigned int parse_seconds(const char *text)
     return value;
 }
 
-static int send_ready(const char *path, int spoof)
+static int send_ready(const char *path, int spoof, unsigned int delay)
 {
     struct sockaddr_un addr;
     socklen_t len;
@@ -164,7 +164,15 @@ static int send_ready(const char *path, int spoof)
      * distinguish a proven connection rejected early from a failed connect. */
     if (spoof)
         sleep_milliseconds(100);
-    if (send(fd, "READY=1\n", 8, MSG_NOSIGNAL) != 8) {
+    if (delay) {
+        if (send(fd, "REA", 3, MSG_NOSIGNAL) != 3) {
+            (void)close(fd);
+            return -1;
+        }
+        sleep_milliseconds(delay);
+    }
+    if (send(fd, delay ? "DY=1\n" : "READY=1\n", delay ? 5 : 8, MSG_NOSIGNAL)
+        != (delay ? 5 : 8)) {
         int rejected = spoof && (errno == EPIPE || errno == ECONNRESET);
         (void)close(fd);
         return rejected ? 1 : -1;
@@ -269,7 +277,7 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "notify-ok") == 0) {
         say("notify-ok: starting\n");
-        if (send_ready(getenv("NOTIFY_SOCKET"), 0) == 0)
+        if (send_ready(getenv("NOTIFY_SOCKET"), 0, 100) == 0)
             say("notify-ok: ready sent\n");
         else
             say("notify-ok: ready failed\n");
@@ -279,10 +287,16 @@ int main(int argc, char **argv)
     if (strcmp(mode, "notify-slow") == 0) {
         say("notify-slow: starting\n");
         sleep_milliseconds(2000);
-        if (send_ready(getenv("NOTIFY_SOCKET"), 0) == 0)
+        if (send_ready(getenv("NOTIFY_SOCKET"), 0, 0) == 0)
             say("notify-slow: ready sent\n");
         else
             say("notify-slow: ready failed\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-late") == 0) {
+        sleep_milliseconds(500);
+        (void)send_ready(getenv("NOTIFY_SOCKET"), 0, 800);
         for (;;)
             sleep_seconds(3600);
     }
@@ -297,7 +311,7 @@ int main(int argc, char **argv)
         int result;
 
         sleep_milliseconds(500);
-        result = send_ready(path, 1);
+        result = send_ready(path, 1, 0);
         if (result >= 0)
             say("notify-spoof: connected\n");
         if (result == 0)
