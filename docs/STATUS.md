@@ -2064,6 +2064,15 @@ checks), `slopcc-run-test` (31 programs, 490 checks), `slopld-diff` (79 links) a
 `slopld-test` (848 checks, 3 skipped); the floors of 14l (400 runs, 79 links) are still
 the exact counts. Not run locally: the other 24 suites and the eleven at `-O1` on stage
 2, `make check`, `make run-tests` (CI).
+**2026-12-20, after CI's first complete run of the stage-2 suites** (run 50571674080: 1 h
+42 min of 2 h, every suite passed but `slopas-test` and `slopcc-ubsan-libc`, stopped at
+fixed time limits; run 50576567369 passed them all in 59 minutes): the suites are in two
+CI jobs, `make slopcc-stage2-suites` and `make slopcc-stage2-opt-suites` (D-152 choice
+12), and twelve time limits have a value of their own on stage 2, 4 times what was measured
+in the D-070 test VM (choice 13, `tests/slopcc/limits.py`, pinned by the new
+`slopcc-limits-test`). Neither job has run on CI yet. **Known issue:** `make check`'s own
+limits of `slopcc-ubsan-libc` (900 s; 1,292 s measured) and of other suites in that table
+are unchanged and break D-081's rule on the slowest host; for the owners.
 
 **2026-12-13:** `make slopcc-selfhost` (new `slopcc-build.py compare`): at `-O0` and
 `-O1` all 293 files of stage 2 and stage 3 byte-identical (4 tool binaries,
@@ -7812,7 +7821,8 @@ audit intact.
    await the owners. 14m (self-hosting,
    D-152, branch `stage8-14m-slopcc-selfhost`) is stacked on 14l and implemented, not
    yet accepted: stage 2 = stage 3 byte for byte at `-O0` and `-O1`, with the thread
-   features and `slopcc -c`. Confirm the CI job `make slopcc-stage2-suites`, then 14n;
+   features and `slopcc -c`. Confirm the CI jobs `make slopcc-stage2-suites` and `make
+   slopcc-stage2-opt-suites`, then 14n;
    handoff in docs/slopcc/README.md §7. The owner answered
    every compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the
    archiver is `sloparc` and the criteria wording the agents added is approved; the

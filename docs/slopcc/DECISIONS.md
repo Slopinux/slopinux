@@ -3309,8 +3309,8 @@ D-149 14j's).*
   with stage 2's four tools; `make slopcc-selfhost` audits the 16 tool binaries and runs
   the new `slopcc-build.py compare`; `slopcc-selfhost-compare-test` plants differences
   in copies; `slopcc-libc-stage2` remakes 14i–14k's build with stage 2's tools and
-  requires it to equal stage 1's; `slopcc-stage2-suites` runs 30 slopcc suites with
-  stage 2's tools (`SLOPCC_TOOLS`). The agent's choices:
+  requires it to equal stage 1's; `slopcc-stage2-suites` and `slopcc-stage2-opt-suites` run
+  30 slopcc suites with stage 2's tools (`SLOPCC_TOOLS`). The agent's choices:
   1. **Each stage is the whole toolchain.** slopcc, slopas, slopld and sloparc, with the
      `start.o` and `libsloplibc.a` they are linked against, all compiled, assembled,
      archived and linked by the stage before (the row's "(and the `libsloplibc.a` each
@@ -3372,7 +3372,7 @@ D-149 14j's).*
      CI job, like 14j's `make slopcc-components-test` job (D-149 choice 1). CI could not
      finish `make check` with them within its 2-hour limit (run 50022955417, 2026-12-17:
      both jobs cancelled, 17 of the 30 suites done), because they ran one after the
-     other at its end. So the CI job `make slopcc-stage2-suites` runs them, and `make
+     other at its end. So CI jobs of their own run them (choice 12), and `make
      check` keeps `slopcc-stage3`, `slopcc-selfhost`, `slopcc-selfhost-compare-test`,
      `slopcc-stage-ir` and `slopcc-libc-stage2`. The details are choice 12. (Until
      2026-12-20 all five targets were in `make check`.)
@@ -3397,7 +3397,8 @@ D-149 14j's).*
   10. **Names.** Stage 3's trees `build/slop-stage3-O0` and `-O1` beside 14l's
       `build/slop-stage2-*` (driver names `slopcc-stage3-O0`/`-O1`); the stage-2 build
       of 14i–14k `build/slop-by-stage2`; targets `slopcc-stage3`, `slopcc-selfhost`,
-      `slopcc-selfhost-compare-test`, `slopcc-libc-stage2`, `slopcc-stage2-suites`.
+      `slopcc-selfhost-compare-test`, `slopcc-libc-stage2`, `slopcc-stage2-suites` and,
+      since 2026-12-20, `slopcc-stage2-opt-suites` and `slopcc-limits-test`.
   11. **The bug 14m found is not fixed here, and the targets that show it stay in
       `make check`.** slopcc's output depends on the compiler that built slopcc (README
       §19 "Bug found"): stage 1 and stage 2 give different (equally correct) assembly
@@ -3413,23 +3414,48 @@ D-149 14j's).*
       separate fix. Emit right-hand operands first to preserve existing GCC
       dumps and vreg numbering. Compare raw stage-1 and stage-2 IR as well
       as the existing full-tree comparisons; do not normalize instructions.
-  12. **The CI job of the stage-2 suites** (2026-12-20; details the decision of choice 7
-      leaves open; the agent's choice, awaiting the owners). The job has the limit, the
+  12. **The CI jobs of the stage-2 suites** (2026-12-20; details the decision of choice 7
+      leaves open; the agent's choice, awaiting the owners). There are two: one job took
+      1 h 42 min of its 2 hours on a slow runner and 59 minutes on a fast one (runs
+      50571674080 and 50576567369). `slopcc-stage2-suites` has `slopcc-selfhost`, the runs
+      without tools and 29 plain suites; `slopcc-stage2-opt-suites` has the eleven at
+      `-O1` and the plain `slopcc-codegen-fuzz`, so that the two take about as long (49
+      and 58 minutes on the slow runner, estimated; README §19 "Time"). Each has the limit, the
       user and the options of 14j's (2 hours, the ordinary user, `make -j$(nproc) -k
       -Otarget`). Nothing stops being tested: the 30 suites and the eleven at `-O1` are
       the ones `make check` ran, with the same inputs. Each is a target of its own,
       `stage2-NAME` or `stage2-opt-NAME`, which runs side by side with the others and
       prints a `suite-time:` line. The stage-1 runs are no longer prerequisites, because
       `make check` runs them in its own job; if both are named as goals of one make, the
-      stage-1 runs come first, as before. `slopcc-selfhost` runs in both jobs, so the
-      stage 2 under test is known to equal stage 3. `make slopcc-stage2-suites-check`, in
-      `make check`, fails if a compiler suite of `make check` is neither in the job nor
-      listed with a reason for leaving it out, and shows it by taking each suite out of
-      a copy of the job; `stage2-no-tools-NAME`, in the job, requires each suite to fail
-      without the tools. Alternatives: (a) as now; (b) the job also runs the in-process
-      fuzzers and `slopcc-opt-gain` (they would repeat `make check`); (c) two jobs, the
-      plain and the `-O1` suites apart (if one job comes near the limit); (d) the job
-      run also as root, as `make check` is.
+      stage-1 runs come first, as before. `slopcc-selfhost` runs in `make check` and in
+      the first stage-2 job, so the stage 2 under test is known to equal stage 3. `make
+      slopcc-stage2-suites-check`, in `make check`, fails if a compiler suite of `make
+      check` is neither in one of the jobs nor listed with a reason for leaving it out, or
+      if a run is in both, and shows it by taking each run out of a copy of its job;
+      `stage2-no-tools-NAME`, in the first job, requires each suite to fail without the
+      tools. Alternatives: (a) as now; (b) the jobs
+      also run the in-process fuzzers and `slopcc-opt-gain` (they would repeat `make
+      check`); (c) two jobs, the plain and the `-O1` suites exactly apart (the first would
+      take about 70 minutes on the slow runner); (d) the jobs run also as root, as `make
+      check` is (not built; an open question); (e) one job, as until 2026-12-20, with more
+      suites side by side (the suites already keep every CPU busy).
+  13. **Time limits per build of the tools** (2026-12-20; D-081's and D-191's rule
+      applied; the agent's choice, awaiting the owners). Two limits stopped correct suites
+      in run 50571674080: 120 s for one `slopas` command and 900 s for one run of
+      `libc-test.sh` in `slopcc-ubsan-libc`. `tests/slopcc/limits.py` holds the limits that
+      depend on the build: the values of before with the GCC-built tools, and 4 times the
+      slowest time measured in the D-070 test VM, rounded up to 30 s, with
+      `SLOPCC_LIMITS=stage2`, which only the stage-2 recipes set. `slopas-test` 120 -> 1,410
+      s; `slopcc-ubsan-libc` 900 -> 5,190 s, and 1,710 s for each program of its script; and
+      ten more limits that kept less than a factor of 4 (README §19 "Time
+      limits on stage 2" has each measurement). `slopcc-limits-test` pins both columns.
+      **Cost:** a hang in `slopcc-ubsan-libc` is reported after up to 86.5 minutes instead
+      of 15, one in `slopas-test` after 23.5 instead of 2. **Open:** GCC's
+      compiles and the programs that `slopcc-ubsan-libc` and `slopld-diff` run do not
+      depend on the stage, so `make check`'s unchanged limits for them break the rule too
+      (1,292 s against 900 s, 381 s against 300 s).
+      Alternatives: (a) as now; (b) the new values for both builds (the brief keeps the
+      GCC-built tools' limits); (c) only the two limits that failed on CI.
 - **Why:** the most conservative reading of every open point: the whole toolchain in
   every stage; every file compared, not a chosen few; the proof of who made each file
   from the build's own record, not from flags; every suite that can run on stage 2 runs
@@ -3449,7 +3475,8 @@ D-149 14j's).*
   container under Rosetta: the stage-3 builds and comparisons about 1 to 2 minutes, the
   compare test 14 s and `slopcc-libc-stage2` about 5 minutes. The stage-2 suites (about
   1 h 45 min there one after the other, estimated; README §19 "Time") are in the CI job
-  of choice 7. No test, input count or time limit was changed for time.
+  of choice 7. No test or input count was changed for time; the time limits on stage 2 are
+  choice 13.
 
 ---
 
