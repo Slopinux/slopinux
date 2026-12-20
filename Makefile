@@ -942,7 +942,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test component-selectors-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -3705,6 +3705,10 @@ run-test-images-test:
 component-limits-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
 
+# Whitespace-only build/archive selectors of the component suites must fail (#392).
+component-selectors-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-selectors-test.py
+
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
 	@$(PYTHON) scripts/tests/run-tests-order-test.py
@@ -4758,7 +4762,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test component-limits-test \
+       run-test-images-test run-tests-order-test component-limits-test component-selectors-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \

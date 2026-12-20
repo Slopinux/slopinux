@@ -2,6 +2,22 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #392: whitespace-only component build/archive selectors rejected
+(`fix/392-component-selectors`, 2026-12-20).** `scripts/tests/journal-fuzz-test.sh`,
+`slopcrypto-test.sh` and `slopuser-auth-test.sh` now fail with a clear "must name at
+least one …" diagnostic when `JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`,
+`SLOPCRYPTO_TEST_ARCHIVES` or `SLOPUSER_AUTH_TEST_BUILDS` is whitespace-only instead of
+word-splitting to zero entries and skipping the loop; unset defaults and the named slopcc
+subsets are unchanged. New `scripts/tests/component-selectors-test.py` / target
+`component-selectors-test` (in `make check`, docs/TESTING.md) runs the three suites in a
+fake build tree: 17 checks, the eight whitespace-only cases all passed silently before the
+fix. Run locally: `python3 -B scripts/tests/component-selectors-test.py` FAIL (8 of 17
+checks) before the fix and PASS (17 checks) after it; `make component-selectors-test` PASS
+(17 checks); `make component-limits-test` PASS (92 checks: 7 suites, GCC's limits and
+slopcc's); `sh -n scripts/tests/journal-fuzz-test.sh scripts/tests/slopcrypto-test.sh
+scripts/tests/slopuser-auth-test.sh` PASS. Not run locally: the full `make check` and
+`make run-tests`, builds and QEMU suites. No decision record needed.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the

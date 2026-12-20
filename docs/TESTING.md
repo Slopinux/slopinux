@@ -1050,6 +1050,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   stand-in for `python3` starts late on purpose and the one for `sleep` waits for it: the
   first version counted the polls of a loop that waits for a stand-in to start when there
   were more than 50, which happened only on CI's loaded runners.
+- `make component-selectors-test` (part of `make check`; issue #392) — checks the
+  build/archive selectors of `journal-fuzz-test.sh`, `slopcrypto-test.sh` and
+  `slopuser-auth-test.sh` in an isolated fake build tree, with stand-ins for the test
+  programs, `objdump` and `nm`: whitespace-only `JOURNAL_FUZZ_BINS`,
+  `SLOPCRYPTO_TEST_BINS`, `SLOPCRYPTO_TEST_ARCHIVES` and `SLOPUSER_AUTH_TEST_BUILDS`
+  values each fail with the variable's "at least one" diagnostic and run no entries for
+  that selector; unset selectors run their defaults and the explicit slopcc subsets run
+  exactly the named entries. All eight whitespace cases passed before the fix (each
+  skipped its selected loop); 17 checks now pass.
 - `make slopcc-components-ubsan-test` (not part of `make check`; part of the CI job
   `make slopcc-components-test` since 2026-12-20; about 21 minutes one at a time in the
   emulated dev container; Stage 8 #14k, D-150 choice 16) — the UBSan host suites run
