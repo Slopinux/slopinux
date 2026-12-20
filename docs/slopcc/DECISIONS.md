@@ -1107,8 +1107,8 @@ reserved for the compiler; D-113 explains).*
 
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
-*D-140 is 14d's (the code generator) and D-141 14h's (the linker and archiver), both on
-their branches; this entry is D-142, given by the managing agent, and is not renumbered.*
+*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver, on
+its branch); this entry is D-142, given by the managing agent, and is not renumbered.*
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
@@ -1770,6 +1770,33 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
       MEMORY**, as the ABI's step 1 reads and as GCC does (`Spk5`, `Spk9`, `Spkd` in
       the matrix; `Spk8`, packed but aligned, stays INTEGER). Alternatives: (a) as now;
       (b) classify by bytes.
+      *Corrected 2026-12-20 (the maintainer's review of the 14f pull request):* from the
+      first version (2026-12-13) the offset tested was the member's in the structure that
+      declares it, not in the whole argument, and the alignment was that of the member's
+      type, also when that is a structure. So
+      `struct { char c; struct packed { int x; } i; }` (`x` at 1) was passed in a register
+      where GCC 16.2.1 uses the stack, and
+      `struct { char c[3]; struct packed { char b; int x; } i; }` (`x` at 4) the other way
+      round; results were wrong in the same way. Now every scalar, at any depth, is tested
+      at its offset in the argument. The ABI matrix had packed structures only on their
+      own, never inside another type, so it could not see it; now it has both layouts,
+      their neighbours and random nests. Comparing GCC's class of random nested layouts
+      with slopcc's showed where GCC departs from the ABI's text or fills a gap in it.
+      slopcc follows GCC there, the agent's choice, because code from the two must be able
+      to call each other:
+      - *arrays:* only the first element is classified, and its classes are repeated over
+        the array's other eightbytes. `struct packed { int x; char b; } a[3]` is INTEGER,
+        INTEGER though its second `x` is at 5 (the ABI's text: MEMORY);
+      - *bit-fields of a union* count as an integer of 1, 2 or 4 bytes, the smallest that
+        holds the width, and must be aligned like one; a zero width is class INTEGER
+        (`union { double d; unsigned : 0; }` goes in a general register);
+      - *bit-fields of a structure* have no alignment, except one of exactly 16 or 32 bits
+        that is not packed and lies where a `short` or `int` could: it counts as one;
+      - *the post-merger cleanup* (X87UP without X87 gives MEMORY) is applied to every
+        nested structure and union, not only to the outermost.
+
+      Alternatives: (a) as now; (b) the ABI's text for these four (disagrees with GCC on
+      such types); (c) refuse such types by value.
   13. **Structures aligned to more than 16 bytes by value are refused** (no source
       has one; their stack slots would need more than the 16-byte frame alignment of
       D-140). Alternatives: (a) as now; (b) support them with a realigned frame.
@@ -2266,7 +2293,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   Revised on 2026-12-19: choices 1 and 4 and open question A are owners' decisions now
   (questions 328.d, 330.b and 329.b), choice 15 names what the build leaves out
   (question 338.a), and choices 8 and 9 follow what `main` added, merged through 14i at
-  `b7cd2e63`, `fe3d369e` and `e5a650c1`. Open question C added (the suites' time limits).
+  `b7cd2e63`, `fe3d369e`, `e5a650c1` and `873de1d0`. Open question C added (the suites' time limits).
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and their C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -2387,7 +2414,9 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      `run-test`), `run-test-slopinit-slopcc` (120 s), `run-test-login-slopcc` (360 s),
      `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` (180 s). The managing
      agent ruled that deadlines stay. Alternatives: (a) as now; (b) longer deadlines for
-     the slopcc builds.
+     the slopcc builds. `run-test-images-test` compares each suite's boot command with its
+     default twin's (2026-12-20): `run-test-slopinit-slopcc` had missed the
+     `UNEXPECTED_PATTERN` that `main` gave the twin.
   6. **`journal-fuzz-debug`'s 90-second limit stays.** The first version of 14j saw
      the slopcc build of that program need about 175 s for the suite's 10,000 cases:
      it spends its time in the debug allocator's re-check of every freed block's
@@ -2406,8 +2435,8 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
      (`$(BUILD)/.audit-slopb-slopuser`, `-login`, `-passwd`). This also keeps it away
      from a weakness of the script that the review of PR #217 found: it ignores the
      status of its pipeline, so a `grep` that cannot run reports "no test-only hooks"
-     with status 0; that is a defect of `main`'s script for the owners, not changed
-     here. Alternatives: (a) as now; (b) `grep` and `tr` on the restricted `PATH`, as
+     with status 0. (`main` fixed that on 2026-12-20: the script fails closed now; the
+     choice stays.) Alternatives: (a) as now; (b) `grep` and `tr` on the restricted `PATH`, as
      the first version of 14j did (it needs a seventh form).
   8. **The comparison allows GCC `-O2` effects only by name.** Besides 14i's allowed
      differences, each effect the components show is listed object by object in
@@ -2608,7 +2637,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
     first two from estimates, because that runner's runs were stopped); (c) leave the four suites, or the
     steps that fail, out until 14l's `-O1` build, as open question A does: the password
     and crypto code of the slopcc build would then run in no host suite of 14j; (d) as
-    now, a job that fails on a slow runner.
+    now, a job that fails on a slow runner. The third run of the job passed (README §17).
 - **Why:** extending 14i's build keeps one mechanism and one check for "built with
   slopcc alone"; reusing the suites unchanged is the only way the result means "the
   suite passes"; keeping the long runs out of `make check` follows the limit the
@@ -2619,7 +2648,7 @@ their branches; this entry is D-142, given by the managing agent, and is not ren
   slopcc build. On 2026-12-13 every suite gave the same result on both builds except
   two (choice 4, open question A), the
   parser and resolver fuzz counts (the tests' unspecified evaluation order, README
-  §17) and the timings; no bug of 14d to 14h was found and no component source
+  §17; fixed in `main` since, the counts are equal) and the timings; no bug of 14d to 14h was found and no component source
   needed a change.
 
 ## D-150 — slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k)

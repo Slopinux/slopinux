@@ -2,11 +2,14 @@
  * The System V classification of structures and unions passed and returned by value
  * (x86-64 System V ABI 3.2.3 "Parameter Passing"; 14f, docs/slopcc/README.md §14).
  *
- * An aggregate larger than 16 bytes, or with a member that is not at an offset that
- * is a multiple of its type's alignment (a `packed` structure), has class MEMORY.
+ * An aggregate larger than 16 bytes, or with a scalar member that is not at an offset in
+ * the whole aggregate that is a multiple of its type's alignment (a `packed` structure, or
+ * one nested at any depth), has class MEMORY. Arrays and bit-fields are treated as GCC
+ * treats them where that differs from the ABI's text (array() and bit_field() below,
+ * D-144 choice 12).
  * Otherwise each of its one or two eightbytes starts with class NO_CLASS and every
- * scalar member (members of nested structures and unions and array elements at their
- * own offsets) merges its class into the eightbytes it occupies:
+ * scalar member (members of nested structures and unions and the first element of an
+ * array at their own offsets) merges its class into the eightbytes it occupies:
  *
  *   integers, pointers, _Bool, enums and bit-fields  INTEGER
  *   float, double                                    SSE
@@ -16,7 +19,8 @@
  * Merging (ABI 3.2.3 step 4): equal classes stay; NO_CLASS gives the other; MEMORY
  * wins; then INTEGER; X87, X87UP with anything else is MEMORY; else SSE. Then (step 5)
  * a MEMORY eightbyte makes the whole aggregate MEMORY, and so does an X87UP not
- * preceded by X87. Zero-width bit-fields and flexible array members occupy nothing.
+ * preceded by X87; nested structures and unions go through step 5 too. Flexible array
+ * members and the zero-width bit-fields of a structure occupy nothing.
  *
  * The result (struct ir_agg, ir.h): MEMORY is passed in memory and returned through
  * the hidden pointer; X87+X87UP (a long double alone, possibly in nested aggregates) is
@@ -59,44 +63,80 @@ static void put(int *cls, uint64_t off, uint64_t size, int k)
 
 static void classify(const struct type *t, uint64_t off, int *cls);
 
-/* The members of the structure or union of tag at offset off. */
-static void members(const struct tag *tag, uint64_t off, int *cls)
+/* The bit-field m of a structure, or of a union (in_union), at byte offset off and bit
+ * m->bit of the aggregate. Class INTEGER at any offset, with GCC's two exceptions, which
+ * the ABI does not describe (D-144 choice 12): in a union it counts as an integer of the
+ * smallest size (1, 2 or 4 bytes) that holds its width, a zero width as one byte; in a
+ * structure one of exactly 16 or 32 bits that is not packed and lies where an integer of
+ * that size could lie counts as that integer. */
+static void bit_field(const struct decl *m, uint64_t off, int in_union, int *cls)
+{
+    uint64_t first = off + m->bit / 8, size = 1;
+
+    if (m->bwidth == 0 && !in_union)
+        return;
+    if (in_union)
+        size = m->bwidth <= 8 ? 1 : m->bwidth <= 16 ? 2 : 4;
+    else if (!m->bpacked && (m->bwidth == 16 || m->bwidth == 32) &&
+             (m->offset * 8 + m->bit) % m->bwidth == 0)
+        size = m->bwidth / 8;
+    if (first % size != 0)
+        cls[0] = cls[1] = K_MEM; /* an unaligned integer */
+    else
+        put(cls, first, m->bwidth == 0 ? 1 : (m->bit % 8 + m->bwidth + 7) / 8, K_INT);
+}
+
+/* The members of the structure or union of type t at offset off. */
+static void members(const struct type *t, uint64_t off, int *cls)
 {
     const struct decl *m;
 
-    for (m = tag->members; m != NULL; m = m->next) {
-        uint64_t moff = off + m->offset;
-
+    for (m = t->tag->members; m != NULL; m = m->next) {
         if (m->kind != D_MEMBER)
             continue;
-        if (m->bitfield) {
-            if (m->bwidth != 0)
-                put(cls, moff + m->bit / 8, (m->bit % 8 + m->bwidth + 7) / 8, K_INT);
-            continue;
-        }
-        if (m->type->kind == TY_ARRAY && !m->type->alen_known)
-            continue; /* a flexible array member */
-        if (type_align(m->type) != 0 && m->offset % type_align(m->type) != 0) {
-            cls[0] = cls[1] = K_MEM; /* an unaligned member */
-            continue;
-        }
-        classify(m->type, moff, cls);
+        if (m->bitfield)
+            bit_field(m, off + m->offset, t->kind == TY_UNION, cls);
+        else if (m->type->kind != TY_ARRAY || m->type->alen_known) /* not a flexible array */
+            classify(m->type, off + m->offset, cls);
     }
 }
 
+/* An array at offset off. As in GCC (D-144 choice 12), only the first element is
+ * classified, and the array's other eightbytes repeat the classes of the element's. */
+static void array(const struct type *t, uint64_t off, int *cls)
+{
+    uint64_t esize = cg_size(t->base), n = t->alen_known ? t->alen : 0, first = off / 8, e, k;
+    int el[2] = { K_NO, K_NO };
+
+    if (n == 0 || esize == 0)
+        return;
+    classify(t->base, off, el);
+    k = (off + esize - 1) / 8 - first + 1; /* the eightbytes of the first element */
+    for (e = first; e < 2 && e <= (off + n * esize - 1) / 8; e++)
+        cls[e] = merge(cls[e], el[first + (e - first) % k]);
+}
+
+/* Merges the classes of the scalars of an object of type t at offset off of the aggregate;
+ * a scalar that is misaligned there makes the aggregate MEMORY. */
 static void classify(const struct type *t, uint64_t off, int *cls)
 {
-    uint64_t k, n, esize;
+    int in[2] = { K_NO, K_NO };
 
+    if (t->kind != TY_ARRAY && t->kind != TY_STRUCT && t->kind != TY_UNION &&
+        off % type_align(t) != 0) {
+        cls[0] = cls[1] = K_MEM;
+        return;
+    }
     switch (t->kind) {
     case TY_ARRAY:
-        esize = cg_size(t->base);
-        n = t->alen_known ? t->alen : 0;
-        for (k = 0; k < n && esize != 0 && off + k * esize < 16; k++)
-            classify(t->base, off + k * esize, cls);
+        array(t, off, cls);
         return;
     case TY_STRUCT: case TY_UNION:
-        members(t->tag, off, cls);
+        members(t, off, in);
+        if (in[1] == K_X87UP && in[0] != K_X87)
+            in[0] = K_MEM; /* the post-merger cleanup, for nested ones too as in GCC */
+        cls[0] = merge(cls[0], in[0]);
+        cls[1] = merge(cls[1], in[1]);
         return;
     case TY_FLOAT: case TY_DOUBLE:
         put(cls, off, cg_size(t), K_SSE);
@@ -140,8 +180,7 @@ int abi_classify(struct cg *g, const struct type *t, struct ir_agg *out, const c
         return 0;
     }
     classify(t, 0, cls);
-    if (cls[0] == K_MEM || cls[1] == K_MEM || (cls[1] == K_X87UP && cls[0] != K_X87) ||
-        (cls[0] == K_X87UP)) {
+    if (cls[0] == K_MEM || cls[1] == K_MEM) {
         out->memory = out->ret_memory = 1;
         return 0;
     }
