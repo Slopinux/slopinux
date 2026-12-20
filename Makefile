@@ -3290,15 +3290,19 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 
 # libc-test of the slopcc build (14i, D-145): sloplibc and the test built, assembled,
 # archived and linked by slopcc, slopas, sloparc and slopld; default and debug allocator.
+# slopcc does not optimise, so its build's suites have deadlines of their own where D-081's
+# rule needs longer ones (README §17); the default build's suites keep theirs.
 run-test-libc-slopcc: $(SLOPCC_LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_INITRAMFS)" TIMEOUT="$(call qemu_timeout,90)" \
+	    QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 run-test-libc-slopcc-debug: $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 \
+	    INITRAMFS="$(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,870)" QEMU_SMP=2 \
 	    LABEL="QEMU boot (libc-test-debug, slopcc build)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
@@ -3309,7 +3313,7 @@ run-test-slopcc: $(SLOPCC_INITRAMFS)
 
 run-test-slopinit-slopcc: $(SLOPCC_SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
-	    INITRAMFS="$(SLOPCC_SLOPINIT_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
+	    INITRAMFS="$(SLOPCC_SLOPINIT_INITRAMFS)" TIMEOUT="$(call qemu_timeout,150)" \
 	    LABEL="QEMU boot (slopinit, slopcc build)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
@@ -3328,7 +3332,9 @@ run-test-login-slopcc: $(SLOPCC_LOGIN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPCC_LOGIN_INITRAMFS)" \
-	    RUN_TARGET=run-login-slopcc TIMEOUT="$(call qemu_timeout,360)" \
+	    RUN_TARGET=run-login-slopcc TIMEOUT="$(call qemu_timeout,3480)" \
+	    LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),360)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),360)" \
 	    LABEL="console login on ttyS0, slopcc build (make run-test-login-slopcc)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
@@ -3343,7 +3349,9 @@ run-test-stage6-system-slopcc: $(SLOPCC_STAGE6_ROOT_IMAGE)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(SLOPCC_STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(call qemu_timeout,180)" \
+	    TIMEOUT="$(call qemu_timeout,1980)" \
+	    LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),360)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),360)" \
 	    LABEL="Stage 6 #9 two-boot system integration (slopcc build)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 

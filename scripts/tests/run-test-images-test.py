@@ -26,9 +26,10 @@ target, which slopcc-diff and slopld-diff then try to build, D-145).
 
 It also compares every QEMU suite of the slopcc build with the default build's suite of
 the same name without `-slopcc`: the boot command must be the same, variable by variable,
-but for the image and the names in TWIN_OWN. Otherwise a check that only one of them asks
-for (run-test-slopinit-slopcc had no UNEXPECTED_PATTERN, so a failed umount passed there)
-goes unnoticed.
+but for the image, the names in TWIN_OWN and the deadlines in TWIN_DEADLINES. Otherwise a
+check that only one of them asks for (run-test-slopinit-slopcc had no UNEXPECTED_PATTERN,
+so a failed umount passed there) goes unnoticed. TWIN_DEADLINES gives both suites' values,
+so a deadline of either build that changes alone fails here.
 
 Usage: run-test-images-test.py MAKE
 """
@@ -47,6 +48,43 @@ TWIN_OWN = {"INITRAMFS", "IMAGE", "LABEL", "RUN_TARGET"}
 # The one slopcc suite whose name without -slopcc is no target: libc-test with the debug
 # allocator, which the default build runs on the host only.
 TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
+
+
+def suite_deadline(seconds):
+    """A suite's own run or boot deadline; TIMEOUT=N still overrides it."""
+    return f'"$(call qemu_timeout,{seconds})"'
+
+
+def step_deadline(name, seconds):
+    """A suite's own password-step deadline; NAME=N still overrides it."""
+    return f'"$(or $({name}),{seconds})"'
+
+
+# Deadlines of the slopcc build, whose programs are not optimised, that D-081's rule sets
+# apart from the twin's: 4 times the slowest TCG time of each build, rounded up (measured
+# times in docs/slopcc/README.md §17). {suite: {variable: (the twin's text, the suite's)}},
+# None where a rule passes none and the script's default holds.
+MAKE_TIMEOUT = '"$(TIMEOUT)"'  # the Makefile's default, 60 s
+TWIN_DEADLINES = {
+    "run-test-libc-slopcc": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(90))},
+    "run-test-libc-slopcc-debug": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(870))},
+    "run-test-slopinit-slopcc": {"TIMEOUT": (suite_deadline(120), suite_deadline(150))},
+    "run-test-login-slopcc": {
+        "TIMEOUT": (suite_deadline(360), suite_deadline(3480)),
+        "LOGIN_TIMEOUT": (None, step_deadline("LOGIN_TIMEOUT", 360)),
+        "FAILED_LOGIN_TIMEOUT": (None, step_deadline("FAILED_LOGIN_TIMEOUT", 360))},
+    "run-test-stage6-system-slopcc": {
+        "TIMEOUT": (suite_deadline(180), suite_deadline(1980)),
+        "LOGIN_TIMEOUT": (None, step_deadline("LOGIN_TIMEOUT", 360)),
+        "FAILED_LOGIN_TIMEOUT": (None, step_deadline("FAILED_LOGIN_TIMEOUT", 360))},
+}
+
+# What holds where the twin passes no deadline of its own: (file, line).
+DEFAULT_DEADLINES = [("Makefile", "TIMEOUT ?= 60")] + [
+    (f"scripts/tests/{suite}-test.py",
+     f'{name} = float(os.environ.get("{name}") or "25")')
+    for suite in ("login-console", "stage6-system")
+    for name in ("LOGIN_TIMEOUT", "FAILED_LOGIN_TIMEOUT")]
 
 
 def makefile_problems(result):
@@ -161,12 +199,25 @@ def twin_problems(recipes):
             problems.append(f"{target}: no boot command in "
                             f"{target if ours is None else twin}")
             continue
-        for name in sorted((ours[0].keys() | theirs[0].keys()) - TWIN_OWN):
+        deadlines = TWIN_DEADLINES.get(target, {})
+        for name, wanted in sorted(deadlines.items()):
+            for suite, text, want in ((twin, theirs[0].get(name), wanted[0]),
+                                      (target, ours[0].get(name), wanted[1])):
+                if text != want:
+                    problems.append(f"{suite}: {name} is {text or 'not set'}, "
+                                    f"TWIN_DEADLINES has {want or 'not set'}")
+        for name in sorted((ours[0].keys() | theirs[0].keys()) - TWIN_OWN
+                           - deadlines.keys()):
             if ours[0].get(name) != theirs[0].get(name):
                 problems.append(f"{target}: {name} is {ours[0].get(name, 'not set')}, "
                                 f"in {twin} {theirs[0].get(name, 'not set')}")
         if ours[1] != theirs[1]:
             problems.append(f"{target}: runs '{ours[1]}', {twin} runs '{theirs[1]}'")
+    for path, default in DEFAULT_DEADLINES:
+        if default not in (ROOT / path).read_text().splitlines():
+            problems.append(f"{path}: no line '{default}'")
+    for target in sorted(TWIN_DEADLINES.keys() - set(suites)):
+        problems.append(f"{target}: in TWIN_DEADLINES, but no such suite")
     if len(suites) < 7:
         problems.append(f"only {len(suites)} suites of the slopcc build found")
     return len(suites), problems
@@ -207,8 +258,10 @@ def main():
               f"Makefile, {len(differences)} in the slopcc suites, "
               f"{failures - len(problems) - len(differences)} of {checks} run-* images)")
         return 1
+    deadlines = sum(len(names) for names in TWIN_DEADLINES.values())
     print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
-          f"{twins} slopcc suites boot as their twins do; no make warning, no audit stamp "
+          f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
+          f"{len(TWIN_DEADLINES)} of them set apart by D-081; no make warning, no audit stamp "
           f"with %)")
     return 0
 
