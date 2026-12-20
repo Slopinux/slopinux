@@ -942,7 +942,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -3705,6 +3705,11 @@ run-test-images-test:
 component-limits-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
 
+# SLOPSH_LEFT_OUT applies only to D-149's three small-stack tests on the unoptimised
+# slopcc build; another test, another build or an empty selection is refused (#393).
+slopsh-left-out-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopsh-left-out-test.py "$(MAKE)"
+
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
 	@$(PYTHON) scripts/tests/run-tests-order-test.py
@@ -4227,7 +4232,9 @@ $(SLOPCC_UBSAN_HOST_SUITES): private SLOPB_RUN := $(abspath $(BUILD))/slop$(SLOP
 # the owners' decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
 # a 1 MiB stack. slopcc's unoptimised code gives every value its own frame slot, so the
 # shell overflows that stack before it reaches its nesting limits (D-149 open question A).
-# tests/slopsh/test_slopsh.py prints each one as LEFT OUT and fails on a name it has not.
+# tests/slopsh/test_slopsh.py prints each one as LEFT OUT, and fails on a name it has
+# not, a test outside these three, another build or a selection that leaves no test
+# (#393; slopsh-left-out-test).
 # With SLOPB_OPT=-O1 nothing is left out: slopcc-slopsh-opt-test (below) runs both
 # slopsh suites whole on the -O1 build (the owners' decision 329.b, D-151).
 SLOPSH_SLOPCC_LEFT_OUT := $(if $(SLOPB_OPT),,test_deep_recursion_through_nested_bodies \
@@ -4758,7 +4765,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test component-limits-test \
+       run-test-images-test run-tests-order-test component-limits-test slopsh-left-out-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \

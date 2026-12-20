@@ -1010,6 +1010,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
   `test_eval_and_dot_nesting_with_a_small_stack` and
   `test_nesting_limits_with_a_small_stack` (a 1 MiB stack, D-149 open question A).
+  The suite refuses `SLOPSH_LEFT_OUT` for any other test, on any other build (the GCC
+  build, its UBSan suites and the `-O1` slopcc build) or when it would leave no test to
+  run; `make slopsh-left-out-test` (in `make check`) checks this (#393).
   **On the `-O1` build** (Stage 8 #14l, owners' decision of 2026-12-19, D-151 choice 28) the
   job's last step, `make slopcc-slopsh-opt-test`, runs `slopsh-test-slopcc` and
   `slopsh-test-ubsan-slopcc` with no test left out (`build/slop-O1`, `build/slop-O1-run`,

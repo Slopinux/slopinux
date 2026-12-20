@@ -5856,7 +5856,9 @@ open question A): `test_deep_recursion_through_nested_bodies`,
 `test_eval_and_dot_nesting_with_a_small_stack` and
 `test_nesting_limits_with_a_small_stack`, which run the shell with a 1 MiB stack; since 14l
 they run on the `-O1` build (`slopcc-slopsh-opt-test`, §18). The list is `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile;
-the suite prints each as `LEFT OUT`, and a name that is no test fails it.
+the suite prints each as `LEFT OUT`, and a name that is no test fails it, as do any other
+test, any other build (the GCC build, its UBSan suites and the `-O1` slopcc build) or a
+selection that leaves no test to run (`make slopsh-left-out-test`, in `make check`, #393).
 
 **slopcrypto's branch list for slopcc** (owners' decision of 2026-12-19, D-149 choice 4):
 `slopcrypto-test-slopcc` checks slopcc's objects against
