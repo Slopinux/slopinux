@@ -69,7 +69,8 @@ builds of the same makefile and target, A and B, the same byte for byte. In this
      map each tree's own path is read as DIR first (a map names its inputs by path), in
      every other file nothing is changed;
   3. the two records hold the same commands in the same order, each tree's own path
-     read as DIR: the same build ran;
+     read as DIR: the same build ran; each record must hold at least one command, be
+     NUL-terminated and have no empty command;
   4. with --b-tools TOOLDIR: B was made by the tools in TOOLDIR: B/toolbin/T is a
      symbolic link to TOOLDIR/T for each of slopcc, slopas, sloparc and slopld (the
      links step 2 of the build made, which step 5 checked); for stage 3, TOOLDIR is
@@ -379,15 +380,34 @@ def check_environment(d, links):
         (" ".join(sorted(links)), len(candidates)))
 
 
-def read_record(d):
+def read_record_bytes(d, require_commands=False):
+    """DIR/commands.rec's raw bytes, or None after a failure. With require_commands the
+    record must hold at least one command; a nonempty record must be NUL-terminated."""
+    path = os.path.join(d, "commands.rec")
     try:
-        with open(os.path.join(d, "commands.rec"), "rb") as f:
+        with open(path, "rb") as f:
             data = f.read()
     except OSError as e:
-        fail("cannot read the record: %s" % e)
+        fail("cannot read the record %s: %s" % (path, e))
+        return None
+    if not data:
+        if require_commands:
+            fail("%s is empty: the record holds no commands" % path)
+            return None
+        return data
+    if not data.endswith(b"\0"):
+        fail("%s does not end with a NUL byte" % path)
+        return None
+    if b"" in data.split(b"\0")[:-1]:
+        fail("%s holds an empty command" % path)
+        return None
+    return data
+
+
+def read_record(d):
+    data = read_record_bytes(d)
+    if data is None:
         return []
-    if data and not data.endswith(b"\0"):
-        fail("commands.rec does not end with a NUL byte")
     return [c.decode("utf-8", "replace") for c in data.split(b"\0")[:-1]]
 
 
@@ -678,13 +698,17 @@ def cmd_compare(a):
         kinds[kind] = kinds.get(kind, 0) + 1
     recs = []
     for d in (da, db):
-        with open(os.path.join(d, "commands.rec"), "rb") as f:
-            recs.append(f.read().replace(d.encode() + b"/", b"DIR/").split(b"\0"))
+        data = read_record_bytes(d, True)
+        if data is not None:
+            recs.append(data.replace(d.encode() + b"/", b"DIR/").split(b"\0")[:-1])
+    if len(recs) != 2:
+        say("FAIL (%d problems)" % len(failures))
+        return 1
     if recs[0] != recs[1]:
         n = next((i for i in range(min(len(recs[0]), len(recs[1])))
                   if recs[0][i] != recs[1][i]), min(len(recs[0]), len(recs[1])))
         fail("the records of %s and %s differ (%d and %d commands; first at command %d)" %
-             (da, db, len(recs[0]) - 1, len(recs[1]) - 1, n + 1))
+             (da, db, len(recs[0]), len(recs[1]), n + 1))
     for d in (da, db):
         links = []
         for t in SLOP_TOOLS:
@@ -704,7 +728,7 @@ def cmd_compare(a):
     say("PASS: %d files byte-identical (%s), the link maps after the tree paths; the "
         "same %d recorded commands%s" %
         (sum(kinds.values()), ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)),
-         len(recs[0]) - 1, "; %s made by the tools of %s" % (db, os.path.abspath(a.b_tools))
+         len(recs[0]), "; %s made by the tools of %s" % (db, os.path.abspath(a.b_tools))
          if a.b_tools else ""))
     return 0
 

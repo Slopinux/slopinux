@@ -6751,9 +6751,10 @@ recorded commands, and the 16 tool binaries pass the ELF audit. `slopcc-libc-sta
 - `slopcc-stage-ir` covers all 22 places whose order changes the IR (6 were missing) and
   the atomic builtins: each place taken back alone makes it fail (the 23rd hunk of the
   fix, `lmem.c`, changes no dump); 1,539 lines;
-- `slopcc-selfhost-compare-test` plants 20 differences (14 before): one in each tool, in
-  an object and an assembly file of sloplibc, and two commands in the other order; three
-  mutants of `compare` that survived before are caught;
+- `slopcc-selfhost-compare-test` plants 23 differences (20 before): one in each tool, in
+  an object and an assembly file of sloplibc, two commands in the other order, paired
+  empty and truncated records and a missing record; three mutants of `compare` that
+  survived before are caught;
 - `slopcc-codegen-sources` and `slopcc-codegen-test` ran stage 1's slopas and `slopcc -c`
   also with `SLOPCC_TOOLS`; they run stage 2's now;
 - `make SLOPB_OPT=-O1 slopcc-libc-stage2` compared the `-O1` build with an unoptimised
@@ -6831,10 +6832,14 @@ then plants one difference at a time and requires it to fail with its message an
 again once the difference is removed: a changed byte in each tool binary, a binary one
 byte longer, the archive, `start.o`, an object and an assembly file of slopcc and of
 sloplibc, a map, an extra file, a missing file, a changed recorded command, a dropped
-one, two recorded commands in the other order, stage
+one, two recorded commands in the other order, both records empty, both records
+truncated before their final NUL byte, a missing record, stage
 3's tools leading to stage 1's, one tool of stage 2's replaced, and a tree whose
-`.built` no longer matches. PASS: the control and 20 cases (2026-12-20; 14
-cases until then, 14 s with the trees built).
+`.built` no longer matches. A record that is missing or malformed must fail cleanly
+with its message, not a traceback. PASS with the built trees: the control and 20 cases
+(2026-12-20; 14 cases until then, 14 s with the trees built). #400 added the last three
+record cases (23 in all), verified on synthetic tiny trees before the real stage-2 and
+stage-3 trees are rebuilt and tested.
 
 Mutation check of `compare`: seven hand-made mutants of the driver (no record check,
 no tools check, files missing from B ignored, extra files in B ignored, maps skipped,

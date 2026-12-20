@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #400: slopcc self-host comparison validates both command records (branch
+`fix/400-command-records`, 2026-12-20, OpenCode DeepSeek V4.1 Flash 1214).** `scripts/slopcc-build.py compare` now rejects a missing, empty, non-NUL-terminated or empty-command record in either tree with a clean failure and message before normalizing paths, instead of passing two empty/truncated records or raising `FileNotFoundError`; `tests/slopcc/selfhost_compare_test.py` adds paired `record-empty` and `record-truncated` cases and `record-missing` (23 planted differences in all), checking the error messages. Verified on synthetic tiny stage-2/stage-3 trees under `build/test/synth/` (not committed; no real stage-2/3 trees exist in this worktree): `BUILD=... SLOPCC2=... SLOPCC3=... PYTHON=python3 python3 tests/slopcc/selfhost_compare_test.py` PASS (control and 23 cases) after the fix; before the fix only the 3 new cases failed (paired empty and truncated records passed the comparison with 0 and 4 recorded commands; the missing record raised `FileNotFoundError`). Not run: `make slopcc-selfhost-compare-test`, `make check`, `make run-tests` with the real built stage-2/stage-3 trees.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
