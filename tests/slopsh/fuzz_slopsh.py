@@ -7,6 +7,7 @@ import random
 import re
 import resource
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -17,7 +18,14 @@ SHELL = BUILD / "bin" / "slopsh-ubsan"
 SEED = 0x5A10
 GROUP_SIZE = 4096
 PER_INPUT_SECONDS = 2
-TOTAL_SECONDS = 90
+# The limit of the whole run, in seconds. The slopcc build's target passes a longer one:
+# its code is not optimised (Stage 8 #14k, D-150).
+TOTAL_SECONDS = os.environ.get("SLOPSH_FUZZ_TOTAL_LIMIT") or "90"
+if not re.fullmatch(r"[1-9][0-9]*", TOTAL_SECONDS):
+    print(f"slopsh-fuzz: SLOPSH_FUZZ_TOTAL_LIMIT={TOTAL_SECONDS!r}: expected a positive integer",
+          file=sys.stderr)
+    sys.exit(2)
+TOTAL_SECONDS = int(TOTAL_SECONDS)
 
 BYTES = b"aB09_ \t\n$?{}#'\"`\\<>|()&;=*-/:[]\x01\x1b\x7f\x80\xff"
 TOKENS = (
