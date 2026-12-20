@@ -22,6 +22,8 @@ CASE(int_aligned_ok, ok, same, ok) { return *(int *)base(4); }
 CASE(long_load, trap, same, ok) { return *(long *)base(4); }
 CASE(long_aligned_ok, ok, same, ok) { return *(long *)base(8); }
 CASE(short_load, trap, same, ok) { return *(short *)base(3); }
+/* GCC moves the constant offset into the access and tests the address without it. */
+CASE(long_constant_offset, trap, ok, ok) { return *(long *)((char *)vp(words) + 1); }
 CASE(double_load, trap, same, ok) { return (long)*(double *)base(4); }
 CASE(float_load, trap, same, ok) { return (long)*(float *)base(2); }
 CASE(ld_load, trap, same, ok) { return (long)*(long double *)base(8); }
