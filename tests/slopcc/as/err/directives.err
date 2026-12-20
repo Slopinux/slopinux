@@ -1,0 +1,18 @@
+FILE:2: error: directive .cfi_startproc is not supported
+FILE:3: error: directive .loc is not supported
+FILE:4: error: .file with a file number (debug information) is not supported
+FILE:5: error: section .foo needs its flags and type (not supported: a section name without defaults)
+FILE:6: error: section flag 'q' is not supported
+FILE:7: error: the M flag needs an entry size
+FILE:8: error: an entry size needs the M flag (not supported otherwise)
+FILE:9: error: subsections are not supported
+FILE:10: error: value 256 does not fit in 1 byte
+FILE:11: error: value -32769 does not fit in 2 bytes
+FILE:12: error: value 4294967296 does not fit in 4 bytes
+FILE:13: error: alignment 2**40 out of range (0 to 28)
+FILE:14: error: alignment 3 is not a power of 2
+FILE:15: error: the maximum to skip must be at least 1 (not supported: 0)
+FILE:16: error: .comm without an alignment is not supported
+FILE:17: error: common alignment 3 is not a power of 2 up to 268435456
+FILE:18: error: negative size -1
+FILE:19: error: .fill needs a repeat count of at least 0 and a size from 0 to 8
