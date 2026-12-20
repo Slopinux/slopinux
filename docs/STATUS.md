@@ -2,6 +2,23 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #380: nonliteral `__builtin_nan*` arguments (branch `fix/380-builtin-nan`,
+2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)). Implemented and unit-tested.**
+`__builtin_nan`, `__builtin_nanf` and `__builtin_nanl` now reject any argument that is
+not a plain string literal during semantic analysis with `not supported yet: a
+non-string-literal argument to '...' (no Slopinux source uses one)`; this covers pointer
+expressions and a cast of `""` to `const char *`, which previously reached an internal
+compiler error in code generation (`floating builtin without a value`). Empty literals
+still fold to quiet NaNs and a nonempty literal keeps its payload diagnostic. Added
+regression cases to `tests/slopcc/sema/constraints.cases` (`builtin-nan-nonliteral`,
+`builtin-nan-payloads`), `tests/slopcc/sema/valid.cases` (`builtin-nan-empty-literals`)
+and `tests/slopcc/codegen/refused.cases` (`nan-nonliteral`), and documented the refusal
+in `docs/slopcc/README.md` §13. PASS with `make -j2 slopcc-sema-test slopcc-codegen-test`:
+`slopcc-sema-test` (864 checks) and `slopcc-codegen-test` (691 checks). Before the fix
+the new cases failed: `make slopcc-sema-test` (4 of 864 checks) and `make
+slopcc-codegen-test` (4 of 691 checks, the latter with the internal error). Not run:
+`make check`, `make run-tests`, QEMU and the other slopcc suites.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the

@@ -3733,7 +3733,9 @@ static data is byte-identical to GCC's (`slopcc-float-consts`).
   `nan`, with a sign.
 - `__builtin_huge_val`, `huge_valf`, `huge_vall`, `inf`, `inff`, `infl` are constant
   infinities, `__builtin_nan("")`, `nanf`, `nanl` constant quiet NaNs; a nonempty
-  string (a payload) is refused as not supported yet (D-143 choice 3).
+  string (a payload) is refused as not supported yet (D-143 choice 3), and so is any
+  argument that is not a plain string literal (`__builtin_nan(p)` where `p` is a
+  variable or a cast of an empty string).
 
 These remove three limits 14c left to 14e (§9 "Not done in 14c"; D-113).
 
@@ -3865,6 +3867,7 @@ refusals:
 | WHAT | Refused where | Sub-item |
 |---|---|---|
 | `a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)` | `__builtin_nan("1")` and the like | none planned (D-143 choice 3) |
+| `a non-string-literal argument to '__builtin_nan' (no Slopinux source uses one)` | `__builtin_nan(p)` and the like, including a cast of `""` to `const char *` | none planned (D-143) |
 
 `_Complex` and `_Imaginary` stay refused by the parser ("not supported (an optional
 feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
@@ -3875,7 +3878,7 @@ feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
 |---|---|
 | `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
 | `slopcc-run-test` | gains `float` (242 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg, and since 2026-12-19 the sign of 57 zero results of a constant and a converted 0, 19 for each type, stated in the test and not taken from GCC), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
-| `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
+| `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload`, `nan-nonliteral` (issue #380) and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
 | `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
 | `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
 
