@@ -215,7 +215,7 @@ all three jobs: `make check` with `slopcc-ubsan-test` (4,103 checks, 702 of them
 modes on x86-64), and `make run-tests` with the four UBSan QEMU suites of the slopcc
 build, each far inside its deadline under KVM (§16); the maintainer approved PR #218 at
 that head ("merge after its base, #217"). The branch has since merged 14j at
-`635fa26d` (2026-12-20), with the thread library: the pointers of the `__atomic_*`
+`635fa26d` and `f0bea241` (2026-12-20), with the thread library: the pointers of the `__atomic_*`
 builtins are checked too, and the UBSan host suites run in the CI job `make
 slopcc-components-test` beside 14j's. Its acceptance is still not met: slopsh's three
 small-stack tests are left out until 14l, and four suites have fixed time limits that
@@ -820,7 +820,7 @@ parameters LINE)` or `(scope: statement LINE)`.
 | Target | What |
 |---|---|
 | `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` and `*.S` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); the lines of every accepted `*.S` case must be those of `$(CC) -E -P` (indentation, repeated spaces and empty lines ignored), which shows a space after `$`; the `-E` output of `trigraph-splice` and of `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name and `__FILE__`) preprocessed again by `slopcc -E` and by `$(CC) -E` with the build's `CFLAGS` (minus `-MMD -MP`) must keep the value of every literal and the `#line` file names (escape sequences decoded); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, the file names that are and are not assembly source, the spacing of tokens of 1 to 5,000 bytes, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
-| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C and assembly (`.S`) source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. For a `.S` file, the `slopcc -E -P` text and the file itself, both assembled by `$(CC) -c`, must also give byte-identical objects. It fails if a C or `.S` source under a component directory is compiled by no audited binary (except the five listed in `NOT_BUILT` with their reasons: the two files of the toolchain probe and three deliberately non-conforming ELF-audit fixtures; and the case inputs of `slopcc-test`), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b; 332 on 2026-12-19, after `main` came in and with the 4 runs of `.S` files; 347 with 14c's sources; 356 with 14d's; 358 with 14e's; 362 with 14f's; 365 with `main` merged again and 14h's; 374 with 14d's and 14h's together; 376 with 14e's too; 393 with 14i's) |
+| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C and assembly (`.S`) source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. For a `.S` file, the `slopcc -E -P` text and the file itself, both assembled by `$(CC) -c`, must also give byte-identical objects. It fails if a C or `.S` source under a component directory is compiled by no audited binary (except the five listed in `NOT_BUILT` with their reasons: the two files of the toolchain probe and three deliberately non-conforming ELF-audit fixtures; and the case inputs of `slopcc-test`), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b; 332 on 2026-12-19, after `main` came in and with the 4 runs of `.S` files; 347 with 14c's sources; 356 with 14d's; 358 with 14e's; 362 with 14f's; 365 with `main` merged again and 14h's; 374 with 14d's and 14h's together; 376 with 14e's too; 393 with 14i's; 394 with 14k's `lcheck.c`) |
 | `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, splices that leave a trigraph in a literal, stray bytes, universal character names, `$`, exponential expansions, deep nesting, half of it as assembly source; and real sources, sloplibc's `.S` files among them, with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (a `\?` the writer puts into a literal counts as `?`; every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
 | `slopcc-parse-test` | `tests/slopcc/test_parse.py` (14b): first a check on the source: the call graph of the parser's files must have no cycle of calls outside a counted nesting level except the two bounded ones (§5, Limits). Then every `tests/slopcc/parse/*.c.in` with its exact tree (`.tree`, status 0; 20 cases) — declarators read inside out, every specifier combination, typedef names and their scopes (hiding in inner blocks, `T T = sizeof(T)`, enumeration constants, `int (T)` parameters), statement scopes (`scopes`), `sizeof`/cast/compound-literal ambiguity, the dangling `else`, flat `else if` chains and label runs (`chains`), labels named like typedefs, struct/union/enum and tag scopes, initializers and designators, every operator's precedence and associativity, constants and their types, statements, functions, `__func__` (`func`), the three function forms and old-style definitions (`oldstyle`), static assertions at file and block scope and as a `for` statement's declaration (`for-static-assert`), `_Generic`, the GCC constructs with attribute positions and the thread features of D-200 (`threads`); every malformed translation unit of `parse/malformed.cases` (118: old-style constraint violations, malformed static assertions in a `for` statement, implicit `int`, bad specifier combinations, nested tag redefinitions, attributes GCC ignores or refuses, function specifiers on parameters, assignment to a non-unary expression, undeclared names, invalid constants and literals, unknown attributes, refused pragmas, the not-yet-supported asm forms, the refused forms of `_Atomic` and file-scope `__asm__`, the atomic builtins' argument counts, …) with exact diagnostics and status 1; generated cases for the command line (a `.S` file is refused), `-o`, every limit of §5, 38 recursive constructs 200,000 levels deep, 100,000-long `else if` chains, `case` runs and label runs, the tree-depth boundary for 8 kinds of tree, and 200,000-item `_Alignas` and attribute lists (linear time). All on `slopcc` and `slopcc-ubsan` (450 checks) |
 | `slopcc-parse` | `tests/slopcc/parse_sources.py` (14b): every run of `slopcc-diff` except those of `.S` files (every C source of every component and test program with its build's `-I`/`-D`/`-U` options) plus the four C sources of `NOT_BUILT` with their own options, through `slopcc --dump-tree`: each must exit 0 without diagnostics, and no "not supported yet" diagnostic is allowed. GCC is the oracle for the declarations (`tests/slopcc/oracle.py`): every file-scope declaration and typedef and every member of a file-scope struct or union that a name reaches (a named tag, a typedef of an anonymous tag, the parent of an anonymous member) is checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))`, pointer types so that qualifiers and array element types count, against the type slopcc read (written back as C by `tests/slopcc/treetypes.py`), at least `MIN_ORACLE` (43,000) checks; every declaration and type name it cannot check is counted by class and printed (block-scope declarations, bit-fields, members of unreachable anonymous tags, types not expressible from the dump, old-style parameters, type names in casts, `sizeof`, `_Alignof`, compound literals, `_Generic`, `va_arg`, `offsetof`) |
@@ -4884,7 +4884,7 @@ build uses `-u`, and the negative test avoids it.
 ## 16. Trap-on-undefined-behaviour instrumentation (14k)
 
 **State (2026-12-20):** implemented on its branch (`stage8-14k-slopcc-ubsan`, which
-merges 14j at `635fa26d`, with the thread library and the thread features of D-200;
+merges 14j at `f0bea241`, with the thread library and the thread features of D-200;
 D-150). The slopcc build (§15, §17) also makes sloplibc's and every C component's UBSan
 builds with `UBSAN_FLAGS`, and their suites run on them, in CI with 14j's suites ("The
 UBSan builds and suites of the slopcc build"). On these builds `ubsan-trap` passes (its
@@ -5284,6 +5284,20 @@ The 20 UBSan programs are the same; `libc-test-ubsan` and `-ubsan-debug` are lin
 `slopbox-find-race-test`, `thread-fault`, `login-tty-survivor`) have no UBSan build in
 GCC's build either.
 
+*14j merged again (2026-12-20, `f0bea241`: the classes of nested packed members, §14, and
+`main` at `69735db1`).* The compiler changes nothing in this build: the sources from before
+the merge, built with the new slopcc, give all 572 assembly files, 572 objects, 6 archives
+and 60 programs byte for byte, the 274 UBSan objects among them. The merged build differs
+in four objects, `tests/slopgfx/gfx-test.o` plain and UBSan and the UBSan
+`tests/slopnet/parser-test.o` and `tests/sloplibc/resolv-test.o`, and in the four programs
+linked from them, because `main` changed those three sources. The counts above stay, but
+for one more source file (559).
+`slopcc-libc-compare` passes with the same counts and no new entry. On this tree
+`slopcc-diff` has 394 runs of 353 sources (3,914,618 tokens; the new one is 14k's
+`lcheck.c`), `slopcc-sema` 394 runs with 9,477 items equal to GCC's, `slopcc-codegen-sources`
+394 runs (2,347,595 lines of assembly) and `slopld-diff` 79 links (354,955 relocations exact,
+20,308,210 bytes).
+
 **What stays outside** (the owners' decision of 2026-12-19, D-150 choice 14; GCC's build
 covers these 14 programs): the compiler's own tools `slopcc-ubsan`, `slopas-ubsan`,
 `slopld-ubsan`, `sloparc-ubsan` and their fuzzers `slopcc-pp-fuzz`, `slopcc-parse-fuzz`,
@@ -5403,20 +5417,35 @@ of the GCC build is a QEMU suite only.
 **Results of 2026-12-20**, with 14j merged, in the dev container under Rosetta (work
 directories on a tmpfs, other containers busy on the machine), four suites side by side:
 
-| Suite | Result | Time |
-|---|---|---|
-| `ubsan-trap-slopcc` | PASS | 28 s |
-| `malloc-debug-ubsan-slopcc` | PASS | 1 s |
-| `sloplog-test-ubsan-slopcc` | PASS | 35 s |
-| `slopbox-test-ubsan-slopcc` | PASS | 14 s |
-| `journal-fuzz-ubsan-slopcc` | PASS | 10 s |
-| `slopgfx-test-ubsan-slopcc` | PASS | 47 s |
-| `userdb-fuzz-ubsan-slopcc`, `config-fuzz-ubsan-slopcc` | PASS | 6 s, 2 s |
-| `slopuser-auth-test-ubsan-slopcc` | PASS | 204 s |
-| `slopsh-test-ubsan-slopcc`, alone | 180 tests, 3 left out; 2 fail, which fail with GCC's build there too | 49 s |
-| `slopuser-test-ubsan-slopcc` | FAIL: one step over its 15 s limit | 147 s |
-| `slopcrypto-test-ubsan-slopcc` | FAIL: the test program stopped at its 120 s limit | 123 s |
-| `passwd-test-ubsan-slopcc` | FAIL: one step over its 15 s limit; the container's 2 failures (GCC's too) | 801 s |
+The last two columns are CI's, natively on x86-64 (run 50561065416 on `e0b03289`,
+`suite-time:` lines, the suites side by side; plain is 14j's target of the same suite):
+
+| Suite | Result | Time | CI, UBSan | CI, plain |
+|---|---|---|---|---|
+| `ubsan-trap-slopcc` | PASS | 28 s | PASS, 13 s | |
+| `malloc-debug-ubsan-slopcc` | PASS | 1 s | PASS, 0 s | |
+| `sloplog-test-ubsan-slopcc` | PASS | 35 s | PASS, 28 s | PASS, 24 s |
+| `slopbox-test-ubsan-slopcc` | PASS | 14 s | PASS, 2 s | PASS, 2 s |
+| `journal-fuzz-ubsan-slopcc` | PASS | 10 s | PASS, 11 s | PASS, 71 s (two builds) |
+| `slopgfx-test-ubsan-slopcc` | PASS | 47 s | PASS, 42 s | PASS, 36 s |
+| `userdb-fuzz-ubsan-slopcc`, `config-fuzz-ubsan-slopcc` | PASS | 6 s, 2 s | PASS, 5 s, 1 s | |
+| `slopuser-auth-test-ubsan-slopcc` | PASS | 204 s | PASS, 187 s | PASS, 177 s |
+| `slopsh-test-ubsan-slopcc`, alone (CI: beside its twin) | 180 tests, 3 left out; 2 fail, which fail with GCC's build there too | 49 s | PASS, 31 s | PASS, 31 s |
+| `slopuser-test-ubsan-slopcc` | FAIL: one step over its 15 s limit | 147 s | FAIL: the same step, 84 s | FAIL: the same step, 82 s |
+| `slopcrypto-test-ubsan-slopcc` | FAIL: the test program stopped at its 120 s limit | 123 s | PASS, 102 s | PASS, 89 s |
+| `passwd-test-ubsan-slopcc` | FAIL: one step over its 15 s limit; the container's 2 failures (GCC's too) | 801 s | PASS, 733 s | PASS, 719 s |
+| `libc-test-ubsan-slopcc` | not run here | | PASS, 422 s | |
+| `slopsh-fuzz-ubsan-slopcc` | PASS with its limit raised | 211 s | PASS, 22 s (limit 90 s) | |
+
+The CI job failed in 18 min 38 s because of `slopuser-test` alone, on both builds, in one
+step: `slopuser passwd`, which must give up after waiting 1 s for a lock another process
+holds, was stopped by the test's `timeout 15` (status 124). The suite's log shows both
+password prompts answered ("New password: Retype new password: "), so it was computing the
+password hash; the step passed on 14j's faster runs of the job (§17). It is the fixed limit
+below, not a wrong result. `make run-tests` passed. Both `make check` jobs failed in
+`slopcc-libc-test` alone (`slopcc-debug limited` stopped at 60 s, §15); among the rest
+`slopcc-ubsan-libc` (473 checks), `slopcc-ubsan-test`, `-fuzz` and `-sources` and
+`slopcc-libc-repro` passed.
 
 libc-test's two UBSan builds were run through `slopcc-ubsan-libc` under `qemu-x86_64`:
 459 of 463 checks pass. The 4 others compare standard error with GCC's, and both sides
@@ -5498,14 +5527,13 @@ the plain build's matter (14j) and is open (D-150's second open question).
   slopcrypto's branch audit gives exactly the plain slopcc build's 32 problems, counts
   included: the instrumentation adds no branch to any audited function (their
   arithmetic is unsigned and their shifts are by constants; D-149 choice 4). The fuzz
-  counts differ as in 14j (the tests' unspecified evaluation order, §17).
+  counts differ as in 14j (the tests' unspecified evaluation order, §17; `main` fixed the
+  tests since, and both builds count the same).
 - **`slopsh-fuzz` is a time budget, not a difference of results:** no input failed on
   either build before the budget ran out, and the reviewer's runs with the budget
-  raised pass on both. Whether slopcc's build meets the 90 s on x86-64 is unknown:
-  CI run 49100100593 on `195c207e` passed `make check`, GCC's `slopsh-fuzz` among its targets, but the
-  slopcc build's host suites run in no CI job; if it does not, the budget is the owners'
-  question (D-150's second open question), not changed here. The same holds for
-  `userdb-fuzz` with the plain slopcc `libc-test-debug`.
+  raised pass on both. On x86-64 slopcc's build meets the 90 s: 22 s in CI on 2026-12-20
+  (the table above). `userdb-fuzz` with the plain slopcc `libc-test-debug` runs in no CI
+  job; its budget is the owners' question (D-150's second open question).
 - **The container's failures** (slopsh's 2, passwd's 2) are the GCC build's too.
 
 **The QEMU suites.** `run-test-libc-ubsan-slopcc`, `run-test-slopinit-ubsan-slopcc`,
@@ -5515,7 +5543,9 @@ from the slopcc build's UBSan programs (`build/slop-bin-ubsan/` names them as
 `build/bin-ubsan/` names the GCC build's), with the GCC UBSan suites' deadlines
 (choice 17). They are the last four of `make run-tests`, after the slopcc build's seven
 before them (14i's two and 14j's five; `run-tests-order-test`: 44 suites, the 11 of the slopcc build last;
-`run-test-images-test`: 54 images, each made by a prerequisite). `make -n` of each from
+`run-test-images-test`: 54 images, each made by a prerequisite, and each of the four boots
+with the command and the variables of the GCC UBSan suite of the same name without
+`-slopcc`). `make -n` of each from
 an empty `BUILD` lists the slopcc build, the image and the boot, in that order; the
 three initramfs images were built here (the stage 6 image needs `fakeroot`, which the
 container lacks). No boot ran locally. The deadlines rested on indirect evidence only
@@ -5542,8 +5572,8 @@ the same CI run, `slopcc-ubsan-libc` passed. No budget was changed.
    slopsh's three small-stack tests, left out by name until the `-O1` build of 14l
    (D-149 open question A); and the suites whose fixed time limits fit GCC's code
    (`slopcrypto-test`, `slopuser-test`, `passwd-test`, `slopsh-fuzz`), which pass or
-   fail with the speed of the machine (D-150's second open question, with D-149's open
-   question C).
+   fail with the speed of the machine: CI's run on `e0b03289` passed all but
+   `slopuser-test` (D-150's second open question, with D-149's open question C).
 
 ### Bugs found in earlier sub-items
 

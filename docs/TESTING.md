@@ -934,8 +934,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
-  default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
-  D-149 choice 11).
+  default-build suite (all eleven, 14i's `run-test-libc-slopcc` and `-debug` and 14k's four
+  UBSan suites included; D-149 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
   database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
   `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
@@ -952,7 +952,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   values (time limit, banner, failure patterns, processors), except the image, `LABEL` and
   `RUN_TARGET`. Before its fix it reported `run-test-slopinit-slopcc`, which had no
   `UNEXPECTED_PATTERN`; five mutants (a variable gone, another value, another script, a
-  variable only the twin has) fail.
+  variable only the twin has) fail. 14k's four UBSan suites are compared the same way with
+  the GCC UBSan suites (`run-test-login-ubsan-slopcc`: like `run-test-login-ubsan`), and
+  the test needs all eleven slopcc suites.
 - `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
   minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`

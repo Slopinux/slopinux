@@ -39,6 +39,32 @@ the slopcc build among its 44; the other three jobs had not finished when the ne
 replaced the run.
 Not run locally: `libc-test-ubsan-slopcc`, `slopsh-fuzz-ubsan-slopcc` (only timed without its
 limit, PASS in 211 s), `slopcc-libc-repro`, the full `make check` and `make run-tests` (CI).
+*14j merged again (2026-12-20, `f0bea241`, with `main` at `69735db1`):* one conflict, the
+slopcc row below; the docs keep the text of every layer. The compiler's new classes for
+nested packed members change no UBSan object: the sources from before the merge, built with
+the new slopcc, give all 572 objects, 6 archives and 60 programs byte for byte. Four
+objects and four programs of the merged build differ because `main` changed `gfx-test.c`,
+`parser-test.c` and `resolv-test.c`. `run-test-images-test` finds each of the four UBSan
+QEMU suites booting as its GCC twin does, and now requires all eleven slopcc suites; taking
+`QEMU_SMP` or `UNEXPECTED_PATTERN` away, or changing a login or boot time limit, fails it.
+CI on `e0b03289` (run 50561065416): `make run-tests` passed; `make slopcc-components-test`
+failed in `slopuser-test` alone, on the plain and the UBSan build, both in the step whose 15 s
+hold one password hash (Known issues); the other 14 UBSan host suites and `slopnet`'s and the
+resolver's passed, `libc-test-ubsan-slopcc` and `slopsh-fuzz-ubsan-slopcc` (22 s of 90 s)
+among them. Both `make check` jobs failed in `slopcc-libc-test` alone (14i's open time limit);
+`slopcc-ubsan-libc` (473 checks) and `slopcc-libc-repro` passed there. PASS in the container
+after the merge: `slopcc-libc` (1,848 commands, 559 files hashed, 1,270 replayed),
+`slopcc-libc-compare` (572 objects, 60 programs, no new entry), `slopcc-libc-compare-test`
+(43), `slopcc-build-check-test` (71), `slopcc-ubsan-test` (4,238), `slopcc-ubsan-fuzz`
+(1,152), `slopcc-ubsan-sources`, `slopcc-codegen-sources` and `slopcc-sema` (394 runs each),
+`slopcc-abi-matrix` (1,595 signatures), `slopcc-test` (422), `slopcc-parse-test` (450),
+`slopcc-sema-test` (852), `slopcc-codegen-test` (683), `slopcc-run-test` (490), `slopcc-diff`
+(394 runs, 353 sources), `slopld-diff` (79 links, 26 runs identical), `decisions-check`,
+`object-deps-test` (747), `initramfs-deps-test` (28), `run-tests-order-test` (44),
+`run-test-images-test` (54 images, 11 twins), `httpfixture-test` (153),
+`slopuser-auth-test-ubsan-slopcc` (with `main`'s fail-closed cases, none skipped) and eight
+quick UBSan host suites. `MIN_RUNS` is 394; `MIN_LINKS` stays 79. Not run locally: QEMU, the
+suites with fixed time limits, `slopcc-libc-repro`, the full `make check` (CI).
 
 **14j up to date, and four owners' decisions on it (branch `stage8-14j-slopcc-components`,
 PR #217, D-149, 2026-12-19, owner request, Claude Opus 5.5).** Merged 14i (`b7cd2e63`: the
@@ -7064,12 +7090,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   and 16.6 to 18.0 s with four at once (one step each of `slopuser-test` and
   `passwd-test`); `slopsh-fuzz` needs 211 s of 90 s under Rosetta (GCC's build 162 s).
   GCC's build: 3.4 s and 0.6 s for the first two. Nothing hangs and no result is wrong.
-  The suites run in the CI job `make slopcc-components-test`, which can therefore fail;
-  no limit and no test was changed; awaiting the owners, with D-149's open question C.
-- **slopcc 14j, `run-test-slopinit-slopcc` checks less than its GCC twin:** it lacks
-  `UNEXPECTED_PATTERN="slopinit: umount "`, so an unmount message would pass there. 14k's
-  own `run-test-slopinit-ubsan-slopcc` had the same gap, fixed on 2026-12-20. Found while
-  merging 14j into 14k; reported, not changed here.
+  The suites run in the CI job `make slopcc-components-test`, which can therefore fail: on
+  `e0b03289` it did in `slopuser-test`, on both builds, in the step above; the others passed
+  natively (`slopcrypto-test` 102 s, `slopsh-fuzz` 22 s). No limit and no test was changed;
+  awaiting the owners, with D-149's open question C.
 - **slopcc 14k, `slopcc-ubsan-libc` near the time limit under emulation (local only):**
   under `qemu-x86_64` on the development Mac, the build whose sloplibc C members are all
   slopcc-built takes 56 s per debug-allocator run against `libc-test.sh`'s 60 s limit
@@ -7563,7 +7587,7 @@ audit intact.
    `stage8-14k-slopcc-ubsan`, PR #218) merges 14j and is implemented, not yet
    accepted: four of its UBSan suites on the slopcc build can exceed fixed time limits
    (D-150's second open question), slopsh's three small-stack tests wait for 14l, and
-   its choices await the owners. It has merged 14j at `635fa26d`. Next is 14l (basic optimisation); handoff in
+   its choices await the owners. It has merged 14j at `f0bea241`. Next is 14l (basic optimisation); handoff in
    docs/slopcc/README.md §7. The owner answered
    every compiler question on 2026-12-06 and 2026-12-07 (D-095 items 1-29): the
    archiver is `sloparc` and the criteria wording the agents added is approved; the

@@ -2861,7 +2861,9 @@ D-149 14j's).*
       CI run 49100100593 on `195c207e` booted all four under KVM far inside these deadlines
       (libc-test 1 s of 60 s, slopinit 13 s of 120 s, the console login's whole run
       109.31 s of 660 s, the two-boot suite 21.90 s and 62.06 s of 270 s); no TCG run
-      of them exists yet. Alternatives: (a) as now; (b) longer deadlines.
+      of them exists yet. Since 2026-12-20 `run-test-images-test` (D-149 choice 5) compares
+      each of the four with the GCC suite of its name without `-slopcc`.
+      Alternatives: (a) as now; (b) longer deadlines.
   18. **The comparison accepts GCC's `-O2` effects in the UBSan objects by name, as
       in the plain objects.** 14j's lists (D-149 choice 8) are extended with each entry
       under its `ubsan/` path, except three effects GCC's UBSan objects do not show
@@ -2978,7 +2980,7 @@ D-149 14j's).*
   exceeds it (GCC's: 17 s), which choice 20 leaves out of the UBSan target. Whether
   an x86-64 host meets either budget with the slopcc build is unknown: CI run 49100100593 on `195c207e`
   passed `make check`, GCC's `slopsh-fuzz` among its targets, but the slopcc build's
-  host suites run in no CI job. Options if it does not: (a) raise
+  host suites ran in no CI job then (they do since 2026-12-20, below). Options if it does not: (a) raise
   the budget for the slopcc targets; (b) a smaller input count there; (c) leave the
   suites failing on the slopcc build until 14l (optimisation); (d) run them in a CI
   job of their own (D-149 choice 1). No budget was changed.
@@ -2989,6 +2991,10 @@ D-149 14j's).*
   13.3 s alone and 16.6 to 18.0 s with four at once; GCC's: 0.6 s). `slopsh-fuzz` needed
   211 s and GCC's 162 s, side by side. These are D-149's open question C on slower
   programs, so one answer can serve both. No limit was changed and no test left out.
+  *2026-12-20, CI, natively (run 50561065416 on `e0b03289`):* of these only the step of
+  `slopuser-test` exceeded its limit, on the plain and on the UBSan build (one password hash
+  and a 1 s wait in 15 s). `slopcrypto-test` took 102 s (its whole suite; limit of the
+  program 120 s), `slopsh-fuzz` 22 s of 90 s, `userdb-fuzz` 5 s, and `passwd-test` passed.
 - **Review round (2026-12-13):** an independent review found a false trap (a floating
   value stored to a signed 1-bit bit-field: the bound -(2^k + 1) was built by setting
   a bit of the encoding, which for k = 0 was already set; now computed with sfval.c's
@@ -3013,8 +3019,8 @@ D-149 14j's).*
   both builds under Rosetta. So that part of 14k's acceptance test is not met.
   CI run 49100100593 on `195c207e` passed libc-test's UBSan modes natively (`slopcc-ubsan-libc`)
   and the four UBSan QEMU suites under KVM far inside their deadlines (the largest
-  share: 62.06 of 270 s); the budgets of `slopsh-fuzz` and `userdb-fuzz` on the slopcc
-  build stay open, because the slopcc build's host suites run in no CI job.
+  share: 62.06 of 270 s). Since 2026-12-20 the host suites run in CI too; the time limits
+  are the second open question above.
 
 ---
 
