@@ -3298,7 +3298,7 @@ D-149 14j's).*
   the managing agent's brief for 14m (2026-12-13: build exactly the row, reuse 14i's
   driver and 14l's stage-2 build, no design decisions, the most conservative reading of
   every open point recorded here). The numbered choices below are the agent's and await
-  the owners.
+  the owners, except where choice 7 names a decision of the owners.
 - **Problem:** show that slopcc compiles itself to a fixed point: the compiler GCC built
   (stage 1) builds a compiler (stage 2), which builds a compiler (stage 3) identical to
   itself, each stage linked against a C library the stage before it compiled, and that
@@ -3309,7 +3309,7 @@ D-149 14j's).*
   with stage 2's four tools; `make slopcc-selfhost` audits the 16 tool binaries and runs
   the new `slopcc-build.py compare`; `slopcc-selfhost-compare-test` plants differences
   in copies; `slopcc-libc-stage2` remakes 14i–14k's build with stage 2's tools and
-  requires it to equal stage 1's; `slopcc-stage2-suites` runs 31 slopcc suites with
+  requires it to equal stage 1's; `slopcc-stage2-suites` runs 30 slopcc suites with
   stage 2's tools (`SLOPCC_TOOLS`). The agent's choices:
   1. **Each stage is the whole toolchain.** slopcc, slopas, slopld and sloparc, with the
      `start.o` and `libsloplibc.a` they are linked against, all compiled, assembled,
@@ -3354,23 +3354,28 @@ D-149 14j's).*
      `make check` that runs slopcc, slopas, slopld or sloparc runs with stage 2's
      (`-O0`) instead of stage 1's, unchanged otherwise (30 suites, then the eleven
      `-O1` suites of `slopcc-opt-suites`, through one variable `SLOPCC_TOOLS` the
-     suites' scripts read; the stage-1 runs first); their UBSan builds (`slopcc-ubsan`, `slopas-ubsan`, ...)
+     suites' scripts read); their UBSan builds (`slopcc-ubsan`, `slopas-ubsan`, ...)
      stay the GCC-built ones, which stage 2 has none of, so every "slopcc-ubsan gives
      the same output" check now compares stage 2 with stage 1's UBSan build; and the
      slopcc build of 14i–14k (`slopcc-libc`, whose tree `slopcc-libc-test`,
      `slopcc-libc-compare`, `slopcc-libc-repro` and the QEMU boots use) is made again
      by stage 2's tools and must equal stage 1's byte for byte, so those suites would
-     have run on stage 2's output. Not run with stage 2, because they run none of the four
-     programs: `slopcc-parse-fuzz`, `slopcc-sema-fuzz`, `slopld-fuzz` (in-process
-     fuzzers of the GCC-compiled code) and `slopcc-opt-gain` (it measures the stage-2
-     trees themselves). Alternatives: (a) as now; (b) only stage 2 = stage 3 (the row's
+     have run on stage 2's output. Not run with stage 2: `slopcc-parse-fuzz`,
+     `slopcc-sema-fuzz` and `slopld-fuzz` (in-process fuzzers of the GCC-compiled code,
+     which run none of the four programs) and `slopcc-opt-gain` (it measures the stage-2
+     trees themselves; stage 1's slopcc and slopas only make the output and the size it
+     compares them with). Alternatives: (a) as now; (b) only stage 2 = stage 3 (the row's
      second half left to the existing suites on stage 1); (c) the stage-2 runs replacing
      the stage-1 runs (stage 1 would then be untested).
-  7. **Where the targets run.** All five new targets are in `make check`, after
-     `slopcc-opt-gain`, in the order `slopcc-stage3`, `slopcc-selfhost`,
-     `slopcc-selfhost-compare-test`, `slopcc-libc-stage2`, `slopcc-stage2-suites`, as
-     14i–14l added theirs; CI's job structure is unchanged. Alternatives: (a) as now;
-     (b) a CI job of its own; (c) outside `make check`.
+  7. **Where the targets run.** **Decision** (relayed by the project member who forwards
+     the owners' decisions, 2026-12-19): 14m's self-built (stage-2) suites get their own
+     CI job, like 14j's `make slopcc-components-test` job (D-149 choice 1). CI could not
+     finish `make check` with them within its 2-hour limit (run 50022955417, 2026-12-17:
+     both jobs cancelled, 17 of the 30 suites done), because they ran one after the
+     other at its end. So the CI job `make slopcc-stage2-suites` runs them, and `make
+     check` keeps `slopcc-stage3`, `slopcc-selfhost`, `slopcc-selfhost-compare-test`,
+     `slopcc-stage-ir` and `slopcc-libc-stage2`. The details are choice 12. (Until
+     2026-12-20 all five targets were in `make check`.)
   8. **How the suites and the slopcc build are pointed at stage 2.** One variable each,
      whose default keeps every command as it was: `SLOPCC_TOOLS` (a directory holding
      `slopcc`, `slopas`, `slopld` and `sloparc`; read by the 28 suite scripts that run
@@ -3408,6 +3413,23 @@ D-149 14j's).*
       separate fix. Emit right-hand operands first to preserve existing GCC
       dumps and vreg numbering. Compare raw stage-1 and stage-2 IR as well
       as the existing full-tree comparisons; do not normalize instructions.
+  12. **The CI job of the stage-2 suites** (2026-12-20; details the decision of choice 7
+      leaves open; the agent's choice, awaiting the owners). The job has the limit, the
+      user and the options of 14j's (2 hours, the ordinary user, `make -j$(nproc) -k
+      -Otarget`). Nothing stops being tested: the 30 suites and the eleven at `-O1` are
+      the ones `make check` ran, with the same inputs. Each is a target of its own,
+      `stage2-NAME` or `stage2-opt-NAME`, which runs side by side with the others and
+      prints a `suite-time:` line. The stage-1 runs are no longer prerequisites, because
+      `make check` runs them in its own job; if both are named as goals of one make, the
+      stage-1 runs come first, as before. `slopcc-selfhost` runs in both jobs, so the
+      stage 2 under test is known to equal stage 3. `make slopcc-stage2-suites-check`, in
+      `make check`, fails if a compiler suite of `make check` is neither in the job nor
+      listed with a reason for leaving it out, and shows it by taking each suite out of
+      a copy of the job; `stage2-no-tools-NAME`, in the job, requires each suite to fail
+      without the tools. Alternatives: (a) as now; (b) the job also runs the in-process
+      fuzzers and `slopcc-opt-gain` (they would repeat `make check`); (c) two jobs, the
+      plain and the `-O1` suites apart (if one job comes near the limit); (d) the job
+      run also as root, as `make check` is.
 - **Why:** the most conservative reading of every open point: the whole toolchain in
   every stage; every file compared, not a chosen few; the proof of who made each file
   from the build's own record, not from flags; every suite that can run on stage 2 runs
@@ -3415,19 +3437,19 @@ D-149 14j's).*
   around.
 - **Consequences:** stage 2 and stage 3 are byte-identical at `-O0` and at `-O1` (293
   files and 436 recorded commands each; README §19), and the 16 tool binaries pass the
-  ELF audit. The second half of the row is not met yet: the bug of choice 11 makes
-  `slopcc-libc-stage2` (369 files of 1,092 differ) and 9 of the 30 stage-2 suites and
-  5 of the 11 at `-O1` fail on it; with the `slopcc-ubsan` they compare with replaced by
-  stage 2's own `slopcc` (a local run only) those pass except for the golden IR dumps
-  stage 1 made. The other failures of the local runs are qemu-user artefacts, the same
+  ELF audit. (2026-12-20, with the thread features and
+  `slopcc -c`: 317 files and 472 commands.) When 14m was first built (2026-12-13) the
+  second half of the row was not met: the bug of choice 11 made `slopcc-libc-stage2` (369
+  files of 1,092 differed) and 9 of the 30 stage-2 suites and 5 of the 11 at `-O1` fail.
+  Since the fix of 2026-12-17 `slopcc-libc-stage2` passes (2026-12-20: 1,270 files and
+  1,848 commands the same); that the suites pass is for the CI job of choice 7 to show.
+  The other failures of the local runs are qemu-user artefacts, the same
   in stage 1's or GCC's builds there (README §19 has every suite, its result, cause and
-  time). `make check` gains, measured in the dev container under Rosetta: the stage-3
-  builds and comparisons about 1 to 2 minutes, the compare test 14 s,
-  `slopcc-libc-stage2` about 5 minutes, and the stage-2 suites about 1 h 45 min once
-  they pass (README §19 "Time"; the same suites on stage 1 were not timed). CI's
-  `make check` took 83 minutes on 14l at `6857a2b1` (D-151 choice 13; 43 on 14i/14j,
-  62 on 14k); 14m's share there is not measured until CI runs it. No target or
-  threshold was changed for time.
+  time). `make check` gains, measured in the dev
+  container under Rosetta: the stage-3 builds and comparisons about 1 to 2 minutes, the
+  compare test 14 s and `slopcc-libc-stage2` about 5 minutes. The stage-2 suites (about
+  1 h 45 min there one after the other, estimated; README §19 "Time") are in the CI job
+  of choice 7. No test, input count or time limit was changed for time.
 
 ---
 

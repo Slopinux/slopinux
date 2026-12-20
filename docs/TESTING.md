@@ -1055,25 +1055,31 @@ never end up in a runtime image, and the ELF audit enforces that.
   builds the slopcc build of 14i and 14j at `-O1` in `build/slop-O1`, so that
   `slopcc-components-test` and every `*-slopcc` suite can run on optimised code.
 - `make slopcc-stage3`, `slopcc-selfhost`, `slopcc-selfhost-compare-test`,
-  `slopcc-libc-stage2` and `slopcc-stage2-suites` (all part of `make check`; Stage 8
-  #14m, D-152, docs/slopcc/README.md §19) — self-hosting. `slopcc-stage3` builds stage
+  `slopcc-libc-stage2` and `slopcc-stage2-suites-check` (all part of `make check`) and
+  `slopcc-stage2-suites` (a CI job of its own; Stage 8 #14m, D-152,
+  docs/slopcc/README.md §19) — self-hosting. `slopcc-stage3` builds stage
   3 (`build/slop-stage3-O0`, `-O1`) with stage 2's slopcc, slopas, slopld and sloparc
   through 14i's driver and the stage-2 makefile. `slopcc-selfhost` verifies the stage-2
   and stage-3 trees, runs the ELF audit on their 16 tool binaries and runs
   `scripts/slopcc-build.py compare` on each level: every file byte for byte (link maps
   after each tree's own path), the same recorded commands, stage 3's tools the links
   to stage 2's. `slopcc-selfhost-compare-test` (`tests/slopcc/selfhost_compare_test.py`)
-  plants 14 differences in copies of the `-O0` trees (binary, archive, `start.o`,
-  object, assembly, map, extra and missing files, changed and dropped commands, the
-  wrong tools, a tree changed after its build) and requires each to fail and to pass
-  once removed. `slopcc-libc-stage2` remakes the `-O0` build of `build/slop` with stage
+  plants 20 differences in copies of the `-O0` trees (each tool, archive, `start.o`,
+  object and assembly of slopcc and of sloplibc, map, extra and missing files, changed,
+  dropped and swapped commands, the wrong tools, a tree changed after its build) and requires each to fail and to pass
+  once removed. `slopcc-libc-stage2` remakes the build of `build/slop` with stage
   2's tools (`SLOPB_TOOLS`) in `build/slop-by-stage2` and requires it to equal stage
-  1's. `slopcc-stage2-suites` runs 30 slopcc suites with stage 2's tools
+  1's (with `SLOPB_OPT=-O1`, both at `-O1`). `slopcc-stage-ir`, a part of it, compares
+  the UBSan IR dumps of stage 1 and stage 2 for `tests/slopcc/stage-ir.c.in`, which has
+  a function for each place in slopcc where the order of evaluation changes the IR.
+  `slopcc-stage2-suites` runs 30 slopcc suites with stage 2's tools
   (`SLOPCC_TOOLS=build/slop-stage2-O0/bin`; their UBSan builds stay `build/bin`'s), then
-  the eleven of `slopcc-opt-suites` with `SLOPCC_OPT=-O1` on stage 2 too; the stage-1
-  runs are its prerequisites. `slopcc-stage-ir` compares stage 1 and stage 2
-  UBSan IR dumps for wide arithmetic, pointer checks and overflow builtins
-  as part of `slopcc-libc-stage2` (#227).
+  the eleven of `slopcc-opt-suites` with `SLOPCC_OPT=-O1` on stage 2 too, each as a
+  target (`stage2-NAME`, `stage2-opt-NAME`) with a `suite-time:` line; before them,
+  `stage2-no-tools-NAME` requires each suite to fail without the tools `SLOPCC_TOOLS`
+  names. `slopcc-stage2-suites-check` (`scripts/tests/stage2-suites-check.py`) fails if a
+  compiler suite of `make check` is neither in that job nor listed with the reason why
+  not, and if a suite names the GCC build's tools.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
