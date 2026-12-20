@@ -16,7 +16,6 @@ BIN=$BUILD/bin/libc-test
 BIN_DEBUG=$BUILD/bin/libc-test-debug
 BIN_UBSAN=$BUILD/bin/libc-test-ubsan
 BIN_UBSAN_DEBUG=$BUILD/bin/libc-test-ubsan-debug
-TMP=$BUILD/test/libc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -24,7 +23,10 @@ report="$REPORTS/libc-$stamp.txt"
 log="$LOGS/libc-test-$stamp.log"
 failures=0
 
-mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
+mkdir -p "$BUILD/test/libc" "$REPORTS" "$LOGS" || exit 1
+# GCC and slopcc can set up the streams concurrently in the same build.
+TMP=$(mktemp -d "$BUILD/test/libc/run.XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
 : >"$log"
 
 # Fixed stdin for every run; test_std_streams() expects exactly these bytes.

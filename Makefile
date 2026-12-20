@@ -1951,7 +1951,10 @@ libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(L
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
 
-.PHONY: libc-test-limits
+.PHONY: libc-test-parallel libc-test-limits
+libc-test-parallel: $(LIBC_TEST_AUDIT)
+	@BUILD="$(BUILD)" timeout 180 sh scripts/tests/libc-test-parallel.sh "$(LIBC_TEST)"
+
 libc-test-limits:
 	@BUILD="$(BUILD)" scripts/tests/libc-test-limits.sh
 
@@ -4760,7 +4763,7 @@ stage6-journal-test:
 	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
 
 check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
-       libc-test-limits malloc-test-run \
+       libc-test-parallel libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        run-test-images-test run-tests-order-test component-limits-test \
        hostcaps-test \
