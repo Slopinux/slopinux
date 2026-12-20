@@ -8,6 +8,10 @@ same-origin redirects. Local PASS: `spam-unit-run` (7,480 checks),
 `spam-build-run` (2,412 checks, non-root, loopback TLS and stand-in runner),
 `run-test-spam-build` (62 checks in QEMU), `decisions-check`. Recipe
 distribution and `install --build NAME` are still open (D-139).
+CI follow-up (#428, 2026-12-21): reproduced the obsolete HTTP-only
+recipe fuzz invariant with seed `0x5a3`. Check the serialized scheme
+against the parsed TLS flag. `spam-fuzz-run` PASS (12,000 inputs per
+family), `clippy-spam-fuzz` and `decisions-check` PASS.
 
 **SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
 Before the fix a redirect to an unconfigured loopback port succeeded. Check
