@@ -3447,7 +3447,7 @@ D-149 14j's).*
       slowest time measured in the D-070 test VM, rounded up to 30 s, with
       `SLOPCC_LIMITS=stage2`, which only the stage-2 recipes set. `slopas-test` 120 -> 1,410
       s; `slopcc-ubsan-libc` 900 -> 5,190 s, and 1,710 s for each program of its script; and
-      ten more limits that kept less than a factor of 4 (README §19 "Time
+      nine more limits that kept less than a factor of 4 (README §19 "Time
       limits on stage 2" has each measurement). `slopcc-limits-test` pins both columns.
       **Cost:** a hang in `slopcc-ubsan-libc` is reported after up to 86.5 minutes instead
       of 15, one in `slopas-test` after 23.5 instead of 2. **Open:** GCC's
