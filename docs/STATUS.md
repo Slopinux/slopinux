@@ -7,6 +7,9 @@ stop limits to the full-pipe regression and all stop stages. The limit
 probe now distinguishes the diagnostic helper from lock holders and models
 the prompt stop. `component-limits-test` failed four cases before adaptation
 and passed all 74 afterwards. The image and suite-order checks passed (41 suites).
+The slopcc build rejected the missing `passwd-lock-probe` object; included
+the probe in the program list and verified `slopcc-libc` and its comparison
+with GCC. Both host passwd suites and all 218 KVM lock checks passed.
 
 **PR #338 review (2026-12-20, D-196).** `passwd` captures transaction
 errors, including account and shadow lookup details, then unlocks and wipes
