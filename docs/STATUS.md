@@ -8,8 +8,11 @@ instead of 999 in both new cases. #395 applies D-081 to the shared compiler
 suite limits. #396–398 check folded and `_Generic`-selected floating stores
 against the field width and preserve address-only context through `_Generic`.
 Passed with and without `-O1`: `slopcc-run-test` (490 checks),
-`slopcc-codegen-test` (683) and `slopcc-ubsan-test` (4,277 checks covering
+`slopcc-codegen-test` (687) and `slopcc-ubsan-test` (4,277 checks covering
 1,391 cases). `slopcc-limits-test` and `slopcc-stage2-suites-check` passed.
+PR #430 depends on #425. Full `make check` passed, including all 11 `-O1`
+suites and two byte-identical clean slopcc builds. Full `make run-tests`
+passed on KVM (38 QEMU boot PASS reports, kernel 7.3.9-zen1-1-zen).
 
 **Stage 7 ordered fixes (2026-12-20, branch `stage7-medium-issues`).**
 Assembly output keeps empty macro gaps (#361, D-220). The pragma writer
@@ -7030,7 +7033,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-20 | slopcc #367, #395, #396–398 in `stage7-hard-slopcc` |
 
 
 ## Components
