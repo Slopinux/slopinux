@@ -327,59 +327,108 @@ int box_safe_removal(const char *path)
     return 0;
 }
 
-int box_remove_tree(const char *path, int force)
+/* Resolve each child only inside its open parent. Neither a rename nor
+ * replacing a directory with a symlink can redirect the next lookup. */
+static int remove_at(int parent, const char *path, int force, int require_dir)
 {
     struct stat st;
 
-    if (lstat(path, &st) != 0) {
+    if (fstatat(parent, path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
         if (force && errno == ENOENT)
             return 0;
         box_perror(path);
         return -1;
     }
     if (S_ISDIR(st.st_mode)) {
-        DIR *dir = opendir(path);
+        int fd = openat(parent, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        DIR *dir;
         struct dirent *entry;
+        struct stat opened;
 
+        if (fd < 0 || fstat(fd, &opened) != 0) {
+            box_perror(path);
+            if (fd >= 0)
+                (void)close(fd);
+            return -1;
+        }
+        if (opened.st_dev != st.st_dev || opened.st_ino != st.st_ino) {
+            box_error("%s: directory changed", path);
+            (void)close(fd);
+            return -1;
+        }
+        dir = fdopendir(fd);
         if (dir == NULL) {
+            box_perror(path);
+            (void)close(fd);
+            return -1;
+        }
+        for (;;) {
+            errno = 0;
+            entry = readdir(dir);
+            if (entry == NULL)
+                break;
+            if (!box_is_dot(entry->d_name) &&
+                remove_at(fd, entry->d_name, force, 0) != 0) {
+                (void)closedir(dir);
+                return -1;
+            }
+        }
+        if (errno != 0) {
+            box_perror(path);
+            (void)closedir(dir);
+            return -1;
+        }
+        if (closedir(dir) != 0) {
             box_perror(path);
             return -1;
         }
-        while ((entry = readdir(dir)) != NULL) {
-            char *child;
-            int result;
-
-            if (box_is_dot(entry->d_name))
-                continue;
-            child = box_path_join(path, entry->d_name);
-            if (child == NULL) {
-                box_error("out of memory");
-                (void)closedir(dir);
-                return -1;
-            }
-            result = box_remove_tree(child, force);
-            free(child);
-            if (result != 0) {
-                (void)closedir(dir);
-                return -1;
-            }
-        }
-        (void)closedir(dir);
-        if (rmdir(path) != 0) {
-            if (!(force && errno == ENOENT)) {
-                box_perror(path);
-                return -1;
-            }
-        }
-        return 0;
+    } else if (require_dir) {
+        box_error("%s: not a directory", path);
+        return -1;
     }
-    if (unlink(path) != 0) {
+    if (unlinkat(parent, path, S_ISDIR(st.st_mode) ? AT_REMOVEDIR : 0) != 0) {
         if (!(force && errno == ENOENT)) {
             box_perror(path);
             return -1;
         }
     }
     return 0;
+}
+
+int box_remove_tree(const char *path, int force)
+{
+    size_t n = strlen(path);
+    char *copy = strdup(path);
+    char *base;
+    int parent = AT_FDCWD, result;
+
+    if (copy == NULL) {
+        box_perror(path);
+        return -1;
+    }
+    while (n > 1 && copy[n - 1] == '/')
+        copy[--n] = '\0';
+    base = strrchr(copy, '/');
+    if (base != NULL) {
+        *base++ = '\0';
+        parent = open(*copy ? copy : "/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (parent < 0) {
+            int missing = force && errno == ENOENT;
+            if (!missing)
+                box_perror(path);
+            free(copy);
+            return missing ? 0 : -1;
+        }
+    } else {
+        base = copy;
+    }
+    result = remove_at(parent, base, force, path[n] == '/');
+    free(copy);
+    if (parent != AT_FDCWD && close(parent) != 0) {
+        box_perror(path);
+        return -1;
+    }
+    return result;
 }
 
 int box_copy_file(const char *source, const char *destination, int preserve)

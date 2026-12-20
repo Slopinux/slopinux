@@ -226,6 +226,15 @@ mkdir -p rm-tree/sub
 printf 'x' >rm-tree/sub/file
 check_status "rm -r" 0 "$BOX" rm -r rm-tree
 check_missing "rm -r result" rm-tree
+mkdir rm-protected
+touch rm-protected/marker
+ln -s rm-protected rm-link
+check_status "rm refuses directory symlink with slash" 1 "$BOX" rm -r rm-link/
+check_exists "rm preserves symlink target contents" rm-protected/marker
+mkdir rm-nested
+ln -s ../rm-protected rm-nested/link
+check_status "rm unlinks nested symlink" 0 "$BOX" rm -r rm-nested
+check_exists "rm never descends through nested symlink" rm-protected/marker
 check_status "removal guard unit test" 0 "$BUILD/bin/slopbox-guard-test"
 mkdir -p rm-guard/sub
 printf 'x' >rm-guard/sub/file
