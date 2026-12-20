@@ -11,12 +11,13 @@ assembler or linker is pasted, ported or transliterated (AGENTS.md §3).
 analysis, types and layout (`slopcc -fsyntax-only`, `slopcc --dump-types`, §9) —,
 14d — code generation for integer and pointer code (`slopcc -S`, `slopcc --dump-ir`,
 §10), 14e — floating point (§13) —, 14f — variadic functions, structures by value, the
-rest of the ABI, `__int128`, the builtins and `__asm__` (§14) — and 14g — the assembler
-(`slopas`, §11): every C source of Slopinux compiles to x86-64 assembly for GNU `as` or
+rest of the ABI, `__int128`, the builtins and `__asm__` (§14) —, 14g — the assembler
+(`slopas`, §11) — and 14h — the static linker and the archiver (`slopld`, `sloparc`,
+§12): every C source of Slopinux compiles to x86-64 assembly for GNU `as` or
 `slopas`, the thread features added on 2026-12-19 included (D-200: `_Thread_local`,
 `_Atomic` integers, the `__atomic_*` builtins, `__builtin_thread_pointer`,
 `__builtin_trap`, `__asm__` outside a function; §10, §13, §14); `-c` is refused until
-`slopcc` runs `slopas` itself, and linking waits for `slopld` (14h). The owner
+`slopcc` runs `slopas` itself, and slopcc does not call `slopld` yet. The owner
 answered the compiler questions on 2026-12-06 and 2026-12-07 (§1). ROADMAP.md Stage 8
 criterion 12 and the plan below follow those answers; the wording the agents added to
 make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-29).
@@ -25,9 +26,10 @@ on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of liter
 which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
 D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
 (§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143) and 14f (§14, D-144);
-**14h and 14i are next (§7).** In parallel, sub-item 14g — the assembler `slopas` (§11,
-D-142) — was implemented and tested against GNU `as`; the build still assembles with GNU
-`as` until 14i.
+**14i is next (§7).** In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) —
+and 14h — the static linker `slopld` and the archiver `sloparc` (§12, D-141) — were
+implemented and tested against GNU `as`, GNU ld and GNU ar; the build still uses the GNU
+tools until 14i.
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -162,12 +164,12 @@ whole code generator and is tested on their suites; optimisation (14l) comes aft
 that the instrumented builds are also tested with the optimiser, and before
 self-hosting so that the fixed point of 14m includes the optimiser.
 
-**State of the sub-items (2026-12-20):** 14a to 14e are done and merged into
-`main`. 14d's acceptance test (§10): the run-test corpus gives the GCC
-build's output and status, and calls cross between slopcc- and GCC-compiled code in both
-directions (`tests/slopcc/run/abi.c.in`). 14e's
-first acceptance test (§13): the run-test corpus with floating point (`float`,
-`floatabi`) gives the GCC build's output, with calls in both directions. Its second test,
+**State of the sub-items (2026-12-20):** 14a to 14e and 14g are merged to `main`. 14d's
+acceptance test (§10): the run-test corpus gives the GCC build's output and status, and
+calls cross between slopcc- and GCC-compiled code in both directions
+(`tests/slopcc/run/abi.c.in`). 14e (§13) passes its first acceptance test: the run-test
+corpus with floating point (`float`, `floatabi`) gives the GCC build's output, with calls
+in both directions. Its second test,
 libc-test's float, math and printf-float parts with sloplibc's maths compiled by slopcc,
 needed 14f and runs in `slopcc-libc-math` (§14). 14f is done on its branch
 (`stage8-14f-slopcc-abi`, §14, D-144): variadic functions, structures by value, the rest
@@ -175,7 +177,7 @@ of the ABI, `__int128`, the builtins and the `__asm__` subset; every real source
 compiles. The thread features of `main`'s thread library (D-200) were added to 14b-14g on
 2026-12-19. 14g is done and merged (§11): the objects of `slopas` and GNU `as` are the same
 for the run-test corpus, sloplibc's `.S` files and GCC's assembly of every C source of the
-build. 14h to 14n are not part of this tree.
+build. 14h (`slopld` and `sloparc`, §12) is done and merged. 14i to 14n are not in this tree.
 
 ## 3. Design
 
@@ -195,8 +197,8 @@ file.c ─► preprocessor ─► parser ─► semantic analysis ─► IR ─�
   is a command too, `sloparc`. When asked to assemble (`-c`) or link,
   `slopcc` does what users of other C compilers expect: it writes the assembly text
   and invokes `slopas`, then `slopld` with sloplibc's `start.o` and `libsloplibc.a`.
-  Whether these are separate binaries or one multi-call binary installed under several
-  names (like slopbox) is an implementation choice of 14g/14h, not decided now. The
+  These are separate binaries (D-141, D-142), not one multi-call binary; slopcc does not
+  invoke them yet: `-c` is refused and there is no linking mode (14i). The
   preprocessor keeps the whole translation unit in one arena and hands the parser a
   stream of tokens (`pp_next()`), so the compiler does not re-lex text.
 - **Syntax tree, then IR.** The parser builds a typed syntax tree; semantic analysis
@@ -258,7 +260,8 @@ CFLAGS, static, ELF-audited, `-fanalyzer` clean, part of `repro-check`).
 | `slopcc/sinit.c`, `sdecl.c`, `sstmt.c` | initializers; declarations, linkage, tentative definitions; statements and function definitions |
 | `slopcc/tdump.c` | the `--dump-types` text |
 | `slopcc/as.h`, `asmain.c`, `asutil.c`, `assym.c`, `asexpr.c`, `asparse.c`, `asdir.c`, `astab.c`, `astab.h`, `asinsn.c`, `aslayout.c`, `asobj.c`, `aself.h` | the assembler `slopas` (14g, §11): central header and limits; command line; diagnostics, arena helpers and growable arrays; sections and symbols; expressions; lines, labels and statements; directives; the instruction table; operand parsing and encoding; relaxation, addresses and fixups; the object writer; slopas's ELF additions to `elf.h` |
-| `slopcc/elf.h` | ELF64 definitions shared with slopld (14h; the same file on both branches) |
+| `slopcc/elf.h` | ELF64 definitions shared by `slopas` (14g), `slopld` and `sloparc` (14h) |
+| `slopcc/tool.c`, `elfobj.c`, `arread.c`, `arwrite.c`, `ld*.c` (but `ldata.c`, the code generator's static data, 14d), `arcmain.c` (and their headers) | the static linker `slopld` and the archiver `sloparc` (14h); one row each in §12, "Files" |
 | `tests/slopcc/` | case runners and cases (`cases/` preprocessor, `parse/` parser, `sema/` semantic analysis), differential tests, whole-source tests, the GCC oracle (`oracle.py`), fuzz drivers |
 
 ## 4. The preprocessor (14a)
@@ -774,7 +777,7 @@ parameters LINE)` or `(scope: statement LINE)`.
 | Target | What |
 |---|---|
 | `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` and `*.S` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`); the output of every accepted case is read back (`slopcc -E` of its `-E` output must give the same tokens); the lines of every accepted `*.S` case must be those of `$(CC) -E -P` (indentation, repeated spaces and empty lines ignored), which shows a space after `$`; the `-E` output of `trigraph-splice` and of `trigraph-file-name` (every trigraph a splice can leave in a `#line` file name and `__FILE__`) preprocessed again by `slopcc -E` and by `$(CC) -E` with the build's `CFLAGS` (minus `-MMD -MP`) must keep the value of every literal and the `#line` file names (escape sequences decoded); plus generated cases: usage errors (also a new-line in a `-D` value), `-o`, the file names that are and are not assembly source, the spacing of tokens of 1 to 5,000 bytes, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line and backslash at end of file), the limits (16 MiB file, `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters, argument nesting 256, expression depth 256, runaway expansion against the 256 MiB arena, 20 errors; the two exceptions of §4 "Memory and limits"), FIFO and directory includes; all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
-| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C and assembly (`.S`) source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. For a `.S` file, the `slopcc -E -P` text and the file itself, both assembled by `$(CC) -c`, must also give byte-identical objects. It fails if a C or `.S` source under a component directory is compiled by no audited binary (except the five listed in `NOT_BUILT` with their reasons: the two files of the toolchain probe and three deliberately non-conforming ELF-audit fixtures; and the case inputs of `slopcc-test`), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b; 332 on 2026-12-19, after `main` came in and with the 4 runs of `.S` files; 347 with 14c's sources; 356 with 14d's; 358 with 14e's; 362 with 14f's) |
+| `slopcc-diff` | `tests/slopcc/diff_gcc.py`: the runs are the real build's compile commands (`make -n -B` of every ELF-audit stamp, which executes nothing): every C and assembly (`.S`) source an audited binary compiles — every component, every variant (`-DSLOP_MALLOC_DEBUG=1`, `-DSLOPLOG_TEST`, …), every test program — preprocessed by `$(CC) -E` with that command's options (minus the ones that write files, so GCC gets the build's predefined macros: `-O2`, `-fno-pie`, …) and by `slopcc -E` with its `-I`/`-D`/`-U` options; compared as token sequences (white space and line markers ignored), the first difference printed. Commands whose options give GCC the same predefined macros (`-dM`) run once. For a `.S` file, the `slopcc -E -P` text and the file itself, both assembled by `$(CC) -c`, must also give byte-identical objects. It fails if a C or `.S` source under a component directory is compiled by no audited binary (except the five listed in `NOT_BUILT` with their reasons: the two files of the toolchain probe and three deliberately non-conforming ELF-audit fixtures; and the case inputs of `slopcc-test`), if a required component has no run, or if there are fewer than `MIN_RUNS` runs (224 on 2026-12-06, after `main` added `sloplibc/src/at.c`; 236 with the parser's 11 sources and `tests/slopcc/parse-fuzz.c`, 14b; 332 on 2026-12-19, after `main` came in and with the 4 runs of `.S` files; 347 with 14c's sources; 356 with 14d's; 365 with `main` merged again and 14h's; 358 with 14d's and 14e's; 374 with 14d's and 14h's together; 376 with 14e's too; 388 with 14g's too; 362 with 14f's and 14d's and 14e's, without 14g's and 14h's) |
 | `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): interface checks first (the input-nesting limit of `pp_push_file`, `pp_push_buffer` and `pp_push_command_line` gives a diagnostic; the expansion limit is reached with a 1 GiB arena); every input file preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, splices that leave a trigraph in a literal, stray bytes, universal character names, `$`, exponential expansions, deep nesting, half of it as assembly source; and real sources, sloplibc's `.S` files among them, with random mutations) under an 8 MiB arena. Checked for each input: `pp_write_text()` fails exactly when errors were reported; every diagnostic is `FILE:LINE: error: ...` and their number equals the error count; under 30 s per input; the `-E` output reads back as the same token sequence (a `\?` the writer puts into a literal counts as `?`; every accepted token-soup input, every 4th accepted mutated source; those few whose output must start a line with a `#` from macro replacement, §4, are counted instead); every 97th input gives the same result again; every 40th input also goes through the real `slopcc` binary, which must give the same output and status 0, or status 1, no output and the same diagnostics (inputs that only the 8 MiB limit rejects are skipped). A hang fails by `timeout 600` |
 | `slopcc-parse-test` | `tests/slopcc/test_parse.py` (14b): first a check on the source: the call graph of the parser's files must have no cycle of calls outside a counted nesting level except the two bounded ones (§5, Limits). Then every `tests/slopcc/parse/*.c.in` with its exact tree (`.tree`, status 0; 20 cases) — declarators read inside out, every specifier combination, typedef names and their scopes (hiding in inner blocks, `T T = sizeof(T)`, enumeration constants, `int (T)` parameters), statement scopes (`scopes`), `sizeof`/cast/compound-literal ambiguity, the dangling `else`, flat `else if` chains and label runs (`chains`), labels named like typedefs, struct/union/enum and tag scopes, initializers and designators, every operator's precedence and associativity, constants and their types, statements, functions, `__func__` (`func`), the three function forms and old-style definitions (`oldstyle`), static assertions at file and block scope and as a `for` statement's declaration (`for-static-assert`), `_Generic`, the GCC constructs with attribute positions and the thread features of D-200 (`threads`); every malformed translation unit of `parse/malformed.cases` (118: old-style constraint violations, malformed static assertions in a `for` statement, implicit `int`, bad specifier combinations, nested tag redefinitions, attributes GCC ignores or refuses, function specifiers on parameters, assignment to a non-unary expression, undeclared names, invalid constants and literals, unknown attributes, refused pragmas, the not-yet-supported asm forms, the refused forms of `_Atomic` and file-scope `__asm__`, the atomic builtins' argument counts, …) with exact diagnostics and status 1; generated cases for the command line (a `.S` file is refused), `-o`, every limit of §5, 38 recursive constructs 200,000 levels deep, 100,000-long `else if` chains, `case` runs and label runs, the tree-depth boundary for 8 kinds of tree, and 200,000-item `_Alignas` and attribute lists (linear time). All on `slopcc` and `slopcc-ubsan` (450 checks) |
 | `slopcc-parse` | `tests/slopcc/parse_sources.py` (14b): every run of `slopcc-diff` except those of `.S` files (every C source of every component and test program with its build's `-I`/`-D`/`-U` options) plus the four C sources of `NOT_BUILT` with their own options, through `slopcc --dump-tree`: each must exit 0 without diagnostics, and no "not supported yet" diagnostic is allowed. GCC is the oracle for the declarations (`tests/slopcc/oracle.py`): every file-scope declaration and typedef and every member of a file-scope struct or union that a name reaches (a named tag, a typedef of an anonymous tag, the parent of an anonymous member) is checked with `_Static_assert(__builtin_types_compatible_p(__typeof__(NAME) *, CTYPE *))`, pointer types so that qualifiers and array element types count, against the type slopcc read (written back as C by `tests/slopcc/treetypes.py`), at least `MIN_ORACLE` (43,000) checks; every declaration and type name it cannot check is counted by class and printed (block-scope declarations, bit-fields, members of unreachable anonymous tags, types not expressible from the dump, old-style parameters, type names in casts, `sizeof`, `_Alignof`, compound literals, `_Generic`, `va_arg`, `offsetof`) |
@@ -786,6 +789,8 @@ parameters LINE)` or `(scope: statement LINE)`.
 
 The assembler suites (`slopas-test`, `slopas-diff`, `slopas-fuzz`, 14g) are described
 in §11, "Tests".
+The linker and archiver suites (`slopld-test`, `slopld-diff`, `sloparc-test`,
+`slopld-fuzz`, 14h) are described in §12, "Tests".
 
 **Naming rule for test inputs.** A C file that is test data (a case, a parser or
 code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
@@ -888,11 +893,11 @@ sources, 3,118,027 tokens; this branch after merging `main` at `4ab90c0` through
 to `gcc -E` (GCC 16.2.1); the 14a branch alone had 274 runs that day, on 2026-12-12
 there were 272 runs here and on 2026-12-06 224; on 2026-12-19, with the thread library
 and the `.S` files (D-214) and `main` merged, 335 runs of 294 sources (3,379,627 tokens)
-on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of 318 (3,646,072
-tokens) on 14d's, 361 of 320 (3,673,490 tokens) on 14e's, 362 of 321 (3,617,768
-tokens) on 14g's and 365 of 324 (3,738,400 tokens) on 14f's; with 14f and 14g together
-there are 377 runs of 336 sources (2026-12-20). The literals of
-§4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
+on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
+318 (3,646,072 tokens) on 14d's, 361 of 320 (3,673,490 tokens) on 14e's, 362 of 321
+(3,617,768 tokens) on 14g's and 365 of 324 (3,609,530 tokens) on 14h's, all without 14f
+(365 of 324, 3,738,400 tokens, on its branch); without 14f 388 of 347 since 2026-12-20. The
+literals of §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
 
@@ -1000,8 +1005,8 @@ math and printf-float parts with sloplibc's maths compiled by slopcc, §2;
   done), the `N_ASM` case of `lower_stmt()` (`lstmt.c`), `cg_ir_type()`,
   `cg_auto_object()` and `make_piece()` (`__int128`). What the sources use
   (`slopcc-codegen-sources`, §10 "Real sources", after 14e): calls to variadic functions
-  in 223 of 373 runs (`printf` and the like; the largest group by far), variadic
-  definitions in 23, structures returned by value in 26 and passed by value in 29
+  in 238 of 388 runs (`printf` and the like; the largest group by far), variadic
+  definitions in 24, structures returned by value in 26 and passed by value in 29
   (sloplibc's maths returns and passes `double` pairs, `sloplibc/src/xpair.h`), `__int128` arithmetic
   in 3 (one of them, `tests/toolchain/audit/static-libgcc.c`, also has the run counted
   for `__int128` static objects; one refusal per function hides the others, so
@@ -1272,6 +1277,48 @@ math and printf-float parts with sloplibc's maths compiled by slopcc, §2;
   `.S` files and slopcc's own assembly of the run-test programs, 14f's included; nothing
   in the build uses it yet. §11
   "Handoff" says what the code generator must keep to and how 14i assembles with it.
+- **14h, the linker and the archiver (§12, D-141), for 14g and 14i.** `slopld` and
+  `sloparc` are done and tested against GNU ld and GNU ar on every link and archive of
+  the build; nothing in the build uses them yet.
+  - **What `slopas` (14g) must produce so that slopld links it** (slopld refuses
+    anything else, naming the file and the feature): ELF64, little endian, version 1,
+    **OS/ABI 0** with ABI version 0 (GNU `as` writes 3, "GNU", when a source uses
+    `gnu_indirect_function` or `gnu_unique_object`; slopas must not), `ET_REL`,
+    `EM_X86_64`, flags 0, header and section-header sizes 64, no program headers, no
+    extended section numbering (symbols can name sections below 0xff00 only); section 0 all zero, every alignment 0 or a power of two up to
+    65,536, every name in `.shstrtab`, every section's contents inside the file.
+    Sections: `.text`/`.text.*` PROGBITS with flags exactly alloc+exec; `.rodata*` alloc,
+    alloc+merge or alloc+merge+strings; `.data*` exactly alloc+write; `.bss*` NOBITS
+    exactly alloc+write; `.tdata*` PROGBITS and `.tbss*` NOBITS exactly alloc+write+tls;
+    `.note.GNU-stack` PROGBITS with flags 0 (emit it; any
+    flag is refused); `.comment` (not allocated) and
+    `.note.gnu.property` (NOTE, alloc) are accepted and dropped, so slopas need not
+    write them; one `.symtab` (entry size 24, `sh_link` its `.strtab`, which ends in a
+    NUL byte, `sh_info` the first global), `.strtab`, `.shstrtab`; relocations only in
+    `SHT_RELA` sections (entry size 24, not allocated, `sh_link` the symbol
+    table, `sh_info` the section relocated; at most one per section, none for `.bss`,
+    `.tbss` or a dropped section). No `SHT_REL`, groups, `.eh_frame`, `.init_array`,
+    debug sections. Symbols: the null symbol first, locals before `sh_info`, globals
+    after; local types untyped, object, function, section, file (file symbols
+    absolute), never undefined or common; globals `STB_GLOBAL` or `STB_WEAK`, untyped,
+    object or function, named; every symbol of `.tdata` or `.tbss`, and every undefined
+    symbol that is thread-local, `STT_TLS`; common symbols global with a power-of-two alignment up
+    to 65,536 in `st_value`; `st_other` only the visibility bits; a defined symbol's
+    value at most its section's size. Relocations: the seven types of §12 (thread-local ones against the `STT_TLS` symbol
+    itself, never a section symbol), field inside
+    its section, symbol index valid and not 0; references to local labels through
+    section symbols (as GNU `as` writes them) are fine. GNU `as` output already meets
+    all this (the survey); `slopld-diff` linking slopas-built objects is a ready check.
+  - **What 14i changes to build with them:** the link rules become `$(SLOPLD) -static
+    -Map=$@.map [--wrap=SYMBOL ...] -o $@ INPUTS` with the inputs in today's order
+    (`start.o`, the objects, `libslopcrypto.a`, `libsloplibc.a`); GCC's driver options
+    (`-no-pie`, `-nostdlib`, `-nostartfiles`, `-nodefaultlibs`, `-Wl,`) are dropped,
+    since slopld refuses them. The archive rules become `$(SLOPARC) rcs $@ OBJECTS`;
+    they already remove the archive first, which sloparc requires. The ELF audit reads
+    slopld's map as it is; `slopld` and `sloparc` must be built (with GCC) before
+    anything they link. `slopld-diff` stays useful as the comparison with GNU ld.
+    Under Rosetta, slopld's outputs run where GNU ld's `.bss`-only layout does not
+    (`slophello`).
 - **Build and test on the owner's Mac:** build and run in the x86-64
   `slopinux-dev:latest` container (the `:issues` tag no longer exists): `docker run --rm
   --platform linux/amd64 --user 1000:1000 -v "$PWD":"$PWD" -w "$PWD" slopinux-dev:latest
@@ -1330,6 +1377,32 @@ most conservative reading and recorded with its alternatives; none blocks 14h:
   Decided by the owners on 2026-12-13: no line limit (lines of any length within the
   64 MiB input, choice 22); 32-bit address registers stay refused by slopas, and slopcc
   refuses them in `__asm__`.
+- 14h (D-141, 43 numbered choices with alternatives; 23 to 35 added in the fix round
+  after the independent review, 36 to 42 with thread-local storage, 2026-12-19: exactly
+  two relocation types, `mov` and `add` rewritten as GNU ld does, the section rules, the
+  segment's place, strict `STT_TLS`, the ignored `_GLOBAL_OFFSET_TABLE_`, a segment for
+  empty sections; 43 after the maintainer's review: the entry point inside the
+  executable segment): two separate binaries in
+  `slopcc/`; the fixed three-segment layout at 0x400000 with a page per segment and a
+  `.bss`-only segment whose offset may lie past the end of the file; mergeable sections
+  not merged, no garbage collection, `.comment` and the property note dropped, debug
+  sections refused; an executable-stack note refused, a missing note accepted; an
+  undefined weak reference is an error; GNU ld's archive rule without `--start-group`,
+  an archive needs an index; exactly the options `-static`, `-Map`, `--wrap`, `-o`
+  (required); entry `_start` in `.text`; no linker-defined symbols; hidden symbols
+  made local; the output symbol table's contents; the section whitelist; the limits;
+  relocation values modulo 2^64; control bytes escaped in diagnostics but not in the
+  map; output files written only after success; `sloparc` only creates (`rcs`) and is
+  deterministic. Added: `--wrap` twice is an error; no empty archive; output and map
+  may not be an input or each other (new behaviour); `STT_COMMON` and weak commons
+  refused; an empty `.text` refused; a stack note with any flag refused; a hidden
+  global keeps its definition's visibility bits; sloparc refuses unknown bindings (new
+  behaviour); names starting with `-` are options; a definition replacing a common
+  symbol keeps its own size and type (GNU ld keeps the common's for a size-0
+  definition); empty output sections with a symbol get a header; the rescans' memory;
+  no warnings. Item 10 (now GNU ld's observed rule for common symbols too), 20 (usage
+  messages escaped, long diagnostics cut with a mark) and 21 (non-atomic writes; the
+  temporary-name-and-rename alternative) changed.
 
 - 14a (D-095): the `-E` spelling `\?` of a `?` that a line splice leaves before a
   trigraph character in a literal (GCC writes it unchanged); a `##` result spelling
@@ -2197,26 +2270,28 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register. Children run through `tests/slopcc/childrun.py`: no core dumps, and a time-out is reported as one (`test_run_selftest.py`, run after the programs) |
 | `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, a `.S` file refused by `-S` and `--dump-ir` without output (D-214), unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the section alignment and symbol offset, after assembling, of objects whose alignment one of several declarations asks for (22 shapes: `extern`, tentative, initialized, `const`, `static`, thread-local, block-scope `extern` and `static`), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
-| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 377 runs on 2026-12-20) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 388 runs on 2026-12-20) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
 Since 14f every run compiles (§14 "Real sources"). Before it,
-`make slopcc-codegen-sources` (2026-12-20, after 14e and with the sources of `slopas`,
-x86-64 container): of the 373 runs of C sources, 102 compile and assemble
-(154,458 lines of assembly), 271 are refused, none fails, and none is refused for
-floating point (2026-12-19, without `slopas`, 358 runs: 103 / 255 / 0; 2026-12-13, before the thread library, 316 runs: 92 / 224 / 0; 14d
-refused 25 of those for floating-point code and 2 for floating initializers). Of the 92,
+`make slopcc-codegen-sources` (2026-12-20, with 14e and the sources of `slopas`,
+`slopld` and `sloparc`, x86-64 container): of the 388 runs of C sources, 102 compile and
+assemble (154,458 lines of assembly), 286 are refused, none fails, and none is refused
+for floating point (2026-12-19, without the three tools, 358 runs: 103 / 255 / 0;
+2026-12-20, with `slopas` alone, 373 runs: 102 / 271 / 0; 2026-12-13, before the thread
+library, 316 runs: 92 / 224 / 0; 14d refused 25 of those for floating-point code and 2
+for floating initializers). Of the 92,
 only the runs of `sloplibc/src/printf-float.c` and `sloplibc/src/time.c` contained
 floating instructions; `run/libcfloat` runs both. A refused run reports every construct
 it meets, one per function; the reasons (runs, then constructs):
 
 | Runs | Constructs | Reason (sub-item) |
 |---|---|---|
-| 223 | 1100 | call of a variadic function (14f) |
+| 238 | 1,160 | call of a variadic function (14f) |
 | 29 | 112 | structure or union passed by value (14f) |
 | 26 | 234 | structure or union returned by value (14f) |
-| 23 | 43 | definition of a variadic function (14f) |
+| 24 | 45 | definition of a variadic function (14f) |
 | 16 | 22 | `__atomic_load_n` (14f) |
 | 13 | 23 | `__atomic_store_n` (14f) |
 | 12 | 14 | `__asm__` statement (14f) |
@@ -2243,6 +2318,8 @@ The floating functions that 14d refused now reach their other constructs, which 
 the `__asm__` and structure counts grew: sloplibc's maths (`sloplibc/src/math*.c`) uses
 `__asm__` (`math.c`, `xpair.h`) and returns pair structures by value.
 So `printf`-style calls alone kept most programs out until 14f.
+
+*14f will use §14.*
 
 ## 11. The assembler `slopas` (14g)
 
@@ -2550,18 +2627,17 @@ mentioned before `f` (`obj/temp-order.s`, `obj/temp-order2.s`, `obj/temp-undef.s
 `.set` alias takes the type and size its target has at that line, a function type before any
 other; only an alias without an offset of a symbol that was still undefined takes them once
 more at the end (`obj/alias-attrs.s`). The ELF definitions are
-slopld's `slopcc/elf.h` (the same file as on the 14h branch at `079f02a5`, unchanged),
+in `slopcc/elf.h`, which slopld and sloparc use too (§12),
 slopas's additions are in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8`,
 `R_X86_64_DTPOFF64` and the GNU property note constants).
 
-**Against what `slopld` accepts (14h: §12, the linker and archiver, and its part of §7;
-on the 14h branch at `ca13968c` that section was still numbered §10).** OS/ABI 0, ABI
+**Against what `slopld` accepts (14h: §12, the linker and archiver, and its part of §7).** OS/ABI 0, ABI
 version 0, flags 0, no program headers, no `SHT_REL`, groups or `.eh_frame`:
 slopas meets these. slopld links thread-local objects since `079f02a5` ("Handoff"). Locals are never undefined or common (an undefined `.L` symbol is an
 error; `.local` commons are allocated in `.bss`). Differences, recorded for the owners
 (D-142 choices 7-9) and not changed on either side: `R_X86_64_8` and `R_X86_64_16`
 (`.byte sym`, `.value sym`) are written, slopld accepts only `64`, `PC32`, `PLT32`,
-`32`, `32S`; alignments and `.comm` alignments up to 2^28 are accepted, slopld's limit
+`32`, `32S` and the thread-local `TPOFF32` and `GOTTPOFF`; alignments and `.comm` alignments up to 2^28 are accepted, slopld's limit
 is 65,536; sections with other names or flags than slopld's whitelist are written; a
 symbol whose value lies outside its section (`.set A, main2+1000`) is written, slopld
 refuses it ("value outside its section"); relocations in a section slopld does not keep
@@ -2670,7 +2746,9 @@ Results (2026-12-12, `slopinux-dev:latest`, x86-64 emulated on the arm64 Mac):
   `slopcc -S`, 19 run-test assemblies), all the same, 699,688 instructions, 9,256,186
   bytes (172 s); with 14e as well: 670 inputs (640 `gcc -S` runs, the 4 `.S` files, 26
   run-test assemblies, the floating-point ones among them), all the same, 736,684
-  instructions, 9,455,643 bytes (381 s).
+  instructions, 9,455,643 bytes (381 s); with the sources of `slopld` and `sloparc` (14h):
+  699 inputs (669 `gcc -S` runs, the 4 `.S` files, 26 run-test assemblies), all the same,
+  770,860 instructions, 9,629,177 bytes (588 s, beside other containers).
 - `slopas-diff` PASS (70 s): 513 inputs (511 `gcc -S` runs, the 2 `.S` files), 513
   objects the same, 475,640 instructions, 8,062,922 bytes of section contents (after the
   merge of the final 14c head: 475,806 instructions, 8,063,626 bytes, 73 s). At
@@ -2980,7 +3058,458 @@ common symbol); `obj/common-type.s` is the case for it.
 - **For 14h/slopld (§12):** see "Against what `slopld` accepts" above; the three differences
   are open owners' questions (D-142).
 
-*§12 (the linker, 14h) arrives with its branch.*
+## 12. The static linker `slopld` and the archiver `sloparc` (14h)
+
+```
+slopld [-static] [--wrap=SYMBOL]... [-Map=FILE] -o OUTPUT INPUT...
+sloparc rcs ARCHIVE OBJECT...
+```
+
+`slopld` links ELF64 x86-64 relocatable objects and System V / GNU archives into a static
+`ET_EXEC` executable with no `PT_INTERP`, no `PT_DYNAMIC` and no dynamic section; `-Map`
+also writes the link map the ELF audit reads. `sloparc` makes an archive with a symbol
+index from objects. Both are separate binaries (`build/bin/slopld`, `build/bin/sloparc`),
+compiled and linked like every C component (static, sloplibc, ELF-audited), with UBSan
+trap builds `slopld-ubsan` and `sloparc-ubsan`. Exit status: 0 success; 1 errors
+(diagnostics `slopld: error: ...` on standard error, nothing written); 2 usage errors.
+Decision D-141 (`docs/slopcc/DECISIONS.md`) records the design and the agent's choices
+awaiting the owners (also listed in §8).
+
+### Survey: what the build's links use (2026-12-12)
+
+From `make -n -B` (a dry run, nothing executed) of every ELF-audit stamp and the
+toolchain probe on the 14h branch, merged with the final 14c branch:
+
+- **Link commands:** 68, each `$(CC) -static -no-pie -nostdlib -nostartfiles
+  -nodefaultlibs -Wl,-Map=MAP -o OUT INPUTS`; two of them (slopsh's fault-injection
+  tests) add `-Wl,--wrap=close,--wrap=sh_dup`. The options that concern the linker are
+  `-static`, `-Map`, `--wrap` and `-o`, which slopld accepts (14i passes them to it
+  directly); `-no-pie`, `-nostdlib`, `-nostartfiles` and `-nodefaultlibs` tell GCC to
+  add no start files, libraries or PIE options. No linker script, no `-e`, no `-L`/`-l`,
+  no `--gc-sections`, no `--start-group`. Inputs: 416 objects and 6 archives
+  (`libsloplibc.a` and its debug, UBSan and UBSan-debug builds, 56 members and 385
+  index entries each; `libslopcrypto.a` and its UBSan build, 22 members, 107 index
+  entries, member names longer than 15 bytes, so a long-name table). In all, 684
+  objects (archive members included), every one `ET_REL`, OS/ABI 0, from GCC or GNU
+  `as`.
+- **Relocations:** `R_X86_64_64` 111,902, `R_X86_64_PLT32` 41,074, `R_X86_64_32`
+  30,617, `R_X86_64_PC32` 14,634, `R_X86_64_32S` 3,159; no other type. All in
+  `SHT_RELA` sections.
+- **Sections** (type, flags): `.text` (684) and `.text.*` (90: `.text.startup`,
+  `.text.unlikely`) PROGBITS alloc+exec; `.rodata` (299) PROGBITS alloc; `.rodata.str1.*` and
+  `.rodata.cst*` PROGBITS alloc+merge(+strings) (978); `.data` PROGBITS alloc+write and
+  `.bss` NOBITS alloc+write (684 each, often empty); `.comment` PROGBITS merge+strings,
+  not allocated (677); `.note.GNU-stack` PROGBITS, no flags (684); `.note.gnu.property`
+  NOTE alloc (684; GNU `as` adds it to every object); `.symtab`, `.strtab`,
+  `.shstrtab`; `.rela.*` (951). No groups (COMDAT), no TLS then, `.init_array`/`.ctors`,
+  `.eh_frame` (the build uses `-fno-asynchronous-unwind-tables`), debug sections or
+  compressed sections.
+- **Symbols:** local untyped, object, function, section and file symbols; global
+  undefined references (10,110) and global functions and objects defined in sections.
+  No weak or common symbol, no absolute global, no hidden or protected visibility, no
+  TLS symbol (then) or indirect function in the build. Weak and common symbols are implemented anyway
+  (the sub-item asks for them), hidden visibility too (one rule: made local).
+- **Archives:** the Makefile makes each of the 6 archives with `$(AR) rcs` after
+  removing it; GNU ld reads them through their index; members are pulled by undefined
+  references only.
+- **Thread-local storage (added 2026-12-19, D-200):** sloplibc uses `_Thread_local`
+  objects since `main`'s thread library. The build's 682 objects contain
+  `.tbss` (NOBITS, 27) and `.tdata` (PROGBITS, 12), flags exactly alloc+write+tls,
+  alignment up to 8192 (`libc-test`), no relocations inside them; `STT_TLS` symbols,
+  local, global and undefined; `R_X86_64_TPOFF32` (350) and `R_X86_64_GOTTPOFF` (13, each a
+  64-bit `mov` to a register with addend −4). No `R_X86_64_TPOFF64`, `TLSGD`, `TLSLD`,
+  `DTPOFF32` or TLS descriptor. GNU `as` adds an undefined `_GLOBAL_OFFSET_TABLE_` to
+  every object with a thread-local relocation; no relocation refers to it. 73 of the 74
+  links (75 of 76 since 14c's merges that day, 78 of 79 since slopas came in) have a `PT_TLS` segment (all but the toolchain probe).
+
+Everything listed is supported completely. Anything else is refused with a diagnostic
+that names the file (and archive member), the section or symbol and the feature: other
+relocation types, `SHT_REL`, groups, indirect functions, constructors and
+destructors, unwind tables, debug sections, other notes, other allocated sections,
+writable and executable sections, a stack note with any flag (an executable stack, or
+other flags, each named), unsupported symbol bindings, types and section indexes.
+
+### Inputs and symbol resolution
+
+- Inputs are read in command-line order; an object is always linked, an archive member
+  when the archive's index (read in index order) names a symbol that at that moment is
+  either undefined and referenced by a non-weak reference, or common while the member
+  defines it strongly (in a section or absolute; a member that defines it only weakly or
+  as another common symbol is not linked for it). The index is scanned again only when
+  linking a member adds a new undefined or common symbol to the symbol table (GNU ld's
+  undefs-list rule): a new strong undefined reference, a strong undefined reference
+  upgrading a weak one, or a common definition of a name new to the table. A common
+  symbol that only replaces an existing weak undefined reference does not start another
+  pass (issue #224); a strong undefined reference later does, and an entry examined
+  after the common symbol exists links its member in the same pass. Archives before the
+  current one are not scanned again. That is GNU ld's rule without `--start-group` as
+  observed with GNU ld 2.47 (the common-symbol part case by case: a member defining the
+  symbol in `.data`, in `.bss`, as absolute or smaller than the common symbol is linked,
+  also from a later archive or in a rescan; a common or weak definition is not;
+  `slopld-test` runs each case against GNU ld, including the weak-undefined-then-common
+  case and its controls, reversed archive order, no weak reference and a later strong
+  undefined or new common symbol). The build's link order relies on it (objects, then
+  `libslopcrypto.a`, then `libsloplibc.a`), so slopld links the same members as GNU ld on
+  every real link
+  (`slopld-diff` compares the sets). An archive without an index is refused (sloparc
+  and `ar rcs` always write one).
+- The rescans are bounded (`ldscan.c`): the index entries are grouped by name, and an
+  entry is examined again only after an object linked since its last examination made
+  its name wanted; an entry that can never link its member again (the member is linked,
+  or the name is common and the member does not define it strongly) is forgotten. The
+  members linked and their order are those of scanning the whole index in each pass GNU
+  ld starts (the bounded scan's 2026-12-12 check against the earlier full-scan code:
+  23,000 random links of one to three archives with shuffled, repeated and false index
+  entries, 10,133 of them successful, gave the same status, diagnostics, output and map;
+  the issue #224 cases compare the members with GNU ld); the work is
+  proportional to the index entries and the linked members' global symbols, not to the
+  number of passes (a 30,000-member chain with 3,000,000 unwanted index entries links in
+  seconds, and `slopld-test` allows 60; scanning the whole index in every pass makes
+  9×10^10 entry visits there, about 5 minutes at the rate measured in the dev container,
+  where 4×10^9 visits took 14.9 s).
+- Resolution (the gABI's "Symbol Table" rules): a strong definition beats a weak one
+  and a common symbol; two strong definitions are an error naming both objects; a
+  common symbol beats a weak definition; common symbols of one name are one object with
+  the larger size and the larger alignment, placed in `.bss` after the input `.bss`
+  sections; between weak definitions the first wins. A reference left undefined is an
+  error, a weak one too (the ELF audit allows no undefined symbol). When a strong
+  definition replaces a common symbol, the output symbol gets the definition's size and
+  type, even a size 0 and no type (GNU ld 2.47 keeps the common symbol's size and type
+  when the definition has size 0; D-141).
+- `--wrap=S`: an undefined reference to `S` resolves to `__wrap_S`, one to `__real_S`
+  to `S`; definitions are not renamed.
+- Hidden or internal visibility on any reference or definition makes the global symbol
+  local in the output; protected visibility is kept in the output and resolved like
+  default (a static link has no preemption).
+- The entry point is `_start`, which must be defined in a `.text` input section, at an
+  address inside the executable segment: a label after the segment's last byte is refused
+  (D-141 item 43; GNU ld accepts it). There is no `-e`. slopld
+  defines no symbols of its own (no `__bss_start`, `_edata`, `_end`; a reference to
+  them is undefined). An undefined `_GLOBAL_OFFSET_TABLE_` is ignored, because GNU `as`
+  adds one to every object with a thread-local relocation; a relocation that uses it is
+  refused: there is no such table.
+- A symbol is thread-local (`STT_TLS`) in every object that names it or in none;
+  otherwise both objects are named in an error. A symbol defined in a section is
+  `STT_TLS` exactly when the section is thread-local; an absolute or common thread-local
+  symbol is refused.
+
+### Output file
+
+```
+address 0x400000, file offset 0   ELF header, program headers  \ LOAD R
+                                   .rodata                      /
+next page                          .text                          LOAD R X
+next page                          .tdata, .data, then .bss       LOAD R W (if one is not empty)
+   over .tdata and what follows    .tdata, then .tbss             TLS R (if an input has either)
+                                                                  GNU_STACK R W, align 16
+after the loaded part              .symtab, .strtab, .shstrtab, section headers
+```
+
+Each input section goes into its output section (`.text*` → `.text`, `.rodata*` →
+`.rodata`, `.tdata*` → `.tdata`, `.tbss*` → `.tbss`, `.data*` → `.data`, `.bss*` →
+`.bss`) in link order, at its alignment;
+mergeable sections are copied, not merged; nothing is garbage-collected. Each segment
+starts on a page of its own in memory and in the file (file offset = address −
+0x400000), so no page has two sets of permissions and none is writable and
+executable; a segment's `p_align` is the page size or its largest section alignment if
+larger. When `.data` is empty the RW segment holds only `.bss`: its file size is 0 and
+its `p_offset` (address − 0x400000) may lie past the end of the file, which the ELF
+specification allows for a segment without file bytes. An empty `.rodata`, `.text` or
+`.data` that still has a section header (because a symbol is defined in it) gets the
+file offset of the end of the loaded part if its own would lie past it, so every
+section header points inside the file; `.bss` always gets a header when common symbols
+exist, even of size 0. Every address stays below 2 GiB
+(the small code model of the inputs). `.comment` and `.note.gnu.property` are dropped
+(listed in the map); there is no `.note.gnu.build-id`, no `.comment` of slopld's own.
+
+Section headers: the null one, `.rodata`, `.text`, `.tdata`, `.tbss`, `.data`, `.bss`
+(those not empty, or holding a symbol; the thread-local ones when an input has them),
+`.symtab`, `.strtab`, `.shstrtab`. The symbol table holds the null symbol; for each
+linked object in link order its file symbols and its local function, object and
+untyped symbols (section symbols are not copied, nor symbols of dropped sections); the
+hidden globals, made local; then every global symbol in the order it was first seen,
+with its type, binding (weak stays weak), size and output section. The same inputs and
+options give the same bytes: nothing depends on time, user, host paths or hash order.
+
+### Relocations
+
+| Type | Field | Value | Checked |
+|---|---|---|---|
+| `R_X86_64_64` | 64 bits | S + A | — |
+| `R_X86_64_PC32` | 32 bits | S + A − P | signed: −2^31 ≤ v < 2^31 |
+| `R_X86_64_PLT32` | 32 bits | S + A − P (no PLT in a static link: L = S) | signed |
+| `R_X86_64_32` | 32 bits | S + A | unsigned: v < 2^32 |
+| `R_X86_64_32S` | 32 bits | S + A | signed |
+| `R_X86_64_TPOFF32` | 32 bits | S + A − TP | signed |
+| `R_X86_64_GOTTPOFF` | 32 bits | S − TP, in the rewritten instruction | signed |
+
+TP is the thread pointer's place relative to the initial image (see "Thread-local
+storage"). The last two need a thread-local symbol, the others any other symbol.
+
+Values are computed modulo 2^64, as the psABI's address arithmetic does and as GNU ld
+and lld do; a 32-bit field must hold the 64-bit result read as unsigned (`32`) or
+signed (the others). A value that does not fit is an error naming the file, section,
+offset, type and symbol, never truncated. The relocation's field must lie inside its
+section, its symbol index inside the symbol table; a relocation against a symbol of a
+dropped section (`.comment`, debug, …) is an error. Every other type is refused.
+
+### Thread-local storage
+
+Added 2026-12-19 (D-200; D-141 items 36 to 42), from the gABI, the psABI and "ELF Handling
+For Thread-Local Storage", and compared with GNU ld 2.47 on every link of the build.
+
+- **Segment.** `.tdata` starts the writable LOAD segment, so its bytes are loaded like
+  any data. `.tbss` follows it at its alignment in the `PT_TLS` segment only: it takes no
+  memory in the program and its addresses overlap those of `.data` and `.bss`. The
+  segment starts at its alignment, the larger of the two sections'; `p_filesz` is
+  `.tdata`'s size, `p_memsz` reaches the end of `.tbss`, the flags are R. With only `.tbss`
+  there are no file bytes, and no writable LOAD segment if nothing else needs one.
+- **Empty sections** count too, with their alignment, and here slopld differs from GNU ld
+  2.47 (D-141 item 42; no link of the build has such a section). Measured on three links:
+
+  | Input | slopld | GNU ld |
+  |---|---|---|
+  | `.tdata` empty, align 64; `.tbss` empty, align 16 | `PT_TLS` with file size 0, memory size 0, align 64 | no `PT_TLS` |
+  | `.tdata` empty, align 8192; `.tbss` 4 bytes, align 256 | align 8192, symbol at TP − 0x2000 | align 256, TP − 0xf00 in the code |
+  | `.tdata` 2 bytes; `.tbss` empty, align 256 | memory size 256, align 256 | memory size 2, align 256, the same offsets |
+
+  slopld's offsets are those `static-tls.c` gives for its segment. In the second link GNU
+  ld's are not: TP − 0xf00 lies outside the 0x100 bytes allocated for its segment.
+- **Symbols.** The value of an `STT_TLS` symbol in the output is its offset in the segment.
+  The link map shows its address in the initial image, as GNU ld's does.
+- **Thread pointer.** x86-64 uses variant II: the block of the executable ends at the
+  thread pointer, so TP = `p_vaddr` + `p_memsz` rounded up to `p_align`, and every offset
+  is negative or, at the very end, 0. `sloplibc/src/static-tls.c` finds `PT_TLS` through
+  `AT_PHDR`, rejects a second one, requires a power-of-two alignment, `p_vaddr` aligned to
+  it, `p_filesz` ≤ `p_memsz` and the file bytes inside a readable LOAD segment at the matching
+  offset, and copies the image to TP − (`p_memsz` rounded up). `check_tls` in
+  `tests/slopcc/ld_diff.py` checks these conditions on every output of every suite.
+- **`R_X86_64_TPOFF32`** (local-exec) may be in any instruction or datum:
+  `mov %fs:x@tpoff, %eax`, `lea x@tpoff(%rax), %rax`, `add $x@tpoff, %rax`.
+- **`R_X86_64_GOTTPOFF`** (initial-exec) would read the offset from a global offset table.
+  A static link knows it, so the instruction is rewritten in place, to GNU ld's bytes:
+
+  | Input | Output |
+  |---|---|
+  | `mov x@gottpoff(%rip), %reg` | `mov $x@tpoff, %reg` |
+  | `add x@gottpoff(%rip), %reg` | `lea x@tpoff(%reg), %reg` |
+  | `add x@gottpoff(%rip), %reg`, `%rsp` and `%r12` | `add $x@tpoff, %reg` |
+
+  All are REX.W forms of seven bytes. Any other instruction, an addend other than −4,
+  and the relocation in a section that is not executable (GNU ld refuses that too) is an
+  error.
+- **Refused:** `R_X86_64_TPOFF64`, `TLSGD`, `TLSLD`, `DTPOFF32`, `DTPOFF64`, `DTPMOD64`, the
+  TLS descriptor types and the APX form of `GOTTPOFF`; a thread-local relocation against
+  a section symbol or an ordinary symbol, any other relocation against a thread-local
+  one; `.tdata` that is not PROGBITS or `.tbss` that is not NOBITS with exactly
+  alloc+write+tls, the tls flag on any other section, relocations for `.tbss`.
+  `tests/rust/optional-init.c` has an `R_X86_64_DTPOFF64` in data, but only `rustc` links
+  that object (the opt-in `rust-std-guest`, D-167), never slopld (D-141 item 36).
+
+### Link map
+
+`-Map=FILE` (or `-Map FILE`) writes the map in the layout GNU ld uses, because
+`scripts/elf-audit.py` reads it (ARCHITECTURE.md §4.1): the archive members linked, each
+with the object and symbol that caused it; the dropped input sections; one `LOAD PATH`
+line per input; then under each output section its input sections (address, size,
+file or `ARCHIVE(MEMBER)`) each followed by the global symbols it defines. The audit
+passes on every output of every test. Names are written as they are in the input.
+
+### `sloparc`
+
+`sloparc rcs ARCHIVE OBJECT...` — the one operation the build uses. The letters `r`,
+`c`, `s` may come in any order, with or without `-`. Members are the objects in
+command-line order, named by the last path component; the index (`/`) lists every
+global or weak symbol an object defines (common ones included), in member order and
+each member's symbol-table order; names longer than 15 bytes go into the long-name
+table (`//`). An object whose global part has a symbol binding other than global or weak
+(gABI reserved or OS-specific, 3 to 15) is refused, naming the symbol and the binding
+(slopld refuses it too; GNU ar would index binding 10, GNU_UNIQUE, and leave the others
+out). Every header has date 0, uid 0, gid 0 and mode 644, so the archive depends only
+on the names and bytes of its inputs: on the build's objects it is byte-identical to
+GNU `ar rcsD`. Left out: replacing or adding members of an existing archive (an
+existing ARCHIVE is an error; the Makefile removes it first), every other operation
+(`t`, `x`, `d`, `q`, `m`, `p`), modifiers, thin archives, BSD format and 64-bit
+indexes. Inputs must be ELF64 x86-64 relocatable objects with distinct, non-empty
+member names.
+
+### Diagnostics, files and memory
+
+Diagnostics about an input are `slopld: error: WHERE: MESSAGE` (`sloparc: error: …`),
+WHERE being the file or `ARCHIVE(MEMBER)`, with the section, symbol, offset or
+relocation concerned. The others have no WHERE because no single input is concerned:
+those about the whole link (`the entry point _start is not defined`, `is not in
+.text` or `at address 0x402000 is outside the executable segment (0x401000 to 0x401fff)`, `no code: the output's .text section would be empty`, `the output does not fit
+below address 0x80000000`, `the output symbol table is too large`, sloparc's `the
+symbol index would exceed …` and `the archive would exceed … bytes`, `more than 4096
+input files`, `more than 256 --wrap options`, `--wrap=S given twice`, the memory limit,
+`too many errors`); `multiple definition of S: in A and in B`, which names both inputs;
+and those about reading or writing a file, which name it in the message (`cannot read
+F: …`, `cannot write F: …`, `F already exists`, `cannot remove …`). Control bytes (below
+0x20 and 0x7f) in a diagnostic or a usage message are written as `\xNN`, so a name
+taken from an input or the command line can neither end the line nor drive a terminal
+(found by `slopld-fuzz`: a mutated string table put a new-line into a symbol name). A
+diagnostic longer than 1023 bytes (a long file name) is cut there and ends in `...
+[cut at 1023 of N bytes]`. After 20 errors the tool stops.
+
+Output (and map) are written only after a link without errors, created with mode 0777
+(sloparc 0666) less the umask; an existing output is unlinked first (a symlink is
+replaced, not followed). The output and the map may not be an input or each other:
+slopld refuses, before it writes or unlinks anything, an output or map that names an
+input file (by name, or as another name of the same file: `./x.o`, `dir/../x.o`, a hard
+link, a symbolic link to it), and a map that names the output (`cannot write F: it is the
+input G`, `cannot write F: it is also the output G`; GNU ld refuses an output that is an
+input too). Writing is not atomic: the file is created under its final name and written
+in place. If a write fails (a full disk, a file-size limit), the diagnostic names the
+file and the partly written file is removed (`slopld-test` checks this under a
+file-size limit); if the map cannot be written, the output is removed again; a failed
+removal is reported (`cannot remove …`), never silent. If slopld or sloparc is killed
+while writing, a partly written file is left under the final name, with the final mode
+(0777 or 0666 less the umask) — an executable that may be truncated. GNU ld behaves the
+same; writing to a temporary name and renaming it is the alternative (D-141, item 21).
+
+**Limits** (each a diagnostic, each tested at the boundary): 4096 input files, 256
+`--wrap` options, 65,536 objects linked (archive members included), 1,000,000 symbols
+per object, section alignment 65,536, 64 MiB per input file, every address below
+2 GiB, archives below 4 GiB (32-bit offsets). All memory comes from one arena capped
+at 256 MiB (`TOOL_ARENA_LIMIT`; the inputs are read whole into it, and the output and
+map are built in it), so a link needs at most that much plus the C library's
+overhead. An archive's symbol index takes 16 bytes per entry when it is read and at
+most 33 more for the bounded rescans (8 per entry when the names repeat), so an index
+of several million entries reaches the arena limit before the 64 MiB file limit.
+
+### Files
+
+The tools live in `slopcc/` because they are commands of the compiler component (D-095
+item 13; one SPAM package, 14n) and share its arena (`arena.c`). Each file has one job:
+
+| File | Contents |
+|---|---|
+| `slopcc/elf.h` | ELF64 and x86-64 definitions (below), written from the gABI and psABI |
+| `slopcc/tool.c`, `tool.h` | diagnostics, the capped arena, overflow-checked sizes, growing buffers, reading and writing whole files |
+| `slopcc/elfobj.c`, `elfobj.h` | structural reading of a relocatable object: header, sections, symbols, relocation tables, every offset bounds-checked |
+| `slopcc/arfile.h`, `arread.c`, `arwrite.c` | the archive format: reading (slopld), writing (sloparc) |
+| `slopcc/ld.h` | slopld's data structures and limits |
+| `slopcc/ldinput.c` | what slopld supports in an object; archive extraction |
+| `slopcc/ldscan.c` | which archive index entries the archive rule examines, and in which order (bounded rescans) |
+| `slopcc/ldsym.c` | the global symbol table, resolution, `--wrap` |
+| `slopcc/ldlayout.c` | output sections, segments, addresses |
+| `slopcc/ldreloc.c` | relocations with overflow checks |
+| `slopcc/ldwrite.c` | the output file and its symbol table |
+| `slopcc/ldmap.c` | the link map |
+| `slopcc/ldlink.c`, `ldmain.c` | the whole link; slopld's command line (and the check that the output and the map are not inputs) |
+| `slopcc/arcmain.c` | sloparc's command line |
+
+**The ELF header and the assembler (14g, D-142).** `slopcc/elf.h` holds slopld's and
+sloparc's ELF definitions. It defines no structs (no structure is overlaid on file
+bytes): the sizes of the ELF header (64), program header (56), section header (64),
+symbol (24) and `Elf64_Rela` (24); the `e_ident` indexes and values; the byte offset of
+every field of the ELF header (`EH_*`), section header (`SH_*`), symbol (`ST_*`),
+program header (`PH_*`) and RELA entry (`RA_*`); `ET_REL`, `ET_EXEC`, `EM_X86_64`; the
+section types, flags, special section indexes, symbol bindings, types and visibilities;
+`PT_LOAD`, `PT_TLS`, `PT_GNU_STACK`, `PF_X/W/R`; the seven relocation types; and the little-endian
+accessors `elf_rd16/32/64` and `elf_wr16/32/64` (`static inline`). The assembler (§11)
+includes the same file and keeps its own additions in `slopcc/aself.h` (`R_X86_64_16`,
+`R_X86_64_8`, `R_X86_64_DTPOFF64` and the GNU property note constants). slopld refuses `R_X86_64_16` and `R_X86_64_8`; the assembler must
+not emit them for the build's sources.
+
+### Tests
+
+| Target | What |
+|---|---|
+| `slopld-test` | `tests/slopcc/test_ld.py`: the 132 cases of `tests/slopcc/ld/*.cases` (`relocs` 15, `layout` 33, `symbols` 37, `policy` 19, `tls` 28; objects from GNU `as` and from `$(CC)` with the project's flags, C test data named `NAME.c.in`), each with its exact expected result (status and diagnostics, or entry point, every program and section header, symbols, values at labels, the whole map) — every relocation type at its boundaries and one past them, both directions, every symbol rule, archives (rescan, link order, weak references, common symbols against GNU ld's observed rule, common after a weak reference and its controls, an index entry for a linked member, a later entry in the same pass, members from sloparc and from GNU ar), size-0 common symbols and symbols in empty output sections, alignment after odd sizes, layout with and without each output section, alignment, the bss-only segment, `--wrap`, every refused feature; every successful link also passes the ELF audit, the relocation model of `slopld-diff` (1,586 relocations), `readelf -lSsW` without a warning, the layout check and a second link with the same bytes, and those with `--- run` run, as does the same link by GNU ld, with the same status and output (a result must not depend on an address: the two layouts differ); for those GNU ld's link must also, compared from the bytes without running, have linked the same archive members (the maps' lists) and defined the same global symbols (name, type, binding, size, undefined, absolute or in a section; GNU ld's `__bss_start`, `_edata`, `_end` and D-141 #32's common type and size apart). With thread-local storage GNU ld's link must also have the same `PT_TLS` sizes, alignment and symbol offsets and pass the relocation model itself, so the bytes of the rewritten instructions are GNU ld's (every register, both instructions). A GNU-linked program that cannot run in the environment (Rosetta refuses GNU ld's `.bss`-only writable segment: `bss-only`, `archive-common-member-common`, `archive-common-weak-definition`) is a counted `SKIP` line naming the case, and only CI compares its run. Generated: 227 malformed objects and 37 malformed archives (one per structural diagnostic of the readers, from `tests/slopcc/elfwrite.py`; also name offsets equal to the table size, an index offset inside a member, a stack note with other flags, control bytes in a name and the 0x1f/0x20 boundary), 57 command-line cases (also control bytes in a usage message), 27 file cases (missing, directory, FIFO, too large, unreadable, output directory missing, output is a directory, map failure removes the output, read-only output and symlink replaced, modes under umask 022, the memory limit, a diagnostic cut at 1023 bytes, a write failing under a file-size limit removes the output; the output or map naming an input or each other by name, `./`, `dir/..`, hard link and symlink, with every input left unchanged), 10 limit cases at and past each boundary (also the bounded rescans: a 30,000-member chain with 3,000,000 unwanted index entries within 60 s). Cases may be filtered with `SLOPLD_TEST_CASES` while working on them. All on `slopld` and `slopld-ubsan`, which must agree byte for byte (848 checks; as root 846 and 2 counted `SKIP`s, the unreadable-input case on each tool, since root reads a file of mode 0) |
+| `slopld-diff` | `tests/slopcc/ld_diff.py`: every C link of the build (73 since the merge with `main` through 14c on 2026-12-13, 68 before; from `make -n -B` of every audit stamp; at least `MIN_LINKS`) linked by GNU ld with its recorded command and by slopld with the same inputs; both outputs pass the ELF audit; the same archive members and input sections; the same global symbols (but GNU ld's own `__bss_start`, `_edata`, `_end`) and local ones; every byte of every input section checked in both outputs against the psABI model for that output's layout (slopld: 277,860 relocations exact, 17,379,393 bytes; GNU ld: 125,002 exact, 152,858 checked by content where it merged strings); slopld's layout rules; 26 runs of harmless programs that only compute and print (`slophello`, the toolchain probe, the slopcrypto, ratelimit, slopnet-parser and resolver tests, `slopcc -E` and `slopcc --dump-types` of five sources, `slopcc-ubsan --dump-types` of the same) from both binaries with the same output and status. Under Rosetta the GNU-linked `slophello` (a bss-only segment) does not start, a counted `SKIP` line, so 25 runs are compared there; CI compares all 26. Since 2026-12-19 also the same `PT_TLS` (file size, size, alignment) and the same offset of every thread-local symbol in both outputs: 76 links (`slopbox-find-race-test` and `login-tty-survivor` came from `main` with the merges of 14c that day; `MIN_LINKS` was 76), 75 with a `PT_TLS`; since 2026-12-20, with 14d, 14e and 14g merged, 79 links (`slopas`, `slopas-ubsan` and `slopas-fuzz` are new; `MIN_LINKS` is 79), 78 with a `PT_TLS`, slopld 346,172 relocations exact, 19,947,370 bytes; GNU ld 177,316 exact, 168,856 by content. Every ELF-audit stamp is a prerequisite of the target in the Makefile, checked by the test: building them from inside the test raced with `make -j check`. What it proves: slopld places, resolves and relocates every real link as the psABI demands and as GNU ld does, and the outputs pass the audit and behave the same in those runs. What it does not prove: the whole component suites with slopld-linked binaries (14i, 14j) |
+| `sloparc-test` | `tests/slopcc/test_arc.py`: the build's 6 archives (found from the Makefile's `$(AR) rcs` rules, 328 members on 2026-12-19; prerequisites of the target, checked by the test, which builds nothing itself) made again by sloparc on the same objects: byte-identical to `ar rcsD`; 5 hand-made archives (names of 15, 16 and more bytes, odd sizes, an object without symbols, weak, common and absolute symbols) byte-identical to `ar rcsD` and read back by `ar t`, `nm -s`, the independent reader `elfread.py`, GNU ld and slopld; a second run, other file times and modes give the same bytes; every header field constant; 28 diagnostic and usage cases with no archive left behind (also symbol bindings 3, 10 and 13, control bytes in usage messages). On `sloparc` and `sloparc-ubsan` (133 checks) |
+| `slopld-fuzz` | `build/bin/slopld-fuzz` (`tests/slopcc/ld-fuzz.c`, UBSan traps, slopld's and sloparc's code in-process, 64 MiB arena): first an interface check (`ar_parse` must not read the byte after the size it is given, placed there on purpose); then 12,000 inputs — 9/20 generated links (one to five objects written from the gABI layouts with every section and symbol kind, one section in eight empty and one common symbol in eight of size 0, relocations of every supported type against every symbol kind with boundary addends, archives, `--wrap`; a third of them damaged in a header, section, symbol or relocation field or a byte), 7/20 mutated seeds (the build's `start.o`, `libsloplibc.a`, `libslopcrypto.a` and slopld's objects with byte-level mutations, linked after a generated object that refers to their symbols), 2/20 garbage, 2/20 archive round trips through `ar_build` and `ar_parse`. Checked: no crash, trap or hang (`timeout 900`, 20 s per input); success exactly without errors; every diagnostic line `slopld: error: …`; every accepted output a well-formed static executable (headers, page-aligned segments inside the file, none W+X, entry in RX, every section in a segment with its permissions, symbol table); every 97th input linked again gives the same bytes; archives read back with the same members and index and rebuilt identically. The first 400 accepted generated links are saved and `tests/slopcc/ld_fuzz_check.py` checks each against the relocation model and the layout rules, with `readelf` and the ELF audit. The generator has a fixed seed, so every run makes the same inputs and saves the same 400 links: a regression corpus, not a search that grows from run to run. On 2026-12-12 (fix round): 10,800 links (3,094 accepted), 3,726 archives (3,004 accepted), 0 failures (after the merge with `main` on 2026-12-13, whose larger sloplibc is among the seeds: 3,090 links accepted, the rest unchanged); 400 saved links, 8,219 relocations exact, 417,972 bytes compared. With the empty sections and size-0 commons it now finds the fix round's size-0 common bug when it is put back (44 failing inputs) and the review's mutant M30 (185); before, it found neither. Since 2026-12-19 the generator also makes `.tdata` and `.tbss`, thread-local symbols and the two thread-local relocations (with wrong symbols, instructions and addends in the links that may be wrong), and puts `_start` anywhere in the first `.text`, also at its end (refused when nothing follows): 10,800 links (3,021 accepted), 3,665 archives (2,992 accepted), 0 failures; 400 saved links (325 with a `PT_TLS`), 7,960 relocations exact, 493,469 bytes |
+
+Every expected result in `tests/slopcc/ld/*.cases` was produced by slopld and then
+checked by hand: addresses from the instruction sizes and alignments, relocation
+values from S + A − P, table sizes counted, exit statuses from the programs.
+
+### Mutation check
+
+Deliberate bugs, one at a time in the working tree (never committed), each rebuilt and
+run against the suites named (2026-12-12, dev container). 22 of 23 were caught; the
+other is equivalent.
+
+| Mutant (file) | Caught by |
+|---|---|
+| PC-relative value without − P (`ldreloc.c`) | `slopld-test` (programs crash, unlike their GNU-linked twins); `slopld-fuzz` (the model check of the saved links) |
+| addend subtracted instead of added (`ldreloc.c`) | `slopld-test` |
+| signed range check: upper bound one too high; lower bound one too low (`ldreloc.c`, two mutants) | `slopld-test` (`reloc-32s-too-large`, `reloc-32s`) |
+| unsigned range check one too low (`ldreloc.c`) | `slopld-test` (`reloc-32`) |
+| `R_X86_64_32S` range check removed (`ldreloc.c`) | `slopld-test` |
+| relocation field bounds check off by one (`ldreloc.c`) | `slopld-test` (`reloc-field-outside`); not by `slopld-fuzz`: the one byte written past a section stays inside the output buffer, which UBSan does not see, and only undamaged links are saved for the model check |
+| a weak reference pulls an archive member (`ldinput.c`) | `slopld-test` (`archive-weak-reference`) |
+| the archive index is not scanned again (`ldinput.c`) | `slopld-test` (`c-program-with-sloplibc`), `slopld-diff` (real links fail with undefined symbols) |
+| `.text` segment writable (`ldwrite.c`) | `slopld-test`; `slopld-fuzz` (every accepted link fails the W+X check) |
+| data segment executable; stack executable (`ldwrite.c`, two mutants) | `slopld-test` |
+| input section alignment ignored (`ldlayout.c`) | `slopld-test` (`layout`) |
+| a weak definition replaces a strong one (`ldsym.c`) | `slopld-test` (`weak-and-strong`, `multiple-definition`) |
+| two strong definitions accepted (`ldsym.c`) | `slopld-test` |
+| common symbols take the smaller size; the smaller alignment (`ldsym.c`, two mutants) | `slopld-test` (`common-symbols`) |
+| archive index count check off by one (`arread.c`) | `slopld-test` (malformed archive `index-count`); not by `slopld-fuzz` |
+| section contents bounds check removed (`elfobj.c`) | `slopld-test` (malformed `contents`, `contents-wrap`); `slopld-fuzz` (the run ends in an error before its summary line) |
+| sloparc indexes undefined symbols (`arwrite.c`) | `sloparc-test` (the build's archives differ from `ar rcsD`) |
+| sloparc leaves weak symbols out of the index (`arwrite.c`) | `sloparc-test` (`symbol-kinds` differs from `ar rcsD`) |
+| diagnostics do not escape 0x7f (`tool.c`) | `slopld-test` (`control-bytes`) |
+| sloparc indexes local symbols (`arwrite.c`) | first claimed equivalent, which was **wrong**: the independent review showed that an OS/ABI-0 object with binding 10 (GNU_UNIQUE) tells them apart. Since the fix round sloparc refuses every binding but local, global and weak before it builds the index, which makes this mutant equivalent now (review mutant M23 below) |
+
+`slopld-fuzz` was run on five of them (the PC-relative, field-bounds, `.text`-flags,
+index-count and contents-bounds mutants) and caught three; `slopld-diff` was run on
+the rescan mutant. The hand-written cases are what guards the boundaries; the fuzz run
+guards against crashes, traps and malformed outputs.
+
+**Fix round (2026-12-12, after the independent review).** The review ran 31 mutants of
+its own; 10 survived (M6, M16, M17, M19, M20, M23, M24, M25, M30, M31). Each was applied
+again to the code of the fix round (M31 in two forms, because the common-symbol rule it
+mutated was rewritten) together with 8 mutants of the new bounded rescans, and run
+against the suites named, stopping at the first failure:
+
+| Mutant (file) | Killed by |
+|---|---|
+| M6: common symbols placed without their alignment (`ldlayout.c`) | `slopld-test` (`common-after-odd-bss`) |
+| M16: section name offset check `>` for `>=` (`elfobj.c`) | `slopld-test` (malformed `secname-at-end`) |
+| M17: symbol name offset check `>` for `>=` (`elfobj.c`) | `slopld-test` (malformed `symname-at-end`) |
+| M19: odd member's padding check reads the byte after the archive (`arread.c`) | `slopld-fuzz` (the interface check `check_parse_bounds`: `ar_parse` is given a size one byte short of a buffer whose next byte is the missing new-line). `slopld-test` cannot see it: slopld's input buffers end in a byte `tool_read_file` reads but does not give to the parser, and UBSan does not check heap bounds |
+| M20: an index offset inside a member resolved to the next member (`arread.c`) | `slopld-test` (malformed archive `index-offset-inside`) |
+| M23: sloparc indexes every non-local binding (`arwrite.c`) | **equivalent now**: bindings other than global and weak are refused before the index is built (`sloparc-test`'s binding 3, 10 and 13 cases test the refusal) |
+| M24: `u64_align` treats alignment 2 as 1 (`tool.c`) | `slopld-test` (`data-align-2`) |
+| M25: byte 0x1f not escaped (`tool.c`) | `slopld-test` (malformed `control-bytes-boundary`: 0x1f escaped, 0x20 not) |
+| M30: a symbol does not give its empty output section a header (`ldwrite.c`) | `slopld-test` (`symbols-in-empty-sections`) |
+| M31a: a common symbol links any member indexed for it (`ldinput.c`) | `slopld-test` (`archive-common-member-common`) |
+| M31b: a common symbol links no member (`ldinput.c`) | `slopld-test` (`archive-common`, against GNU ld's run) |
+| S1: after linking at entry k, a name becomes due from entry k instead of k + 1 (`ldscan.c`) | **equivalent**: entry k's member is linked, so examining it again only forgets it |
+| S2: due from entry k + 2 (`ldscan.c`) | `slopld-test` (`archive-later-entry-same-pass`) |
+| S3: a name made wanted is not scanned again in the next pass (`ldscan.c`) | `slopld-test` (`c-program-with-sloplibc`) |
+| S4: a name made wanted is not made due in the current pass (`ldscan.c`) | `slopld-test` (`archive-later-entry-same-pass`) |
+| S5: an entry examined while its name is not wanted is forgotten (`ldinput.c`) | `slopld-test` (`c-program-with-sloplibc`) |
+| S6: an entry whose member is linked ends its name's scan (`ldinput.c`) | `slopld-test` (`archive-common-entry-of-linked-member`) |
+| S7: the heap's order reversed (`ldscan.c`) | `slopld-test` (`archive-link-order`) |
+| S8: after forgetting slot j the group continues from j instead of j + 1 (`ldscan.c`) | **equivalent**: slot j is no longer live, so the search for the next live slot skips it |
+
+S2, S4, S6 and S7 first survived all three of `slopld-test`, `slopld-fuzz` and
+`slopld-diff` (nothing pinned the order of linked members, and no case had an index
+entry for a member already linked); the last three cases above were added for them. A
+one-off differential run against the earlier full-scan code (23,000 random links,
+identical results; not a suite) checked the rescans as a whole.
+
+Thread-local storage (2026-12-19): 39 mutants of the new code (the thread pointer's
+rounding, the segment's start, alignment, size and offset, `.tbss` taking memory, every
+register and opcode rule of the rewrite, the addend, every symbol and section check, the
+symbol values, the `_GLOBAL_OFFSET_TABLE_` rule) against the `tls` and malformed-object
+cases: 35 caught at once; three more by cases added for them (an instruction that would
+begin before its section, empty `.tdata` and `.tbss` without symbols); one does not
+change a link with thread-local storage (the page alignment of `.data` after an empty
+`.tdata`, which already starts a page).
+
+### Not done in 14h
+
+- Linking with slopld in the build (14i swaps the tools; until then every binary is
+  linked by GNU ld and slopld is tested against it).
+- Rust links (out of scope for 14h).
+- Merging of mergeable sections, `--gc-sections`, linker scripts, other options, shared
+  objects and dynamic linking, and every feature listed as refused above.
 
 ## 13. Floating point (14e)
 

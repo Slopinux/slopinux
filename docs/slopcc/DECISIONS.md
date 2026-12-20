@@ -821,10 +821,293 @@ reserved for the compiler; D-113 explains).*
       Alternatives: (a) as now; (b) refuse to copy such a structure; (c) copy it member by
       member, each atomic member with one access of its width.
 
+## D-141 — slopld, the static linker, and sloparc, the archiver (Stage 8 #14h)
+
+*D-140 is 14d's (assigned by the managing agent); D-142 is the assembler's (14g).*
+
+- **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095: an original static linker and a separate archiver command
+  named `sloparc`, items 4, 13 and 23). Every choice below that the owners did not make
+  is listed under "the agent's choices, awaiting the owners". Updated in the fix round
+  after the independent review (2026-12-12): items 8, 10, 18, 20, 21 and 22 changed,
+  items 23 to 35 added. Item 43 was added on 2026-12-19 after the maintainer's review.
+  Items 36 to 42 were added on 2026-12-19 with thread-local
+  storage (D-200), which changes item 17's list and item 14's
+  `_GLOBAL_OFFSET_TABLE_` (item 41). Item 10's rescan condition was corrected for issue #224
+  (2026-12-17).
+- **Problem:** sub-item 14h must link the project's C programs without GNU ld and make
+  its archives without GNU ar, so that 14i and 14j can build with slopcc's tools only.
+  The output must pass the ELF audit (ARCHITECTURE.md §4.1) and behave like the
+  GNU-linked binaries; the inputs (objects and archives) are untrusted.
+- **Options considered:** a general linker (linker scripts, the GNU options, dynamic
+  linking) against exactly what the build's links use, surveyed from the real link
+  commands, with everything else refused by name (chosen: AGENTS.md §8 "keep it simple",
+  and a feature nobody uses would be untested); C structs overlaid on the file bytes
+  against field-by-field little-endian access with every offset checked (chosen: no
+  misaligned or type-punned access, and every read can be bounds-checked first); a
+  fixed layout against a configurable one (chosen: fixed).
+- **Choice:** docs/slopcc/README.md §12 is the reference (survey, rules, layout,
+  relocations, map, limits, tests). In short: `slopld [-static] [--wrap=SYMBOL]...
+  [-Map=FILE] -o OUTPUT INPUT...` links ELF64 x86-64 `ET_REL` objects and archives
+  into a static `ET_EXEC` with three page-aligned LOAD segments (R: headers and
+  `.rodata`; RX: `.text`; RW: `.data` and `.bss`) and `PT_GNU_STACK` RW; the five
+  relocation types of the build with overflow checks; GNU ld's archive rule; the gABI's
+  symbol rules with weak and common symbols; a GNU-format link map for the audit.
+  `sloparc rcs ARCHIVE OBJECT...` writes the System V / GNU format with symbol index and
+  long-name table, deterministic. Both are plain C17 in `slopcc/` (they are commands of
+  the compiler component), share one capped arena and `slopcc/elf.h` (ELF definitions
+  written from the gABI and psABI; no system or kernel header).
+- **The agent's choices, awaiting the owners** (each implemented in its most
+  conservative reading; none blocks 14i):
+  1. **Two separate binaries** `slopld` and `sloparc` in `slopcc/`. Alternatives: one
+     multi-call binary (like slopbox) installed under several names; top-level
+     directories `slopld/` and `sloparc/`.
+  2. **Layout:** base address 0x400000 (GNU ld's for x86-64), three LOAD segments R
+     (headers and `.rodata`), RX (`.text`), RW (`.data`, `.bss`), each starting on a page
+     of its own in memory and in the file, so no page has two sets of permissions.
+     Alternatives: GNU ld's default (`-z separate-code`: R headers, RX `.text`, R
+     `.rodata`, RW), four segments; segments that share file pages (smaller files, as
+     GNU ld does for RW); one RX segment for headers, code and constants (rejected:
+     constants executable).
+  3. **A `.bss`-only RW segment** has file size 0 and `p_offset` = address − 0x400000,
+     which can lie past the end of the file (a segment with `p_filesz` 0 has no file
+     bytes to load; `slopld-test`'s `bss-only` case runs such a program).
+     Alternatives: pad the file up to that offset (larger files); place the segment
+     at the next page after the file's end with a matching address. GNU ld puts such a
+     segment at an address that is not page-aligned; Rosetta refuses to run those
+     binaries (`slophello`), slopld's run there.
+  4. **Mergeable sections are copied, not merged** (`.rodata.str1.*`, `.rodata.cst*`).
+     Alternative: merge identical strings and constants as GNU ld does (smaller
+     output, more code, and the relocation model must follow the merge).
+  5. **Nothing is garbage-collected** (the build does not use `--gc-sections`).
+  6. **`.comment` and `.note.gnu.property` are dropped**, listed in the map; no build ID,
+     no `PT_GNU_PROPERTY`. Alternatives: keep a merged `.comment` and the property note
+     as GNU ld does.
+  7. **Debug sections are refused** (the build compiles without `-g`). Alternatives:
+     drop them; copy them unallocated.
+  8. **Stack:** `PT_GNU_STACK` is always RW; an object whose `.note.GNU-stack` asks for an
+     executable stack is refused, one without the note is accepted. Alternatives: refuse
+     a missing note too; follow GNU ld (a missing note may mean an executable stack).
+     (A note with other flags is refused too: item 28.)
+  9. **An undefined weak reference is an error**, like a strong one (the ELF audit
+     allows no undefined symbol). Alternative: resolve it to 0, as the gABI allows for
+     executables.
+  10. **Archive rule:** GNU ld's without `--start-group`, as observed with GNU ld 2.47
+      (changed in the fix round after the review found that GNU ld links a member for a
+      common symbol): a member is linked when its archive's index names a symbol that at
+      that moment is undefined and strongly referenced, or common while the member
+      defines it strongly (in a section or absolute; a weak or common definition in the
+      member does not link it); the index is scanned again only when linking a member
+      adds a new undefined or common symbol to the linker's symbol table (GNU ld's
+      undefs-list rule: a new strong undefined reference, a strong undefined reference
+      upgrading a weak one, or a common definition of a name new to the table; a common
+      symbol that only replaces an existing weak undefined reference does not start a
+      pass, issue #224); earlier archives are not scanned again; weak references pull
+      nothing. `slopld-test` runs each observed case against GNU ld (strong in `.data`,
+      absolute, smaller, in a later archive, in a rescan, common, weak, weak then strong,
+      and the common-after-weak-reference case with its reversed-order, no-reference,
+      strong-undefined and new-common controls). The rescans examine only entries that
+      can link a member (README §12), with the same result as scanning the whole index
+      in each pass GNU ld starts. Alternatives: rescan every archive until nothing
+      changes (`--start-group` semantics, or lld's order-independent rule), which could
+      link members GNU ld would not; the earlier rule (commons pull nothing), simpler
+      but unlike GNU ld.
+  11. **An archive without a symbol index is refused.** Alternative: read every
+      member's symbol table instead.
+  12. **Options:** exactly `-static` (accepted, no effect), `-Map=FILE`/`-Map FILE`,
+      `--wrap=SYMBOL`/`--wrap SYMBOL` and `-o OUTPUT`, which is required; any other
+      option is a usage error. Alternatives: GNU ld's default output `a.out`; `-e` and
+      other GNU options.
+  13. **Entry point:** `_start`, which must be defined in a `.text` input section.
+      Alternative: GNU ld's fallback (a warning and the start of `.text`).
+  14. **No linker-defined symbols** (`__bss_start`, `_edata`, `_end`, `__ehdr_start`,
+      `_GLOBAL_OFFSET_TABLE_`): no source uses them. Alternative: define GNU ld's set.
+  15. **Visibility:** a hidden or internal reference or definition makes the global
+      local in the output; protected is kept and resolved like default.
+  16. **Output symbol table:** file symbols and local function, object and untyped
+      symbols of each object, the hidden globals made local, then the globals; no
+      section symbols. Alternatives: no symbol table (as `-s`); GNU ld's (with section
+      symbols and its own symbols).
+  17. **Section whitelist with exact flags:** `.text*` alloc+exec, `.rodata*` alloc
+      (+merge, +strings), `.data*` alloc+write, `.bss*` NOBITS alloc+write; anything
+      else refused by name. Alternative: place sections by flags, as GNU ld's default
+      script does by name patterns.
+  18. **Limits:** 4096 input files, 256 `--wrap` options, 65,536 objects, 1,000,000
+      symbols per object, section alignment 65,536, 64 MiB per input file, addresses
+      below 2 GiB, a 256 MiB arena, 20 errors (README §12 says why each is enough). An
+      archive index costs up to 49 bytes per entry in the arena (16 to read it, up to 33
+      for the bounded rescans), so an index of a few million entries reaches the arena
+      limit. Alternatives: larger limits; no limits but the arena.
+  19. **Relocation arithmetic modulo 2^64**, as GNU ld and lld compute it: a 32-bit
+      field takes the 64-bit result read as unsigned (`R_X86_64_32`) or signed (the
+      others). Alternative: exact (wider than 64-bit) arithmetic, which refuses for
+      example `R_X86_64_32S` of an absolute symbol 0xffffffff80000000 with addend 0
+      that GNU ld accepts (slopld's first version did this).
+  20. **Diagnostics escape control bytes** (`\xNN`), usage messages too since the fix
+      round; the link map writes names as they are (as GNU ld does). A diagnostic longer
+      than 1023 bytes is cut and ends in `... [cut at 1023 of N bytes]` (before the fix
+      round it was cut without a mark). Alternatives: escape in the map too; refuse
+      names with control bytes; a buffer sized to the message (allocated, which the
+      memory-limit diagnostic itself cannot rely on).
+  21. **Files:** the output and the map are written only after a link without errors;
+      an existing output is unlinked first (so a symlink is replaced, not followed); the
+      output is created with mode 0777 less the umask; if the map cannot be written the
+      output is removed. Writing is not atomic: the file is created under its final name
+      and written in place. A failed write (full disk, file-size limit) is reported and
+      the partial file removed; a failed removal is reported (since the fix round). If
+      the tool is killed while writing, a partial file is left under the final name with
+      the final mode (an executable that may be truncated). Alternatives: GNU ld's (it
+      also unlinks first and writes in place); write to a temporary name in the same
+      directory and rename it over the output, so the final name only ever holds a
+      complete file.
+  22. **`sloparc` does only `rcs` on a new archive:** an existing archive is an error
+      (the Makefile removes it first); no other operation or modifier; every input must
+      be an ELF64 x86-64 relocatable object with a distinct last path component; dates,
+      uid and gid 0 and mode 644 (GNU ar's `D` mode). Alternatives: replace members of
+      an existing archive as `ar r` does; accept any file as a member; real dates and
+      owners (as `ar U`).
+
+  Added in the fix round (the review listed items 23 to 31 and the changes to items 10
+  and 20 as choices the code made without recording them; 32 to 35 are choices of the
+  fix round itself):
+
+  23. **`--wrap=S` given twice is an error.** Alternative: accept it, as GNU ld 2.47 does.
+  24. **sloparc refuses to make an archive without members** ("no input files").
+      Alternative: write `!<arch>\n` alone, as `ar rcsD e.a` does.
+  25. **The output and the map may not be an input or each other** (new behaviour of the
+      fix round): an output or map that names an input, by name or as another name of
+      the same file (`./x.o`, `dir/../x.o`, a hard link, a symbolic link to it), and a map
+      that names the output are refused before anything is written or unlinked. GNU ld
+      refuses an output that is an input. Alternatives: compare names only; no check
+      (before the fix round the input or the output was overwritten).
+  26. **`STT_COMMON` (type 5) and weak common symbols are refused**; only `STT_OBJECT`
+      commons (what GNU `as` writes) are accepted. Alternative: accept `STT_COMMON` and
+      treat a weak common as GNU ld does.
+  27. **An empty `.text` is an error** ("no code"), besides the entry-point rule.
+      Alternative: rely on the entry point only.
+  28. **`.note.GNU-stack` must have no flags at all.** An executable note is refused as
+      "an executable stack is not supported"; since the fix round any other flag is
+      refused naming it ("flags 0x1 are not supported (only none: a non-executable
+      stack)"), no longer as an executable stack. Alternative: accept a note without the
+      executable flag whatever its other flags.
+  29. **A hidden global is written with its definition's `st_other`**, not the most
+      constraining visibility seen; a symbol made local by a hidden reference keeps
+      `STV_DEFAULT`. Alternative: write the most constraining visibility.
+  30. **sloparc refuses symbol bindings other than local, global and weak** (new
+      behaviour of the fix round; before, such symbols were left out of the index).
+      Alternatives: index binding 10 (GNU_UNIQUE) as GNU ar does and leave the others
+      out; index every non-local binding.
+  31. **Names that start with `-` are options**, for slopld's inputs and sloparc's
+      archive and inputs; there is no `--`. `./-x.o` works. Alternative: accept `--` to end
+      the options.
+  32. **A strong definition that replaces a common symbol gives the output symbol its
+      own size and type**, also size 0 and no type; GNU ld 2.47 then keeps the common
+      symbol's size and type (observed: a 1-byte definition without `.size` replacing
+      `.comm foo,4,4`: slopld size 0 NOTYPE, GNU ld size 4 OBJECT; with `.size foo,1`
+      both write 1). GNU ld also warns about the size and alignment change; slopld does
+      not. Alternative: GNU ld's rule.
+  33. **Empty output sections with a symbol get a section header** (since the fix round:
+      `.rodata`, `.text` or `.data` that holds only a symbol, and `.bss` when common
+      symbols exist, even of size 0); an empty `.data` placed past the end of the loaded
+      bytes gets the offset of that end. Alternatives: make such symbols absolute;
+      always write every output section header.
+  34. **The bounded rescans' memory** (item 18): up to 33 bytes per index entry.
+      Alternative: scan the whole index each pass (no memory, but passes × entries
+      work).
+  35. **No warnings**: slopld and sloparc print only errors (GNU ld warns, for example,
+      about a common symbol replaced by a smaller definition). Alternative: warnings
+      on standard error that do not change the exit status.
+
+  Added 2026-12-19 with thread-local storage (D-200 says that the linker supports what
+  Slopinux sources use and slopcc's local-exec code needs; README §12, "Thread-local
+  storage"):
+
+  36. **Exactly `R_X86_64_TPOFF32` and `R_X86_64_GOTTPOFF`,** the two types the build's
+      objects contain. The 64-bit offset, the general-dynamic and local-dynamic types,
+      the TLS descriptors and the APX form of `GOTTPOFF` are refused by name.
+      Alternatives: relax general-dynamic and local-dynamic code to local-exec, as GNU
+      ld does; accept `R_X86_64_TPOFF64` in data. One source does contain an
+      `R_X86_64_DTPOFF64` in data (a table for `__tls_get_addr` in
+      `tests/rust/optional-init.c`), but only `rustc` links that object, in the opt-in
+      `rust-std-guest` (D-167), and no slopld suite of this branch or of 14i to 14m does.
+      Alternative: accept that relocation in data as the symbol's offset in the segment
+      plus the addend, as GNU ld resolves it in a static link.
+  37. **`R_X86_64_GOTTPOFF` is always rewritten to local-exec, for a 64-bit `mov` or `add`
+      to a register** and addend −4, with GNU ld's bytes (`add` becomes `lea`, or `add` with
+      an immediate for `%rsp` and `%r12`). The build contains only `mov`; GNU `as` accepts
+      no other instruction than these two. Everything else is refused, also the
+      relocation in a section without code, as GNU ld does. Alternatives:
+      only `mov`; a global offset table for what cannot be rewritten.
+  38. **Sections:** only `.tdata*` (PROGBITS) and `.tbss*` (NOBITS) with exactly
+      alloc+write+tls; no thread-local common symbols. Alternative: place every section
+      with the tls flag, whatever its name, as item 17's alternative.
+  39. **Place of the segment:** `.tdata` at the start of the writable LOAD segment, as GNU
+      ld places it, `.tbss` overlapping what follows, the segment's start aligned to the
+      larger alignment of the two. Alternative: the initial image in the read-only
+      segment (nothing writes it; GNU ld protects it with `PT_GNU_RELRO`).
+  40. **Strict typing:** a symbol must be `STT_TLS` in every object that names it or in
+      none, and a thread-local relocation must name the `STT_TLS` symbol, not its
+      section's symbol. GNU `as` and GCC always write it so. Alternative: accept an
+      untyped reference or a section symbol and check only the definition's section.
+  41. **An undefined `_GLOBAL_OFFSET_TABLE_` is ignored** (it links no archive member and
+      is not in the output); a relocation against it is refused. GNU `as` writes it into
+      every object with a thread-local relocation, and GNU ld drops it when nothing uses
+      it. Alternative: define the symbol and make an empty table when a relocation uses
+      it, as GNU ld does.
+  42. **An input with a thread-local section gives a `PT_TLS` segment also when the section
+      is empty,** so that a symbol in it has an offset and the thread pointer is set. An
+      empty section also counts with its alignment. **GNU ld 2.47 differs** in three
+      situations, none of which occurs in the build:
+      - only empty sections, `.tdata` aligned to 64: slopld writes a `PT_TLS` with file
+        size 0, memory size 0 and alignment 64, GNU ld none;
+      - an empty `.tdata` aligned to 8192 before a 4-byte `.tbss` aligned to 256: slopld's
+        segment has alignment 8192 and the symbol the offset -0x2000; GNU ld's has
+        alignment 256 and the code the offset -0xf00, outside the 0x100 bytes that
+        `static-tls.c` allocates for that segment;
+      - a 2-byte `.tdata` before an empty `.tbss` aligned to 256: slopld's memory size is
+        256, GNU ld's 2; alignment (256) and offsets are the same.
+      In each, slopld's offsets fit what `static-tls.c` computes from slopld's segment.
+      `slopld-test` pins the three results (`tls-empty-sections-aligned`,
+      `tls-empty-tdata-aligned`, `tls-empty-tbss-aligned`).
+      Alternatives: no segment when both sections are empty; ignore an empty section's
+      alignment.
+
+  Added 2026-12-19 after the maintainer's review:
+
+  43. **The entry point must lie inside the executable segment** (the agent's choice
+      following the maintainer's review of 2026-12-19, awaiting the owners): `_start` in a
+      `.text` input section (item 13) may still be a label at the end of the last one,
+      one byte past the segment; such a link is refused. The segment is the output's
+      `.text`, which has no NOBITS part, so `p_filesz` and `p_memsz` are equal and either
+      is the bound. A label at the end of its section with more code after it is accepted:
+      its address is in the segment. Alternative: accept it as GNU ld 2.47 does, which
+      checks no entry address (it also accepts `_start` in data, absolute or common, and
+      without `_start` takes the start of `.text` with a warning; items 13 and 27).
+
+  **Issue #224 (2026-12-17, PR #186 review follow-up):** GNU ld's `elf_link_add_archive_symbols`
+  starts another pass only when linking a member changes `undefs_tail`, that is, adds a
+  name to its undefs list: a new strong undefined reference, a strong undefined
+  reference upgrading a weak undefined one, or a common definition of a name not yet in
+  the table. A common definition that only replaces an existing weak undefined symbol
+  does not add it again, so no pass starts and an earlier member that defines the symbol
+  strongly is not linked (observed with GNU ld 2.47). `slopld` records that condition
+  for each object added (`ld->undefs_grown` in `ldsym.c`, reset by `ld_add_symbols`)
+  and `ld_scan_next()` starts a queued pass only after `ld_scan_rescan()` was called for
+  one of them. `slopld-test` pins the case and controls against GNU ld.
+- **Why:** the survey bounds the work to what the build needs and makes every refusal a
+  deliberate one; each layout and rule choice is the simplest one the ELF audit, the
+  kernel's loader and the differential test against GNU ld accept; the arena and the
+  checked readers bound memory and keep hostile input from reaching undefined
+  behaviour, which the UBSan fuzz run checks.
+- **Consequences:** `make check` gains `slopld-test`, `slopld-diff`, `sloparc-test` and
+  `slopld-fuzz`. The build still links with GNU ld and archives with GNU ar; 14i
+  switches to slopld and sloparc. The assembler (14g, D-142) must produce objects within
+  the survey (README §7 lists what slopld accepts) and can share `slopcc/elf.h`.
+
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
-*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver, on
-its branch); this entry is D-142, given by the managing agent, and is not renumbered.*
+*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver,
+above); this entry is D-142, given by the managing agent, and is not renumbered.*
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
@@ -920,7 +1203,7 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
   as GNU `as` does (the maintainer's review of 2026-12-13; before, slopas wrote the weak
   one as well). An undefined `.L` symbol that nothing relocates to is written only if
   `.globl` or `.weak` names it. The header
-  definitions are slopld's `slopcc/elf.h` (the same file as on the 14h branch); slopas's
+  definitions are slopld's `slopcc/elf.h` (the one file all three tools include); slopas's
   own additions are in `slopcc/aself.h`.
 - **Comparison rule (`tests/slopcc/as_elf.py`):** two objects are the same when their
   ELF headers (except offsets), sections in order (name, type, flags, alignment, entry
