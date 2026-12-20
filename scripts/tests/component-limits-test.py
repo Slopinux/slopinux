@@ -5,7 +5,8 @@ A limit only guards against a hang. By D-081's rule it is 4 times the slowest ti
 measured on the slowest supported host, so the slopcc build's suites, whose programs are
 not optimised, need longer limits than the same suites on GCC's build (Stage 8 #14j,
 D-149). This test checks that
-1. each `*-slopcc` target passes exactly the limits of the table below, with `VAR=N` on
+1. each `*-slopcc` target, and each `*-ubsan-slopcc` one (the slopcc build's UBSan
+   programs, Stage 8 #14k, D-150), passes exactly its limits of the table below, with `VAR=N` on
    make's command line or in the environment still overriding them, and no target of the
    GCC build passes one, so that GCC's builds keep the scripts' defaults;
 2. each script enforces its default, and the limit it is given, in every limited step:
@@ -29,20 +30,25 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", "build"))
 WORK = (BUILD if BUILD.is_absolute() else ROOT / BUILD) / "test" / "component-limits"
 
-# suite: the targets of GCC's builds; variable: (the script's default, the slopcc build's).
+# suite: the targets of GCC's builds; variable: (the script's default, the slopcc build's,
+# the slopcc build's UBSan programs'). None: the target passes none and keeps the default,
+# which holds there by the rule (slopsh-fuzz has no target for the plain build).
 SUITES = {
-    "journal-fuzz": (["journal-fuzz-run"], {"JOURNAL_FUZZ_TIMEOUT": (90, 600)}),
-    "slopcrypto-test": (["slopcrypto-test-run"], {"SLOPCRYPTO_TEST_TIMEOUT": (120, 1200)}),
+    "journal-fuzz": (["journal-fuzz-run"], {"JOURNAL_FUZZ_TIMEOUT": (90, 600, None)}),
+    "slopcrypto-test": (["slopcrypto-test-run"], {"SLOPCRYPTO_TEST_TIMEOUT": (120, 1200, 1950)}),
     "slopuser-test": (["slopuser-test-run", "slopuser-test-ubsan-run"],
-                      {"SLOPUSER_TEST_STEP_LIMIT": (15, 330)}),
+                      {"SLOPUSER_TEST_STEP_LIMIT": (15, 330, 355)}),
     "passwd-test": (["passwd-test-run", "passwd-test-ubsan-run"],
-                    {"PASSWD_TEST_STEP_LIMIT": (15, 330), "PASSWD_TEST_STOP_LIMIT": (20, 505)}),
+                    {"PASSWD_TEST_STEP_LIMIT": (15, 330, 355),
+                     "PASSWD_TEST_STOP_LIMIT": (20, 505, 695)}),
     "sloplog-test": (["sloplog-test", "sloplog-test-ubsan"],
-                     {"SLOPLOG_TEST_POLL_LIMIT": (10, 20), "SLOPLOG_TEST_QUERY_LIMIT": (5, 10)}),
-    "slopsh-test": (["slopsh-test", "slopsh-test-ubsan"], {"SLOPSH_TEST_RUN_LIMIT": (5, 15)}),
+                     {"SLOPLOG_TEST_POLL_LIMIT": (10, 20, 20),
+                      "SLOPLOG_TEST_QUERY_LIMIT": (5, 10, 10)}),
+    "slopsh-test": (["slopsh-test", "slopsh-test-ubsan"], {"SLOPSH_TEST_RUN_LIMIT": (5, 15, 30)}),
+    "slopsh-fuzz": (["slopsh-fuzz"], {"SLOPSH_FUZZ_TOTAL_LIMIT": (90, None, 300)}),
 }
 
-# The two suites in Python: loaded as a module without running them, with a subprocess.run
+# The three suites in Python: loaded as a module without running them, with a subprocess.run
 # that writes down its limit, they call the functions their limited steps go through.
 PROBES = {
     "sloplog-test": ("scripts/tests/sloplog-test.py", """
@@ -55,6 +61,16 @@ seen("start", suite.POLL_TIMEOUT)
 test = suite.SlopshTests()
 test.env, test.work = {}, "."
 test.run_shell("-c", ":")
+"""),
+    # A clock that stands at 0: the deadline of the first input is the run's limit.
+    "slopsh-fuzz": ("tests/slopsh/fuzz_slopsh.py", """
+suite.time.monotonic = lambda: 0
+suite.check_instrumentation = lambda: None
+def first_input(cwd, source, expected, deadline):
+    seen("whole", deadline)
+    sys.exit()
+suite.run_input = first_input
+suite.exercise(None, None)
 """),
 }
 PROBE = """
@@ -168,6 +184,8 @@ def expected(suite, limits, state=""):
         return {f"timeout {limits[1]}": 1, f"polls {limits[0]}": 1, f"start {limits[0]}": 1}
     if suite == "slopsh-test":
         return {f"timeout {limits[0]}": 1}
+    if suite == "slopsh-fuzz":
+        return {f"whole {limits[0]}": 1}
     # The holder of the lock must outlive the steps that wait for it.
     if suite == "slopuser-test":
         # 0.5 s: the step that must still be waiting when it is stopped.
@@ -193,18 +211,21 @@ def main():
     sys.dont_write_bytecode = True    # the imports below are of files in the repository
     recipes = read_recipes(sys.argv[1])
     for suite, (gcc_targets, variables) in SUITES.items():
-        target = f"{suite}-slopcc"
-        recipe = "\n".join(recipes.get(target, []))
-        for name, (_, limit) in variables.items():
-            found = re.findall(rf'\b{name}="([^"]*)"', recipe)
-            check(f"{target} passes {name}", found == [f"$(or $({name}),{limit})"],
-                  f"expected {limit}, with an override, got {found}")
+        for build, target in enumerate((f"{suite}-slopcc", f"{suite}-ubsan-slopcc"), 1):
+            recipe = "\n".join(recipes.get(target, []))
+            for name, limits in variables.items():
+                if limits[build] is None:
+                    check(f"{target} keeps the default {name}", name not in recipe, recipe)
+                    continue
+                found = re.findall(rf'\b{name}="([^"]*)"', recipe)
+                check(f"{target} passes {name}", found == [f"$(or $({name}),{limits[build]})"],
+                      f"expected {limits[build]}, with an override, got {found}")
         for gcc_target in gcc_targets:
             recipe = "\n".join(recipes.get(gcc_target, []))
             check(f"{gcc_target} runs {suite}", re.search(r"tests/\S+\.(sh|py)", recipe), "no recipe")
             for name in variables:
                 check(f"{gcc_target} keeps the default {name}", name not in recipe, recipe)
-        defaults = [default for default, _ in variables.values()]
+        defaults = [limits[0] for limits in variables.values()]
         # Small values stand for the slopcc build's, which are long to poll for.
         given = [7 - 2 * i for i in range(len(variables))]
         for limits, settings in ((defaults, {}),
