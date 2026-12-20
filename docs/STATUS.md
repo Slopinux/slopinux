@@ -46,11 +46,8 @@ README.md and the docs, the text of every layer kept. Every file of `build/slop/
 byte-identical, 14f's new classes for nested packed members included. PASS in the
 container: the suites above with the same counts (README §15), `slopcc-abi-matrix` (1,595
 signatures) and `slopcc-parse-test` (450). `MIN_RUNS` stays 393 and `MIN_LINKS` 79.
-*Open: the time limit of `slopcc-debug` in `libc-test`.* CI on `e5a650c1` failed only there
-(`slopcc-debug limited` killed at the default 60 s). In the test VM the run passes and takes
-667 s (GCC's `debug`: 51 s); the rule of D-081 gives 2,670 s, and 120 s for `slopcc`. No
-limit is changed until the owners decide; until then `slopcc-libc-test` fails in CI
-(README §15).
+CI on `e5a650c1` failed only at `slopcc-debug limited` of `slopcc-libc-test`, killed at the
+default 60 s (limits below).
 *Then 14f `3610d2fa` and 14h `e3e5328f` (2026-12-20), each with `main` at `08d0a4d1` (14g
 merged):* only the `Makefile`'s lists, a comment of `repro-test.sh`, `MIN_RUNS` and the docs
 conflicted; 14g was already part of this branch, so nothing outside `docs/` changed. `MIN_RUNS` (393),
@@ -59,6 +56,16 @@ files byte for byte. PASS in the container: the suites of the entry above and
 `sloparc-test` (133 checks). CI on `873de1d0`, the same tree but for `docs/`: `make
 run-tests` passed; both `make check` jobs failed only at `slopcc-debug limited`, with
 `slopcc-libc-math`, `slopcc-libc-repro` and every fuzz suite of the compiler passing.
+*Then `main` at `b841b990` (14a to 14h, 2026-12-20):* PR #212 is now against `main`. Again
+nothing outside `docs/` changed by the merge and every count stays (`main` alone: 392
+runs). *Time limits of `slopcc-libc-test`:* D-191's rule now covers the slopcc build too:
+`slopcc` 120 s (4 x 29.3 s) and `slopcc-debug` 2,670 s (4 x 666.7 s) per run, from the runs
+measured in the D-070 test VM (D-145, README §15); no other limit changed. The new
+`make libc-test-limits` (in `make check`) pins the limits of all six builds and
+`RUN_TIMEOUT`; before the change it failed for exactly the two slopcc builds.
+PASS in the container: the suites of the entries above with the same counts (README §15),
+254 files of `build/slop/` byte-identical, `libc-test-limits` (16 checks). Not run locally:
+`slopcc-libc-test` itself (Rosetta cannot run it) and the full `make check` (CI).
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six
@@ -6683,8 +6690,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   one run took 71.9 s before 14f's review round and 33.2 s after it (GCC `-O0` 14.4 s,
   GCC 6.6 s): the debug allocator's poison check copied each word with a `rep movsb`
   until D-144 choice 15. CI booted it in QEMU in 34 s of the 60 s limit before that
-  change and in 9 s on `c71a9d34`, where the host runs of `libc-test.sh` (60 s per run)
-  passed too.
+  change, in 9 s on `c71a9d34` and in 12 to 30 s since the thread library. The host runs
+  need up to 667 s in the D-070 test VM; their limit is 2,670 s per run since 2026-12-20
+  (D-145), so a hang there is reported late.
 - **Intermittent `getcwd` failures under `qemu-x86_64` in the dev container (D-145
   O3):** three `getcwd` checks of libc-test failed in 2 of 9 local debug-allocator runs
   (one slopcc, one GCC `-O0`) and passed on rerun.
