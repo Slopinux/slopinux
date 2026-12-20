@@ -1,5 +1,5 @@
 # slophello built with the slopcc package (D-219): the C program that shows the compiler
-# package at work. @SHA256@ is filled in by `make slopcc-packages`.
+# package at work. `make slopcc-packages` fills in the source archive's SHA-256 below.
 [package]
 name = "slophello"
 version = "0.1.0"

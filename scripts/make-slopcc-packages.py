@@ -65,6 +65,8 @@ def recipe(out, name, files, lists=None):
     toml = (RECIPES / name / "package.toml.in").read_text()
     top = f"{name}-{version(toml)}"
     source = archive(top, files)
+    if toml.count("@SHA256@") != 1:
+        raise SystemExit(f"{name}/package.toml.in: @SHA256@ is not there once")
     toml = toml.replace("@SHA256@", hashlib.sha256(source).hexdigest())
     if tomllib.loads(toml)["source"]["file"] != f"{top}.tar.gz":
         raise SystemExit(f"{name}: the recipe's source is not {top}.tar.gz")

@@ -1,5 +1,5 @@
-# The slopcc package (D-219, docs/slopcc/README.md section 20). @SHA256@ is filled in by
-# `make slopcc-packages`, which makes the source archive.
+# The slopcc package (D-219, docs/slopcc/README.md section 20). `make slopcc-packages`
+# makes the source archive and fills in its SHA-256 below.
 [package]
 name = "slopcc"
 version = "0.1.0"
