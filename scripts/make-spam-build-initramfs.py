@@ -30,7 +30,9 @@ root = Path(__file__).resolve().parents[1]
 build = Path(os.environ.get("BUILD", root / "build")).resolve()
 if not build.is_relative_to(root / "build"):
     raise SystemExit("BUILD must be inside the repository's build directory")
-slopcc = sys.argv[1:] == ["slopcc-package"]
+if sys.argv[1:] not in ([], ["slopcc-package"]):
+    raise SystemExit(f"usage: make-spam-build-initramfs.py [slopcc-package], not {sys.argv[1:]}")
+slopcc = len(sys.argv) == 2
 image = "slopcc-package" if slopcc else "spam-build"
 work = build / f"rootfs-{image}"
 if work.exists():
