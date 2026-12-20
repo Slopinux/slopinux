@@ -11,3 +11,37 @@ double wide(__int128 a, __int128 b)
 {
     return (double)(~(a ^ b) + a * b);
 }
+
+/* One function for each place whose order no function above or real source shows. */
+float to_float(__int128 a) { return (float)a; }
+long double to_long_double(unsigned __int128 a) { return (long double)a; }
+__int128 from_double(double d) { return (__int128)d; }
+unsigned __int128 from_float(float d) { return (unsigned __int128)d; }
+__int128 sum(__int128 a, __int128 b) { return a + b; }
+__int128 difference(__int128 a, __int128 b) { return a - b; }
+long shifted(long a, int n) { return a << n; }
+int element(int (*row)[4], __int128 i) { return (*row)[i]; }
+
+long double next_argument(int n, ...)
+{
+    __builtin_va_list ap;
+    long double value;
+
+    __builtin_va_start(ap, n);
+    value = __builtin_va_arg(ap, long double);
+    __builtin_va_end(ap);
+    return value;
+}
+
+struct row { int tag; struct item items[3]; };
+long member(struct row *p, int i)
+{
+    return p[2].items[1].value + (&p->items[1])->value + (p + 1)->items[i].value;
+}
+
+int exchange(long *p, long *expected, long value)
+{
+    (void)__atomic_sub_fetch(p, value, __ATOMIC_ACQ_REL);
+    return __atomic_compare_exchange_n(p, expected, value, 0, __ATOMIC_ACQ_REL,
+                                       __ATOMIC_RELAXED);
+}
