@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Self-test of how test_run.py runs programs (docs/slopcc/README.md §10 "Tests").
+"""Self-test of how test_run.py, abi_matrix.py and libc_math.py run programs
+(docs/slopcc/README.md §10 "Tests").
 
 A program that crashes must leave no core file, and one that hangs must be reported as
 timed out, not as a crash or an exit status. Both are checked on small Python programs,
@@ -17,6 +18,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import abi_matrix  # noqa: E402
+import libc_math  # noqa: E402
 import test_run as T  # noqa: E402
 
 PROBLEMS = []
@@ -46,16 +49,18 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
     abort = "import os; os.abort()"
     hang = "import time; time.sleep(60)"
-    with tempfile.TemporaryDirectory() as d:
-        rc, so, _ = T.run([sys.executable, "-c", "import resource as r;"
-                           "print(r.getrlimit(r.RLIMIT_CORE))"], cwd=d)
-        expect(so == b"(0, 0)\n", "a program runs with core-size limit 0", so)
-        rc, _, _ = T.run([sys.executable, "-c", abort], cwd=d)
-        expect(rc == -signal.SIGABRT, "a crash is reported by its signal", rc)
-        expect(os.listdir(d) == [], "a crash leaves no core file", os.listdir(d))
-        rc, _, se = T.run([sys.executable, "-c", hang], cwd=d, timeout=1)
-        expect(rc < -signal.SIGRTMAX and b"timed out after" in se,
-               "a program that hangs is no crash and no exit status", (rc, se))
+    for m in (T, abi_matrix, libc_math):
+        by = m.__name__ + ": "
+        with tempfile.TemporaryDirectory() as d:
+            rc, so, _ = m.run([sys.executable, "-c", "import resource as r;"
+                               "print(r.getrlimit(r.RLIMIT_CORE))"], cwd=d)
+            expect(so == b"(0, 0)\n", by + "a program runs with core-size limit 0", so)
+            rc, _, _ = m.run([sys.executable, "-c", abort], cwd=d)
+            expect(rc == -signal.SIGABRT, by + "a crash is reported by its signal", rc)
+            expect(os.listdir(d) == [], by + "a crash leaves no core file", os.listdir(d))
+            rc, _, se = m.run([sys.executable, "-c", hang], cwd=d, timeout=1)
+            expect(rc < -signal.SIGRTMAX and b"timed out" in se,
+                   by + "a program that hangs is no crash and no exit status", (rc, se))
     text = reported(hang, 1)
     expect("timed out after" in text and "status" not in text,
            "a program that hangs is reported as timed out", repr(text))

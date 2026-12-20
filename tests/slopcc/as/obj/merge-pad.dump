@@ -1,0 +1,42 @@
+section .text PROGBITS AX align=1 entsize=0 size=14
+  0000: 48 8d 05 00 00 00 00 48 8d 05 00 00 00 00
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .rodata.cst8 PROGBITS AM align=1 entsize=8 size=8
+  0000: 01 00 00 00 03 01 00 00
+section .rodata.cst16 PROGBITS AM align=1 entsize=16 size=32
+  0000: 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00
+  0010: 03 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00
+section .rodata.str4.4 PROGBITS AMS align=4 entsize=4 size=12
+  0000: 41 00 00 00 00 00 00 00 01 00 00 00
+section .rodata.str1.1 PROGBITS AMS align=1 entsize=1 size=1
+  0000: 01
+section entry12 PROGBITS AM align=1 entsize=12 size=4
+  0000: 01 00 00 00
+section entry3 PROGBITS AM align=1 entsize=3 size=1
+  0000: 01
+section entry24 PROGBITS AM align=2 entsize=24 size=8
+  0000: 01 00 00 00 00 00 00 00
+section full PROGBITS AM align=1 entsize=8 size=8
+  0000: 01 00 00 00 00 00 00 00
+section empty PROGBITS AM align=1 entsize=8 size=0
+section written PROGBITS AWM align=1 entsize=8 size=8
+  0000: 01 00 00 00 00 00 00 00
+section code PROGBITS AXM align=1 entsize=8 size=8
+  0000: 90 0f 1f 80 00 00 00 00
+section code2 PROGBITS AXM align=1 entsize=8 size=8
+  0000: 01 90 66 0f 1f 44 00 00
+section code3 PROGBITS AXM align=1 entsize=16 size=16
+  0000: eb 01 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section zero NOBITS AM align=1 entsize=8 size=8
+section .comment PROGBITS MS align=1 entsize=1 size=2
+  0000: 63 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: a8 LOCAL NOTYPE .rodata.cst8 value=0x4 size=0
+symbol 2: last LOCAL NOTYPE .rodata.cst8 value=0x5 size=0
+first global: 3
+.rela.text 0x3 R_X86_64_PC32 a8-4
+.rela.text 0xa R_X86_64_PC32 last-4

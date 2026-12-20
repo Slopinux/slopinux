@@ -1,0 +1,27 @@
+section .text PROGBITS AX align=1 entsize=0 size=57
+  0000: e8 21 00 00 00 e8 20 00 00 00 8b 05 16 00 00 00
+  0010: 48 c7 c0 00 00 00 00 8b 05 00 00 00 00 e8 05 00
+  0020: 00 00 eb 02 74 01 c3 c3 e8 f9 ff ff ff 00 00 00
+  0030: 00 00 00 00 00 f1 ff ff ff
+section .data PROGBITS AW align=1 entsize=0 size=16
+  0000: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: [section .text] LOCAL SECTION .text value=0x0 size=0
+symbol 2: [section .data] LOCAL SECTION .data value=0x0 size=0
+symbol 3: al LOCAL NOTYPE .text value=0x26 size=0
+symbol 4: alw LOCAL NOTYPE .text value=0x27 size=0
+symbol 5: al4 LOCAL NOTYPE .text value=0x2a size=0
+symbol 6: ald LOCAL NOTYPE .data value=0x0 size=0
+symbol 7: g GLOBAL NOTYPE .text value=0x26 size=0
+symbol 8: w WEAK NOTYPE .text value=0x27 size=0
+symbol 9: gd GLOBAL NOTYPE .data value=0x0 size=0
+first global: 7
+.rela.data 0x0 R_X86_64_64 [section .text]+38
+.rela.data 0x8 R_X86_64_64 [section .data]+0
+.rela.text 0x13 R_X86_64_32S [section .text]+38
+.rela.text 0x19 R_X86_64_PC32 [section .data]-4
+.rela.text 0x2d R_X86_64_64 [section .text]+38
