@@ -19,11 +19,20 @@ must be the same text at the same place.
 
 asm(before, after): the same for the assembly text: every line that is no instruction of
 a function (symbols, sections, data, labels of an __asm__ outside a function) is the same
-in the same order, and each block that is left has the same locked instructions and traps,
-in order.
+in the same order. In each block that is left, the locked instructions (`lock ...`,
+`xchg`), traps (`ud2`) and fences (`*fence`) are the same in the same order, with the same
+mnemonic and non-memory operands, and the same memory operand but for register names and
+frame offsets (allocation and frame compaction move those). Plain `mov` instructions that
+load from or store to memory outside the frame are compared by mnemonic, direction and
+memory operand (registers in memory operands and frame offsets ignored): every store is
+kept exactly, in order, and every load that is left appears in the same order with the
+same mnemonic and memory operand (a dead plain load may go). Moves to and from frame slots
+themselves are not compared here; ir() checks every volatile or ordered access and the
+promotion of locals.
 """
 
 import re
+import sys
 
 KEPT = re.compile(
     r"^(?:v\d+:\w+ = )?(?:(?:load|store)\.\d+[sz]?(?: volatile)?(?: \w+)? \[|store\.|xchg\.|"
@@ -111,7 +120,88 @@ def ir(before, after):
 
 INSTRUCTION = re.compile(r"^\t[a-z]")
 LABEL = re.compile(r"^(\.LB\d+):$")
-LOCKED = re.compile(r"^\t(lock \w+|xchg\w|ud2|\w*fence)\b")
+SPECIAL = re.compile(r"^\t(lock \w+|xchg\w+|ud2|\w*fence)\b(.*)$")
+MOV = re.compile(r"^\t(mov(?:[bwlq]|sbl|zbl|swl|zwl|slq|absq))\t(.*)$")
+
+# General-purpose registers by width, so that allocation changing %rcx to %r10 (or %eax
+# to %r8d) is ignored while a width change is not.
+REGS = {}
+for _names, _class in (
+        (["%rax", "%rbx", "%rcx", "%rdx", "%rsi", "%rdi", "%rbp", "%rsp"] +
+         ["%%r%d" % i for i in range(8, 16)], "R64"),
+        (["%eax", "%ebx", "%ecx", "%edx", "%esi", "%edi", "%ebp", "%esp"] +
+         ["%%r%dd" % i for i in range(8, 16)], "R32"),
+        (["%ax", "%bx", "%cx", "%dx", "%si", "%di", "%bp", "%sp"] +
+         ["%%r%dw" % i for i in range(8, 16)], "R16"),
+        (["%al", "%bl", "%cl", "%dl", "%sil", "%dil", "%bpl", "%spl"] +
+         ["%%r%db" % i for i in range(8, 16)], "R8")):
+    for _name in _names:
+        REGS[_name] = _class
+REG = re.compile("|".join(sorted(map(re.escape, REGS), key=len, reverse=True)))
+FRAME = re.compile(r"-?\d*\(%(rbp|rsp)\)")
+
+
+def normalize_regs(text):
+    return REG.sub(lambda m: "$" + REGS[m.group(0)], text)
+
+
+def normalize_mem(op):
+    """A memory operand with register names and frame slot offsets canonically named."""
+    op = FRAME.sub(lambda m: "N(%s)" % m.group(1), op)
+    return normalize_regs(op)
+
+
+def split_operands(text):
+    depth, parts, cur = 0, [], ""
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur.strip())
+    return parts
+
+
+def is_memory(op):
+    return not op.startswith("$") and ("(" in op or op.startswith("%fs:") or "@tpoff" in op)
+
+
+def mov_token(line):
+    """('load' or 'store', canonical instruction) for a mov to/from non-frame memory."""
+    m = MOV.match(line)
+    if not m:
+        return None
+    mn, rest = m.group(1), m.group(2)
+    parts = split_operands(rest)
+    if len(parts) != 2 or not (is_memory(parts[0]) or is_memory(parts[1])):
+        return None
+    idx = 0 if is_memory(parts[0]) else 1
+    if "%rbp" in parts[idx] or "%rsp" in parts[idx]:
+        return None  # a frame slot; promotion and allocation move or remove these
+    return ("load" if idx == 0 else "store", "%s %s" % (mn, normalize_mem(parts[idx])))
+
+
+def special_token(line):
+    """('special', canonical instruction) for a locked instruction, trap or fence."""
+    m = SPECIAL.match(line)
+    if not m:
+        return None
+    op, rest = m.group(1), m.group(2)
+    if not rest:
+        return ("special", op)
+    parts = split_operands(rest.lstrip("\t"))
+    shown = [normalize_mem(p) if is_memory(p) else p for p in parts]
+    return ("special", "%s\t%s" % (op, ", ".join(shown)))
+
+
+def asm_token(line):
+    return mov_token(line) or special_token(line)
 
 
 def asm_blocks(text):
@@ -121,12 +211,20 @@ def asm_blocks(text):
         if m:
             cur = blocks.setdefault(m.group(1), [])
         elif INSTRUCTION.match(line):
-            k = LOCKED.match(line)
-            if k and cur is not None:
-                cur.append(k.group(1))
+            t = asm_token(line)
+            if t and cur is not None:
+                cur.append(t)
         else:
             outside.append(line)
+            if cur is not None and (line.startswith("\t.") or
+                                    (line.endswith(":") and not line.startswith("\t"))):
+                cur = None
     return outside, blocks
+
+
+def is_subsequence(need, have):
+    it = iter(have)
+    return all(any(x == y for y in it) for x in need)
 
 
 def asm(before, after):
@@ -138,7 +236,92 @@ def asm(before, after):
         problems.append("the lines that are no instructions changed: %s" %
                         (diff or "%d and %d lines" % (len(out0), len(out1))))
     for label, got in b1.items():
-        want = b0.get(label, ["no such block"])
-        if want != got:
-            problems.append("%s: %s became %s" % (label, want, got))
+        if label not in b0:
+            problems.append("%s: a new block became %s" % (label, got))
+            continue
+        want = b0[label]
+        for kind, what in (("special", "locked instructions, traps and fences"),
+                           ("store", "stores to memory")):
+            w = [t for k, t in want if k == kind]
+            g = [t for k, t in got if k == kind]
+            if w != g:
+                problems.append("%s: the %s changed:\n  before: %s\n  after:  %s" %
+                                (label, what, w, g))
+        wl = [t for k, t in want if k == "load"]
+        gl = [t for k, t in got if k == "load"]
+        if not is_subsequence(gl, wl):
+            problems.append("%s: the memory loads changed (a load may go only when it "
+                            "is dead):\n  before: %s\n  after:  %s" % (label, wl, gl))
     return problems
+
+
+def selftest():
+    """Checks asm() on small texts; (problems, number of cases)."""
+    def text(body):
+        body = body + "\n" if body else ""
+        return ("\t.text\n\t.globl\tf\n\t.type\tf, @function\nf:\n"
+                "\tpushq\t%rbp\n\tmovq\t%rsp, %rbp\n.LB0:\n" + body +
+                "\tret\n\t.size\tf, .-f\n")
+
+    # (name, before body, after body, must be reported)
+    cases = [
+        ("unchanged", "\tmovl\tg(%rip), %eax\n\tlock xaddl\t%eax, (%rcx)",
+         "\tmovl\tg(%rip), %eax\n\tlock xaddl\t%eax, (%rcx)", False),
+        ("allocated address register", "\tlock xaddl\t%eax, (%rcx)",
+         "\tlock xaddl\t%eax, (%r10)", False),
+        ("allocated load destination", "\tmovl\tg(%rip), %eax",
+         "\tmovl\tg(%rip), %r8d", False),
+        ("folded store source", "\tmovl\t%eax, g(%rip)",
+         "\tmovl\t$1, g(%rip)", False),
+        ("moved frame slot offset", "\txchgl\t%eax, -8(%rbp)",
+         "\txchgl\t%eax, -4(%rbp)", False),
+        ("locked source operand changed", "\tlock xaddl\t%eax, (%rcx)",
+         "\tlock xaddl\t%ecx, (%rcx)", True),
+        ("locked memory displacement changed", "\tlock xaddl\t%eax, (%rcx)",
+         "\tlock xaddl\t%eax, 4(%rcx)", True),
+        ("locked memory symbol changed", "\txchgl\t%eax, g(%rip)",
+         "\txchgl\t%eax, h(%rip)", True),
+        ("locked mnemonic changed", "\tlock cmpxchgl\t%edx, (%rcx)",
+         "\tlock cmpxchgq\t%rdx, (%rcx)", True),
+        ("trap removed", "\tud2", "", True),
+        ("fence mnemonic changed", "\tmfence", "\tlfence", True),
+        ("store mnemonic changed", "\tmovl\t%eax, g(%rip)",
+         "\tmovq\t%rax, g(%rip)", True),
+        ("store memory operand changed", "\tmovl\t%eax, g(%rip)",
+         "\tmovl\t%eax, h(%rip)", True),
+        ("store split into two", "\tmovq\t%rax, (%rcx)",
+         "\tmovl\t%eax, (%rcx)\n\tmovl\t$0, 4(%rcx)", True),
+        ("store removed", "\tmovl\t%eax, g(%rip)", "", True),
+        ("load mnemonic changed", "\tmovzbl\tg(%rip), %eax",
+         "\tmovsbl\tg(%rip), %eax", True),
+        ("load memory operand changed", "\tmovl\tg(%rip), %eax",
+         "\tmovl\th(%rip), %eax", True),
+        ("loads reordered", "\tmovl\tg(%rip), %eax\n\tmovl\th(%rip), %ecx",
+         "\tmovl\th(%rip), %ecx\n\tmovl\tg(%rip), %eax", True),
+        ("dead load removed", "\tmovl\tg(%rip), %eax\n\tmovl\th(%rip), %ecx",
+         "\tmovl\tg(%rip), %eax", False),
+        ("load duplicated", "\tmovl\tg(%rip), %eax",
+         "\tmovl\tg(%rip), %eax\n\tmovl\tg(%rip), %ecx", True),
+    ]
+    problems = []
+    for name, before, after, bad in cases:
+        found = asm(text(before), text(after))
+        if bool(found) != bad:
+            problems.append("%s: %s, got %s" %
+                            (name, "expected a problem" if bad else "expected none",
+                             found or "none"))
+    before = text("\tmovl\t%eax, g(%rip)")
+    found = asm(before, before.replace("\t.globl\tf", "\t.globl\tg"))
+    if not found:
+        problems.append("a line outside functions changed: expected a problem")
+    return problems, len(cases) + 1
+
+
+if __name__ == "__main__":
+    problem_list, n = selftest()
+    for p in problem_list:
+        print("slopcc-optkeep-selftest: FAIL: " + p)
+    if problem_list:
+        print("slopcc-optkeep-selftest: FAIL (%d of %d cases)" % (len(problem_list), n))
+        sys.exit(1)
+    print("slopcc-optkeep-selftest: PASS (%d cases)" % n)
