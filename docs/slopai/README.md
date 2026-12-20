@@ -42,7 +42,7 @@ answer limit. The terminal may impose a shorter line limit. `chat` and
 Use `chat` to avoid putting questions in shell history. Check the provider's
 model-specific retention and allowance terms.
 
-## Local tools (0.2.0)
+## Local tools (0.3.0)
 
 Start in the directory you want to work in and choose a Go model with
 function calling:
@@ -52,12 +52,25 @@ slopai agent kimi-k3
 ```
 
 For example, ask: `List this directory, read README.md and summarize the build steps.`
-Only structured `read_file` and `shell` requests are actionable. SlopAI
+Only structured `read_file` and `shell` requests are actionable. By default SlopAI
 shows the path or exact command and asks `Execute locally? [yes/no]`.
 Only `yes` runs it. Review the escaped result and answer `Send this result
 to Go? [yes/no]`. Declining sends a refusal instead of the contents. It
 does not undo a command. Approved results remain in the conversation until
 eviction, `/new` or `/quit`. Each tool round uses another Go request.
+
+To automatically execute calls and send their results for this process:
+
+```sh
+slopai agent kimi-k3 --yolo
+```
+
+`slopai --yolo agent kimi-k3` also works. The startup banner shows the UID.
+Commands, file paths and results stay visible. `/new` resets history but
+keeps this mode; exit and restart without the flag to restore confirmations.
+In the demo this gives the model root shell access in the guest. The content
+of files and shell output can go to Go without review. The API key is still
+required; `--key-file` avoids typing it at startup.
 
 - `read_file` accepts a relative path to a single-link regular UTF-8 file
   under the current directory, without symlinks or `..`, up to 16 KiB.
@@ -68,8 +81,10 @@ eviction, `/new` or `/quit`. Each tool round uses another Go request.
   minimal `PATH` and `TERM`, no terminal input, a 15-second deadline and
   a 16 KiB combined stdout/stderr limit. The client stops the shell process
   group on timeout or excess output; avoid background jobs.
-- Up to six calls per prompt. Tool arguments are limited to 2048 bytes on
-  one line. The agent requires an interactive terminal for approvals.
+- Both modes allow 32 calls per prompt. Tool arguments are limited to 2048
+  bytes on one line. At 32 calls, a batch larger than the remaining budget,
+  or 256 KiB of current-turn context, SlopAI requests a final answer without
+  tools and returns to `you>`. The next prompt has a fresh budget.
 
 ## Package and tests
 

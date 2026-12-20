@@ -409,6 +409,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   401 and removal against a local provider. Agent scenarios exercise real
   guest shell redirection, reading the result, refusing an overwrite, withholding
   output, rejecting parent traversal, output and time limits and recovery.
+  The default agent goes past the former six-call cap; `--yolo` executes
+  and reports 32 calls without approval prompts, then gets a summary
+  without tools and continues in the same process.
   `make run-live-slopai` separately
   fetches the public Go catalog in QEMU without credentials.
 - `make opencode-test` (part of `make check`) — host-only usage, input bounds

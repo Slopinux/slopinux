@@ -50,10 +50,17 @@ fn models(ca: &str) -> Result<()> {
     }
 }
 
-const HELP: &str = "slopai 0.2.0 | OpenCode Go coding assistant
-slopai [--ca PEM] [--key-file FILE] models | chat MODEL | agent MODEL | ask MODEL \"prompt\"
-Agent: confirm local reads and shell commands, then review results before sending.
+const HELP: &str = "slopai 0.3.0 | OpenCode Go coding assistant
+slopai [--ca PEM] [--key-file FILE] models | chat MODEL | agent MODEL [--yolo] | ask MODEL \"prompt\"
+Agent: up to 32 tool calls per prompt. --yolo automatically executes and shares results.
 Chat: /new clears context, /quit exits. The API key is requested with echo off.";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Chat,
+    Confirm,
+    Yolo,
+}
 
 fn message(json: &Json) -> Result<&Json> {
     json.get("choices")
@@ -78,18 +85,26 @@ fn answer(msg: &Json) -> Result<String> {
         .collect())
 }
 
-fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>, tools: bool) -> Result<()> {
+fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>, mode: Mode) -> Result<()> {
     if !valid_model(model) {
         return Err("invalid model id; see slopai models");
     }
-    if tools {
-        input::require_terminal()?;
-        errln!(
-            "Agent: local commands run as uid {} and can change files. Only 'yes' approves.",
+    let tools = mode != Mode::Chat;
+    match mode {
+        Mode::Yolo => errln!(
+            "YOLO: automatically running tools as uid {} and sending results to Go.",
             fs::uid()
-        )
-        .map_err(|_| "output failed")?;
+        ),
+        Mode::Confirm => {
+            input::require_terminal()?;
+            errln!(
+                "Agent: local commands run as uid {} and can change files. Only 'yes' approves.",
+                fs::uid()
+            )
+        }
+        Mode::Chat => Ok(()),
     }
+    .map_err(|_| "output failed")?;
     let key = input::key(path)?;
     let token = str::from_utf8(&key.0).map_err(|_| "invalid key")?;
     let mut session = fs::random_name("slopai-").map_err(|_| "no randomness")?;
@@ -120,11 +135,8 @@ fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>, tools: bo
         let mut turn = String::from(",{\"role\":\"user\",\"content\":");
         json::write_string(&mut turn, prompt);
         turn.push('}');
-        let mut prefix = format!("{{\"model\":\"{model}\",\"stream\":false");
-        if tools {
-            prefix.push_str(agent::TOOLS);
-        }
-        prefix.push_str(",\"messages\":[{\"role\":\"system\",\"content\":");
+        let user_len = turn.len();
+        let mut prefix = String::from("{\"role\":\"system\",\"content\":");
         json::write_string(
             &mut prefix,
             if tools {
@@ -137,23 +149,54 @@ fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>, tools: bo
         for pair in &turns {
             prefix.push_str(pair);
         }
-        let mut remaining = 6;
+        let mut remaining = agent::MAX_CALLS;
         let reply = loop {
-            if turn.len() > 256 * 1024 {
-                return Err("tool context exceeds 256 KiB");
-            }
-            let body = format!("{prefix}{turn}]}}");
+            let final_round = tools && (remaining == 0 || turn.len() >= 256 * 1024);
+            let schema = if tools && !final_round {
+                agent::TOOLS
+            } else {
+                ""
+            };
+            let finish = if final_round {
+                errln!("Tool limit reached. Requesting a final answer.")
+                    .map_err(|_| "output failed")?;
+                r#",{"role":"user","content":"Tool budget exhausted. In the language of my original question, summarize the results and any unfinished work without calling tools."}"#
+            } else {
+                ""
+            };
+            let body = format!("{{\"model\":\"{model}\",\"stream\":false{schema},\"messages\":[{prefix}{turn}{finish}]}}");
             let request = input::Secret(https::request(token, &session, &body));
-            let json =
-                json::parse(&https::exchange(ca, &request.0)?).map_err(|_| "invalid reply JSON")?;
+            let response = https::exchange(ca, &request.0)
+                .and_then(|bytes| json::parse(&bytes).map_err(|_| "invalid reply JSON"));
+            if final_round {
+                match response
+                    .as_ref()
+                    .map_err(|e| *e)
+                    .and_then(message)
+                    .and_then(answer)
+                {
+                    Ok(summary) => break summary,
+                    Err(e) => {
+                        errln!("slopai: final answer unavailable: {e}")
+                            .map_err(|_| "output failed")?;
+                        break String::from(
+                            "Tool limit reached. Send another message to continue.",
+                        );
+                    }
+                }
+            }
+            let json = response?;
             let msg = message(&json)?;
-            if tools
-                && msg
-                    .get("tool_calls")
-                    .and_then(Json::as_array)
-                    .is_some_and(|a| !a.is_empty())
-            {
-                agent::step(msg, &mut turn, token, &mut remaining)?;
+            let calls = msg
+                .get("tool_calls")
+                .and_then(Json::as_array)
+                .unwrap_or_default();
+            if tools && !calls.is_empty() {
+                // Never execute part of a batch that does not fit the remaining budget.
+                if calls.len() <= remaining {
+                    agent::step(msg, calls, &mut turn, token, mode == Mode::Yolo)?;
+                }
+                remaining = remaining.saturating_sub(calls.len());
                 continue;
             }
             break answer(msg)?;
@@ -161,6 +204,9 @@ fn chat(ca: &str, path: Option<&str>, model: &str, once: Option<&str>, tools: bo
         outln!("{}", reply).map_err(|_| "output failed")?;
         if once.is_some() {
             return Ok(());
+        }
+        if turn.len() + reply.len() > 120 * 1024 {
+            turn.truncate(user_len);
         }
         turn.push_str(",{\"role\":\"assistant\",\"content\":");
         json::write_string(&mut turn, &reply);
@@ -180,8 +226,14 @@ fn run(args: sloplibc::args::Args) -> Result<()> {
     let mut args = words.as_slice();
     let mut ca = "/etc/slopai.pem";
     let mut file = None;
+    let mut yolo = false;
     while let [flag, path, rest @ ..] = args {
         match *flag {
+            "--yolo" if !yolo => {
+                yolo = true;
+                args = &args[1..];
+                continue;
+            }
             "--ca" => ca = path,
             "--key-file" => file = Some(*path),
             _ => break,
@@ -190,10 +242,21 @@ fn run(args: sloplibc::args::Args) -> Result<()> {
     }
     match args {
         [] | ["--help"] => outln!("{}", HELP).map_err(|_| "output failed"),
+        ["agent", "--yolo"] | ["agent", "--yolo", "--yolo"] => Err("--yolo requires agent MODEL"),
+        ["agent", model] => chat(
+            ca,
+            file,
+            model,
+            None,
+            if yolo { Mode::Yolo } else { Mode::Confirm },
+        ),
+        ["agent", model, "--yolo"] | ["agent", "--yolo", model] if !yolo => {
+            chat(ca, file, model, None, Mode::Yolo)
+        }
+        _ if yolo => Err("--yolo requires agent MODEL"),
         ["models"] => models(ca),
-        ["ask", model, prompt] => chat(ca, file, model, Some(prompt), false),
-        ["chat", model] => chat(ca, file, model, None, false),
-        ["agent", model] => chat(ca, file, model, None, true),
+        ["ask", model, prompt] => chat(ca, file, model, Some(prompt), Mode::Chat),
+        ["chat", model] => chat(ca, file, model, None, Mode::Chat),
         _ => Err(HELP),
     }
 }

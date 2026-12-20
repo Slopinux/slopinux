@@ -15,6 +15,7 @@ STEPS = [
     ("shell", {"command": "echo private"}, "User withheld tool output."),
     ("read_file", {"path": "../ai-test.txt"}, "Tool error: only relative paths without .. are accepted"),
     ("read_file", {"path": "ai-test.txt"}, "created\n"),
+    ("shell", {"command": "echo seventh"}, "exit 0\nseventh\n"),
 ]
 LIMITS = [
     ("shell", {"command": "cat /dev/zero"}, "Tool error: shell output exceeds 16 KiB"),
@@ -54,16 +55,38 @@ class Handler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length", "0"))
         if not (self.path == "/inference/go/openai/v1/chat/completions"
                 and self.headers.get("Authorization") == "Bearer dummy-token"
-                and self.headers.get("User-Agent") == "slopai/0.2.0"
+                and self.headers.get("User-Agent") == "slopai/0.3.0"
                 and re.fullmatch("slopai-[a-f0-9]{32}", session)
-                and 0 < size < 8192):
+                and 0 < size < 32768):
             return self.send_error(400)
         data = json.loads(self.rfile.read(size))
         if data.get("model") != "fixture-chat" or data.get("stream") is not False:
             return self.send_error(400)
         messages = data["messages"][1:]
         first = {"role": "user", "content": 'Explain "C"'}
-        if messages[0]["content"] in ("Tools", "Limits"):
+        if messages[-1] == {"role": "user", "content": "Again"}:
+            if not data.get("tools") or messages[-2:] != [
+                {"role": "assistant", "content": "budget summary"},
+                {"role": "user", "content": "Again"},
+            ]:
+                return self.send_error(400)
+            text = "still running"
+        elif messages[0]["content"] == "Automatic":
+            results = [m for m in messages if m["role"] == "tool"]
+            for i, result in enumerate(results):
+                if result != {"role": "tool", "tool_call_id": f"call_{i}",
+                              "content": "exit 0\nready\n" if i == 0 else "created\n"}:
+                    return self.send_error(400)
+            if len(results) < 32:
+                if not data.get("tools"):
+                    return self.send_error(400)
+                step = tool_message(STEPS, 0 if not results else 1)
+                step["tool_calls"][0]["id"] = f"call_{len(results)}"
+                return self.reply({"choices": [{"message": step}]})
+            if len(results) != 32 or "tools" in data:
+                return self.send_error(400)
+            text = "budget summary"
+        elif messages[0]["content"] in ("Tools", "Limits"):
             tools = data.get("tools", [])
             if {t["function"]["name"] for t in tools} != {"read_file", "shell"}:
                 return self.send_error(400)
@@ -122,7 +145,7 @@ def fixture(stage, etc):
             # A socket chardev would reuse one closed connection after the first request.
             yield (",restrict=on,guestfwd=tcp:10.0.2.100:443-cmd:"
                    f"python3 -B slopai/tests/forward.py {http.server_port}")
-            if http.posts != 6 + len(STEPS) + len(LIMITS):
+            if http.posts != 6 + len(STEPS) + len(LIMITS) + 34:
                 raise RuntimeError(f"unexpected number of POSTs: {http.posts}")
         finally:
             http.shutdown()

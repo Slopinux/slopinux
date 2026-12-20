@@ -195,8 +195,24 @@ one and mark the old one `Superseded by D-NNN`.
 | D-220 | Experimental OpenCode serial client as an optional SPAM package | project (this file) |
 | D-221 | Native slopai coding chat over OpenCode Go HTTPS | project (this file) |
 | D-222 | Opt-in SlopAI file and shell calls with separate result sharing | project (this file) |
+| D-223 | SlopAI automatic agent mode and per-prompt tool budget | project (this file) |
 
 ---
+
+## D-223 — SlopAI automatic agent mode and per-prompt tool budget
+
+- **Date:** 2026-12-20 · **Status:** implemented, owner request. Amends D-222.
+- **Choice:** `--yolo` on `agent` explicitly authorizes both local execution
+  and result sharing for that process. There is no stored setting or
+  model-controlled switch. The default still requires both approvals. The
+  local UID, calls and results remain visible, and the same argument checks,
+  API key guard and shell limits apply. Automatic commands have the caller's
+  privileges, including root in the VM demo, and can disclose data.
+- **Budget:** six calls cut off ordinary discovery and terminated the chat.
+  Allow 32 per prompt and request a final text answer with tools removed
+  on exhaustion. Never partially execute an over-budget batch. Keep the
+  session open even when the final answer fails. Drop large tool transcripts
+  from subsequent turns in preference to losing the question and summary.
 
 ## D-222 — Opt-in SlopAI file and shell calls with separate result sharing
 

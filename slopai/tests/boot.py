@@ -27,6 +27,8 @@ def exercise(vm, live):
             if not chunk:
                 raise RuntimeError(out[-500:])
             out.extend(chunk)
+            if until != b"slopsh$ " and b"slopsh$ " in out:
+                raise RuntimeError(out[-500:])
         if expect not in out or b"dummy-token" in out:
             raise RuntimeError(out[-500:])
         if line:
@@ -69,6 +71,8 @@ def exercise(vm, live):
         command("yes", share, b"only relative paths")
         command("yes", execute, b"[local read_file] ai-test.txt")
         command("yes", share, b"created")
+        command("yes", execute, b"echo seventh")
+        command("yes", share, b"seventh")
         command("yes", b"you> ", b"agent finished")
         command("/new", b"you> ")
         command("Limits", execute, b"cat /dev/zero")
@@ -78,6 +82,13 @@ def exercise(vm, live):
         command("yes", execute, b"echo recovered")
         command("yes", share, b"exit 7")
         command("yes", b"you> ", b"agent finished")
+        command("/quit")
+        command("slopai agent fixture-chat --yolo", b"(hidden): ", b"YOLO")
+        command("dummy-token", b"you> ")
+        output = command("Automatic", b"you> ", b"budget summary")
+        if b"[yes/no]" in output or output.count(b"[local result]") != 32:
+            raise RuntimeError("unexpected tool count or approval prompt")
+        command("Again", b"you> ", b"still running")
         command("/quit")
     command("spam remove slopai", expect=b"remove slopai complete")
     vm.stdin.write(b"slopctl poweroff\n")
