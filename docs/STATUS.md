@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #374: restore the short-form `HTTP 404` expiry assertion (2026-12-20, branch
+`fix/374-http-404`).** `answered_status()` in `tests/spam/httpfixture.py` now also
+matches the stale short detail `HTTP 404` beside SPAM's two current wordings, still
+ignoring ports and paths such as `127.0.0.1:40469` and `/404/`. `messages()` in
+`scripts/tests/spam-http-repo-servers.py` restores the short-form expiry case and an
+expiry behind a `/404/` path beside the existing longer wording; `httpfixture-test.py`
+adds the short-form, expiry-path and `/404/` negative cases. `make httpfixture-test`
+FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
+spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
+Not run: `make check`, `make run-tests`, QEMU suites.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
@@ -2312,7 +2323,8 @@ anywhere in a message that carries the server's random port, and failed in CI on
 `127.0.0.1:40487`; `spam-build-test.py` had the same bare test the other way round (a
 port with 404 in it could pass it). Both now use `answered_status()` in
 `tests/spam/httpfixture.py`, which matches SPAM's two wordings ("server answered 404",
-"the server answered HTTP status 404"), unit-tested by the new `make httpfixture-test`
+"the server answered HTTP status 404") and, since #374, the stale short detail "HTTP 404",
+unit-tested by the new `make httpfixture-test`
 (in `make check`), which also fails if any Python test under `scripts/tests/` or
 `tests/` looks for a bare registered HTTP status code as a substring (`"404" in`). (2) `out[below(n)] ^= (uint8_t)(1 + below(255))` in the slopnet and
 resolver fuzz tests, and the same shape in `gfx-test.c`'s PPM fuzz, left the order of
