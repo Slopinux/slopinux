@@ -1,3 +1,11 @@
+### alignas-neutral
+_Alignas(0) extern int x;
+_Alignas(8) int x;
+extern int x;
+_Alignas(8) extern int x;
+_Alignas(8) extern int y;
+_Alignas(0) extern int y;
+int y;
 ### generic-unselected-lvalues
 struct S { unsigned x:3; } s;
 void f(void) { register int r; int i;

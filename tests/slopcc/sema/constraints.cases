@@ -1,3 +1,13 @@
+### alignas-later-conflict
+extern int x;
+_Alignas(8) extern int x;
+_Alignas(16) int x;
+_Alignas(16) extern int y;
+extern int y;
+_Alignas(8) int y;
+>>>
+FILE:3: error: 'x' redeclared with a different alignment (C17 6.7.5p7)
+FILE:6: error: 'y' redeclared with a different alignment (C17 6.7.5p7)
 ### generic-lvalue-constraints
 struct S { unsigned x:3; } s;
 #define PICK(a) _Generic(0, int: _Generic(0, int: a))
