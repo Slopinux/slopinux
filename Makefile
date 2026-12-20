@@ -3970,6 +3970,7 @@ $(SLOPB_ACCOUNT_AUDITS): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: $(SLOPB_STAMP) scr
 	@echo "slopcc-libc: $*: audited, no test hooks"
 
 slopcc-libc: $(SLOPB_STAMP) $(SLOPB_AUDITS)
+	@$(SLOPB_VERIFY)
 
 # libc-test of the slopcc build on the host, as libc-test-run runs the GCC build's.
 slopcc-libc-test: $(SLOPB_AUDITS)
@@ -3995,6 +3996,7 @@ slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIB
 slopcc-build-check-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
                          $(BUILD)/.audit-sloparc
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/slopcc_build_check_test.py
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" $(PYTHON) tests/slopcc/slopcc_libc_target_test.py
 
 # The comparison against pairs of small builds that differ in one property each (14i).
 slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \

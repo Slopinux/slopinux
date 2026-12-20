@@ -2,6 +2,22 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #389: `make slopcc-libc` verifies its build (branch
+`fix/389-slopcc-libc-verify`, 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).**
+`slopcc-libc` now runs `@$(SLOPB_VERIFY)` in its own recipe (elsewhere a missing or
+changed output with current stamps made make print "Nothing to be done" and exit 0).
+New `tests/slopcc/slopcc_libc_target_test.py`, run by `slopcc-build-check-test`, sets up
+a stand-in verified build with current stamps and runs the real public target: a removed
+`libsloplibc.a` and a changed `bin/libc-test` must fail with the verifier's message; after
+restoring them the target must succeed and leave a tree `slopcc-build.py verify` accepts.
+*Regression evidence:* before the Makefile fix the test failed both cases (`make
+slopcc-libc` exited 0 with "Nothing to be done for 'slopcc-libc'"); after it,
+`python3 tests/slopcc/slopcc_libc_target_test.py` PASS (3 checks), also PASS with
+`SLOPB_OPT=-O1`, `SLOPB_TOOLS=/no/such` and `MAKEFLAGS='-j2 --jobserver-auth=3,4'` in the
+environment; `python3 -m py_compile` PASS. *Not run:* `make slopcc-build-check-test`
+(needs built slopcc tools), the full `make slopcc-libc` build, `make check` and
+`make run-tests`; no DECISIONS entry was needed.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
