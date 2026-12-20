@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**#338 integration with #217 (2026-12-20).** Apply the per-build hash and
+stop limits to the full-pipe regression and all stop stages. The limit
+probe now distinguishes the diagnostic helper from lock holders and models
+the prompt stop. `component-limits-test` failed four cases before adaptation
+and passed all 74 afterwards. The image and suite-order checks passed (41 suites).
+
 **PR #338 review (2026-12-20, D-196).** `passwd` captures transaction
 errors, including account and shadow lookup details, then unlocks and wipes
 hashes before writing to stderr. With the changed-hash diagnostic blocked

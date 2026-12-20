@@ -78,7 +78,14 @@ spec.loader.exec_module(suite)
 STUBS = """
 timeout() { echo "timeout $1" >>"$LIMITS_SEEN"; }
 sleep() { echo "poll ${tries:-0}" >>"$LIMITS_SEEN"; [ -z "${!:-}" ] || wait "$!"; }
-python3() { command sleep 0.2; [ "$#" -ne 5 ] || echo "holder $5" >>"$LIMITS_SEEN"; : >"$3"; }
+python3() {
+    # The blocked-stderr probe takes BIN, ETC and the per-hash limit, not a ready file.
+    case "$2" in */bin/passwd-test) echo "diagnostic $4" >>"$LIMITS_SEEN"; return;; esac
+    command sleep 0.2
+    [ "$#" -ne 5 ] || echo "holder $5" >>"$LIMITS_SEEN"
+    : >"$3"
+}
+kill() { :; }  # the stand-in has already exited; awk models its stopped state
 awk() { echo "$LIMITS_STATE"; }
 grep() { return 1; }
 . "$0"
@@ -160,13 +167,17 @@ def expected(suite, limits, state=""):
         # 0.5 s: the step that must still be waiting when it is stopped.
         return {f"timeout {limits[0]}": 2, "timeout 0.5": 1, f"holder {4 * limits[0]}": 1}
     step, stop = limits
-    if state == "T":    # a third step waits for the passwd that stopped under the lock
-        return {f"timeout {step}": 3, f"holder {4 * step}": 3, "200 polls": 2,
-                f"{20 * step} polls": 1}
-    # 20 polls a second: the two stops under the lock, the prompt after a password check,
-    # and two prompts that come before any computation (10 s in every build).
-    return {f"timeout {step}": 2, f"holder {4 * step}": 3, "200 polls": 2,
-            f"{20 * step} polls": 1, f"{20 * stop} polls": 2}
+    # Three initial prompts, a post-verification prompt and the full-pipe probe.
+    seen = {f"holder {4 * step}": 3, "200 polls": 3, f"{20 * step} polls": 1,
+            f"diagnostic {step}": 1}
+    if state == "T":
+        # Another edit at the prompt, with a busy lock, after staging and after rename.
+        seen[f"timeout {step}"] = 4
+    else:
+        # One prompt stop plus the kill and continue cases at both locked stages.
+        seen[f"timeout {step}"] = 1
+        seen[f"{20 * stop} polls"] = 5
+    return seen
 
 
 def main():
