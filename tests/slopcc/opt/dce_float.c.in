@@ -1,0 +1,15 @@
+/* Floating arithmetic whose result nobody reads is kept: it can raise exception flags
+ * (inexact here: 1/3 + 0.1), which a later read of the status could see. */
+//! ir dead -O1 has = add v[0-9]+, v[0-9]+
+//! ir dead -O1 --opt-passes=dce has = add v[0-9]+, v[0-9]+
+//! asm dead -O1 has \taddsd\t
+void dead(double x)
+{
+    x + 0.1;
+}
+
+int main(void)
+{
+    dead(1.0 / 3.0);
+    return 0;
+}

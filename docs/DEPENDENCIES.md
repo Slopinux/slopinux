@@ -70,15 +70,16 @@ The host compiler below is a separate build dependency.
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
 | GCC | 16.2.1 20260810 | C compiler | yes | yes 2026-12-01 |
-| GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
+| GNU ld | 2.47 (binutils) | Linker; the reference `slopld-diff` and `slopld-test` compare slopld with (D-141) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
+| GNU as | 2.47 (binutils) | Assembler of the GCC build (GCC's driver calls it); the reference `slopas-test` (`SLOPAS_TEST_GAS=1`), `slopas-diff` and `slopas-fuzz` compare slopas with (D-142) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | Python 3.10+ `socket`, `fcntl`, `os.memfd_create`, `concurrent.futures` | Linux host standard library | G8 socketpair lab in `make check` | host tests only | yes 2026-12-17 |
 | `wayland-scanner`, stable `xdg-shell.xml`, host libwayland-client headers and library | installed Linux host tools | optional `make gfx-wayland-test` external client; generated files under `build/` | host test client only, never linked into Slopinux | yes 2026-12-17 |
 | libxcb headers and library | installed Linux host | optional `make gfx-x11-test` external client | host test client only | yes 2026-12-17 |
-| binutils (`as`, `ar`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables | yes | yes 2026-12-01 |
+| binutils (`ar`, `as`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables; slopld and sloparc tests (D-141): `as` assembles the `.s` inputs of `slopld-test`, `ar rcsD` is the byte reference of `sloparc-test` and `ar t`/`nm -s` read its archives back, `readelf` checks `slopld-fuzz` outputs | yes | yes 2026-12-01; tests 2026-12-12 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
-| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
+| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly; `mkdir` is the one program of the slopcc build of sloplibc (`make slopcc-libc`, D-145) besides slopcc, slopas, sloparc and slopld: those five are that build's whole `PATH`, and GNU make and the record script's `sh` run it, started by Python 3 (`scripts/slopcc-build.py`), which also checks and replays it outside that `PATH` | yes | yes 2026-12-01 |
 | OpenSSL `openssl` command (`s_server`, `req`, `x509`, `genpkey`, `version`) | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row below; CI installs the Arch `openssl` package explicitly) | Peer of the TLS 1.3 interoperability suite `make sloptls-loopback-run` and of the HTTPS download suite `make spam-https-run` (Stage 8 #13 part 5, D-119: `s_server -HTTP` servers, and every test certificate); since part 6 (D-120) also the test certificates (`genpkey`, `req`, `x509`) of the HTTPS repository suites `make spam-https-repo-run` and `make run-test-spam-https`, and since Stage 8 #11 was merged with it the `https://` build-dependency case of `make spam-build-run` (generated at test time under `build/test/`, never in an image) (part of `make check`, Stage 8 #13 part 4, D-117): `scripts/tests/sloptls-loopback-test.py` makes test certificates and runs `openssl s_server` on 127.0.0.1; required by `check-env`, the suite fails (never skips) without it; never linked into Slopinux | yes, from Stage 8 #13 part 4 | yes 2026-12-07 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
@@ -87,11 +88,12 @@ The host compiler below is a separate build dependency.
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | Host CA certificates (GTS Root R4 PEM, `FULL_CA_SOURCE`, default `/etc/ssl/certs/GTS_Root_R4.pem`) | Arch `ca-certificates` 20240618-1 / `ca-certificates-mozilla` 3.135-1 | Carries the live SPAM repository's TLS anchor into `full-initramfs`; `scripts/ca-anchor.py` keeps only the certificate with the pinned DER SHA-256 (D-193) | yes, for `full-initramfs` and so `run-tests` | yes 2026-12-18 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
-| GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
+| GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-149) | yes | yes 2026-12-01 |
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081); QMP (`-qmp unix:`) for VGA keys and framebuffer screenshots; optional GTK/SDL display for `make run-vga`/`run-gfx` (D-123, D-126) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347); QMP/`-display none` VGA and framebuffer tests 2026-12-10 |
+| `qemu-x86_64` (QEMU user mode, Arch package `qemu-user`) and its TCG plugin interface | 11.1.4 | Counts the user-space instructions a program executes (Stage 8 #14l, D-151): `scripts/count-insns.sh` runs a command under `qemu-x86_64 -plugin build/tools/qemu-insn-count.so`, the plugin being original Slopinux code (`scripts/qemu-insn-count.c`, a build-time tool compiled by GCC with `-shared -nostdlib`, never in an image); used by `make qemu-insn-count-test` and `make slopcc-opt-gain` (part of `make check`; criterion 12.6). `make qemu-insn-count-check` also compiles the plugin against QEMU's own `qemu-plugin.h` (package `qemu-common`, which includes glib's headers: `glib2`, both installed with qemu-system-x86) to check its declarations. CI installs `qemu-user`; the dev container image `slopinux-dev:qemu-user` has it | yes, from Stage 8 #14l | yes 2026-12-13 (dev container `slopinux-dev:qemu-user`: counts deterministic over repeated runs and fresh containers, docs/slopcc/README.md §18) |
 | rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-099). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-099) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
@@ -104,6 +106,7 @@ Stage 9 was built and tested on an arm64 Mac, not on the host above.
 |---|---|---|---|
 | Docker Desktop | 29.10.1 (Rosetta x86_64 emulation) | Runs the x86_64 `slopinux-dev` container | yes 2026-12-05 |
 | `slopinux-dev` image (Arch Linux x86_64) | GCC 16.2.1 20260810, GNU make 4.4.1, Python 3.14.10, QEMU 11.1.4, kernel package 7.3.6-zen1-2-zen | Compiling, build-side checks and `make run-tests`; a QEMU guest booted from it runs the host suites | yes 2026-12-05 |
+| `slopinux-dev:qemu-user` image | the image above plus `qemu-x86_64` (QEMU user mode) 11.1.4 | Running x86-64 test programs such as libc-test where Rosetta crashes them (Stage 8 #14f, #14i; its known artefacts, seven libc-test checks, are listed in docs/slopcc/README.md §15), and since Stage 8 #14l the instruction counts of `make qemu-insn-count-test` and `make slopcc-opt-gain` (D-151) | yes 2026-12-13 |
 
 The image is defined by `scripts/dev-container/` on the `rust-rewrite` branch (D-047),
 not on `main`.

@@ -1,0 +1,10 @@
+FILE:3: error: symbol size1: .size of a common symbol (not supported)
+FILE:5: error: symbol size2: .size of a common symbol (not supported)
+FILE:8: error: symbol size3: .size of a common symbol (not supported)
+FILE:12: error: symbol .Lc: .size of a common symbol (not supported)
+FILE:14: error: symbol type1: a common symbol can only have the type @object
+FILE:16: error: symbol type2: a common symbol can only have the type @object
+FILE:18: error: symbol type3: a common symbol can only have the type @object
+FILE:21: error: symbol type4: a common symbol can only have the type @object
+FILE:25: error: symbol weak1: a common symbol cannot be weak
+FILE:27: error: symbol weak2: a common symbol cannot be weak

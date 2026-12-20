@@ -1,0 +1,22 @@
+/* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py), compiled
+ * as sloplibc/src/netdb.o, the object for which libc_compare.py's GCC_CALLS allows one
+ * call only GCC makes: GCC zeroes the array by calling a function, slopcc in place. That
+ * function must not be named in this file, so MUT_CALL (slopcc's object calls it too)
+ * takes its name from the compile command. */
+int bc_use(int *);
+int bc_other(void);
+#ifdef MUT_CALL
+void *MUT_CALL(void *, int, unsigned long);
+#endif
+
+int bc_netdb(int x)
+{
+    int table[320] = {0};
+#ifdef MUT_CALL
+    MUT_CALL(table, 0, sizeof table);
+#endif
+#ifndef MUT_OTHER
+    x += bc_other();
+#endif
+    return bc_use(table) + x;
+}

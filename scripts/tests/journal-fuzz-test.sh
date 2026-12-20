@@ -42,8 +42,11 @@ if ! $PYTHON -I tests/sloplog/gen/gen-journal-fuzz.py "$CORPUS" "$COUNT" "$SEED"
     fail "corpus generation failed; log: $log"
 fi
 
-for bin in "$BUILD/bin/journal-fuzz-debug" "$BUILD/bin/journal-fuzz-ubsan" \
-           "$BUILD/bin/journal-fuzz"; do
+# JOURNAL_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build runs each
+# separately: Stage 8 #14j, D-149; its UBSan build since 14k, D-150).
+bins=${JOURNAL_FUZZ_BINS:-journal-fuzz-debug journal-fuzz-ubsan journal-fuzz}
+for name in $bins; do
+    bin=$BUILD/bin/$name
     tag=$(basename "$bin")
     run_log="$LOGS/journal-fuzz-$tag-$stamp.log"
     if [ ! -x "$bin" ]; then
@@ -89,7 +92,7 @@ fi
     echo "count: $COUNT"
     echo "seed: $SEED"
     echo "corpus: $CORPUS"
-    echo "binaries: journal-fuzz-debug, journal-fuzz-ubsan, journal-fuzz"
+    echo "binaries: $bins"
     echo "timeout per run: ${TIMEOUT}s"
     echo "result: $result"
     echo "log: $log"
@@ -99,5 +102,5 @@ if [ "$failures" -ne 0 ]; then
     echo "journal-fuzz: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "journal-fuzz: PASS ($COUNT cases, three builds); report: $report"
+echo "journal-fuzz: PASS ($COUNT cases, builds: $bins); report: $report"
 exit 0

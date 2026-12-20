@@ -1,0 +1,172 @@
+/* The GCC side of floatabi.c.in (always compiled by GCC; see floatabi.c.in). */
+#include <stdarg.h>
+
+#include "runtest.h"
+
+void s_mix(int a, float b, double c, long double d, long e, float f);
+void s_many(int a, long double b, int c, int d, int e, int f, int g, int h, long double i,
+            double j, float k, double l, double m, double n, double o, double p, double q,
+            float r, long double s, char t);
+double s_ten(double a, double b, double c, double d, double e, double f, double g,
+             double h, double i, double j);
+float s_ret_f(float x);
+double s_ret_d(double x, int k);
+long double s_ret_l(long double x, double y);
+double s_fn(double x, long double y);
+double s_old(double f, double d);
+
+static volatile double gd[] = { 0.75, -8.5, 1e-310 };
+static volatile float gf[] = { 2.5f, -0.125f };
+static volatile long double gl[] = { -1.25L, 1e4000L };
+
+static void gp_bits(const char *label, unsigned long long v)
+{
+    put_s(label);
+    put_s("=");
+    put_hex(v);
+    put_s("\n");
+}
+
+static void gp_f(const char *label, float x)
+{
+    union { float f; unsigned u; } b;
+
+    b.f = x;
+    gp_bits(label, b.u);
+}
+
+static void gp_d(const char *label, double x)
+{
+    union { double d; unsigned long long u; } b;
+
+    b.d = x;
+    gp_bits(label, b.u);
+}
+
+static void gp_ld(const char *label, long double x)
+{
+    union { long double l; struct { unsigned long long sig; unsigned short se; } p; } b;
+
+    b.l = x;
+    put_s(label);
+    put_s("=");
+    put_hex(b.p.se);
+    put_s(":");
+    put_hex(b.p.sig);
+    put_s("\n");
+}
+
+void g_mix(int a, float b, double c, long double d, long e, float f)
+{
+    gp_bits("g_mix.a", (unsigned)a);
+    gp_f("g_mix.b", b);
+    gp_d("g_mix.c", c);
+    gp_ld("g_mix.d", d);
+    gp_bits("g_mix.e", (unsigned long)e);
+    gp_f("g_mix.f", f);
+}
+
+void g_ten(double a, double b, double c, double d, double e, double f, double g,
+           double h, double i, double j)
+{
+    gp_d("g_ten.a", a);
+    gp_d("g_ten.b", b);
+    gp_d("g_ten.c", c);
+    gp_d("g_ten.d", d);
+    gp_d("g_ten.e", e);
+    gp_d("g_ten.f", f);
+    gp_d("g_ten.g", g);
+    gp_d("g_ten.h", h);
+    gp_d("g_ten.i", i);
+    gp_d("g_ten.j", j);
+}
+
+void g_many(int a, long double b, int c, int d, int e, int f, int g, int h, long double i,
+            double j, float k, double l, double m, double n, double o, double p, double q,
+            float r, long double s, char t)
+{
+    gp_bits("g_many.a", (unsigned)a);
+    gp_ld("g_many.b", b);
+    gp_bits("g_many.cdefgh", (unsigned)(c + d * 10 + e * 100 + f * 1000 + g * 10000 +
+                                        h * 100000));
+    gp_ld("g_many.i", i);
+    gp_d("g_many.j", j);
+    gp_f("g_many.k", k);
+    gp_d("g_many.lmnopq", l + m * 2 + n * 4 + o * 8 + p * 16 + q * 32);
+    gp_f("g_many.r", r);
+    gp_ld("g_many.s", s);
+    gp_bits("g_many.t", (unsigned char)t);
+}
+
+float g_ret_f(float x)
+{
+    return x / 4;
+}
+
+double g_ret_d(double x, int k)
+{
+    return x * k + 0.5;
+}
+
+static int ret_l_calls;
+
+long double g_ret_l(long double x, double y)
+{
+    ret_l_calls++;
+    return x * y;
+}
+
+/* the x87 stack is still empty after the unused results: a full stack would make
+ * this load a NaN (stack overflow, invalid operation masked) */
+long double g_ret_l_counted(void)
+{
+    return gl[0] * ret_l_calls;
+}
+
+double g_apply(double (*f)(double, long double), double x)
+{
+    return f(x, gl[0]);
+}
+
+double g_vsum(int n, ...)
+{
+    va_list ap;
+    double sum = 0;
+    int k;
+
+    va_start(ap, n);
+    for (k = 0; k < n; k++)
+        sum = sum * 2 + va_arg(ap, double);
+    va_end(ap);
+    return sum;
+}
+
+/* called through a declaration without a prototype: receives a double */
+float g_float_noproto(double x)
+{
+    return (float)(x * 3);
+}
+
+int g_run_s(void)
+{
+    s_mix(5, gf[0], gd[0], gl[0], 123456789012L, gf[1]);
+    s_many(-1, gl[1], 9, 8, 7, 6, 5, 4, gl[0], gd[1], gf[1], 1, 1, 1, 1, 1, gd[2], gf[0],
+           -gl[0], 'A');
+    gp_d("s_ten", s_ten(1, 2, 3, 4, 5, 6, 7, 8, 9, gd[0]));
+    gp_f("s_ret_f", s_ret_f(gf[1]));
+    gp_d("s_ret_d", s_ret_d(gd[1], 7));
+    gp_ld("s_ret_l", s_ret_l(gl[0], gd[0]));
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    s_ret_l(gl[0], gd[0]);
+    gp_ld("after", gl[0] * 3);
+    gp_d("s_fn", s_fn(gd[0], gl[0]));
+    gp_d("s_old", s_old(gd[0], gd[1]));
+    return 0;
+}

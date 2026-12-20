@@ -1,0 +1,24 @@
+/* The second translation unit of threads.c.in: its own thread-local objects, used there. */
+#include "threads.h"
+
+_Thread_local int unit2_int = 20;
+_Thread_local short unit2_array[5] = { 1, 2, 3, 4, 5 };
+static _Thread_local int tl_zero = 900;    /* another object than the first unit's */
+static _Thread_local struct pair kept;
+
+int unit2_sum(void)
+{
+    return unit2_int * 100 + unit2_array[3] + (tl_int == 43);
+}
+
+int unit2_static(void)
+{
+    return tl_zero++;
+}
+
+struct pair *unit2_pair(const struct pair *from)
+{
+    kept = *from;
+    kept.c += tl_pair.c;
+    return &kept;
+}

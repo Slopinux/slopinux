@@ -1,0 +1,28 @@
+/* A __builtin_memcpy whose size is computed at run time and used only as the size: the
+ * computation is a use of the copy, so dead-code elimination keeps it. */
+//! ir copy -O1 has mul
+static long id(long x)
+{
+    return x;
+}
+
+void copy(char *dst, const char *src, long k)
+{
+    long n = id(k) * 3 + 2;
+
+    __builtin_memcpy(dst, src, n);
+}
+
+int main(void)
+{
+    char src[32] = "abcdefghijklmnopqrstuvwxyz01234";
+    char dst[32] = {0};
+
+    copy(dst, src, 5);
+    if (dst[16] != 'q' || dst[17] != 0 || dst[0] != 'a')
+        return 1;
+    for (int k = 0; k < 17; k++)
+        if (dst[k] != src[k])
+            return 2;
+    return 0;
+}

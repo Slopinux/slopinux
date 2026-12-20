@@ -1,0 +1,123 @@
+### struct-aligned-32-by-value
+struct A32 { _Alignas(32) char c; };
+struct A32 f(void);
+int g(struct A32 v) { return v.c; }
+>>>
+FILE:3: error: not supported yet: structures or unions aligned to more than 16 bytes passed or returned by value (no Slopinux source uses them)
+### overflow-builtin-int128
+int f(__int128 a, int b) { int r; return __builtin_add_overflow(a, b, &r); }
+>>>
+FILE:1: error: not supported yet: __builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)
+### nan-with-payload
+double f(void) { return __builtin_nan("1"); }
+>>>
+FILE:1: error: not supported yet: a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)
+### complex
+double _Complex z;
+>>>
+FILE:1: error: '_Complex' is not supported (an optional feature of C17)
+### asm-operands
+void f(int x) { __asm__ volatile("" : : "b"(x)); }
+void g(void) { __asm__ volatile("" : : : "rbx"); }
+void h(void) { __asm__ volatile("" : : : "bogus"); }
+void k(int x) { __asm__ volatile("movl %k0, %%eax" : : "r"(x)); }
+void m(__int128 x) { __asm__ volatile("" : : "r"(x)); }
+void n(double x) { __asm__ volatile("" : : "r"(x)); }
+>>>
+FILE:1: error: not supported yet: this __asm__ operand constraint (the sources use only a, c, d, S, D, r, x, t, m and a matching digit)
+FILE:2: error: not supported yet: an __asm__ clobber of a callee-saved register (no Slopinux source has one)
+FILE:3: error: unknown register name in an asm clobber
+FILE:4: error: not supported yet: this __asm__ template operand form (the sources use only %N and %%)
+FILE:5: error: not supported yet: an __int128 __asm__ operand
+FILE:6: error: not supported yet: a non-integer __asm__ operand in a general register
+### asm-narrow-address-register
+void f1(int i) { int out; __asm__("leal 1(%1), %0" : "=r"(out) : "r"(i)); }
+void f2(long *p, int i) { long v; __asm__("movq (%1,%2,8), %0" : "=r"(v) : "r"(p), "r"(i)); }
+void f3(short s) { long v; __asm__("leaq (%1), %0" : "=r"(v) : "r"(s)); }
+void f4(unsigned char c) { long v; __asm__("leaq 2(,%1,1), %0" : "=r"(v) : "r"(c)); }
+void f5(int i) { long v; __asm__("leaq 4(%[base]), %0" : "=r"(v) : [base] "r"(i)); }
+void f6(int i) { __asm__ volatile("incl (%0)" : "+r"(i)); }
+void f7(int i) { long v; __asm__("nop\n\tleaq 8( %1 ), %0" : "=r"(v) : "a"(i)); }
+void f8(int i) { int v; __asm__("movl (%1), %0" : "=r"(v) : "0"(i)); }
+>>>
+FILE:1: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:2: error: __asm__ operand 2, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:3: error: __asm__ operand 1, a register of 16 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:4: error: __asm__ operand 1, a register of 8 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:5: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:6: error: __asm__ operand 0, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:7: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+FILE:8: error: __asm__ operand 1, a register of 32 bits, is a base or index register of a memory reference in the template (decided: only 64-bit address registers, D-144); use a 64-bit operand (long, unsigned long or a pointer)
+### asm-x87-clobbers
+void f(long double x) { float r; __asm__("fstps %0" : "=m"(r) : "t"(x) : "st"); }
+void g(void) { __asm__ volatile("fninit" : : : "st(1)"); }
+void h(void) { __asm__ volatile("" : : : "%st(7)", "memory"); }
+>>>
+FILE:1: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
+FILE:2: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
+FILE:3: error: not supported yet: an __asm__ clobber of the x87 stack ("st" or "st(N)"; no Slopinux source has one)
+### asm-outside-a-function-not-ascii
+int x;
+__asm__("nop # \303\244");
+int f(void) { return x; }
+>>>
+FILE:2: error: not supported yet: an __asm__ template with characters outside ASCII
+### asm-outside-a-function-nul
+int x;
+__asm__("no\0p");
+int f(void) { return x; }
+__asm__("nop\0");
+__asm__("\0\303");
+>>>
+FILE:2: error: not supported yet: an __asm__ template with a NUL character
+FILE:4: error: not supported yet: an __asm__ template with a NUL character
+FILE:5: error: not supported yet: an __asm__ template with a NUL character
+### asm-statement-character
+void f(void) { __asm__("no\0p"); }
+void g(void) { __asm__("no\1p"); }
+void h(void) { __asm__("nop # \303\244"); }
+>>>
+FILE:1: error: not supported yet: an __asm__ template with a NUL character
+FILE:2: error: not supported yet: an __asm__ template with a \1 character
+FILE:3: error: not supported yet: an __asm__ template with characters outside ASCII
+### atomic-asm-operand
+_Atomic int a;
+void f(void) { __asm__("incl %0" : "+m"(a)); }
+void g(void) { __asm__("" : : "r"(a)); }
+>>>
+FILE:2: error: not supported yet: an _Atomic object as an asm operand
+FILE:3: error: not supported yet: an _Atomic object as an asm operand
+### atomic-read-modify-write
+_Atomic int a;
+void f(void) { a += 1; }
+void g(void) { a++; }
+>>>
+FILE:2: error: not supported yet: a compound assignment to an _Atomic object
+FILE:3: error: not supported yet: '++' on an _Atomic object
+### thread-local-address-in-thread-local-initializer
+_Thread_local int t;
+_Thread_local int *p = &t;
+>>>
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+### thread-local-address
+_Thread_local int t;
+int *p = &t;
+>>>
+FILE:2: error: initializer element is not a constant expression (C17 6.7.9p4)
+### automatic-aligned-32
+void f(void) { _Alignas(32) char c = 0; (void)c; }
+>>>
+FILE:1: error: not supported yet: automatic objects aligned to more than 16 bytes
+### automatic-compound-literal-aligned-32
+struct A32 { _Alignas(32) char c; };
+int f(void) { return (&(struct A32){ 1 })->c; }
+>>>
+FILE:2: error: not supported yet: automatic objects aligned to more than 16 bytes
+### one-error-per-function
+int f(unsigned x) { return __builtin_clz(x); }
+int g(int n, ...) { __int128 t; return __builtin_add_overflow(n, n, &t); }
+int h(void) { return 1; }
+long k(void) { __asm__("" : : "i"(1)); __asm__("" : : : "rbx"); return (long)2.5f + (long)(float)k(); }
+>>>
+FILE:2: error: not supported yet: __builtin_add_overflow, sub and mul with __int128 operands or results (no Slopinux source uses them)
+FILE:4: error: not supported yet: this __asm__ operand constraint (the sources use only a, c, d, S, D, r, x, t, m and a matching digit)
