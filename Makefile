@@ -868,7 +868,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -3552,6 +3552,10 @@ initramfs-deps-test:
 run-test-images-test:
 	@$(PYTHON) scripts/tests/run-test-images-test.py "$(MAKE)"
 
+# The limits of the component suites, for GCC's build and slopcc's (Stage 8 #14j, D-149).
+component-limits-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
+
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
 	@$(PYTHON) scripts/tests/run-tests-order-test.py
@@ -3793,6 +3797,9 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 # builds to run (JOURNAL_FUZZ_BINS, SLOPCRYPTO_TEST_BINS, SLOPUSER_AUTH_TEST_BUILDS) or
 # where the program is (SLOPSH_SPAM). slopnet-parser-test and resolv-test, UBSan builds
 # in the GCC build, are plain builds here (D-149 choice 3).
+# Six suites get longer limits than on GCC's build, because slopcc's code is not optimised:
+# D-081's rule on the slow D-070 host's times, measured again when 14l brings -O1 (D-149
+# question C has the numbers; component-limits-test pins them). NAME=N overrides each.
 SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
                       slopbox-test-slopcc slopsh-test-slopcc \
                       sloplog-test-slopcc slopinit-test-slopcc logfwd-test-slopcc \
@@ -3841,11 +3848,14 @@ slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
+	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),15)" \
 	    scripts/tests/suite-time.sh $@ $(PYTHON) tests/slopsh/test_slopsh.py
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
+	@BUILD="$(SLOPB_RUN)" SLOPLOG_TEST_POLL_LIMIT="$(or $(SLOPLOG_TEST_POLL_LIMIT),20)" \
+	    SLOPLOG_TEST_QUERY_LIMIT="$(or $(SLOPLOG_TEST_QUERY_LIMIT),10)" \
+	    scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -3858,6 +3868,7 @@ logfwd-test-slopcc: $(SLOPB_AUDITS)
 journal-fuzz-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" PYTHON="$(PYTHON)" JOURNAL_FUZZ_BINS="journal-fuzz-debug journal-fuzz" \
+	    JOURNAL_FUZZ_TIMEOUT="$(or $(JOURNAL_FUZZ_TIMEOUT),600)" \
 	    scripts/tests/suite-time.sh $@ scripts/tests/journal-fuzz-test.sh
 
 slopcrypto-test-slopcc: $(SLOPB_AUDITS)
@@ -3865,11 +3876,13 @@ slopcrypto-test-slopcc: $(SLOPB_AUDITS)
 	@BUILD="$(SLOPB_RUN)" SLOPCRYPTO_TEST_BINS=slopcrypto-test \
 	    SLOPCRYPTO_TEST_ARCHIVES=libslopcrypto.a \
 	    SLOPCRYPTO_BRANCH_LIST=scripts/tests/slopcrypto-branches-slopcc.txt \
+	    SLOPCRYPTO_TEST_TIMEOUT="$(or $(SLOPCRYPTO_TEST_TIMEOUT),1200)" \
 	    scripts/tests/suite-time.sh $@ scripts/tests/slopcrypto-test.sh
 
 slopuser-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
+	@BUILD="$(SLOPB_RUN)" SLOPUSER_TEST_STEP_LIMIT="$(or $(SLOPUSER_TEST_STEP_LIMIT),330)" \
+	    scripts/tests/suite-time.sh $@ scripts/tests/slopuser-test.sh
 
 slopuser-auth-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -3877,7 +3890,9 @@ slopuser-auth-test-slopcc: $(SLOPB_AUDITS)
 
 passwd-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
+	@BUILD="$(SLOPB_RUN)" PASSWD_TEST_STEP_LIMIT="$(or $(PASSWD_TEST_STEP_LIMIT),330)" \
+	    PASSWD_TEST_STOP_LIMIT="$(or $(PASSWD_TEST_STOP_LIMIT),505)" \
+	    scripts/tests/suite-time.sh $@ scripts/tests/passwd-test.sh
 
 slopnet-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4085,7 +4100,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test \
+       run-test-images-test run-tests-order-test component-limits-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \

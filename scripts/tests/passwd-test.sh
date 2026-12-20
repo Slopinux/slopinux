@@ -27,6 +27,20 @@ report="$REPORTS/passwd-$stamp.txt"
 log="$LOGS/passwd-$stamp.log"
 failures=0
 
+# Limits in seconds (D-081): STEP_LIMIT for a step that computes one password hash or
+# waits for the lock, STOP_LIMIT for the two hashes before the test build stops itself
+# under the lock. The slopcc build's target passes its own: its code is not optimised
+# (Stage 8 #14j, D-149).
+STEP_LIMIT=${PASSWD_TEST_STEP_LIMIT:-15}
+STOP_LIMIT=${PASSWD_TEST_STOP_LIMIT:-20}
+for limit in "$STEP_LIMIT" "$STOP_LIMIT"; do
+    case "$limit" in
+        *[!0-9]* | 0*)
+            echo "passwd-test: PASSWD_TEST_STEP_LIMIT='$STEP_LIMIT' PASSWD_TEST_STOP_LIMIT='$STOP_LIMIT': expected positive integers" >&2
+            exit 2 ;;
+    esac
+done
+
 ALICE='$pbkdf2-sha256$600000$101112131415161718191a1b1c1d1e1f$101f52e78644f2f6047053c8bcfc635d0219c8b4fcd08cba0d435a49d0337dd2'
 ROOT='$pbkdf2-sha256$600000$000102030405060708090a0b0c0d0e0f$cfeb644c6c843e330cd35b9c5499c988df8d6ac40bc47d077fa9b90cb8e49fd1'
 LOCKED='$pbkdf2-sha256$600000$202122232425262728292a2b2c2d2e2f$bd6fc9d79e5a9af593730578e914c1dac1374b1e8d7f20644509138d40870f6c'
@@ -87,10 +101,12 @@ run_user() {
     "$BIN" --root "$ETC" --uid 1000 --euid 0 "$@" >>"$log" 2>&1
 }
 
-# A process that holds the slopuser lock until the release file appears (at most 60 s).
+# A process that holds the slopuser lock until the release file appears (at most four
+# times STEP_LIMIT, 60 s by default, so that it outlives the steps that wait for it).
 start_holder() {
     rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
-    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" \
+        $((STEP_LIMIT * 4)) <<'PY' &
 import fcntl
 import os
 import sys
@@ -99,7 +115,7 @@ import time
 lock = open(sys.argv[1], "a+")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[2], "w").close()
-deadline = time.monotonic() + 60
+deadline = time.monotonic() + int(sys.argv[4])
 while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
     time.sleep(0.05)
 PY
@@ -466,7 +482,7 @@ if ! wait_for_text "$SCRATCH/prompt.err" 'Current password: ' 10; then
     fail "passwd did not reach its first prompt"
 fi
 if ! printf 'other\nother\n' |
-        SLOPUSER_TEST_LOCK_WAIT=5 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+        SLOPUSER_TEST_LOCK_WAIT=5 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
             locked >>"$log" 2>&1; then
     fail "a passwd waiting at its prompt blocked another password change"
 elif [ "$(hash_of locked)" = "!$LOCKED" ]; then
@@ -485,7 +501,7 @@ if ! start_holder; then
 else
     before=$(hash_of alice)
     printf 'rootset\nrootset\n' |
-        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
             alice >"$SCRATCH/busy.out" 2>&1
     status=$?
     stop_holder
@@ -510,7 +526,7 @@ else
         SLOPUSER_TEST_LOCK_WAIT=60 "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
             >>"$log" 2>"$SCRATCH/expiry.err" &
     racer=$!
-    if wait_for_text "$SCRATCH/expiry.err" 'New password: ' 15; then
+    if wait_for_text "$SCRATCH/expiry.err" 'New password: ' "$STEP_LIMIT"; then
         awk -F: 'BEGIN { OFS=":" } $1=="alice" { $8=19001 } {print}' \
             "$ETC/shadow" >"$ETC/shadow.new" && cat "$ETC/shadow.new" >"$ETC/shadow"
     else
@@ -629,7 +645,7 @@ start_stopped() {
             alice >>"$log" 2>&1 &
     stopped=$!
     tries=0
-    while [ "$(state_of "$stopped")" != T ] && [ "$tries" -lt 400 ]; do
+    while [ "$(state_of "$stopped")" != T ] && [ "$tries" -lt $((STOP_LIMIT * 20)) ]; do
         sleep 0.05
         tries=$((tries + 1))
     done
@@ -643,7 +659,7 @@ if ! start_stopped stopped; then
 else
     before=$(hash_of alice)
     printf 'rootset\nrootset\n' |
-        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
             alice >"$SCRATCH/stopped.out" 2>&1
     status=$?
     cat "$SCRATCH/stopped.out" >>"$log"
@@ -713,6 +729,7 @@ fi
     echo "when: $stamp"
     echo "root: $ETC"
     echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it"
+    echo "timeout per password step: ${STEP_LIMIT}s, until the stop under the lock: ${STOP_LIMIT}s"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

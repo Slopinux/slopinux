@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Pin the time limits of the component suites for GCC's build and for slopcc's.
+
+A limit only guards against a hang. By D-081's rule it is 4 times the slowest time
+measured on the slowest supported host, so the slopcc build's suites, whose programs are
+not optimised, need longer limits than the same suites on GCC's build (Stage 8 #14j,
+D-149). This test checks that
+1. each `*-slopcc` target passes exactly the limits of the table below, with `VAR=N` on
+   make's command line or in the environment still overriding them, and no target of the
+   GCC build passes one, so that GCC's builds keep the scripts' defaults;
+2. each script enforces its default, and the limit it is given, in every limited step:
+   the scripts run with stand-ins for `timeout`, `sleep`, `python3` and the programs,
+   which at most write down what they are given, so nothing is measured or waits;
+3. a limit that is not a positive whole number is refused (status 2).
+
+Usage: component-limits-test.py MAKE
+"""
+
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = Path(os.environ.get("BUILD", "build"))
+WORK = (BUILD if BUILD.is_absolute() else ROOT / BUILD) / "test" / "component-limits"
+
+# suite: the targets of GCC's builds; variable: (the script's default, the slopcc build's).
+SUITES = {
+    "journal-fuzz": (["journal-fuzz-run"], {"JOURNAL_FUZZ_TIMEOUT": (90, 600)}),
+    "slopcrypto-test": (["slopcrypto-test-run"], {"SLOPCRYPTO_TEST_TIMEOUT": (120, 1200)}),
+    "slopuser-test": (["slopuser-test-run", "slopuser-test-ubsan-run"],
+                      {"SLOPUSER_TEST_STEP_LIMIT": (15, 330)}),
+    "passwd-test": (["passwd-test-run", "passwd-test-ubsan-run"],
+                    {"PASSWD_TEST_STEP_LIMIT": (15, 330), "PASSWD_TEST_STOP_LIMIT": (20, 505)}),
+    "sloplog-test": (["sloplog-test", "sloplog-test-ubsan"],
+                     {"SLOPLOG_TEST_POLL_LIMIT": (10, 20), "SLOPLOG_TEST_QUERY_LIMIT": (5, 10)}),
+    "slopsh-test": (["slopsh-test", "slopsh-test-ubsan"], {"SLOPSH_TEST_RUN_LIMIT": (5, 15)}),
+}
+
+# The two suites in Python: loaded as a module without running them, with a subprocess.run
+# that writes down its limit, they call the functions their limited steps go through.
+PROBES = {
+    "sloplog-test": ("scripts/tests/sloplog-test.py", """
+suite.WORK = suite.Path(".")
+suite.query()
+seen("polls", inspect.signature(suite.wait_until).parameters["timeout"].default)
+seen("start", suite.POLL_TIMEOUT)
+"""),
+    "slopsh-test": ("tests/slopsh/test_slopsh.py", """
+test = suite.SlopshTests()
+test.env, test.work = {}, "."
+test.run_shell("-c", ":")
+"""),
+}
+PROBE = """
+import importlib.util, inspect, os, subprocess, sys
+def seen(what, limit):
+    with open(os.environ["LIMITS_SEEN"], "a") as out:
+        print(what, limit, file=out)
+subprocess.run = lambda *args, timeout=None, **rest: seen("timeout", timeout)
+spec = importlib.util.spec_from_file_location("suite", sys.argv[1])
+suite = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(suite)
+"""
+
+# Shell functions that replace the commands of the same name, without a process for each
+# of the polls. `timeout` writes down its limit, `sleep` which poll of its loop it is,
+# `python3` (the lock holders, `python3 - LOCK READY [RELEASE SECONDS]`) how long it may
+# hold the lock. `awk` answers what passwd-test reads as a process state.
+STUBS = """
+timeout() { echo "timeout $1" >>"$LIMITS_SEEN"; }
+sleep() { echo "poll ${tries:-0}" >>"$LIMITS_SEEN"; }
+python3() { [ "$#" -ne 5 ] || echo "holder $5" >>"$LIMITS_SEEN"; : >"$3"; }
+awk() { echo "$LIMITS_STATE"; }
+grep() { return 1; }
+. "$0"
+"""
+PROGRAMS = ("journal-fuzz-debug", "journal-fuzz", "slopcrypto-test", "slopuser-test",
+            "slopuser", "passwd-test", "passwd", "slopuser-auth-test")
+
+failures = 0
+checks = 0
+
+
+def check(name, good, detail=""):
+    global failures, checks
+    checks += 1
+    if not good:
+        failures += 1
+        print(f"component-limits-test: FAIL: {name}: {detail}", file=sys.stderr)
+
+
+def read_recipes(make):
+    """make's database, as run-test-images-test reads it (no recipe runs)."""
+    spec = importlib.util.spec_from_file_location(
+        "images", ROOT / "scripts/tests/run-test-images-test.py")
+    images = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(images)
+    return images.read_database(make)[2]
+
+
+def run(suite, settings, state=""):
+    """(exit status, what the stand-ins saw) of the suite's script."""
+    shutil.rmtree(WORK, ignore_errors=True)
+    (WORK / "build/bin").mkdir(parents=True)
+    for name in PROGRAMS:
+        (WORK / "build/bin" / name).write_text("#!/bin/sh\nexit 0\n")
+        (WORK / "build/bin" / name).chmod(0o755)
+    seen = WORK / "seen"
+    seen.touch()
+    env = {name: value for name, value in os.environ.items()
+           if not re.match(r"(JOURNAL_FUZZ|SLOPCRYPTO|SLOPUSER|PASSWD|SLOPLOG|SLOPSH)_|PROD$", name)}
+    env.update({"LIMITS_SEEN": str(seen),
+                "LIMITS_STATE": state, "BUILD": str(WORK / "build"), "PYTHON": "true",
+                "JOURNAL_FUZZ_BINS": "journal-fuzz-debug journal-fuzz",
+                "SLOPCRYPTO_TEST_BINS": "slopcrypto-test",
+                "SLOPCRYPTO_TEST_ARCHIVES": "none.a"})
+    env.update(settings)
+    if suite in PROBES:
+        path, probe = PROBES[suite]
+        command = [sys.executable, "-B", "-c", PROBE + probe, path]
+    else:
+        path = ROOT / "scripts/tests" / f"{suite.removesuffix('-test')}-test.sh"
+        command = ["sh", "-c", STUBS, str(path)]
+    # The stand-ins do nothing, so the suites fail; only what was recorded counts.
+    result = subprocess.run(command, cwd=ROOT, env=env, text=True,
+                            stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    seen = Counter(seen.read_text().splitlines())
+    # Poll N of a loop is written down once per loop that polls more than N times. The
+    # loops that wait for a stand-in to start are short and differ from run to run.
+    polls = {int(line.split()[1]): seen.pop(line) for line in list(seen)
+             if line.startswith("poll ")}
+    for last, count in polls.items():
+        ended = count - polls.get(last + 1, 0)
+        if last >= 50 and ended:
+            seen[f"{last + 1} polls"] = ended
+    return result.returncode, seen
+
+
+def expected(suite, limits, state=""):
+    """What the script's limited steps must ask for, given its limits in order."""
+    if suite == "journal-fuzz":
+        return {f"timeout {limits[0]}": 2}
+    if suite == "slopcrypto-test":
+        return {f"timeout {limits[0]}": 1}
+    if suite == "sloplog-test":
+        return {f"timeout {limits[1]}": 1, f"polls {limits[0]}": 1, f"start {limits[0]}": 1}
+    if suite == "slopsh-test":
+        return {f"timeout {limits[0]}": 1}
+    # The holder of the lock must outlive the steps that wait for it.
+    if suite == "slopuser-test":
+        # 0.5 s: the step that must still be waiting when it is stopped.
+        return {f"timeout {limits[0]}": 2, "timeout 0.5": 1, f"holder {4 * limits[0]}": 1}
+    step, stop = limits
+    if state == "T":    # a third step waits for the passwd that stopped under the lock
+        return {f"timeout {step}": 3, f"holder {4 * step}": 3, "200 polls": 2,
+                f"{20 * step} polls": 1}
+    # 20 polls a second: the two stops under the lock, the prompt after a password check,
+    # and two prompts that come before any computation (10 s in every build).
+    return {f"timeout {step}": 2, f"holder {4 * step}": 3, "200 polls": 2,
+            f"{20 * step} polls": 1, f"{20 * stop} polls": 2}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: component-limits-test.py MAKE")
+    sys.dont_write_bytecode = True    # the imports below are of files in the repository
+    recipes = read_recipes(sys.argv[1])
+    for suite, (gcc_targets, variables) in SUITES.items():
+        target = f"{suite}-slopcc"
+        recipe = "\n".join(recipes.get(target, []))
+        for name, (_, limit) in variables.items():
+            found = re.findall(rf'\b{name}="([^"]*)"', recipe)
+            check(f"{target} passes {name}", found == [f"$(or $({name}),{limit})"],
+                  f"expected {limit}, with an override, got {found}")
+        for gcc_target in gcc_targets:
+            recipe = "\n".join(recipes.get(gcc_target, []))
+            check(f"{gcc_target} runs {suite}", re.search(r"tests/\S+\.(sh|py)", recipe), "no recipe")
+            for name in variables:
+                check(f"{gcc_target} keeps the default {name}", name not in recipe, recipe)
+        defaults = [default for default, _ in variables.values()]
+        # Small values stand for the slopcc build's, which are long to poll for.
+        given = [7 - 2 * i for i in range(len(variables))]
+        for limits, settings in ((defaults, {}),
+                                 (given, dict(zip(variables, map(str, given))))):
+            for state in ("", "T") if suite == "passwd-test" else ("",):
+                _, seen = run(suite, settings, state)
+                check(f"{suite} with {settings or 'its defaults'}",
+                      seen == expected(suite, limits, state),
+                      f"expected {expected(suite, limits, state)}, got {dict(seen)}")
+        for name in variables:
+            if name == "JOURNAL_FUZZ_TIMEOUT":
+                continue    # older than this test, not checked by its script
+            for bad in ("abc", "0", "-5", "1.5"):
+                status, seen = run(suite, {name: bad})
+                check(f"{suite} with {name}={bad}", status == 2 and not seen,
+                      f"status {status}, expected 2")
+    shutil.rmtree(WORK, ignore_errors=True)
+    if failures:
+        print(f"component-limits-test: FAIL ({failures} of {checks} checks)", file=sys.stderr)
+        return 1
+    print(f"component-limits-test: PASS ({checks} checks: {len(SUITES)} suites, GCC's "
+          f"limits and slopcc's)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
