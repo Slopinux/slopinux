@@ -1453,6 +1453,26 @@ static void test_persistent_journal(void)
               sizeof output) == 0 &&
               !contains(output, "devlog record before restart"),
           "a /dev/log ident is not a managed service filter");
+    check(stat("/var/log/slop/untrusted/journal.log", &st) == 0 &&
+              S_ISREG(st.st_mode) && (st.st_mode & 0777) == 0600,
+          "separate untrusted ring has private mode");
+    {
+        int pressure_ok = 1;
+        int index;
+
+        for (index = 0; index < 30; index++) {
+            char text[64];
+
+            (void)snprintf(text, sizeof text, "separate ring pressure %d\n", index);
+            if (devlog_send("selftest-pressure", text) != 0)
+                pressure_ok = 0;
+        }
+        check(pressure_ok, "/dev/log accepts isolated-ring traffic");
+    }
+    sleep_ms(200);
+    check(run("/bin/sloplog", "-u", "hello", output, sizeof output) == 0 &&
+              contains(output, "hello: service output"),
+          "untrusted traffic preserves managed service records");
 
     check(run("/bin/slopctl", "status", "logger", output, sizeof output) == 0,
           "slopctl reports the journal daemon");

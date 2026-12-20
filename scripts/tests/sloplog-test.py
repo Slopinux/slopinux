@@ -170,7 +170,7 @@ def raw_query(*args):
                 continue
             if fields[0] == b"END":
                 values = [int(value) for value in fields[1:]]
-                if len(values) != 8:
+                if len(values) != 11:
                     raise RuntimeError(f"bad END line: {line!r}")
                 counters = {
                     "next_seq": values[0],
@@ -181,6 +181,9 @@ def raw_query(*args):
                     "no_credentials": values[5],
                     "malformed": values[6],
                     "refused_ingest": values[7],
+                    "trusted_drops": values[8],
+                    "untrusted_drops": values[9],
+                    "byte_drops": values[10],
                 }
                 break
             if fields[0] != b"ENTRY" or len(fields) != 11:
@@ -644,10 +647,10 @@ def main():
               b"msg-598" in result.stdout and b"msg-599" in result.stdout,
               result.stdout.decode()[-500:])
 
-        # Configuration values drive rotation: 8 KiB files, two kept files.
+        # Two files in each ring. Untrusted traffic must rotate independently.
         ingest_sock.close()
         logd = stop_logd(logd)
-        write_config("max_file_size = 8192\nkeep_files = 2\n")
+        write_config("max_file_size = 8192\nkeep_files = 4\n")
         logd = start_logd(overrides=env(journal=WORK / "journal-config"))
         ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         ingest_sock.connect(str(WORK / "log.sock"))
@@ -663,7 +666,49 @@ def main():
               (WORK / "journal-config" / "journal.log.1").exists())
         check("configured rotation keeps only keep_files files",
               not (WORK / "journal-config" / "journal.log.2").exists())
+        ingest(ingest_sock, "login", "trusted marker\n", uid=0, gid=0)
+        wait_until(lambda: has_payload(b"trusted marker\n", "service=login"))
+        for i in range(24):
+            devlog_send("pressure", f"{i}:" + "d" * 1500)
+        wait_until(lambda: any(e.payload.startswith(b"23:") for e in
+                               journal_state("ident=pressure")[0]))
+        check("devlog cannot rotate login records",
+              has_payload(b"trusted marker\n", "service=login"))
+        for i in range(24):
+            ingest(ingest_sock, "worker", f"{i}:" + "w" * 1500, uid=1234, gid=1234)
+        ingest(ingest_sock, "login", "after pressure\n", uid=0, gid=0)
+        wait_until(lambda: has_payload(b"after pressure\n", "service=login"))
+        entries, _ = raw_query()
+        check("non-root unit cannot evict trusted marker",
+              any(e.payload == b"trusted marker\n" for e in entries))
+        check("both rings merge in sequence order",
+              entries[0].service != "worker" and entries[-1].payload == b"after pressure\n"
+              and any(e.service == "worker" for e in entries)
+              and all(a.seq < b.seq for a, b in zip(entries, entries[1:])))
+        files = list((WORK / "journal-config").rglob("journal.log*"))
+        check("two independent two-file rings within the configured budget",
+              len(files) == 4 and all(f.stat().st_size <= 8192 for f in files))
+        for i in range(100):
+            ingest(ingest_sock, "bytes", "b" * 4000, uid=1235, gid=1235)
+        ingest(ingest_sock, "other", "other uid\n", uid=1236, gid=1236)
+        wait_until(lambda: has_payload(b"other uid\n", "service=other"))
+        entries, stats = raw_query()
+        check("byte budget is per uid and independent of message count",
+              stats["untrusted_drops"] == stats["byte_drops"] > 0 and
+              stats["trusted_drops"] == stats["rate_limited"] == 0 and
+              entries[-1].payload == b"other uid\n")
+        previous = entries[-1].seq
         ingest_sock.close()
+        logd = stop_logd(logd)
+        logd = start_logd(overrides=env(journal=WORK / "journal-config"))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as writer:
+            writer.connect(str(WORK / "log.sock"))
+            ingest(writer, "login", "next seq\n", uid=0, gid=0)
+            wait_until(lambda: has_payload(b"next seq\n", "service=login"))
+        entries, _ = raw_query(f"after={previous}")
+        check("restart recovers the higher sequence from the untrusted ring",
+              len(entries) == 1 and entries[0].seq == previous + 1 and
+              entries[0].payload == b"next seq\n")
 
         # Rate limiting: a fresh configuration with a tiny bucket.
         logd = stop_logd(logd)
@@ -761,7 +806,8 @@ def main():
         wait_until(lambda: counter("disk_drops") >= 1)
         _, counters = raw_query()
         check("journal write failures are counted",
-              counters is not None and counters["disk_drops"] >= 1,
+              counters is not None and counters["disk_drops"] >= 1 and
+              counters["trusted_drops"] == counters["disk_drops"],
               str(counters))
         full_ingest.close()
         check("the daemon still answers after a write failure",

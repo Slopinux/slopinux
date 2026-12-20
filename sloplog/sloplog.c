@@ -31,6 +31,9 @@ struct stats {
     unsigned long long no_credentials;
     unsigned long long malformed;
     unsigned long long refused_ingest;
+    unsigned long long trusted_drops;
+    unsigned long long untrusted_drops;
+    unsigned long long byte_drops;
 };
 
 static int query_path(char *path, size_t cap)
@@ -178,7 +181,10 @@ static void print_stats(const struct stats *old, const struct stats *stats)
         stats->spoofed < old->spoofed ||
         stats->no_credentials < old->no_credentials ||
         stats->malformed < old->malformed ||
-        stats->refused_ingest < old->refused_ingest) {
+        stats->refused_ingest < old->refused_ingest ||
+        stats->trusted_drops < old->trusted_drops ||
+        stats->untrusted_drops < old->untrusted_drops ||
+        stats->byte_drops < old->byte_drops) {
         (void)fprintf(stderr, "sloplog: the journal daemon restarted\n");
         return;
     }
@@ -211,6 +217,10 @@ static void print_stats(const struct stats *old, const struct stats *stats)
                       "sloplog: %llu ingest connection(s) refused because all "
                       "slots were in use\n",
                       stats->refused_ingest - old->refused_ingest);
+    if (stats->byte_drops > old->byte_drops)
+        (void)fprintf(stderr,
+                      "sloplog: %llu untrusted record(s) dropped by the storage quota\n",
+                      stats->byte_drops - old->byte_drops);
 }
 
 static int query_once(const struct options *options, unsigned long long after,
@@ -302,6 +312,12 @@ static int query_once(const struct options *options, unsigned long long after,
                 received.malformed = value;
             if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
                 received.refused_ingest = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.trusted_drops = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.untrusted_drops = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.byte_drops = value;
             *stats = received;
             (void)close(fd);
             return 0;
@@ -356,7 +372,7 @@ int main(int argc, char **argv)
     int i;
     unsigned long long after = 0;
     unsigned long long next_seq = 0;
-    struct stats stats = { 0, 0, 0, 0, 0, 0, 0 };
+    struct stats stats = { 0 };
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
