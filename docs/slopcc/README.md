@@ -24,7 +24,7 @@ on 2026-12-12** with the second review rounds of 14a (the `-E` spelling of liter
 which a line splice leaves a trigraph, and the reserved uses of `__VA_ARGS__`; §4, §6,
 D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) and 14c
 (§9, D-113); 14d followed (§10, D-140), then 14e (§13, D-143) and 14f (§14, D-144).
-In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
+In parallel, sub-items 14g — the assembler `slopas` (§11, D-142; merged) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
 against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
 libc-test built by slopcc's tools alone; it is done on its branch: CI on `c71a9d34`
@@ -176,10 +176,10 @@ libc-test's float, math and printf-float parts with sloplibc's maths compiled by
 needed 14f and runs there (`slopcc-libc-math`, §14). 14f (§14, D-144, PR #211) is done:
 variadic functions, structures by value, the rest of the ABI, `__int128`, the builtins and
 the `__asm__` subset; every real source compiles. 14g (`slopas`, §11, D-142, PR #187) is
-done: the objects of `slopas` and GNU `as` are the same for the run-test corpus,
+done and merged: the objects of `slopas` and GNU `as` are the same for the run-test corpus,
 sloplibc's `.S` files and GCC's assembly of every C source of the build. 14h (`slopld`,
-`sloparc`, §12, D-141, PR #186) is done, tested against GNU ld and GNU ar. All three are in
-review and part of this tree. 14i is implemented on
+`sloparc`, §12, D-141, PR #186) is done, tested against GNU ld and GNU ar. 14f and 14h are in
+review; all three are part of this tree. 14i is implemented on
 its branch (`stage8-14i-slopcc-libc`, §15, D-145), which merges 14f, 14g and 14h, and
 is done there: sloplibc's `start.o`, both libraries and libc-test built by
 slopcc, slopas, sloparc and slopld in a restricted environment, every recorded command
@@ -911,7 +911,8 @@ on the 14b branch, 350 of 309 (3,537,556 tokens) on 14c's, 359 of
 365 of 324 (3,738,400 tokens) on 14f's, 362 of 321
 (3,617,768 tokens) on 14g's, 365 of 324 (3,609,530 tokens) on 14h's (376 of 335
 with 14d's and 14e's) and 393 of 352
-(3,894,660 tokens) on 14i's. The literals of
+(3,894,660 tokens) on 14i's; with 14f and 14g together there are 377 runs of 336 sources
+(2026-12-20). The literals of
 §4 "`-E` output" in which a line splice leaves a trigraph are spelled differently from
 `gcc -E` on purpose; no Slopinux source has one. An exception would go into `EXCEPTIONS` in
 `tests/slopcc/diff_gcc.py` with its reason and be listed here.
@@ -1029,13 +1030,14 @@ D-143): `float`, `double` and `long double` compile everywhere integers do, floa
 constant expressions have GCC's exact values, and floating code links and runs with
 GCC-compiled code in both directions. **14d** (integer and pointer code, §10, D-140) is
 the layer below. What is still refused, and by which sub-item it is to be added, is §10
-"The border" with §13 "The border after 14e". **14f** (variadic
-functions, structures by value, the rest of the ABI, `__int128`, the builtins,
-`__asm__`; §14, D-144) is done and runs 14e's second acceptance test
-(`slopcc-libc-math`), and so are **14g** (the assembler, §11) and **14h** (the linker and
+"The border" with §13 "The border after 14e" and §14 "The border after 14f". **14f**
+(variadic functions, structures by value, the rest of the ABI, `__int128`, the builtins,
+`__asm__`; §14, D-144) is done and runs 14e's second acceptance test (libc-test's float,
+math and printf-float parts with sloplibc's maths compiled by slopcc, §2;
+`slopcc-libc-math`), and so are **14g** (the assembler, §11) and **14h** (the linker and
 the archiver, §12).
 
-- **For 14f.** Refusals: `cg_check_func_type()` (`cgen.c`: variadic definitions,
+- **What 14f was given (done, §14; the counts are from before it).** Refusals: `cg_check_func_type()` (`cgen.c`: variadic definitions,
   structures returned or passed by value in a definition), `call()` (`lexpr.c`: calls
   to variadic functions, structure arguments), `lower_struct_value()` (`lmem.c`: a call
   returning a structure), `builtin()` (`lexpr.c`; the floating builtins are 14e's and
@@ -1089,14 +1091,14 @@ the archiver, §12).
   generation change (§13 gives the encodings of the x87 register forms, whose AT&T
   operand order is a trap). slopcc's floating compares are `ucomiss`, `ucomisd` and
   `fucomip` only: it emits no SSE compare with a fixed predicate (`cmpltsd`, ...) and no
-  `fnstsw`. The run-test corpus (30 programs, among them `float`, `floatabi`, `floatinit`,
+  `fnstsw`. The run-test corpus (31 programs, among them `float`, `floatabi`, `floatinit`,
   `floatthreads`, `libcfloat`, `threads`, `threadabi` and `atomics`), the IR cases,
-  `slopcc-codegen-sources` (every real source compiled since 14f: 362 runs, 2,183,706 lines
+  `slopcc-codegen-sources` (every real source compiled since 14f: 377 runs, 2,282,153 lines
   of assembly), `slopcc-codegen-fuzz` (100 translation units of 100 programs, with floating
   code since 14e and structures, variadic calls, `__int128` and the atomic builtins since
   14f), `slopcc-abi-matrix` and
-  `slopcc-float-consts` (static floating data) are ready-made inputs to compare `slopas`
-  with GNU `as` on. Relocations
+  `slopcc-float-consts` (static floating data) are inputs to compare `slopas` with GNU
+  `as` on; `slopas-diff` does so for the run-test corpus in `make check` (§11 "Handoff"). Relocations
   GNU `as` makes from slopcc's text (§10 "What slopcc emits" has the exact rules):
   none for a `%rip` operand or a `call` naming a local symbol of the same section (a
   `static` function referenced from `.text`) and none for a jump; otherwise
@@ -1294,7 +1296,7 @@ the archiver, §12).
   column; the trap messages of 14k will therefore name lines only unless columns are
   added to the token (a change to the lexer and `struct tok`, then to every node).
 - **Open questions and known limits:** the choices awaiting the owners are in §8,
-  D-140 (14d's), D-143 (14e's) and D-144 (14f's), none blocks 14g; the answers of
+  D-140 (14d's), D-143 (14e's) and D-144 (14f's), none blocks 14h; the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
   defined without a prototype, C17 rather than GCC where GCC refuses more, the archiver
   `sloparc`, the approved criteria wording). Limits: §5 and §9 (the parser's nesting and
@@ -1311,7 +1313,8 @@ the archiver, §12).
   (`tests/slopcc/oracle.py`); extend it rather than adding another.
 - **14g, the assembler (§11, D-142), for the code generator and 14i.** `slopas` is
   done and tested against GNU `as` on the assembly of every C source of the build, the
-  `.S` files and the 14d run-test programs; nothing in the build uses it yet. §11
+  `.S` files and slopcc's own assembly of the run-test programs, 14f's included; nothing
+  in the build uses it yet. §11
   "Handoff" says what the code generator must keep to and how 14i assembles with it.
 - **14h, the linker and the archiver (§12, D-141), for 14g and 14i.** `slopld` and
   `sloparc` are done and tested against GNU ld and GNU ar on every link and archive of
@@ -1382,7 +1385,7 @@ the archiver, §12).
 ## 8. Open questions
 
 **Choices awaiting the owners (review rounds of 2026-12-12).** Each is implemented in its
-most conservative reading and recorded with its alternatives; none blocks 14g:
+most conservative reading and recorded with its alternatives; none blocks 14h:
 
 - 14g (D-142, 24 numbered choices with alternatives; 12-23 added by the review round
   of 2026-12-12, 24 on 2026-12-13): `.cfi_*` and debug directives and sections refused (no `.eh_frame`,
@@ -2348,12 +2351,13 @@ buffer have tests (`slopcc-codegen-test`, `tests/slopcc/run/longnames.c.in`).
 | `slopcc-run-test` | `tests/slopcc/run/`: 17 programs (`abi`, `arith`, `basic`, `bitfields`, `calls`, `conversions`, `deep`, `fallthrough`, `initializers`, `longnames` (names of 153 to 100,000 characters), `mainend` (`main` reaching its closing brace after a call that left 7 in `%eax`), `misc` with two translation units, `overrides` (overriding initializers and zero-fill elements, static and automatic), `pointers` (also run-time indexes on elements of 3, 5, 6 and 7 bytes), `statements`, `structs`, `threads` (D-200: thread-local objects of every width, alignment, kind and scope in three translation units, one of them GCC's, so that each compiler uses the other's; atomic objects read and assigned at every width; four real threads that each start from the initial values and keep their own copies; a value handed over with an atomic flag; 20,000 rounds of store buffering, which an ordinary `mov` instead of `xchg` fails)), each built twice: by slopcc (`-S`, slopcc-ubsan must give the same text, GNU `as`) and by GCC with the project's CFLAGS, both linked against sloplibc like the project's programs and checked by the ELF audit; both must print exactly `NAME.out` (checked by hand where it can be: the boundary values, layouts and byte dumps; GCC's agreement shows the rest) and exit with the status the first line states. `abi.gcc.c.in` is always compiled by GCC, so calls cross between the compilers both ways; the test checks on GCC's assembly that `g_keep` really keeps values in every callee-saved register. Children run through `tests/slopcc/childrun.py`: no core dumps, and a time-out is reported as one (`test_run_selftest.py`, run after the programs) |
 | `slopcc-codegen-test` | the IR dump cases (`tests/slopcc/codegen/ir-*.c.in`, exact `.ir`, and `-S` accepted by GNU `as`), every refusal of "The border" with its exact diagnostics (`refused.cases`, with `-S` and `--dump-ir`; a refusal creates no output file and leaves an existing one as it was), the driver (default output name and directory, `-o`, `-o -`, `-c`, the output equal to the input by any name, a `.S` file refused by `-S` and `--dump-ir` without output (D-214), unwritable output, a symbolic link as output, a write error part way through a created and an existing file), the frame limit (also with `--dump-ir`, and found before anything is written to a pipe), the memory limit (near it a run either compiles or writes nothing; slopcc only), static `_Bool` objects from address constants, what is compiled although floating or `__int128` types are involved, the agent's choices of D-140 that a program can observe ("choices": order of evaluation, sections, `.L` names, volatile accesses, bit-field widths, ...), the instructions, sections, flags and symbol types of thread-local and atomic objects ("threads"), an `=` to an atomic object of each width as one `xchg`, whether named, thread-local, a member or reached through a pointer or an index ("atomic stores"; no run test can show it but one width of one form), the section alignment and symbol offset, after assembling, of objects whose alignment one of several declarations asks for (22 shapes: `extern`, tentative, initialized, `const`, `static`, thread-local, block-scope `extern` and `static`), the same output on every run; on slopcc and slopcc-ubsan |
 | `slopcc-codegen-fuzz` | 10,000 generated programs (`tests/slopcc/codegen_fuzz.py`, seed 14) free of undefined behaviour by construction (its docstring lists how), a quarter of their global objects thread-local and a fifth atomic, in units of 100, built by slopcc (and slopcc-ubsan, which must give the same text) and by GCC `-O2`; the outputs must agree |
-| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 373 runs on 2026-12-20 on 14g's branch and 376 on 14h's, 365 on 14f's, 393 on 14i's with `main` merged again) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`; `slopcc -c` writes the object slopas makes of it, §15) or is refused with "not supported yet" only, counted by reason; anything else fails |
+| `slopcc-codegen-sources` | every real C source (the `slopcc-diff` set without its `.S` files, plus the four C sources of `NOT_BUILT`: 373 runs on 2026-12-20 on 14g's branch, 377 on 14f's with 14g merged, 376 on 14h's, 393 on 14i's with `main` merged again) compiled with `slopcc -S` and its real options, by slopcc and slopcc-ubsan: each run compiles (same text from both builds, accepted by GNU `as`; `slopcc -c` writes the object slopas makes of it, §15) or is refused with "not supported yet" only, counted by reason; anything else fails |
 
 ### Real sources
 
+Since 14f every run compiles (§14 "Real sources"). Before it,
 `make slopcc-codegen-sources` (2026-12-20, on the 14g branch, after 14e and with the
-sources of `slopas`, before 14f, with which every source compiles, §14; x86-64 container): of the 373 runs of C sources, 102 compile and assemble
+sources of `slopas`; x86-64 container): of the 373 runs of C sources, 102 compile and assemble
 (154,458 lines of assembly), 271 are refused, none fails, and none is refused for
 floating point (on the 14h branch the same day, with 14h's sources, 376 runs: 101 / 275 / 0, 149,321 lines;
 2026-12-19, without `slopas`, 358 runs: 103 / 255 / 0; 2026-12-13, before the thread library, 316 runs: 92 / 224 / 0; 14d
@@ -2393,7 +2397,7 @@ it meets, one per function; the reasons (runs, then constructs):
 The floating functions that 14d refused now reach their other constructs, which is why
 the `__asm__` and structure counts grew: sloplibc's maths (`sloplibc/src/math*.c`) uses
 `__asm__` (`math.c`, `xpair.h`) and returns pair structures by value.
-So `printf`-style calls alone keep most programs out until 14f.
+So `printf`-style calls alone kept most programs out until 14f.
 
 ## 11. The assembler `slopas` (14g)
 
@@ -3114,6 +3118,15 @@ common symbol); `obj/common-type.s` is the case for it.
   `__asm__`, slopas stays as it is). The UBSan instrumentation adds only `ud2` and `jo .LBn` as new mnemonics
   (and many more of the existing compares, branches and moves); every `__asm__` template
   mnemonic of `asm.c.in` was also checked in more general operand forms against GNU.
+- **Against 14f's output (2026-12-20, both in one tree).** `slopas-diff` takes slopcc's
+  assembly of all run-test programs (35 sources), now with variadic functions, structures by
+  value, `__int128`, `__asm__`, the atomic builtins and thread-locals in calls. Outside
+  the suites, all assembly written by `slopcc-codegen-sources` (377 files), the ABI
+  matrix, the units of `slopcc-float-consts` and the sloplibc members of
+  `slopcc-libc-math` went through both assemblers: every object the same. The one file
+  slopas refuses is the `choices` case of `slopcc-codegen-test`, for text its `__asm__`
+  templates write literally: `pause`, `mfence` and a 32-bit address register, all outside
+  slopas's subset (D-142); no Slopinux source has them.
 - **For 14i (building sloplibc with slopcc's tools):** assemble with `$(SLOPAS) -o X.o
   X.s` (the `--64` GCC's driver passes is accepted); `.S` files go through `slopcc -E -P`
   with their `-I`/`-D` options first. The objects already equal GNU `as`'s, so the
@@ -4301,8 +4314,8 @@ relaxed one: both are the same `mov`.
 
 ### Real sources
 
-On 2026-12-19, with `main` merged: **365 runs, 365 compiled and assembled
-(2,211,462 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
+On 2026-12-20, with `main` and `slopas` merged: **377 runs, 377 compiled and assembled
+(2,282,153 lines of assembly), 0 refused, 0 failed**. The numbers below are from 2026-12-13.
 
 `slopcc-codegen-sources` before 14f (on the 14e base at `c3b0099d`, which carries
 `main`'s new allocator): 316 runs, 92 compiled and assembled, 224 refused, 0 failed; the

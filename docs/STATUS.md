@@ -94,6 +94,19 @@ No Slopinux source changes: the assembly of all 365 runs is the same before and 
 Suites again, each PASS except as said above for Rosetta: `slopcc-abi-matrix`,
 `slopcc-codegen-test`, `slopcc-run-test`, `slopcc-codegen-sources`, `slopcc-sema`,
 `decisions-check`, `object-deps-test`; `slopcc-libc-math` links and crashes under Rosetta.
+**`main` at `08d0a4d1` merged in (2026-12-20), which brought the assembler `slopas`
+(14g):** it assembles all that 14f's code generator writes to GNU `as`'s objects: the
+run-test programs in `slopas-diff`, and, outside the suites, all 377 real source runs, the ABI
+matrix and the static floating data (README §11 "Handoff"). One suite at a time in the
+`slopinux-dev:latest` container, PASS: `slopas-diff` (687 inputs, 35 of them assemblies of
+`slopcc -S`; 855,911 instructions, 10,120,190 bytes, all the same), `slopas-test` (6,612 checks),
+`slopcc-test` (422), `slopcc-sema` (377 runs of 336 sources), `slopcc-sema-test` (852),
+`slopcc-codegen-test` (583), `slopcc-codegen-sources` (377 runs, all compiled, 2,282,153
+lines), `slopcc-run-test` (31 programs, 490 checks), `slopcc-abi-matrix` (1,595
+signatures), `slopcc-float-consts`, `decisions-check`, `object-deps-test` (714 files).
+`slopcc-libc-math` links and crashes under Rosetta, as GCC's own libc-test does. Not run on
+this merge: `slopcc-diff`, `slopas-fuzz`, the other fuzzers and the parser suites; CI runs
+them.
 
 **slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,
 D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the 14d branch merged in,
@@ -7103,10 +7116,9 @@ audit intact.
    resumed on 2026-12-12 after the pause of 2026-12-07. 14a (lexer and preprocessor,
    PR #108), 14b (the parser, D-111, PR #112), 14c (semantic analysis, D-113, PR #122),
    14d (code generation for integer and pointer code, D-140, PR #185) and 14e (floating
-   point, D-143, PR #188) are merged. In review: 14f (variadic functions, structures by
+   point, D-143, PR #188) and 14g (the assembler `slopas`, D-142, PR #187) are merged. In review: 14f (variadic functions, structures by
    value, the rest of the ABI, `__int128`, builtins, `__asm__`, D-144, PR #211), which runs
-   14e's libc-test acceptance part; 14g (the assembler `slopas`, D-142, PR #187), tested
-   against GNU `as`; 14h (the static linker `slopld` and the archiver `sloparc`, D-141,
+   14e's libc-test acceptance part; 14h (the static linker `slopld` and the archiver `sloparc`, D-141,
    PR #186); and 14i (sloplibc and libc-test built by slopcc, slopas, sloparc and slopld
    alone, D-145, branch `stage8-14i-slopcc-libc`, PR #212), which merges 14f, 14g and 14h
    (with the owners' decisions of its questions A and B, 2026-12-13), is
