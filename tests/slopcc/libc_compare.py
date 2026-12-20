@@ -31,7 +31,11 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
          initialiser does not): the same bytes where no
          relocation applies, and at each relocation the same type and the same target,
          read as the named object it points into (and the offset in it) or, for an
-         unnamed constant such as a string literal, as the bytes up to its NUL;
+         unnamed constant such as a string literal, as the complete bytes before its
+         terminating NUL (the extent known from a string section's entries, the next
+         symbol or constant boundary, or slopcc's `.Lstr` labels in its assembly; an
+         unnamed constant whose extent cannot be established is reported as ambiguous,
+         not truncated at its first NUL);
        - for the block-scope statics, which slopcc names `.LsN` (local labels, not in
          the symbol table; D-140): each of GCC's NAME.N objects has one in slopcc's
          assembly (X.s) of the same size in the same kind of section (data, bss,
@@ -267,7 +271,140 @@ def summary(o):
     return s
 
 
-def reloc_target(o, symidx, addend):
+def asm_literals(asm_path):
+    """{section name: [(start, end), ...]} of the `.LstrN` objects slopcc's assembly
+    declares, with offsets in the section. slopcc emits literals in `.rodata` (and other
+    data sections) and the assembler drops their local labels, so read their exact extents
+    from the assembly (strings are accounted data bytes, `.zero` and `.quad` here; labels
+    end before alignment padding)."""
+    tracked = {".data", ".rodata", ".bss", ".tdata", ".tbss"}
+    offsets = collections.defaultdict(int)
+    out = collections.defaultdict(list)
+    sec, open_label = None, None
+
+    def close():
+        nonlocal open_label
+        if open_label is not None:
+            name, label_sec, start = open_label
+            end = offsets[label_sec]
+            if name.startswith(".Lstr") and end > start:
+                out[label_sec].append((start, end))
+            open_label = None
+
+    with open(asm_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            t = line.strip()
+            if not t:
+                continue
+            if t.endswith(":"):
+                close()
+                name = t[:-1]
+                if sec in tracked:
+                    open_label = (name, sec, offsets[sec])
+                continue
+            w = t.split(None, 1)
+            op = w[0]
+            if op in (".text", ".data", ".bss") or op == ".section":
+                close()
+                if op == ".section":
+                    sec = w[1].split(",")[0].strip() if len(w) > 1 else None
+                else:
+                    sec = op
+                continue
+            if sec not in tracked:
+                continue
+            if op == ".balign":
+                close()
+                n = int(w[1])
+                offsets[sec] = (offsets[sec] + n - 1) // n * n
+            elif op == ".byte":
+                offsets[sec] += len(w[1].split(","))
+            elif op == ".zero":
+                offsets[sec] += int(w[1])
+            elif op == ".quad":
+                offsets[sec] += 8 * len(w[1].split(","))
+    return out
+
+
+def section_bounds(o, shndx, size):
+    """Sorted offsets where an unnamed constant in section SHNDX can start or end: the
+    section's ends, defined symbols and their object ends, and relocation targets that
+    name the section symbol. Also returns the symbol starts."""
+    bounds, starts = {0, size}, set()
+    for sym in o.symbols[1:]:
+        if sym["shndx"] != shndx or sym["type"] in (SECTION, FILE):
+            continue
+        v = sym["value"]
+        if 0 <= v <= size:
+            bounds.add(v)
+            starts.add(v)
+        if sym["type"] in (OBJECT, TLS) and sym["size"]:
+            e = v + sym["size"]
+            if 0 <= e <= size:
+                bounds.add(e)
+    for rels in o.relocs.values():
+        for _off, _type, symidx, addend in rels:
+            if symidx < len(o.symbols):
+                sym = o.symbols[symidx]
+                if sym["type"] == SECTION and sym["shndx"] == shndx and \
+                        0 <= addend <= size:
+                    bounds.add(addend)
+    return sorted(bounds), starts
+
+
+def unnamed_constant(o, shndx, addend):
+    """The complete value of an unnamed constant at ADDEND of section SHNDX (or
+    ("ambiguous", reason) when its extent cannot be established). A string section's
+    NUL-terminated entry ends at its NUL; elsewhere the next symbol/constant boundary ends
+    it, with no truncation at an embedded NUL. Trailing zeros before a symbol may be
+    alignment padding rather than part of the constant, so that case is ambiguous."""
+    if shndx >= len(o.sections):
+        return ("ambiguous", "section %d does not exist" % shndx)
+    sec = o.sections[shndx]
+    data = sec.data
+    if addend < 0 or addend >= len(data):
+        return ("ambiguous", "offset %#x is outside section %s" % (addend, sec.name))
+    if sec.flags & elfread.SHF_STRINGS:
+        if sec.entsize not in (0, 1):
+            return ("ambiguous", "section %s is SHF_STRINGS with entry size %d" %
+                    (sec.name, sec.entsize))
+        end = data.find(b"\0", addend)
+        if end < 0:
+            return ("ambiguous", "string in section %s is not NUL-terminated" % sec.name)
+        return ("constant", bytes(data[addend:end]))
+    bounds, starts = section_bounds(o, shndx, len(data))
+    end = next((b for b in bounds if b > addend), None)
+    if end is None:
+        return ("ambiguous", "no end boundary after %#x in section %s" % (addend, sec.name))
+    if data[end - 1] != 0:
+        if end == len(data):
+            return ("constant", bytes(data[addend:end]))
+        return ("ambiguous", "bytes before boundary %#x in section %s do not end in NUL" %
+                (end, sec.name))
+    trailing = 0
+    i = end
+    while i > addend and data[i - 1] == 0:
+        trailing += 1
+        i -= 1
+    if end < len(data) and end in starts and trailing > 1:
+        return ("ambiguous", "trailing zeros before symbol at %#x in section %s could be "
+                "padding" % (end, sec.name))
+    return ("constant", bytes(data[addend:end - 1]))
+
+
+def literal_constant(literals, sec, addend):
+    """The value of the `.Lstr` literal of slopcc's SEC at ADDEND, or None if no literal
+    interval in LITERALS (from asm_literals()) contains it."""
+    for start, end in literals.get(sec.name, ()):
+        if start <= addend < end:
+            if end > len(sec.data) or sec.data[end - 1] != 0:
+                return ("ambiguous", "literal %#x..%#x in section %s does not end in NUL "
+                        "inside the object" % (start, end, sec.name))
+            return ("constant", bytes(sec.data[addend:end - 1]))
+    return None
+
+
+def reloc_target(o, symidx, addend, literals=None):
     """A relocation's target, independent of how each compiler names it."""
     s = o.symbols[symidx]
     if s["type"] != 3:  # a named symbol
@@ -279,17 +416,20 @@ def reloc_target(o, symidx, addend):
             return ("symbol", t["name"], addend - t["value"])
     sec = o.sections[s["shndx"]] if s["shndx"] < len(o.sections) else None
     if sec is not None and sec.data:
-        end = sec.data.find(b"\0", addend)
-        return ("constant", bytes(sec.data[addend:end if end >= 0 else len(sec.data)]))
+        if literals is not None:
+            target = literal_constant(literals, sec, addend)
+            if target is not None:
+                return target
+        return unnamed_constant(o, s["shndx"], addend)
     return ("section", kind(sec.name if sec is not None else "?"), addend)
 
 
-def named_contents(o):
+def named_contents(o, label, literals=None):
     """name -> (bytes with relocated fields zeroed, relocations) of every named object in
     data, read-only data, .tdata, .bss or .tbss, block-scope statics and switch tables
     apart. An object in .bss or .tbss is that many zero bytes without relocations, so `static int x = 0;` compares
     equal whichever section a compiler puts it in, and a lost or gained initialiser
-    shows as different bytes."""
+    shows as different bytes. LITERALS are slopcc's `.Lstr` extents for object LABEL."""
     out = {}
     for sym in o.symbols[1:]:
         if sym["type"] not in (OBJECT, TLS) or not sym["name"] or \
@@ -310,7 +450,11 @@ def named_contents(o):
             if lo <= off < hi:
                 width = 8 if rtype in (1, 24) else 4  # R_X86_64_64, R_X86_64_PC64
                 data[off - lo:off - lo + width] = bytes(width)
-                rels.append((off - lo, rtype, reloc_target(o, symidx, addend)))
+                target = reloc_target(o, symidx, addend, literals)
+                if target[0] == "ambiguous":
+                    fail("%s: relocation target at offset %#x has no established extent: %s" %
+                         (label, addend, target[1]))
+                rels.append((off - lo, rtype, target))
         out[sym["name"]] = (bytes(data), sorted(rels))
     return out
 
@@ -506,7 +650,8 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
                      (label, n, size, extra.get(("rodata", size), 0)))
     counts["block-scope statics matched"] += sum((a["statics"] & slop_statics).values())
     counts["constant statics GCC folded away"] += sum(extra.values())
-    ca, cb = named_contents(gcc), named_contents(slop)
+    ca, cb = (named_contents(gcc, "GCC"),
+              named_contents(slop, "slopcc", asm_literals(slop_asm)))
     # A static FOLDED_GLOBAL took out is in slopcc's object only: nothing to compare.
     for n in sorted(folded):
         if n in cb and n not in ca:

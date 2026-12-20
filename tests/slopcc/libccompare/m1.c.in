@@ -14,6 +14,23 @@ int *bc_ptr = &bc_b;
 int *bc_ptr = &bc_a;
 #endif
 const char *bc_name = "alpha";
+/* An unnamed string constant with an embedded NUL (issue #388): MUT_EMBED changes the
+ * byte after the NUL for slopcc only; MUT_EMBED_SAME keeps both sides equal as a control.
+ * The comparison must compare the complete constant, not stop at the first NUL. */
+#ifdef MUT_EMBED
+const char *bc_embed = "x\0b";
+#elif defined(MUT_EMBED_SAME)
+const char *bc_embed = "x\0b";
+#else
+const char *bc_embed = "x\0a";
+#endif
+#ifdef MUT_EMBED_PAD
+/* GCC places the embedded-NUL literal before an aligned symbol: trailing zeros could be
+ * padding, so the comparison must report the extent as ambiguous. */
+const long double bc_pad1 = 1.0L;
+const long double bc_pad2 = 2.0L;
+const char *bc_embed_pad = "x\0a";
+#endif
 #ifdef MUT_SIZE
 int bc_table[5];
 #else
