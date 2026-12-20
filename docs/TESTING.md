@@ -3654,7 +3654,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   no request from a local repository); `repo set-mirrors` (validation, state kept,
   error and SIGKILL at its 5 checkpoints); and the "as built" answers by name
   (`lock`, `redirects-not-remembered`, `dry-run-downloads`, `proxies-ignored`,
-  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). The
+  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). For #216
+  the loopback redirect is refused until configured. The HTTP repository suite
+  checks metadata and archive refusals without a request to the other port,
+  a root probe redirected to a mirror and a second hop refused with fallback.
+  The HTTPS suite checks that a trusted certificate cannot authorize an
+  unconfigured server, then accepts it as a mirror and still refuses downgrades. The
   existing host-suite cases changed where they encoded answered questions (the
   mirrors are not asked for the next root; a stale first mirror now moves on; at
   most 10 archive requests after a failure); the timestamp misbehaviour cases also

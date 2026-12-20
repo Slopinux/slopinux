@@ -526,6 +526,7 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         .iter()
         .zip(&sinks)
         .map(|((_, url, _), sink)| Download {
+            redirect_origins: None,
             urls: alloc::vec![url.clone()],
             sink: sink.0,
             content: Content::Bounded { max_size: tar::MAX_ARCHIVE as u64 },

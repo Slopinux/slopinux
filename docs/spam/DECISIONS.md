@@ -620,6 +620,11 @@ decision file; the rules and the index of all decisions are in
      yet"); the next mirror is tried.
   5. Redirects may go to **any host and port**, including loopback and private
      addresses (trust comes from signatures; docs/spam/README.md states it for the integration).
+     **Superseded for repository downloads** (owner, 2026-12-16,
+     [#216](https://github.com/Slopinux/slopinux/issues/216), also amends D-118
+     and D-120): allow only the origin of this repository and its configured
+     mirrors. Check scheme, host and port before resolving each hop; a refusal
+     fails that mirror only. Configure CDNs as mirrors.
   6. Name lookup is **synchronous** for now (sloplibc has no asynchronous
      resolver); it pauses the other transfers for at most the time it may use.
   7. After a **cut connection**, the next mirror **continues from the bytes already

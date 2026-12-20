@@ -276,6 +276,15 @@ def mirrors(digest):
         # The primary answered every file, the probe for a next root version too:
         # its 404 is final, the mirrors are not asked (owners' answer, 2026-12-07).
         assert mirror1.paths() == [] and mirror2.paths() == [], (mirror1.paths(), mirror2.paths())
+        # A redirect may use a configured mirror, even on a single-server
+        # root probe. A second hop outside that set fails before any request.
+        primary.rule("/metadata/root/2.json", "redirect", mirror2.url + "/probe", times=1)
+        mirror2.rule("/probe", "status", 404, times=1)
+        primary.rule("/repository.json", "redirect", mirror2.url + "/hop", times=1)
+        mirror2.rule("/hop", "redirect", stale.url + "/outside", times=1)
+        s.value(st, "update")
+        assert "/probe" in mirror2.paths() and "/hop" in mirror2.paths(), mirror2.paths()
+        assert "/repository.json" in mirror1.paths() and stale.paths() == [], (mirror1.paths(), stale.paths())
         mirror1.clear()
         mirror2.clear()
         human = invoke(["repo", "list", "--root", st], add_root=False).stdout.decode()
@@ -409,6 +418,14 @@ def misbehaviour(url, directory, digest):
                                            "packages/hello-3.0.0.slpkg")], version=2)
     ts = "/repo-web/repository.json"
     trusted = s.value(st, "repo", "list")[0]["versions"]
+    outside = httpfixture.RepoServer(s.base)
+    try:
+        server.rule(ts, "redirect", outside.url + ts, times=1)
+        error = s.error(st, "update")
+        assert "unconfigured origin" in error["message"] and not outside.paths(), (error, outside.paths())
+        assert s.value(st, "repo", "list")[0]["last_update"] == "transport:timestamp:net-redirect-origin"
+    finally:
+        outside.stop()
     cases = [
         ("status", 500, "transport:timestamp:net-status-500", "server answered 500"),
         ("status", 404, "missing:timestamp", "missing"),
@@ -488,6 +505,16 @@ def misbehaviour(url, directory, digest):
     # Archives: truncated, reset, longer than signed, endless, ignored range, wrong
     # file; each fails the install with nothing installed and nothing cached.
     arch = "/repo-web/packages/hello-3.0.0.slpkg"
+    outside = httpfixture.RepoServer(s.base)
+    try:
+        server.clear()
+        server.rule(arch, "redirect", outside.url + arch)
+        before = snapshot(scratch)
+        error = s.error(st, "install", "hello@3")
+        assert "unconfigured origin" in error["message"] and not outside.paths(), (error, outside.paths())
+        assert snapshot(scratch) == before
+    finally:
+        outside.stop()
     for kind, arg, code, text in [
         ("truncate", 100, "fetch", "invalid response"),
         ("reset", 100, "fetch", ""),

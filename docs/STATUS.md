@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
+Before the fix a redirect to an unconfigured loopback port succeeded. Check
+scheme, host and effective port on every hop against this repository's own
+servers before lookup. A refused origin permits mirror fallback. Local PASS:
+`spam-unit-run` (7,477 checks), `spam-http-repo-run` (874 commands) and
+`spam-https-repo-run` (771 commands). Private file checks remain in #216.
+
 **SPAM publisher directory lock (#216, 2026-12-20, D-116 amendment).**
 Reproduced a second writer succeeding after the locked `.lock` was unlinked.
 Publisher commands now lock the opened directory, reject `/`, and require

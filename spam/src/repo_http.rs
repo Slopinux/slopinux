@@ -220,6 +220,7 @@ fn class(error: &HttpError) -> FetchError {
         HttpError::TlsName(_) => FetchError::Network(Net::Tls(Tls::Other)),
         HttpError::HandshakeTimeout => FetchError::Network(Net::Timeout),
         HttpError::Tls { error, .. } => tls_class(error),
+        HttpError::RedirectOrigin => FetchError::Network(Net::RedirectOrigin),
         HttpError::Url(_) | HttpError::MissingLocation | HttpError::TooManyRedirects | HttpError::RedirectLoop => {
             FetchError::Network(Net::Redirect)
         }
@@ -371,9 +372,10 @@ type Failed = (FetchError, String);
 /// reading, awaiting the owners): its failure is no answer about the file. A
 /// 404/410 (`NotFound`) and a copy that is wrong (`Mismatch`) or too large
 /// (`TooLarge`) are answers; no connection, a timeout, any other HTTP status, a
-/// broken, redirected or https:// answer and a local failure are not.
+/// broken redirect or https:// answer and a local failure are not. A valid
+/// redirect outside the configured origins fails only that server (#216).
 fn down(error: FetchError) -> bool {
-    !matches!(error, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge)
+    !matches!(error, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge | FetchError::Network(Net::RedirectOrigin))
 }
 
 /// The main address's failure, which ends the fetch when it is down.
@@ -479,7 +481,7 @@ impl HttpRepository {
         }
         let request = Request { urls: urls[from..to].to_vec(), content };
         let started = crate::net::now_ms().map_err(clock)?;
-        let results = download(core::slice::from_ref(&request), 1, &[left], self.anchors.clone(), &mut |event| {
+        let results = download(core::slice::from_ref(&request), 1, &[left], Some(&self.bases), self.anchors.clone(), &mut |event| {
             if let Event::MirrorFailed { url, error, .. } = event {
                 if let Some(warning) = certificate_warning(url, error) {
                     refused.push(warning);
@@ -650,7 +652,7 @@ pub fn download_all(
         .iter()
         .map(|r| (r.urls.len() > 1).then(|| job_limit_ms(limits(), r.urls.len())))
         .collect();
-    download(requests, concurrency, &job_limits, anchors, observer)
+    download(requests, concurrency, &job_limits, None, anchors, observer)
 }
 
 /// `download_all` with each request's overall limit given (`None`: per-attempt
@@ -659,6 +661,9 @@ fn download(
     requests: &[Request],
     concurrency: usize,
     job_limits: &[Option<u64>],
+    // Metadata probes can try a subset. Archive batches may mix repositories:
+    // use each request's own URLs, never the union of a batch.
+    bases: Option<&[Url]>,
     anchors: Option<Rc<TrustAnchors>>,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
@@ -672,6 +677,7 @@ fn download(
         .zip(&sinks)
         .zip(job_limits)
         .map(|((r, s), &limit_ms)| Job {
+            redirect_origins: Some(Rc::from(bases.unwrap_or(&r.urls))),
             urls: r.urls.clone(),
             sink: s.0 .0,
             content: r.content,

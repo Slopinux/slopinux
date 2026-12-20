@@ -96,6 +96,9 @@ pub struct Job {
     /// The file's URL on each mirror, in the order to try them (1 to
     /// [`MAX_MIRRORS`]). [`Url::child`] builds them from mirror base URLs.
     pub urls: Vec<Url>,
+    /// All configured origins for this repository, even for single-server
+    /// probes. None for callers outside the repository transport.
+    pub redirect_origins: Option<Rc<[Url]>>,
     /// An open, writable regular file that receives the bytes (readable too for
     /// [`Content::Known`]). The caller owns it. No two jobs may use the same file.
     pub sink: i32,
@@ -349,6 +352,7 @@ impl Runner<'_, '_> {
             let started = net::now_ms().map_err(Error::Local).and_then(|now| {
                 self.cap_lookups(now);
                 let fetch = Fetch {
+                    redirect_origins: spec.redirect_origins.clone(),
                     url: url.clone(),
                     sink: spec.sink,
                     written,

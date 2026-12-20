@@ -645,13 +645,14 @@ def refused_redirect(digest):
     location = f"https://repo2.test:{wrong.port}/repo-secure/repository.json"
     redirector.rule("/repo-secure/", "redirect", location)
     redirector2.rule("/repo-secure/", "redirect", location)
-    mirrors = ["--mirror", f"{redirector.url}/repo-secure", "--mirror", f"{redirector2.url}/repo-secure",
-               "--mirror", f"{good.url}/repo-secure"]
     target = f"repo2.test:{wrong.port}"
+    allowed = f"https://{target}/repo-secure"
+    mirrors = ["--mirror", f"{redirector.url}/repo-secure", "--mirror", f"{redirector2.url}/repo-secure",
+               "--mirror", f"{good.url}/repo-secure", "--mirror", allowed]
     configured = [f"127.0.0.1:{redirector.port}", f"127.0.0.1:{redirector2.port}"]
     for i, (server, source) in enumerate(zip((redirector, redirector2), configured)):
         failure = s.error(s.state(f"redirect-only-{i}"), "repo", "add", "secure", f"{server.url}/repo-secure",
-                          "--root-sha256", digest, "--ca", CA, executable=fault, environment=dns)
+                          "--root-sha256", digest, "--ca", CA, "--mirror", allowed, executable=fault, environment=dns)
         assert f"{target} (redirected from {source})" in failure["message"], failure
     state = s.state("refused-redirect")
     added = s.value(state, "repo", "add", "secure", f"{main.url}/repo-secure", "--root-sha256", digest,
@@ -749,9 +750,20 @@ def transfers(digest):
            executable=fault, environment=dns, add_root=False)
     s.publish(fresh_dir, "mir", packages=pk, version=2)
     target.clear()
+    # A valid certificate alone does not authorize this redirect.
+    mirror = f"https://second.test:{second.port}"
+    target.rule("/repository.json", "redirect", mirror + "/repository.json", times=1)
+    error = fault_error(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False, status=1))
+    assert "unconfigured origin" in error["message"] and second.accepted == 0, (error, second.accepted)
+    # Same port and resolved address as the primary, but a different host.
+    target.rule("/repository.json", "redirect", f"https://second.test:{target.port}/other", times=1)
+    error = fault_error(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False, status=1))
+    assert "unconfigured origin" in error["message"] and "/other" not in target.paths(), (error, target.paths())
+    s.value(sr, "repo", "set-mirrors", "mir", "--mirror", mirror)
     target.rule("/repository.json", "redirect", f"https://second.test:{second.port}/repository.json", times=1)
     out = json.loads(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False).stdout)
     assert out[0]["last_update"] == "ok" and second.paths() == ["/repository.json"], (out, second.paths())
+    s.value(sr, "repo", "set-mirrors", "mir")
     # https -> http on the same server: refused as a downgrade; trusted state kept.
     s.publish(fresh_dir, "mir", packages=pk, version=3)
     target.clear()
@@ -765,7 +777,8 @@ def transfers(digest):
     plain_hop = serve(fresh_dir, None)
     target.clear()
     second.clear()
-    target.rule("/repository.json", "redirect", f"https://second.test:{second.port}/hop", times=1)
+    s.value(sr, "repo", "set-mirrors", "mir", "--mirror", mirror)
+    target.rule("/repository.json", "redirect", mirror + "/hop", times=1)
     second.rule("/hop", "redirect", f"{plain_hop.url}/repository.json", times=1)
     error = fault_error(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False, status=1))
     row = s.value(sr, "repo", "list")[0]
