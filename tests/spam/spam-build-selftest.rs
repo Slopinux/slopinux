@@ -11,12 +11,16 @@
 //! (Stage 8 #11 part 4, D-139): the user packages a dependency, signs a
 //! repository with it using the real publisher commands and adds it; the recipe
 //! `deps`, which declares it, reads and runs it at /deps/greeter, cannot change it or reach
-//! SPAM's state, and the dependency is in the store but in no profile.
+//! SPAM's state, and the dependency is in the store but in no profile. In the image of
+//! run-test-slopcc-package it runs the suite of slopcc-package.rs instead (D-219).
 #![no_std]
 #![no_main]
 extern crate alloc;
 use alloc::{ffi::CString, format, string::String, vec::Vec};
 use sloplibc::{errln, ffi, outln};
+
+#[path = "slopcc-package.rs"]
+mod slopcc_package;
 
 sloplibc::entry!(selftest);
 
@@ -25,25 +29,12 @@ const O_RDONLY: i32 = 0;
 const O_TRUNC: i32 = 0o1000;
 const HOME: &str = "/home/guest";
 const STATE: &str = "/home/guest/.local/share/spam";
+const KEY: &str = "/home/guest/key";
+const REPOSITORY: &str = "/home/guest/repo";
 const KEY_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const USERNS: &str = "/proc/sys/user/max_user_namespaces";
 const ENETUNREACH: i32 = 101;
 const ECONNREFUSED: i32 = 111;
-const FIXTURES: &[&str] = &[
-    "hello/package.toml",
-    "hello/build.sh",
-    "hello/sources/hello-1.0.tar.gz",
-    "hello/patches/fix.patch",
-    "suid/package.toml",
-    "suid/build.sh",
-    "suid/sources/hello-1.0.tar.gz",
-    "slow/package.toml",
-    "slow/build.sh",
-    "slow/sources/hello-1.0.tar.gz",
-    "deps/package.toml",
-    "deps/build.sh",
-    "deps/sources/hello-1.0.tar.gz",
-];
 const ROLES: [&str; 4] = ["root", "timestamp", "snapshot", "targets"];
 const GREETER: &str = "/home/guest/greeter";
 const GREETER_TOML: &str = "[package]\nname = \"greeter\"\nversion = \"1.0\"\ndescription = \"a build dependency\"\nlicense = \"MIT\"\nmaintainer = \"tests\"\narchitecture = [\"x86_64\"]\n\n[dependencies]\nruntime = [\"greetlib\"]\nbuild = []\noptional = []\n";
@@ -198,9 +189,17 @@ fn switch_root() -> Result<(), String> {
             files.push((from.clone(), Some(0o755), read_file(&from).ok_or_else(|| format!("read {}", from))?));
         }
     }
-    for f in FIXTURES {
-        let from = format!("/fixtures/{}", f);
-        files.push((from.clone(), Some(0o644), read_file(&from).ok_or_else(|| format!("read {}", from))?));
+    let mut todo = Vec::from([String::from("/fixtures")]);
+    while let Some(dir) = todo.pop() {
+        for name in children(&dir) {
+            let from = format!("{}/{}", dir, name);
+            let mode = lstat(&from).ok_or_else(|| format!("lstat {}", from))?.st_mode;
+            if mode & ffi::S_IFMT == ffi::S_IFDIR {
+                todo.push(from);
+            } else {
+                files.push((from.clone(), Some(mode & 0o777), read_file(&from).ok_or_else(|| format!("read {}", from))?));
+            }
+        }
     }
     mkdir("/newroot", 0o755, 0)?;
     mount("tmpfs", "/newroot", "tmpfs", 0)?;
@@ -246,17 +245,21 @@ fn now_ms() -> i64 {
     t.tv_sec * 1000 + t.tv_nsec / 1_000_000
 }
 
-/// What one spam run returned: exit status (or 128 + signal), stdout, stderr.
+/// What one run of a program returned: exit status (or 128 + signal), stdout, stderr.
 struct Run {
     status: i32,
     out: String,
     err: String,
 }
 
-/// Runs /bin/spam with `args` as USER (or as root with `uid` None), HOME and PATH
-/// set; stdout and stderr go to files of the user's that are read back.
 fn spam(uid: Option<u32>, args: &[&str]) -> Run {
-    let mut strings = vec_of(&["/bin/spam"]);
+    run(uid, "/bin/spam", args)
+}
+
+/// Runs `program` with `args` as USER (or as root with `uid` None), HOME and PATH
+/// set; stdout and stderr go to files of the user's that are read back.
+fn run(uid: Option<u32>, program: &str, args: &[&str]) -> Run {
+    let mut strings = vec_of(&[program]);
     strings.extend(vec_of(args));
     let env = vec_of(&["HOME=/home/guest", "PATH=/bin"]);
     let mut argv: Vec<*const ffi::c_char> = strings.iter().map(|s| s.as_ptr()).collect();
@@ -358,11 +361,54 @@ fn json_field(json: &str, name: &str) -> Option<String> {
     Some(json[start..end].into())
 }
 
+fn role_key(role: &str) -> String {
+    format!("/home/guest/keys/{}", role)
+}
+
+/// The expiry every role gets: a year from now.
+fn expiry() -> Result<String, String> {
+    Ok(spam::date::format(spam::fs::now().map_err(|e| format!("{:?}", e))? + 365 * 86_400))
+}
+
+/// An empty repository `main` of the user's at REPOSITORY, with a new key for each role;
+/// returns the SHA-256 of its root metadata.
+fn create_repository(c: &mut Checks, label: &str) -> Result<String, String> {
+    mkdir("/home/guest/keys", 0o700, USER)?;
+    let far = expiry()?;
+    let mut create: Vec<String> = ["repo", "create", REPOSITORY, "--name", "main", "--json"].iter().map(|s| String::from(*s)).collect();
+    for role in ROLES {
+        let r = spam(Some(USER), &["key", "generate", &role_key(role)]);
+        c.check(r.status == 0, &format!("{}: key generate {}", label, role));
+        for arg in [String::from("--role-key"), format!("{}={}.pub", role, role_key(role)), String::from("--expires"),
+                    format!("{}={}", role, far), String::from("--signing-key"), role_key(role)] {
+            create.push(arg);
+        }
+    }
+    let args: Vec<&str> = create.iter().map(String::as_str).collect();
+    let r = spam(Some(USER), &args);
+    expect(c, &r, 0, "root_sha256", &format!("{}: the repository is created", label));
+    json_field(&r.out, "root_sha256").ok_or_else(|| "root digest".into())
+}
+
+/// Publishes archives signed by the key of /home/guest/packages.pub in REPOSITORY.
+fn publish(c: &mut Checks, digest: &str, archives: &[&str], label: &str) {
+    let far = expiry().unwrap_or_default();
+    let mut args: Vec<String> = ["repo", "publish", REPOSITORY].iter().chain(archives)
+        .chain(&["--root-sha256", digest, "--publisher-key", "/home/guest/packages.pub"]).map(|s| String::from(*s)).collect();
+    for role in ["targets", "snapshot", "timestamp"] {
+        for arg in [String::from("--expires"), format!("{}={}", role, far), String::from("--signing-key"), role_key(role)] {
+            args.push(arg);
+        }
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    expect(c, &spam(Some(USER), &args), 0, "", label);
+}
+
 /// D-139: a build dependency from a repository the user made and signed.
 fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     for (d, mode) in [(GREETER, 0o700), ("/home/guest/greeter/payload", 0o755), ("/home/guest/greeter/payload/bin", 0o755),
                       ("/home/guest/greeter/payload/share", 0o755), ("/home/guest/greeter/payload/share/greeter", 0o755),
-                      ("/home/guest/dep", 0o700), ("/home/guest/keys", 0o700), ("/home/guest/out6", 0o700),
+                      ("/home/guest/dep", 0o700), ("/home/guest/out6", 0o700),
                       (GREETLIB, 0o700), ("/home/guest/greetlib/payload", 0o755), ("/home/guest/greetlib/payload/share", 0o755),
                       ("/home/guest/greetlib/payload/share/greetlib", 0o755)] {
         mkdir(d, mode, USER)?;
@@ -378,33 +424,10 @@ fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     expect(c, &r, 0, "greeter-1.0-x86_64.slpkg", "deps: the dependency is packaged");
     let public = json_field(&r.out, "public_key").ok_or("public key")?;
     write_file("/home/guest/packages.pub", format!("{}\n", public).as_bytes(), 0o644, USER)?;
-    let now = spam::fs::now().map_err(|e| format!("{:?}", e))?;
-    let far = spam::date::format(now + 365 * 86_400);
-    let keyfile = |role: &str| format!("/home/guest/keys/{}", role);
-    let mut create: Vec<String> = ["repo", "create", "/home/guest/repo", "--name", "main", "--json"].iter().map(|s| String::from(*s)).collect();
-    for role in ROLES {
-        let r = spam(Some(USER), &["key", "generate", &keyfile(role)]);
-        c.check(r.status == 0, &format!("deps: key generate {}", role));
-        for arg in [String::from("--role-key"), format!("{}={}.pub", role, keyfile(role)), String::from("--expires"),
-                    format!("{}={}", role, far), String::from("--signing-key"), keyfile(role)] {
-            create.push(arg);
-        }
-    }
-    let args: Vec<&str> = create.iter().map(String::as_str).collect();
-    let r = spam(Some(USER), &args);
-    expect(c, &r, 0, "root_sha256", "deps: the repository is created");
-    let digest = json_field(&r.out, "root_sha256").ok_or("root digest")?;
-    let mut publish: Vec<String> = ["repo", "publish", "/home/guest/repo", "/home/guest/dep/greeter-1.0-x86_64.slpkg",
-                                    "/home/guest/dep/greetlib-1.0-x86_64.slpkg", "--root-sha256",
-                                    &digest, "--publisher-key", "/home/guest/packages.pub"].iter().map(|s| String::from(*s)).collect();
-    for role in ["targets", "snapshot", "timestamp"] {
-        for arg in [String::from("--expires"), format!("{}={}", role, far), String::from("--signing-key"), keyfile(role)] {
-            publish.push(arg);
-        }
-    }
-    let args: Vec<&str> = publish.iter().map(String::as_str).collect();
-    expect(c, &spam(Some(USER), &args), 0, "", "deps: the dependency is published and signed");
-    expect(c, &spam(Some(USER), &["repo", "add", "main", "/home/guest/repo", "--root-sha256", &digest]), 0, "", "deps: the repository is added");
+    let digest = create_repository(c, "deps")?;
+    publish(c, &digest, &["/home/guest/dep/greeter-1.0-x86_64.slpkg", "/home/guest/dep/greetlib-1.0-x86_64.slpkg"],
+            "deps: the dependency is published and signed");
+    expect(c, &spam(Some(USER), &["repo", "add", "main", REPOSITORY, "--root-sha256", &digest]), 0, "", "deps: the repository is added");
     let r = spam(Some(USER), &["build", "/fixtures/deps", "--sign-key", key, "--output", "/home/guest/out6", "--install"]);
     expect(c, &r, 0, "build dependency: greeter@1.0 from repository main at /deps/greeter", "deps: a recipe with a build dependency builds");
     c.check(r.out.contains("build dependency: greetlib@1.0 from repository main at /deps/greetlib"),
@@ -447,12 +470,10 @@ fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
 }
 
 fn checks(c: &mut Checks) -> Result<(), String> {
-    mkdir(HOME, 0o700, USER)?;
     for d in ["out1", "out2", "out3", "out4", "out5", "fail"] {
         mkdir(&format!("{}/{}", HOME, d), 0o700, USER)?;
     }
-    write_file(&format!("{}/key", HOME), format!("{}\n", KEY_HEX).as_bytes(), 0o600, USER)?;
-    let key = "/home/guest/key";
+    let key = KEY;
 
     // The network check must be able to fail: the host's loopback is brought up,
     // and outside the sandbox a connection to its closed port 9 is refused by the
@@ -541,7 +562,13 @@ fn selftest(_args: sloplibc::args::Args) -> i32 {
         return 2;
     }
     let mut c = Checks { run: 0, failed: 0 };
-    if let Err(e) = switch_root().and_then(|_| checks(&mut c)) {
+    let setup = || -> Result<(), String> {
+        switch_root()?;
+        mkdir(HOME, 0o700, USER)?;
+        write_file(KEY, format!("{}\n", KEY_HEX).as_bytes(), 0o600, USER)
+    };
+    let suite = if slopcc_package::wanted() { slopcc_package::checks } else { checks };
+    if let Err(e) = setup().and_then(|_| suite(&mut c)) {
         let _ = errln!("spam-build-selftest: error {}", e);
         c.check(false, "suite setup");
     }

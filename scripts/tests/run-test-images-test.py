@@ -48,6 +48,9 @@ TWIN_OWN = {"INITRAMFS", "IMAGE", "LABEL", "RUN_TARGET"}
 # The one slopcc suite whose name without -slopcc is no target: libc-test with the debug
 # allocator, which the default build runs on the host only.
 TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
+# A suite of the compiler itself, not of a component built by it: there is no default-build
+# suite it could be compared with (14n, D-219).
+NO_TWIN = {"run-test-slopcc-package"}
 
 
 def suite_deadline(seconds):
@@ -202,7 +205,8 @@ def boot_command(recipe):
 
 def twin_problems(recipes):
     """(number of slopcc suites, differences from their default-build twins)."""
-    suites = [t for t in sorted(recipes) if re.match(r"run-test-(.*-)?slopcc(-|$)", t)]
+    suites = [t for t in sorted(recipes) if re.match(r"run-test-(.*-)?slopcc(-|$)", t)
+              and t not in NO_TWIN]
     problems = []
     for target in suites:
         twin = TWIN_OF.get(target, target.replace("-slopcc", "", 1))
