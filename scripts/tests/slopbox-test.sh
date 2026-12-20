@@ -237,6 +237,17 @@ printf 'copy me\n' >cp-source
 check_status "cp" 0 "$BOX" cp cp-source cp-dest
 printf 'copy me\n' >cp-expected
 check_file_equal "cp content" cp-expected cp-dest
+ln -s cp-dest cp-existing-link
+check_status "cp follows existing target" 0 "$BOX" cp cp-source cp-existing-link
+check_status "cp keeps existing link" 0 test -L cp-existing-link
+ln -s cp-absent cp-dangling
+check_status "cp refuses dangling link" 1 "$BOX" cp -p cp-source cp-dangling
+check_missing "cp leaves dangling target absent" cp-absent
+cp cp-source cp-special
+chmod 6755 cp-special
+check_status "cp -p special source" 0 "$BOX" cp -p cp-special cp-ordinary
+check_status "cp never grants setuid" 1 test -u cp-ordinary
+check_status "cp never grants setgid" 1 test -g cp-ordinary
 mkdir cp-dir
 check_status "cp into dir" 0 "$BOX" cp cp-source cp-dir
 check_file_equal "cp into dir content" cp-expected cp-dir/cp-source

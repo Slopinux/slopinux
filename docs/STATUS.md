@@ -6994,6 +6994,7 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-20 | Stage 7 #131, #133, #132, #116, #115 (`stage7-security`) |
 
 
 ## Components

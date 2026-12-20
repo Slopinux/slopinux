@@ -389,7 +389,6 @@ int box_copy_file(const char *source, const char *destination, int preserve)
     char buffer[8192];
     int input = -1;
     int output = -1;
-    int destination_opened = 0;
     int result = -1;
 
     input = open(source, O_RDONLY | O_CLOEXEC);
@@ -405,18 +404,29 @@ int box_copy_file(const char *source, const char *destination, int preserve)
         box_error("%s: not a regular file", source);
         goto done;
     }
-    if (stat(destination, &dst) == 0 &&
-        dst.st_dev == src.st_dev && dst.st_ino == src.st_ino) {
-        box_error("%s and %s are the same file", source, destination);
-        goto done;
-    }
-    output = open(destination, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-                  preserve ? (src.st_mode & 07777) : 0666);
-    if (output < 0) {
+    /* Follow a live link only for an existing file. Exclusive creation
+     * cannot follow a dangling link, even if the name just changed. */
+    output = open(destination, O_WRONLY | O_CLOEXEC | O_NONBLOCK);
+    if (output < 0 && errno == ENOENT)
+        output = open(destination, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+                      preserve ? 0600 : 0666);
+    if (output < 0 || fstat(output, &dst) != 0) {
         box_perror(destination);
         goto done;
     }
-    destination_opened = 1;
+    if (!S_ISREG(dst.st_mode)) {
+        box_error("%s: not a regular file", destination);
+        goto done;
+    }
+    if (dst.st_dev == src.st_dev && dst.st_ino == src.st_ino) {
+        box_error("%s and %s are the same file", source, destination);
+        goto done;
+    }
+    if (((dst.st_mode & 06000) && fchmod(output, dst.st_mode & 01777) != 0) ||
+        ftruncate(output, 0) != 0) {
+        box_perror(destination);
+        goto done;
+    }
     {
         ssize_t got;
 
@@ -441,7 +451,8 @@ int box_copy_file(const char *source, const char *destination, int preserve)
             goto done;
         }
     }
-    if (preserve && chmod(destination, src.st_mode & 07777) != 0) {
+    /* cp does not preserve ownership, so never transfer set-ID bits. */
+    if (preserve && fchmod(output, src.st_mode & 01777) != 0) {
         box_perror(destination);
         goto done;
     }
@@ -454,10 +465,6 @@ done:
     if (output >= 0 && close(output) != 0) {
         box_perror(destination);
         result = -1;
-    }
-    if (result != 0 && destination_opened) {
-        if (unlink(destination) != 0 && errno != ENOENT)
-            box_perror(destination);
     }
     return result;
 }
