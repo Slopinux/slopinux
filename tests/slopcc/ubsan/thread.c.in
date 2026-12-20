@@ -1,0 +1,112 @@
+/* The thread features of D-200 with the checks (D-150 choice 21). An __atomic_* builtin
+ * accesses the object its pointer designates, `*p` in GCC's documentation, so slopcc
+ * checks that pointer, and the expected value's, for null and alignment like the
+ * pointer of any access; GCC's sanitizer does not look at the builtins. The arithmetic
+ * of add_fetch and sub_fetch wraps by GCC's documentation and is not checked. An
+ * _Atomic object read or assigned through an lvalue and a thread-local object are
+ * checked like any other object (GCC turns the _Atomic access into a builtin first, so
+ * it checks neither the pointer of `*p` nor a _Bool's byte there); __builtin_trap traps
+ * with and without the checks. */
+#include "ubcase.h"
+
+#define RLX 0
+#define ACQ 2
+#define REL 3
+#define AR  4
+
+static _Thread_local int tl = 5;
+static _Thread_local int tarr[4] = { 1, 2, 3, 4 };
+static _Thread_local _Bool tb;
+static _Atomic _Bool ab;
+static _Atomic int ai = 7;
+static long words[8] = { 1 };
+static int gi;
+
+struct at { char c; _Atomic int a; };
+
+static int *np(void) { return vp(NULL); }
+static char *base(int off) { return (char *)vp(words) + vi(off); }
+
+CASE(load_null, trap, sigsegv, sigsegv) { return __atomic_load_n(np(), ACQ); }
+CASE(store_null, trap, sigsegv, sigsegv) { __atomic_store_n(np(), 1, REL); return 0; }
+CASE(exchange_null, trap, sigsegv, sigsegv) { return __atomic_exchange_n(np(), 1, AR); }
+CASE(add_null, trap, sigsegv, sigsegv) { return __atomic_add_fetch(np(), 1, AR); }
+CASE(sub_null, trap, sigsegv, sigsegv) { return __atomic_sub_fetch(np(), 1, RLX); }
+CASE(cmpxchg_null, trap, sigsegv, sigsegv)
+{
+    int e = 0;
+    return __atomic_compare_exchange_n(np(), &e, 1, 0, AR, ACQ);
+}
+CASE(cmpxchg_expected_null, trap, sigsegv, sigsegv)
+{
+    return __atomic_compare_exchange_n(&gi, np(), 1, 0, AR, ACQ);
+}
+CASE(load_misaligned, trap, ok, ok) { return __atomic_load_n((int *)base(1), ACQ); }
+CASE(store_misaligned, trap, ok, ok) { __atomic_store_n((int *)base(2), 1, REL); return 0; }
+CASE(exchange_misaligned, trap, ok, ok) { return __atomic_exchange_n((long *)base(4), 1, AR); }
+CASE(add_misaligned, trap, ok, ok) { return __atomic_add_fetch((int *)base(1), 1, AR); }
+CASE(cmpxchg_misaligned, trap, ok, ok)
+{
+    int e = 0;
+    return __atomic_compare_exchange_n((int *)base(1), &e, 1, 0, AR, ACQ);
+}
+CASE(cmpxchg_expected_misaligned, trap, ok, ok)
+{
+    return __atomic_compare_exchange_n(&gi, (int *)base(1), 1, 0, AR, ACQ);
+}
+CASE(load_char_ok, ok, same, ok) { return __atomic_load_n((unsigned char *)base(1), ACQ); }
+CASE(load_aligned_ok, ok, same, ok) { return __atomic_load_n((int *)base(4), ACQ); }
+CASE(load_volatile_null, trap, sigsegv, sigsegv)
+{
+    return __atomic_load_n((volatile int *)vp(NULL), ACQ);
+}
+/* the arithmetic of the builtins wraps */
+CASE(add_wraps_ok, ok, same, ok)
+{
+    gi = vi(IMAX);
+    return __atomic_add_fetch(&gi, 1, AR) == IMIN ? 0 : 1 / vi(0);
+}
+CASE(sub_wraps_ok, ok, same, ok)
+{
+    gi = vi(IMIN);
+    return __atomic_sub_fetch(&gi, 1, AR) == IMAX ? 0 : 1 / vi(0);
+}
+CASE(sub_min_ok, ok, same, ok)
+{
+    gi = 0;
+    return __atomic_sub_fetch(&gi, vi(IMIN), AR) == IMIN ? 0 : 1 / vi(0);
+}
+/* the operands of a builtin are ordinary expressions */
+CASE(add_operand, trap, same, ok) { return __atomic_add_fetch(&gi, vi(IMAX) + 1, AR); }
+CASE(load_index, trap, same, ok) { static int a[4]; return __atomic_load_n(&a[vi(5)], ACQ); }
+/* _Atomic objects read and assigned through an lvalue */
+CASE(atomic_lvalue_ok, ok, same, ok) { ai = vi(3); return ai; }
+CASE(atomic_lvalue_load_null, trap, sigsegv, sigsegv) { return *(_Atomic int *)vp(NULL); }
+CASE(atomic_lvalue_store_null, trap, sigsegv, sigsegv) { *(_Atomic int *)vp(NULL) = 1; return 0; }
+CASE(atomic_lvalue_misaligned, trap, ok, ok) { return *(_Atomic int *)base(1); }
+CASE(atomic_member_null, trap, same, sigsegv) { return ((struct at *)vp(NULL))->a; }
+CASE(atomic_value_overflow, trap, same, ok) { ai = vi(IMAX); return ai + 1; }
+CASE(atomic_lvalue_bool, trap, ok, ok) { *(unsigned char *)vp(&ab) = 2; return ab; }
+/* thread-local objects */
+CASE(tls_ok, ok, same, ok) { tl = tl + vi(1); return tl; }
+CASE(tls_overflow, trap, same, ok) { tl = vi(IMAX); tl++; return tl; }
+CASE(tls_index_ok, ok, same, ok) { return tarr[vi(3)]; }
+CASE(tls_index, trap, same, ok) { return tarr[vi(4)]; }
+CASE(tls_addr_past_ok, ok, same, ok) { return &tarr[vi(4)] != 0; }
+CASE(tls_bool, trap, same, ok) { *(unsigned char *)vp(&tb) = 2; return tb; }
+CASE(tls_pointer_ok, ok, same, ok) { return *(int *)vp(&tl); }
+/* the thread pointer is an ordinary pointer value */
+CASE(thread_pointer_ok, ok, same, ok) { return __builtin_thread_pointer() != 0; }
+CASE(thread_pointer_misaligned, trap, same, ok)
+{
+    return *(long *)((char *)vp(__builtin_thread_pointer()) + vi(1));
+}
+/* __builtin_trap is no check */
+CASE(builtin_trap, trap, same, trap) { if (vi(1)) __builtin_trap(); return 0; }
+CASE(builtin_trap_not_reached_ok, ok, same, ok) { if (vi(0)) __builtin_trap(); return 0; }
+/* file-scope __asm__ holds no C operation: nothing in it is checked */
+__asm__("\t.text\n\t.type asm_max_plus_1, @function\nasm_max_plus_1:\n"
+        "\tmovl $0x7fffffff, %eax\n\taddl $1, %eax\n\tret\n"
+        "\t.size asm_max_plus_1, . - asm_max_plus_1\n");
+int asm_max_plus_1(void);
+CASE(file_asm_ok, ok, same, ok) { return asm_max_plus_1(); }

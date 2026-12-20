@@ -337,6 +337,14 @@ static unsigned atomic_rmw(struct cg *g, int op, const struct type *t, const str
     return d;
 }
 
+/* 14k (D-150 choice 21): an __atomic_* builtin is about to access the object of type t
+ * that the pointer value p designates: the checks of `*p`. */
+static void atomic_access(struct cg *g, unsigned p, const struct type *t)
+{
+    if (chk_on(g, SAN_UNDEFINED))
+        chk_deref(g, p, t);
+}
+
 /*
  * The six __atomic_* builtins (GCC's documentation), on an integer of 1, 2, 4 or 8 bytes
  * or a pointer; the analysis converted the values to the object's type. The operands are
@@ -357,12 +365,16 @@ static unsigned atomic_builtin(struct cg *g, struct node *e)
     if (p == 0 || g->failed)
         return 0;
     mem_of_vreg(&m, p);
-    if (e->builtin == B_ATOMIC_LOAD_N)
+    if (e->builtin == B_ATOMIC_LOAD_N) {
+        atomic_access(g, p, t);
         return ir_atomic_load(g, it, &m, size, signed_type(t), vol, order_of(g, arg));
+    }
     v = lower_rvalue(g, arg);
     arg = arg->next;
     if (v == 0 || g->failed)
         return 0;
+    if (e->builtin != B_ATOMIC_COMPARE_EXCHANGE_N)
+        atomic_access(g, p, t);
     switch (e->builtin) {
     case B_ATOMIC_STORE_N:
         ir_atomic_store(g, &m, v, size, vol, order_of(g, arg));
@@ -370,7 +382,8 @@ static unsigned atomic_builtin(struct cg *g, struct node *e)
     case B_ATOMIC_EXCHANGE_N:
         return atomic_rmw(g, IR_XCHG, t, &m, v, 0, order_of(g, arg), MO_NONE);
     case B_ATOMIC_ADD_FETCH: case B_ATOMIC_SUB_FETCH:
-        /* the new value: the old one plus the operand, modulo 2^N */
+        /* the new value: the old one plus the operand, modulo 2^N (GCC's documentation
+         * makes it wrap also for a signed type: no overflow check) */
         if (e->builtin == B_ATOMIC_SUB_FETCH)
             v = ir_unop(g, IR_NEG, it, v);
         old = atomic_rmw(g, IR_XADD, t, &m, v, 0, order_of(g, arg), MO_NONE);
@@ -385,6 +398,8 @@ static unsigned atomic_builtin(struct cg *g, struct node *e)
         return 0;
     order = order_of(g, arg->next->next);
     fail_order = order_of(g, arg->next->next->next);
+    atomic_access(g, p, t);
+    atomic_access(g, v, t);
     mem_of_vreg(&me, v);
     v = ir_load(g, it, &me, size, signed_type(t), 0);
     old = atomic_rmw(g, IR_CMPXCHG, t, &m, v, w, order, fail_order);
