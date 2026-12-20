@@ -3630,3 +3630,96 @@ request had taken that number.
   and the predefined macros. The `-E` output of a `.S` file reads back as the same tokens
   only as assembly, so under a `.S` name. `slopcc-diff` covers the `.S` files of
   the build, tokens and objects (docs/slopcc/README.md §6).
+
+---
+
+## D-219 — slopcc as a SPAM package built from source (Stage 8 #14n)
+
+- **Date:** 2026-12-20 · **Status:** the owners' decisions below are **owner-approved**;
+  the agent's choices await the owners.
+- **Problem:** ROADMAP criterion 12.7: `spam build` builds a `slopcc` package, and a
+  recipe that names it as its build dependency builds a C program in QEMU that runs. The
+  build sandbox (D-112) holds no compiler and has no network, so the first compiler must
+  come from somewhere.
+- **Owners' decisions** (questions 318 to 327, relayed by the project member who forwards
+  the owners' decisions, 2026-12-19):
+  - 318.a: the first compiler is a starting package with a name of its own, made by the
+    ordinary build outside the sandbox and signed with `spam package`; the `slopcc`
+    recipe names it as its build dependency.
+  - 319.a: it holds stage 2, the tools slopcc compiled itself (D-152).
+  - 320.a: the four tools, `libsloplibc.a` and `start.o` built in the sandbox must be
+    byte-identical to stage 2 of the ordinary build; any difference fails the test.
+  - 321.a: the packaged tools are built without optimisation.
+  - 322.a: no search path is built; recipes write full paths.
+  - 323.a: the QEMU test shows the whole chain: the starting package in a test
+    repository, `spam build` of `slopcc` from source, its publication there, a second
+    recipe that builds a C program with it, which is installed and run.
+  - 324.b: that program is a real one of Slopinux, byte-identical to the ordinary slopcc
+    build's.
+  - 325.a: the test is part of `make run-tests`.
+  - 326.b: once the test passes, the packages go into the live test repository. Agents
+    hold no signing key and upload nothing: a key holder does it.
+  - 327.b: `slopcc -c` runs the `slopas` beside it (built in 14i, D-145 choice 2), so the
+    four tools are in one directory.
+- **Choice:** README §20. `make slopcc-packages` puts the packages and the recipes
+  together; `make run-test-slopcc-package` is the test. SPAM, its sandbox and slopcc are
+  unchanged: both recipes work with what was there. The agent's choices:
+  1. **Names and versions.** `slopcc-bootstrap` (the owners' example), `slopcc` and
+     `slophello`, each version 0.1.0, MIT, for `x86_64`. slopcc has no version number of
+     its own yet. Alternatives: (a) as now; (b) a version taken from the date or the
+     commit; (c) 1.0.0, as the live repository's `hello`.
+  2. **The recipes are in `spam/recipes/NAME/`**, without two things that follow from
+     the tree and would otherwise drift from it: the source archive's SHA-256 and the
+     lists of objects in link order, which `make slopcc-packages` fills in from the
+     archive it makes and from the Makefile's variables. Alternatives: (a) as now; (b)
+     complete recipes in the repository, changed by hand with every change of a source;
+     (c) the script generated whole from stage 2's recorded commands.
+  3. **The source archive of `slopcc`** holds the 240 sources and headers stage 2 is built
+     from and `LICENSE`: no test, no makefile, no other component. Alternatives: (a) as
+     now; (b) the whole repository as `git archive` writes it.
+  4. **The starting package holds the four tools only.** 319.a says "the tools", and the
+     recipe compiles its own C library. Alternative: also the library and the headers,
+     which would make it a complete second compiler package.
+  5. **The `slopcc` package** has `bin/` (the four tools), `lib/` (`libsloplibc.a`,
+     `start.o`) and `include/` (sloplibc's public headers), and no licence text or
+     documentation, like `hello` and `slopfetch`. Alternative: `share/licenses/slopcc/`
+     as in the `rust` package (D-169).
+  6. **Build dependencies are named without a version** (`slopcc-bootstrap`, `slopcc`), so
+     the newest one is used. Alternative: an exact version (`slopcc-bootstrap@=0.1.0`).
+  7. **More is compared than 320.a asks**: every entry of both packages (names, types,
+     permissions, content), so the headers and modes too, and nothing extra.
+  8. **The test repository** is a directory in the guest that the user made and signed
+     with the real publisher commands and keys generated there, as in
+     `run-test-spam-build` (D-139); no network and no server. The starting package is
+     signed in the guest with that suite's fixed test key.
+  9. **The test** is the second suite of `spam-build-selftest`, chosen by what is in the
+     image. It runs last in `make run-tests`, after `.WAIT`, as the other suites that
+     need the slopcc build. Its deadline is 360 s by D-081's rule. Alternative: a
+     self-test program of its own, with a second copy of the first one's helpers.
+  10. **What is prepared for 326.b:** three trees for `spam package`, so that a key
+      holder signs on any Linux host and no key enters a build. A package signed this way
+      is not marked as built locally (`[local-build]`, D-133); its files are those the
+      test requires `spam build` to make. Alternative: the key holder runs `spam build` on
+      the two recipes inside Slopinux, with the key in that system; the packages then
+      carry the mark.
+  11. **`slophello` is prepared too**, because 326.b says "the packages of 14n". The live
+      repository has the same program, built by GCC, as `hello` 1.0.0. Alternative:
+      publish the two compiler packages only.
+- **Why:** the owners' answers as written, with SPAM's existing commands, formats and
+  test repository; no new mechanism, flag or file format.
+- **Consequences and limits:**
+  - The compiler is in no image and no default profile; it is there for a build that
+    names it.
+  - The comparison shows that this source, built by this starting package, gives stage 2.
+    It holds when both come from the same tree, as here. After a change of slopcc's code
+    generation an older starting package gives a working compiler that can differ from
+    stage 2 until it has built itself once more.
+  - The starting package is trusted as any binary is: the test shows that it reproduces
+    itself from source, not that the GCC-built stage 1 it descends from is honest.
+  - slopcc does not link, so recipes call `slopld` with `start.o` and `libsloplibc.a`.
+  - Slopinux has no `make`: the recipe compiles the files one after another in a Slopsh
+    script.
+- **Evidence (2026-12-20, dev container under Rosetta, QEMU with TCG):** 42 checks PASS
+  in 75 s, of which `spam build slopcc` took 59 s; 63 entries of `slopcc` and 2 of
+  `slophello` identical. With `-O1` written into the recipe, and with one byte of the
+  expected `libsloplibc.a` changed, the suite fails and names the files.

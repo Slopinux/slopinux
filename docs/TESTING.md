@@ -349,9 +349,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   cannot hide a GCC result.
 - `make run-test-libc-ubsan-slopcc`, `make run-test-slopinit-ubsan-slopcc`,
   `make run-test-login-ubsan-slopcc`, `make run-test-stage6-system-ubsan-slopcc` (part
-  of `make run-tests`, its last four suites; Stage 8 #14k, D-150 choice 17) — the GCC
+  of `make run-tests`; Stage 8 #14k, D-150 choice 17) — the GCC
   build's UBSan QEMU suites with the same deadlines on images made by the same scripts
   from the slopcc build's UBSan programs (`build/slop-bin-ubsan/`).
+- `make run-test-slopcc-package` (part of `make run-tests`, its last suite; Stage 8 #14n,
+  D-219, docs/slopcc/README.md §20) — `spam-build-selftest` as PID 1, on an image that
+  holds what `make slopcc-packages` made. As uid 1000, with the real sandbox and a local
+  test repository: `spam build` builds slopcc from source with the starting package, the
+  result is published, and a second recipe builds `slophello` with it, which is installed
+  and run. Every entry of both packages must be the ordinary build's, byte for byte, and
+  a changed byte in each of the six required files must be found. 42 checks. It has no
+  default-build twin (`NO_TWIN` in `run-test-images-test.py`).
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -1917,7 +1925,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (forty-four: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-five: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
@@ -1929,7 +1937,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
   UBSan images, and last the slopcc build's eleven: `run-test-libc-slopcc` and
   `run-test-libc-slopcc-debug` (D-145 choice 13), 14j's five (D-149 choice 11) and
-  14k's four UBSan suites (D-150 choice 17), so that their failure hides no
+  14k's four UBSan suites (D-150 choice 17), and 14n's `run-test-slopcc-package`
+  (D-219), so that their failure hides no
   default-build suite). The default suites can run in parallel (D-189).
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
@@ -2150,6 +2159,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     build dependencies (60 checks) it took 15 s under TCG on the Mac (2026-12-12),
     4 x 15 = 60, unchanged (the 30-check part 3 version took 13-14 s). No x86_64 TCG
     measurement yet.
+  - 360 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 75 s under TCG on the Mac
+    (2026-12-20); two changed images of the same work, booted side by side, took 78 and
+    88 s, 4 x 88 = 352 → 360. No x86_64 TCG measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
