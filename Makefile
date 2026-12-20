@@ -3918,7 +3918,7 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
 $(filter-out $(SLOPB_ACCOUNT_AUDITS),$(SLOPB_AUDITS)): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: \
         $(SLOPB_STAMP) scripts/elf-audit.py
 	@$(SLOPB_VERIFY)
-	@$(BUILD_STEP) $(LOGS)/audit-slopb-$*.log \
+	@$(BUILD_STEP) $(LOGS)/audit-slopb$(SLOPB_OPT)-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
 	@touch $@
 	@echo "slopcc-libc: $*: audited"
@@ -3928,9 +3928,9 @@ $(filter-out $(SLOPB_ACCOUNT_AUDITS),$(SLOPB_AUDITS)): $(BUILD)/.audit-slopb$(SL
 $(SLOPB_ACCOUNT_AUDITS): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: $(SLOPB_STAMP) scripts/elf-audit.py \
                          scripts/check-no-test-hooks.sh
 	@$(SLOPB_VERIFY)
-	@$(BUILD_STEP) $(LOGS)/audit-slopb-$*.log \
+	@$(BUILD_STEP) $(LOGS)/audit-slopb$(SLOPB_OPT)-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
-	@$(BUILD_STEP) $(LOGS)/test-hooks-slopb-$*.log \
+	@$(BUILD_STEP) $(LOGS)/test-hooks-slopb$(SLOPB_OPT)-$*.log \
 	    scripts/check-no-test-hooks.sh $(SLOPB)/bin/$*
 	@touch $@
 	@echo "slopcc-libc: $*: audited, no test hooks"
@@ -4067,7 +4067,7 @@ SLOPCC_UBSAN_HOST_SUITES := ubsan-trap-slopcc libc-test-ubsan-slopcc malloc-debu
                             slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc \
                             userdb-fuzz-ubsan-slopcc config-fuzz-ubsan-slopcc
 SLOPCC_HOST_SUITES += $(SLOPCC_UBSAN_HOST_SUITES)
-$(SLOPCC_UBSAN_HOST_SUITES): private SLOPB_RUN := $(abspath $(BUILD))/slop-ubsan
+$(SLOPCC_UBSAN_HOST_SUITES): private SLOPB_RUN := $(abspath $(BUILD))/slop$(SLOPB_OPT)-ubsan
 
 # The only tests left out of the slopcc build's host suites (D-149 choice 1, the owners'
 # decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
