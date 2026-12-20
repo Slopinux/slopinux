@@ -29,6 +29,14 @@ FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
 # The real spam (Rust, built by rustc) for the completion hook test; SLOPSH_SPAM names it
 # when BUILD is a build without Rust programs (the slopcc build, Stage 8 #14j).
 SPAM = Path(os.environ.get("SLOPSH_SPAM", BUILD / "bin" / "spam"))
+# The limit of one run of the shell, in seconds. The slopcc build's target passes a longer
+# one: its code is not optimised (Stage 8 #14j, D-149).
+RUN_LIMIT = os.environ.get("SLOPSH_TEST_RUN_LIMIT") or "5"
+if not re.fullmatch(r"[1-9][0-9]*", RUN_LIMIT):
+    print(f"slopsh-test: SLOPSH_TEST_RUN_LIMIT={RUN_LIMIT!r}: expected a positive integer",
+          file=sys.stderr)
+    sys.exit(2)
+RUN_LIMIT = int(RUN_LIMIT)
 SH_ARGUMENT_BYTES = 131072
 NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
 ANSI_SEQUENCE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
@@ -136,7 +144,7 @@ class SlopshTests(unittest.TestCase):
     def run_shell(self, *args, data=b"", env=None, shell=SHELL, cwd=None):
         return subprocess.run([shell, *args], input=data, capture_output=True,
                               env=self.env if env is None else env, cwd=cwd or self.work,
-                              timeout=5)
+                              timeout=RUN_LIMIT)
 
     def command(self, text, *args, data=b"", status=0, output=None, diagnostic=None):
         result = self.run_shell("-c", text, *args, data=data)

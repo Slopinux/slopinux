@@ -1953,7 +1953,8 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
   record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
   2026-12-19 for sloplibc's thread library (D-200, D-214): choice 7, the
   comparison of thread-local objects and the list `GCC_CALLS`; and for the owners'
-  decision on `slopcc -c` of the same day: choice 2.
+  decision on `slopcc -c` of the same day: choice 2. Updated 2026-12-20: the time limits
+  of `slopcc-libc-test`, after observation O2.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
   default and the debug-allocator build, and libc-test against them, with slopcc's tools
   only, show that no other compiler, assembler, linker or archiver took part, run
@@ -2223,15 +2224,30 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
     libc-test took 71.9 s under `qemu-x86_64` against 14.5 s for GCC `-O0` and 6.7 s
     for GCC `-O2` (the default builds: 4.5 s, 2.6 s, 2.0 s). D-144 choice 15 made such
     copies up to 16 bytes plain loads and stores; after the merge of that round the
-    slopcc debug run takes 33.2 s (GCC `-O0` 14.4 s, GCC `-O2` 6.6 s). **Open point:**
-    CI booted the debug build in QEMU in 34 s of its 60 s limit before that change; it
-    has not been measured on CI since, and the host runs of `libc-test.sh` (60 s per
-    run) have never run on CI.
+    slopcc debug run takes 33.2 s (GCC `-O0` 14.4 s, GCC `-O2` 6.6 s).
+    CI booted the debug build in QEMU (KVM) in 34 s of its 60 s limit before that change,
+    in 9 s on `c71a9d34` after it, and in 12 to 30 s since the thread library
+    (2026-12-20). The host runs take longer: next item.
   - O3. An intermittent failure of the local environment, not of slopcc: in 2 of 9
     debug-allocator runs under `qemu-x86_64` in the dev container (one slopcc, one GCC
     `-O0`) and in 1 of the reviewer's 5, three `getcwd` checks of libc-test failed;
     reruns of the same binary in the same directory passed. `getcwd` is a direct
     system call.
+- **Time limits of `slopcc-libc-test` (2026-12-20; D-191's rule applied, no new
+  choice):** D-191 gives each build `scripts/tests/libc-test.sh` runs a limit per run by
+  D-081's rule: 4 times the slowest run measured on the slowest supported host, rounded up
+  to 30 s, at least 60 s. It was written before the slopcc build came in, so the tags
+  `slopcc` and `slopcc-debug` fell to the 60 s of unlisted builds, and CI killed correct
+  `slopcc-debug` runs (exit 124; the memory-limited run in both `make check` jobs of three
+  heads of 2026-12-20, in one job all four long runs). Measured on that host, the
+  D-070 test VM, with the script's commands, every run passing (README §15 has the table):
+  `slopcc` at most 29.3 s, 4 x 29.3 = 117.2 -> **120 s**; `slopcc-debug` 666.7 and 625.0 s
+  in the memory-limited run, 4 x 666.7 = 2,666.8 -> **2,670 s**. The limits of GCC's four
+  builds and `RUN_TIMEOUT=N`, which overrides every run, are as before;
+  `make libc-test-limits` pins all of it. **Cost:** one hung `slopcc-debug` run is now
+  reported after 44.5 minutes instead of one, and three of them would reach the 120
+  minutes of a CI job first. O2 is the reason for the long runs (unoptimised code in
+  `debug_poison_check`), so 14l's optimisation should be followed by a new measurement.
 - **Design questions A and B, decided by the owners (relayed 2026-12-13):** both came
   up when the run-test corpus of 14d and 14f met slopas on this branch: `slopas-diff`
   refused two of its 626 inputs; no real source reaches either.
@@ -2293,8 +2309,8 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
   Revised on 2026-12-19: choices 1 and 4 and open question A are owners' decisions now
   (questions 328.d, 330.b and 329.b), choice 15 names what the build leaves out
   (question 338.a), and choices 8 and 9 follow what `main` added, merged through 14i at
-  `b7cd2e63`, `fe3d369e`, `e5a650c1`, `873de1d0` and `281ae914`. Open question C added
-  (the suites' time limits).
+  `b7cd2e63`, `fe3d369e`, `e5a650c1`, `873de1d0` and `281ae914`. Question C (the
+  suites' time limits) added, and answered on 2026-12-20 by D-081 and D-191.
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and their C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -2311,7 +2327,7 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
      in the Makefile (open question A); the suite prints each one as `LEFT OUT`, and a
      name in the list that is no test of the suite fails it. `make check` is as it was.
      The first run passed in 8 min 24 s (2026-12-19, README §17); the second failed in
-     four suites on their time limits (open question C). Each suite prints its run time
+     four suites on their time limits (question C). Each suite prints its run time
      and result in one line (`suite-time:`, `scripts/tests/suite-time.sh`).
      *As first recorded, the agent's choice until then:* the components' suites are not
      part of `make check`. Run once more on the
@@ -2410,12 +2426,13 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
      slopcc build replaces GCC's; (b) a second, reviewed table for the slopcc build;
      (c) the audit for the GCC build only; (d) wait for 14l; (e) a branch-free 128-bit
      shift in the code generator (a 14f change).
-  5. **The QEMU suites keep the GCC suites' deadlines.** They boot images made by the
+  5. **The QEMU suites are the GCC suites on other images.** They boot images made by the
      GCC build's image scripts from `build/slop/bin`: `run-test-slopcc` (as
-     `run-test`), `run-test-slopinit-slopcc` (120 s), `run-test-login-slopcc` (360 s),
-     `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` (180 s). The managing
-     agent ruled that deadlines stay. Alternatives: (a) as now; (b) longer deadlines for
-     the slopcc builds. `run-test-images-test` compares each suite's boot command with its
+     `run-test`), `run-test-slopinit-slopcc`, `run-test-login-slopcc`,
+     `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc`. At first they kept the
+     GCC suites' deadlines, by the managing agent's ruling; since 2026-12-20 five of the
+     seven slopcc suites have their own by D-081's rule (question C).
+     `run-test-images-test` compares each suite's boot command with its
      default twin's (2026-12-20): `run-test-slopinit-slopcc` had missed the
      `UNEXPECTED_PATTERN` that `main` gave the twin.
   6. **`journal-fuzz-debug`'s 90-second limit stays.** The first version of 14j saw
@@ -2427,7 +2444,7 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
      31 s alone (GCC's: 5 s and 4 s), the same 1,424 records, and `journal-fuzz-slopcc`
      passes (2026-12-13). The limit was not changed. Alternatives as choice 5.
      *Since 2026-12-19:* CI's second run of the job went over that limit on a slower
-     runner; open question C.
+     runner; question C, which gives the slopcc build 600 s.
   7. **The test-hook check runs outside the restricted build.** The GCC build runs
      `scripts/check-no-test-hooks.sh` on `slopuser`, `login` and `passwd` (they must
      not contain the test hooks). It needs `grep`, `sort` and `tr`, which are not on
@@ -2616,30 +2633,65 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
     widen the forms without the owners); (b) leave it out and accept those failures; (c) a test change
     so the fault shell needs no `--wrap` (a slopsh test change); (d) the GCC-built
     fault shell for those tests (mixes the builds).
-  - **C. Four suites' time limits against slopcc's unoptimised code (open, for the
-    owners).** On 2026-12-19 the second run of `make slopcc-components-test` failed in
-    `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc` and
-    `passwd-test-slopcc`, each on a fixed limit that guards against a hang and is set for
-    GCC's `-O2` code. README §17 has the measurements. Not a miscompilation and not a
-    hang: without a limit every step ends with the right result, and `slopcrypto-test`
-    and `journal-fuzz-debug` are the same files, byte for byte, as in the run that
-    passed. slopcc's code needs 6 (the journal records) to 50 times (the crypto vectors) GCC's
-    time there, and CI's runners differ:
-    one check of a password alone took 4.7 s in the first run and 13.6 s in the second.
-    So the job passes or fails with the runner it gets. Nothing was changed: no limit, no
-    test, no addition to the left-out list. Options: (a) run these suites one after
-    another: not enough, `passwd-test`'s two failures happened with nothing else running,
-    and `slopuser-test`'s step needs about 14.6 of its 15 s alone on that runner; (b) a longer
-    limit for the slopcc build only, by D-081's rule (4 times the slowest measured run,
-    as D-191 did for libc-test), passed by the four `*-slopcc` targets through an
-    environment variable whose default is today's limit; the GCC build's limits and
-    every check stay (**the agent's recommendation**; from the runs so far about 450 s for
-    the journal, 750 s for the vectors, 60 s and 120 s for the two password steps, the
-    first two from estimates, because that runner's runs were stopped); (c) leave the four suites, or the
-    steps that fail, out until 14l's `-O1` build, as open question A does: the password
-    and crypto code of the slopcc build would then run in no host suite of 14j; (d) as
-    now, a job that fails on a slow runner. The third run of the job passed, the fourth
-    failed in the same four suites (README §17).
+  - **C. Four suites' time limits against slopcc's unoptimised code (answered on
+    2026-12-20 by D-081 and D-191; no new decision).** The second run of `make
+    slopcc-components-test` (2026-12-19) failed in `journal-fuzz-slopcc`,
+    `slopcrypto-test-slopcc`, `slopuser-test-slopcc` and `passwd-test-slopcc`, each on a
+    fixed limit that guards against a hang and is set for GCC's `-O2` code; so did the
+    fourth, while the first, third and fifth passed. Not a miscompilation and not a hang:
+    without a limit every step ends with the right result, and `slopcrypto-test` and
+    `journal-fuzz-debug` are the same files, byte for byte, as in the run that passed.
+    slopcc's code needs 6 (the journal records) to 50 times (the crypto vectors) GCC's
+    time there, and CI's runners differ by about 3 times. The project's rule covers it: a
+    deadline is 4 times the slowest time measured on the slowest supported host, rounded
+    up to 30 s for a whole run (at least 60 s) and to 5 s for password steps (D-081), and
+    each build has its own (D-191). Measured on the D-070 test VM, each step three or four
+    times (README §17 "Time limits" has every value):
+
+    | Limit | GCC's builds, unchanged | Slowest | 4 x | slopcc's build |
+    |---|---|---|---|---|
+    | `JOURNAL_FUZZ_TIMEOUT`, a run | 90 s | 142.6 s | 570.4 | 600 s |
+    | `SLOPCRYPTO_TEST_TIMEOUT`, a run | 120 s | 296.9 s | 1,187.5 | 1,200 s |
+    | `SLOPUSER_TEST_STEP_LIMIT`, one hash and a 1 s wait for the lock | 15 s | 81.6 s | 326.4 | 330 s |
+    | `PASSWD_TEST_STEP_LIMIT`, the same | 15 s | 81.7 s | 326.8 | 330 s |
+    | `PASSWD_TEST_STOP_LIMIT`, two hashes until the stop under the lock | 20 s | 125.8 s | 503.1 | 505 s |
+    | `SLOPLOG_TEST_POLL_LIMIT`, a poll for a record | 10 s | 4.0 s | 15.98 | 20 s |
+    | `SLOPLOG_TEST_QUERY_LIMIT`, one `sloplog` | 5 s | 1.32 s | 5.27 | 10 s |
+    | `SLOPSH_TEST_RUN_LIMIT`, one run of the shell | 5 s | 3.73 s | 14.91 | 15 s |
+
+    Each script reads its limit from the variable, whose default is the old limit; the
+    `*-slopcc` targets pass theirs, and `NAME=N` still overrides them. `make
+    component-limits-test` pins both builds' limits. No test or check changed and nothing
+    joined the left-out list. The last three limits belong to suites that never failed on
+    CI; their steps break the rule in the VM. Every other limited step of the slopcc
+    build's host suites holds it there. **Cost:** a hang in one of these steps is reported
+    after up to 20 minutes instead of 2, inside the job's 120 minutes. 14l's `-O1` build
+    should be followed by a new measurement.
+
+    *The QEMU suites, the same day:* D-081 is the rule for QEMU deadlines, so the slopcc
+    images get theirs from TCG runs on the D-070 host (README §17 has every time). GCC's
+    images keep their deadlines, and so do `run-test-slopcc` (6 s) and
+    `run-test-slopnet-slopcc` (14 s) with 60 s:
+
+    | Suite | GCC's build, unchanged | Slowest | 4 x | slopcc's build |
+    |---|---|---|---|---|
+    | `run-test-libc-slopcc`, the boot | 60 s | 19 s | 76 | 90 s |
+    | `run-test-slopinit-slopcc`, the boot | 120 s | 34 s | 136 | 150 s |
+    | `run-test-libc-slopcc-debug`, the boot | 60 s | 214 s | 856 | 870 s |
+    | `run-test-login-slopcc`, the whole run | 360 s | 868.74 s | 3,475 | 3,480 s |
+    | `run-test-stage6-system-slopcc`, each boot | 180 s | 492.35 s | 1,969.4 | 1,980 s |
+    | a password step of these two | 25 s | 89.58 s | 358.3 | 360 s |
+
+    `run-test-images-test` names both builds' values and fails if either changes alone.
+    **Cost:** a hang in the console login is reported after up to 58 minutes, in a Stage 6
+    boot after 33, in a password step after 6; one of them fits in the job's 120 minutes.
+
+    **Known limitation, not observed:** `passwd-test` requires a wrong password to take at
+    least 1.4 s longer than a right one, which shows `passwd`'s 2 s delay, so the two
+    hashes it compares may differ by 0.6 s at most. One hash took 4.7 and 13.6 s on two CI
+    runners and 56 to 81 s in the D-070 VM with slopcc's code; there a spread of 0.6 s
+    between two hashes is possible, and the check could fail without a defect. No run has
+    failed on it. The test is unchanged.
 - **Why:** extending 14i's build keeps one mechanism and one check for "built with
   slopcc alone"; reusing the suites unchanged is the only way the result means "the
   suite passes"; keeping the long runs out of `make check` follows the limit the
