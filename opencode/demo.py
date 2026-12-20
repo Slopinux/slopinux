@@ -140,4 +140,4 @@ if __name__ == "__main__":
         work.mkdir(mode=0o700, exist_ok=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCODE_")}
         env["NO_COLOR"] = "1"
-        boot(args, work, env)
+        boot(args, work, env, os.environ.get("OPENCODE_MODEL"))

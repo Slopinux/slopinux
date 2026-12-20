@@ -13,7 +13,13 @@ make opencode-package
 make run-opencode KERNEL=/path/to/vmlinuz
 ```
 
-The second command requires a configured OpenCode v2 CLI on PATH. It boots
+The second command requires a configured OpenCode v2 CLI on PATH. Set
+`OPENCODE_MODEL` on the host to choose a model explicitly, for example
+`OPENCODE_MODEL=opencode/big-pickle make run-opencode KERNEL=/path/to/vmlinuz`.
+Check [current free model availability](https://opencode.ai/docs/zen/) first.
+For a native Go client with no host OpenCode, see [slopai](../slopai/README.md).
+
+The demo boots
 a temporary shell image with SPAM, the archive and its public key. Install
 in the VM, then put SPAM's system profile on this test shell's PATH:
 
