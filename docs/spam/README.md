@@ -188,8 +188,12 @@ version of a package adds it beside the installed ones; only the default version
 of each name is merged into `tree/`, and every version is reachable through
 `STATE/current/aliases/` (see "Versions and aliases" below).
 
-New database generations contain format 4 JSON (D-114; format 3 of D-090 is still
-read and written back as 4) with their ID, package
+New database generations normally contain format 4 JSON (D-114; format 3 of
+D-090 is still read). When a removal or upgrade needs strict name matching to
+reconstruct its provider choices, format 5 adds `strict`, a sorted unique list
+of affected requirements including version constraints (D-197). Publication,
+queries and audits use this generation's rules without reading live repositories.
+Both formats contain the generation ID, package
 records sorted by name and Version order (`name`, `version`, `archive`, accepted
 public `key`, `reason`, `protected`, `with_optional`, `files`, and since format 4
 `repository`: the configured repository it came from, or `null` for a local
@@ -463,8 +467,10 @@ A package may conflict with other versions of its own name (`conflicts =
 that the removed version could satisfy (its name or a `provides` entry, at a
 matching version) use the strict rule: if a configured repository lists the
 name as a package for this platform, only a real package of that name counts.
-Other requirements keep normal provider matching, including local `--with`
-installs and requirements whose name was claimed after installation.
+Other requirements retain their previous rules, including ordinary matching
+for local `--with` installs whose name was claimed after installation. If the
+strict rule changes how the solver avoids a cycle, the generation records it
+so the published aliases, `graph` and `check` agree even after a repo update.
 
 `remove` and `upgrade` use the scope's current or last trusted targets for
 this check. A repository with unknown names conservatively claims all affected
@@ -2824,7 +2830,7 @@ protect`), or it is still needed: another remaining package requires the name at
 version only it satisfies among the packages *of that name* (a package that
 merely provides the name does not count, install's claimed-name rule,
 D-114/D-197), or the dependency graph of the rest cannot be built without it
-under that same rule (`resolver::graph_claimed`, which `spam remove` also uses).
+under that same rule (`resolver::after_removal`, which `spam remove` also uses).
 With several installed versions the newest is the one
 replaced. The default moves to the new version when the replaced version was the
 default. The replaced version's own dependencies stay (run `spam autoremove`); a new

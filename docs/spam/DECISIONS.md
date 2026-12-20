@@ -6414,7 +6414,16 @@ raised, its exit status and its class are unchanged. Host case
   same `Loaded::claims()` policy, not the smaller set visited by dependency
   discovery for new versions. Both use usable names in current targets or
   last trusted targets while unavailable. `needed_by_name` retains its
-  specific diagnostic. Queries, audit and autoremove keep the plain graph.
+  specific diagnostic.
+- **Review #330 (2026-12-20):** the plain graph could evade a cycle through
+  a different provider after validation. Keep the affected requirement texts
+  (including constraints, sorted and unique, bounded by `MAX_EDGES`) in format 5
+  only when plain reconstruction differs. Read formats 3 and 4 as before.
+  Apply the frozen rules to signed package metadata in canonical record order
+  for publication, audits, graph queries and autoremove. This avoids trusting
+  stored provider edges or changing history when repository lists change.
+  Accumulate constraints across successful upgrade removals; discard missing
+  requirements when planning the next generation and re-evaluate affected ones.
 - **Alternatives:** (1) leave `remove` on the general graph (the reported bug);
   (2) change `install` to accept providers; (3) derive claims from installed
   records' `repository` fields instead of configured repository metadata; (4)

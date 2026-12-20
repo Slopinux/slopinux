@@ -700,7 +700,8 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             &lock_path,
         )
     })?;
-    let kept = removals(&s.db, &candidates, &mut selected, &roots_at, &loaded.claims()).map_err(limit)?;
+    let mut db = s.db.clone();
+    let kept = removals(&mut db, &candidates, &mut selected, &roots_at, &loaded.claims()).map_err(limit)?;
     let lengths: Vec<u64> = selected
         .iter()
         .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
@@ -719,7 +720,6 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         dry,
         target.policy(),
     )?;
-    let mut db = s.db.clone();
     db.packages = selected.iter().map(|&i| candidates[i].record.clone()).collect();
     db.selections = versions::reselect(&s.db.selections, &db.packages, None)?;
     // The default follows the upgrade when the replaced version was the
@@ -804,7 +804,7 @@ fn needed_by_name(
 /// nothing changes, so a version needed only by another replaced version goes
 /// too. Returns the kept ones.
 fn removals(
-    db: &Database,
+    db: &mut Database,
     candidates: &[Candidate],
     selected: &mut Vec<usize>,
     roots: &[(usize, usize)],
@@ -845,8 +845,10 @@ fn removals(
                 .filter(|&&i| i != old)
                 .map(|&i| candidates[i].metadata.clone())
                 .collect();
-            match resolver::graph_claimed(&rest, &candidates[old].metadata, claimed) {
+            let strict = resolver::after_removal(&rest, &db.strict, &candidates[old].metadata, claimed);
+            match resolver::graph_strict(&rest, &strict) {
                 Ok(_) => {
+                    db.strict = strict;
                     selected.retain(|&i| i != old);
                     progress = true;
                 }

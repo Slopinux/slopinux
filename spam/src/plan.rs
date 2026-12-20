@@ -17,16 +17,18 @@ impl Store {
     pub(crate) fn validated(&self, db: Database) -> Result<Database> {
         self.validated_removal(db, None)
     }
-    fn validated_removal(&self, db: Database, removed: Option<&resolver::Package>) -> Result<Database> {
+    fn validated_removal(&self, mut db: Database, removed: Option<&resolver::Package>) -> Result<Database> {
         db.owners()?;
         db.check_limits()?;
         let packages = self.packages(&db)?;
-        let graph = match removed {
-            Some(old) if packages.iter().any(|p| p.requirements().any(|r| old.satisfies(r))) => {
-                resolver::graph_claimed(&packages, old, &crate::repo_cli::claims(&self.target)?)?
+        if let Some(old) = removed {
+            if packages.iter().any(|p| p.requirements().any(|r| old.satisfies(r))) {
+                db.strict = resolver::after_removal(
+                    &packages, &db.strict, old, &crate::repo_cli::claims(&self.target)?,
+                );
             }
-            _ => resolver::graph(&packages)?,
-        };
+        }
+        let graph = resolver::planned_graph(&packages, &mut db.strict)?;
         aliases::layout(&db, &graph)?;
         Ok(db)
     }

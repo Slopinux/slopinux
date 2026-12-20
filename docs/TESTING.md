@@ -3452,8 +3452,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
   `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
   `--with-optional`, `--forget`. `spam-core` runs
-  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 510 commands on
-  its own): usage errors and an empty state (nothing created); `update` refreshing
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`): dry-run and
+  committed `remove` and `upgrade` with a provider cycle (D-197), checking the
+  published graph, both beta aliases and `check`; usage errors and an empty
+  state (nothing created); `update` refreshing
   what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
   report each repository's last update); a dry run's complete plan with nothing
   changed; an upgrade of an application and its library with both old versions

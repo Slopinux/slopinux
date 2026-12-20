@@ -332,17 +332,58 @@ fn matches_requirement(package: &Package, req: &Requirement, strict: bool) -> bo
 /// Select a deterministic acyclic provider for every requirement. Backtracking
 /// can choose another virtual provider when the first one would create a cycle.
 pub fn graph(packages: &[Package]) -> Result<Graph> {
-    graph_with_budget(packages, None, &mut 0)
+    graph_strict(packages, &BTreeSet::new())
 }
 /// Apply the strict rule only where removing this particular version can
 /// change the choice of provider. Other installed requirements keep their
 /// original semantics even if a repository has since claimed the name.
 pub fn graph_claimed(packages: &[Package], removed: &Package, claims: &crate::repos::Claims) -> Result<Graph> {
-    graph_with_budget(packages, Some((removed, claims)), &mut 0)
+    graph_strict(packages, &after_removal(packages, &BTreeSet::new(), removed, claims))
+}
+/// Freeze the affected requirements (including constraints), not the live
+/// repository list. A later removal re-evaluates only its own affected edges.
+pub(crate) fn after_removal(
+    packages: &[Package],
+    prior: &BTreeSet<String>,
+    removed: &Package,
+    claims: &crate::repos::Claims,
+) -> BTreeSet<String> {
+    packages.iter().flat_map(Package::requirements).filter(|r| {
+        if removed.satisfies(r) {
+            claims.contains(&r.name)
+        } else {
+            prior.contains(&r.text())
+        }
+    }).map(Requirement::text).collect()
+}
+pub(crate) fn graph_strict(packages: &[Package], strict: &BTreeSet<String>) -> Result<Graph> {
+    let graph = graph_with_budget(packages, strict, &mut 0)?;
+    if !strict.is_empty() {
+        let active: BTreeSet<_> = graph.edges.iter().map(|edge| &edge.requirement).collect();
+        if !strict.iter().all(|r| active.contains(r)) {
+            return Err(Error::Invalid("strict requirement absent from generation"));
+        }
+    }
+    Ok(graph)
+}
+/// Metadata and generation records must be in the same canonical order.
+/// Preserve format 4 when plain reconstruction already gives the same graph.
+pub(crate) fn planned_graph(packages: &[Package], strict: &mut BTreeSet<String>) -> Result<Graph> {
+    if strict.is_empty() {
+        return graph(packages);
+    }
+    let active: BTreeSet<_> = packages.iter().flat_map(Package::requirements)
+        .map(Requirement::text).collect();
+    strict.retain(|r| active.contains(r));
+    let chosen = graph_strict(packages, strict)?;
+    if graph(packages).is_ok_and(|plain| plain == chosen) {
+        strict.clear();
+    }
+    Ok(chosen)
 }
 fn graph_with_budget(
     packages: &[Package],
-    removal: Option<(&Package, &crate::repos::Claims)>,
+    required: &BTreeSet<String>,
     steps: &mut usize,
 ) -> Result<Graph> {
     bounded(packages)?;
@@ -356,7 +397,7 @@ fn graph_with_budget(
     let mut tasks: Vec<(usize, &Requirement, Vec<usize>)> = Vec::new();
     for (from, p) in packages.iter().enumerate() {
         for r in p.requirements() {
-            let strict = removal.is_some_and(|(old, claims)| claims.contains(&r.name) && old.satisfies(r));
+            let strict = !required.is_empty() && required.contains(&r.text());
             let mut providers: Vec<_> = packages
                 .iter()
                 .enumerate()
@@ -506,7 +547,7 @@ fn search(
     });
     let Some((from, req)) = missing else {
         let active: Vec<_> = selected.iter().map(|&i| packages[i].clone()).collect();
-        match graph_with_budget(&active, None, steps) {
+        match graph_with_budget(&active, &BTreeSet::new(), steps) {
             Ok(_) => return Ok(true),
             Err(Error::Dependency(message)) => *last = message,
             Err(e) => return Err(e),

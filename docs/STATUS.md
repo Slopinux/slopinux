@@ -1,6 +1,15 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+
+**#330 review (2026-12-20, D-197).** Removing or upgrading alpha@2
+published beta → delta before the fix. Both CLI regressions now see
+beta → alpha@1 → charlie in `graph` and both beta aliases; `check` passes.
+Use format 5 for generations whose strict requirements change the graph;
+read formats 3 and 4 and still write 4 for ordinary graphs. `spam-unit-run`
+passed 7,471 checks, Clippy passed for library, CLI and unit tests, and
+`make run-tests` passed on KVM. Full `make check` passed including 11,732
+SPAM core commands and two byte-identical clean builds.
 
 **slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,
 D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the 14d branch merged in,
