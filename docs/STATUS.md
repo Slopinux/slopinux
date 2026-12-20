@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #375: the bare-status scan visits nested test directories (branch
+`fix/375-httpfixture-subdirs`, 2026-12-20).** `scripts/tests/httpfixture-test.py` now
+scans both `scripts/tests/` and `tests/` with `rglob("*.py")` (previously `glob("*.py")`
+missed `scripts/tests/gfx_lab/` and other subdirectories) via the new
+`scan_python_tests` helper. A regression check writes `assert "404" not in msg` into a
+nested file of an isolated temporary tree for each of the two trees and requires the
+scan to catch it; simulating the old top-level scan for `scripts/tests/` failed it
+(`httpfixture-test: FAIL (1 of 164 checks)`). PASS after the fix:
+`python3 scripts/tests/httpfixture-test.py` and `make httpfixture-test` (168 checks).
+Not run: full `make check`, `make run-tests` and QEMU suites; CI runs them.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
