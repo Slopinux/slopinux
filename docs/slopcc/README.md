@@ -40,7 +40,7 @@ the component suites on them (§2).
 UBSan builds of the same build; implemented, not yet accepted (CI passed on
 `195c207e`; two suites fail on the slopcc build as on 14j's, §2). **14l (§18, D-151) is done on its
 branch; 14m (§19, D-152) is implemented on its branch, its suites in a CI job of their
-own; 14n is next (§7).**
+own; 14n (§20, D-219), the SPAM packages, is implemented on its branch.**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -229,7 +229,8 @@ done on its branch (§18); 14m is
 implemented, not yet accepted (2026-12-20, §19): stage 2 = stage 3 byte for byte with
 the thread features and `slopcc -c`, and stage 2's build of every component equals stage
 1's; stage 2 passed every slopcc suite in the CI jobs `make slopcc-stage2-suites` and `make
-slopcc-stage2-opt-suites` on `65354e8f` (run 50599417993, 2026-12-20). 14n has not started.
+slopcc-stage2-opt-suites` on `65354e8f` (run 50599417993, 2026-12-20). 14n is
+implemented on its branch (§20).
 
 ## 3. Design
 
@@ -1054,7 +1055,8 @@ second half of the row. The 2026-12-17 follow-up to #227 sequences IR emission
 explicitly (§19). Check those jobs in CI before accepting 14m. A new slopcc suite of
 `make check` goes into `SLOPCC_STAGE2_SUITES` too (`slopcc-stage2-suites-check` fails
 otherwise), finds the tools through `SLOPCC_TOOLS` and takes a limit that stage 2 needs
-longer from `tests/slopcc/limits.py`. **For 14n** (the package that bootstraps slopcc):
+longer from `tests/slopcc/limits.py`. **14n is implemented on its branch**
+(§20, D-219). What it started from (the package that bootstraps slopcc):
 the stage-2 tree is one driver build whose only inputs are the source directories
 `slopcc sloplibc slopinit sloplog scripts` and the four tools, so a package recipe needs
 the same sources and `scripts/slopcc-stage2.mk`; `slopcc -c` runs the `slopas` beside
@@ -7143,3 +7145,77 @@ One, above: the evaluation-order dependence in `l128.c` and `lbuiltin.c` (14f) a
   point is the whole toolchain, both `-O` levels, and what "every slopcc test" means).
 - The UBSan builds of the tools, the debug-allocator library and the fuzzers are not
   built with slopcc (D-152 choice 1 (c)).
+
+## 20. The SPAM packages (14n)
+
+**State (2026-12-20):** implemented on the branch `stage8-14n-slopcc-package`, stacked on
+14m; D-219. A package builds from C source on Slopinux itself, with no GCC. The agent's
+choices of D-219 await the owners.
+
+| Package | Content | Made by |
+|---|---|---|
+| `slopcc-bootstrap` 0.1.0 | `bin/`: stage 2's slopcc, slopas, slopld and sloparc | the ordinary build; `spam package` signs it |
+| `slopcc` 0.1.0 | `bin/`: the four tools; `lib/`: `libsloplibc.a`, `start.o`; `include/`: sloplibc's headers | `spam build` from source, with `slopcc-bootstrap` |
+| `slophello` 0.1.0 | `bin/slophello` | `spam build` from source, with `slopcc` |
+
+### Using the compiler in a recipe
+
+Name it in `package.toml` (`[dependencies]` with `build = ["slopcc"]`) and write full
+paths in the script, as `spam/recipes/slophello/build.sh` does:
+
+```sh
+/deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -o hello.o hello.c
+/deps/slopcc/bin/slopld -static -o "$DESTDIR/bin/hello" hello.o \
+    /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
+```
+
+### `make slopcc-packages`
+
+Audits stage 2's four tools, then writes `build/slopcc-packages/`
+(`scripts/make-slopcc-packages.py`):
+
+- `packages/NAME/` — `package.toml` and `payload/` of each of the three packages, as
+  `spam package` takes them;
+- `recipes/NAME/` — `package.toml`, `build.sh` and `sources/` of `slopcc` and
+  `slophello`, as `spam build` takes them;
+- `SHA256SUMS` of all of it.
+
+It signs nothing and reads no key. The output depends on the tree only. The recipes'
+fixed parts are in `spam/recipes/`; the checksum of the source archive and the lists of
+objects, in link order, are filled in. How a key holder publishes the packages is in
+[LIVE-REPO.md](../spam/LIVE-REPO.md).
+
+### The test
+
+`make run-test-slopcc-package` (in `make run-tests`) boots an image whose `/bin` holds
+`spam`, Slopsh and Slopbox and no compiler. As an ordinary user it:
+
+1. signs the three prepared trees with a test key, makes a repository and publishes only
+   `slopcc-bootstrap` in it; `slophello` cannot be built yet. Each tool of the starting
+   package first gets one zero byte after its end, so it runs as before but is not stage
+   2's file: a recipe that copied it instead of compiling would fail step 4 (the agent's
+   choice, D-219 choice 12, awaiting the owners). A recipe that only copies is built, and
+   each of its four tools must differ from stage 2;
+2. runs `spam build` on the `slopcc` recipe: 154 files compiled and assembled, the
+   library and four programs, in the sandbox;
+3. publishes the result in the same repository and runs `spam build --install` on the
+   `slophello` recipe, which sees `slopcc` and not the starting package;
+4. compares every entry of both built packages with the prepared trees, byte for byte;
+5. runs the installed `slophello`, and checks that no compiler is in the profile;
+6. changes one byte in each of the six files the owners named and requires the
+   comparison to find it.
+
+Results, 2026-12-20, dev container (QEMU under TCG, on an Apple machine): PASS, 49 checks,
+96 s; `spam build slopcc` 74 s, `spam build slophello` 2.7 s, the copying recipe 2.4 s.
+An image whose `slopcc` recipe copies the tools where it should link them fails and names
+the four. Two other changed images failed the suite's first version (42 checks, 75 s) as
+they must: with `-O1` in the recipe the four tools, the library and `slophello` differ;
+with one byte of the expected `libsloplibc.a` changed that file differs.
+`slopcc-libc-repro` requires two clean builds of `make slopcc-packages` to have the same
+`SHA256SUMS`.
+The guest has QEMU's default 256 MiB of memory.
+
+### Not done in 14n
+
+- Nothing is published: a key holder does it (326.b).
+- `slopcc` does not link, and recipes cannot find it by name (D-219, 322.a).

@@ -1,0 +1,212 @@
+//! The slopcc packages from the starting package to a running program (Stage 8 #14n,
+//! D-219): the second suite of spam-build-selftest, which runs it when the image holds
+//! what `make slopcc-packages` made, in /fixtures/packages (trees for `spam package`)
+//! and /fixtures/recipes (for `spam build`). The user 1000 signs the starting package
+//! slopcc-bootstrap with a test key and publishes it in a repository of their own;
+//! `spam build` builds slopcc from source in the sandbox with it; slopcc is published in
+//! the same repository; a second recipe builds slophello with it, which is installed and
+//! run. Both results must be the prepared trees byte for byte, which hold stage 2 of the
+//! ordinary build and the slopcc build's slophello. The tools of the published starting
+//! package end with one zero byte more than stage 2's, so a recipe that hands them on
+//! instead of compiling cannot pass; a recipe that does so is built too, to show it.
+use super::*;
+
+const PACKAGES: &str = "/fixtures/packages";
+const TOOLS: [&str; 4] = ["slopcc", "slopas", "slopld", "sloparc"];
+/// What the owners require to be stage 2's, byte for byte (D-219).
+const REQUIRED: [&str; 6] = ["bin/slopcc", "bin/slopas", "bin/slopld", "bin/sloparc", "lib/libsloplibc.a", "lib/start.o"];
+const OUT: &str = "/home/guest/out";
+const RECIPES: &str = "/fixtures/recipes";
+/// A build script that hands on the starting package's tools and compiles nothing.
+const COPIED: &str = "# slopsh-version: 1
+set -eu
+mkdir -p \"$DESTDIR/bin\"
+for tool in slopcc slopas slopld sloparc; do
+    cp \"/deps/slopcc-bootstrap/bin/$tool\" \"$DESTDIR/bin/$tool\"
+    chmod 755 \"$DESTDIR/bin/$tool\"
+done
+";
+const BANNER: &str = "Slopinux slophello: boot ok\n";
+
+pub fn wanted() -> bool {
+    lstat(PACKAGES).is_some()
+}
+
+/// Every entry below `root`: its path, type and permissions, and a file's content.
+fn tree(root: &str) -> Vec<(String, u32, Vec<u8>)> {
+    let mut entries = Vec::new();
+    let mut todo = Vec::from([String::new()]);
+    while let Some(dir) = todo.pop() {
+        for name in children(&format!("{}/{}", root, dir)) {
+            let path = if dir.is_empty() { name } else { format!("{}/{}", dir, name) };
+            let full = format!("{}/{}", root, path);
+            let mode = lstat(&full).map_or(0, |s| s.st_mode);
+            let content = if mode & ffi::S_IFMT == ffi::S_IFREG { read_file(&full).unwrap_or_default() } else { Vec::new() };
+            if mode & ffi::S_IFMT == ffi::S_IFDIR {
+                todo.push(path.clone());
+            }
+            entries.push((path, mode, content));
+        }
+    }
+    entries.sort();
+    entries
+}
+
+/// The paths that are not the same (type, permissions, content) below both roots.
+fn differences(a: &str, b: &str) -> Vec<String> {
+    let (a, b) = (tree(a), tree(b));
+    let mut paths: Vec<String> = a.iter().filter(|e| b.binary_search(e).is_err())
+        .chain(b.iter().filter(|e| a.binary_search(e).is_err())).map(|e| e.0.clone()).collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn same(c: &mut Checks, built: &str, prepared: &str, files: &[&str], label: &str) {
+    let found = tree(prepared);
+    c.check(files.iter().all(|f| found.iter().any(|e| e.0 == *f && !e.2.is_empty())),
+            &format!("{}: the prepared tree holds every file to compare", label));
+    let different = differences(built, prepared);
+    c.check(different.is_empty(), &format!("{}: byte for byte the ordinary build's ({} entries)", label, found.len()));
+    for path in different {
+        let _ = errln!("spam-build-selftest: {}: {} differs", label, path);
+    }
+}
+
+/// Copies a prepared tree for `spam package`, which takes only the user's own files.
+fn copy_tree(from: &str, to: &str) -> Result<(), String> {
+    mkdir(to, 0o700, USER)?;
+    for (path, mode, content) in tree(from) {
+        let target = format!("{}/{}", to, path);
+        if mode & ffi::S_IFMT == ffi::S_IFDIR {
+            mkdir(&target, mode & 0o777, USER)?;
+        } else {
+            write_file(&target, &content, mode & 0o777, USER)?;
+        }
+    }
+    Ok(())
+}
+
+/// One zero byte after the end of each tool of the starting package in `package`: an ELF
+/// loader does not read it, and the tools are no longer stage 2's byte for byte.
+fn mark_tools(package: &str) -> Result<(), String> {
+    for tool in TOOLS {
+        let path = format!("{}/payload/bin/{}", package, tool);
+        let mut content = read_file(&path).ok_or_else(|| format!("read {}", path))?;
+        content.push(0);
+        write_file(&path, &content, 0o755, USER)?;
+    }
+    Ok(())
+}
+
+/// The comparison must be able to see a compiler that was not compiled: the `slopcc`
+/// recipe with `COPIED` as its script builds, and no tool in its package is stage 2's.
+fn copied_tools(c: &mut Checks) -> Result<(), String> {
+    let recipe = format!("{}/copied", RECIPES);
+    copy_tree(&format!("{}/slopcc", RECIPES), &recipe)?;
+    let toml = format!("{}/package.toml", recipe);
+    let metadata = String::from_utf8(read_file(&toml).unwrap_or_default()).map_err(|_| "package.toml")?;
+    write_file(&toml, metadata.replace("name = \"slopcc\"", "name = \"copied\"").as_bytes(), 0o644, USER)?;
+    write_file(&format!("{}/build.sh", recipe), COPIED.as_bytes(), 0o644, USER)?;
+    let r = build(c, "copied", &[]);
+    expect(c, &r, 0, "build dependency: slopcc-bootstrap@0.1.0", "a recipe that copies the starting package's tools builds");
+    let archive = read_file("/home/guest/out/copied-0.1.0-x86_64.slpkg").unwrap_or_default();
+    let package = spam::package::inspect(&archive).map_err(|e| e.text())?;
+    for tool in TOOLS {
+        let path = format!("bin/{}", tool);
+        let stage2 = read_file(&format!("{}/slopcc/payload/{}", PACKAGES, path)).unwrap_or_default();
+        c.check(package.entries().iter().any(|e| e.path == path && matches!(&e.content, spam::package::Content::File(f) if *f != stage2)),
+                &format!("the copied {} is not taken for a built one", tool));
+    }
+    Ok(())
+}
+
+/// The unpacked content of a package archive in the user's store.
+fn stored(archive: &str) -> String {
+    let digest = spam::package::sha256(&read_file(archive).unwrap_or_default());
+    format!("{}/store/{}/root", STATE, spam::database::hex(&digest))
+}
+
+fn build(c: &mut Checks, name: &str, more: &[&str]) -> Run {
+    let recipe = format!("{}/{}", RECIPES, name);
+    let mut args = Vec::from(["build", &recipe, "--sign-key", KEY, "--output", OUT]);
+    args.extend(more);
+    let start = now_ms();
+    let r = spam(Some(USER), &args);
+    let _ = outln!("spam-build-selftest: spam build {} took {} ms", name, now_ms() - start);
+    c.check(!r.err.contains(KEY_HEX) && !r.out.contains(KEY_HEX), &format!("{}: no signing key in the output", name));
+    no_build_left(c, name);
+    r
+}
+
+pub fn checks(c: &mut Checks) -> Result<(), String> {
+    let system = children("/bin");
+    c.check(!system.is_empty() && TOOLS.iter().all(|t| !system.iter().any(|n| n == t)), "the base system has no compiler");
+    mkdir(OUT, 0o700, USER)?;
+    mkdir("/home/guest/signed", 0o700, USER)?;
+
+    // The three prepared trees are what `spam package` takes; the starting package, its
+    // tools marked, and, for the comparison below, the content the two builds must have.
+    let mut public = String::new();
+    for name in ["slopcc-bootstrap", "slopcc", "slophello"] {
+        let own = format!("{}/{}", HOME, name);
+        copy_tree(&format!("{}/{}", PACKAGES, name), &own)?;
+        if name == "slopcc-bootstrap" {
+            mark_tools(&own)?;
+        }
+        let r = spam(Some(USER), &["package", &own, "--sign-key", KEY, "--output", "/home/guest/signed", "--json"]);
+        expect(c, &r, 0, &format!("{}-0.1.0-x86_64.slpkg", name), &format!("spam package signs the prepared tree of {}", name));
+        public = json_field(&r.out, "public_key").ok_or("public key")?;
+    }
+    write_file("/home/guest/packages.pub", format!("{}\n", public).as_bytes(), 0o644, USER)?;
+
+    let digest = create_repository(c, "repository")?;
+    publish(c, &digest, &["/home/guest/signed/slopcc-bootstrap-0.1.0-x86_64.slpkg"], "the starting package is published and signed");
+    expect(c, &spam(Some(USER), &["repo", "add", "main", REPOSITORY, "--root-sha256", &digest]), 0, "", "the repository is added");
+    let r = build(c, "slophello", &[]);
+    expect(c, &r, 1, "requires slopcc@", "slophello cannot be built before slopcc is in the repository");
+
+    copied_tools(c)?;
+
+    // slopcc from source, with the starting package's tools only.
+    let r = build(c, "slopcc", &[]);
+    expect(c, &r, 0, "build dependency: slopcc-bootstrap@0.1.0 from repository main at /deps/slopcc-bootstrap",
+           "slopcc builds from source with the starting package");
+    for what in ["libsloplibc.a", "slopcc", "slopas", "slopld", "sloparc"] {
+        c.check(r.err.contains(&format!("built {}\n", what)), &format!("the sandbox built {}", what));
+    }
+    publish(c, &digest, &["/home/guest/out/slopcc-0.1.0-x86_64.slpkg"], "the built slopcc is published in the same repository");
+    expect(c, &spam(Some(USER), &["update"]), 0, "", "the repository's new metadata is fetched");
+
+    // A C program of Slopinux with that package, installed and run.
+    let r = build(c, "slophello", &["--install"]);
+    expect(c, &r, 0, "build dependency: slopcc@0.1.0 from repository main at /deps/slopcc", "slophello builds with the slopcc package");
+    c.check(!r.out.contains("slopcc-bootstrap"), "the second build does not see the starting package");
+    let slopcc = stored("/home/guest/out/slopcc-0.1.0-x86_64.slpkg");
+    let prepared = format!("{}/slopcc/payload", PACKAGES);
+    same(c, &slopcc, &prepared, &REQUIRED, "slopcc");
+    same(c, &stored("/home/guest/out/slophello-0.1.0-x86_64.slpkg"), &format!("{}/slophello/payload", PACKAGES), &["bin/slophello"], "slophello");
+    let program = format!("{}/profiles/default/current/tree/bin/slophello", STATE);
+    let r = run(Some(USER), &program, &[]);
+    c.check(r.status == 0 && r.out == BANNER && r.err.is_empty(), "the installed slophello runs");
+    let r = run(Some(USER), &program, &["--fail"]);
+    c.check(r.status == 1 && r.out == BANNER, "the installed slophello returns its failure status");
+    let r = spam(Some(USER), &["list"]);
+    c.check(r.status == 0 && r.out.contains("slophello 0.1.0") && !r.out.contains("slopcc"), "no compiler is in the profile");
+    expect(c, &spam(Some(USER), &["check"]), 0, "", "spam check passes");
+
+    // The comparison must be able to fail: one changed byte in each required file.
+    for file in REQUIRED {
+        let path = format!("{}/slopcc/payload/{}", HOME, file);
+        let mode = lstat(&path).map_or(0, |s| s.st_mode & 0o777);
+        let content = read_file(&path).unwrap_or_default();
+        let mut changed = content.clone();
+        if let Some(last) = changed.last_mut() {
+            *last ^= 1;
+        }
+        write_file(&path, &changed, mode, USER)?;
+        c.check(differences(&slopcc, &format!("{}/slopcc/payload", HOME)) == [file], &format!("a changed byte in {} is found", file));
+        write_file(&path, &content, mode, USER)?;
+    }
+    Ok(())
+}
