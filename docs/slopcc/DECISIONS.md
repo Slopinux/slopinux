@@ -1107,8 +1107,8 @@ reserved for the compiler; D-113 explains).*
 
 ## D-142 — slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g)
 
-*D-140 is 14d's (the code generator) and D-141 14h's (the linker and archiver), both on
-their branches; this entry is D-142, given by the managing agent, and is not renumbered.*
+*D-140 is 14d's (the code generator, above) and D-141 14h's (the linker and archiver, on
+its branch); this entry is D-142, given by the managing agent, and is not renumbered.*
 
 - **Date:** 2026-12-12 · **Status:** agent decision (engineering design inside the
   owners' decisions of D-095: `slopas` is a separate command the `slopcc` driver invokes,
