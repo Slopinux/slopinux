@@ -164,7 +164,7 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     publish(c, &digest, &["/home/guest/signed/slopcc-bootstrap-0.1.0-x86_64.slpkg"], "the starting package is published and signed");
     expect(c, &spam(Some(USER), &["repo", "add", "main", REPOSITORY, "--root-sha256", &digest]), 0, "", "the repository is added");
     let r = build(c, "slophello", &[]);
-    expect(c, &r, 1, "slopcc", "slophello cannot be built before slopcc is in the repository");
+    expect(c, &r, 1, "requires slopcc@", "slophello cannot be built before slopcc is in the repository");
 
     copied_tools(c)?;
 
