@@ -442,8 +442,7 @@ int x86_reg_instruction(const struct frame *fr, const struct ir_ins *i,
     case IR_ADDR:
         if (!x86_in_reg(fr, i->dst))
             return 0;
-        x86_ins_fmt(g, "leaq", "%s, %s", x86_mem_text(fr, &i->mem, "%rcx", buf),
-                    x86_vreg_name(fr, i->dst, 8));
+        x86_address(fr, &i->mem, x86_vreg_name(fr, i->dst, 8));
         return 1;
     case IR_LOAD:
         if (!is_int(i->type) || !x86_in_reg(fr, i->dst))

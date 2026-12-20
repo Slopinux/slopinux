@@ -365,9 +365,9 @@ static void fstp_home(const struct frame *fr, unsigned v)
     x86_ins(fr->g, "fstpt", h);
 }
 
-/* The address of memory operand m in the 64-bit scratch register `to`, which also serves
- * as the operand's base. */
-static void address(const struct frame *fr, const struct ir_mem *m, const char *to)
+/* The address of memory operand m into the 64-bit register `to`, which also serves as the
+ * operand's base. */
+void x86_address(const struct frame *fr, const struct ir_mem *m, const char *to)
 {
     struct cg *g = fr->g;
     char buf[MEM_TEXT];
@@ -1197,7 +1197,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         constant(fr, i);
         return;
     case IR_ADDR:
-        address(fr, &i->mem, "%rax");
+        x86_address(fr, &i->mem, "%rax");
         x86_store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_PARAM:
@@ -1308,7 +1308,7 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         x86_store_reg(fr, i->dst, "%eax", "%rax");
         return;
     case IR_COPYN:
-        address(fr, &i->mem, "%rdi");
+        x86_address(fr, &i->mem, "%rdi");
         x86_load_reg(fr, i->b, NULL, "%rsi");
         x86_load_reg(fr, i->c, NULL, "%rcx");
         x86_ins(g, "rep movsb", NULL);
@@ -1333,13 +1333,13 @@ static void instruction(const struct frame *fr, const struct ir_ins *i,
         call(fr, i);
         return;
     case IR_ZERO:
-        address(fr, &i->mem, "%rdi");
+        x86_address(fr, &i->mem, "%rdi");
         count_to_rcx(g, i->imm);
         x86_ins(g, "xorl", "%eax, %eax");
         x86_ins(g, "rep stosb", NULL);
         return;
     case IR_COPYMEM:
-        address(fr, &i->mem, "%rdi");
+        x86_address(fr, &i->mem, "%rdi");
         if (i->imm <= IR_SMALL_COPY && !i->is_volatile) {
             x86_load_reg(fr, i->b, NULL, "%rcx");
             small_copy(g, i->imm);
