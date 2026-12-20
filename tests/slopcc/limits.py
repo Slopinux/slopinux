@@ -7,7 +7,8 @@ are the ones the suites have always had, or stage2 for the tools slopcc built, w
 make slopcc-stage2-suites and slopcc-stage2-opt-suites set. Stage 2's follow D-081's
 rule: 4 times the slowest time measured on the slowest supported host, the test VM of
 D-070, rounded up to 30 s, at least 60 s. The limits that keep to that rule on stage 2
-as they are stay in their suites. make slopcc-limits-test pins both columns.
+as they are stay in their suites, slopcc-ubsan-libc's (D-150) among them. make
+slopcc-limits-test pins both columns.
 
 Usage (the recipes' `timeout`): limits.py NAME   prints the limit in seconds
 """
@@ -19,9 +20,6 @@ BUILDS = ("", "stage2")
 LIMITS = {
     # name:                  (GCC's build, stage 2) in seconds
     "slopas-test":           (120, 1410),   # one slopas command
-    "slopcc-ubsan-libc":     (900, 5190),   # one run of scripts/tests/libc-test.sh
-    # one program of that script; None: the script's own limit for each build (D-191)
-    "slopcc-ubsan-libc run": (None, 1710),
     "slopcc-codegen-test":   (300, 930),    # one command
     "slopcc-codegen-fuzz":   (300, 1530),   # one command on a unit of 100 programs
     "slopcc-run-test":       (120, 150),    # one command
