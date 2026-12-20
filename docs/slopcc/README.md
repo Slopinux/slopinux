@@ -29,11 +29,13 @@ D-095), 14b (a static assertion as a `for` statement's declaration; §5, D-111) 
 In parallel, sub-items 14g — the assembler `slopas` (§11, D-142) — and 14h — the static
 linker `slopld` and the archiver `sloparc` (§12, D-141) — were implemented and tested
 against GNU `as`, GNU ld and GNU ar. 14i (§15, D-145) joins the four: sloplibc and
-libc-test built by slopcc's tools alone; it is in review (PR #212): CI on `c71a9d34`
+libc-test built by slopcc's tools alone; it is merged (PR #212): CI on `c71a9d34`
 passed the plan row's acceptance (libc-test of both slopcc builds on the host and in
 QEMU, the comparison and the reproducibility check; §15), and the maintainer's review
-of that head changed the check and the comparison, which the next CI run must pass.
-**14j is next (§7).**
+of that head made the check and the comparison stricter.
+14j (§17, D-149) builds every other C component and the components' C test programs the
+same way (§17 names the test programs it leaves out), and since 2026-12-19 a CI job runs
+the component suites on them (§2). **14k is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -181,13 +183,27 @@ the `__asm__` subset; every real source compiles. 14g (`slopas`, §11, D-142, PR
 done and merged: the objects of `slopas` and GNU `as` are the same for the run-test corpus,
 sloplibc's `.S` files and GCC's assembly of every C source of the build. 14h (`slopld`,
 `sloparc`, §12, D-141, PR #186) is done and merged, tested against GNU ld and GNU ar. 14i
-(§15, D-145, PR #212, branch `stage8-14i-slopcc-libc`) is done and in review: sloplibc's `start.o`, both libraries and libc-test built by
+(§15, D-145, PR #212) is done and merged: sloplibc's `start.o`, both libraries and
+libc-test built by
 slopcc, slopas, sloparc and slopld in a restricted environment, every recorded command
 held to fixed forms and every file reproduced by a replay; under `qemu-x86_64` the
 slopcc-built libc-test gives exactly the GCC build's output. CI booted both
 slopcc-built libc-tests in QEMU and passed `slopcc-libc`; on `c71a9d34`, with D-145's
 questions A and B decided and merged, all three jobs passed, `slopcc-libc-test`,
-`slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j to 14n have not
+`slopcc-libc-compare` and `slopcc-libc-repro` among them (§15). 14j is implemented and in
+review (PR #217 against `main`, branch `stage8-14j-slopcc-components`, §17, D-149): every
+other C component
+and the components' C test programs in the same build, their suites and QEMU boots
+(§17). CI run 49096622584 on `96bae894` passed all three jobs: `make check` with
+`slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare` and
+`slopcc-libc-repro` (the components' programs and images included), and `make
+run-tests` with the seven slopcc QEMU suites (14i's two and 14j's five); the
+maintainer approved PR #217 at that head ("merge after its base, #212"). Since the
+owners' decisions of 2026-12-19 the component suites run on the slopcc build in a CI job
+of their own, `make slopcc-components-test` (D-149 choice 1); three Slopsh tests with a
+1 MiB stack are left out of it, by name, until the `-O1` build of 14l (open question A),
+and slopcrypto's branch audit has a second, reviewed list for slopcc's objects (choice
+4). 14k to 14n have not
 started. The thread features of `main`'s thread library (D-200, D-214) were added to
 14a-14h on 2026-12-19.
 
@@ -1001,9 +1017,42 @@ survivors are not reached by any test: without the recorded longest name the wri
 moves where a memory limit would be reported; and the only code generator diagnostics
 that carry a name are internal errors no program reaches.
 
-## 7. Handoff (for 14j and later sub-items)
+## 7. Handoff (for 14k and later sub-items)
 
-**14i is done and in review** (PR #212, branch `stage8-14i-slopcc-libc`;
+**14j is implemented** (2026-12-13, revised 2026-12-19, branch
+`stage8-14j-slopcc-components`, PR #217 against `main`; §17, D-149): `make slopcc-libc` builds
+every C component and the components' C test programs in `build/slop/` through 14i's driver (the
+components' rules in `scripts/slopcc-libc.mk`, each program's inputs passed as
+`SLOPB_LINK_<name>`), `slopcc-libc-compare` compares them all with the GCC build, and
+`make slopcc-components-test` runs every component's host suite on them in
+`build/slop-run/` (in a CI job of its own, not in `make check`, D-149 choice 1); five
+QEMU suites (`run-test-*-slopcc`) are in `make run-tests`, after every default-build
+suite. A new component suite needs a `*-slopcc` target in `SLOPCC_HOST_SUITES`, a new
+program an entry in `SLOPB_COMPONENT_PROGRAMS` with its `SLOPB_LINK_<name>`. When
+slopcrypto or slopcc's code generation changes, `slopcrypto-test-slopcc` may fail on
+`scripts/tests/slopcrypto-branches-slopcc.txt`: review the named function again before
+changing its entry (choice 4). **Left out** until 14l: three Slopsh tests with a 1 MiB
+stack (open question A; `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile). What CI has shown: run 49096622584 on `96bae894` passed `make
+check` (`slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare`,
+`slopcc-libc-repro` with the components) and `make run-tests` with the seven slopcc QEMU
+suites, and the maintainer approved PR #217 there. Since then 14i is merged at
+`8abbcb82`, and 14j carries the maintainer-review fixes of 14g and 14i: 14g's slopas
+refuses a section's name used as a symbol or label and no longer writes unreferenced
+undefined `.weak` symbols; 14i's comparison compares initial contents over both sides'
+named objects (`b002531d`; on 14j's objects that needed D-149 choice 8's contents rule
+for the 9 `FOLDED_GLOBAL` statics); 14i's driver hashes only the source directories and
+replays from a copy in `build/slop.src` (`bcda9582`), so `SLOPB_SOURCE_DIRS` names every
+directory the components' build reads (choice 10). **For 14k** (UBSan builds with
+slopcc's instrumentation): the slopcc build has no UBSan programs yet; the suites that
+check both builds take the list of builds from an environment variable
+(`JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`/`SLOPCRYPTO_TEST_ARCHIVES`,
+`SLOPUSER_AUTH_TEST_BUILDS`), and `slopnet-parser-test` and `resolv-test` are built
+there without instrumentation (D-149 choice 3). **For 14l**: Slopsh's tests move
+to the `-O1` build, with the three left-out tests (owners' decision, open question A);
+the speed of the slopcc build (§17 "Results"); slopcrypto's branch list is for the
+unoptimised output, so optimised code needs its own review (choice 4).
+
+**14i is done and merged** (PR #212;
 §15, D-145): `make slopcc-libc` builds sloplibc and libc-test with slopcc, slopas,
 sloparc and slopld in `build/slop/` through `scripts/slopcc-build.py`, in an empty
 environment whose `PATH` holds `mkdir` and those four tools; every recorded command must
@@ -4648,7 +4697,7 @@ limited` (above).
 
 ### Results (2026-12-13)
 
-**State: done on its branch; the plan row's acceptance was met by CI on `c71a9d34`**
+**State: done and merged; the plan row's acceptance was met by CI on `c71a9d34`**
 (run 49093300899, 2026-12-13): all three jobs passed (`make run-tests` with the QEMU
 boots of both slopcc builds, `make check`, `make check (root)`); in the `make check`
 jobs `slopas-diff: PASS`, `libc-test: PASS (slopcc, slopcc-debug)`,
@@ -4810,3 +4859,507 @@ build uses `-u`, and the negative test avoids it.
   2): the build check's forms, its replay (which would have to hash and place `slopas`
   beside `slopcc`) and everything that reads the kept `.s` files would change.
 - Every other component and the UBSan builds with slopcc's tools (14j, 14k).
+
+## 17. Every other C component built by slopcc's tools (14j)
+
+(§16 is 14k's.) `make slopcc-libc` now builds, besides sloplibc and libc-test (§15),
+every other C component and the components' C test programs with `slopcc`, `slopas`,
+`sloparc` and `slopld` only, in the same tree `build/slop/`, through the same driver
+(`scripts/slopcc-build.py` running `scripts/slopcc-libc.mk`): every recorded command is
+one of §15's six fixed forms and the driver's replay reproduces every file. The GCC
+build, every existing target and every image are unchanged and stay the default.
+Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
+2026-12-19 and the agent's choices that await the owners. **State: implemented** (§7).
+**Not built by slopcc's tools:** the four tools themselves and the programs listed under
+"What is left out" below; GCC builds those.
+
+### What is built
+
+| Component | Programs and archives in `build/slop/` |
+|---|---|
+| slophello | `bin/slophello` |
+| slopfetch | `bin/slopfetch` |
+| sloplibc | `bin/thread-fault` (the thread library's fault test, linked with `--wrap=slop_thread_clone --wrap=free --wrap=read`, as GCC's); the rest of sloplibc is §15's |
+| slopcrypto | `lib/libslopcrypto.a`, `bin/slopcrypto-test` |
+| slopuser | `bin/slopuser`, `login`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
+| stage 6 tests | `bin/stage6-disk-test`, `stage6-journal-record`, `stage6-crash-writer` |
+| slopinit | `bin/slopinit`, `slopctl`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test` |
+| sloplog | `bin/sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-debug` (the debug allocator) |
+| slopbox | `bin/slopbox`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopbox-find-race-test` |
+| slopgfx | `bin/slopgfx`, `slopgfx-test` |
+| slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`; D-149 choice 3) |
+| slopsh | `bin/slopsh`, `slopsh-fault-test` (linked with `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork`, as GCC's) |
+
+38 component programs and 1 archive; with §15's, 40 programs and 3 archives (34 and 36
+before `main`'s `slopfetch`, `slopbox-find-race-test`, `thread-fault` and
+`login-tty-survivor` came in on 2026-12-19). Each C
+file is `slopcc -S` with the GCC rule's `-I`/`-D`/`-U` options, then `slopas` (the
+rules in `scripts/slopcc-libc.mk`); each program is `slopld -static -Map=P.map
+[--wrap=SYM]... -o P INPUTS` with the GCC link's inputs in its order, passed from the
+Makefile as `SLOPB_LINK_<name>`, and the GCC link's wrapped symbols as
+`SLOPB_WRAP_<name>` (`slopsh-fault-test` and `thread-fault`; 14i's `slopld` form takes `--wrap=NAME`
+between `-Map=` and `-o` since D-145 choice 4 was widened); the ELF audit with the map and, for `slopuser`, `login` and
+`passwd`, the test-hook check run afterwards outside the restricted build, on the
+verified files (D-149 choice 7). Every real source compiled and linked as it is: no
+component source was changed, no slopcc, slopas or slopld refusal was reached, and no
+source reaches the constructs of D-145's questions A and B (decided 2026-12-13: long
+assembly lines, a 32-bit address register in `__asm__`).
+
+On 2026-12-13 in the dev container, from an empty `build/slop/` (after the merge of 14i
+at `a31fba92`): 849 recorded commands (296 `mkdir`, 255 `slopcc -S`, 2 `slopcc -E -P`,
+257 `slopas`, 3 `sloparc`, 36 `slopld`), the replay reproduced all 589 files byte for
+byte, 43 forbidden names were probed and none was on the build's `PATH` (`mkdir` and
+the four tools); 1 min 34 s with the 36 audits and the 3 test-hook checks. After the
+merge of 14i at `c71a9d34` (D-145's questions A and B decided and implemented), from an
+empty `build/slop/` again: the same 849 commands and 589 files (3 min 8 s), and
+`slopcc-libc-compare` gives the same counts: the merge changed no component source and
+no rule of the build, and no source reaches the two decided constructs. The same day,
+one at a time with `build/test` on a tmpfs: `decisions-check`, `slopas-diff` (626
+inputs, 626 objects the same), `slopld-diff` (76 links, 25 runs identical; it builds
+every audit stamp, the slopcc build's included), `slopcc-build-check-test` (52),
+`slopcc-libc-compare-test` (19), `run-tests-order-test` and `run-test-images-test` (45)
+PASS.
+
+After the merge of 14i at `8abbcb82` (the maintainer's review of `c71a9d34`: the driver
+hashes only `--source-dirs` and replays from a copy of them in `build/slop.src`; the
+comparison checks initial contents over both sides' named objects), `SLOPB_SOURCE_DIRS`
+also names the 16 directories the components' recorded commands read (every compiled
+source's directory and every `-I` directory, by top directory; D-149 choice 10): with
+14i's five alone the replay failed with 135 "No such file or directory". From an empty
+`build/slop/`: the same 849 commands, 486 files hashed and copied for the replay, all
+589 files reproduced, 43 forbidden names probed and none found (1 min 27 s); every one
+of the 596 files of `build/slop/` byte-identical to the build before the merge. One at
+a time with `build/test` on a tmpfs: `slopcc-libc-compare` (380 named objects with the
+same initial contents and the 9 `FOLDED_GLOBAL` statics counted apart, D-149 choice 8),
+`slopcc-libc-compare-test` (30), `slopcc-build-check-test` (56), `slopcc-libc`,
+`decisions-check`, `run-test-images-test` PASS.
+
+On 2026-12-19, after the merge of 14i at `b7cd2e63` (the thread library, `slopcc -c` and
+about a hundred changes of `main`), `make slopcc-libc` recorded 975 commands (339
+`mkdir`, 293 `slopcc -S`, 4 `slopcc -E -P`, 297 `slopas`, 3 `sloparc`, 39 `slopld`),
+hashed and copied 552 files for the replay and reproduced all 675 files; 39 programs
+audited. No source was refused or changed. `SLOPB_SOURCE_DIRS` gained `slopfetch`. After
+the second merge of that day (14i at `fe3d369e`, with `main` at `76f6967a`): 986 commands
+(343 `mkdir`, 296 `slopcc -S`, 4 `slopcc -E -P`, 300 `slopas`, 3 `sloparc`, 40 `slopld`),
+557 files hashed and copied, 683 reproduced, 40 programs audited. Added: the program
+`login-tty-survivor` and its directory `tests/login`, `libc-test-fork.c` in both
+libc-tests (through `LIBC_TEST_SRCS`), and slopinit's `supervise.o` and `service.o` in the
+link of `logfwd-test`. No component source uses an atomic builtin on a `volatile` object
+or assigns to the location counter. The third merge (14i at `e5a650c1`: atomic builtins on
+`volatile` objects, the alignment of redeclared objects, slopld's check of the entry
+address) left every file of `build/slop/` byte-identical. The fourth (14i at `873de1d0`:
+the classes of nested packed members, §14, and `main` at `69735db1`) changed three test
+objects, `tests/slopgfx/gfx-test.o`, `tests/slopnet/parser-test.o` and
+`tests/sloplibc/resolv-test.o`, and the three programs linked from them, because `main`
+changed those sources. The compiler changed nothing: the sources from before the merge, built with
+the new slopcc, give every assembly file, object, archive and program byte for byte.
+
+### What is left out
+
+Named by the owners' decision of 2026-12-19 (D-149 choice 15); GCC alone builds these:
+
+| Program or source | What it is | Why it is not built here |
+|---|---|---|
+| `malloc-debug`; `malloc-test` with its helper `malloc-test-probe` | tests of sloplibc's allocator (`malloc-debug-run`, `malloc-test-run`) | 14i's plan row asks for libc-test, 14j's for the other components and their suites; neither added them |
+| `sandbox-probe` | a C helper in the test images of SPAM's build sandbox | its suites test a Rust program; this build has no Rust programs |
+| `tests/sloplibc/rust-abi.c`, `tests/rust/native-init.c`, `tests/rust/optional-init.c`, `rust-port/platform.c` | C parts of the Rust tests and of the optional Rust package | the same |
+| every UBSan build | | 14k |
+| `slopcc`, `slopas`, `slopld`, `sloparc`, their tests and fuzzers | the tools themselves | slopcc compiling itself is 14m |
+
+Building them was not tried, so none is left out because a tool refused it. slopcc compiles
+`optional-init.c` (`slopcc-codegen-sources`), but slopld would refuse its
+`R_X86_64_DTPOFF64` (§12).
+
+### Tests
+
+| Target | What | In |
+|---|---|---|
+| `slopcc-libc` | §15's build and check, now of every component | `make check` |
+| `slopcc-libc-compare` | §15's comparison, now of all 300 objects, 3 archives and 38 programs (36 of them components'; the parser and resolver tests: objects only, against GCC's UBSan objects); GCC `-O2` effects allowed only by name, object by object, and `FOLDED_GLOBAL`'s statics, only in slopcc's object, left out of the initial-contents check and counted apart (D-149 choice 8) | `make check` |
+| `slopcc-build-check-test` | §15's builds, 56 now (14i's, its `--wrap` cases among them, and 4 for 14j's paths: a GCC object linked into a program; a link naming a GCC-made archive; a GCC archive copied over `lib/libbc.a`; a GCC-linked program copied into `bin/`, each failing with its message) | `make check` |
+| `slopcc-libc-compare-test` | §15's comparison negatives, 37 now: a test program copied into `bin/` ("no GCC-built link map"); one per named GCC `-O2` list (`o2-call`, `o2-dropped`, `o2-folded`, `o2-moved`, `o2-removed`, from `tests/slopcc/libccompare/o2.c.in`): the same effect outside its list must fail; and 8 for `FOLDED_GLOBAL` (the fixture compiled as `slopuser/main.o` where needed): a listed static passes and is counted apart (`folded-listed`), while an unlisted one only on GCC's side, a listed name in another object, of another section kind or size, on both sides, on GCC's side only or missing must fail | `make check` |
+| `slopcc-components-test` | every host suite below, in `build/slop-run/`, `slopsh-test-slopcc` alone after the others; one `suite-time:` line per suite with its run time and result | the CI job of the same name (D-149 choice 1) |
+| `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
+| `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
+| `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 38 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
+| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%`; and every slopcc QEMU suite boots with the same command and variables as its default twin, but for the image, the label, the console tests' interactive target and the deadlines that its table `TWIN_DEADLINES` gives for both | `make check` |
+| `run-tests-order-test` | no slopcc QEMU suite runs before the last default-build suite of `run-tests` (all seven, 14i's two libc-test boots included) | `make check` |
+
+The host suites, one target each (`make slopcc-components-test` runs them all):
+`slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
+`slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
+`journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
+`slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
+`slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
+`resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each runs
+`slopcc-build.py verify`, then the suite unchanged with `BUILD=build/slop-run`, whose
+`bin/`, `lib/` and `obj/` are links into `build/slop/`, so the suites' reports and
+scratch files stay out of the verified tree (D-149 choice 12). Four suites take
+environment variables whose default is the old behaviour (`SLOPSH_SPAM` and
+`SLOPSH_LEFT_OUT`, `JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`,
+`SLOPCRYPTO_TEST_ARCHIVES` and `SLOPCRYPTO_BRANCH_LIST`, `SLOPUSER_AUTH_TEST_BUILDS`;
+D-149 choices 1, 2 and 4), and six take their time limits that way ("Time limits" below).
+
+**Left out of `slopsh-test-slopcc`** (owners' decisions of 2026-12-19, D-149 choice 1 and
+open question A): `test_deep_recursion_through_nested_bodies`,
+`test_eval_and_dot_nesting_with_a_small_stack` and
+`test_nesting_limits_with_a_small_stack`, which run the shell with a 1 MiB stack and
+move to the `-O1` build in 14l. The list is `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile;
+the suite prints each as `LEFT OUT`, and a name that is no test fails it.
+
+**slopcrypto's branch list for slopcc** (owners' decision of 2026-12-19, D-149 choice 4):
+`slopcrypto-test-slopcc` checks slopcc's objects against
+`scripts/tests/slopcrypto-branches-slopcc.txt`: for 61 functions, each conditional jump's
+instruction and the condition it tests (84 jumps), reviewed one by one. A jump more or
+less, another instruction, a function that is gone or an unlisted callee fails. The list
+is a review of the jumps in today's output only. slopcc makes no promise about the timing
+of its code, timing was not measured, and the check does not see a condition that changes
+while the instruction stays the same. The table of causes under "Results" is from
+2026-12-13, before the list.
+
+### Results (2026-12-19)
+
+After the merge of 14i at `b7cd2e63` and the owners' decisions, dev container:
+
+- `slopcc-libc-compare` PASS: 297 objects equal to GNU `as`'s; against GCC's objects the
+  same 1,274 global symbols defined and 5,270 undefined, 59 global objects, 445 named
+  objects with the same initial contents and 9 more by `FOLDED_GLOBAL`, 316 block-scope
+  statics; 3 archives with the same 164 members; 37 programs linking the same 1,001
+  members and defining the same 8,647 global symbols. Six new named entries: calls only
+  GCC makes in five objects (`GCC_CALLS`, 11 now with 14i's one and the five of slopsh)
+  and one folded static (`FOLDED`, 7 now), D-149 choice 8.
+- `slopcrypto-test-slopcc` PASS with the branch list (95 s). The check fails on each of:
+  another instruction, another count, an unlisted callee, a stale entry, a callee no
+  longer allowed, a malformed row, a missing file, and a mutant of `ec_scalarmult` that
+  branches on the scalar's bit ("has 2 conditional branch(es), expected 1").
+- `slopsh-test-slopcc`: 180 tests run, 3 left out by name; the same 6 tests fail as in the
+  container with GCC's build (below). `slopfetch-test` stops in the container with both
+  builds (two directory names that differ only in case); on a tmpfs the slopcc build
+  passes its 47 checks. `thread-fault-test-slopcc` and `slopgfx-test-slopcc` (170 checks)
+  PASS. The other suites were not run again here; the CI job runs them all.
+- **The first run of the CI job** `make slopcc-components-test` (run 50546714513 on
+  `8f140d5e`) passed: every suite, `slopsh-test` with 180 tests (three left out),
+  `slopfetch-test` and `passwd-test` without the container's failures. The job took 8 min
+  24 s, the target 6 min 37 s, of which `passwd-test` about 5 min beside the other
+  suites and `slopsh-test` alone about 30 s. `make run-tests` passed in the same run.
+
+After the second merge (14i at `fe3d369e`): `slopcc-libc-compare` PASS with no new entry
+(300 objects, 1,282 global symbols defined and 5,415 undefined, 458 named objects and the
+9, 332 block-scope statics, 38 programs with the same 1,028 members and 8,894 global
+symbols); `slopcrypto-test-slopcc` PASS with the branch list unchanged;
+`logfwd-test-slopcc` (10 checks), `slopinit-test-slopcc` and `slophello-test-slopcc` PASS.
+
+After the third merge (14i at `e5a650c1`): `slopcc-libc-compare` PASS with no new entry,
+`slopcc-libc-compare-test` (37), `slopcc-build-check-test` (56), `slopcc-sema` and
+`slopcc-codegen-sources` (393 runs each), `slopcc-diff` (393 runs), `slopld-diff` and
+`slopas-diff` PASS.
+
+**The second run of the CI job failed on time limits** (run 50548455216 on `2dc31161`,
+17 min 43 s, 15 min 19 s for the target): four suites, each on a fixed limit that guards
+against a hang; every other suite passed. The slow step of each, measured without a limit
+in the dev container, alone and with all four at once on 4 CPUs, and what the two CI runs
+show:
+
+| Step (its limit) | GCC alone | slopcc alone | slopcc, four at once | CI run 1, passed | CI run 2, failed |
+|---|---|---|---|---|---|
+| `journal-fuzz-debug`, whole run (90 s) | 6.3 s | 36.6 s | 64 to 84 s | 38 s | stopped at 90 s |
+| `slopcrypto-test`, whole run (120 s) | 1.7 s | 82.7 s | 84 to 91 s | at most 63 s | stopped at 120 s |
+| `slopuser passwd` with the lock held: one password hash and a 1 s wait (15 s) | 1.4 s | 12.4 s | 13.3 s | passed | stopped at 15 s |
+| `passwd` until the test build stops itself under the lock: two password hashes (400 polls, 20 s and a little more) | 0.7 s | 22.8 s | 23.4 to 23.8 s | passed | still computing (state R), twice |
+| one check of a password, from `passwd-test`'s log, nothing else running | | 11.6 s | | 4.7 s | 13.6 s |
+
+Nothing hangs and no result is wrong: every step ends with the expected status, and
+`passwd` takes the lock, has written nothing before it, and stores the hash that Python's
+PBKDF2 computes for the new password. `slopcrypto-test` and `journal-fuzz-debug` are the
+same files, byte for byte, in both runs, and AES-128-GCM of 1 MiB took 1.46 s in the
+first and 4.32 s in the second: the runner is about 3 times slower for this code. Running
+the suites one after another would not be enough: `passwd-test` failed near its end, with
+no other suite running. With the limits ten times as long (a trial, not committed) all
+four suites finished here: three PASS, and `passwd-test` with only the container's 3
+failures. So the job could fail on a slow runner; since 2026-12-20 the slopcc build has
+limits of its own ("Time limits" below).
+
+The third run (50553592922 on `635fa26d`) passed in 8 min 22 s, on a runner like the first
+one's. Its `suite-time:` lines, side by side: `passwd-test` 315 s, `slopuser-auth-test`
+90 s, `slopcrypto-test` 58 s, `slopuser-test` 53 s, `journal-fuzz` 43 s, `slopsh-test` 28 s,
+`sloplog-test` 15 s, `resolv-host-test` and `slopgfx-test` 11 s each, `slopnet-test` 8 s, the
+other ten 0 to 1 s. `make run-tests` passed too, and `slopcc-sema`,
+`slopcc-codegen-sources` and `slopcc-libc-math` (65 checks) in both `make check` jobs, which
+failed in `slopcc-libc-test` alone (§15): in one, all four long runs of `slopcc-debug` were
+stopped at 60 s; in the other three passed and the one under `ulimit -v` was stopped. In QEMU
+with KVM the same program, alone, needed 14 s of its 60 s (slopcc's default build: 3 s).
+Four `make check` jobs of that night (two on 14i's `e5a650c1`, two here) give the whole suite
+`slopcc-libc-test` 165, 220, 230 and 267 s, with one run stopped in the first three and four
+in the last: so one long run of `slopcc-debug` takes roughly 25 to 50 s on three of the
+runners and more than 60 s on the fourth, side by side with other suites. How long the
+run under `ulimit -v` takes on a runner is not known: it was stopped every time.
+
+After the fourth merge (14i at `873de1d0`), PASS in the dev container: `slopcc-libc` (986
+commands, 683 files replayed), `slopcc-libc-compare` (every count as after the second merge,
+no new entry), `slopcc-libc-compare-test` (37), `slopcc-build-check-test` (56), `slopcc-sema`
+and `slopcc-codegen-sources` (393 runs each), `slopcc-abi-matrix` (1,595 signatures),
+`slopcc-test` (422), `slopcc-parse-test` (450), `slopcc-sema-test` (852),
+`slopcc-codegen-test` (683), `slopld-test` (848, 3 skipped), `slopcc-diff` (393),
+`slopld-diff` (79 links), `slopas-diff`, `slopuser-auth-test` on both builds (one check
+skipped: the mount does not enforce file modes) and twelve quick component suites.
+
+**The fourth run of the CI job failed as the second did** (run 50563283125 on `f0bea241`,
+18 min): `journal-fuzz-debug` stopped at 90 s, `slopcrypto-test` at 120 s, the `slopuser
+passwd` step at 15 s, and `passwd` was twice still computing under the lock (state R).
+Every other suite passed. The `suite-time:` lines, against the third run's: `passwd-test`
+787 s (315), `slopuser-auth-test` 208 s (90), `slopcrypto-test` 121 s (58), `slopuser-test`
+110 s (53), `journal-fuzz` 100 s (43), `sloplog-test` 34 s (15), `slopgfx-test` 32 s (11),
+`slopsh-test` 31 s (28), `resolv-host-test` 11 s (11), `slopnet-test` 8 s (8), the other ten
+0 to 3 s. In each of the four that failed a step was stopped at its limit, so their
+times are not full run times. `make run-tests` passed; `slopinit`'s boot, which now fails on an unmount error
+too, took 17 s of its 120 s. Both `make check` jobs failed in `slopcc-libc-test` alone, with
+`slopcc-debug limited` stopped at 60 s.
+
+The fifth merge (14i at `281ae914`) changed nothing outside `docs/`. The fifth run of the job
+(50567239670 on `43b5290e`) passed in 8 min 33 s, `passwd-test` in 313 s.
+
+**Time limits (2026-12-20).** D-081's rule, applied per build as D-191 does, answers
+D-149's question C: a limit is 4 times the slowest time measured on the slowest supported
+host, rounded up to 30 s for a whole run (at least 60 s) and to 5 s for password steps.
+Measured in the test VM of D-070 (`qemu-system-x86_64` with TCG, 2 CPUs, 1 GB), the steps
+of the first four suites alone, three times, and those of `sloplog-test` and `slopsh-test`
+in four runs of the whole suite (two tests of the first `slopsh-test` run failed in the
+timing wrapper, not in the shell); every step ended with the expected result:
+
+| Limit | What it bounds | GCC's builds | Slowest of the runs in the VM | 4 x | slopcc's build |
+|---|---|---|---|---|---|
+| `JOURNAL_FUZZ_TIMEOUT` | each run of `journal-fuzz-debug` and `journal-fuzz` | 90 s | 138.6, 139.4, **142.6** s (`journal-fuzz`: 1.2 s) | 570.4 | **600 s** |
+| `SLOPCRYPTO_TEST_TIMEOUT` | one run of `slopcrypto-test` | 120 s | **296.9**, 290.0, 286.4 s | 1,187.5 | **1,200 s** |
+| `SLOPUSER_TEST_STEP_LIMIT` | `slopuser passwd` with the lock held: one hash and a 1 s wait | 15 s | **81.6**, 60.8, 58.3 s | 326.4 | **330 s** |
+| `PASSWD_TEST_STEP_LIMIT` | the steps of `passwd` with one hash: root's change with the lock held (81.7, 58.2, 58.1 s), behind a stopped `passwd` (58.6, 57.0, 57.0 s) and with the lock free (81.5, 57.1, 56.9 s); the check of the old password (80.8, 55.7, 57.0 s) | 15 s | **81.7** s | 326.8 | **330 s** |
+| `PASSWD_TEST_STOP_LIMIT` | `passwd` until it stops itself under the lock: two hashes | 20 s | **125.8**, 112.8, 115.4 s | 503.1 | **505 s** |
+| `SLOPLOG_TEST_POLL_LIMIT` | a poll of `sloplog-test` for a record or the daemon's start | 10 s | 3.64, 3.62, 3.70, **4.00** s | 15.98 | **20 s** |
+| `SLOPLOG_TEST_QUERY_LIMIT` | one run of `sloplog` in `sloplog-test` | 5 s | **1.32**, 1.29, 1.26, 1.28 s | 5.27 | **10 s** |
+| `SLOPSH_TEST_RUN_LIMIT` | one run of the shell in `slopsh-test` (the slowest expands `many/*`) | 5 s | 3.61, 3.69, 3.72, **3.73** s | 14.91 | **15 s** |
+
+The host ran another container during the first round of password steps, the slowest one;
+by the rule it counts. The lock's holder in `slopuser-test` and
+`passwd-test` keeps the lock for at most 4 times the step limit (60 s by default, as
+before), so that it outlives the steps that wait for it. The limits of GCC's builds are
+unchanged, and `NAME=N` overrides a limit in both builds. CI's runs do not set the limits;
+on its slow runner these steps needed more than 90, 120 and 15 s, and one password check
+13.6 s.
+
+The first four suites are the ones that failed on CI. The last two never did, but their
+steps break the rule there (GCC's build of the same two suites does not). Every other
+limited step of the slopcc build's host suites was timed in the same VM and keeps its
+limit:
+
+| Suite | Slowest limited step | 4 x | Limit |
+|---|---|---|---|
+| `slopnet-fuzz-slopcc`, `resolv-fuzz-slopcc` (whole run) | 10.1 s, 10.2 s | 41 | 600 s |
+| `thread-fault-test-slopcc` (whole run) | 0.2 s | 0.8 | 10 s |
+| `slopfetch-test-slopcc` | 0.13 s | 0.5 | 20 s |
+| `logfwd-test-slopcc` | 0.34 s; 0.13 s | 1.3; 0.5 | 10 s; 5 s |
+| `slopnet-test-slopcc` | 1.0 s | 4.1 | 20 s |
+| `resolv-host-test-slopcc` | 4.0 s | 16.2 | 30 s |
+| `slopsh-test-slopcc`, terminal | 1.05 s | 4.2 | 5 s |
+| `sloplog-test-slopcc`, `sloplog -f`; a socket; 1,000 records | 2.4 s; 2.7 s; 1.1 s | 9.8; 10.9; 4.5 | 20 s (was 10 s); 30 s; 30 s |
+
+The other suites have no limit of their own.
+
+**The QEMU suites' deadlines (2026-12-20).** The same rule, measured as D-081 says: QEMU
+with TCG (`QEMU_ACCEL=tcg`) in the dev container on the D-070 host, one suite at a time,
+every deadline raised so that nothing is cut short, one run of each suite and a second of
+`run-test-slopnet-slopcc` and `run-test-stage6-system-slopcc`. All passed. An image of the
+slopcc build keeps the default twin's deadline where 4 times its slowest time fits in it:
+
+| Suite | What the deadline bounds | GCC's build | Slowest, TCG | 4 x | slopcc's build |
+|---|---|---|---|---|---|
+| `run-test-slopcc` | the boot | 60 s | 6 s | 24 | 60 s |
+| `run-test-slopnet-slopcc` | the boot | 60 s | 14, 14 s | 56 | 60 s |
+| `run-test-libc-slopcc` | the boot | 60 s | 19 s | 76 | **90 s** |
+| `run-test-slopinit-slopcc` | the boot | 120 s | 34 s | 136 | **150 s** |
+| `run-test-libc-slopcc-debug` | the boot | 60 s (`run-test-libc`) | 214 s | 856 | **870 s** |
+| `run-test-login-slopcc` | the whole run | 360 s | 868.74 s | 3,475 | **3,480 s** |
+| `run-test-stage6-system-slopcc` | each boot (boot 2 is the slower) | 180 s | **492.35**, 469.37 s | 1,969.4 | **1,980 s** |
+| both console suites | a password step | 25 s | 88.55, **89.58** s | 358.3 | **360 s** |
+
+The password steps took 76.0 to 77.7 s in the console login, 76.8 to 89.6 s in the two
+Stage 6 runs (the slowest is `slopuser passwd`), 78.7 and 79.7 s for a refused login; as
+for GCC's and the UBSan images, one value covers every step of both suites. Another
+agent's container ran on the host meanwhile, which by the rule counts too. Stage 6 boot 1
+took 179.64 and 183.37 s. On CI's KVM (run 50582731238) the same steps took 11 to 17 s, the
+console login 152 s, boot 2 76 s and the debug libc-test 34 s: up to 70 % of the old
+deadlines. The dev image has no `fakeroot`, so for the measurement the Stage 6 image was
+made by the same script as root in a throwaway container; CI makes it by the normal rule.
+The `*-slopcc` rules pass the values, `TIMEOUT=N`, `LOGIN_TIMEOUT=N` and
+`FAILED_LOGIN_TIMEOUT=N` still override them, and the default build's suites keep theirs.
+`make run-test-images-test` pins both sides in one table, `TWIN_DEADLINES`.
+
+`make component-limits-test` (in `make check`) pins the limits of both builds' host suites.
+
+**What a hang costs now:** the job reports a hung `journal-fuzz-debug` after 10 minutes
+instead of 1.5, a hung `slopcrypto-test` after 20 instead of 2, a hung password step after
+5.5 minutes instead of 15 s, and a `passwd` that never stops under the lock after 8.4
+minutes instead of 20 s. The suites run side by side, so any one of these still ends as
+that suite's failure well before the 120 minutes of a CI job. A QEMU suite that hangs is
+reported after up to 58 minutes (the console login; 6 for one password step), 33 (a Stage
+6 boot), 14.5 (the debug libc-test) instead of 6, 3 and 1. `make run-tests` takes about 7
+minutes on CI, so one such hang still ends as that suite's failure inside the job's 120
+minutes; hangs in several of these suites at once may not. The steps of the host suites
+that never had a limit still have none: a hang there ends with the job. 14l's optimised
+build needs new measurements, and then shorter limits.
+
+### Results (2026-12-13)
+
+Run locally in the dev container (x86-64 under Rosetta on an arm64 Mac), one suite at
+a time, each on the GCC build and on the slopcc build, after the move to 14i's driver
+and the merge of 14i at `0f36abe8`; wall times from the same machine. The GCC side ran
+the suites' scripts directly; the slopcc side ran the `*-slopcc` targets, which add
+about 2 to 3.5 s of make and `verify` (the 0.03 s unit tests take 1.8 to 3.7 s there).
+`slopcc-build.py verify build/slop` passed after every suite. The "earlier" column is
+the first version of 14j (before the merge and the copy change of D-144 choice 15,
+scripts run directly). A result that differs between the two builds is a finding; a
+failure both builds share is the container's.
+
+| Suite | GCC build | slopcc build | GCC | slopcc | slopcc earlier |
+|---|---|---|---|---|---|
+| `slophello-test` | does not start under Rosetta (bss-only segment, known, §12) | PASS | 0.6 s | 2.0 s | — |
+| `slopbox-test` | PASS, 223 checks | PASS, 223 checks | 4.9 s | 10.4 s | 6.6 s |
+| `slopsh-test` (183 tests) | 6 tests fail | 9 tests fail (failures=13 with subtests: the same 6 and the 3 small-stack tests); the 5 tests of `slopsh-fault-test` pass | 41.9 s | 50.1 s | 82.2 s |
+| `sloplog-test` | PASS, 56 checks | PASS, 56 checks | 2.7 s | 11.5 s | 15.6 s |
+| `slopinit-test` | PASS | PASS | 0.9 s | 5.4 s | 1.4 s |
+| `logfwd-test` | PASS, 4 checks | PASS, 4 checks | 0.6 s | 4.0 s | 0.7 s |
+| `journal-fuzz` (10,000 cases) | PASS (debug 5 s, normal 2 s) | PASS (debug 38 s of its 90 s, normal 2 s; the same 1,424 records) | 17.0 s | 50.2 s | 108.6 s, FAIL (debug 175 s) |
+| `slopcrypto-test` | PASS | vectors PASS; constant-time branch audit FAIL (32 problems) | 4.2 s | 86.8 s | 88.7 s |
+| `slopuser-test` | PASS | PASS | 14.7 s | 71.6 s | 72.6 s |
+| `slopuser-auth-test` | PASS | PASS | 6.2 s | 150.1 s | 146.6 s |
+| `passwd-test` | 3 failures | the same 3 failures | 26.9 s | 480.6 s | 469.6 s |
+| `slopnet-test` | PASS, 157 checks | PASS, 157 checks | 9.4 s | 13.3 s | 9.3 s |
+| `slopnet-parser-test` unit | 94 checks | 94 checks | 0.05 s | 3.7 s | 0.03 s |
+| `slopnet-parser-test` fuzz | PASS, 24,000 checks (netlink 6,562 rejected, DHCP 3,862 bad) | PASS, 24,000 checks (6,566 and 3,836) | 0.3 s | 5.2 s | 1.6 s |
+| `resolv-test` unit | 115 checks | 115 checks | 0.03 s | 3.4 s | 0.03 s |
+| `resolv-test` fuzz | PASS, 12,000 checks (4,367 malformed) | PASS, 12,000 checks (4,398 malformed) | 0.2 s | 5.2 s | 1.8 s |
+| `resolv-host-test` | PASS, 72 checks | PASS, 72 checks | 11.6 s | 15.4 s | 11.4 s |
+| `slopgfx-test` | PASS, 80 checks | PASS, 80 checks | 1.0 s | 4.7 s | 1.1 s |
+
+All together: GCC about 141 s, slopcc about 969 s (16 min).
+
+- **The failures both builds share are the container's:** `slopsh-test`'s 6 (an
+  unreadable file in `.`, editor completion, a glob case, pipeline setup failure, a
+  sourced script's descriptor, `test_files`) with the same messages in both builds
+  (one differs only in the size of the shell binary the test reads back), and
+  `passwd-test`'s 3 (an unreadable shadow file accepted, closed descriptors 2 and 12),
+  the same in both. `sloplog-test` cannot bind its Unix socket on the container's bind
+  mount for either build (`EINVAL`); both ran with their run directory on a `tmpfs`.
+  CI (x86-64) must pass them completely.
+- **The three known failures, against the first version:** slopsh's three small-stack
+  tests unchanged (open question A); slopcrypto's branch audit unchanged (32 problems,
+  choice 4); `journal-fuzz-debug` now passes (choice 6). The five slopsh tests that run
+  `slopsh-fault-test` errored while the slopcc build could not link it (the program
+  was missing); with 14i's `--wrap` form it is built and they pass (the `slopsh-test`
+  row: the run after the merge of `a31fba92`; the other rows are from the run before
+  it, which changed no other program).
+- **slopsh, 3 tests with a 1 MiB stack** (`test_deep_recursion_through_nested_bodies`,
+  `test_eval_and_dot_nesting_with_a_small_stack`,
+  `test_nesting_limits_with_a_small_stack`): the slopcc-built shell overflows the stack
+  (`SIGSEGV`) before it reaches its documented nesting limits, because every value has
+  a frame slot of its own (`sh_p_compound` 1,200 bytes against GCC `-O2`'s 104 and
+  `-O0`'s 64). GCC `-O0` passes all three at 1 MiB (it needs 68 to 944 KiB per case);
+  the slopcc build's failing cases need 1,440 to 6,656 KiB, linear in the depth, and the
+  `eval` case 6,656 KiB (6.5 MiB), 81% of Linux's 8 MiB default (D-149 open question
+  A). Not a miscompilation.
+- **The parser and resolver fuzz tests run different inputs in the two builds.** Their
+  generators call `next_random()` twice in one expression
+  (`tests/slopnet/parser-test.c` line 619, `tests/sloplibc/resolv-test.c` line 478),
+  whose evaluation order C leaves unspecified; GCC and slopcc pick different orders,
+  so the inputs and the rejected counts differ while both builds pass every check.
+  This was a defect of the tests on `main`, fixed there since (merged 2026-12-20): both
+  builds now report 6,562 netlink and 3,862 DHCP inputs rejected and 4,367 DNS replies
+  malformed.
+  What was verified instead: the reviewer of PR #217 built copies with the order fixed
+  with each tool chain, and they agree at 12,000, 400,000 and 1,000,000 inputs per
+  parser and DNS replies.
+- **slopcrypto's constant-time branch audit** checks branch and call counts against a
+  table of GCC `-O2` counts (D-149 choice 4). Where slopcc's extra jumps come from,
+  checked against the sources by the reviewer of PR #217:
+
+  | Functions | slopcc's jumps (GCC table) | What they test |
+  |---|---|---|
+  | `fe25519_mul` | 12 (0) | 6 × the 128-bit shift `>> 51` (count 0? count < 64?) |
+  | `bn_add`, `bn_sub`, `bn_less_than` | 3 each (2) | loop, 128-bit shift `>> 64` |
+  | `bn_mont_mul` | 15 (10) | 5 loops, 5 × shift `>> 64` |
+  | `fe25519_add`/`_sub`, `slop_aes128_encrypt`, `ec_scalarmult`, `bn_*` loops; the unlisted callees `add_round_key`, `mix_columns`, `load_le64`, `store_le64` | loop counts | public loop indices (not inlined, not unrolled) |
+  | `check_private_key`, `slop_p256_public_key`, `slop_p256_ecdh`, `bn_from_bytes`, `bn_to_bytes` | `?:` and tests | NULL arguments, key valid or not, decode results, public lengths |
+  | `fe25519_cmov`, `cswap`, the AES S-box functions, `ec_point_add`/`_double`/`_select`, field arithmetic | 0 | none |
+
+  No jump tests a secret. All 128-bit shifts in slopcrypto (`bignum.c`, `fe25519.c`)
+  are by a constant, checked by the agent; a 128-bit shift by a secret count would
+  branch on the secret in slopcc's code (the known limit). This does not make the
+  slopcc-built crypto constant time, and nothing here says it is. Throughput of the
+  slopcc build: AES-128-GCM 0.3 MB/s, ChaCha20-Poly1305 4.8 MB/s (GCC: 5.1 and
+  154.3).
+- **Speed.** The account suites spend their time in PBKDF2 (the old password check
+  takes 10,660 ms against 426 ms) and did not change with the copy change; the slopcc
+  code has no optimisation yet (14l).
+- **Cost.** The host suites on the slopcc build take about 969 s here, beyond the
+  limit of about 10 minutes for `make check`: they are the separate target
+  `slopcc-components-test` (D-149 choice 1, with the alternatives).
+- **Comparison** (`slopcc-libc-compare` PASS): 257 objects, every one equal to GNU
+  `as`'s from the same assembly; against GCC's objects the same 1,105 global symbols
+  defined, 4,393 undefined, 44 global objects of the same sizes, 380 named objects with
+  the same initial contents over both sides' names (since the merge of 14i at
+  `8abbcb82`; 208 before, when only slopcc's names with GCC's counterparts were
+  compared) and the 9 `FOLDED_GLOBAL` statics only in slopcc's object counted apart,
+  282 block-scope statics of the same sizes; 3 archives with GCC's
+  142 members and 901 index entries; 34 programs linking the same 762 archive members
+  and defining the same 6,272 global symbols (`slopsh-fault-test`'s `__wrap_` and
+  `__real_` symbols included). Explained differences: 6 constant statics
+  GCC folded away, 9 GCC switch tables, 114 GCC clones, 1,498 local functions GCC
+  inlined away, 317 unused static functions, and the named GCC `-O2` effects of D-149
+  choice 8 (`memset` calls 5, file-scope statics 9, moved 1, removed 1, references
+  only from removed functions 25; the 2 UBSan-only objects). Relocations:
+  `R_X86_64_64` 53,584, `R_X86_64_PC32` 18,492, `R_X86_64_PLT32` 16,088.
+- **CI on `96bae894`** (run 49096622584, before the merge of 14i at `8abbcb82`): all
+  three jobs passed. `make check` printed `slopas-diff: PASS`, `libc-test: PASS (slopcc,
+  slopcc-debug)`, `slopcc-libc-compare: PASS`, `slopcc-libc-repro: PASS` (the
+  components' programs and images included) and `run-test-images-test: PASS (45 run-*
+  images, each made by a prerequisite; no make warning, no audit stamp with %)`; `make
+  run-tests` passed with the seven slopcc QEMU suites (`run-test-libc-slopcc`, `-debug`
+  and the five of 14j, the login suite in 129 s of its 360). The maintainer approved PR
+  #217 at that head ("merge after its base, #212").
+- **The QEMU suites** were not booted locally. CI run 49063165771 on `62e4bd6c` (the
+  first version, before the move to 14i's driver) ran them for the first time in `make
+  run-tests`, which passed: `run-test-slopcc` PASS, `run-test-slopinit-slopcc` PASS
+  (13 s of 120 s), `run-test-login-slopcc` PASS (47 checks), `run-test-slopnet-slopcc`
+  PASS, `run-test-stage6-system-slopcc` its checks passing; 36 slopcc programs audited;
+  14i's slopcc debug libc-test booted in 28 s of 60 s. The same run's `make check
+  (root)` failed only on `slopas-diff` (D-145 A and B, decided since; `slopas-diff`
+  passes after the merge of 14i at `c71a9d34`); `run-test-images-test` passed before it
+  (45 rules) and nothing after `slopas-diff` ran. `make -n` of each of the
+  five suites from an empty build directory (2026-12-13, after the move) shows
+  `slopcc-build.py build`, the `verify` steps, the three test-hook checks, the audits,
+  then the image recipe (`make-initramfs.sh`, or `make-stage6-root-image.sh`) and the
+  boot.
+- **A defect CI found earlier (run 49061844335 at `c56c77ec`).** `run-test-slopcc`
+  booted without building its image: the image variables were defined with `:=` below
+  the `run-*` rules that list them as prerequisites, and make expands prerequisites
+  when it reads a rule. Fixed (`fb3f2a25`); `run-test-images-test` catches it. The same
+  run showed that the slopcc suites, placed early in `run-tests`, stopped every later
+  GCC suite; they now run last (D-149 choice 11, `run-tests-order-test`). Since the
+  merge of 14i at `a31fba92` all seven slopcc QEMU suites run after the default build's
+  last (`run-test-stage6-system-ubsan`): `run-test-libc-slopcc`, `-debug`, then the
+  five of 14j; `make -n run-tests` from an empty build directory shows the boots in
+  that order.
+
+### Bugs found in 14d to 14h
+
+None. No miscompilation, assembler or linker difference was found in the components:
+every difference between the two builds above is explained by the missing optimiser
+(14l), the frame-slot allocation, the 128-bit shift expansion or the tests' unspecified
+evaluation order. The reviewer's differential runs (20,800 slopbox cases, 3,400 slopsh
+scripts, 1,808 slopcrypto API iterations) found no output difference.
+
+### Not done in 14j
+
+- The three left-out Slopsh tests (D-149 open question A) wait for the `-O1` build of 14l.
+- `slopcc-libc-repro` with the components and the QEMU suites do not run locally
+  (`fakeroot` for the stage 6 image is absent from the dev container); CI runs both.
+- The programs under "What is left out", the UBSan builds (14k) and the Rust programs
+  (SPAM, out of 14's scope).

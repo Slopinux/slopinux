@@ -356,6 +356,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-libc-slopcc`, `make run-test-libc-slopcc-debug` (Stage 8 #14i, D-145)
   — the same inside QEMU for the libc-test built by slopcc, slopas, sloparc and slopld
   (`make slopcc-libc`), default and debug allocator, also with `QEMU_SMP=2`.
+- `make run-test-slopcc`, `make run-test-slopinit-slopcc`, `make run-test-login-slopcc`,
+  `make run-test-slopnet-slopcc`, `make run-test-stage6-system-slopcc` (part of `make
+  run-tests`; Stage 8 #14j, D-149) — `run-test`, `run-test-slopinit`, `run-test-login`,
+  `run-test-slopnet` and `run-test-stage6-system` on images made by the same scripts from
+  the slopcc-built programs in `build/slop/bin`. They run after
+  every default-build suite of `make run-tests` (D-149 choice 11), so a slopcc failure
+  cannot hide a GCC result.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -904,6 +911,98 @@ never end up in a runtime image, and the ELF audit enforces that.
   targets are the last of `make check`, so that a failure of the slopcc build stops no
   default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
   (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
+  Since Stage 8 #14j (D-149, docs/slopcc/README.md §17) the same build, check,
+  comparison and `slopcc-libc-repro` cover every other C component and the components'
+  C test programs, but not `malloc-debug`, `malloc-test`, `sandbox-probe`, the C parts of
+  the Rust tests and the four tools, which GCC alone builds (D-149 choice 15;
+  `slopsh-fault-test` with the `--wrap` form; `slopcc-libc-repro` also the five slopcc
+  component images, so it needs `fakeroot`; rules in
+  `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
+  `scripts/check-no-test-hooks.sh` run outside the restricted build, D-149 choice 7).
+  14j's negative cases: `slopcc-build-check-test` has 56 with 14i's 52 (a GCC object linked into a
+  program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
+  copied into the tree), `slopcc-libc-compare-test` 37 with 14i's 23 (a test program
+  copied into `bin/`; one for each of the comparison's named GCC `-O2` lists, built from
+  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
+  `FOLDED_GLOBAL`, whose statics only in slopcc's object the initial-contents check
+  leaves out and counts apart, D-149 choice 8: a listed static passes, counted apart,
+  and must fail as an unlisted one on GCC's side only, in another object, of another
+  section kind or size, on both sides, on GCC's side only or missing). Since the merge
+  of 14i's source directories, `SLOPB_SOURCE_DIRS` names every directory the components'
+  recorded commands read (D-149 choice 10).
+- `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
+  Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
+  default suite and the first slopcc suite. No slopcc suite may precede a
+  default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
+  D-149 choice 11).
+- `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
+  database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
+  `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
+  from its prerequisites makes. It catches an image variable defined with `:=` below
+  the rule that lists it as a prerequisite (make expands prerequisites when it reads a
+  rule), which a tree with the image already built hides. The same read also fails on
+  any `warning:` make prints while reading the makefiles (such as "overriding recipe
+  for target", which two rules giving the slopcc build's account-tool audit stamps a
+  recipe caused after a merge) and on an `.audit-*` stamp listed with a `%` (a pattern
+  rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` would
+  try to build); it failed on both trees before their fixes (D-149). Last, every QEMU suite
+  of the slopcc build must boot like the default suite of the same name without `-slopcc`
+  (`run-test-libc-slopcc-debug`: like `run-test-libc`): same script, same variables and
+  values (banner, failure patterns, processors), except the image, `LABEL`, `RUN_TARGET` and
+  the deadlines that D-081's rule sets apart. Those stand in one table, `TWIN_DEADLINES`,
+  with the value of both builds, and the defaults behind them (60 s, 25 s) are checked
+  too. Before its fix it reported `run-test-slopinit-slopcc`, which had no
+  `UNEXPECTED_PATTERN`; five mutants (a variable gone, another value, another script, a
+  variable only the twin has) fail, and so do ten of the deadlines (a slopcc deadline back
+  at GCC's value or gone, a deadline or default of GCC's build changed, a longer deadline
+  for a suite the table does not name).
+- `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
+  minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
+  2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
+  and `obj/` are links into `build/slop/`, so the suites' own files stay out of the
+  checked tree), one target each:
+  `slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
+  `slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
+  `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
+  `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
+  `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
+  `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
+  runs `slopcc-build.py verify`; `slopsh-test-slopcc` runs alone after the others, as in
+  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (Makefile) and printed
+  as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
+  `test_eval_and_dot_nesting_with_a_small_stack` and
+  `test_nesting_limits_with_a_small_stack` (a 1 MiB stack; they move to the `-O1` build
+  in 14l, D-149 open question A). `slopcrypto-test-slopcc` runs the branch audit of
+  `slopcrypto-test-run` with a list of its own,
+  `scripts/tests/slopcrypto-branches-slopcc.txt` (`SLOPCRYPTO_BRANCH_LIST`): for each
+  function the number of conditional jumps, their instructions and their reviewed
+  conditions. It is a review of the jumps in today's output, not a statement about timing
+  (D-149 choice 4). Six suites have longer time limits than on GCC's builds, because
+  slopcc's code is not optimised (D-081's rule on the D-070 host, per build as in D-191;
+  D-149 question C). `NAME=N` (command line or environment) overrides each:
+
+  | Limit | GCC's builds | Slowest on the D-070 host with slopcc | slopcc's build |
+  |---|---|---|---|
+  | `JOURNAL_FUZZ_TIMEOUT` (one run) | 90 s | 142.6 s | 600 s |
+  | `SLOPCRYPTO_TEST_TIMEOUT` (one run) | 120 s | 296.9 s | 1,200 s |
+  | `SLOPUSER_TEST_STEP_LIMIT` (one password hash) | 15 s | 81.6 s | 330 s |
+  | `PASSWD_TEST_STEP_LIMIT` (one password hash) | 15 s | 81.7 s | 330 s |
+  | `PASSWD_TEST_STOP_LIMIT` (two, until `passwd` stops under the lock) | 20 s | 125.8 s | 505 s |
+  | `SLOPLOG_TEST_POLL_LIMIT` (a poll for a record) | 10 s | 4.0 s | 20 s |
+  | `SLOPLOG_TEST_QUERY_LIMIT` (one `sloplog`) | 5 s | 1.32 s | 10 s |
+  | `SLOPSH_TEST_RUN_LIMIT` (one run of the shell) | 5 s | 3.73 s | 15 s |
+
+- `make component-limits-test` (part of `make check`; Stage 8 #14j) — pins that table. From
+  make's database: each `*-slopcc` target passes its limits, with the override, and no
+  target of GCC's builds passes one. Then each script runs with stand-ins for `timeout`,
+  `sleep`, `python3` and the programs that only write down what they are given: with its
+  defaults and with other limits, every limited step must get the right one (the two
+  suites in Python are loaded, not run, and their limited functions called). A limit of
+  `0`, `-5`, `1.5` or `abc` is refused (not checked for the older `JOURNAL_FUZZ_TIMEOUT`).
+  Against the scripts and the Makefile before the change 46 of its 74 checks fail. The
+  stand-in for `python3` starts late on purpose and the one for `sleep` waits for it: the
+  first version counted the polls of a loop that waits for a stand-in to start when there
+  were more than 50, which happened only on CI's loaded runners.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -1741,7 +1840,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-five: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
@@ -1751,9 +1850,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
-  UBSan images, and last the slopcc build's `run-test-libc-slopcc` and
-  `run-test-libc-slopcc-debug`, so that their failure hides no default-build suite,
-  D-145 choice 13). The default suites can run in parallel (D-189).
+  UBSan images, and last the slopcc build's seven: `run-test-libc-slopcc`,
+  `run-test-libc-slopcc-debug` and 14j's five below, so that their failure hides no
+  default-build suite, D-145 choice 13, D-149 choice 11). The default suites can run in parallel (D-189).
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -2027,6 +2126,23 @@ never end up in a runtime image, and the ELF audit enforces that.
     deadline; release 2 is published during the boot when the guest asks): the Mac
     under TCG in the dev container, 11 s and 12 s (2026-12-07) → 4 x 12 = 48 → 60, the
     minimum. No x86_64 TCG run yet; a slower one raises it by the rule.
+  - The suites of the slopcc build (Stage 8 #14j, D-149 question C), whose programs are not
+    optimised, by their own measurements: the Mac under TCG in the dev container,
+    2026-12-20, one suite at a time (docs/slopcc/README.md §17 has every time). The
+    default build's suites keep the values above.
+
+    | Suite | Governing time | 4 x | Deadline |
+    |---|---|---|---|
+    | `run-test-slopcc`, `run-test-slopnet-slopcc` | 6 s, 14 s | 24, 56 | 60 s |
+    | `run-test-libc-slopcc` | 19 s | 76 | 90 s |
+    | `run-test-slopinit-slopcc` | 34 s | 136 | 150 s |
+    | `run-test-libc-slopcc-debug` | 214 s | 856 | 870 s |
+    | `run-test-login-slopcc`, whole run | 868.74 s | 3,475 | 3,480 s |
+    | `run-test-stage6-system-slopcc`, per boot | 492.35 s (boot 2) | 1,969.4 | 1,980 s |
+    | per PBKDF2 step of these two | 89.58 s | 358.3 | 360 s |
+
+    No x86_64 TCG run yet; a slower one raises them by the rule. The cost of a hang is up
+    to 58 minutes in the console login and 33 in a Stage 6 boot, of the CI job's 120.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -4003,7 +4119,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149) runs four parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
@@ -4018,6 +4134,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it, each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `build/slop-run/reports/` and `logs/`) |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
