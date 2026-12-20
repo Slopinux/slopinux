@@ -1058,8 +1058,9 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
     .ok_or_else(|| not_found(&gone))?;
     let t = offers[pick];
     let entry = &loaded.entries[i];
+    let recipe = loaded.verified(i).and_then(|targets| targets.recipe_for(&t.name, &t.version, repos::ARCHITECTURE));
     let strings = |items: &[String]| Json::Array(items.iter().map(|s| text(s)).collect());
-    let value = database::object(&[
+    let mut value = database::object(&[
         ("name", text(&t.name)),
         ("version", text(&t.version)),
         ("installed", Json::Bool(false)),
@@ -1098,6 +1099,9 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
             ),
         ),
     ]);
+    if let (Some(r), Json::Object(fields)) = (recipe, &mut value) {
+        fields.insert("recipe".to_string(), r.to_json());
+    }
     let removed_lines: Vec<String> = loaded
         .verified(i)
         .map(|targets| targets.removed_of(&t.name))
@@ -1122,6 +1126,10 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         crate::display::line(&t.provides.join(", ")),
         crate::display::line(&t.conflicts.join(", "))
     ) + &removed_lines.concat();
+    let human = match recipe {
+        Some(r) => format!("{}\nrecipe: {} ({} bytes)", human, r.path(), r.length),
+        None => human,
+    };
     Ok((value, human))
 }
 

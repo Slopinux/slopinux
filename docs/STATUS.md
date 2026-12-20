@@ -6990,6 +6990,16 @@ cancel the benchmark, and release of the VT no longer reports success. The new
 QEMU assertions failed before the change; 108 now pass. Host suites: 147 each;
 analysis (22 sources), decision and dependency checks passed.
 
+**SPAM recipe targets (2026-12-20, D-139 option a, proposal).** The signed
+targets reader and writer support versioned recipe references. Repository
+`info` exposes the matching reference. Existing publisher operations must
+preserve the recipe list. Local PASS: `spam-unit-run` (7,477), repository
+selection in `spam-repo-test.py`, `run-test-spam-repo`, `run-test-spam-publish`,
+`decisions-check`. On one signed test repository both the older client
+from #426 and this branch installed and verified the paired binary; only
+the new client returned the recipe. No recipe archive publication or build
+by repository name yet.
+
 ## In progress
 
 | Agent / model | Since | Task |

@@ -261,6 +261,10 @@ fn write() -> Result<String, String> {
         let mut recipes: Vec<String> = Vec::new();
         if let Some(list) = release.get("recipes").and_then(Json::as_array) {
             for r in list {
+                if r.as_object().is_some() {
+                    recipes.push(json::to_string(r));
+                    continue;
+                }
                 let n = r.as_str().ok_or("bad recipe name")?;
                 recipes.push(format!("{{\"kind\":\"recipe\",\"name\":\"{}\"}}", n));
             }
@@ -268,6 +272,7 @@ fn write() -> Result<String, String> {
         let doc = Targets {
             header: header(name, num(release, "targets")?, issued, expires[2]),
             packages,
+            recipes: Vec::new(),
             unread: Vec::new(),
             removed: Vec::new(),
         };

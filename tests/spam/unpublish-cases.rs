@@ -57,6 +57,7 @@ fn doc(packages: Vec<Target>, removed: Vec<Removed>) -> Targets {
     Targets {
         header: Header { repository: NAME.to_string(), version: 1, issued: T, expires: FAR },
         packages,
+        recipes: Vec::new(),
         unread: Vec::new(),
         removed,
     }

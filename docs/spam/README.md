@@ -1168,9 +1168,9 @@ one root metadata file obtained from a trusted place, configuration is per scope
 signing keys are caller-chosen files never read by the library, expired metadata or
 an obviously wrong clock always fails (300-second tolerance), no maximum validity
 period, and the first configured repository that lists a package name for the
-architecture wins entirely. Targets entries carry an explicit kind; `recipe` is
-reserved for recipes in repositories (`install --build NAME`, not built: the owners'
-question in D-139) and, like any kind this version does not read, is skipped.
+architecture wins entirely. Signed `recipe` references are separate from binary
+packages (D-139 option a). The client reports them without downloading or
+executing them. `install --build NAME` is not implemented yet.
 
 **Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118,
 or an `https://` one since D-120):
@@ -1246,11 +1246,24 @@ errors. Every document has:
   (below) take no part: they are never installable, so they cannot shadow a
   package entry. The reader and the writer (`Document::document`, used by
   `repo_sign::sign`) apply the same rule, and the check is O(n log n) in the
-  architectures listed. The architecture `any` fits every architecture. Kind `recipe` is
-  reserved for signed build recipes in repositories (`install --build NAME`, not built:
-  the owners' question in D-139). An entry of any other kind than
-  `package` (recipe or unknown; the kind must be a string under the package-name
-  rule) is skipped: it is kept only as `Targets::unread` (its kind, and its `name`
+  architectures listed. The architecture `any` fits every architecture.
+
+  **Recipe references** (D-139 option a): `kind: "recipe"`, `recipe_format: 1`,
+  package `name` and `version`, `architecture` (an array with one target),
+  `url` (exactly `recipes/<sha256>.slrecipe`), positive `length` up to 128 MiB,
+  `sha256` and `keys` (1–8 distinct publisher keys under the package rules).
+  No additional fields. Apply the architecture overlap rule independently
+  within recipes: a binary and its matching recipe can coexist. For an
+  uninstalled binary `spam info NAME` reports a matching recipe path and
+  size; `--json` includes the signed entry as `recipe`. Matching requires
+  the same repository, name, exact version text and compatible architecture.
+  Recipe-only names remain unsupported for binary installation. The existing
+  publisher preserves recipe entries and refuses changes to them in pending
+  releases. Archive creation, publication and source installation are separate work.
+
+  Unversioned recipe placeholders, future recipe formats and unknown kinds
+  (the kind must be a string under the package-name
+  rule) are skipped. Each is kept as `Targets::unread` (its kind, and its `name`
   if that is a valid package name) so that requesting that name is a defined error
   (`TargetKind` / `Selection::Unsupported`), and so the document re-writes whole.
   It is covered by the file's signatures and hash, is never installable and never

@@ -553,6 +553,22 @@ def selection(s):
     rstate = s.state("recipes")
     add(s, rstate, "recipes", *rec)
     assert s.error(rstate, "install", "cooked")["code"] == "unsupported"
+    # Recipe data is signed alongside binaries. No recipe file exists:
+    # discovery and ordinary installation must never try to fetch it.
+    digest = "ab" * 32
+    recipe = {"kind": "recipe", "recipe_format": 1, "name": "paired", "version": "1.0.0",
+              "architecture": ["x86_64"], "url": f"recipes/{digest}.slrecipe",
+              "length": 123, "sha256": digest, "keys": [s.publisher]}
+    paired = repo("paired", [(s.archive("paired", "1.0.0"), "p/paired.slpkg"),
+                             (s.archive("paired", "2.0.0"), "p/paired2.slpkg")],
+                  recipes=[recipe, dict(recipe, name="sourceonly")])
+    st = s.state("paired")
+    add(s, st, "paired", *paired)
+    assert s.value(st, "info", "paired@1")["recipe"] == recipe
+    assert "recipe" not in s.value(st, "info", "paired@2")
+    assert s.error(st, "install", "sourceonly")["code"] == "unsupported"
+    s.value(st, "install", "paired@1")
+    assert s.names(st) == {("paired", "1.0.0")}
 
 
 def data_has_repositories(state):

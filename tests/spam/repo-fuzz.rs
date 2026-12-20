@@ -1117,6 +1117,7 @@ impl Builder {
                 let doc = Targets {
                     header: Self::header(&t.head),
                     packages: self.packages[..1 + t.packages].to_vec(),
+                    recipes: Vec::new(),
                     unread: Vec::new(),
                     removed: Vec::new(),
                 };
@@ -1395,6 +1396,7 @@ fn arch_parse(rng: &mut Rng, packages: Vec<Target>) -> Result<Option<Targets>, S
     let targets = Targets {
         header: fx::header(1, T0, FAR),
         packages,
+        recipes: Vec::new(),
         unread: Vec::new(),
         removed: Vec::new(),
     };

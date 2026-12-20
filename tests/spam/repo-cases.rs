@@ -24,6 +24,7 @@ use spam::{
 pub(super) fn run(c: &mut Checks) {
     let keys = Keys::new();
     documents(c, &keys);
+    recipes(c, &keys);
     architectures(c, &keys);
     envelopes(c, &keys);
     thresholds(c, &keys);
@@ -416,6 +417,52 @@ fn architectures(c: &mut Checks, keys: &Keys) {
     let took = millis() - start;
     c.check(disjoint && !last_clashes && !last_any, "repo: the architecture rule over 16,384 entries (disjoint; last equal to first; last any)");
     c.check(took < ARCHITECTURE_BOUND_MS, &format!("repo: three 16,384-entry architecture checks within {} ms (took {} ms)", ARCHITECTURE_BOUND_MS, took));
+}
+
+fn recipes(c: &mut Checks, keys: &Keys) {
+    let mut repo = Repo::default();
+    let mut doc = Release::new(1, fx::packages(keys, &mut repo)).targets_doc();
+    let r = repo_metadata::RecipeTarget {
+        name: "fixture".to_string(),
+        version: "1.0.0".to_string(),
+        architecture: "x86_64".to_string(),
+        length: 123,
+        sha256: [7; 32],
+        keys: vec![[8; 32]],
+    };
+    doc.packages.truncate(1);
+    doc.recipes.push(r.clone());
+    let raw = doc.document().unwrap();
+    c.check(Targets::parse(&raw).as_ref() == Ok(&doc), "recipe target: deterministic round trip");
+    c.check(doc.recipe_for("fixture", "1.0.0", "x86_64") == Some(&r)
+        && doc.recipe_for("fixture", "1.0.0", "aarch64").is_none()
+        && doc.recipe_for("fixture", "1.0.1", "x86_64").is_none(), "recipe target: exact lookup");
+    malformed::<Targets>(c, &raw, &[
+        (&["packages","1","version"], s("1..2"), "invalid recipe version"),
+        (&["packages","1","name"], s("../bad"), "invalid recipe name"),
+        (&["packages","1","length"], n("0"), "empty recipe"),
+        (&["packages","1","length"], n("134217729"), "oversized recipe"),
+        (&["packages","1","url"], s("../archive"), "recipe path traversal"),
+        (&["packages","1","sha256"], s(&hex(&[9; 32])), "recipe digest differs from path"),
+        (&["packages","1","keys"], None, "missing recipe publisher keys"),
+        (&["packages","1","keys","1"], s(&hex(&[8; 32])), "duplicate recipe publisher key"),
+        (&["packages","1","architecture","1"], s("aarch64"), "multiple recipe targets"),
+        (&["packages","1","extra"], n("1"), "unknown recipe member"),
+        (&["packages","1","recipe_format"], n("0"), "invalid recipe format"),
+    ]);
+    let future = edit(&raw, &["packages", "1", "recipe_format"], n("2"));
+    c.check(Targets::parse(&future).is_ok_and(|t| t.recipes.is_empty() && t.unread.len() == 1
+        && t.document().as_ref() == Ok(&future)), "recipe target: future format stays opaque");
+    let mut other = r.clone();
+    other.architecture = "aarch64".to_string();
+    doc.recipes.push(other);
+    c.check(doc.document().is_ok(), "recipe target: distinct architectures");
+    doc.recipes[1].architecture = "any".to_string();
+    c.check(repo_sign::sign(&doc, &[fx::seed(5)]) == Err(Error::Malformed(Role::Targets)),
+        "recipe target: signing refuses overlapping architectures");
+    doc.recipes[1].architecture = r.architecture;
+    doc.recipes[1].version = "1.0.0+build".to_string();
+    c.check(doc.document().is_err(), "recipe target: build metadata cannot hide duplicate");
 }
 
 /// Measured 2026-12-07 for the three 16,384-entry checks under Rosetta: 18 ms
@@ -1972,6 +2019,7 @@ fn packages(c: &mut Checks, keys: &Keys) {
     let empty = Targets {
         header: targets.header.clone(),
         packages: Vec::new(),
+        recipes: Vec::new(),
         unread: Vec::new(),
         removed: Vec::new(),
     };

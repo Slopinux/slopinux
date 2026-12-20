@@ -3615,6 +3615,15 @@ format is D-133's and was not extended in a merge). Owners' question: add
    the reuse error names the object, package and recovery.)**
 4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
 
+**Implementation proposal (2026-12-20, awaiting owner review):** implement
+option (a) below for signed metadata and discovery first. `recipe_format: 1`
+distinguishes strictly checked entries from the old opaque placeholders.
+Use one architecture per recipe, matching the local recipe parser, and
+content-addressed relative paths. No change to the binary target schema,
+trust roles or snapshot format. The existing publisher may preserve recipe
+references but cannot add, replace or remove them until archive verification
+is implemented. See README.md, “Recipe references”.
+
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
 NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
 read only targets entries of kind `package`, skip entries of any other kind (the

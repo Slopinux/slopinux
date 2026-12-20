@@ -683,6 +683,9 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
             }
             Role::Targets => {
                 let doc = Targets::parse(&envelope.document).map_err(|_| bad("its targets metadata is malformed".to_string()))?;
+                if doc.recipes.as_slice() != base.map_or(&[][..], |b| b.targets.doc.recipes.as_slice()) {
+                    return Err(bad("its targets metadata changes recipe entries".to_string()));
+                }
                 let (current, unread, gone): (&[Target], &[crate::repo_metadata::Unread], &[Removed]) =
                     base.map_or((&[], &[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.unread, &b.targets.doc.removed));
                 if doc.unread != unread || doc.removed.get(..gone.len()) != Some(gone) {
