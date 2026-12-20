@@ -128,7 +128,7 @@ holder does it; agents hold no keys.
    passing: `make slopcc-packages`. It writes three prepared trees to
    `build/slopcc-packages/packages/`: `slopcc-bootstrap`, `slopcc` and `slophello`, each
    0.1.0 for `x86_64`.
-2. Check them: `cd build/slopcc-packages && sha256sum -c SHA256SUMS`.
+2. Check them: `(cd build/slopcc-packages && sha256sum -c SHA256SUMS)`.
 3. Sign them (`OUT` is an empty directory):
 
    ```sh
