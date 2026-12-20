@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**slopcc issue #363: type specifier counters past 255 (branch `fix/363-specifier-counters`,
+2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214). Fixed.** The `unsigned char`
+type specifier counters in `struct specs` (`slopcc/cc.h`) wrapped at 256, so 256 copies
+of `void`, `int`, `char`, `_Bool`, `__int128`, `struct S`, `union U` and the other
+data-type specifiers became valid declarations, while 257 or 258 copies of `long`
+became `long`/`long long`. All twelve counters are now `unsigned` (32 bits): a
+translation unit has at most `CC_MAX_TOKENS` (8,000,000) tokens, so no counter or sum
+in `specs_type` can wrap. The other narrow parser counters were checked and are
+already bounded: `parser.ntokens` (`unsigned long`, 8,000,000-token limit),
+`parser.nest` (`unsigned`, 512), `dop`/`type.nparams` (`unsigned`, 1024),
+`node`/`tag` depth and nest (`unsigned`, 1024), `type.depth` (`unsigned short`, 1024)
+and `tok.param` (`unsigned short`, 256 macro parameters); local parser counters are
+`unsigned`, `unsigned long` or `size_t`, bounded by the token limit, nesting limits or
+the 256 MiB arena. `tests/slopcc/test_parse.py` now generates cases for 255 to 258
+repetitions of all 12 counters (13 spellings, including `struct S` and `union U`),
+with exact diagnostics, on both builds.
+Before the fix `tests/slopcc/test_parse.py` FAILED (54 of 554 checks; the 256/257
+repetitions and 258 `long` were accepted). After: `make -j2 slopcc` PASS (build and
+ELF audits); `make -j2 slopcc-parse-test` PASS (554 checks: 20 tree cases, 118
+malformed inputs and the generated cases, each on `slopcc` and `slopcc-ubsan`; every
+recursion through 12 counting functions); `make -j2 slopcc-test` PASS (422 checks);
+`make -j2 slopcc-sema-test` PASS (852 checks). Not run locally: full `make check`,
+full `make run-tests`, `slopcc-parse`, the fuzz suites and stage 2.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
