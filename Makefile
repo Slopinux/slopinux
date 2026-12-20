@@ -711,7 +711,7 @@ SLOPB_RESOLV_TEST_OBJ  = $(patsubst $(OBJ)/ubsan/%,$(OBJ)/%,$(RESOLV_TEST_OBJ))
 # $(BUILD)/.audit-NAME; thread-fault has the twin without a stamp), and for each its link inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: the GCC build's lists are defined further down.
 SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login \
-    login-tty-survivor passwd passwd-test slopuser-auth-test stage6-disk-test stage6-journal-record \
+    login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
     slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test \
@@ -729,6 +729,7 @@ SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_login_tty_survivor = $(LOGIN_SURVIVOR_OBJ) $(SLOPB_SL)
 SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_passwd_lock_probe = $(PASSWD_LOCK_PROBE_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
                                 $(SLOPUSER_ATTEMPTS_OBJ) $(SLOPB_CSL)
 SLOPB_LINK_stage6_disk_test = $(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)
