@@ -38,6 +38,7 @@ void x86_store_reg(const struct frame *fr, unsigned v, const char *r32, const ch
 #define MEM_TEXT 64
 const char *x86_mem_text(const struct frame *fr, const struct ir_mem *m, const char *base,
                          char *buf);
+void x86_address(const struct frame *fr, const struct ir_mem *m, const char *to);
 void x86_slot_at(const struct frame *fr, unsigned slot, int64_t off, char *buf, size_t size);
 void x86_imm64(struct cg *g, int64_t v, const char *reg);
 

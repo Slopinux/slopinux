@@ -564,14 +564,45 @@ static struct decl *direct_callee(const struct node *f)
     return NULL;
 }
 
+/* Whether evaluating e plainly changes no object: names, constants and operators on
+ * them. Anything else (calls, assignments, builtins, ...) may. */
+static int changes_nothing(const struct node *e)
+{
+    if (e == NULL)
+        return 1;
+    switch (e->kind) {
+    case N_INT: case N_FLOAT: case N_CHAR: case N_STRING: case N_IDENT:
+        return 1;
+    case N_UNARY:
+        return e->op != P_INC && e->op != P_DEC && changes_nothing(e->a);
+    case N_MEMBER: case N_CAST: case N_CONV:
+        return changes_nothing(e->a);
+    case N_INDEX: case N_BINARY:
+        return changes_nothing(e->a) && changes_nothing(e->b);
+    default:
+        return 0;
+    }
+}
+
+/* Whether the structure value e is a temporary of its own: a call's result or what
+ * va_arg reads. */
+static int is_fresh(const struct node *e)
+{
+    while (e->kind == N_CONV || e->kind == N_CAST)
+        e = e->a;
+    return e->kind == N_CALL || e->kind == N_BUILTIN;
+}
+
 /*
  * A call (C17 6.5.2.2; System V ABI 3.2.3). Arguments are evaluated left to right
  * after the function designator (D-140 choice 13). An aggregate argument in registers
  * is copied to a frame slot padded to whole eightbytes, from which the back end loads
  * the registers; one in memory is copied by the back end from its address to the
- * stack. An aggregate result in memory goes to a new frame slot whose address is passed
- * as the hidden first argument; one in registers or %st0 is stored by the back end to a
- * new padded slot. lower_struct_value() takes the slot's address as the call's value.
+ * stack, after every argument: so if it is the address of an object that a later
+ * argument may change, the value is copied to a frame slot first (D-144 choice 7). An
+ * aggregate result in memory goes to a new frame slot whose address is passed as the
+ * hidden first argument; one in registers or %st0 is stored by the back end to a new
+ * padded slot. lower_struct_value() takes the slot's address as the call's value.
  *
  * %al gets the number of vector registers used for a call to a variadic function (the
  * ABI asks for an upper bound) and for a call through a type without a prototype (the
@@ -582,7 +613,7 @@ static unsigned call_value(struct cg *g, struct node *e, unsigned *agg_addr)
     struct type *pt = e->a->ety, *ft;
     struct decl *callee;
     struct node *arg;
-    unsigned n = 0, k, fv = 0, first = 0, *args;
+    unsigned n = 0, k, fv = 0, first = 0, changer = 0, *args;
     struct ir_callagg *aggs = NULL;
     struct ir_agg *ragg = NULL;
     unsigned rslot = 0;
@@ -601,6 +632,8 @@ static unsigned call_value(struct cg *g, struct node *e, unsigned *agg_addr)
         if (!is_struct_union(arg->ety) &&
             cg_ir_type(g, arg->ety, arg->file, arg->line) == IT_NONE)
             return 0;
+        if (!changes_nothing(arg))
+            changer = n;
         n++;
     }
     if (is_struct_union(ft->base)) {
@@ -638,8 +671,19 @@ static unsigned call_value(struct cg *g, struct node *e, unsigned *agg_addr)
         if (src == 0)
             return 0;
         aggs[k].cls = a;
-        if (a->memory) {
+        if (a->memory && (k - first >= changer || is_fresh(arg) || a->size == 0)) {
             args[k] = src;
+        } else if (a->memory) {
+            struct ir_mem m;
+
+            m.base = MB_FRAME;
+            m.v = ir_slot(g, a->size, a->align, NULL);
+            m.sym = NULL;
+            m.off = 0;
+            if (m.v == 0)
+                return 0;
+            lower_copy_vol(g, &m, src, a->size, lower_is_volatile(arg->ety));
+            args[k] = ir_addr(g, &m);
         } else {
             struct ir_mem m;
 
@@ -1018,8 +1062,10 @@ void lower_effect(struct cg *g, struct node *e)
         (void)lower_assign(g, e);
         return;
     case N_IDENT: case N_STRING: case N_SIZEOF_EXPR: case N_SIZEOF_TYPE: case N_ALIGNOF:
-        /* nothing to evaluate, unless a volatile object is read (C17 5.1.2.3p2) */
-        if (e->kind != N_IDENT || e->ety == NULL || !(e->ety->quals & Q_VOLATILE) ||
+        /* nothing to evaluate, unless a volatile (C17 5.1.2.3p2) or atomic object is
+         * read */
+        if (e->kind != N_IDENT || e->ety == NULL ||
+            !(e->ety->quals & (Q_VOLATILE | Q_ATOMIC)) ||
             !is_scalar(e->ety))
             return;
         break;

@@ -27,11 +27,17 @@ Checked for every link (docs/slopcc/README.md §12, "Tests"):
     instead (the string or constant at the address the field gives equals the one the
     input symbol names) and references through a section symbol of a merged section are
     only counted; slopld merges nothing, so its output is checked exactly everywhere;
- 5. slopld's layout: no segment both writable and executable, every LOAD segment
+ 5. the thread-local storage: both linkers give the same PT_TLS sizes and alignment and
+    the same value (offset in the segment) for every thread-local symbol, so every
+    variable has the same offset from the thread pointer. In the model of 4 the thread
+    pointer is the end of the segment rounded up to its alignment (x86-64 TLS variant
+    II, sloplibc/src/static-tls.c); R_X86_64_TPOFF32 holds S + A - TP, and the
+    instruction with a R_X86_64_GOTTPOFF is the local-exec form with S - TP;
+ 6. slopld's layout: no segment both writable and executable, every LOAD segment
     page-aligned and disjoint from the others, every allocated section inside a LOAD
-    segment with its permissions, the entry point in .text, PT_GNU_STACK not
-    executable;
- 6. the programs in RUNS (harmless ones that only compute and print) run from both
+    segment with its permissions (.tbss, which takes no memory there, apart), the entry
+    point in .text, PT_GNU_STACK not executable, and PT_TLS as static-tls.c requires it;
+ 7. the programs in RUNS (harmless ones that only compute and print) run from both
     binaries with the same arguments, standard input and environment and give the same
     output and exit status.
 
@@ -69,8 +75,7 @@ PYTHON = sys.executable
 SLOPLD = os.path.join(TOOLS_DIR, "slopld")
 WORK = os.path.join(BUILD, "test", "slopld", "diff")
 TIMEOUT = 300
-BUILD_TIMEOUT = 3600
-MIN_LINKS = 68
+MIN_LINKS = 79
 LDFLAGS = {"-static", "-no-pie", "-nostdlib", "-nostartfiles", "-nodefaultlibs"}
 GNU_DEFINED = {"__bss_start", "_edata", "_end"}
 PAGE = 0x1000
@@ -125,13 +130,13 @@ def link_commands():
     if not targets:
         fail("make -pq lists no ELF-audit stamps under %s" % BUILD)
     targets.append(os.path.join(BUILD, "bin", "toolchain-probe"))
-    # Build them first: not every audited binary is part of `make all`.
-    built = subprocess.run([MAKE, "-j%d" % (os.cpu_count() or 1)] + targets, cwd=ROOT,
-                           env=make_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           timeout=BUILD_TIMEOUT)
-    if built.returncode != 0:
-        fail("building the audited binaries failed:\n" +
-             built.stdout.decode("utf-8", "replace")[-4000:])
+    # They are built already, as prerequisites of slopld-diff: building them here would race
+    # with the make that runs this test beside other suites.
+    rules = re.findall(r"^(?:slopld-diff|all): (.*)$", db.stdout.decode("utf-8", "replace"),
+                       re.M)
+    missing = set(targets) - {w for r in rules for w in r.split()}
+    if missing:
+        fail("not prerequisites of the Makefile's slopld-diff: %s" % " ".join(sorted(missing)))
     dry = subprocess.run([MAKE, "-n", "-B"] + targets, cwd=ROOT, env=make_env(),
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
     if dry.returncode != 0:
@@ -210,7 +215,8 @@ class Objects:
         return obj
 
 
-ALLOC_OUT = (".text", ".rodata", ".data", ".bss")
+ALLOC_OUT = (".text", ".rodata", ".data", ".bss", ".tdata", ".tbss")
+TLS_RELOCS = (elfread.R_X86_64_GOTTPOFF, elfread.R_X86_64_TPOFF32)
 
 
 def layout_of(lmap):
@@ -231,7 +237,34 @@ def sec_key(obj, sec):
     return (obj.name, sec.name, n)
 
 
-def expected_value(rtype, S, A, P):
+def thread_pointer(b):
+    """Where the thread pointer lies relative to the initial image in binary `b`: at the
+    end of the PT_TLS segment, its size rounded up to its alignment."""
+    p = b.tls()
+    if p is None:
+        return None
+    align = max(p.align, 1)
+    return p.vaddr + (p.memsz + align - 1) // align * align
+
+
+def local_exec(code):
+    """The three bytes before the field of `mov x@gottpoff(%rip), %reg` or `add ...` after
+    the rewrite to local-exec: `mov $x@tpoff, %reg`; `lea x@tpoff(%reg), %reg`, or `add
+    $x@tpoff, %reg` for %rsp and %r12. None for any other instruction."""
+    rex, op, modrm = code
+    if rex not in (0x48, 0x4C) or modrm & 0xC7 != 0x05:
+        return None
+    reg = (rex & 4) * 2 + (modrm >> 3 & 7)
+    if op == 0x8B:
+        return bytes([0x48 + reg // 8, 0xC7, 0xC0 + reg % 8])
+    if op == 0x03 and reg % 8 == 4:
+        return bytes([0x48 + reg // 8, 0x81, 0xC0 + reg % 8])
+    if op == 0x03:
+        return bytes([0x48 + 5 * (reg // 8), 0x8D, 0x80 + 9 * (reg % 8)])
+    return None
+
+
+def expected_value(rtype, S, A, P, TP=None):
     """(value as the field holds it, fits) for one relocation: the psABI calculation
     modulo 2^64, the result read as unsigned (R_X86_64_32) or signed (32S, PC32,
     PLT32) 64-bit number for the range check, as GNU ld and lld do."""
@@ -245,6 +278,10 @@ def expected_value(rtype, S, A, P):
         v = (S + A - (0 if rtype == elfread.R_X86_64_32S else P)) % M
         sv = v - M if v >= 2**63 else v
         return v & 0xFFFFFFFF, -2**31 <= sv < 2**31
+    if rtype in TLS_RELOCS:
+        # A R_X86_64_GOTTPOFF's addend (-4) places the field in the instruction.
+        v = S - TP + (A if rtype == elfread.R_X86_64_TPOFF32 else A + 4)
+        return v % 2**32, -2**31 <= v < 2**31
     raise ValueError("relocation type %d" % rtype)
 
 
@@ -286,7 +323,8 @@ def check_model(binary, lmap, objects, wraps, gnu, stats):
     for y in binary.symbols:
         if y.name and y.type != elfread.STT_FILE and y.shndx != elfread.SHN_UNDEF:
             if y.bind != elfread.STB_LOCAL or y.name not in out_syms:
-                out_syms[y.name] = y.value
+                out_syms[y.name] = binary.address(y)
+    TP = thread_pointer(binary)
     wrapped = {}
     for w in wraps:
         wrapped[w] = "__wrap_" + w
@@ -308,6 +346,16 @@ def check_model(binary, lmap, objects, wraps, gnu, stats):
             want = bytearray(sec.data)
             for r in relas:
                 width = 8 if r.type == elfread.R_X86_64_64 else 4
+                if r.type == elfread.R_X86_64_GOTTPOFF:
+                    if not sec.flags & elfread.SHF_EXECINSTR:
+                        problems.append("%s: %s+%#x: R_X86_64_GOTTPOFF outside code"
+                                        % (where, name, r.offset))
+                    at = slice(max(r.offset - 3, 0), r.offset)
+                    if bytes(got[at]) != local_exec(bytes(want[at])):
+                        problems.append("%s: %s+%#x: %s became %s, not its local-exec form"
+                                        % (where, name, r.offset, want[at].hex(),
+                                           got[at].hex()))
+                    got[at] = want[at] = b"\0" * 3
                 got[r.offset:r.offset + width] = b"\0" * width
                 want[r.offset:r.offset + width] = b"\0" * width
             if got != want:
@@ -358,7 +406,10 @@ def check_model(binary, lmap, objects, wraps, gnu, stats):
                                     % (where, name, r.offset, tsec.name))
                     continue
                 S = layout[key][0] + sym.value
-            value, fits = expected_value(r.type, S, A, P)
+            if r.type in TLS_RELOCS and TP is None:
+                problems.append("%s: %s+%#x: no PT_TLS segment" % (where, name, r.offset))
+                continue
+            value, fits = expected_value(r.type, S, A, P, TP)
             if not fits:
                 problems.append("%s: %s+%#x: the psABI value does not fit" % (where, name, r.offset))
             elif value != field:
@@ -372,9 +423,55 @@ def check_model(binary, lmap, objects, wraps, gnu, stats):
     return problems
 
 
-def check_layout(b):
-    """Check 5 on a slopld binary."""
+def compare_tls(a, b):
+    """Check 5: the same thread-local storage in two links of the same inputs."""
+    def what(e):
+        p = e.tls()
+        return (p and (p.filesz, p.memsz, p.align),
+                sorted((y.name, y.value, y.size) for y in e.symbols
+                       if y.type == elfread.STT_TLS))
+    (pa, sa), (pb, sb) = what(a), what(b)
     problems = []
+    if pa != pb:
+        problems.append("PT_TLS (file size, size, alignment) differs: GNU ld %s, slopld %s"
+                        % (pa, pb))
+    if sa != sb:
+        problems.append("thread-local symbols differ: GNU ld %s, slopld %s"
+                        % ([x for x in sa if x not in sb][:5], [x for x in sb if x not in sa][:5]))
+    return problems
+
+
+def check_tls(b):
+    """What sloplibc/src/static-tls.c needs of PT_TLS, and that the segment is exactly the
+    two thread-local sections."""
+    problems = []
+    secs = [s for s in b.sections if s.flags & elfread.SHF_TLS]
+    p = b.tls()
+    if p is None:
+        return ["thread-local sections without PT_TLS"] if secs else []
+    if not secs:
+        return ["PT_TLS without a thread-local section"]
+    if p.flags != 4 or p.align == 0 or p.align & (p.align - 1) or p.vaddr % p.align:
+        problems.append("PT_TLS flags, alignment or address: %d, %#x, %#x"
+                        % (p.flags, p.align, p.vaddr))
+    if p.filesz > p.memsz:
+        problems.append("PT_TLS file size larger than its size")
+    if p.filesz and not any(q.type == elfread.PT_LOAD and q.flags & 4 and
+                            q.vaddr <= p.vaddr and
+                            p.vaddr + p.filesz <= q.vaddr + q.filesz and
+                            p.offset - q.offset == p.vaddr - q.vaddr for q in b.phdrs):
+        problems.append("the initial image of PT_TLS is not in a LOAD segment's file bytes")
+    if secs[0].addr != p.vaddr or p.memsz != secs[-1].addr + secs[-1].size - p.vaddr or \
+            p.filesz != sum(s.size for s in secs if s.type != elfread.SHT_NOBITS) or \
+            p.align != max(s.align for s in secs) or \
+            [s.name for s in secs] not in ([".tdata"], [".tbss"], [".tdata", ".tbss"]):
+        problems.append("PT_TLS is not its sections .tdata and .tbss")
+    return problems
+
+
+def check_layout(b):
+    """Check 6 on a slopld binary."""
+    problems = check_tls(b)
     loads = [p for p in b.phdrs if p.type == elfread.PT_LOAD]
     stack = [p for p in b.phdrs if p.type == elfread.PT_GNU_STACK]
     if len(stack) != 1 or stack[0].flags & 1:
@@ -390,6 +487,8 @@ def check_layout(b):
             problems.append("segments overlap at %#x" % b0)
     for s in b.sections:
         if not s.flags & elfread.SHF_ALLOC or s.size == 0:
+            continue
+        if s.flags & elfread.SHF_TLS and s.type == elfread.SHT_NOBITS:
             continue
         holder = [p for p in loads if p.vaddr <= s.addr and s.addr + s.size <= p.vaddr + p.memsz]
         if len(holder) != 1:
@@ -462,7 +561,7 @@ def main():
         fail("only %d link commands found, expected at least %d" % (len(links), MIN_LINKS))
     os.makedirs(WORK, exist_ok=True)
     objects = Objects()
-    failures = 0
+    failures = tls_links = 0
     totals = {"exact": 0, "by_content": 0, "unverifiable": 0, "bytes": 0}
     gnu_totals = {"exact": 0, "by_content": 0, "unverifiable": 0, "bytes": 0}
     built = {}
@@ -529,6 +628,8 @@ def main():
             if sl2 != gl2:
                 diff = sorted(set(sl2) ^ set(gl2))[:5]
                 problems.append("different local symbols: %s" % diff)
+            problems += compare_tls(gb, sb)
+            tls_links += sb.tls() is not None
             problems += ["gnu: " + x for x in check_model(gb, gmap, objects, wraps, True, gnu_totals)]
             problems += ["slopld: " + x for x in check_model(sb, smap, objects, wraps, False, totals)]
             problems += ["slopld layout: " + x for x in check_layout(sb)]
@@ -563,6 +664,7 @@ def main():
             runs_ok += 1
     if emulator:
         print("slopld-diff: %d run(s) skipped: the GNU-linked program cannot run here" % emulator)
+    print("slopld-diff: %d links have a PT_TLS segment" % tls_links)
     print("slopld-diff: %d links, %d runs identical; slopld: %d relocations exact, %d bytes "
           "compared; GNU ld (checks the model): %d exact, %d by content, %d through a "
           "merged section symbol (not checkable)"

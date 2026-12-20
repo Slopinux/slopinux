@@ -348,6 +348,205 @@ slopld: error: the entry point _start is not in .text
 status 1
 slopld: error: the entry point _start is not in .text
 
+### entry-last-byte
+# The entry point must be an address of the executable segment: its last byte is one.
+=== a.s
+	.text
+	.space 4095, 0x90
+	.globl _start
+_start:	ret
+--- slopld -o out a.o
+>>>
+status 0
+entry 0x401fff
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x1000 memsz 0x1000 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x1000 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2000 size 0x30 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2030 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x2038 size 0x21 align 1
+
+### entry-past-end
+# One byte past the last one of a whole page: nothing is mapped there. GNU ld accepts this
+# and the next four links.
+=== a.s
+	.text
+	.space 4096
+	.globl _start
+_start:
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start at address 0x402000 is outside the executable segment (0x401000 to 0x401fff)
+
+### entry-past-end-in-page
+# The rest of the last page holds no byte of the output either.
+=== a.s
+	.text
+	ret
+	.globl _start
+_start:
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start at address 0x401001 is outside the executable segment (0x401000 to 0x401000)
+
+### entry-in-empty-last-section
+=== a.s
+	.text
+	ret
+	.section .text.z, "ax", @progbits
+	.globl _start
+_start:
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start at address 0x401001 is outside the executable segment (0x401000 to 0x401000)
+
+### entry-weak-past-end
+=== a.s
+	.text
+	ret
+	.weak _start
+_start:
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start at address 0x401001 is outside the executable segment (0x401000 to 0x401000)
+
+### entry-wrap-past-end
+# --wrap does not rename the definition, so the entry point is still _start.
+=== a.s
+	.text
+	ret
+	.globl _start
+_start:
+--- slopld --wrap=_start -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start at address 0x401001 is outside the executable segment (0x401000 to 0x401000)
+
+### entry-end-label-before-more-code
+# A label at the end of its section, but not of the segment: b.o's code is there.
+=== a.s
+	.text
+	nop
+	.globl _start
+_start:
+=== b.s
+	.text
+	ret
+--- slopld -o out a.o b.o
+>>>
+status 0
+entry 0x401001
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x2 memsz 0x2 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x2 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1008 size 0x30 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1038 size 0x8 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1040 size 0x21 align 1
+
+### entry-wrap
+# The entry point is not a reference that --wrap redirects.
+=== a.s
+	.text
+	.globl _start, __wrap__start
+__wrap__start:
+	nop
+_start:	ret
+--- slopld --wrap=_start -o out a.o
+>>>
+status 0
+entry 0x401001
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0xe8 memsz 0xe8 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x2 memsz 0x2 align 0x1000
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x2 align 1
+.symtab SYMTAB - addr 0x0 offset 0x1008 size 0x48 align 8 link 3 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x1050 size 0x16 align 1
+.shstrtab STRTAB - addr 0x0 offset 0x1066 size 0x21 align 1
+
+### entry-wrap-missing
+=== a.s
+	.text
+	.globl __wrap__start
+__wrap__start:
+	ret
+--- slopld --wrap=_start -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not defined
+
+### entry-local
+=== a.s
+	.text
+_start:	ret
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not defined
+
+### entry-weak-undefined
+=== a.s
+	.text
+	.weak _start
+	call _start
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: a.o: undefined weak symbol _start (an undefined symbol in the output is not supported)
+
+### entry-in-rodata
+=== a.s
+	.text
+	ret
+	.section .rodata
+	.globl _start
+_start:	.skip 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
+### entry-in-bss
+=== a.s
+	.text
+	ret
+	.bss
+	.globl _start
+_start:	.skip 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
+### entry-in-tdata
+=== a.s
+	.text
+	ret
+	.section .tdata, "awT", @progbits
+	.globl _start
+_start:	.skip 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
+### entry-in-tbss
+=== a.s
+	.text
+	ret
+	.section .tbss, "awT", @nobits
+	.globl _start
+_start:	.skip 8
+--- slopld -o out a.o
+>>>
+status 1
+slopld: error: the entry point _start is not in .text
+
 ### too-large-bss
 === a.s
 	.text

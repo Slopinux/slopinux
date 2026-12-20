@@ -1,0 +1,5 @@
+FILE:10: error: f@tpoff: the symbol is not thread-local
+FILE:11: error: f@gottpoff: the symbol is not thread-local
+FILE:12: error: .Lp@tpoff: the symbol is not thread-local
+FILE:17: error: thread-local symbol y used without a TLS operator such as @tpoff (not supported)
+FILE:18: error: thread-local symbol y used without a TLS operator such as @tpoff (not supported)

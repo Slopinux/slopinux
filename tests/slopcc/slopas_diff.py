@@ -7,8 +7,8 @@ Inputs, all taken from the real build rather than a hand-kept list:
      options of its real compile command (from `make -n -B` of the ELF-audit stamps,
      tests/slopcc/diff_gcc.py); runs that give the same assembly text are assembled
      once;
-  2. sloplibc's two .S files, preprocessed by `slopcc -E -P` with the -I/-D/-U options
-     of their compile commands (slopas reads preprocessed input only);
+  2. the .S files of the same build (S_FILES), preprocessed by `slopcc -E -P` with the
+     -I/-D/-U options of their compile commands (slopas reads preprocessed input only);
   3. the code generator's run-test programs (tests/slopcc/run/*.c.in, sub-item 14d)
      compiled by `slopcc -S`, when that directory exists. SLOPAS_RUN_SLOPCC and
      SLOPAS_RUN_DIR name another compiler and directory (used to run the corpus of the
@@ -47,7 +47,8 @@ SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 RUN_SLOPCC = os.environ.get("SLOPAS_RUN_SLOPCC", SLOPCC)
 RUN_DIR = os.environ.get("SLOPAS_RUN_DIR", os.path.join(ROOT, "tests", "slopcc", "run"))
 SCRATCH = os.path.join(BUILD, "test", "slopas", "diff")
-S_FILES = ["sloplibc/arch/x86_64/start.S", "sloplibc/arch/x86_64/syscall.S"]
+S_FILES = ["sloplibc/arch/x86_64/sigreturn.S", "sloplibc/arch/x86_64/start.S",
+           "sloplibc/arch/x86_64/syscall.S", "sloplibc/arch/x86_64/thread-start.S"]
 MIN_RUNS = 500
 EXCEPTIONS = {}
 
@@ -123,6 +124,8 @@ def main():
         fail("only %d distinct assembler inputs from %s -S (MIN_RUNS %d)" % (ngcc, CC, MIN_RUNS))
 
     # 2. the .S files through slopcc -E
+    for f in sorted(set(s_opts) - set(S_FILES)):
+        fail("%s is built but not listed in S_FILES" % f)
     for f in S_FILES:
         if f not in s_opts:
             fail("no compile command found for %s" % f)

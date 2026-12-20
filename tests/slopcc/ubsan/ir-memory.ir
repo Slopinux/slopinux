@@ -92,4 +92,5 @@ function conv [global] params 1 vregs 6
 function unr [global] params 0 vregs 0
   B20:
     trap
+    ret
 data arr [global] .bss size 16 align 16

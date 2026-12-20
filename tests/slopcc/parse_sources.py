@@ -3,7 +3,8 @@
 
 Every C source of every component and every C test program is preprocessed and
 parsed by `slopcc --dump-tree` with the -I, -D and -U options of its real compile
-command. The runs are the ones of `make slopcc-diff` (tests/slopcc/diff_gcc.py): they
+command. The runs are the ones of `make slopcc-diff` (tests/slopcc/diff_gcc.py) without
+those of assembly sources (`.S`), which `--dump-tree` refuses (D-214): they
 are derived from `make -n -B` of every ELF-audit stamp, so a new source or a changed
 option is covered without editing a list. The sources no audited binary compiles
 (diff_gcc.NOT_BUILT) are parsed too, with the options their own build uses.
@@ -14,7 +15,8 @@ name). There are no exceptions; a source that cannot be parsed is a failure, and
 "not supported yet" diagnostics are counted and must be zero (owner decision of
 2026-12-06: slopcc supports the GCC constructs the sources use).
 
-The number of runs must be at least diff_gcc.MIN_RUNS plus the NOT_BUILT files.
+The number of runs must be at least diff_gcc.MIN_RUNS, less the assembly runs, plus
+the NOT_BUILT C files.
 
 GCC as an oracle for the declarations (tests/slopcc/oracle.py): every file-scope
 declaration and typedef and every member of a file-scope struct or union that a name
@@ -95,14 +97,15 @@ def main():
         print("slopcc-parse: FAIL: %s is missing; run make slopcc" % SLOPCC)
         return 1
     jobs = diff_gcc.jobs()
-    runs = [(label, src, pp) for label, src, _, pp in jobs]
+    runs = [(label, src, pp) for label, src, _, pp in jobs if src.endswith(".c")]
+    min_runs = diff_gcc.MIN_RUNS - (len(jobs) - len(runs)) + len(NOT_BUILT_OPTIONS)
     gcc_opts = {label: opts for label, _, opts, _ in jobs}
     failures = 0
-    for problem in diff_gcc.coverage([(r[0], r[1], None, r[2]) for r in runs]):
+    for problem in diff_gcc.coverage(jobs):
         print("slopcc-parse: FAIL: " + problem)
         failures += 1
-    if set(NOT_BUILT_OPTIONS) != set(diff_gcc.NOT_BUILT):
-        print("slopcc-parse: FAIL: NOT_BUILT_OPTIONS does not match diff_gcc.NOT_BUILT")
+    if set(NOT_BUILT_OPTIONS) != {f for f in diff_gcc.NOT_BUILT if f.endswith(".c")}:
+        print("slopcc-parse: FAIL: NOT_BUILT_OPTIONS does not match diff_gcc.NOT_BUILT's C files")
         failures += 1
     for src in sorted(NOT_BUILT_OPTIONS):
         label = src + " (not built by an audited binary)"
@@ -141,9 +144,9 @@ def main():
     if unsupported:
         print("slopcc-parse: FAIL: %d \"not supported yet\" diagnostics" % unsupported)
         failures += 1
-    if len(runs) < diff_gcc.MIN_RUNS + len(NOT_BUILT_OPTIONS):
+    if len(runs) < min_runs:
         print("slopcc-parse: FAIL: only %d runs, expected at least %d" %
-              (len(runs), diff_gcc.MIN_RUNS + len(NOT_BUILT_OPTIONS)))
+              (len(runs), min_runs))
         failures += 1
     if oracle_checked < MIN_ORACLE:
         print("slopcc-parse: FAIL: only %d declaration types checked by %s, expected at "

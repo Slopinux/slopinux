@@ -6,9 +6,9 @@
  * With -O1 (cg->opt, a subset with --opt-passes=), in this order:
  *
  *   1. opt_promote (part of register allocation, opromote.c): a scalar automatic object
- *      whose every access is a whole load or store, never volatile, never address-taken
- *      and never a block operand, becomes a vreg, so that the allocator can give it a
- *      register;
+ *      whose every access is a whole load or store, never volatile, never atomic, never
+ *      address-taken and never a block operand, becomes a vreg, so that the allocator
+ *      can give it a register;
  *   2. opt_fold (ofold.c): constant folding and propagation;
  *   3. opt_coalesce (part of register allocation, opromote.c): copies removed by
  *      reading the source directly or by computing the value into the destination;
@@ -20,20 +20,16 @@
  *
  * Each pass keeps the IR well formed: the function is checked again (ir_check) after
  * them, and a failure is an internal error, never wrong code. The passes never remove,
- * merge or reorder a volatile access, a call, a store or an __asm__ statement, and
- * never remove a check of the trap instrumentation (14k) that may still fail: such a
- * check is a branch to the trap block, which only folds when its operands are known
- * and the branch never goes there.
+ * merge or reorder a volatile access, an access with a memory order (README §14 "Atomic
+ * builtins"), a trap, a call, a store or an __asm__ statement, and never remove a check
+ * of the trap instrumentation (14k) that may still fail: such a check is a branch to the
+ * trap block, which only folds when its operands are known and the branch never goes
+ * there.
  */
 
 #include <string.h>
 
 #include "ir.h"
-
-int ir_is_terminator(int op)
-{
-    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET || op == IR_TRAP;
-}
 
 /* The blocks a block ending in terminator t can continue in; *n of them in s[0..1].
  * The trap edge of an instruction with trapv is not among them (odce.c follows it; no
@@ -64,19 +60,24 @@ static void mem_use(struct ir_ins *i, struct ir_mem *m, ir_use_fn fn, void *ctx)
 }
 
 /* Calls fn for every vreg operand instruction i reads (the field holding it, so a pass
- * can rewrite it). */
+ * can rewrite it). The switch has no default and names every operation, so that the
+ * compiler (-Wswitch) refuses a new one that is not listed: an operand missed here is
+ * computed by an instruction that dead-code elimination takes for unused. */
 void ir_for_uses(struct ir_ins *i, ir_use_fn fn, void *ctx)
 {
     unsigned k;
 
-    switch (i->op) {
-    case IR_CONST: case IR_PARAM: case IR_JMP: case IR_TRAP:
+    switch ((enum ir_op)i->op) {
+    case IR_CONST: case IR_PARAM: case IR_JMP: case IR_TRAP: case IR_THREADPTR:
+    case IR_OP_COUNT: /* IR_DEAD: removed, reads nothing */
         return;
     case IR_ADDR: case IR_LOAD: case IR_ZERO:
         mem_use(i, &i->mem, fn, ctx);
         return;
-    case IR_STORE:
+    case IR_STORE: case IR_XCHG: case IR_XADD: case IR_CMPXCHG:
         fn(ctx, i, &i->a);
+        if (i->op == IR_CMPXCHG)
+            fn(ctx, i, &i->b);
         mem_use(i, &i->mem, fn, ctx);
         return;
     case IR_COPYMEM:
@@ -120,8 +121,6 @@ void ir_for_uses(struct ir_ins *i, ir_use_fn fn, void *ctx)
             else if (o->in)
                 fn(ctx, i, &o->v);
         }
-        return;
-    default:
         return;
     }
 }

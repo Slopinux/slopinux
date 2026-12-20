@@ -84,7 +84,8 @@ for name in ${SLOPCC_REPRO_PROGRAMS:-}; do
     compare_pair "slop/bin/$name" "$B1/slop/bin/$name" "$B2/slop/bin/$name"
     slop_programs=$((slop_programs + 1))
 done
-[ "$slop_programs" -gt 0 ] || fail "SLOPCC_REPRO_PROGRAMS names no program"
+# The 38 plain programs of the components and the 20 UBSan ones; fewer means the build lost some.
+[ "$slop_programs" -ge 58 ] || fail "SLOPCC_REPRO_PROGRAMS names only $slop_programs programs"
 for p in "$B1"/slop/bin/*; do
     name=${p##*/}
     case " $name " in

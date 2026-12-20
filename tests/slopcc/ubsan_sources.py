@@ -85,7 +85,8 @@ def main():
         if not os.access(b, os.X_OK):
             print("slopcc-ubsan-sources: FAIL: %s is missing; run make slopcc" % b)
             return 1
-    runs = [(label, src, pp) for label, src, opts, pp in diff_gcc.jobs()]
+    # .S files are only preprocessed, without UBSAN_FLAGS (D-150 choice 13)
+    runs = [(label, src, pp) for label, src, opts, pp in diff_gcc.jobs() if src.endswith(".c")]
     for src in sorted(parse_sources.NOT_BUILT_OPTIONS):
         runs.append((src + " (not built by an audited binary)", src,
                      parse_sources.NOT_BUILT_OPTIONS[src]))

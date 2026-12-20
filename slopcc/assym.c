@@ -3,7 +3,10 @@
  * the current section.
  *
  * Symbols are created on first mention -- a reference, a definition or a directive --
- * and get their place in the symbol table from that order, as GNU as orders them.
+ * and get their place in the symbol table from that order, as GNU as orders them. A .L
+ * symbol or numeric label gets its place later (as_sym_place): from the first directive
+ * that names it, the first .set with it on either side, or else the first relocation
+ * that names it.
  * Every section has a section symbol, created with the section; it is written only if
  * a relocation refers to it.
  */
@@ -45,7 +48,6 @@ static struct as_sym *new_sym(struct as *as, const char *name, size_t len)
     sym->len = len;
     sym->type = 0xff;
     sym->line = as->line;
-    sym->order = (uint32_t)as->syms.count;
     slot = as_vec_push(as, &as->syms);
     if (slot == NULL)
         return NULL;
@@ -77,6 +79,21 @@ static int grow_table(struct as *as)
     return 0;
 }
 
+/* Gives a symbol the next place in the symbol table, unless it has one. */
+int as_sym_place(struct as *as, struct as_sym *sym)
+{
+    struct as_sym **slot;
+
+    if (sym->placed)
+        return 0;
+    slot = as_vec_push(as, &as->chain);
+    if (slot == NULL)
+        return -1;
+    *slot = sym;
+    sym->placed = 1;
+    return 0;
+}
+
 struct as_sym *as_sym_lookup(struct as *as, const char *name, size_t len)
 {
     struct as_sym *s;
@@ -103,20 +120,71 @@ struct as_sym *as_sym_get(struct as *as, const char *name, size_t len)
     if (s == NULL)
         return NULL;
     s->temp = len >= 2 && name[0] == '.' && name[1] == 'L';
+    if (!s->temp && as_sym_place(as, s) < 0)
+        return NULL;
     h = hash(name, len) & (as->hsize - 1u);
     s->hnext = as->htab[h];
     as->htab[h] = s;
     return s;
 }
 
-/* A symbol outside the table: `.` positions and numeric local labels. */
-struct as_sym *as_sym_anon(struct as *as)
+/* Symbols outside the hash table, with the names GNU as writes when a relocation needs
+ * them: a numeric local label N is .LN^BK for its K-th definition, the next one here. */
+struct as_sym *as_sym_numeric(struct as *as, unsigned n)
 {
-    struct as_sym *s = new_sym(as, "", 0);
+    char name[24];
+    uint32_t k = ++as->fb_count[n], digits = 1;
+    size_t len = 0;
+    struct as_sym *s;
 
-    if (s != NULL)
-        s->temp = 1;
+    name[len++] = '.';
+    name[len++] = 'L';
+    if (n >= 10)
+        name[len++] = (char)('0' + n / 10u);
+    name[len++] = (char)('0' + n % 10u);
+    name[len++] = '\002';
+    while (k / digits >= 10)
+        digits *= 10u;
+    for (; digits > 0; digits /= 10u)
+        name[len++] = (char)('0' + k / digits % 10u);
+    s = new_sym(as, name, len);
+    if (s == NULL)
+        return NULL;
+    s->len = 0;
+    s->temp = 1;
     return s;
+}
+
+/* The current position, `.`: L0^A, with its place in the symbol table at once. */
+struct as_sym *as_sym_dot(struct as *as)
+{
+    struct as_sym *s = new_sym(as, "L0\001", 3);
+
+    if (s == NULL || as_sym_place(as, s) < 0)
+        return NULL;
+    s->len = 0;
+    s->temp = 1;
+    return s;
+}
+
+int as_is_got(const struct as_sym *sym)
+{
+    return sym->len == 21 && memcmp(sym->name, "_GLOBAL_OFFSET_TABLE_", 21) == 0;
+}
+
+/* The errors of every definition: a label, .set, .comm. GNU as treats the name
+ * _GLOBAL_OFFSET_TABLE_ specially also where the file defines it. */
+int as_check_defined(struct as *as, const struct as_sym *sym)
+{
+    if (sym->kind != SK_UNDEF) {
+        as_error(as, "symbol %s is already defined", sym->name);
+        return -1;
+    }
+    if (as_is_got(sym)) {
+        as_error(as, "_GLOBAL_OFFSET_TABLE_ cannot be defined (not supported)");
+        return -1;
+    }
+    return 0;
 }
 
 static int name_is(const char *name, size_t len, const char *what)
@@ -185,6 +253,8 @@ static int new_section(struct as *as, const char *name, size_t len, uint32_t typ
     sec->sym->type = STT_SECTION;
     sec->sym->secidx = (uint32_t)as->secs.count;
     sec->sym->pos.sec = (uint32_t)as->secs.count;
+    if (as_sym_place(as, sec->sym) < 0)
+        return -1;
     slot = as_vec_push(as, &as->secs);
     if (slot == NULL)
         return -1;
@@ -235,19 +305,27 @@ int as_section(struct as *as, const char *name, size_t len, int have_attrs, uint
     return 0;
 }
 
-/* A section's name is not a symbol: GNU as would take it as the section, slopas refuses
- * it (D-142, the maintainer's review of 2026-12-13). Checked after the last line, when
- * every section is known, at the line where the name was first used or defined. A
- * name that never names a section stays an ordinary symbol. */
-int as_check_section_names(struct as *as)
+/* Checks that need every line. A section's name is not a symbol: GNU as would take it as
+ * the section, slopas refuses it (D-142, the maintainer's review of 2026-12-13), at the
+ * line where the name was first used or defined; a name that never names a section stays
+ * an ordinary symbol. A symbol cannot be set to a common one (GNU as), used or not. */
+int as_check_symbols(struct as *as)
 {
     size_t i;
     int rc = 0;
 
     for (i = 0; i < as->syms.count; i++) {
-        const struct as_sym *s = *(struct as_sym **)as_vec_at(&as->syms, i);
+        struct as_sym *s = *(struct as_sym **)as_vec_at(&as->syms, i);
+        struct as_value r;
         size_t h;
 
+        if (s->kind == SK_EQU && as_resolve_sym(as, s, &r, s->line) < 0)
+            return -1;
+        if (s->kind == SK_EQU && r.add != NULL && r.add->kind == SK_COMMON) {
+            as_error_at(as, s->line, "symbol %s is equated to a symbol that is not a label "
+                        "(not supported)", s->name);
+            rc = -1;
+        }
         if (s->is_section || s->len == 0 || as->sechash == NULL)
             continue;
         for (h = hash(s->name, s->len) & (AS_SEC_HASH - 1u); as->sechash[h] != 0;
@@ -276,10 +354,8 @@ void as_here(struct as *as, struct as_pos *pos)
 
 int as_define_label(struct as *as, struct as_sym *sym)
 {
-    if (sym->kind != SK_UNDEF) {
-        as_error(as, "symbol %s is already defined", sym->name);
+    if (as_check_defined(as, sym) < 0)
         return -1;
-    }
     sym->kind = SK_LABEL;
     sym->line = as->line;
     as_here(as, &sym->pos);
@@ -393,6 +469,7 @@ int as_resolve_sym(struct as *as, struct as_sym *sym, struct as_value *out, unsi
     int depth = 0;
     int64_t c = 0;
 
+    out->op = OP_NONE;
     while (sym->kind == SK_EQU) {
         if (++depth > AS_MAX_EQU_DEPTH) {
             as_error_at(as, line, "symbol %s is defined in terms of itself or through more "

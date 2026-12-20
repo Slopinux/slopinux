@@ -7,7 +7,7 @@
  * slopcc's object. O2_GCC is defined for GCC only. */
 
 #if defined(O2_CALL)
-/* GCC clears the large structure with a call to memset (O2_CALLS); slopcc never calls
+/* GCC clears the large structure with a call to memset (GCC_CALLS); slopcc never calls
  * it by itself. */
 struct o2_big {
     long a[128];

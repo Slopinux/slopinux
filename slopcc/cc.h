@@ -15,7 +15,7 @@
  * expr.c    expressions
  * stmt.c    statements
  * gnu.c     the GCC extensions Slopinux's sources use: __attribute__, __asm__
- * builtin.c the __builtin_* table and __builtin_va_list
+ * builtin.c the __builtin_* and __atomic_* table and __builtin_va_list
  * dump.c    the --dump-tree text form
  *
  * What the parser decides: the grammar, the type each declaration declares, which
@@ -57,7 +57,7 @@ enum keyword {
     KW_ASM,        /* __asm__, __asm */
     KW_INT128,     /* __int128 */
     KW_VOLATILE_GNU, /* __volatile__ (only after __asm__) */
-    KW_BUILTIN     /* a name of the __builtin_* table (builtin.c) */
+    KW_BUILTIN     /* a name of the table in builtin.c */
 };
 
 /* ------------------------------------------------------------------ types */
@@ -73,6 +73,7 @@ enum type_kind {
 #define Q_CONST    1u
 #define Q_VOLATILE 2u
 #define Q_RESTRICT 4u
+#define Q_ATOMIC   8u /* _Atomic as a qualifier (C17 6.7.3, D-200) */
 
 struct node;
 struct decl;
@@ -138,6 +139,7 @@ struct tag {
     unsigned char busy;       /* the layout is being computed */
     unsigned char has_flex;   /* a flexible array member, directly or in a union member */
     unsigned char has_const;  /* a const-qualified member, directly or recursively */
+    unsigned char has_atomic; /* an _Atomic member, directly or recursively */
     unsigned char packed;     /* __attribute__((packed)) */
     unsigned char under;      /* enum: TY_INT or TY_UINT, its compatible integer type */
     unsigned nest;            /* aggregate nesting depth (struct, union and array levels) */
@@ -216,12 +218,15 @@ struct decl {
     unsigned char tentative;  /* a tentative definition (C17 6.9.2) */
     unsigned char analysed;
     unsigned char bitfield;   /* member: a bit-field (also zero-width) */
+    unsigned char bpacked;    /* bit-field: placed as a packed one */
     unsigned char adjusted;   /* parameter: array and function types adjusted */
     unsigned char evaluated;  /* enumerator: `value` holds its value */
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */
     unsigned bwidth;          /* bit-field: width */
     uint64_t offset;          /* member: byte offset in its struct or union */
-    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural) */
+    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural);
+                                 in an entity, from cc_codegen() on, the strictest of
+                                 all its declarations */
     int64_t evalue;           /* enumerator value */
     unsigned char used;       /* entity: used in an evaluated expression (6.9p3) */
     unsigned char has_def;    /* entity: a definition has been seen */
@@ -315,7 +320,8 @@ enum node_kind {
     N_RETURN,        /* a or NULL */
     N_LABEL,         /* name, b */
     N_ASM,           /* b: N_STRING template; a: outputs, c: inputs (N_ASM_OPERAND),
-                        d: clobbers (N_STRING); op: 1 when volatile */
+                        d: clobbers (N_STRING); op: 1 when volatile. As an item of the
+                        translation unit (file scope): b only, a basic asm (D-200) */
     N_ASM_OPERAND,   /* name ([name] or NULL), b: N_STRING constraint, a: expression */
     /* external definitions */
     N_FUNCDEF,       /* decl (decl->body is the N_BLOCK) */
@@ -401,6 +407,10 @@ enum builtin_id {
     B_MEMCPY,
     B_ADD_OVERFLOW, B_SUB_OVERFLOW, B_MUL_OVERFLOW,
     B_UNREACHABLE,
+    /* thread features (D-200) */
+    B_TRAP, B_THREAD_POINTER,
+    B_ATOMIC_LOAD_N, B_ATOMIC_STORE_N, B_ATOMIC_EXCHANGE_N, B_ATOMIC_COMPARE_EXCHANGE_N,
+    B_ATOMIC_ADD_FETCH, B_ATOMIC_SUB_FETCH,
     B_COUNT
 };
 
@@ -556,6 +566,7 @@ struct node *parse_statement(struct parser *p);
 /* gnu.c */
 int parse_attributes(struct parser *p, struct attr ***tail);
 struct node *parse_asm_statement(struct parser *p);
+struct node *parse_file_asm(struct parser *p);
 int skip_gnu_decl_suffix(struct parser *p, struct decl *d);
 
 /* builtin.c */

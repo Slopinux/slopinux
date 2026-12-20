@@ -442,8 +442,7 @@ int x86_reg_instruction(const struct frame *fr, const struct ir_ins *i,
     case IR_ADDR:
         if (!x86_in_reg(fr, i->dst))
             return 0;
-        x86_ins_fmt(g, "leaq", "%s, %s", x86_mem_text(fr, &i->mem, "%rcx", buf),
-                    x86_vreg_name(fr, i->dst, 8));
+        x86_address(fr, &i->mem, x86_vreg_name(fr, i->dst, 8));
         return 1;
     case IR_LOAD:
         if (!is_int(i->type) || !x86_in_reg(fr, i->dst))
@@ -451,7 +450,9 @@ int x86_reg_instruction(const struct frame *fr, const struct ir_ins *i,
         load(fr, i);
         return 1;
     case IR_STORE:
-        return is_int(i->type) && store(fr, i);
+        /* a sequentially consistent store is x86.c's xchg: a mov may be overtaken by a
+         * later load */
+        return is_int(i->type) && i->order != MO_SEQ_CST && store(fr, i);
     case IR_ADD: case IR_SUB: case IR_MUL: case IR_AND: case IR_OR: case IR_XOR:
         if (!is_int(i->type))
             return 0;

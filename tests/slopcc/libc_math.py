@@ -29,6 +29,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import childrun  # noqa: E402
+
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 # The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
 # SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
@@ -77,12 +80,14 @@ def check(ok, what, detail=""):
     return ok
 
 
-def run(args, cwd=ROOT, **kw):
+def run(args, timeout=TIMEOUT, cwd=ROOT, **kw):
+    """(status, stdout, stderr) of a child without core dumps; childrun.TIMED_OUT, which
+    is no status, on a time-out (test_run_selftest.py checks both)."""
     try:
         p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=TIMEOUT, **kw)
+                           timeout=timeout, preexec_fn=childrun._no_core, **kw)
     except subprocess.TimeoutExpired:
-        return -1, b"", b"timeout"
+        return childrun.TIMED_OUT, b"", b"timed out (limit %d s)" % timeout
     return p.returncode, p.stdout, p.stderr
 
 
@@ -112,9 +117,10 @@ def run_libc_test(exe, tag):
     with open(os.path.join(WORK, "stdin.txt"), "rb") as stdin:
         rc, so, se = run([exe], cwd=d, stdin=stdin,
                          env={"SLOP_TEST_ENV": "ok", "SLOP_SECOND": "yes"})
-    check(rc == 0, "%s: exit status 0" % tag, "status %d\n%s" % (
-        rc, "\n".join(l for l in so.decode("utf-8", "replace").split("\n")
-                      if "FAIL" in l)[:3000]))
+    how = se.decode() if rc == childrun.TIMED_OUT else "status %d" % rc
+    check(rc == 0, "%s: exit status 0" % tag, "%s\n%s" % (
+        how, "\n".join(l for l in so.decode("utf-8", "replace").split("\n")
+                       if "FAIL" in l)[:3000]))
     check(se == b"", "%s: nothing on standard error" % tag, se.decode("utf-8", "replace"))
     check(so == EXPECTED, "%s: standard output" % tag, so.decode("utf-8", "replace")[-3000:])
 

@@ -13,15 +13,20 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
        - the same global and weak symbols defined, each with the same binding, type
          (function, object, untyped) and kind of section (text, data, bss, rodata,
          common),
-       - the same undefined symbols,
-       - the same sizes of the global objects,
+       - the same undefined symbols, except where GCC_CALLS lists a function GCC's object
+         calls although the source does not name it (memset, to zero a large object,
+         and memcpy, to copy one; slopcc does both in place, D-140 choice 3): the listed
+         name must be missing in slopcc's object, undefined in GCC's and absent from the
+         source's text,
+       - the same sizes of the global objects, thread-local ones included (here and in
+         the next three points),
        - the same local objects with the same section kind (data, read-only data,
-         bss) and the same sizes, except GCC's names for block-scope statics (NAME.N)
+         bss, tdata, tbss) and the same sizes, except GCC's names for block-scope statics (NAME.N)
          and GCC's switch tables (CSWTCH.N, an optimisation slopcc does not make,
          counted);
-       - the same initial contents of every named object in data, read-only data and
-         bss, over the objects of both sides (global and local, block-scope statics
-         apart; an object in bss counts as zero bytes without relocations, so an
+       - the same initial contents of every named object in data, read-only data, tdata,
+         bss and tbss, over the objects of both sides (global and local, block-scope statics
+         apart; an object in bss or tbss counts as zero bytes without relocations, so an
          explicit `= 0` compares equal in either section and a lost or gained
          initialiser does not): the same bytes where no
          relocation applies, and at each relocation the same type and the same target,
@@ -30,7 +35,7 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
        - for the block-scope statics, which slopcc names `.LsN` (local labels, not in
          the symbol table; D-140): each of GCC's NAME.N objects has one in slopcc's
          assembly (X.s) of the same size in the same kind of section (data, bss,
-         rodata); slopcc may have more only where FOLDED lists them, read-only statics
+         rodata, tdata, tbss); slopcc may have more only where FOLDED lists them, read-only statics
          GCC folds away (a constant static it never needs in memory, such as a
          `static const char *const`), each counted. Their contents are not compared
          (the names do not pair them). The totals of .data and .bss are not compared:
@@ -66,8 +71,6 @@ compared; since 14k (D-150) that includes the UBSan builds (objects under obj/ub
 the UBSan archives and programs), each against the GCC build's UBSan file of the same
 path. The components show GCC -O2 effects libc-test did not; each is accepted only
 where a named list expects it, each counted:
-  - O2_CALLS: an undefined memset, memcpy or memmove only in GCC's object (GCC turns
-    loops and copies into calls; slopcc never calls them by itself, D-140 choice 3);
   - DROPPED_REFS: an undefined symbol only in slopcc's object that only local functions
     GCC does not keep refer to (checked through the relocations of .text);
   - FOLDED_GLOBAL: a file-scope static only in slopcc's object, by object and name with
@@ -100,6 +103,7 @@ import linkmap  # noqa: E402
 
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 SLOPB = os.environ.get("SLOPB", os.path.join(BUILD, "slop"))  # build/slop-O1 with SLOPB_OPT=-O1
+SOURCE_ROOT = os.environ.get("SOURCE_ROOT", ROOT)  # the negative test names another
 AS = os.environ.get("AS", "as")
 OBJDUMP = os.environ.get("OBJDUMP", "objdump")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare")
@@ -108,19 +112,18 @@ GNU_LD_OWN = {"__bss_start", "_edata", "_end"}
 # `static const char *const fmt` in libc-test-time.c (default and debug-allocator build).
 # Since 14j also: `static const char *const rwx` (slopbox/common.c), `static const unsigned
 # long four_p[5]` (fe25519.c), `static const char *const base_r` (slopcrypto's Ed25519
-# test) and an 8-byte constant pointer of slopgfx's test.
+# test), an 8-byte constant pointer of slopgfx's test and `static const char *const
+# default_paths[2]` (slopfetch/info.c).
 FOLDED = {("tests/sloplibc/libc-test-time.o", 8): 1,
           ("tests-debug/sloplibc/libc-test-time.o", 8): 1,
           ("slopbox/common.o", 8): 1,
           ("slopcrypto/src/fe25519.o", 40): 1,
+          ("slopfetch/info.o", 16): 1,
           ("tests/slopcrypto/slopcrypto-test-ed25519.o", 8): 1,
           ("tests/slopgfx/gfx-test.o", 8): 1}
 # GCC -O2 effects of the components (14j, D-149 choice 8), each by object; filled from
 # the comparison of 2026-12-13 and checked both ways (an entry that no longer applies
 # fails too).
-# GCC's own calls to memset, in slopsh's line editor, input, parser and scripts.
-O2_CALLS = {("slopsh/%s.o" % n, "memset"): 1
-            for n in ("complete", "input", "main", "parse", "script")}
 # slopsh's header defines a static inline function that reads sh_options; every slopsh
 # object that does not call it keeps it in slopcc's object (with the reference) and not
 # in GCC's. The same for slopuser's chown in the two test builds of db.c.
@@ -171,16 +174,44 @@ FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
 # data in GCC's object) and `static const char *system_part` (removed by GCC).
 MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
 REMOVED_STATICS = {("tests/slopuser/auth-test.o", 8): 1}
+# Functions GCC's object calls although its source does not, by object: memset for
+# `struct slop_addr addresses[MAX_ADDRS] = {0}` in getaddrinfo(). Since 14j (D-149 choice
+# 8) also memset for the structures slopsh's line editor, input, parser and scripts, and
+# slopgfx and its lifecycle test, initialise or assign; and memcpy for the assignments of
+# whole structures (`changed = base`) in slopinit's service test, which calls memset itself.
+GCC_CALLS = {"sloplibc/src/netdb.o": {"memset"},
+             "slopsh/complete.o": {"memset"},
+             "slopsh/input.o": {"memset"},
+             "slopsh/main.o": {"memset"},
+             "slopsh/parse.o": {"memset"},
+             "slopsh/script.o": {"memset"},
+             "slopgfx/desktop.o": {"memset"},
+             "slopgfx/peer.o": {"memset"},
+             "slopgfx/seat.o": {"memset"},
+             "tests/slopgfx/lifecycle.o": {"memset"},
+             "tests/slopinit/service-test.o": {"memcpy"}}
+OBJECT, FUNC, SECTION, FILE, TLS = 1, 2, 3, 4, 6  # STT_*
+# A block-scope static: GCC's NAME.N, slopcc's `.LsN` (a local label the assembler keeps in
+# the symbol table only when thread-local, D-140 item 24). block_statics() reads slopcc's.
+BLOCK_STATIC = re.compile(r"^(?:[A-Za-z_]\w*\.\d+|\.Ls\d+)$")
+ZERO_FILLED = ("bss", "tbss")
+STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
 # 14k (D-150): the GCC build's UBSan objects (ubsan/PATH) show the same effects as its
 # objects of the same sources, each listed again under its own path, except those GCC's
 # instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
-# `standard_fd_guard` in both builds of passwd.c (found 2026-12-13). The slopuser auth
-# test has no UBSan build.
-NOT_IN_UBSAN = {("slopcrypto/src/fe25519.o", 40), ("slopuser/passwd.o", "standard_fd_guard"),
-                ("passwd-test/passwd.o", "standard_fd_guard")}
-for _table in (FOLDED, O2_CALLS, DROPPED_REFS, FOLDED_GLOBAL):
+# `standard_fd_guard` in both builds of passwd.c (found 2026-12-13), and it keeps the
+# function of slopuser/db.c that calls `chown` in the two test builds (2026-12-20). The
+# slopuser auth test, slopinit's service test and slopfetch have no UBSan build.
+NOT_IN_UBSAN = {("slopfetch/info.o", 16), ("slopcrypto/src/fe25519.o", 40),
+                ("slopuser/passwd.o", "standard_fd_guard"),
+                ("passwd-test/passwd.o", "standard_fd_guard"),
+                ("passwd-test/db.o", "chown"), ("slopuser-test/db.o", "chown"),
+                "tests/slopinit/service-test.o"}
+for _table in (FOLDED, DROPPED_REFS, FOLDED_GLOBAL):
     _table.update({("ubsan/" + k[0], k[1]): v for k, v in list(_table.items())
                    if k not in NOT_IN_UBSAN})
+GCC_CALLS.update({"ubsan/" + k: v for k, v in list(GCC_CALLS.items())
+                  if k not in NOT_IN_UBSAN})
 FORMS_14F = [("leaq N(%rsp)", r"\bleaq\s+-?\d+\(%rsp\)"), ("mulq", r"\bmulq\b"),
              ("bsrl/bsfl", r"\bbs[rf]l\b"), ("bsrq/bsfq", r"\bbs[rf]q\b"),
              ("bswapl", r"\bbswapl\b"), ("bswapq", r"\bbswapq\b"), ("fsqrt", r"\bfsqrt\b"),
@@ -204,7 +235,7 @@ def load(path):
 def kind(secname):
     if secname in ("UNDEF", "ABS", "COMMON"):
         return secname
-    for k in ("text", "data", "bss", "rodata"):
+    for k in ("text",) + STATIC_DATA:
         if secname == "." + k or secname.startswith("." + k + "."):
             return k
     return secname
@@ -214,7 +245,7 @@ def summary(o):
     s = {"def": {}, "undef": set(), "gobj": {}, "lobj": {}, "lfunc": set(),
          "statics": collections.Counter()}
     for sym in o.symbols[1:]:
-        if sym["type"] in (3, 4):  # section, file
+        if sym["type"] in (SECTION, FILE):
             continue
         sec = o.secname(sym["shndx"])
         if sym["bind"] != 0:
@@ -222,14 +253,16 @@ def summary(o):
                 s["undef"].add(sym["name"])
                 continue
             s["def"][sym["name"]] = (sym["bind"], sym["type"], kind(sec))
-            if sym["type"] == 1:
+            if sym["type"] in (OBJECT, TLS):
                 s["gobj"][sym["name"]] = sym["size"]
-        elif sym["type"] == 1:
+        elif sym["type"] in (OBJECT, TLS):
+            if sym["name"].startswith(".Ls") and BLOCK_STATIC.match(sym["name"]):
+                continue
             s["lobj"][sym["name"]] = (kind(sec), sym["size"])
             if re.match(r"^[A-Za-z_]\w*\.\d+$", sym["name"]) and \
                     not sym["name"].startswith("CSWTCH."):
                 s["statics"][(kind(sec), sym["size"])] += 1
-        elif sym["type"] == 2:
+        elif sym["type"] == FUNC:
             s["lfunc"].add(sym["name"])
     return s
 
@@ -253,22 +286,22 @@ def reloc_target(o, symidx, addend):
 
 def named_contents(o):
     """name -> (bytes with relocated fields zeroed, relocations) of every named object in
-    data, read-only data or .bss, block-scope statics and switch tables apart. An object
-    in .bss is that many zero bytes without relocations, so `static int x = 0;` compares
+    data, read-only data, .tdata, .bss or .tbss, block-scope statics and switch tables
+    apart. An object in .bss or .tbss is that many zero bytes without relocations, so `static int x = 0;` compares
     equal whichever section a compiler puts it in, and a lost or gained initialiser
     shows as different bytes."""
     out = {}
     for sym in o.symbols[1:]:
-        if sym["type"] != 1 or not sym["name"] or \
-                re.match(r"^[A-Za-z_]\w*\.\d+$", sym["name"]) or \
+        if sym["type"] not in (OBJECT, TLS) or not sym["name"] or \
+                BLOCK_STATIC.match(sym["name"]) or \
                 sym["shndx"] == 0 or sym["shndx"] >= len(o.sections):
             continue
         sec = o.sections[sym["shndx"]]
         k = kind(sec.name)
-        if k == "bss":
+        if k in ZERO_FILLED:
             out[sym["name"]] = (bytes(sym["size"]), [])
             continue
-        if k not in ("data", "rodata"):
+        if k not in STATIC_DATA:
             continue
         lo, hi = sym["value"], sym["value"] + sym["size"]
         data = bytearray(sec.data[lo:hi])
@@ -304,7 +337,7 @@ def block_statics(asm):
 
     def end():
         nonlocal cur, size
-        if cur and sec in ("data", "bss", "rodata"):
+        if cur and sec in STATIC_DATA:
             out[(sec, size)] += 1
         cur, size = False, 0
 
@@ -381,10 +414,6 @@ def o2_effects(label, a, b, slop, slop_statics, counts):
     Returns the names of the file-scope statics FOLDED_GLOBAL took out."""
     folded = set()
     dropped = {n for n in b["lfunc"] if n not in a["lfunc"]}
-    for n in sorted(a["undef"] - b["undef"]):
-        if n in ("memset", "memcpy", "memmove") and \
-                allowed(O2_CALLS, (label, n), 1, "GCC's own calls to " + n, counts):
-            a["undef"].discard(n)
     for n in sorted(b["undef"] - a["undef"]):
         users = text_users(slop, n)
         if users and users <= dropped and \
@@ -413,12 +442,17 @@ def o2_effects(label, a, b, slop, slop_statics, counts):
 
 def unused_entries():
     """Entries of the named lists that no object used, of the objects compared."""
-    for name, table in (("O2_CALLS", O2_CALLS), ("DROPPED_REFS", DROPPED_REFS),
+    for name, table in (("DROPPED_REFS", DROPPED_REFS),
                         ("FOLDED_GLOBAL", FOLDED_GLOBAL), ("MOVED_STATICS", MOVED_STATICS),
                         ("REMOVED_STATICS", REMOVED_STATICS)):
         for key in sorted(table):
             if key[0] in COMPARED and not USED[(id(table), key)]:
                 fail("%s expects %r, which no longer applies" % (name, key))
+
+
+def source_of(label):
+    """The C source of the object LABEL names; a UBSan object's is the plain one's."""
+    return (label[6:] if label.startswith("ubsan/") else label)[:-2] + ".c"
 
 
 def compare_with_gcc(label, gcc, slop, slop_asm, counts):
@@ -432,6 +466,19 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
              (label, sorted(ka - kb)[:8], sorted(kb - ka)[:8],
               [(k, a["def"][k], b["def"][k]) for k in sorted(ka & kb)
                if a["def"][k] != b["def"][k]][:8]))
+    calls = GCC_CALLS.get(label, set())
+    if calls - a["undef"] or calls & b["undef"]:
+        fail("%s: GCC_CALLS expects %s undefined in GCC's object only" %
+             (label, sorted(calls)))
+    elif calls:
+        with open(os.path.join(SOURCE_ROOT, source_of(label)), encoding="utf-8") as f:
+            text = f.read()
+        for n in sorted(calls):
+            if re.search(r"\b%s\b" % re.escape(n), text):
+                fail("%s: its source names %s itself, so GCC_CALLS must not allow the "
+                     "missing call" % (label, n))
+        a["undef"] -= calls
+        counts["functions only GCC calls"] += len(calls)
     if a["undef"] != b["undef"]:
         fail("%s: undefined symbols differ: only GCC %s, only slopcc %s" %
              (label, sorted(a["undef"] - b["undef"]), sorted(b["undef"] - a["undef"])))
@@ -512,7 +559,8 @@ def check_traps(rel, gcc_obj, slop_asm, counts):
         counts["UBSan objects GCC does not instrument"] += 1
         return
     with open(slop_asm, encoding="utf-8", errors="replace") as f:
-        if re.search(r"^\tud2$", f.read(), re.M) is None:
+        # in slopcc's own layout, or as a .S file writes it
+        if re.search(r"^\s*ud2\s*$", f.read(), re.M) is None:
             fail("%s: GCC's UBSan object has trap instructions, slopcc's has none "
                  "(compiled without UBSAN_FLAGS?)" % rel)
             return
@@ -679,10 +727,11 @@ def main():
            counts["file-scope statics only in slopcc's object"],
            counts["block-scope statics matched"]))
     print("slopcc-libc-compare: expected differences: %d constant statics GCC folded "
-          "away (FOLDED), %d GCC switch tables, %d GCC clones of local functions, %d local "
+          "away (FOLDED), %d functions only GCC calls (GCC_CALLS), %d GCC switch tables, %d GCC clones of local functions, %d local "
           "functions GCC inlined (called in slopcc's code), %d unused static functions "
           "slopcc emits (from headers, never referenced in the file)" %
-          (counts["constant statics GCC folded away"], counts["GCC switch tables"],
+          (counts["constant statics GCC folded away"], counts["functions only GCC calls"],
+           counts["GCC switch tables"],
            counts["GCC clones of local functions"], counts["local functions GCC inlined"],
            counts["unused static functions slopcc emits"]))
     print("slopcc-libc-compare: %d archives: the same %d members in the same order, %d "
@@ -697,7 +746,7 @@ def main():
           (counts["UBSan objects with traps in both builds"],
            counts["UBSan objects GCC does not instrument"]))
     effects = sorted((k, v) for k, v in counts.items()
-                     if k.startswith(("GCC's own calls", "references only from",
+                     if k.startswith(("references only from",
                                       "never-written statics", "unread or constant",
                                       "file-scope statics GCC", "objects compared with")))
     print("slopcc-libc-compare: GCC -O2 effects of the components (14j, named lists): %s" %

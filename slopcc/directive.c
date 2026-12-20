@@ -45,8 +45,9 @@ static const struct {
  * code preprocesses the same with both compilers. __DATE__ and __TIME__ are fixed
  * (C17 6.10.8.1 allows that when the date is "not available") so that output stays
  * reproducible. The conditional feature macros of C17 6.10.8.3 say what slopcc does
- * not support: variable length arrays, _Atomic and <threads.h> (from 14c), complex
- * types (from 14e); GCC does not define them. */
+ * not support: variable length arrays, <threads.h>, atomics, because there is no
+ * <stdatomic.h> and _Atomic is supported only in part (D-200; all from 14c), and complex
+ * types (from 14e). GCC does not define them. */
 static const char predefined[] =
     "#define __STDC__ 1\n"
     "#define __STDC_VERSION__ 201710L\n"
@@ -952,8 +953,14 @@ int pp_push_command_line(struct pp *pp, const char *text, size_t len)
     return 0;
 }
 
+/* The predefined macros; pushed after the main file and the options, so read first. */
 int pp_push_predefined(struct pp *pp)
 {
+    static const char assembly[] = "#define __ASSEMBLER__ 1\n"; /* as GCC does (D-214) */
+
+    if (pp->assembly &&
+        pp_push_buffer(pp, "<built-in>", "", assembly, sizeof assembly - 1, 1) < 0)
+        return -1;
     return pp_push_buffer(pp, "<built-in>", "", predefined, sizeof predefined - 1, 1);
 }
 

@@ -284,6 +284,7 @@ void as_init(struct as *as)
     cc_arena_init(&as->arena, AS_ARENA_LIMIT);
     as_vec_init(&as->secs, sizeof(struct as_sec *));
     as_vec_init(&as->syms, sizeof(struct as_sym *));
+    as_vec_init(&as->chain, sizeof(struct as_sym *));
     as_vec_init(&as->lcomms, sizeof(struct as_lcomm));
 }
 

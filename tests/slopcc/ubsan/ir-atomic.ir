@@ -1,0 +1,48 @@
+function add [global] params 1 vregs 9
+  slot 1 p: size 8, align 8
+  B0:
+    v1:i64 = param 0
+    store.8 [slot1+0], v1
+    v2:i64 = load.8 [slot1+0]
+    v3:i32 = const 1
+    v4:i64 = const 0
+    brcmp ne.i64 v2, v4 ? B2 : B1
+  B2:
+    v5:i64 = const 0
+    v6:i64 = const 3
+    v7:i64 = and v2, v6
+    brcmp eq.i64 v7, v5 ? B3 : B1
+  B3:
+    v8:i32 = xadd.4s acq_rel [v2+0], v3
+    v9:i32 = add v8, v3
+    ret.i32 v9
+  B1:
+    trap
+function swap [global] params 2 vregs 10
+  slot 1 p: size 8, align 8
+  slot 2 expected: size 8, align 8
+  B4:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    v3:i64 = load.8 [slot1+0]
+    v4:i64 = load.8 [slot2+0]
+    v5:i32 = const 1
+    v6:i64 = const 0
+    brcmp ne.i64 v3, v6 ? B6 : B5
+  B6:
+    v7:i64 = const 0
+    brcmp ne.i64 v4, v7 ? B7 : B5
+  B7:
+    v8:i32 = load.1s [v4+0]
+    v9:i32 = cmpxchg.1s acq_rel acquire [v3+0], v8, v5
+    v10:i32 = set eq.i32 v9, v8
+    br v10 ? B9 : B8
+  B8:
+    store.1 [v4+0], v9
+    jmp B9
+  B9:
+    ret.i32 v10
+  B5:
+    trap

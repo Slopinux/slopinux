@@ -165,7 +165,7 @@ void ir_place(struct cg *g, struct ir_block *b)
 
 static int is_terminator(int op)
 {
-    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET || op == IR_TRAP;
+    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET;
 }
 
 /* Whether the current block has ended (or there is none: unreachable code). */
@@ -384,6 +384,25 @@ void ir_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vo
     i->is_volatile = (unsigned char)vol;
 }
 
+/* A load or store with a memory order (enum ir_order): the same instruction, marked. */
+unsigned ir_atomic_load(struct cg *g, int type, const struct ir_mem *m, int size, int sign,
+                        int vol, int order)
+{
+    unsigned d = ir_load(g, type, m, size, sign, vol);
+
+    if (d != 0)
+        g->fn->cur->tail->order = (unsigned char)order;
+    return d;
+}
+
+void ir_atomic_store(struct cg *g, const struct ir_mem *m, unsigned v, int size, int vol,
+                     int order)
+{
+    ir_store(g, m, v, size, vol);
+    if (!g->failed)
+        g->fn->cur->tail->order = (unsigned char)order;
+}
+
 unsigned ir_addr(struct cg *g, const struct ir_mem *m)
 {
     unsigned d;
@@ -461,7 +480,8 @@ const char *ir_op_name(int op)
         "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor",
         "shl", "sar", "shr", "neg", "not", "setcc", "ext", "trunc", "call", "zero",
         "copymem", "fdiv", "itof", "ftoi", "fconv", "pair", "hi", "umulw", "clz", "ctz",
-        "bswap", "copyn", "vastart", "asm", "jmp", "br", "brcmp", "ret", "trap"
+        "bswap", "copyn", "vastart", "asm", "xchg", "xadd", "cmpxchg", "threadptr",
+        "trap", "jmp", "br", "brcmp", "ret"
     };
 
     return op >= 0 && op < IR_OP_COUNT ? names[op] : "?";
@@ -626,6 +646,16 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
         }
         return NULL;
     }
+    case IR_XCHG: case IR_XADD: case IR_CMPXCHG:
+        return vreg_ok(f, i->dst, t) && mem_ok(f, &i->mem) && vreg_ok(f, i->a, t) &&
+               (i->op != IR_CMPXCHG || (vreg_ok(f, i->b, t) && i->fail_order != MO_NONE)) &&
+               i->order != MO_NONE && size_ok(i->size) &&
+               ((t == IT_I32 && i->size <= 4) || (t == IT_I64 && i->size == 8)) ? NULL
+               : "read-modify-write";
+    case IR_THREADPTR:
+        return t == IT_I64 && vreg_ok(f, i->dst, IT_I64) ? NULL : "threadptr";
+    case IR_TRAP:
+        return t == IT_NONE ? NULL : "trap";
     case IR_CALL: {
         unsigned k;
 
@@ -667,8 +697,6 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
             return i->a == 0 && i->mem.base == MB_FRAME && mem_ok(f, &i->mem) &&
                    !i->agg->ret_memory ? NULL : "aggregate ret";
         return i->a == 0 || vreg_ok(f, i->a, t) ? NULL : "ret";
-    case IR_TRAP:
-        return NULL;
     default:
         return "unknown operation";
     }
@@ -682,9 +710,9 @@ int ir_check(struct cg *g, struct ir_func *f)
     for (b = f->blocks; b != NULL; b = b->next) {
         const struct ir_ins *i;
 
-        if (b->tail == NULL || !is_terminator(b->tail->op)) {
+        if (b->tail == NULL || (!is_terminator(b->tail->op) && b->tail->op != IR_TRAP)) {
             cg_error(g, f->file, f->line, "internal error: IR block %u does not end in "
-                     "a jump or return", b->id);
+                     "a jump, return or trap", b->id);
             return -1;
         }
         for (i = b->head; i != NULL; i = i->next) {

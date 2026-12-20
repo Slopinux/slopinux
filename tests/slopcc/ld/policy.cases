@@ -61,19 +61,20 @@ _start:	ret
 --- slopld -o out a.o
 >>>
 status 1
-slopld: error: a.o: section .mydata: this allocated section is not supported (only .text, .rodata, .data, .bss and their .NAME.* forms)
+slopld: error: a.o: section .mydata: this allocated section is not supported (only .text, .rodata, .data, .bss, .tdata, .tbss and their .NAME.* forms)
 
-### tls
+### tls-other-section
+# Thread-local storage is .tdata and .tbss (tls.cases); no other section may have the flag.
 === a.s
 	.text
 	.globl _start
 _start:	ret
-	.section .tdata,"awT",@progbits
+	.section .mytls,"awT",@progbits
 	.long 0
 --- slopld -o out a.o
 >>>
 status 1
-slopld: error: a.o: section .tdata: thread-local storage is not supported
+slopld: error: a.o: section .mytls: only .tdata, .tbss and their .NAME.* forms may be thread-local
 
 ### comdat-group
 === a.s

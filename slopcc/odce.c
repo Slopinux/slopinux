@@ -6,15 +6,18 @@
  *    layout; the order of the others is kept, so the trap block stays the last block.
  * 2. An instruction whose results nobody reads is removed if removing it changes
  *    nothing but the time it takes: constants, addresses, copies, parameters read into
- *    a vreg, integer arithmetic, comparisons and conversions, non-volatile loads, and
- *    floating negation and copies. Removing one can make its operands dead in turn, so
- *    this runs to a fixed point.
+ *    a vreg, integer arithmetic, comparisons and conversions, loads that are neither
+ *    volatile nor have a memory order, and floating negation and copies. Removing one
+ *    can make its operands dead in turn, so this runs to a fixed point.
  *
  * Never removed: stores, calls, block operations (zero, copymem, copyn), va_start,
- * __asm__ statements, volatile loads, terminators, an operation marked trapv (14k: its
- * trap must still happen), a division or remainder whose divisor is not a known
- * constant other than 0 (and -1, for signed ones: INT_MIN / -1) since it can raise
- * SIGFPE, and floating arithmetic and conversions, which can raise exception flags.
+ * __asm__ statements, volatile loads, atomic accesses (a load with a memory order,
+ * relaxed ones too, xchg, xadd, cmpxchg: README §14 "Atomic builtins"), reads of the
+ * thread pointer, traps and the code after one, terminators, an operation marked trapv
+ * (14k: its trap must still happen), a division or remainder whose divisor is not a
+ * known constant other than 0 (and -1, for signed ones: INT_MIN / -1) since it can
+ * raise SIGFPE, and floating arithmetic and conversions, which can raise exception
+ * flags.
  */
 
 #include "ir.h"
@@ -42,7 +45,7 @@ static int removable(const struct vinfo *vi, const struct ir_ins *i)
     case IR_PARAM:
         return i->agg == NULL && i->dst != 0;
     case IR_LOAD:
-        return !i->is_volatile;
+        return !i->is_volatile && i->order == MO_NONE;
     case IR_NEG:
         return 1; /* integer negation, or a floating sign flip (x86.c), raises nothing */
     case IR_ADD: case IR_SUB: case IR_MUL:

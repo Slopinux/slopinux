@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """slopcc preprocessor cases (make slopcc-test; docs/slopcc/README.md "Tests").
 
-Every tests/slopcc/cases/NAME.c.in is preprocessed with `slopcc -E -P` (no -P when
+Every tests/slopcc/cases/NAME.c.in (C source) and NAME.S (assembly source, D-214; the
+mode depends on the name, so no .in) is preprocessed with `slopcc -E -P` (no -P when
 NAME.args contains @markers; other words of NAME.args are extra arguments, split like
 a shell would) from the repository root, by build/bin/slopcc and by its UBSan trap
 build build/bin/slopcc-ubsan, and compared with:
@@ -12,7 +13,9 @@ build build/bin/slopcc-ubsan, and compared with:
 
 The C17 6.10.3.5 examples use .tok files holding the standard's own results. Every
 case that is accepted is also read back: its `slopcc -E` output (with line markers),
-preprocessed again, must give the same tokens (the -E output is re-readable). Further
+preprocessed again, must give the same tokens (the -E output is re-readable). The -E -P
+output of every accepted NAME.S must also be that of `$CC -E -P` with the build's
+options, line by line, apart from indentation, repeated spaces and empty lines. Further
 cases are generated here: command-line usage, -o, bytes phases 1-2 reject, the limits
 (file size, #include depth, #include count, #if depth, macro parameters, argument
 nesting, expression depth, runaway expansion, error count) and include sources that
@@ -44,15 +47,16 @@ SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
 CC = os.environ.get("CC", "gcc")
 CFLAGS = os.environ.get("CFLAGS", "-std=c17")
-USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c|file.S\n"
          "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
-         "-S and --dump-ir add the checks\n"
-         "       -O1 (or -O): -S and --dump-ir optimise; -O0 (the default) does not; "
+         "-S, -c and --dump-ir add the checks\n"
+         "       -O1 (or -O): -S, -c and --dump-ir optimise; -O0 (the default) does not; "
          "--opt-passes=fold,dce,regalloc selects the transformations of -O1\n")
 
 checks = 0
@@ -88,10 +92,12 @@ def write(path, data):
 
 
 def case_files(binary):
-    names = sorted(n[:-len(".c.in")] for n in os.listdir(os.path.join(ROOT, CASES))
-                   if n.endswith(".c.in"))
-    for name in names:
+    sources = sorted(n for n in os.listdir(os.path.join(ROOT, CASES))
+                     if n.endswith((".c.in", ".S")))
+    for source in sources:
+        name = source[:-len(".S" if source.endswith(".S") else ".c.in")]
         base = os.path.join(CASES, name)
+        source = os.path.join(CASES, source)
         tag = "%s %s" % (os.path.basename(binary), name)
         args = []
         markers = False
@@ -101,10 +107,12 @@ def case_files(binary):
                     markers = True
                 else:
                     args.append(word)
-        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c.in"]
+        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [source]
         rc, out, err = run(binary, cmd)
         if rc == 0:
-            read_back(binary, tag, args, base + ".c.in")
+            read_back(binary, tag, args, source)
+            if source.endswith(".S"):
+                same_as_gcc(tag, args, source, out)
         if os.path.exists(os.path.join(ROOT, base + ".out")):
             want = read(base + ".out")
             check(rc == 0 and err == "" and out == want, tag,
@@ -122,14 +130,34 @@ def case_files(binary):
                   "status %d\n--- stdout:\n%s--- stderr:\n%s--- expected:\n%s" % (rc, out, err, want))
         else:
             check(False, tag, "no .out, .tok or .err file")
-    return len(names)
+    return len(sources)
+
+
+def build_cflags():
+    return [f for f in shlex.split(CFLAGS) if f not in ("-MMD", "-MP")]
+
+
+def same_as_gcc(tag, args, source, out):
+    """`out`, the -E -P output of an assembly source, has $(CC)'s lines: unlike the token
+    comparison of slopcc-diff this sees a space between '$' and what follows it."""
+    g = subprocess.run([CC] + build_cflags() + ["-E", "-P"] + args + [source], cwd=ROOT,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+    want, got = ([" ".join(line.split()) for line in text.splitlines() if line.strip()]
+                 for text in (g.stdout.decode("utf-8", "replace"), out))
+    check(g.returncode == 0 and got == want, "%s (%s -E)" % (tag, CC),
+          "status %d %s\n--- slopcc:\n%s\n--- %s:\n%s" % (
+              g.returncode, g.stderr.decode("utf-8", "replace"), "\n".join(got), CC,
+              "\n".join(want)))
 
 
 def read_back(binary, tag, args, source):
     """The -E output of `source` (with markers), preprocessed again, gives the same tokens."""
     d = os.path.join(SCRATCH, os.path.basename(binary), "read-back")
     os.makedirs(d, exist_ok=True)
-    first = os.path.join(d, os.path.basename(source)[:-len(".in")] + ".i")
+    name = os.path.basename(source)
+    if not name.endswith(".S"):  # assembly output is read back as assembly source
+        name = name[:-len(".in")] + ".i"
+    first = os.path.join(d, name)
     rc1, out1, err1 = run(binary, ["-E", "-o", first] + args + [source])
     rc2, out2, err2 = run(binary, ["-E", first])
     a = pptokens.tokens(read(first)) if rc1 == 0 else []
@@ -211,8 +239,7 @@ def two_pass_values(binary):
         args = [w for w in shlex.split(read(base + ".args")) if w != "@markers"]
         rc1, _, err1 = run(binary, ["-E", "-o", first] + args + [base + ".c.in"])
         rc2, out2, err2 = run(binary, ["-E", first])
-        cflags = [f for f in shlex.split(CFLAGS) if f not in ("-MMD", "-MP")]
-        g = subprocess.run([CC] + cflags + ["-E", "-x", "c", first], cwd=ROOT,
+        g = subprocess.run([CC] + build_cflags() + ["-E", "-x", "c", first], cwd=ROOT,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
         passes = [("first", rc1, err1, read(first) if rc1 == 0 else ""),
                   ("slopcc again", rc2, err2, out2),
@@ -249,13 +276,13 @@ def generated(binary):
     # Command line.
     expect("no arguments", [], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("no -E", [ok_c], 2, err_contains="one of -E (preprocess), --dump-tree (parse), "
-           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly) and --dump-ir is "
-           "required")
+           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly), -c (compile to "
+           "an object) and --dump-ir is required")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
     expect("unknown option", ["-E", "-q", ok_c], 2, err="slopcc: unknown option: -q\n" + USAGE)
     expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")
@@ -286,6 +313,36 @@ def generated(binary):
     expect("-o after an error", ["-E", "-o", out_file, bad_c], 1,
            err="%s:1: error: #error stop\n" % bad_c, out="")
     check(not os.path.exists(out_file), name + " no output file after an error")
+
+    # Assembly source is a main file named *.S and nothing else (D-214).
+    asm = "#define N 5\n$N __ASSEMBLER__\n"
+    for base in ("asm.S", "asm.c.S"):
+        p = os.path.join(d, base)
+        write(p, asm)
+        expect("assembly source " + base, ["-E", "-P", p], 0, out="$5 1\n", err="")
+    for base in ("asm.c", "asm.s", "asm.sx", "asm.S.c", "asmS"):
+        p = os.path.join(d, base)
+        write(p, asm)
+        expect("not assembly source " + base, ["-E", "-P", p], 1, out="",
+               err="%s:2: error: '$' in an identifier is not supported\n" % p)
+
+    # The -E writer's spacing does not depend on the length of the tokens: what stands
+    # together in the source stays together, and what macro replacement puts together but
+    # would lex differently is kept apart.
+    for n in (1, 125, 126, 127, 128, 129, 130, 5000):
+        ident, num, string = "n" * n, "1" * n, '"%s"' % ("s" * n)
+        joined = ["$" + string, "." + ident, ".L" + ident + ":", "%" + ident, "(" + ident,
+                  "-" + num, "," + ident, "(" + string, ident + ",", num + ")", string + ",",
+                  ident + string, string + string, string + ident, num + "e+("]
+        apart = [(ident, ident), (ident, num), (num, ident), (num, num), (num + "e", "+"),
+                 (num, ".1"), (".", "." + num), ("L", string), ("u8", string), ("\\", "u" + ident)]
+        text = "#define G(x) x\n" + "\n".join(joined + ["G(%s)G(%s)" % p for p in apart]) + "\n"
+        want = "\n".join(joined + ["%s %s" % p for p in apart]) + "\n"
+        for ext in ("c", "S"):
+            p = os.path.join(d, "long." + ext)
+            write(p, text)
+            expect("spacing of %d-byte tokens in .%s" % (n, ext), ["-E", "-P", p], 0, out=want,
+                   err="")
 
     # Phases 1-2.
     p = os.path.join(d, "nul.c")

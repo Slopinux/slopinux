@@ -1,0 +1,5 @@
+FILE:2: error: an address in %fs can only use a symbol with @tpoff
+FILE:3: error: an address in %fs can only use a symbol with @tpoff
+FILE:4: error: %fs with a %rip-relative address is not supported
+FILE:5: error: an address in %fs can only use a symbol with @tpoff
+FILE:6: error: an address in %fs can only use a symbol with @tpoff

@@ -8,9 +8,10 @@
  * slot and reads and writes it with loads and stores. A slot becomes a vreg when every
  * instruction that names it is a load or store of the whole slot (offset 0, the slot's
  * size of 1, 2, 4 or 8 bytes, one IR type: an integer, a pointer, float or double),
- * none of them volatile, every load of a narrow slot extending the same way (the
- * object's type), and nothing else names it: no address taken (IR_ADDR, so no pointer
- * can reach it), no block operation, no aggregate argument, parameter or result, not
+ * none of them volatile or with a memory order (an _Atomic object: each access stays one
+ * access in memory), every load of a narrow slot extending the same way (the object's
+ * type), and nothing else names it: no address taken (IR_ADDR, so no pointer can reach
+ * it), no block operation, no aggregate argument, parameter or result, not
  * the register save area of va_start, not an aggregate passed in memory. A store
  * becomes a copy into the vreg (an extension for a narrow slot, as the loads would
  * read it), a load a copy out of it. long double and __int128 objects (16-byte slots)
@@ -59,7 +60,8 @@ static void look_at(const struct ir_func *f, struct slotinfo *si, const struct i
         if (i->mem.base != MB_FRAME)
             return;
         s = &si[i->mem.v];
-        if (i->is_volatile || i->mem.off != 0 || f->slots[i->mem.v].size != i->size ||
+        if (i->is_volatile || i->order != MO_NONE || i->mem.off != 0 ||
+            f->slots[i->mem.v].size != i->size ||
             !scalar_size_ok(i->type, i->size) || (s->type != IT_NONE && s->type != i->type)) {
             s->bad = 1;
             return;
