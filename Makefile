@@ -4091,10 +4091,10 @@ slopcc-selfhost-compare-test: $(SLOPCC3)-O0/.built
 	    $(PYTHON) tests/slopcc/selfhost_compare_test.py
 
 # 14m: "stage 2 passes every slopcc test" (D-152, README §19). The slopcc build of 14i to
-# 14k made again by stage 2's tools (-O0) in its own tree SLOPB2, which must equal
-# build/slop byte for byte: so every suite that runs on build/slop (slopcc-libc-test,
+# 14k made again by stage 2's tools (-O0) in its own tree SLOPB2, with the same SLOPB_OPT,
+# which must equal SLOPB (build/slop) byte for byte: so every suite that runs on build/slop (slopcc-libc-test,
 # slopcc-libc-compare, slopcc-libc-repro, the QEMU boots) has run on what stage 2 makes.
-SLOPB2 := $(abspath $(BUILD))/slop-by-stage2
+SLOPB2 := $(abspath $(BUILD))/slop$(SLOPB_OPT)-by-stage2
 .PHONY: slopcc-stage-ir
 slopcc-stage-ir: $(SLOPCC2)-O0/.built
 	@mkdir -p $(LOGS)
@@ -4105,36 +4105,10 @@ slopcc-stage-ir: $(SLOPCC2)-O0/.built
 	done; cmp $(LOGS)/stage-1.ir $(LOGS)/stage-2.ir
 
 slopcc-libc-stage2: $(SLOPB_STAMP) slopcc-selfhost slopcc-stage-ir
-	@$(MAKE) --no-print-directory SLOPB=$(SLOPB2) SLOPB_OPT= SLOPB_TOOLS=$(SLOPCC2)-O0/bin \
+	@$(MAKE) --no-print-directory SLOPB=$(SLOPB2) SLOPB_OPT=$(SLOPB_OPT) SLOPB_TOOLS=$(SLOPCC2)-O0/bin \
 	    $(SLOPB2)/.built
 	@$(PYTHON) scripts/slopcc-build.py compare $(SLOPB) $(SLOPB2) \
 	    --b-tools $(SLOPCC2)-O0/bin --name slopcc-libc-stage2
-
-# Every slopcc suite of make check that runs slopcc, slopas, slopld or sloparc, again
-# with stage 2's (-O0) through SLOPCC_TOOLS, and then the eleven of slopcc-opt-suites
-# with SLOPCC_OPT=-O1 on stage 2 too. Left out, because they run none of the four
-# programs: slopcc-parse-fuzz, slopcc-sema-fuzz and slopld-fuzz (in-process fuzzers of
-# the GCC-compiled code, their saved cases checked with GCC), slopcc-opt-gain (it
-# measures the stage-2 trees themselves); the slopcc-libc group is covered by
-# slopcc-libc-stage2. The stage-1 runs are prerequisites, so the two never share a
-# scratch directory under -j.
-SLOPCC_STAGE2_SUITES := slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-    slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-run-test slopcc-codegen-test \
-    slopcc-codegen-fuzz slopcc-codegen-sources slopcc-float-consts slopcc-abi-matrix \
-    slopcc-libc-math slopas-test slopas-diff slopas-fuzz slopld-diff slopld-test \
-    sloparc-test slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
-    slopcc-opt-test slopcc-codegen-fuzz-opt qemu-insn-count-test slopcc-build-check-test \
-    slopcc-libc-compare-test
-slopcc-stage2-suites: slopcc-selfhost $(SLOPCC_STAGE2_SUITES) slopcc-opt-suites
-	@for t in $(SLOPCC_STAGE2_SUITES); do \
-	    echo "slopcc-stage2-suites: $$t with SLOPCC_TOOLS=$(SLOPCC2)-O0/bin"; \
-	    SLOPCC_TOOLS=$(SLOPCC2)-O0/bin $(MAKE) --no-print-directory $$t || exit 1; \
-	done
-	@for t in $(SLOPCC_OPT_SUITES); do \
-	    echo "slopcc-stage2-suites: $$t with SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_OPT=-O1"; \
-	    SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_OPT=-O1 $(MAKE) --no-print-directory $$t || exit 1; \
-	done
-	@echo "slopcc-stage2-suites: PASS ($(words $(SLOPCC_STAGE2_SUITES)) suites, and $(words $(SLOPCC_OPT_SUITES)) again with -O1, on stage 2's tools)"
 
 # The measured gain (Stage 8 criterion 12.6): the stage-2 builds compile every C source
 # of libsloplibc.a, their instructions counted under qemu-x86_64; and slopcc's .text.
@@ -4549,6 +4523,61 @@ sloparc-test: $(BUILD)/.audit-sloparc $(BUILD)/.audit-sloparc-ubsan $(BUILD)/.au
 	@BUILD="$(BUILD)" AR="$(AR)" MAKE="$(MAKE)" SLOPARC_LIBS="$(SLOPARC_LIBS)" \
 	    $(PYTHON) tests/slopcc/test_arc.py
 
+# 14m: "stage 2 passes every slopcc test" (D-152 choices 6, 7 and 12, README §19). Every
+# slopcc suite of make check that runs slopcc, slopas, slopld or sloparc, again with stage
+# 2's (-O0) through SLOPCC_TOOLS, and then those of slopcc-opt-suites with SLOPCC_OPT=-O1
+# on stage 2 too. A CI job of its own runs them, as 14j's slopcc-components-test: they do
+# not fit into make check's time limit there. Each is a target, stage2-NAME or
+# stage2-opt-NAME, so that they run side by side, one failure does not hide the others
+# (-k) and each prints its time and result (suite-time.sh). The two runs of a suite share
+# its scratch directory, so .WAIT separates them, and goals named beside these run first.
+# First, stage2-no-tools-NAME: each suite must fail when SLOPCC_TOOLS names no directory.
+# make slopcc-stage2-suites-check (in make check) compares this list with make check's
+# suites; the suites left out are there, each with its reason.
+SLOPCC_STAGE2_SUITES := slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
+    slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-run-test slopcc-codegen-test \
+    slopcc-codegen-fuzz slopcc-codegen-sources slopcc-float-consts slopcc-abi-matrix \
+    slopcc-libc-math slopas-test slopas-diff slopas-fuzz slopld-diff slopld-test \
+    sloparc-test slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
+    slopcc-opt-test slopcc-codegen-fuzz-opt qemu-insn-count-test slopcc-build-check-test \
+    slopcc-libc-compare-test
+SLOPCC_STAGE2_RUNS     := $(SLOPCC_STAGE2_SUITES:%=stage2-%)
+SLOPCC_STAGE2_OPT_RUNS := $(SLOPCC_OPT_SUITES:%=stage2-opt-%)
+SLOPCC_NO_TOOLS_RUNS   := $(SLOPCC_STAGE2_SUITES:%=stage2-no-tools-%)
+# What the suites need, built before the first of them starts, so that two of their makes
+# never build one file: all and every audit stamp (as slopld-diff), then the rest.
+SLOPCC_STAGE2_NEEDS := all $(PROBE) \
+    $(sort $(filter $(BUILD)/.audit-%,$(foreach v,$(filter %_AUDIT %_AUDITS,$(.VARIABLES)),$($(v))))) \
+    $(SLOPARC_LIBS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(LIBC_TEST_OBJS) $(SLOPLIBC_UBSAN_START) \
+    $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_UBSAN_DEBUG_LIB) $(QEMU_INSN_COUNT) qemu-insn-count-check \
+    $(filter check slopcc-opt-suites $(SLOPCC_STAGE2_SUITES),$(MAKECMDGOALS))
+.PHONY: slopcc-stage2-suites-check $(SLOPCC_NO_TOOLS_RUNS) $(SLOPCC_STAGE2_RUNS) \
+        $(SLOPCC_STAGE2_OPT_RUNS)
+slopcc-stage2-suites: slopcc-selfhost .WAIT $(SLOPCC_NO_TOOLS_RUNS) .WAIT $(SLOPCC_STAGE2_RUNS) \
+                      .WAIT $(SLOPCC_STAGE2_OPT_RUNS)
+	@echo "slopcc-stage2-suites: PASS ($(words $(SLOPCC_STAGE2_RUNS)) suites, and $(words $(SLOPCC_STAGE2_OPT_RUNS)) again with -O1, on stage 2's tools)"
+
+$(SLOPCC_STAGE2_RUNS): stage2-%: $(SLOPCC2)-O0/.built $(SLOPCC_STAGE2_NEEDS)
+	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin scripts/tests/suite-time.sh $@ \
+	    $(MAKE) --no-print-directory $*
+
+$(SLOPCC_STAGE2_OPT_RUNS): stage2-opt-%: $(SLOPCC2)-O0/.built $(SLOPCC_STAGE2_NEEDS)
+	@SLOPCC_TOOLS=$(SLOPCC2)-O0/bin SLOPCC_OPT=-O1 scripts/tests/suite-time.sh $@ \
+	    $(MAKE) --no-print-directory $*
+
+$(SLOPCC_NO_TOOLS_RUNS): stage2-no-tools-%: $(SLOPCC_STAGE2_NEEDS)
+	@if SLOPCC_TOOLS=$(BUILD)/no-such-tools $(MAKE) --no-print-directory $* \
+	        > $(LOGS)/$@.log 2>&1; then \
+	    echo "$@: FAIL: $* passes without the tools SLOPCC_TOOLS names"; exit 1; \
+	elif ! grep -q no-such-tools $(LOGS)/$@.log; then \
+	    cat $(LOGS)/$@.log; \
+	    echo "$@: FAIL: $* failed, but not for the missing tools"; exit 1; \
+	fi
+	@echo "$@: $* fails without its tools, as it must"
+
+slopcc-stage2-suites-check:
+	@$(PYTHON) scripts/tests/stage2-suites-check.py "$(MAKE_COMMAND)"
+
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz/gcc
@@ -4657,7 +4686,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
        slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
        slopcc-opt-gain slopcc-stage3 slopcc-selfhost slopcc-selfhost-compare-test \
-       slopcc-libc-stage2 slopcc-stage2-suites \
+       slopcc-libc-stage2 slopcc-stage2-suites-check \
        .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
 	@echo "check: PASS"
 
