@@ -27,6 +27,20 @@ report="$REPORTS/passwd-$stamp.txt"
 log="$LOGS/passwd-$stamp.log"
 failures=0
 
+# Limits in seconds (D-081): STEP_LIMIT for a step that computes one password hash or
+# waits for the lock, STOP_LIMIT for the two hashes before the test build stops itself
+# under the lock. The slopcc build's target passes its own: its code is not optimised
+# (Stage 8 #14j, D-149).
+STEP_LIMIT=${PASSWD_TEST_STEP_LIMIT:-15}
+STOP_LIMIT=${PASSWD_TEST_STOP_LIMIT:-20}
+for limit in "$STEP_LIMIT" "$STOP_LIMIT"; do
+    case "$limit" in
+        *[!0-9]* | 0*)
+            echo "passwd-test: PASSWD_TEST_STEP_LIMIT='$STEP_LIMIT' PASSWD_TEST_STOP_LIMIT='$STOP_LIMIT': expected positive integers" >&2
+            exit 2 ;;
+    esac
+done
+
 ALICE='$pbkdf2-sha256$600000$101112131415161718191a1b1c1d1e1f$101f52e78644f2f6047053c8bcfc635d0219c8b4fcd08cba0d435a49d0337dd2'
 ROOT='$pbkdf2-sha256$600000$000102030405060708090a0b0c0d0e0f$cfeb644c6c843e330cd35b9c5499c988df8d6ac40bc47d077fa9b90cb8e49fd1'
 LOCKED='$pbkdf2-sha256$600000$202122232425262728292a2b2c2d2e2f$bd6fc9d79e5a9af593730578e914c1dac1374b1e8d7f20644509138d40870f6c'
@@ -88,10 +102,12 @@ run_user() {
     "$BIN" --root "$ETC" --uid 1000 --euid 0 "$@" >>"$log" 2>&1
 }
 
-# A process that holds the slopuser lock until the release file appears (at most 60 s).
+# A process that holds the slopuser lock until the release file appears (at most four
+# times STEP_LIMIT, 60 s by default, so that it outlives the steps that wait for it).
 start_holder() {
     rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
-    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" \
+        $((STEP_LIMIT * 4)) <<'PY' &
 import fcntl
 import os
 import sys
@@ -100,7 +116,7 @@ import time
 lock = open(sys.argv[1], "a+")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[2], "w").close()
-deadline = time.monotonic() + 60
+deadline = time.monotonic() + int(sys.argv[4])
 while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
     time.sleep(0.05)
 PY
@@ -135,10 +151,10 @@ state_of() {
     awk '{ print $3 }' "/proc/$1/stat" 2>/dev/null
 }
 
-# wait_for_state PID LETTER: wait up to 20 s for the state letter in /proc/PID/stat.
+# wait_for_state PID LETTER: wait up to STOP_LIMIT seconds for the state letter in /proc/PID/stat.
 wait_for_state() {
     tries=0
-    while [ "$(state_of "$1")" != "$2" ] && [ "$tries" -lt 400 ]; do
+    while [ "$(state_of "$1")" != "$2" ] && [ "$tries" -lt $((STOP_LIMIT * 20)) ]; do
         sleep 0.05
         tries=$((tries + 1))
     done
@@ -499,7 +515,7 @@ if ! kill -STOP "$prompting" 2>/dev/null || ! wait_for_state "$prompting" T; the
     fail "the caller could not stop passwd at its first prompt (state $(state_of "$prompting"))"
 else
     if ! printf 'other\nother\n' |
-            SLOPUSER_TEST_LOCK_WAIT=5 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            SLOPUSER_TEST_LOCK_WAIT=5 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
                 locked >>"$log" 2>&1; then
         fail "a passwd stopped at its prompt blocked another password change"
     elif [ "$(hash_of locked)" = "!$LOCKED" ]; then
@@ -575,7 +591,7 @@ if ! start_holder; then
 else
     before=$(hash_of alice)
     printf 'rootset\nrootset\n' |
-        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
             alice >"$SCRATCH/busy.out" 2>&1
     status=$?
     stop_holder
@@ -600,7 +616,7 @@ else
         SLOPUSER_TEST_LOCK_WAIT=60 "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
             >>"$log" 2>"$SCRATCH/expiry.err" &
     racer=$!
-    if wait_for_text "$SCRATCH/expiry.err" 'New password: ' 15; then
+    if wait_for_text "$SCRATCH/expiry.err" 'New password: ' "$STEP_LIMIT"; then
         awk -F: 'BEGIN { OFS=":" } $1=="alice" { $8=19001 } {print}' \
             "$ETC/shadow" >"$ETC/shadow.new" && cat "$ETC/shadow.new" >"$ETC/shadow"
     else
@@ -651,7 +667,7 @@ fi
 # before we drain stderr, even though the first passwd is still in write(2).
 for cause in changed-hash attempt-reset; do
     reset_database
-    if ! python3 - "$BIN" "$ETC" "$cause" <<'PY'
+    if ! python3 - "$BIN" "$ETC" "$STEP_LIMIT" "$cause" <<'PY'
 import fcntl
 import os
 from pathlib import Path
@@ -660,7 +676,9 @@ import subprocess
 import sys
 import time
 
-binary, root, cause = sys.argv[1:]
+binary, root = sys.argv[1:3]
+step = int(sys.argv[3])
+cause = sys.argv[4]
 cmd = [binary, "--root", root, "--euid", "0", "--uid"]
 read_fd, write_fd = os.pipe()
 with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
@@ -670,7 +688,7 @@ with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
         child.stdin.flush()
         prompts = b""
         while not prompts.endswith(b"Retype new password: "):
-            if not select.select([read_fd], [], [], 30)[0]:
+            if not select.select([read_fd], [], [], step)[0]:
                 raise RuntimeError("missing final prompt")
             prompts += os.read(read_fd, 1024)
         shadow = Path(root, "shadow")
@@ -690,7 +708,7 @@ with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
         child.stdin.write(b"raced\n")
         child.stdin.flush()
         syscall = Path(f"/proc/{child.pid}/syscall")
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + step
         while syscall.read_text().split()[:2] != ["1", "0x2"]:  # x86_64 write(stderr)
             if child.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("passwd did not block writing stderr")
@@ -700,7 +718,7 @@ with subprocess.Popen(cmd + ["1000", "alice"], stdin=subprocess.PIPE,
         if cause == "attempt-reset":
             attempts.unlink()  # Restore valid state while stderr is still blocked.
         subprocess.run(cmd + ["0", "locked"], input=b"other\nother\n", check=True,
-                       env=dict(os.environ, SLOPUSER_TEST_LOCK_WAIT="1"), timeout=30,
+                       env=dict(os.environ, SLOPUSER_TEST_LOCK_WAIT="1"), timeout=step,
                        capture_output=True)
         os.close(write_fd)
         with os.fdopen(read_fd, "rb") as pipe:
@@ -788,7 +806,7 @@ if ! start_stopped_at staged:shadow secret stagedplain; then
 else
     before=$(hash_of alice)
     printf 'rootset\nrootset\n' |
-        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
             alice >"$SCRATCH/stopped.out" 2>&1
     status=$?
     cat "$SCRATCH/stopped.out" >>"$log"
@@ -868,7 +886,7 @@ else
     fi
     before=$(hash_of alice)
     printf 'rootset\nrootset\n' |
-        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" --uid 0 --euid 0 \
             alice >"$SCRATCH/renamed.out" 2>&1
     status=$?
     cat "$SCRATCH/renamed.out" >>"$log"
@@ -1190,6 +1208,7 @@ fi
     echo "when: $stamp"
     echo "root: $ETC"
     echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, expired/inactive account refusal with no state leak and root reset, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, stopped lock holder at the prompt (no lock, continue/kill), staged (timeout, no plaintext in temp, kill/continue cleanup), and renamed (timeout, new hash active, kill/continue, no temp), shared per-account attempt policy: parallel failures, cooldown schedule and bypass refusal, success reset, expiry/recovery, state and lock tampering (D-194)"
+    echo "timeout per password step: ${STEP_LIMIT}s, until the stop under the lock: ${STOP_LIMIT}s"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

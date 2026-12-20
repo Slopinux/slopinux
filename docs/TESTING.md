@@ -111,7 +111,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   360 s for `libc-test-debug` and 870 s for `libc-test-ubsan-debug`, derived by D-081's
   rule from the slow D-070 host's measured times (default 1-3 s, UBSan 1-2 s, debug
   79-86 s, UBSan-debug 213-216 s). `RUN_TIMEOUT=N` (command line or environment)
-  overrides every run; the script logs each build's limit. It also runs host-only modes for `exit`/`atexit` and
+  overrides every run; the script logs each build's limit. `slopcc-libc-test` runs the
+  same script on the slopcc build (D-145) with limits by the same rule:
+
+  | Build | Tag | Slowest run on the D-070 host | Limit per run |
+  |---|---|---|---|
+  | `libc-test` | `normal` | 3 s | 60 s |
+  | `libc-test-debug` | `debug` | 86 s | 360 s |
+  | `libc-test-ubsan` | `ubsan` | 2 s | 60 s |
+  | `libc-test-ubsan-debug` | `ubsan-debug` | 216 s | 870 s |
+  | slopcc's `libc-test` | `slopcc` | 29.3 s | 120 s |
+  | slopcc's `libc-test-debug` | `slopcc-debug` | 666.7 s | 2,670 s |
+
+  `make libc-test-limits` (`scripts/tests/libc-test-limits.sh`, part of `make check`) pins
+  the table: with a stand-in for `timeout` that only records its limit, every run of every
+  tag must get the tag's limit, with `RUN_TIMEOUT=77` 77 s, the log must name it, and
+  `RUN_TIMEOUT` values that are not positive integers must be refused.
+  `libc-test.sh` also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's
@@ -337,6 +353,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   two CPUs.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build, also
   with `QEMU_SMP=2`.
+- `make run-test-libc-slopcc`, `make run-test-libc-slopcc-debug` (Stage 8 #14i, D-145)
+  — the same inside QEMU for the libc-test built by slopcc, slopas, sloparc and slopld
+  (`make slopcc-libc`), default and debug allocator, also with `QEMU_SMP=2`.
+- `make run-test-slopcc`, `make run-test-slopinit-slopcc`, `make run-test-login-slopcc`,
+  `make run-test-slopnet-slopcc`, `make run-test-stage6-system-slopcc` (part of `make
+  run-tests`; Stage 8 #14j, D-149) — `run-test`, `run-test-slopinit`, `run-test-login`,
+  `run-test-slopnet` and `run-test-stage6-system` on images made by the same scripts from
+  the slopcc-built programs in `build/slop/bin`. They run after
+  every default-build suite of `make run-tests` (D-149 choice 11), so a slopcc failure
+  cannot hide a GCC result.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -721,16 +747,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   against the hand-checked `.ir`; their `-S` output must assemble), every refusal of
   `refused.cases` with its exact diagnostics (with `-S` and `--dump-ir`; a refusal
   creates no output file and leaves an existing one alone), the driver (default output
-  name and directory, `-o`, `-o -`, `-c` refused, the output equal to the input by any
+  name and directory, `-o`, `-o -`, the output equal to the input by any
   name, a `.S` file refused, unwritable output, a symbolic link, a write error part way through under
-  `RLIMIT_FSIZE`), the frame limit (found before anything reaches a pipe), the agent's
+  `RLIMIT_FSIZE`), `-c` (D-145 choice 2: the object equal to slopas's of the `-S` output,
+  the slopas of slopcc's own directory through a symbolic link, `PATH` and a relative name
+  with another slopas in reach, a missing, not executable, failing, killed and silent
+  slopas, each leaving an existing output as it was and no new file, `SIGCHLD` ignored, the
+  refusals), the frame limit (found before anything reaches a pipe), the agent's
   observable choices of D-140 ("choices"), the assembly of thread-local and atomic objects (D-200) and deterministic output, on both builds. `slopcc-codegen-fuzz` generates 10,000 programs (seed 14,
   `FUZZ_PROGRAMS`, `FUZZ_SEED`, `FUZZ_JOBS`) free of undefined behaviour by construction,
   100 per translation unit, builds them with slopcc and slopcc-ubsan (same text) and
   with GCC `-O2`, and requires the same output. `slopcc-codegen-sources` compiles every
   run of the `slopcc-diff` set but the `.S` files, and the four C sources of `NOT_BUILT`,
   with `slopcc -S` and its real options: each must compile
-  (same text from both builds, accepted by GNU `as`) or be refused with "not supported
+  (same text from both builds, accepted by GNU `as`, and `slopcc -c` giving byte for byte
+  the object slopas makes of it) or be refused with "not supported
   yet" only; the refusals are counted by reason. Since 14e (D-143, docs/slopcc/README.md
   §13) the run tests include `float`, `floatabi` (with `floatabi.gcc.c.in`: floating
   arguments and results in both directions), `floatinit` and `libcfloat` (sloplibc's
@@ -757,6 +788,239 @@ never end up in a runtime image, and the ELF audit enforces that.
   keeps), random decimal and hexadecimal constants of every range, constant expressions
   of every operator, conversion and floating builtin — compiles them with `slopcc -S` and
   GNU `as` and with `gcc -c`, and requires every object's bytes to be equal.
+- `make slopcc-abi-matrix` and `make slopcc-libc-math` (both part of `make check`;
+  Stage 8 #14f, D-144, docs/slopcc/README.md §14). `slopcc-abi-matrix`
+  (`tests/slopcc/abi_matrix.py`) generates two translation units of calls covering
+  every argument and result class of the System V x86-64 ABI, by value and through
+  `...` (every scalar type and 164 structures and unions chosen to reach each
+  classification rule, among them INTEGER merged with X87 and X87UP and packed
+  structures nested in other types, alone, after the integer and the vector registers are used up,
+  and in random signatures of up to 16 arguments), each signature called in both
+  directions, every argument and result member checked at run time (of a union, the
+  member that covers every byte but a `long double`'s padding); the pair is linked
+  with A by slopcc and B by GCC, the reverse, both by GCC and both by slopcc, and every
+  build must run every call without a mismatch. `slopcc-libc-math`
+  (`tests/slopcc/libc_math.py`, 14e's second acceptance test) compiles sloplibc's
+  maths and number formatting (`sloplibc/src/math*.c`, `intmath.c`, `printf.c`,
+  `printf-float.c`) with slopcc into a copy of `libsloplibc.a`, links libc-test
+  against it (once with libc-test's own objects from GCC, once with its float, math,
+  mtrans and printf parts also compiled by slopcc) and requires the default run of
+  `scripts/tests/libc-test.sh` to pass (status 0, no standard error, the exact
+  standard output). `slopcc-codegen-test` refuses a narrow register operand used as
+  an `__asm__` address register (the owners' decision of 2026-12-13) and checks the
+  accepted neighbours. The run tests gain `int128` (with `switch` on `__int128` and a
+  zero divisor faulting in a child process), `gnubuiltins` (with every constant copy
+  size from 0 to 17 at odd alignments), `variadic`, `structval` and `asm`, and
+  `slopcc-codegen-fuzz` an ABI section per program (structures by value, variadic
+  calls, `__int128`). For the thread features (D-200) the run tests gain `atomics` (every
+  `__atomic_*` builtin, width and accepted order, then four contending threads, two of them
+  in GCC's code), `threadabi` (thread-local and atomic objects in calls, builtins and
+  `__asm__`, and `__asm__` outside functions) and `trap`; `slopcc-codegen-test` the exact
+  instruction of every builtin, width and order; and the fuzzer an atomic section per
+  program. A missing `lock` before `cmpxchg` shows only in the instruction check when the
+  x86-64 code is emulated. Locally on the arm64 Mac,
+  libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
+  slopcc builds give exactly the GCC build's output.
+- `make slopas-test`, `make slopas-diff`, `make slopas-fuzz` (all part of `make check`;
+  Stage 8 #14g, D-142, docs/slopcc/README.md §11) — the assembler `slopas`.
+  `slopas-test` runs, on `slopas` and `slopas-ubsan`, the instructions of
+  `tests/slopcc/as/encode.txt` against their exact bytes (written from the Intel and AMD
+  manuals), the whole objects of `tests/slopcc/as/obj/*.s` against hand-checked dumps,
+  the diagnostics of `tests/slopcc/as/err/*.s` with exact text and line, every row of
+  the instruction table with the bytes and `.note.gnu.property` bits GNU `as` gave once
+  (`tests/slopcc/as/rows.txt`, written by `tests/slopcc/slopas_rows_gen.py` after a
+  table change), generated limit cases, bounds on the time of relaxing chains of
+  jumps and of switching among many sections (as ratios of two runs), inputs inside
+  the limits that must not reach the memory limit, operands with a 60,000-byte name,
+  lines of any length up to the 64 MiB input limit (long names compared with GNU's
+  object, 1 MiB lines of every kind, one line that is the whole input),
+  the option parser and the output file rules (`-o` naming the input, what a failed
+  run leaves, modes under three umasks); `SLOPAS_TEST_GAS=1` also checks every
+  encoding and object against GNU `as`. The output of code generator branches (14k) that are not merged
+  yet is checked by hand: every assembly their suites write (an `AS` wrapper keeps
+  a copy) through slopas and GNU `as`, refused lines blanked and retried so that one
+  refusal does not hide the next (docs/slopcc/README.md §11, handoff). `slopas-diff` assembles `gcc -S` of every compile command of
+  the build (the runs of `slopcc-diff`) and sloplibc's `.S` files (through
+  `slopcc -E -P`) with GNU `as` and with `slopas` and compares the objects
+  (`tests/slopcc/as_elf.py`: headers, sections, contents, symbols and relocations in
+  order; not file offsets and string-table layout); the code generator's run-test
+  programs (`tests/slopcc/run/`, through `slopcc -S`) are included. `slopas-fuzz` compares 10,000
+  grammar-directed programs built from the instruction table with GNU `as` (every table
+  row and addressing form must be used), then runs `slopas-fuzz` (UBSan traps, slopas
+  in-process, 64 MiB arena) on 12,000 generated, mutated and garbage inputs: success
+  exactly when no error was reported, a well-formed ELF object, every diagnostic
+  located, their number equal to the error count, 20 s per input, a repeat every 97th
+  input and every 40th through the real binary; a hang fails by `timeout`.
+- `make slopld-test`, `make slopld-diff`, `make sloparc-test`, `make slopld-fuzz` (all
+  part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §12) — the static
+  linker `slopld` and the archiver `sloparc`. `slopld-test` runs the hand-written cases
+  of `tests/slopcc/ld/*.cases` (objects from GNU `as` and `$(CC)`, C test data named
+  `NAME.c.in`) against exact expected results (diagnostics, or headers, symbols, values
+  and the whole map), checks every successful link with the ELF audit, the psABI
+  relocation model and a second link, runs the linked programs that only compute and
+  exit next to the same link made by GNU ld (a case's result must not depend on an
+  address, since the two layouts differ; without running, GNU ld must also have linked
+  the same archive members and defined the same global symbols, and the same `PT_TLS` and
+  thread-local offsets; a GNU-linked program
+  that cannot run here, under Rosetta one whose writable segment holds only `.bss`, is
+  a counted `SKIP` naming the case, and only CI compares that run; as root the
+  unreadable-input case is a counted `SKIP` for both tools, 846 checks and 2 skipped
+  instead of 848), and adds generated malformed objects and
+  archives (`tests/slopcc/elfwrite.py`), command-line, file and limit cases (among them
+  output or map naming an input or each other, a write failing under a file-size limit,
+  and a time bound on archive rescans); all on
+  `slopld` and `slopld-ubsan`, which must agree byte for byte. `slopld-diff` links every
+  C program of the build (from `make -n -B` of every audit stamp, at least `MIN_LINKS`)
+  with GNU ld and with slopld: both audited, the same archive members, input sections and
+  symbols, every byte checked against the relocation model for each output's layout,
+  and harmless programs run from both binaries with the same output and status (under
+  Rosetta a GNU-linked binary with a `.bss`-only segment does not start and is a counted
+  `SKIP` line naming the run; only CI compares it). `sloparc-test` makes the build's archives again with sloparc and
+  requires the bytes of `ar rcsD`, reads hand-made archives back with `ar t`, `nm -s`,
+  GNU ld and slopld, checks determinism and every diagnostic, on `sloparc` and
+  `sloparc-ubsan`. `slopld-fuzz` runs `build/bin/slopld-fuzz` (UBSan traps, slopld's and
+  sloparc's code in-process): an interface check that `ar_parse` reads nothing past the
+  size it is given, then 12,000 generated, damaged, mutated-seed and garbage
+  objects and archives, no crash, trap or hang (`timeout 900`), success exactly without
+  errors, every accepted output a well-formed static executable, archives read back;
+  `tests/slopcc/ld_fuzz_check.py` checks 400 saved accepted links with the relocation
+  model, `readelf` and the ELF audit (the seed is fixed: the same 400 links every run, a
+  regression corpus).
+- `make slopcc-libc`, `make slopcc-build-check-test`, `make slopcc-libc-test`,
+  `make slopcc-libc-compare`, `make slopcc-libc-compare-test` (all part of `make check`;
+  Stage 8 #14i, D-145, docs/slopcc/README.md §15) — sloplibc and libc-test built by
+  slopcc's tools alone. `slopcc-libc` has `scripts/slopcc-build.py` run
+  `scripts/slopcc-libc.mk` (`slopcc -S` or `slopcc -E -P`, `slopas`, `sloparc`,
+  `slopld`) into `build/slop/` with `env -i`, a `PATH` of `mkdir` and the four tools
+  only, every command recorded by `SHELL=scripts/slopcc-record.sh`; it then fails if
+  a file below the source directories (`SLOPB_SOURCE_DIRS`) or a tool changed during
+  the build, if that `PATH` finds a compiler,
+  preprocessor, assembler, linker or archiver name (D-145 choice 5), if a recorded
+  command is not one of six fixed forms (read as shell words, no shell syntax, outputs
+  below `build/slop/`, inputs made by earlier commands), or if any file below
+  `build/slop/` differs from what the driver's own replay of the recorded commands
+  makes in a fresh directory, from a copy of the source directories alone, so that a
+  read anywhere else fails (an extra or missing file fails too); the ELF audit of
+  the two programs runs outside. Every later use first runs `slopcc-build.py verify`
+  against the hashes in `build/slop/.built`. `slopcc-build-check-test`
+  (`tests/slopcc/slopcc_build_check_test.py`) runs 52 small builds of
+  `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
+  below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
+  `.S`): the honest ones must pass, every
+  attempt to beat the check (among them each of PR #212's review) must fail with the
+  message meant for it, and each test checks the attempt really ran.
+  `slopcc-libc-test` runs `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming
+  the two slopcc-built programs (every run the GCC builds get).
+  `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
+  every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
+  object) and compares each object with the GCC build's: global symbols and their
+  kinds, undefined symbols (the one `memset` call GCC adds is listed in `GCC_CALLS`), the
+  sizes of global and block-scope static objects, thread-local ones included,
+  file-scope statics by section kind and size, the initial contents of named objects
+  (`.bss` as zeros, over both sides' names) with relocation targets resolved,
+  local functions each accounted for; the archives' members and per-member indexes;
+  the programs' linked members and global symbols (README §15 lists what is not
+  compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
+  runs it on 23 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
+  difference each and requires a FAIL naming it (and no traceback).
+  `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
+  twice from clean directories and compares `start.o`, both libraries, both programs
+  and both initramfs images byte for byte; it is apart from `repro-check` and these
+  targets are the last of `make check`, so that a failure of the slopcc build stops no
+  default-build target (D-145 choice 13). The `slopld` form takes `--wrap=NAME`
+  (a C identifier) between `-Map=FILE.map` and `-o` only; 12 of the 48 cases cover it.
+  Since Stage 8 #14j (D-149, docs/slopcc/README.md §17) the same build, check,
+  comparison and `slopcc-libc-repro` cover every other C component and the components'
+  C test programs, but not `malloc-debug`, `malloc-test`, `sandbox-probe`, the C parts of
+  the Rust tests and the four tools, which GCC alone builds (D-149 choice 15;
+  `slopsh-fault-test` with the `--wrap` form; `slopcc-libc-repro` also the five slopcc
+  component images, so it needs `fakeroot`; rules in
+  `scripts/slopcc-libc.mk`; the ELF audits and, for `slopuser`, `login` and `passwd`,
+  `scripts/check-no-test-hooks.sh` run outside the restricted build, D-149 choice 7).
+  14j's negative cases: `slopcc-build-check-test` has 56 with 14i's 52 (a GCC object linked into a
+  program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
+  copied into the tree), `slopcc-libc-compare-test` 37 with 14i's 23 (a test program
+  copied into `bin/`; one for each of the comparison's named GCC `-O2` lists, built from
+  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
+  `FOLDED_GLOBAL`, whose statics only in slopcc's object the initial-contents check
+  leaves out and counts apart, D-149 choice 8: a listed static passes, counted apart,
+  and must fail as an unlisted one on GCC's side only, in another object, of another
+  section kind or size, on both sides, on GCC's side only or missing). Since the merge
+  of 14i's source directories, `SLOPB_SOURCE_DIRS` names every directory the components'
+  recorded commands read (D-149 choice 10).
+- `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
+  Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
+  default suite and the first slopcc suite. No slopcc suite may precede a
+  default-build suite (all seven, 14i's `run-test-libc-slopcc` and `-debug` included;
+  D-149 choice 11).
+- `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
+  database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
+  `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` that is empty or that no target reachable
+  from its prerequisites makes. It catches an image variable defined with `:=` below
+  the rule that lists it as a prerequisite (make expands prerequisites when it reads a
+  rule), which a tree with the image already built hides. The same read also fails on
+  any `warning:` make prints while reading the makefiles (such as "overriding recipe
+  for target", which two rules giving the slopcc build's account-tool audit stamps a
+  recipe caused after a merge) and on an `.audit-*` stamp listed with a `%` (a pattern
+  rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` would
+  try to build); it failed on both trees before their fixes (D-149). Last, every QEMU suite
+  of the slopcc build must boot like the default suite of the same name without `-slopcc`
+  (`run-test-libc-slopcc-debug`: like `run-test-libc`): same script, same variables and
+  values (banner, failure patterns, processors), except the image, `LABEL`, `RUN_TARGET` and
+  the deadlines that D-081's rule sets apart. Those stand in one table, `TWIN_DEADLINES`,
+  with the value of both builds, and the defaults behind them (60 s, 25 s) are checked
+  too. Before its fix it reported `run-test-slopinit-slopcc`, which had no
+  `UNEXPECTED_PATTERN`; five mutants (a variable gone, another value, another script, a
+  variable only the twin has) fail, and so do ten of the deadlines (a slopcc deadline back
+  at GCC's value or gone, a deadline or default of GCC's build changed, a longer deadline
+  for a suite the table does not name).
+- `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
+  minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
+  2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
+  and `obj/` are links into `build/slop/`, so the suites' own files stay out of the
+  checked tree), one target each:
+  `slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
+  `slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
+  `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
+  `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
+  `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
+  `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
+  runs `slopcc-build.py verify`; `slopsh-test-slopcc` runs alone after the others, as in
+  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (Makefile) and printed
+  as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
+  `test_eval_and_dot_nesting_with_a_small_stack` and
+  `test_nesting_limits_with_a_small_stack` (a 1 MiB stack; they move to the `-O1` build
+  in 14l, D-149 open question A). `slopcrypto-test-slopcc` runs the branch audit of
+  `slopcrypto-test-run` with a list of its own,
+  `scripts/tests/slopcrypto-branches-slopcc.txt` (`SLOPCRYPTO_BRANCH_LIST`): for each
+  function the number of conditional jumps, their instructions and their reviewed
+  conditions. It is a review of the jumps in today's output, not a statement about timing
+  (D-149 choice 4). Six suites have longer time limits than on GCC's builds, because
+  slopcc's code is not optimised (D-081's rule on the D-070 host, per build as in D-191;
+  D-149 question C). `NAME=N` (command line or environment) overrides each:
+
+  | Limit | GCC's builds | Slowest on the D-070 host with slopcc | slopcc's build |
+  |---|---|---|---|
+  | `JOURNAL_FUZZ_TIMEOUT` (one run) | 90 s | 142.6 s | 600 s |
+  | `SLOPCRYPTO_TEST_TIMEOUT` (one run) | 120 s | 296.9 s | 1,200 s |
+  | `SLOPUSER_TEST_STEP_LIMIT` (one password hash) | 15 s | 81.6 s | 330 s |
+  | `PASSWD_TEST_STEP_LIMIT` (one password hash) | 15 s | 81.7 s | 330 s |
+  | `PASSWD_TEST_STOP_LIMIT` (two, until `passwd` stops under the lock) | 20 s | 125.8 s | 505 s |
+  | `SLOPLOG_TEST_POLL_LIMIT` (a poll for a record) | 10 s | 4.0 s | 20 s |
+  | `SLOPLOG_TEST_QUERY_LIMIT` (one `sloplog`) | 5 s | 1.32 s | 10 s |
+  | `SLOPSH_TEST_RUN_LIMIT` (one run of the shell) | 5 s | 3.73 s | 15 s |
+
+- `make component-limits-test` (part of `make check`; Stage 8 #14j) — pins that table. From
+  make's database: each `*-slopcc` target passes its limits, with the override, and no
+  target of GCC's builds passes one. Then each script runs with stand-ins for `timeout`,
+  `sleep`, `python3` and the programs that only write down what they are given: with its
+  defaults and with other limits, every limited step must get the right one (the two
+  suites in Python are loaded, not run, and their limited functions called). A limit of
+  `0`, `-5`, `1.5` or `abc` is refused (not checked for the older `JOURNAL_FUZZ_TIMEOUT`).
+  Against the scripts and the Makefile before the change 46 of its 74 checks fail. The
+  stand-in for `python3` starts late on purpose and the one for `sleep` waits for it: the
+  first version counted the polls of a loop that waits for a stand-in to start when there
+  were more than 50, which happened only on CI's loaded runners.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -1626,7 +1890,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (thirty-four: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-one: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
@@ -1635,8 +1899,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
-  if any suite fails.
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
+  UBSan images, and last the slopcc build's seven: `run-test-libc-slopcc`,
+  `run-test-libc-slopcc-debug` and 14j's five below, so that their failure hides no
+  default-build suite, D-145 choice 13, D-149 choice 11). The default suites can run in parallel (D-189).
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -1910,6 +2176,23 @@ never end up in a runtime image, and the ELF audit enforces that.
     deadline; release 2 is published during the boot when the guest asks): the Mac
     under TCG in the dev container, 11 s and 12 s (2026-12-07) → 4 x 12 = 48 → 60, the
     minimum. No x86_64 TCG run yet; a slower one raises it by the rule.
+  - The suites of the slopcc build (Stage 8 #14j, D-149 question C), whose programs are not
+    optimised, by their own measurements: the Mac under TCG in the dev container,
+    2026-12-20, one suite at a time (docs/slopcc/README.md §17 has every time). The
+    default build's suites keep the values above.
+
+    | Suite | Governing time | 4 x | Deadline |
+    |---|---|---|---|
+    | `run-test-slopcc`, `run-test-slopnet-slopcc` | 6 s, 14 s | 24, 56 | 60 s |
+    | `run-test-libc-slopcc` | 19 s | 76 | 90 s |
+    | `run-test-slopinit-slopcc` | 34 s | 136 | 150 s |
+    | `run-test-libc-slopcc-debug` | 214 s | 856 | 870 s |
+    | `run-test-login-slopcc`, whole run | 868.74 s | 3,475 | 3,480 s |
+    | `run-test-stage6-system-slopcc`, per boot | 492.35 s (boot 2) | 1,969.4 | 1,980 s |
+    | per PBKDF2 step of these two | 89.58 s | 358.3 | 360 s |
+
+    No x86_64 TCG run yet; a slower one raises them by the rule. The cost of a hang is up
+    to 58 minutes in the console login and 33 in a Stage 6 boot, of the CI job's 120.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -3886,7 +4169,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149) runs four parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
@@ -3901,6 +4184,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it, each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `build/slop-run/reports/` and `logs/`) |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The

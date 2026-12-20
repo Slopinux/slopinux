@@ -146,9 +146,6 @@ struct tag {
     unsigned nindex;
     uint64_t size;
     uint64_t align;
-    /* code generation (cgen.c cg_auto_object): 0 not looked at yet, 1 no __int128
-     * member or element at any depth, 2 an __int128 one */
-    unsigned char cg_holds;
     struct member_ref *index; /* members by name, those of anonymous members included */
     struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
     int64_t enext;            /* the value it gets without `= value`, */
@@ -221,6 +218,7 @@ struct decl {
     unsigned char tentative;  /* a tentative definition (C17 6.9.2) */
     unsigned char analysed;
     unsigned char bitfield;   /* member: a bit-field (also zero-width) */
+    unsigned char bpacked;    /* bit-field: placed as a packed one */
     unsigned char adjusted;   /* parameter: array and function types adjusted */
     unsigned char evaluated;  /* enumerator: `value` holds its value */
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */

@@ -26,6 +26,16 @@ report="$REPORTS/slopuser-$stamp.txt"
 log="$LOGS/slopuser-$stamp.log"
 failures=0
 
+# The limit of one step that computes a password hash or waits for the lock, in seconds
+# (D-081). The slopcc build's target passes its own: its code is not optimised (Stage 8
+# #14j, D-149).
+STEP_LIMIT=${SLOPUSER_TEST_STEP_LIMIT:-15}
+case "$STEP_LIMIT" in
+    *[!0-9]* | 0*)
+        echo "slopuser-test: SLOPUSER_TEST_STEP_LIMIT='$STEP_LIMIT': expected a positive integer" >&2
+        exit 2 ;;
+esac
+
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
 
@@ -43,10 +53,12 @@ printf 'root:!:19000:0:99999:7:::\n' >"$ETC/shadow"
 chmod 0644 "$ETC/passwd" "$ETC/group"
 chmod 0600 "$ETC/shadow"
 
-# A process that holds the slopuser lock until the release file appears (at most 60 s).
+# A process that holds the slopuser lock until the release file appears (at most four
+# times STEP_LIMIT, 60 s by default, so that it outlives the steps that wait for it).
 start_holder() {
     rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
-    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" \
+        $((STEP_LIMIT * 4)) <<'PY' &
 import fcntl
 import os
 import sys
@@ -55,7 +67,7 @@ import time
 lock = open(sys.argv[1], "a+")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[2], "w").close()
-deadline = time.monotonic() + 60
+deadline = time.monotonic() + int(sys.argv[4])
 while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
     time.sleep(0.05)
 PY
@@ -313,7 +325,7 @@ fi
 if ! start_holder; then
     fail "the lock-holder process did not start"
 else
-    SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" groupadd busyprobe 710 \
+    SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" groupadd busyprobe 710 \
         >"$SCRATCH/busy.out" 2>&1
     status=$?
     cat "$SCRATCH/busy.out" >>"$log"
@@ -328,7 +340,7 @@ else
         fail "groupadd wrote the group file without the lock"
     fi
     printf 'secret\nsecret\n' |
-        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" passwd alice \
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout "$STEP_LIMIT" "$BIN" --root "$ETC" passwd alice \
             >"$SCRATCH/busy.out" 2>&1
     status=$?
     cat "$SCRATCH/busy.out" >>"$log"
@@ -881,6 +893,7 @@ fi
     echo "when: $stamp"
     echo "root: $ETC"
     echo "checks: accounts, groups, locks, password hashes, crash-safe edits, lock waits, attempt-state reset and tamper refusal (D-194)"
+    echo "timeout per password step: ${STEP_LIMIT}s"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
