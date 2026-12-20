@@ -2,6 +2,22 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #385: -O1 tests cover atomic exchange and compare-exchange operands used later
+(branch `fix/385-atomic-exchange-test`, 2026-12-20, OpenCode agent/DeepSeek V4.1 Flash
+1214).** `tests/slopcc/run/atomics.c.in` gains run cases at 1, 2, 4 and 8 bytes in which
+`__atomic_exchange_n`'s operand and `__atomic_compare_exchange_n`'s desired value are
+used after the access (the compare-exchange on both outcomes); `atomics.out`'s final
+`checks` rises from 6526 to 6538. With a temporary fault in `slopcc/x86.c`
+`read_modify_write()` exchanging straight from the operand's register, the new `-O1`
+cases failed on all four widths (`failed=4`); an analogous temporary clobber of the
+compare-exchange desired register failed 8 checks (`failed=8`). Both faults were
+reverted (`slopcc/x86.c` unchanged) and the suites passed again. *PASS here:*
+`make -j2 slopcc-opt-test` (1,395 checks, 31 case programs, 93 kept sources, 1,800
+atomic accesses), `make -j2 slopcc-run-test` (31 programs, 490 checks, selftest),
+`SLOPCC_OPT=-O1 make -j2 slopcc-run-test` (31 programs, 490 checks, selftest).
+*Not run locally:* the full `make check`, the full `make run-tests` and
+`slopcc-opt-suites`, QEMU, and other suites (no production code changed).
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
