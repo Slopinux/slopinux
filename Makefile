@@ -4116,7 +4116,7 @@ slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
 # The whole chain inside Slopinux: the starting package in a test repository, spam build
 # makes slopcc from source, slopcc is published there, and a second recipe builds slophello
 # with it, which is installed and run; both results byte for byte those of slopcc-packages.
-# Deadline: D-081's rule over the measured TCG run (TESTING.md): 4 x 75 s -> 300 s.
+# Deadline: D-081's rule over the slowest measured TCG run (TESTING.md): 4 x 88 s -> 360 s.
 .PHONY: slopcc-package-initramfs run-test-slopcc-package
 SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
 $(SLOPCC_PACKAGE_INITRAMFS): $(SLOPCC_PACKAGES)/SHA256SUMS $(BUILD)/.audit-spam-build-selftest \
@@ -4126,7 +4126,7 @@ $(SLOPCC_PACKAGE_INITRAMFS): $(SLOPCC_PACKAGES)/SHA256SUMS $(BUILD)/.audit-spam-
 slopcc-package-initramfs: $(SLOPCC_PACKAGE_INITRAMFS)
 run-test-slopcc-package: $(SLOPCC_PACKAGE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_PACKAGE_INITRAMFS)" \
-	    TIMEOUT="$(call qemu_timeout,300)" LABEL="QEMU boot (slopcc package)" \
+	    TIMEOUT="$(call qemu_timeout,360)" LABEL="QEMU boot (slopcc package)" \
 	    BANNER="spam-build-selftest: PASS (" scripts/run-qemu.sh test
 
 # The comparison of slopcc-selfhost against planted differences in copies of the -O0
