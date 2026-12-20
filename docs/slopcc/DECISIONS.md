@@ -2411,12 +2411,13 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
      slopcc build replaces GCC's; (b) a second, reviewed table for the slopcc build;
      (c) the audit for the GCC build only; (d) wait for 14l; (e) a branch-free 128-bit
      shift in the code generator (a 14f change).
-  5. **The QEMU suites keep the GCC suites' deadlines.** They boot images made by the
+  5. **The QEMU suites are the GCC suites on other images.** They boot images made by the
      GCC build's image scripts from `build/slop/bin`: `run-test-slopcc` (as
-     `run-test`), `run-test-slopinit-slopcc` (120 s), `run-test-login-slopcc` (360 s),
-     `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` (180 s). The managing
-     agent ruled that deadlines stay. Alternatives: (a) as now; (b) longer deadlines for
-     the slopcc builds. `run-test-images-test` compares each suite's boot command with its
+     `run-test`), `run-test-slopinit-slopcc`, `run-test-login-slopcc`,
+     `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc`. At first they kept the
+     GCC suites' deadlines, by the managing agent's ruling; since 2026-12-20 five of the
+     seven slopcc suites have their own by D-081's rule (question C).
+     `run-test-images-test` compares each suite's boot command with its
      default twin's (2026-12-20): `run-test-slopinit-slopcc` had missed the
      `UNEXPECTED_PATTERN` that `main` gave the twin.
   6. **`journal-fuzz-debug`'s 90-second limit stays.** The first version of 14j saw
@@ -2650,9 +2651,32 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
     CI; their steps break the rule in the VM. Every other limited step of the slopcc
     build's host suites holds it there. **Cost:** a hang in one of these steps is reported
     after up to 20 minutes instead of 2, inside the job's 120 minutes. 14l's `-O1` build
-    should be followed by a new measurement. **Not changed:** the deadlines of the slopcc
-    build's QEMU suites; three of them already break the rule on CI's KVM times (README
-    §17).
+    should be followed by a new measurement.
+
+    *The QEMU suites, the same day:* D-081 is the rule for QEMU deadlines, so the slopcc
+    images get theirs from TCG runs on the D-070 host (README §17 has every time). GCC's
+    images keep their deadlines, and so do `run-test-slopcc` (6 s) and
+    `run-test-slopnet-slopcc` (14 s) with 60 s:
+
+    | Suite | GCC's build, unchanged | Slowest | 4 x | slopcc's build |
+    |---|---|---|---|---|
+    | `run-test-libc-slopcc`, the boot | 60 s | 19 s | 76 | 90 s |
+    | `run-test-slopinit-slopcc`, the boot | 120 s | 34 s | 136 | 150 s |
+    | `run-test-libc-slopcc-debug`, the boot | 60 s | 214 s | 856 | 870 s |
+    | `run-test-login-slopcc`, the whole run | 360 s | 868.74 s | 3,475 | 3,480 s |
+    | `run-test-stage6-system-slopcc`, each boot | 180 s | 492.35 s | 1,969.4 | 1,980 s |
+    | a password step of these two | 25 s | 89.58 s | 358.3 | 360 s |
+
+    `run-test-images-test` names both builds' values and fails if either changes alone.
+    **Cost:** a hang in the console login is reported after up to 58 minutes, in a Stage 6
+    boot after 33, in a password step after 6; one of them fits in the job's 120 minutes.
+
+    **Known limitation, not observed:** `passwd-test` requires a wrong password to take at
+    least 1.4 s longer than a right one, which shows `passwd`'s 2 s delay, so the two
+    hashes it compares may differ by 0.6 s at most. One hash took 4.7 and 13.6 s on two CI
+    runners and 56 to 81 s in the D-070 VM with slopcc's code; there a spread of 0.6 s
+    between two hashes is possible, and the check could fail without a defect. No run has
+    failed on it. The test is unchanged.
 - **Why:** extending 14i's build keeps one mechanism and one check for "built with
   slopcc alone"; reusing the suites unchanged is the only way the result means "the
   suite passes"; keeping the long runs out of `make check` follows the limit the

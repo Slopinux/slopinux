@@ -359,8 +359,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-slopcc`, `make run-test-slopinit-slopcc`, `make run-test-login-slopcc`,
   `make run-test-slopnet-slopcc`, `make run-test-stage6-system-slopcc` (part of `make
   run-tests`; Stage 8 #14j, D-149) — `run-test`, `run-test-slopinit`, `run-test-login`,
-  `run-test-slopnet` and `run-test-stage6-system` with the same deadlines on images made
-  by the same scripts from the slopcc-built programs in `build/slop/bin`. They run after
+  `run-test-slopnet` and `run-test-stage6-system` on images made by the same scripts from
+  the slopcc-built programs in `build/slop/bin`. They run after
   every default-build suite of `make run-tests` (D-149 choice 11), so a slopcc failure
   cannot hide a GCC result.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
@@ -948,10 +948,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   try to build); it failed on both trees before their fixes (D-149). Last, every QEMU suite
   of the slopcc build must boot like the default suite of the same name without `-slopcc`
   (`run-test-libc-slopcc-debug`: like `run-test-libc`): same script, same variables and
-  values (time limit, banner, failure patterns, processors), except the image, `LABEL` and
-  `RUN_TARGET`. Before its fix it reported `run-test-slopinit-slopcc`, which had no
+  values (banner, failure patterns, processors), except the image, `LABEL`, `RUN_TARGET` and
+  the deadlines that D-081's rule sets apart. Those stand in one table, `TWIN_DEADLINES`,
+  with the value of both builds, and the defaults behind them (60 s, 25 s) are checked
+  too. Before its fix it reported `run-test-slopinit-slopcc`, which had no
   `UNEXPECTED_PATTERN`; five mutants (a variable gone, another value, another script, a
-  variable only the twin has) fail.
+  variable only the twin has) fail, and so do ten of the deadlines (a slopcc deadline back
+  at GCC's value or gone, a deadline or default of GCC's build changed, a longer deadline
+  for a suite the table does not name).
 - `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
   minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
@@ -995,7 +999,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   defaults and with other limits, every limited step must get the right one (the two
   suites in Python are loaded, not run, and their limited functions called). A limit of
   `0`, `-5`, `1.5` or `abc` is refused (not checked for the older `JOURNAL_FUZZ_TIMEOUT`).
-  Against the scripts and the Makefile before the change 46 of its 74 checks fail.
+  Against the scripts and the Makefile before the change 46 of its 74 checks fail. The
+  stand-in for `python3` starts late on purpose and the one for `sleep` waits for it: the
+  first version counted the polls of a loop that waits for a stand-in to start when there
+  were more than 50, which happened only on CI's loaded runners.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
@@ -2119,6 +2126,23 @@ never end up in a runtime image, and the ELF audit enforces that.
     deadline; release 2 is published during the boot when the guest asks): the Mac
     under TCG in the dev container, 11 s and 12 s (2026-12-07) → 4 x 12 = 48 → 60, the
     minimum. No x86_64 TCG run yet; a slower one raises it by the rule.
+  - The suites of the slopcc build (Stage 8 #14j, D-149 question C), whose programs are not
+    optimised, by their own measurements: the Mac under TCG in the dev container,
+    2026-12-20, one suite at a time (docs/slopcc/README.md §17 has every time). The
+    default build's suites keep the values above.
+
+    | Suite | Governing time | 4 x | Deadline |
+    |---|---|---|---|
+    | `run-test-slopcc`, `run-test-slopnet-slopcc` | 6 s, 14 s | 24, 56 | 60 s |
+    | `run-test-libc-slopcc` | 19 s | 76 | 90 s |
+    | `run-test-slopinit-slopcc` | 34 s | 136 | 150 s |
+    | `run-test-libc-slopcc-debug` | 214 s | 856 | 870 s |
+    | `run-test-login-slopcc`, whole run | 868.74 s | 3,475 | 3,480 s |
+    | `run-test-stage6-system-slopcc`, per boot | 492.35 s (boot 2) | 1,969.4 | 1,980 s |
+    | per PBKDF2 step of these two | 89.58 s | 358.3 | 360 s |
+
+    No x86_64 TCG run yet; a slower one raises them by the rule. The cost of a hang is up
+    to 58 minutes in the console login and 33 in a Stage 6 boot, of the CI job's 120.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements

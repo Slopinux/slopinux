@@ -4982,7 +4982,7 @@ Building them was not tried, so none is left out because a tool refused it. slop
 | `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
 | `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
 | `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 38 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
-| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%`; and every slopcc QEMU suite boots with the same command and variables as its default twin, but for the image, the label and the console tests' interactive target | `make check` |
+| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%`; and every slopcc QEMU suite boots with the same command and variables as its default twin, but for the image, the label, the console tests' interactive target and the deadlines that its table `TWIN_DEADLINES` gives for both | `make check` |
 | `run-tests-order-test` | no slopcc QEMU suite runs before the last default-build suite of `run-tests` (all seven, 14i's two libc-test boots included) | `make check` |
 
 The host suites, one target each (`make slopcc-components-test` runs them all):
@@ -5163,28 +5163,46 @@ limit:
 
 The other suites have no limit of their own.
 
-**Open: the QEMU suites' deadlines, not changed here.** Three of the seven slopcc boots
-have times on CI's KVM (run 50563283125, a fast path that D-081 does not even count) that
-already break the rule:
+**The QEMU suites' deadlines (2026-12-20).** The same rule, measured as D-081 says: QEMU
+with TCG (`QEMU_ACCEL=tcg`) in the dev container on the D-070 host, one suite at a time,
+every deadline raised so that nothing is cut short, one run of each suite and a second of
+`run-test-slopnet-slopcc` and `run-test-stage6-system-slopcc`. All passed. An image of the
+slopcc build keeps the default twin's deadline where 4 times its slowest time fits in it:
 
-| Suite | Interval | CI, KVM | 4 x | Deadline |
-|---|---|---|---|---|
-| `run-test-libc-slopcc-debug` | the boot | 32 s | 128 | 60 s |
-| `run-test-login-slopcc` | a password step (failed login) | 17.6 s | 70.5 | 25 s |
-| `run-test-login-slopcc` | the whole run | 178.3 s | 713 | 360 s |
-| `run-test-stage6-system-slopcc` | a password step (root's login) | 18.8 s | 75.3 | 25 s |
-| `run-test-stage6-system-slopcc` | boot 2 | 92.2 s | 369 | 180 s |
+| Suite | What the deadline bounds | GCC's build | Slowest, TCG | 4 x | slopcc's build |
+|---|---|---|---|---|---|
+| `run-test-slopcc` | the boot | 60 s | 6 s | 24 | 60 s |
+| `run-test-slopnet-slopcc` | the boot | 60 s | 14, 14 s | 56 | 60 s |
+| `run-test-libc-slopcc` | the boot | 60 s | 19 s | 76 | **90 s** |
+| `run-test-slopinit-slopcc` | the boot | 120 s | 34 s | 136 | **150 s** |
+| `run-test-libc-slopcc-debug` | the boot | 60 s (`run-test-libc`) | 214 s | 856 | **870 s** |
+| `run-test-login-slopcc` | the whole run | 360 s | 868.74 s | 3,475 | **3,480 s** |
+| `run-test-stage6-system-slopcc` | each boot (boot 2 is the slower) | 180 s | **492.35**, 469.37 s | 1,969.4 | **1,980 s** |
+| both console suites | a password step | 25 s | 88.55, **89.58** s | 358.3 | **360 s** |
 
-Under TCG on the D-070 host one password hash takes 57 to 82 s, so the last two suites cannot
-pass there with 25 s a step; they have not been run there on this build.
+The password steps took 76.0 to 77.7 s in the console login, 76.8 to 89.6 s in the two
+Stage 6 runs (the slowest is `slopuser passwd`), 78.7 and 79.7 s for a refused login; as
+for GCC's and the UBSan images, one value covers every step of both suites. Another
+agent's container ran on the host meanwhile, which by the rule counts too. Stage 6 boot 1
+took 179.64 and 183.37 s. On CI's KVM (run 50582731238) the same steps took 11 to 17 s, the
+console login 152 s, boot 2 76 s and the debug libc-test 34 s: up to 70 % of the old
+deadlines. The dev image has no `fakeroot`, so for the measurement the Stage 6 image was
+made by the same script as root in a throwaway container; CI makes it by the normal rule.
+The `*-slopcc` rules pass the values, `TIMEOUT=N`, `LOGIN_TIMEOUT=N` and
+`FAILED_LOGIN_TIMEOUT=N` still override them, and the default build's suites keep theirs.
+`make run-test-images-test` pins both sides in one table, `TWIN_DEADLINES`.
 
-`make component-limits-test` (in `make check`) pins the limits of both builds.
+`make component-limits-test` (in `make check`) pins the limits of both builds' host suites.
 
 **What a hang costs now:** the job reports a hung `journal-fuzz-debug` after 10 minutes
 instead of 1.5, a hung `slopcrypto-test` after 20 instead of 2, a hung password step after
 5.5 minutes instead of 15 s, and a `passwd` that never stops under the lock after 8.4
 minutes instead of 20 s. The suites run side by side, so any one of these still ends as
-that suite's failure well before the 120 minutes of a CI job. The steps of these suites
+that suite's failure well before the 120 minutes of a CI job. A QEMU suite that hangs is
+reported after up to 58 minutes (the console login; 6 for one password step), 33 (a Stage
+6 boot), 14.5 (the debug libc-test) instead of 6, 3 and 1. `make run-tests` takes about 7
+minutes on CI, so one such hang still ends as that suite's failure inside the job's 120
+minutes; hangs in several of these suites at once may not. The steps of the host suites
 that never had a limit still have none: a hang there ends with the job. 14l's optimised
 build needs new measurements, and then shorter limits.
 

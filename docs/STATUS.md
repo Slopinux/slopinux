@@ -109,11 +109,8 @@ too, follow (D-149 question C, README §17 "Time limits"). GCC's limits (90, 120
 10, 5 and 5 s) and every check are unchanged. New: `make component-limits-test` (in `make
 check`) pins both builds' limits. CI on `43b5290e` (run 50567239670): `make run-tests` and
 `make slopcc-components-test` (8 min 33 s) passed, both `make check` jobs failed only at
-`slopcc-debug limited`, whose limit 14i has fixed since. **Known issue:** the deadlines of
-three QEMU suites of the slopcc build (`run-test-libc-slopcc-debug`,
-`run-test-login-slopcc`, `run-test-stage6-system-slopcc`) break D-081's rule on CI's own
-KVM times, such as a password step of 18.8 of its 25 s; not changed (README §17). PASS in
-the container: `slopcc-libc` (986 commands, 683 files reproduced), `component-limits-test`
+`slopcc-debug limited`, whose limit 14i has fixed since. PASS in the container:
+`slopcc-libc` (986 commands, 683 files reproduced), `component-limits-test`
 (74 checks, 46 of which fail on the old scripts), `run-test-images-test` (49 images, 7
 twins), `run-tests-order-test` (40 suites), `libc-test-limits` (16 checks),
 `decisions-check`, `object-deps-test` (745); on both builds `journal-fuzz`,
@@ -122,6 +119,28 @@ twins), `run-tests-order-test` (40 suites), `libc-test-limits` (16 checks),
 `passwd-test` ran in the container only, with the same three failures of that environment
 as GCC's there. Not run locally: QEMU, `slopcc-libc-repro`, the full `make check` and
 `make slopcc-components-test` (CI).
+*Deadlines for the slopcc build's QEMU suites, and a defect in the new limits test
+(2026-12-20):* CI on `9b273ecb` (run 50582731238): `make slopcc-components-test` and `make
+run-tests` passed, so the new limits hold there; both `make check` jobs failed in
+`component-limits-test` only (5 of 74 checks). The defect was the test's: it counted the
+polls of a loop that waits for a stand-in to start, more than 50 of them on a loaded
+runner. The stand-in for `sleep` now waits for the stand-in that is starting, and that one
+starts late on purpose, with which the first version fails 6 checks. Under load (three
+runs at once beside 12 busy loops on 4 processors) it passes and the first version fails as
+on CI; on the scripts before the limits 46 of 74 checks still fail. Then five of the seven
+QEMU suites of the slopcc build got deadlines by D-081's rule from TCG runs on the D-070
+host, all seven PASS there: `run-test-libc-slopcc` 90 s, `-debug` 870 s,
+`run-test-slopinit-slopcc` 150 s, `run-test-login-slopcc` 3,480 s,
+`run-test-stage6-system-slopcc` 1,980 s a boot, and 360 s a password step (D-149 question
+C, README §17). GCC's images keep every deadline; `run-test-images-test` pins both. **Known
+limitation, not observed:** `passwd-test` requires a wrong password to take 1.4 s longer
+than a right one (a 2 s delay, so 0.6 s of room), while one hash of the slopcc build takes
+4.7 to 13.6 s on CI and up to 81 s in the D-070 VM, so a slow runner could fail it without
+a defect. PASS in the container: `slopcc-libc`, `component-limits-test` (74),
+`run-test-images-test` (49 images, 7 twins, 9 deadlines), `run-tests-order-test` (40
+suites), `decisions-check`, `object-deps-test` (745), and `run-test-libc-slopcc` (19 of 90
+s) and `run-test-slopinit-slopcc` (34 of 150 s) under TCG with the new deadlines. Not run
+with them locally: the other slopcc QEMU suites (CI).
 
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**
@@ -6897,6 +6916,11 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
+- **`passwd-test` on the slopcc build: a check with little room (2026-12-20, not
+  observed).** It requires a wrong password to take at least 1.4 s longer than a right one
+  (`passwd`'s 2 s delay), so two password hashes may differ by 0.6 s; with slopcc's code
+  one hash takes 4.7 to 13.6 s on CI's runners and up to 81 s in the D-070 VM. No run has
+  failed on it; the test is unchanged (D-149 question C).
 - **The slopcc-built debug libc-test is slower (14i, D-145 O2):** under `qemu-x86_64`
   one run took 71.9 s before 14f's review round and 33.2 s after it (GCC `-O0` 14.4 s,
   GCC 6.6 s): the debug allocator's poison check copied each word with a `rep movsb`
