@@ -3549,7 +3549,8 @@ D-149 14j's).*
       check`); (c) two jobs, the plain and the `-O1` suites exactly apart (the first would
       take about 70 minutes on the slow runner); (d) the jobs run also as root, as `make
       check` is (not built; an open question); (e) one job, as until 2026-12-20, with more
-      suites side by side (the suites already keep every CPU busy).
+      suites side by side (the suites already keep every CPU busy). In their first run
+      (50599417993, 2026-12-20) the two took 23 and 32 minutes.
   13. **Time limits per build of the tools** (2026-12-20; D-081's and D-191's rule
       applied; the agent's choice, awaiting the owners). Two limits stopped correct suites
       in run 50571674080: 120 s for one `slopas` command and 900 s for one run of
@@ -3565,6 +3566,12 @@ D-149 14j's).*
       compiles and the programs that `slopcc-ubsan-libc` and `slopld-diff` run do not
       depend on the stage, so `make check`'s unchanged limits for them break the rule too
       (1,292 s against 900 s, 381 s against 300 s).
+      **2026-12-20, after 14k's new limits (D-150):** `slopcc-ubsan-libc` is no longer in
+      the table. Both builds of the tools have 14k's limits: the same 5,190 s for the
+      script, 900 s for any other command and, for each program, the limit of its build tag
+      (at most 1,980 s, above the 1,710 s chosen here). Ten limits depend on the build. Open
+      remain GCC's compiles in `slopcc-codegen-fuzz`, `slopcc-abi-matrix`, `slopcc-run-test`
+      and `slopcc-ubsan-test` and the programs of `slopld-diff`.
       Alternatives: (a) as now; (b) the new values for both builds (the brief keeps the
       GCC-built tools' limits); (c) only the two limits that failed on CI.
 - **Why:** the most conservative reading of every open point: the whole toolchain in

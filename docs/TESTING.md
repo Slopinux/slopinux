@@ -1157,8 +1157,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   names. `slopcc-stage2-suites-check` (`scripts/tests/stage2-suites-check.py`) fails if a
   compiler suite of `make check` is neither in one of those jobs nor listed with the
   reason why not, if a run is in both, and if a suite names the GCC build's tools.
-  Expected time of the two jobs: 28 to 49 and 36 to 58 minutes, depending on the runner
-  (estimated from two runs of the single job they replace, 59 min and 1 h 42 min).
+  Time of the two jobs: 23 and 32 minutes in their first run (50599417993, 2026-12-20);
+  up to 49 and 58 are expected on a slow runner (estimated from two runs of the single job
+  they replace, 59 min and 1 h 42 min).
   The suites' time limits on stage 2 follow D-081's rule (4 times the slowest measured,
   rounded up to 30 s) from one run of each step in the D-070 test VM on 2026-12-20; with
   the GCC-built tools they are as before. `tests/slopcc/limits.py` has both, chosen by
@@ -1167,8 +1168,6 @@ never end up in a runtime image, and the ELF audit enforces that.
   | Limit | GCC-built tools | Slowest measured | Stage 2 |
   |---|---|---|---|
   | `slopas-test`, one command | 120 s | 345.4 s | 1,410 s |
-  | `slopcc-ubsan-libc`, one `libc-test.sh` | 900 s | 1,292 s | 5,190 s |
-  | `slopcc-ubsan-libc`, one program of it | that script's | 421.0 s | 1,710 s |
   | `slopcc-codegen-test`, one command | 300 s | 225.9 s | 930 s |
   | `slopcc-codegen-fuzz` and `-opt`, one command | 300 s | 381.4 s | 1,530 s |
   | `slopcc-abi-matrix`, one command | 600 s | 382.9 s | 1,560 s |
@@ -1179,8 +1178,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   | `slopcc-fuzz`, the whole fuzzer | 600 s | 164.2 s | 660 s |
   | `slopas-fuzz`, the comparison with GNU as | 1,200 s | 635.7 s | 2,550 s |
 
-  A hang is therefore reported after up to 86.5 minutes in `slopcc-ubsan-libc`, 42.5 in
-  `slopas-fuzz` and 23.5 in `slopas-test` (15, 20 and 2 with the old limits). README §19
+  `slopcc-ubsan-libc` has 14k's limits on both (900 s a command, 5,190 s one
+  `libc-test.sh`, its tags' limits a program), which the test pins too. A hang is therefore
+  reported after up to 86.5 minutes in `slopcc-ubsan-libc`, 42.5 in `slopas-fuzz` and 23.5 in
+  `slopas-test` (20 and 2 for the last two with the GCC-built tools). README §19
   "Time limits on stage 2" has the arithmetic and how the other limits were checked.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
