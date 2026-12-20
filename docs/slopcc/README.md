@@ -6606,12 +6606,12 @@ for a source is above). `slopcc-codegen-fuzz` with
 measured. `slopcc-opt-gain`, `scripts/count-insns.sh` and `scripts/slopcc-build.py` have no
 limit.
 
-**Four limits do not hold 4 times over, all for GCC compiling a test program**, with or
+**Four original limits fell short of 4 times, all for GCC compiling a test program**, with or
 without `-O1`: `slopcc-codegen-fuzz` (300 s; 381.4 s there), `slopcc-abi-matrix` (600 s; 382.9)
 and `slopcc-run-test` (120 s; 31.0), measured on 2026-12-20 by 14m's agent and reported, and
 `slopcc-ubsan-test` (120 s; the generated file of float-to-integer bounds needed 49.9, 38.3
 and 36.3 s in three runs here, the first with a cold cache). They are limits of lower layers
-for GCC's work and were not changed.
+for GCC's work, raised since in #395 (docs/TESTING.md).
 
 ### Mutation check
 
@@ -6885,7 +6885,7 @@ The first complete run of the suites on CI (run 50571674080, 2026-12-20) failed 
 fixed limits, 120 s for a `slopas` command and 900 s for a run of `libc-test.sh`; on a
 faster runner (run 50576567369) every suite passed. The limits that depend on the build
 are in `tests/slopcc/limits.py`, one column per build: with `SLOPCC_LIMITS` unset the
-lower layers' limits, unchanged, with `SLOPCC_LIMITS=stage2`, which the stage-2 recipes
+GCC build's limits, with `SLOPCC_LIMITS=stage2`, which the stage-2 recipes
 set, stage 2's. Those follow D-081's rule: 4 times the slowest time of what the limit
 bounds on the slowest supported host, rounded up to 30 s, at least 60 s. The host is the
 test VM of D-070 (`qemu-system-x86_64`, TCG, 2 CPUs, 1 GB, 1.5 or 2.5 GB where 1 GB is
@@ -6934,7 +6934,8 @@ Two things the measurements show besides:
   `slopld-diff` runs are the same whichever build of the tools is under test, so the limits
   of `make check`'s own runs of `slopcc-codegen-fuzz` (381.4 s of 300 s), `slopcc-abi-matrix`
   (382.9 of 600), `slopcc-run-test` (31.0 of 120) and `slopld-diff` (37.0 of 120) break the
-  rule as well; they were not changed. (`slopcc-ubsan-libc`, the fifth, was: 14k.)
+  rule as well. #395 applied the stage-2 limits to these four and set the
+  `slopcc-ubsan-test` build limit to 210 s on both (4 × 49.9 s, rounded up).
 - **The VM's speed varies.** GCC's UBSan debug build took 94 s in its memory-limited run
   where D-191 recorded 213 to 216 s on the same kind of host. At that speed a limit in
   this table would leave a factor of about 1.8, not 4; by D-081's rule a slower run recorded later
@@ -7140,9 +7141,6 @@ One, above: the evaluation-order dependence in `l128.c` and `lbuiltin.c` (14f) a
 - CI must confirm the branch after the merge of 14l at `d1a9a8b1`: on `65354e8f` both
   stage-2 jobs passed, and `make check` and `make run-tests` failed only on limits of 14i
   and 14j that this merge brings in raised.
-- Four limits of the same suites on the GCC-built tools, in `make check`, are unchanged and
-  break D-081's rule ("Time limits on stage 2"), and so does `slopcc-ubsan-test`'s for
-  GCC's compile of the float-to-integer bounds, on both stages (§18).
 - The owners' answers to D-152's numbered choices (among them whether the fixed
   point is the whole toolchain, both `-O` levels, and what "every slopcc test" means).
 - The UBSan builds of the tools, the debug-allocator library and the fuzzers are not

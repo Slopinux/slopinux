@@ -2207,9 +2207,8 @@ in the D-070 test VM (choice 13, `tests/slopcc/limits.py`, pinned by the new
 `slopcc-limits-test`). Both jobs passed in their first run, 50599417993 on `65354e8f`, in 23
 and 32 minutes; `make slopcc-components-test` passed; both `make check` jobs failed only in
 `slopcc-libc-test` and `make run-tests` only in `run-test-login-slopcc`, on time limits of 14i
-and 14j raised since. **Known issue:** `make check`'s own limits of `slopcc-codegen-fuzz`,
-`slopcc-abi-matrix`, `slopcc-run-test`, `slopcc-ubsan-test` (GCC's compiles) and `slopld-diff`
-are unchanged and break D-081's rule on the slowest host; for the owners.
+and 14j raised since. #395 aligned the shared GCC and linked-program limits
+with D-081; `slopcc-limits-test` passed for both builds (docs/TESTING.md).
 **2026-12-20, 14l merged at `d1a9a8b1`** (with 14k `8f954a76`, 14j `6148996d` and `main`
 `ff3bf590`): `slopcc-ubsan-libc` has 14k's limits with both builds of the tools, so the two
 entries stage 2 had for it are gone. Dev container, one at a time, PASS: `slopcc-limits-test`
@@ -7431,11 +7430,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   error (14f's layer, found 2026-12-20):** `build_unit` in `tests/slopcc/codegen_fuzz.py`
   returns two values there, its caller takes three. The suite still fails, but does not name
   the program. Reported, not changed.
-- **Four limits for GCC's compiles in slopcc's suites are below 4 times the slowest time
-  (found 2026-12-20, reported, not changed):** `slopcc-codegen-fuzz` (300 s, 381.4 s in the
-  D-070 test VM), `slopcc-abi-matrix` (600 s, 382.9 s), `slopcc-run-test` (120 s, 31.0 s) and
-  `slopcc-ubsan-test` (120 s, 49.9 s). CI's run on `5ff749aa` passed all
-  four suites (docs/slopcc/README.md §18).
 - **`make check` takes 83 minutes on the 14l branch (CI, `6857a2b1`, 2026-12-13):**
   11:28:18 to 12:51:49 UTC (the root job 62 minutes), against 43 minutes on 14i and 14j
   and 62 on 14k. 14l adds two stage-2 builds, eleven slopcc suites again with `-O1`, a
