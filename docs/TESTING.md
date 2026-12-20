@@ -111,7 +111,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   360 s for `libc-test-debug` and 870 s for `libc-test-ubsan-debug`, derived by D-081's
   rule from the slow D-070 host's measured times (default 1-3 s, UBSan 1-2 s, debug
   79-86 s, UBSan-debug 213-216 s). `RUN_TIMEOUT=N` (command line or environment)
-  overrides every run; the script logs each build's limit. It also runs host-only modes for `exit`/`atexit` and
+  overrides every run; the script logs each build's limit. `slopcc-libc-test` runs the
+  same script on the slopcc build (D-145) with limits by the same rule:
+
+  | Build | Tag | Slowest run on the D-070 host | Limit per run |
+  |---|---|---|---|
+  | `libc-test` | `normal` | 3 s | 60 s |
+  | `libc-test-debug` | `debug` | 86 s | 360 s |
+  | `libc-test-ubsan` | `ubsan` | 2 s | 60 s |
+  | `libc-test-ubsan-debug` | `ubsan-debug` | 216 s | 870 s |
+  | slopcc's `libc-test` | `slopcc` | 29.3 s | 120 s |
+  | slopcc's `libc-test-debug` | `slopcc-debug` | 666.7 s | 2,670 s |
+
+  `make libc-test-limits` (`scripts/tests/libc-test-limits.sh`, part of `make check`) pins
+  the table: with a stand-in for `timeout` that only records its limit, every run of every
+  tag must get the tag's limit, with `RUN_TIMEOUT=77` 77 s, the log must name it, and
+  `RUN_TIMEOUT` values that are not positive integers must be refused.
+  `libc-test.sh` also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's

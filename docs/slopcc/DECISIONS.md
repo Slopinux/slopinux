@@ -1953,7 +1953,8 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
   record), choices 5 and 7 revised, choices 8 to 12 and the observations added. Updated
   2026-12-19 for sloplibc's thread library (D-200, D-214): choice 7, the
   comparison of thread-local objects and the list `GCC_CALLS`; and for the owners'
-  decision on `slopcc -c` of the same day: choice 2.
+  decision on `slopcc -c` of the same day: choice 2. Updated 2026-12-20: the time limits
+  of `slopcc-libc-test`, after observation O2.
 - **Problem:** sub-item 14i must build sloplibc's `start.o` and `libsloplibc.a`, in the
   default and the debug-allocator build, and libc-test against them, with slopcc's tools
   only, show that no other compiler, assembler, linker or archiver took part, run
@@ -2223,15 +2224,30 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
     libc-test took 71.9 s under `qemu-x86_64` against 14.5 s for GCC `-O0` and 6.7 s
     for GCC `-O2` (the default builds: 4.5 s, 2.6 s, 2.0 s). D-144 choice 15 made such
     copies up to 16 bytes plain loads and stores; after the merge of that round the
-    slopcc debug run takes 33.2 s (GCC `-O0` 14.4 s, GCC `-O2` 6.6 s). **Open point:**
-    CI booted the debug build in QEMU in 34 s of its 60 s limit before that change; it
-    has not been measured on CI since, and the host runs of `libc-test.sh` (60 s per
-    run) have never run on CI.
+    slopcc debug run takes 33.2 s (GCC `-O0` 14.4 s, GCC `-O2` 6.6 s).
+    CI booted the debug build in QEMU (KVM) in 34 s of its 60 s limit before that change,
+    in 9 s on `c71a9d34` after it, and in 12 to 30 s since the thread library
+    (2026-12-20). The host runs take longer: next item.
   - O3. An intermittent failure of the local environment, not of slopcc: in 2 of 9
     debug-allocator runs under `qemu-x86_64` in the dev container (one slopcc, one GCC
     `-O0`) and in 1 of the reviewer's 5, three `getcwd` checks of libc-test failed;
     reruns of the same binary in the same directory passed. `getcwd` is a direct
     system call.
+- **Time limits of `slopcc-libc-test` (2026-12-20; D-191's rule applied, no new
+  choice):** D-191 gives each build `scripts/tests/libc-test.sh` runs a limit per run by
+  D-081's rule: 4 times the slowest run measured on the slowest supported host, rounded up
+  to 30 s, at least 60 s. It was written before the slopcc build came in, so the tags
+  `slopcc` and `slopcc-debug` fell to the 60 s of unlisted builds, and CI killed correct
+  `slopcc-debug` runs (exit 124; the memory-limited run in both `make check` jobs of three
+  heads of 2026-12-20, in one job all four long runs). Measured on that host, the
+  D-070 test VM, with the script's commands, every run passing (README §15 has the table):
+  `slopcc` at most 29.3 s, 4 x 29.3 = 117.2 -> **120 s**; `slopcc-debug` 666.7 and 625.0 s
+  in the memory-limited run, 4 x 666.7 = 2,666.8 -> **2,670 s**. The limits of GCC's four
+  builds and `RUN_TIMEOUT=N`, which overrides every run, are as before;
+  `make libc-test-limits` pins all of it. **Cost:** one hung `slopcc-debug` run is now
+  reported after 44.5 minutes instead of one, and three of them would reach the 120
+  minutes of a CI job first. O2 is the reason for the long runs (unoptimised code in
+  `debug_poison_check`), so 14l's optimisation should be followed by a new measurement.
 - **Design questions A and B, decided by the owners (relayed 2026-12-13):** both came
   up when the run-test corpus of 14d and 14f met slopas on this branch: `slopas-diff`
   refused two of its 626 inputs; no real source reaches either.

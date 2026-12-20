@@ -1861,6 +1861,10 @@ libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(L
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
 
+.PHONY: libc-test-limits
+libc-test-limits:
+	@BUILD="$(BUILD)" scripts/tests/libc-test-limits.sh
+
 $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-debug-$(notdir $@).log \
@@ -4079,7 +4083,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
 check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
-       malloc-test-run \
+       libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        run-test-images-test run-tests-order-test \
        hostcaps-test \
