@@ -317,12 +317,14 @@ def generated(binary):
     # Assembly source is a main file named *.S and nothing else (D-214).
     p = os.path.join(d, "empty.S")
     write(p, "#define E\n#define F()\n#define G(x) x\n#define P(x,y) x y\n"
-             ".text\njmp E.L\njmp F().L\nP(jmp,).L\nG(jmp F()).L\n.L:\nret\n")
+             ".text\njmp E.L\njmp F().L\nP(jmp,).L\nG(jmp F()).L\n"
+             "G(jmp)P(,).L\nG(jmp)G(P(,)).L\nG(jmp)G(E E).L\n"
+             "G(jmp)G(E .L)\n.L:\nret\n")
     rc, text, err = run(binary, ["-E", "-P", p])
     same_as_gcc(name + " empty macros", [], p, text)
     obj = subprocess.run([CC, "-x", "assembler", "-c", "-o", os.path.join(d, "empty.o"), "-"],
                          input=text, text=True, capture_output=True, timeout=TIMEOUT)
-    check(rc == 0 and obj.returncode == 0 and text.count("jmp .L") == 4,
+    check(rc == 0 and obj.returncode == 0 and text.count("jmp .L") == 8,
           name + " assemble empty expansions", err + text + obj.stderr)
     asm = "#define N 5\n$N __ASSEMBLER__\n"
     for base in ("asm.S", "asm.c.S"):
