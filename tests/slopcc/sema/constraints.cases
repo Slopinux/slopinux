@@ -1,3 +1,15 @@
+### generic-lvalue-constraints
+struct S { unsigned x:3; } s;
+#define PICK(a) _Generic(0, int: _Generic(0, int: a))
+void f(void) { register int r;
+    (void)&PICK(s.x);
+    (void)sizeof PICK(s.x);
+    (void)&PICK(r);
+}
+>>>
+FILE:4: error: cannot take the address of bit-field 'x' (C17 6.5.3.2p1)
+FILE:5: error: 'sizeof' applied to a bit-field (C17 6.5.3.4p1)
+FILE:6: error: address of register variable requested (C17 6.5.3.2p1)
 ### anonymous-qualifiers
 struct S { const struct { union { int x; }; }; volatile union { int y; }; };
 void f(struct S *s) {
