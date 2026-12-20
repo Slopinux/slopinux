@@ -735,8 +735,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   Stage 8 #14f, D-144, docs/slopcc/README.md §14). `slopcc-abi-matrix`
   (`tests/slopcc/abi_matrix.py`) generates two translation units of calls covering
   every argument and result class of the System V x86-64 ABI, by value and through
-  `...` (every scalar type and 64 structures and unions chosen to reach each
-  classification rule, among them INTEGER merged with X87 and X87UP, alone, after the integer and the vector registers are used up,
+  `...` (every scalar type and 164 structures and unions chosen to reach each
+  classification rule, among them INTEGER merged with X87 and X87UP and packed
+  structures nested in other types, alone, after the integer and the vector registers are used up,
   and in random signatures of up to 16 arguments), each signature called in both
   directions, every argument and result member checked at run time (of a union, the
   member that covers every byte but a `long double`'s padding); the pair is linked

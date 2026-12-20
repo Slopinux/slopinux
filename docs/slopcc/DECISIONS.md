@@ -1124,6 +1124,33 @@ reserved for the compiler; D-113 explains).*
       MEMORY**, as the ABI's step 1 reads and as GCC does (`Spk5`, `Spk9`, `Spkd` in
       the matrix; `Spk8`, packed but aligned, stays INTEGER). Alternatives: (a) as now;
       (b) classify by bytes.
+      *Corrected 2026-12-20 (the maintainer's review of the 14f pull request):* from the
+      first version (2026-12-13) the offset tested was the member's in the structure that
+      declares it, not in the whole argument, and the alignment was that of the member's
+      type, also when that is a structure. So
+      `struct { char c; struct packed { int x; } i; }` (`x` at 1) was passed in a register
+      where GCC 16.2.1 uses the stack, and
+      `struct { char c[3]; struct packed { char b; int x; } i; }` (`x` at 4) the other way
+      round; results were wrong in the same way. Now every scalar, at any depth, is tested
+      at its offset in the argument. The ABI matrix had packed structures only on their
+      own, never inside another type, so it could not see it; now it has both layouts,
+      their neighbours and random nests. Comparing GCC's class of random nested layouts
+      with slopcc's showed where GCC departs from the ABI's text or fills a gap in it.
+      slopcc follows GCC there, the agent's choice, because code from the two must be able
+      to call each other:
+      - *arrays:* only the first element is classified, and its classes are repeated over
+        the array's other eightbytes. `struct packed { int x; char b; } a[3]` is INTEGER,
+        INTEGER though its second `x` is at 5 (the ABI's text: MEMORY);
+      - *bit-fields of a union* count as an integer of 1, 2 or 4 bytes, the smallest that
+        holds the width, and must be aligned like one; a zero width is class INTEGER
+        (`union { double d; unsigned : 0; }` goes in a general register);
+      - *bit-fields of a structure* have no alignment, except one of exactly 16 or 32 bits
+        that is not packed and lies where a `short` or `int` could: it counts as one;
+      - *the post-merger cleanup* (X87UP without X87 gives MEMORY) is applied to every
+        nested structure and union, not only to the outermost.
+
+      Alternatives: (a) as now; (b) the ABI's text for these four (disagrees with GCC on
+      such types); (c) refuse such types by value.
   13. **Structures aligned to more than 16 bytes by value are refused** (no source
       has one; their stack slots would need more than the 16-byte frame alignment of
       D-140). Alternatives: (a) as now; (b) support them with a realigned frame.

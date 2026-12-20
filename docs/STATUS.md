@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
 **slopcc compiles the thread features completely (branch `stage8-14f-slopcc-abi`, D-200,
 2026-12-19, owner request, Claude Opus 5.5).** With the 14e branch merged in: the six
@@ -35,6 +35,15 @@ are those for a plain object. `slopcc-libc-math` links libc-test with `--wrap=fr
 needs since `main` came in; locally it links and passes the ELF audit, but the programs crash
 under Rosetta, GCC's own build too. Not run locally: the full `make check` and
 `make run-tests` (CI).
+**Fixed after the maintainer's review (2026-12-20, D-144 choice 12):** structures with a
+packed structure inside were passed and returned in the wrong class (a scalar's alignment was
+tested at its offset in the inner structure, not in the argument), so calls between slopcc's
+and GCC's code read garbage. `slopcc-abi-matrix` never nested a packed structure; it now has
+100 more types (1,595 signatures in all), of which 22 fail in both directions before the fix.
+No Slopinux source changes: the assembly of all 365 runs is the same before and after.
+Suites again, each PASS except as said above for Rosetta: `slopcc-abi-matrix`,
+`slopcc-codegen-test`, `slopcc-run-test`, `slopcc-codegen-sources`, `slopcc-sema`,
+`decisions-check`, `object-deps-test`; `slopcc-libc-math` links and crashes under Rosetta.
 
 **slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,
 D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the 14d branch merged in,
