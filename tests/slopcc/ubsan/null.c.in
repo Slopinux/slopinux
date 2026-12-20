@@ -55,6 +55,12 @@ CASE(ptr_to_array_decay_ok, ok, same, ok)
     return (long)q;
 }
 CASE(addr_star_ok, ok, same, ok) { return (long)&*np(); }
+CASE(generic_addr_star_ok, ok, same, ok)
+{
+    return (long)&_Generic(0, default: _Generic(0, default: *np()));
+}
+CASE(generic_read, trap, same, sigsegv) { return _Generic(0, default: *np()); }
+CASE(generic_member, trap, same, ok) { return (long)&_Generic(0, default: nsp()->b); }
 CASE(addr_index_ok, ok, same, ok) { return (long)&np()[vi(1)]; }
 CASE(index1_faults, sigsegv, same, sigsegv) { return np()[vi(1)]; }
 CASE(sizeof_ok, ok, same, ok) { return sizeof *np(); }

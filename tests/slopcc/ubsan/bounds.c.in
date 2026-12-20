@@ -60,6 +60,9 @@ CASE(arr_store, trap, same, ok) { arr[vi(4)] = 1; return 0; }
 CASE(arr_inc, trap, same, ok) { arr[vi(4)]++; return 0; }
 CASE(arr_compound, trap, same, ok) { arr[vi(5)] += 2; return 0; }
 CASE(arr_addr_past_ok, ok, same, ok) { return (long)&arr[vi(4)]; }
+CASE(generic_addr_past_ok, ok, same, ok) { return (long)&_Generic(0, default: arr[vi(4)]); }
+CASE(generic_addr_far, trap, same, ok) { return (long)&_Generic(0, default: arr[vi(5)]); }
+CASE(generic_read_past, trap, same, ok) { return _Generic(0, default: arr[vi(4)]); }
 CASE(arr_addr_paren_ok, ok, same, ok) { return (long)&(arr[vi(4)]); }
 CASE(arr_addr_far, trap, same, ok) { return (long)&arr[vi(5)]; }
 CASE(arr_addr_neg, trap, same, ok) { return (long)&arr[vi(-1)]; }

@@ -393,6 +393,9 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
     case N_COMPOUND:
         return compound_lvalue(g, e, lv);
     case N_GENERIC:
+        /* Only the selected expression inherits & or array decay. */
+        if (addr_only)
+            g->addr_node = e->c;
         return lower_lvalue(g, e->c, lv);
     case N_UNARY:
         if (e->op != P_STAR)
