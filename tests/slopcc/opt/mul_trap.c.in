@@ -1,0 +1,22 @@
+/* A product of exactly INT_MAX + 1 overflows: the trapv multiplication is not folded
+ * and traps (14k); the negative product INT_MIN fits and is folded. */
+//! flags: -fsanitize=undefined -fsanitize-trap=all
+//! status: -4
+//! ir big -O1 has mul\.trapv
+//! ir fits -O1 lacks mul
+int big(void)
+{
+    int a = 65536, b = 32768;
+    return a * b;
+}
+
+int fits(void)
+{
+    int a = -65536, b = 32768;
+    return a * b;
+}
+
+int main(void)
+{
+    return fits() == -2147483647 - 1 ? big() : 1;
+}

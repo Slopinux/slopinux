@@ -94,13 +94,17 @@ static unsigned min_value(struct cg *g, int it)
 /* The sign bit of a 128-bit value as a branch: to `neg` when x < 0, else to `pos`. */
 static void branch_sign128(struct cg *g, unsigned x, struct ir_block *neg, struct ir_block *pos)
 {
-    ir_brcmp(g, CC_LT, l128_hi(g, x), ir_const(g, IT_I64, 0), neg, pos);
+    unsigned zero = ir_const(g, IT_I64, 0);
+
+    ir_brcmp(g, CC_LT, l128_hi(g, x), zero, neg, pos);
 }
 
 /* Traps when the 128-bit value x is negative (its sign bit set). */
 static void require_nonneg128(struct cg *g, unsigned x)
 {
-    chk_require(g, CC_GE, l128_hi(g, x), ir_const(g, IT_I64, 0));
+    unsigned zero = ir_const(g, IT_I64, 0);
+
+    chk_require(g, CC_GE, l128_hi(g, x), zero);
 }
 
 /* |x| of a signed 128-bit value as an unsigned one (|MIN| = 2^127 is exact). */
@@ -151,18 +155,19 @@ static void require_mul128(struct cg *g, unsigned a, unsigned b)
     cross = ir_binop(g, IR_UMULW, IT_I128, l128_hi(g, small), big);
     chk_require(g, CC_EQ, l128_hi(g, cross), zero);
     low = ir_binop(g, IR_UMULW, IT_I128, l128_lo(g, small), big);
-    top = ir_binop(g, IR_ADD, IT_I64, l128_lo(g, cross), l128_hi(g, low));
+    unsigned low_hi = l128_hi(g, low);
+    top = ir_binop(g, IR_ADD, IT_I64, l128_lo(g, cross), low_hi);
     chk_require(g, CC_UGE, top, l128_lo(g, cross)); /* no carry out of 128 bits */
     /* the product top:lo(low) against 2^127 - 1, plus 1 when the operands' signs
      * differ (the result is negative; a zero product is below either limit) */
     {
-        unsigned negative = ir_binop(g, IR_XOR, IT_I64, l128_hi(g, a), l128_hi(g, b));
+        unsigned b_hi = l128_hi(g, b);
+        unsigned negative = ir_binop(g, IR_XOR, IT_I64, l128_hi(g, a), b_hi);
         unsigned sign = ir_binop(g, IR_SHR, IT_I64, negative, ir_const(g, IT_I64, 63));
         unsigned prod = l128_pair(g, l128_lo(g, low), top);
-        unsigned limit = ir_binop(g, IR_ADD, IT_I128,
-                                  l128_pair(g, ir_const(g, IT_I64, -1),
-                                            ir_const(g, IT_I64, INT64_MAX)),
-                                  l128_pair(g, sign, ir_const(g, IT_I64, 0)));
+        unsigned extra = l128_pair(g, sign, ir_const(g, IT_I64, 0));
+        unsigned max = l128_const(g, UINT64_MAX, INT64_MAX);
+        unsigned limit = ir_binop(g, IR_ADD, IT_I128, max, extra);
 
         chk_require(g, CC_ULE, prod, limit);
     }
@@ -175,7 +180,7 @@ static void require_mul128(struct cg *g, unsigned a, unsigned b)
  */
 unsigned chk_signed_op(struct cg *g, int op, int it, unsigned a, unsigned b)
 {
-    unsigned r;
+    unsigned r, changed;
 
     if (a == 0 || (op != IR_NEG && b == 0) || g->failed)
         return 0;
@@ -199,13 +204,13 @@ unsigned chk_signed_op(struct cg *g, int op, int it, unsigned a, unsigned b)
         return ir_unop(g, IR_NEG, it, a);
     case IR_ADD: /* overflow: a and b of one sign, the result of the other */
         r = ir_binop(g, IR_ADD, it, a, b);
-        require_nonneg128(g, ir_binop(g, IR_AND, it, ir_binop(g, IR_XOR, it, a, r),
-                                      ir_binop(g, IR_XOR, it, b, r)));
+        changed = ir_binop(g, IR_XOR, it, b, r);
+        require_nonneg128(g, ir_binop(g, IR_AND, it, ir_binop(g, IR_XOR, it, a, r), changed));
         return r;
     case IR_SUB: /* overflow: a and b of different signs, the result's not a's */
         r = ir_binop(g, IR_SUB, it, a, b);
-        require_nonneg128(g, ir_binop(g, IR_AND, it, ir_binop(g, IR_XOR, it, a, b),
-                                      ir_binop(g, IR_XOR, it, a, r)));
+        changed = ir_binop(g, IR_XOR, it, a, r);
+        require_nonneg128(g, ir_binop(g, IR_AND, it, ir_binop(g, IR_XOR, it, a, b), changed));
         return r;
     default:
         require_mul128(g, a, b);
@@ -276,7 +281,8 @@ void chk_shift(struct cg *g, int op, int it, unsigned a, unsigned count,
 
         ut = ir_binop(g, IR_SUB, it, ir_const(g, it, (int64_t)w - 1), c);
     }
-    chk_require(g, CC_EQ, ir_binop(g, IR_SHR, it, a, ut), ir_const(g, it, 0));
+    unsigned zero = ir_const(g, it, 0);
+    chk_require(g, CC_EQ, ir_binop(g, IR_SHR, it, a, ut), zero);
 }
 
 /* ------------------------------------------------------- floating to integer */
@@ -384,10 +390,12 @@ void chk_deref(struct cg *g, unsigned p, const struct type *t)
     if (p == 0 || g->failed)
         return;
     chk_require(g, CC_NE, p, ir_const(g, IT_I64, 0));
-    if (align > 1)
+    if (align > 1) {
+        unsigned zero = ir_const(g, IT_I64, 0);
+
         chk_require(g, CC_EQ, ir_binop(g, IR_AND, IT_I64, p,
-                                       ir_const(g, IT_I64, (int64_t)align - 1)),
-                    ir_const(g, IT_I64, 0));
+                                       ir_const(g, IT_I64, (int64_t)align - 1)), zero);
+    }
 }
 
 /* After a _Bool object was loaded (its byte zero-extended in v): traps unless it is 0
@@ -445,7 +453,9 @@ void chk_index(struct cg *g, unsigned i, const struct type *it, uint64_t n, int 
     if (i == 0 || g->failed || n > (uint64_t)INT64_MAX)
         return;
     if (t == IT_I128) {
-        chk_require(g, CC_EQ, l128_hi(g, i), ir_const(g, IT_I64, 0));
+        unsigned zero = ir_const(g, IT_I64, 0);
+
+        chk_require(g, CC_EQ, l128_hi(g, i), zero);
         v = l128_lo(g, i);
     } else if (t == IT_I32) {
         v = ir_ext(g, IT_I64, i, 4, type_signed(it)); /* negative: huge */

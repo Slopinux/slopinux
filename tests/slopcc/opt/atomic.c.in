@@ -1,0 +1,102 @@
+/* Atomic accesses with -O1 (README §14 "Atomic builtins", §18): an operand of a
+ * read-modify-write operation is a use (the multiplication and the addition feeding it
+ * stay), an access whose result is unused stays, an _Atomic local is not promoted, and an
+ * `=` to an _Atomic object is an xchg, also of a constant. test_opt.py's atomics() has
+ * every width, order and kind of object. */
+//! ir add -O1 has mul v\d+, v\d+\n(.*\n)*.*xadd\.4s acq_rel
+//! ir swap -O1 has cmpxchg\.4s release relaxed \[v\d+\+0\], v\d+, v\d+
+//! ir unused -O1 has load\.4s relaxed (.*\n)*.*load\.4s acquire (.*\n)*.*xchg\.4s relaxed
+//! ir unused -O1 --opt-passes=dce has load\.4s relaxed (.*\n)*.*load\.4s acquire
+//! ir local -O1 has ^  slot 1 a: size 4, align 4$
+//! ir local -O1 has store\.4 seq_cst (.*\n)*.*load\.4s seq_cst (.*\n)*.*load\.4s seq_cst
+//! ir twice -O1 has store\.4 relaxed (.*\n)*.*store\.4 relaxed (.*\n)*.*load\.4s relaxed (.*\n)*.*load\.4s relaxed
+//! asm assign -O1 has xchgl\t%eax, shared\(%rip\)\n(.*\n)*.*xchgl\t%eax, shared\(%rip\)
+//! asm assign -O1 lacks movl\t[^\n]*, shared
+int plain;
+_Atomic int shared;
+int wide[2] = { 10, 20 };
+
+int add(int *p, int v)
+{
+    return __atomic_add_fetch(p, v * 3 + 1, __ATOMIC_ACQ_REL);
+}
+
+int swap(int *p, int expected, int v)
+{
+    int e = expected;
+
+    if (__atomic_compare_exchange_n(p, &e, v * 7, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+        return -1;
+    return e;
+}
+
+void unused(int *p)
+{
+    __atomic_load_n(p, __ATOMIC_RELAXED);
+    __atomic_load_n(p, __ATOMIC_ACQUIRE);
+    __atomic_exchange_n(p, 5, __ATOMIC_RELAXED);
+}
+
+int local(void)
+{
+    _Atomic int a = 1;
+
+    a = 5;
+    return a + a;
+}
+
+/* neither the first store (dead), nor the second load (redundant), nor the first
+ * (forwarded from the store) may go */
+int twice(int *p)
+{
+    int a, b;
+
+    __atomic_store_n(p, 3, __ATOMIC_RELAXED);
+    __atomic_store_n(p, 4, __ATOMIC_RELAXED);
+    a = __atomic_load_n(p, __ATOMIC_RELAXED);
+    b = __atomic_load_n(p, __ATOMIC_RELAXED);
+    return 10 * a + b;
+}
+
+void assign(int v)
+{
+    shared = v;
+    shared = 7;
+}
+
+/* more values live across a compare-exchange than registers: some are in frame homes */
+long pressure(long *p, long a, long b, long c, long d, long e)
+{
+    long f = a * b, g = b * c, h = c * d, i = d * e, j = e * a, k = a + e, seen = j;
+
+    if (__atomic_compare_exchange_n(p, &seen, f + g + h, 0, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_ACQUIRE))
+        return 0;
+    __atomic_sub_fetch(p, i - k, __ATOMIC_RELAXED);
+    return seen + f + g + h + i + j + k + a + b + c + d + e;
+}
+
+int main(void)
+{
+    long l = 100;
+
+    if (add(&wide[1], 4) != 33 || wide[0] != 10 || wide[1] != 33)
+        return 1;
+    if (swap(&wide[0], 9, 2) != 10 || wide[0] != 10)
+        return 2;
+    if (swap(&wide[0], 10, 2) != -1 || wide[0] != 14)
+        return 3;
+    unused(&plain);
+    if (plain != 5 || local() != 10 || twice(&plain) != 44 || plain != 4)
+        return 4;
+    assign(3);
+    if (shared != 7)
+        return 5;
+    /* f 6, g 12, h 20, i 30, j 12, k 8: the object is 100, not 12 */
+    if (pressure(&l, 2, 3, 4, 5, 6) != 100 + 6 + 12 + 20 + 30 + 12 + 8 + 20 || l != 78)
+        return 6;
+    l = 12;
+    if (pressure(&l, 2, 3, 4, 5, 6) != 0 || l != 38)
+        return 7;
+    return 0;
+}

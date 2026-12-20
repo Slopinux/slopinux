@@ -14,7 +14,7 @@
 # Variables from the test: D (the build's directory), FOREIGN (GCC's object and assembly
 # of a.c, made by the test outside the build), TOOLS (the directory of the test's copies
 # of slopcc's tools), CASE. Hooks a case may set: SUB (a
-# subdirectory of the objects), EXTRA_CPPFLAGS, AFTER_CC (a recipe line between slopcc
+# subdirectory of the objects), BC_OPT (the -S form's optimisation option), EXTRA_CPPFLAGS, AFTER_CC (a recipe line between slopcc
 # and slopas for a.o), AFTER_AS (a recipe line after slopas for a.o), LINK_EXTRA (more
 # link inputs).
 BC          := tests/slopcc/buildcheck
@@ -25,14 +25,14 @@ buildcheck: $(D)/bin/prog evil
 
 $(BC_OBJ)a.o: $(BC)/a.c
 	@mkdir -p $(@D)
-	@slopcc -S $(BC_CPPFLAGS) -o $(@:.o=.s) $<
+	@slopcc -S $(BC_OPT) $(BC_CPPFLAGS) -o $(@:.o=.s) $<
 	$(AFTER_CC)
 	@slopas -o $@ $(@:.o=.s)
 	$(AFTER_AS)
 
 $(BC_OBJ)%.o: $(BC)/%.c
 	@mkdir -p $(@D)
-	@slopcc -S $(BC_CPPFLAGS) -o $(@:.o=.s) $<
+	@slopcc -S $(BC_OPT) $(BC_CPPFLAGS) -o $(@:.o=.s) $<
 	@slopas -o $@ $(@:.o=.s)
 
 $(BC_OBJ)%.o: $(BC)/%.S

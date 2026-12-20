@@ -31,6 +31,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
 WORK = os.path.join(BUILD, "test", "slopcc", "buildcheck")
@@ -114,6 +117,14 @@ CASES = [
      "a slopcc command added to the record"),
     ("include-outside", "fail", ["is not -I DIR (in the source tree)"], None, False,
      "slopcc -I/usr/include"),
+    # 14l (D-151): the optimisation option of the stage-2 build, one -O0 or -O1 directly
+    # after -S (and after the sanitizer options).
+    ("good-opt", "pass", [], None, False, "slopcc -S -O1"),
+    ("good-opt0", "pass", [], None, False, "slopcc -S -O0"),
+    ("opt-other", "fail", ["option -O2 is not -I DIR"], None, False, "slopcc -S -O2"),
+    ("opt-repeated", "fail", ["option -O1 is not -I DIR"], None, False, "slopcc -S -O1 -O1"),
+    ("opt-misplaced", "fail", ["option -O1 is not -I DIR"], None, False,
+     "slopcc -S -I... -D... -O1"),
     ("written-twice", "fail", ["is written twice"], None, False,
      "a well-formed slopas command writing a.o again"),
     ("toolbin-relinked", "fail", ["is no longer the link"], None, False,
@@ -182,6 +193,14 @@ CASES = [
      "that header changed by the build before the compile"),
     ("ubsan-read-outside", "fail", [OUTSIDE], "obj/ubsan/r.o", False,
      "the UBSan form below obj/ubsan/ reading that header"),
+    ("ubsan-opt", "pass", [], "obj/ubsan/a.o", False,
+     "slopcc -S with the two options, then -O1"),
+    ("opt-before-ubsan", "fail", [OPTION], UB, False, "slopcc -S -O1 before the two options"),
+    ("opt-preprocess", "fail", [OPTION], "obj/ubsan/s.s", False, "slopcc -E -P -O1"),
+    ("opt-ubsan-plain-path", "fail", ["with UBSAN_FLAGS writes"], "obj/plain/a.s", False,
+     "slopcc -S with the two options and -O1 writing outside obj/ubsan/"),
+    ("opt-path-plain", "fail", ["without UBSAN_FLAGS writes"], UB, False,
+     "slopcc -S -O1 without the two options writing below obj/ubsan/"),
 ]
 
 
@@ -230,7 +249,7 @@ def build_and_check(case, d, sources):
             "--outputs", os.path.join(d, "bin", "prog") + " " +
             os.path.join(d, "lib", "libbc.a")]
     for tool in ("slopcc", "slopas", "sloparc", "slopld"):
-        shutil.copy2(os.path.join(BUILD, "bin", tool), os.path.join(TOOLS, tool))
+        shutil.copy2(os.path.join(TOOLS_DIR, tool), os.path.join(TOOLS, tool))
         argv += ["--tool", "%s=%s" % (tool, os.path.join(TOOLS, tool))]
     status, out = run(argv + ["CASE=" + case, "D=" + d, "FOREIGN=" + FOREIGN,
                               "TOOLS=" + TOOLS])

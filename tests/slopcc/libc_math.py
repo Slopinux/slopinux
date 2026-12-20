@@ -33,7 +33,13 @@ sys.path.insert(0, HERE)
 import childrun  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
 CC = os.environ.get("CC", "gcc")
 AR = os.environ.get("AR", "ar")
@@ -88,7 +94,7 @@ def run(args, timeout=TIMEOUT, cwd=ROOT, **kw):
 def slopcc(src, extra=()):
     base = os.path.join(WORK, src.replace("/", "_")[:-2])
     s, obj = base + ".s", base + ".o"
-    args = ["-S"] + INCLUDES + list(extra) + [src]
+    args = S_OPT + INCLUDES + list(extra) + [src]
     rc, _, se = run([SLOPCC] + args + ["-o", s])
     if not check(rc == 0 and se == b"", "slopcc -S %s" % src, se.decode("utf-8", "replace")):
         return None

@@ -1106,6 +1106,11 @@ runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families
 (recipes, `--option` arguments, file names) and `make run-test-spam-build` (QEMU: the
 real sandbox). See TESTING.md.
 
+Recipes of the project itself are in `spam/recipes/`: `slopcc`, the C compiler, and
+`slophello`, built with it (Stage 8 #14n, D-219, docs/slopcc/README.md §20). `make
+slopcc-packages` completes them in `build/slopcc-packages/recipes/`, and `make
+run-test-slopcc-package` builds both in QEMU.
+
 ### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
 
 `spam/src/build_deps.rs`. Owners' answer 61.a: build dependencies are "resolved from

@@ -8,6 +8,7 @@ Usage:
                   --source-dirs "DIR ..." --tool slopcc=PATH --tool slopas=PATH --tool sloparc=PATH
                   --tool slopld=PATH [--name NAME] [VARIABLE=VALUE ...]
   slopcc-build.py verify DIR [--name NAME]
+  slopcc-build.py compare DIR_A DIR_B [--name NAME] [--b-tools TOOLDIR]
 
 build, in this order; any failure fails the build and nothing is written to DIR/.built:
   1. Hashes of every file below the source directories (--source-dirs: the directories
@@ -31,8 +32,12 @@ build, in this order; any failure fails the build and nothing is written to DIR/
      form with or without UBSAN, the two words of the project's UBSAN_FLAGS, directly
      after -S, for the instrumented builds of 14k; the form with them writes below
      DIR/obj/ubsan/ and only there, the form without never there): only the characters
-     of SAFE, so no quoting, expansion, glob, redirection, pipe or second command; a program by its bare name; paths below DIR, or relative paths into the
-     source tree. Each output is written by one command, and every input below DIR is
+     of SAFE, so no quoting, expansion, glob, redirection, pipe or second command; a
+     program by its bare name; paths below DIR, or relative paths into the source tree.
+     slopcc's options are -I DIR (in the source tree), -D and -U; the -S form may also
+     take one -O0 or -O1, after -S and the UBSAN words (14l, D-151: the stage-2
+     compiler of scripts/slopcc-stage2.mk, SLOPB_OPT=-O1). Each output is written by
+     one command, and every input below DIR is
      the output of an earlier command (slopas reads slopcc's assembly, sloparc
      slopas's objects, slopld those objects and sloparc's archives). Every source of
      --sources is compiled and every file of --outputs is written.
@@ -55,6 +60,20 @@ build, in this order; any failure fails the build and nothing is written to DIR/
 
 verify: the files below DIR (as in step 8) are still those of DIR/.built, so that a
 target using the build never trusts a stamp left from an earlier check.
+
+compare (14m, D-152, docs/slopcc/README.md §19: stage 2 against stage 3): two checked
+builds of the same makefile and target, A and B, the same byte for byte. In this order:
+  1. both verify (as above);
+  2. the same files below each (as in step 8: all but commands.rec, toolbin/ and
+     .built), and each file of A has the bytes of B's file of the same path; in a link
+     map each tree's own path is read as DIR first (a map names its inputs by path), in
+     every other file nothing is changed;
+  3. the two records hold the same commands in the same order, each tree's own path
+     read as DIR: the same build ran;
+  4. with --b-tools TOOLDIR: B was made by the tools in TOOLDIR: B/toolbin/T is a
+     symbolic link to TOOLDIR/T for each of slopcc, slopas, sloparc and slopld (the
+     links step 2 of the build made, which step 5 checked); for stage 3, TOOLDIR is
+     stage 2's bin/. The links of both toolbins are printed.
 
 What the check cannot see is recorded in D-145: changes to a source made and undone
 during the build that do not reach DIR, processes that leave make's process group,
@@ -95,7 +114,7 @@ NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # instrumented builds (14k, D-150): both, in this order, directly after -S, or neither.
 UBSAN = ["-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=all"]
 FORMS = ("mkdir -p DIR...",
-         "slopcc -S [%s] OPTION... -o FILE.s SOURCE.c" % " ".join(UBSAN),
+         "slopcc -S [%s] [-O0|-O1] OPTION... -o FILE.s SOURCE.c" % " ".join(UBSAN),
          "slopcc -E -P OPTION... -o FILE.s SOURCE.S",
          "slopas -o FILE.o FILE.s",
          "sloparc rcs FILE.a FILE.o...",
@@ -237,13 +256,16 @@ class Build:
                 mode, rest, ext = "slopcc -E -P", args[2:], ".S"
             else:
                 mode = None
+            if mode in ("slopcc -S", "slopcc -S UBSAN_FLAGS") and rest[:1] in (["-O0"], ["-O1"]):
+                rest = rest[1:]  # the optimisation level (14l): once, in this place
             if mode and len(rest) >= 3 and rest[-3] == "-o":
                 opts, out, src = rest[:-3], rest[-2], rest[-1]
                 bad = [o for o in opts if not self.option_ok(o)]
                 if bad:
                     fail("slopcc option %s is not -I DIR (in the source tree), -D NAME"
-                         "[=VALUE] or -U NAME (the -S form's sanitizer options are %s, "
-                         "directly after -S): %s" % (bad[0], " ".join(UBSAN), cmd[:300]))
+                         "[=VALUE] or -U NAME (the -S form takes the sanitizer options %s "
+                         "directly after -S, then one -O0 or -O1): %s" %
+                         (bad[0], " ".join(UBSAN), cmd[:300]))
                     return None
                 if not (in_dir(out, d) and out.endswith(".s")):
                     fail("slopcc writes %s, not a .s file below %s: %s" % (out, d, cmd[:300]))
@@ -626,13 +648,77 @@ def cmd_verify(a):
     return 1 if failures else 0
 
 
+def cmd_compare(a):
+    da, db = os.path.abspath(a.dir), os.path.abspath(a.dir_b)
+    for d in (da, db):
+        a.dir = d
+        if cmd_verify(a) != 0:
+            return 1
+    files_a, files_b = files_below(da, SKIP), files_below(db, SKIP)
+    for rel in sorted(set(files_a) - set(files_b)):
+        fail("%s/%s has no counterpart in %s" % (da, rel, db))
+    for rel in sorted(set(files_b) - set(files_a)):
+        fail("%s/%s has no counterpart in %s" % (db, rel, da))
+    kinds = {}
+    for rel in sorted(set(files_a) & set(files_b)):
+        with open(os.path.join(da, rel), "rb") as f:
+            mine = f.read()
+        with open(os.path.join(db, rel), "rb") as f:
+            theirs = f.read()
+        kind = os.path.splitext(rel)[1] or "(no suffix)"
+        if kind == ".map":
+            mine = mine.replace(da.encode() + b"/", b"DIR/")
+            theirs = theirs.replace(db.encode() + b"/", b"DIR/")
+        if mine != theirs:
+            at = next((i for i in range(min(len(mine), len(theirs)))
+                       if mine[i] != theirs[i]), min(len(mine), len(theirs)))
+            fail("%s differs between %s and %s (first at byte %d%s; sizes %d and %d)" %
+                 (rel, da, db, at, ", the tree paths read as DIR" if kind == ".map" else "",
+                  len(mine), len(theirs)))
+        kinds[kind] = kinds.get(kind, 0) + 1
+    recs = []
+    for d in (da, db):
+        with open(os.path.join(d, "commands.rec"), "rb") as f:
+            recs.append(f.read().replace(d.encode() + b"/", b"DIR/").split(b"\0"))
+    if recs[0] != recs[1]:
+        n = next((i for i in range(min(len(recs[0]), len(recs[1])))
+                  if recs[0][i] != recs[1][i]), min(len(recs[0]), len(recs[1])))
+        fail("the records of %s and %s differ (%d and %d commands; first at command %d)" %
+             (da, db, len(recs[0]) - 1, len(recs[1]) - 1, n + 1))
+    for d in (da, db):
+        links = []
+        for t in SLOP_TOOLS:
+            p = os.path.join(d, "toolbin", t)
+            links.append("%s -> %s" % (t, os.readlink(p) if os.path.islink(p) else "(no link)"))
+        say("%s was made by: %s" % (d, ", ".join(links)))
+    if a.b_tools:
+        tooldir = os.path.abspath(a.b_tools)
+        for t in SLOP_TOOLS:
+            p, want = os.path.join(db, "toolbin", t), os.path.join(tooldir, t)
+            if not os.path.islink(p) or os.readlink(p) != want:
+                fail("%s/toolbin/%s is not the link to %s: %s was not made by the tools "
+                     "of %s" % (db, t, want, db, tooldir))
+    if failures:
+        say("FAIL (%d problems)" % len(failures))
+        return 1
+    say("PASS: %d files byte-identical (%s), the link maps after the tree paths; the "
+        "same %d recorded commands%s" %
+        (sum(kinds.values()), ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)),
+         len(recs[0]) - 1, "; %s made by the tools of %s" % (db, os.path.abspath(a.b_tools))
+         if a.b_tools else ""))
+    return 0
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("build", "verify"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("build", "verify", "compare"):
         print(__doc__.split("\n\n")[1])
         return 2
     ap = argparse.ArgumentParser(prog="slopcc-build.py " + sys.argv[1])
     ap.add_argument("dir")
     ap.add_argument("--name", default="slopcc-build")
+    if sys.argv[1] == "compare":
+        ap.add_argument("dir_b")
+        ap.add_argument("--b-tools")
     if sys.argv[1] == "build":
         ap.add_argument("makefile")
         ap.add_argument("target")
@@ -643,7 +729,7 @@ def main():
         ap.add_argument("variables", nargs="*")
     a = ap.parse_intermixed_args(sys.argv[2:])
     NAME_PREFIX[0] = a.name
-    return cmd_build(a) if sys.argv[1] == "build" else cmd_verify(a)
+    return {"build": cmd_build, "verify": cmd_verify, "compare": cmd_compare}[sys.argv[1]](a)
 
 
 if __name__ == "__main__":

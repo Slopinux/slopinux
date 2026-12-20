@@ -9,7 +9,9 @@
 # (`slopcc-components-images`; the stage 6 root image needs fakeroot, like the default
 # build's in repro-check). Since Stage 8 #14k (D-150) also the UBSan builds: their start.o
 # and three archives, their programs (in slop/bin with the others) and the four UBSan
-# images (`slopcc-components-ubsan-images`).
+# images (`slopcc-components-ubsan-images`). Since Stage 8 #14n (D-219) also the prepared
+# packages and recipes of `slopcc-packages` (with stage 2 they are made from), by their
+# SHA256SUMS, which lists every file of theirs.
 # Kept apart from repro-test.sh (make repro-check) and run last in make check (D-145
 # choice 13), so that a failure of the slopcc build cannot stop make check before a
 # target of the default build.
@@ -48,11 +50,11 @@ fail() {
 }
 
 if ! make --no-print-directory BUILD="$B1" slopcc-libc slopcc-libc-initramfs \
-        slopcc-components-images slopcc-components-ubsan-images >"$log1" 2>&1; then
+        slopcc-components-images slopcc-components-ubsan-images slopcc-packages >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" slopcc-libc slopcc-libc-initramfs \
-        slopcc-components-images slopcc-components-ubsan-images >"$log2" 2>&1; then
+        slopcc-components-images slopcc-components-ubsan-images slopcc-packages >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -99,7 +101,8 @@ done
 for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initramfs.cpio \
          slopcc-slopnet-initramfs.cpio slopcc-stage6-root.img \
          slopcc-libc-test-ubsan-initramfs.cpio slopcc-slopinit-ubsan-initramfs.cpio \
-         slopcc-login-ubsan-initramfs.cpio slopcc-stage6-root-ubsan.img; do
+         slopcc-login-ubsan-initramfs.cpio slopcc-stage6-root-ubsan.img \
+         slopcc-packages/SHA256SUMS; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
 
@@ -112,7 +115,7 @@ fi
     echo "test: reproducibility of the slopcc build of sloplibc"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the three UBSan archives and the four UBSan images are byte-identical"
+    echo "checks: slop/ start.o, libsloplibc.a, libsloplibc-debug.a, libc-test, libc-test-debug and the two slopcc-libc-test initramfs archives; since 14j libslopcrypto.a, the $slop_programs component programs of slop/bin and the five slopcc component images; since 14k the UBSan start.o, the three UBSan archives and the four UBSan images; since 14n the SHA256SUMS of slopcc-packages are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"
