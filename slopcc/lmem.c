@@ -343,7 +343,7 @@ unsigned lower_load(struct cg *g, const struct lval *lv)
     it = cg_ir_type(g, t, g->lfile, g->lline);
     if (it == IT_NONE)
         return 0;
-    size = cg_size(t);
+    size = (uint64_t)cg_value_size(t);
     return ir_atomic_load(g, it, &lv->mem, (int)size, t->kind != TY_BOOL && is_integer(t) &&
                           is_signed_kind(int_kind(t)), vol,
                           is_atomic_type(t) ? MO_SEQ_CST : MO_NONE);
@@ -361,7 +361,7 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
     if (lv->field != NULL)
         return bitfield_store(g, &lv->mem, lv->field->bit, lv->field->bwidth,
                               field_signed(lv->field), v, vol);
-    ir_atomic_store(g, &lv->mem, v, (int)cg_size(lv->type), vol,
+    ir_atomic_store(g, &lv->mem, v, cg_value_size(lv->type), vol,
                     is_atomic_type(lv->type) ? MO_SEQ_CST : MO_NONE);
     return v;
 }
@@ -369,6 +369,14 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
 /* size bytes from the address src_addr to dst (the objects do not overlap partially:
  * C17 6.5.16.1p3). */
 void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size)
+{
+    lower_copy_vol(g, dst, src_addr, size, 0);
+}
+
+/* The same, marked volatile when vol (a copy from or to a volatile structure, which
+ * stays byte accesses with rep movsb whatever its size: D-140 choice 17). */
+void lower_copy_vol(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size,
+                    int vol)
 {
     struct ir_ins *i;
 
@@ -380,6 +388,13 @@ void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint6
     i->mem = *dst;
     i->b = src_addr;
     i->imm = (int64_t)size;
+    i->is_volatile = (unsigned char)(vol != 0);
+}
+
+/* Whether type t is volatile-qualified. */
+int lower_is_volatile(const struct type *t)
+{
+    return is_volatile_type(t);
 }
 
 void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
@@ -398,8 +413,8 @@ void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
 /*
  * The address of the structure or union value e: an lvalue's own storage, or for the
  * values that are not lvalues the storage they were computed from: the left operand
- * of `=` (after the copy), the operand `?:` selected, the right operand of `,`.
- * Functions returning structures by value are refused (14f).
+ * of `=` (after the copy), the operand `?:` selected, the right operand of `,`, the
+ * frame slot a call returned it in, or va_arg's copy (14f).
  */
 unsigned lower_struct_value(struct cg *g, struct node *e)
 {
@@ -421,9 +436,9 @@ unsigned lower_struct_value(struct cg *g, struct node *e)
     case N_CONV: case N_CAST:
         return lower_struct_value(g, e->a);
     case N_CALL:
-        cg_unsupported(g, e->file, e->line, "structure or union returned by value "
-                       "(sub-item 14f)");
-        return 0;
+        return lower_struct_call(g, e);
+    case N_BUILTIN: /* va_arg of a structure or union type */
+        return lower_va_arg(g, e);
     case N_IDENT: case N_MEMBER: case N_INDEX: case N_COMPOUND: case N_UNARY:
     case N_STRING: {
         struct lval lv;

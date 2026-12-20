@@ -1,0 +1,31 @@
+/* IR of the thread features of 14f (D-200): the __atomic_* builtins with their memory
+ * orders, at a narrow signed width, an unsigned one and on a pointer; the branch of
+ * __atomic_compare_exchange_n that writes the value found back; the thread pointer, a
+ * trap, and __asm__ outside a function between two objects. */
+int one = 1;
+__asm__("# 100%, %0 and \"%%\"\n\tnop");
+int two = 2;
+
+short narrow(short *p, unsigned char *q)
+{
+    __atomic_store_n(p, __atomic_load_n(q, __ATOMIC_RELAXED), __ATOMIC_RELEASE);
+    __atomic_exchange_n(q, 7, __ATOMIC_ACQUIRE);
+    return __atomic_add_fetch(p, 2, __ATOMIC_ACQ_REL);
+}
+
+long difference(long *p)
+{
+    return __atomic_sub_fetch(p, 3, __ATOMIC_RELAXED);
+}
+
+_Bool swap(char **p, char **seen, char *next)
+{
+    return __atomic_compare_exchange_n(p, seen, next, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+void *self(int ok)
+{
+    if (!ok)
+        __builtin_trap();
+    return __builtin_thread_pointer();
+}

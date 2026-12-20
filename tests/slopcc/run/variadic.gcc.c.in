@@ -1,0 +1,106 @@
+/* The GCC side of variadic.c.in (always compiled by GCC; see variadic.c.in). */
+#include <stdarg.h>
+
+#include "runtest.h"
+#include "variadic.h"
+
+int s_print(const char *fmt, ...);
+long s_sum_longs(int n, ...);
+struct sB s_make_big(int n, ...);
+double s_named(int a, double b, struct sM c, long double d, int n, ...);
+
+static void gshow(char c, va_list *ap)
+{
+    switch (c) {
+    case 'i': p_i(" i", va_arg(*ap, int)); break;
+    case 'c': p_i(" c", va_arg(*ap, int)); break;
+    case 'l': p_i(" l", va_arg(*ap, long)); break;
+    case 'p': put_s(" p="); put_s(va_arg(*ap, const char *)); put_s("\n"); break;
+    case 'd': { double d = va_arg(*ap, double); p_bits(" d", &d, 8); break; }
+    case 'f': { double d = va_arg(*ap, double); p_bits(" f", &d, 8); break; }
+    case 'L': { long double l = va_arg(*ap, long double); p_bits(" L", &l, 10); break; }
+    case 'q': { __int128 q = va_arg(*ap, __int128); p_bits(" q", &q, 16); break; }
+    case 'a': { struct sa v = va_arg(*ap, struct sa); p_i(" a.x", v.x); p_i(" a.y", v.y); break; }
+    case 'D': { struct sD v = va_arg(*ap, struct sD); p_bits(" D", &v, 16); break; }
+    case 'M': { struct sM v = va_arg(*ap, struct sM); p_i(" M.l", v.l); p_bits(" M.d", &v.d, 8); break; }
+    case 'F': { struct sF v = va_arg(*ap, struct sF); p_bits(" F", &v, 12); break; }
+    case 'B': { struct sB v = va_arg(*ap, struct sB); p_bits(" B", &v, sizeof v); break; }
+    case 'X': { struct sX v = va_arg(*ap, struct sX); p_bits(" X", &v.l, 10); break; }
+    default: put_s(" ?\n");
+    }
+}
+
+int g_vprint(const char *fmt, va_list ap)
+{
+    int n = 0;
+    va_list mine;
+
+    va_copy(mine, ap);
+    put_s("g_vprint\n");
+    for (; *fmt; fmt++, n++)
+        gshow(*fmt, &mine);
+    va_end(mine);
+    return n;
+}
+
+int g_print(const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = g_vprint(fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+long g_sum_longs(int n, ...)
+{
+    va_list ap;
+    long s = 0;
+
+    va_start(ap, n);
+    while (n-- > 0)
+        s = s * 3 + va_arg(ap, long);
+    va_end(ap);
+    return s;
+}
+
+void g_calls_s(void)
+{
+    struct sa a = { -70, 80 };
+    struct sD D = { -1.5, 1e100 };
+    struct sM M = { -5, 0.75 };
+    struct sF F = { -1.0f, 0.125f, 3e38f };
+    struct sB B = { { -1, -2, -3, -4, -5 } };
+    struct sX X = { -6.5e300L };
+    __int128 q = -((__int128)3 << 100);
+    float f = -2.5f;
+    char c = -3;
+    long double L = 1e4000L;
+    int n;
+
+    put_s("GCC calls slopcc\n");
+    n = s_print("ilpdfLq", -1, -2L, "gcc", -0.5, f, L, q);
+    p_i("returned", n);
+    n = s_print("aDMFBXc", a, D, M, F, B, X, c);
+    p_i("returned", n);
+    n = s_print("iiiiiiiddddddddddiDaMq", 1, 2, 3, 4, 5, 6, 7, 1.0, 2.0, 3.0, 4.0, 5.0,
+                6.0, 7.0, 8.0, 9.0, 10.0, 8, D, a, M, q);
+    p_i("returned", n);
+    n = s_print("iiiiiMiDDDDDDiD", 1, 2, 3, 4, 5, M, 6, D, D, D, D, D, D, 7, D);
+    p_i("returned", n);
+    n = s_print("iiiiiqi", 1, 2, 3, 4, 5, q, 6);
+    p_i("returned", n);
+    n = s_print("");
+    p_i("returned", n);
+    p_i("s_sum_longs", s_sum_longs(9, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L));
+    {
+        struct sB r = s_make_big(7, 1L, 2L, 3L, 4L, 5L, 6L, 7L);
+        p_bits("s_make_big", &r, sizeof r);
+    }
+    {
+        double t = s_named(-3, 1.5, M, -2.0L, 2, 4.0, 40, 5.0, 50);
+        p_bits("s_named", &t, 8);
+    }
+}

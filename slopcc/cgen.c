@@ -14,13 +14,10 @@
  * symbols alike and the second cannot meet an error the first did not; only a failed
  * write of the output can stop it.
  *
- * What 14d refuses (each a FILE:LINE "not supported yet" error naming the sub-item
- * that adds it; README §10 "The border"): floating values in code, automatic objects
- * holding one and floating static initializers (14e); variadic function definitions,
- * calls to variadic functions, structures and unions passed or returned by value,
- * __int128 values, automatic objects holding one and __int128 static initializers,
- * __asm__, in a function and outside, and the __builtin_* and __atomic_* calls (14f);
- * automatic objects aligned to more than 16 bytes (no source uses them).
+ * What is refused (each a FILE:LINE "not supported yet" error naming the sub-item that
+ * adds it; README §14 "The border after 14f"): the overflow builtins on 128 bits,
+ * structures aligned to more than 16 bytes passed by value, the __asm__ forms no source
+ * uses, and automatic objects aligned to more than 16 bytes.
  */
 
 #include <stdarg.h>
@@ -63,7 +60,7 @@ void cg_unsupported(struct cg *g, const char *file, unsigned line, const char *w
     g->errors = 1;
 }
 
-/* The IR type of a scalar type; floating types and __int128 are refused here. */
+/* The IR type of a scalar type. */
 int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned line)
 {
     switch (t->kind) {
@@ -73,11 +70,13 @@ int cg_ir_type(struct cg *g, const struct type *t, const char *file, unsigned li
     case TY_LONG: case TY_ULONG: case TY_LLONG: case TY_ULLONG: case TY_POINTER:
         return IT_I64;
     case TY_INT128: case TY_UINT128:
-        cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
-        return IT_NONE;
-    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE:
-        cg_unsupported(g, file, line, "floating-point code (sub-item 14e)");
-        return IT_NONE;
+        return IT_I128;
+    case TY_FLOAT:
+        return IT_F32;
+    case TY_DOUBLE:
+        return IT_F64;
+    case TY_LDOUBLE:
+        return IT_F80;
     default:
         cg_error(g, file, line, "internal error: no value of this type");
         return IT_NONE;
@@ -89,6 +88,13 @@ uint64_t cg_size(const struct type *t)
     uint64_t size;
 
     return t != NULL && type_size(t, &size) == 0 ? size : 0;
+}
+
+/* The bytes a scalar value of type t occupies: its size, but 10 of the 16 bytes of a
+ * long double (the rest is padding, never read or written). */
+int cg_value_size(const struct type *t)
+{
+    return t->kind == TY_LDOUBLE ? 10 : (int)cg_size(t);
 }
 
 /* An object's alignment: its type's, or the stricter one _Alignas or aligned asked;
@@ -105,54 +111,13 @@ uint64_t cg_object_align(const struct decl *d, const struct type *t)
     return a;
 }
 
-/* What an object of type t holds that 14d cannot lower: 2 a floating, 3 an __int128
- * value (itself, an element or a member at any depth; the first in member order), 1
- * neither. Each tag is walked once (tag->cg_holds keeps the answer), so the work is
- * linear in the number of tags; the depth is bounded by the layout's nesting limit. */
-static unsigned char holds(const struct type *t)
-{
-    struct decl *m;
-    unsigned char k = 1;
-
-    while (t->kind == TY_ARRAY)
-        t = t->base;
-    switch (t->kind) {
-    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE:
-        return 2;
-    case TY_INT128: case TY_UINT128:
-        return 3;
-    case TY_STRUCT: case TY_UNION:
-        break;
-    default:
-        return 1;
-    }
-    if (t->tag->cg_holds != 0)
-        return t->tag->cg_holds;
-    for (m = t->tag->members; m != NULL && k == 1; m = m->next)
-        if (m->kind == D_MEMBER)
-            k = holds(m->type);
-    t->tag->cg_holds = k;
-    return k;
-}
-
-/* An automatic object (declared, or a compound literal) of type t that 14d cannot give
- * a frame slot: one that holds a floating or __int128 value at any depth (the values
- * of those types are refused, and their frame slots are 14e's and 14f's to lay out)
- * or one aligned to more than 16 bytes (the frame is aligned to 16, D-140). 0 if it
- * can have one, else -1 after the refusal. */
+/* An automatic object (declared, or a compound literal) of type t that cannot have a
+ * frame slot: one aligned to more than 16 bytes (the frame is aligned to 16, D-140).
+ * 0 if it can have one, else -1 after the refusal. (Before 14f, objects holding an
+ * __int128 were refused here too.) */
 int cg_auto_object(struct cg *g, const struct decl *d, const struct type *t,
                    const char *file, unsigned line)
 {
-    switch (holds(t)) {
-    case 2:
-        cg_unsupported(g, file, line, "floating-point code (sub-item 14e)");
-        return -1;
-    case 3:
-        cg_unsupported(g, file, line, "__int128 arithmetic (sub-item 14f)");
-        return -1;
-    default:
-        break;
-    }
     if (cg_object_align(d, t) > 16) {
         cg_unsupported(g, file, line, "automatic objects aligned to more than 16 bytes");
         return -1;
@@ -240,34 +205,30 @@ void cg_pending(struct cg *g, struct ir_data *d)
     g->pending[g->npending++] = d;
 }
 
-/* What 14d cannot do with a function type, for a definition or a call. */
+/* Whether the code generator can do a function type, for a definition or a call: its
+ * result and (for a definition) its parameters; 0, or -1 after a refusal. */
 int cg_check_func_type(struct cg *g, const struct type *ft, const char *file, unsigned line,
                        int calling)
 {
     const struct type *r = ft->base;
     const struct decl *p;
+    struct ir_agg a;
 
-    if (ft->variadic) {
-        cg_unsupported(g, file, line, calling ? "calls to variadic functions (sub-item 14f)"
-                       : "variadic function definitions (sub-item 14f)");
-        return -1;
-    }
     if (is_struct_union(r)) {
-        cg_unsupported(g, file, line, "structure or union returned by value (sub-item 14f)");
+        if (abi_classify(g, r, &a, file, line) < 0)
+            return -1;
+    } else if (!is_void(r) && cg_ir_type(g, r, file, line) == IT_NONE) {
         return -1;
     }
-    if (!is_void(r) && cg_ir_type(g, r, file, line) == IT_NONE)
-        return -1;
     if (calling)
         return 0;
     for (p = ft->params; p != NULL; p = p->next) {
         if (is_struct_union(p->type)) {
-            cg_unsupported(g, p->file, p->line, "structure or union passed by value "
-                           "(sub-item 14f)");
+            if (abi_classify(g, p->type, &a, p->file, p->line) < 0)
+                return -1;
+        } else if (cg_ir_type(g, p->type, p->file, p->line) == IT_NONE) {
             return -1;
         }
-        if (cg_ir_type(g, p->type, p->file, p->line) == IT_NONE)
-            return -1;
     }
     return 0;
 }
@@ -365,53 +326,139 @@ static int is_main(const struct decl *d, const struct type *ft)
            ft->base->kind == TY_INT;
 }
 
+/* The type a parameter's argument arrives in: its own with a prototype, else the
+ * default argument promotions of it (6.5.2.2p6: integer promotions, float to double). */
+static struct type *passed_type(struct cg *g, const struct type *ft, struct decl *p)
+{
+    struct type *t;
+
+    if (ft->proto == FN_PROTOTYPE)
+        return p->type;
+    t = promoted(g->s, unqual(g->s, p->type));
+    return t->kind == TY_FLOAT ? g->s->basic[TY_DOUBLE] : t;
+}
+
+static void frame_mem(struct ir_mem *m, unsigned slot)
+{
+    m->base = MB_FRAME;
+    m->v = slot;
+    m->sym = NULL;
+    m->off = 0;
+}
+
+/*
+ * The parameters: each incoming argument is read first (IR_PARAM, before code that
+ * could disturb the registers), then made canonical, converted to the parameter's type
+ * (a function defined without a prototype receives promoted arguments, C17 6.9.1p10,
+ * 6.5.2.2p6) and stored in the parameter's frame slot. An aggregate in registers is
+ * stored by its IR_PARAM straight into its slot (padded to whole eightbytes); one in
+ * memory needs no code: its slot is where the caller put it (ir_slot.incoming).
+ *
+ * A function returning an aggregate in memory receives the address to return it at as
+ * a hidden first argument (System V ABI 3.2.3), parameter 0 of the IR function, kept in
+ * g->sret_slot.
+ */
 static void lower_params(struct cg *g, struct type *ft)
 {
     struct decl *p;
-    unsigned k = 0, n = 0, *raw;
+    unsigned k = 0, n = 0, first = 0, *raw;
+    struct ir_mem m;
 
     for (p = ft->params; p != NULL; p = p->next)
         n++;
-    g->fn->nparams = n;
-    if (n == 0)
+    if (is_struct_union(g->ret)) {
+        if (abi_classify(g, g->ret, &g->ret_agg, g->fdecl->file, g->fdecl->line) < 0)
+            return;
+        first = g->ret_agg.ret_memory;
+    }
+    g->fn->nparams = n + first;
+    g->fn->variadic = ft->variadic;
+    if (ft->variadic) {
+        g->fn->va_slot = ir_slot(g, 176, 16, "(register save area)");
+        if (g->fn->va_slot == 0)
+            return;
+    }
+    if (n + first == 0)
         return;
-    raw = ir_alloc(g, n * sizeof *raw);
-    if (raw == NULL)
+    raw = ir_alloc(g, (n + first) * sizeof *raw);
+    g->fn->ptype = ir_alloc(g, n + first);
+    g->fn->pagg = ir_alloc(g, (n + first) * sizeof *g->fn->pagg);
+    if (raw == NULL || g->fn->ptype == NULL || g->fn->pagg == NULL)
         return;
-    /* every incoming argument first, before code that could disturb the registers */
-    for (p = ft->params; p != NULL && !g->failed; p = p->next, k++) {
-        struct type *rt = ft->proto == FN_PROTOTYPE ? p->type
-                          : promoted(g->s, unqual(g->s, p->type));
-        int it = cg_ir_type(g, rt, p->file, p->line);
+    if (first) {
         struct ir_ins *i;
 
-        if (it == IT_NONE)
-            return;
-        raw[k] = ir_vreg(g, it);
-        i = ir_ins(g, IR_PARAM, it);
+        g->fn->ptype[0] = IT_I64;
+        raw[0] = ir_vreg(g, IT_I64);
+        i = ir_ins(g, IR_PARAM, IT_I64);
         if (i == NULL)
             return;
-        i->dst = raw[k];
-        i->imm = k;
+        i->dst = raw[0];
+        i->imm = 0;
     }
-    for (p = ft->params, k = 0; p != NULL && !g->failed; p = p->next, k++) {
-        struct type *rt = ft->proto == FN_PROTOTYPE ? p->type
-                          : promoted(g->s, unqual(g->s, p->type));
-        unsigned v = lower_canonical(g, raw[k], rt);
-        struct ir_mem m;
+    for (p = ft->params, k = first; p != NULL && !g->failed; p = p->next, k++) {
+        struct type *rt = passed_type(g, ft, p);
+        struct ir_ins *i;
 
-        /* a function defined without a prototype receives promoted arguments and
-         * converts them to the parameters' types (C17 6.9.1p10, 6.5.2.2p6) */
+        if (is_struct_union(p->type)) {
+            struct ir_agg *a = ir_alloc(g, sizeof *a);
+
+            if (a == NULL || abi_classify(g, p->type, a, p->file, p->line) < 0)
+                return;
+            g->fn->pagg[k] = a;
+            g->fn->ptype[k] = IT_NONE;
+            p->cg_slot = ir_slot(g, a->memory ? a->size : abi_padded(a),
+                                 a->align < 8 ? 8 : a->align,
+                                 p->name != NULL ? p->name->name : NULL);
+            p->cg_gen = g->gen;
+            if (p->cg_slot == 0)
+                return;
+            if (a->memory) {
+                g->fn->slots[p->cg_slot].incoming = k + 1;
+                continue;
+            }
+            i = ir_ins(g, IR_PARAM, IT_NONE);
+            if (i == NULL)
+                return;
+            i->imm = k;
+            i->agg = a;
+            frame_mem(&i->mem, p->cg_slot);
+            continue;
+        }
+        {
+            int it = cg_ir_type(g, rt, p->file, p->line);
+
+            if (it == IT_NONE)
+                return;
+            g->fn->ptype[k] = (unsigned char)it;
+            raw[k] = ir_vreg(g, it);
+            i = ir_ins(g, IR_PARAM, it);
+            if (i == NULL)
+                return;
+            i->dst = raw[k];
+            i->imm = k;
+        }
+    }
+    if (first && !g->failed) {
+        g->sret_slot = ir_slot(g, 8, 8, "(return address)");
+        frame_mem(&m, g->sret_slot);
+        if (g->sret_slot != 0)
+            ir_store(g, &m, raw[0], 8, 0);
+    }
+    for (p = ft->params, k = first; p != NULL && !g->failed; p = p->next, k++) {
+        struct type *rt = passed_type(g, ft, p);
+        unsigned v;
+
+        if (is_struct_union(p->type))
+            continue;
+        v = lower_canonical(g, raw[k], rt);
         v = lower_convert(g, v, rt, p->type);
         p->cg_slot = ir_slot(g, cg_size(p->type), type_align(p->type),
                              p->name != NULL ? p->name->name : NULL);
         p->cg_gen = g->gen;
-        m.base = MB_FRAME;
-        m.v = p->cg_slot;
-        m.sym = NULL;
-        m.off = 0;
+        frame_mem(&m, p->cg_slot);
         if (p->cg_slot != 0 && v != 0)
-            ir_store(g, &m, v, (int)cg_size(p->type), 0);
+            ir_store(g, &m, v, cg_value_size(p->type), 0);
     }
 }
 
@@ -429,6 +476,7 @@ static void lower_function(struct cg *g, struct node *n)
         f->global = d->linkage == L_EXTERNAL;
         g->fdecl = d;
         g->ret = ft->base;
+        g->sret_slot = 0;
         ir_located(g, d->file, d->line);
         if (cg_check_func_type(g, ft, d->file, d->line, 0) == 0) {
             lower_params(g, ft);
@@ -477,6 +525,26 @@ static void lower_object(struct cg *g, struct decl *d, struct decl *e)
     end_item(g);
 }
 
+/* An __asm__ outside a function: its text, where it stands in the source (D-200). */
+static void lower_file_asm(struct cg *g, struct node *n)
+{
+    const struct strlit *s = n->b->str;
+    size_t k;
+
+    begin_item(g);
+    for (k = 0; k < s->count && !g->failed; k++) {
+        if (s->units[k] >= 128 || s->units[k] == 0)
+            refuse_asm_char(g, n, s->units[k]);
+    }
+    if (!g->failed && g->emit) {
+        if (g->dump_ir)
+            dump_file_asm(g, s);
+        else
+            out_file_asm(g, s);
+    }
+    end_item(g);
+}
+
 /* Before the first object is written: any declaration may ask for its alignment, also
  * one after its definition. */
 static void collect_aligns(struct sema *s)
@@ -509,9 +577,8 @@ static void pass(struct cg *g)
             continue;
         }
         if (n->kind == N_ASM) {
-            begin_item(g);
-            cg_unsupported(g, n->file, n->line, "__asm__ outside a function (sub-item 14f)");
-            end_item(g);
+            lower_file_asm(g, n);
+            continue;
         }
         if (n->kind != N_DECL)
             continue;

@@ -1,0 +1,78 @@
+data scale [global] .data size 8 align 8
+  bytes 154 153 153 153 153 153 185 63
+data big [global] .data size 16 align 16
+  bytes 97 140 85 254 35 131 186 209 230 115 0 0 0 0 0 0
+function f [global] params 4 vregs 45
+  slot 1 a: size 8, align 8
+  slot 2 b: size 4, align 4
+  slot 3 c: size 16, align 16
+  slot 4 u: size 8, align 8
+  slot 5 r: size 8, align 8
+  B0:
+    v1:f64 = param 0
+    v2:f32 = param 1
+    v3:f80 = param 2
+    v4:i64 = param 3
+    store.8 [slot1+0], v1
+    store.4 [slot2+0], v2
+    store.10 [slot3+0], v3
+    store.8 [slot4+0], v4
+    v5:f64 = load.8 [slot1+0]
+    v6:f32 = load.4 [slot2+0]
+    v7:f64 = fconv v6
+    v8:f64 = fdiv v5, v7
+    v9:f80 = fconv v8
+    v10:f80 = load.10 [slot3+0]
+    v11:f80 = neg v10
+    v12:f80 = sub v9, v11
+    v13:f64 = fconv v12
+    store.8 [slot5+0], v13
+    v14:f64 = load.8 [slot1+0]
+    v15:f64 = load.8 [slot5+0]
+    brcmp lt.f64 v14, v15 ? B4 : B3
+  B4:
+    v16:f64 = load.8 [slot5+0]
+    v17:f64 = const 0x0p+0
+    brcmp ne.f64 v16, v17 ? B2 : B3
+  B2:
+    v18:f32 = load.4 [slot2+0]
+    v19:f80 = load.10 [slot3+0]
+    v20:f80 = const 0x1p+1
+    v21:f80 = mul v19, v20
+    v22:f64 = call g(v18, v21)
+    ret.f64 v22
+  B3:
+    jmp B1
+  B1:
+    v23:i64 = load.8 [slot4+0]
+    v25:i64 = const 0
+    brcmp lt.i64 v23, v25 ? B5 : B7
+  B7:
+    v26:f32 = itof v23
+    v24:f32 = copy v26
+    jmp B6
+  B5:
+    v27:i64 = const 1
+    v28:i64 = shr v23, v27
+    v29:i64 = and v23, v27
+    v30:i64 = or v28, v29
+    v31:f32 = itof v30
+    v32:f32 = add v31, v31
+    v24:f32 = copy v32
+    jmp B6
+  B6:
+    v33:f64 = fconv v24
+    store.8 [slot5+0], v33
+    v34:f64 = load.8 [slot5+0]
+    v35:i64 = ftoi v34
+    v36:i32 = trunc v35
+    v37:f80 = load.10 [slot3+0]
+    v38:i32 = set ne.f80 v37, v37
+    v39:i32 = add v36, v38
+    v40:i64 = ext.4s v39
+    v41:f80 = itof v40
+    v42:f64 = load.8 [slot1+0]
+    v43:f80 = fconv v42
+    v44:f80 = add v41, v43
+    v45:f64 = fconv v44
+    ret.f64 v45

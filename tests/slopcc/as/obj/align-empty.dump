@@ -1,0 +1,24 @@
+section .text PROGBITS AX align=1 entsize=0 size=0
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .t0 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t1 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t2 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t3 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t4 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t5 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t6 PROGBITS AX align=16 entsize=0 size=16
+  0000: eb fe 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .t9 PROGBITS AX align=16 entsize=0 size=16
+  0000: 01 90 90 66 90 66 66 2e 0f 1f 84 00 00 00 00 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+first global: 0
