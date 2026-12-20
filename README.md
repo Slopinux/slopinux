@@ -161,7 +161,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
-| slopcc | Original C compiler (Stage 8 #14, in progress, 14f next: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for integer, pointer and floating-point code, `slopcc -S`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`; no variadic functions or structures by value yet, and slopcc does not run `slopas` and `slopld` itself yet); see docs/slopcc/README.md |
+| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for every C source of Slopinux, `slopcc -S`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`; slopcc does not run `slopas` and `slopld` itself yet); see docs/slopcc/README.md |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

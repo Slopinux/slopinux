@@ -1,0 +1,137 @@
+/* status: 0 */
+/* Structure arguments whose expression is an assignment, with another argument that
+ * changes the assigned object (owners' decision of 2026-12-19, D-144 choice 7,
+ * docs/slopcc/README.md §14). An assignment expression has the value of its left operand
+ * after the assignment (C17 6.5.16p3), and a parameter gets the value of its argument
+ * (6.5.2.2p4), so the callee must get the value stored, whichever argument is evaluated
+ * first: NAME_set() storing 999 before the assignment or after it changes nothing.
+ *
+ * Where an argument only names the object (`f(x, g())`, also through a comma or ?:) C
+ * allows the value before or after the call in the other argument; slopcc evaluates
+ * arguments from left to right (D-140 choice 13) and so must give the value before.
+ *
+ * GCC 16.2.1 evaluates arguments from right to left and copies late too, so it gives 999
+ * in the mirrored cases (the assignment last) and where the object is only named. The
+ * expected value is the standard's (or slopcc's documented order); GCC's build may
+ * also give 999 where the case says so. Every class of argument is tried: passed in
+ * memory, on the x87 and in general and vector registers. */
+#include <stdarg.h>
+#include "runtest.h"
+
+#define LATE 999
+
+struct big { long v[5]; };                       /* MEMORY: larger than 16 bytes */
+struct wide { long double v; int tail; };        /* MEMORY, aligned to 16 */
+struct __attribute__((packed)) pack { char c; long v; }; /* MEMORY: v is misaligned */
+struct ld { long double v; };                    /* X87, X87UP: passed in memory */
+struct ints { __int128 v; };                     /* two general registers */
+struct pair { int v, w; };                       /* one general register */
+struct mixed { double v; long w; };              /* a vector and a general register */
+union both { long v; double d[3]; };             /* MEMORY */
+
+static volatile int one = 1;
+static int cases, wrong;
+
+static void expect(const char *type, int n, long got, long want, int gcc_late)
+{
+    cases++;
+#ifdef RUNTEST_SLOPCC
+    gcc_late = 0;
+#endif
+    if (got == want || (gcc_late && got == LATE))
+        return;
+    wrong++;
+    put_s("wrong: ");
+    put_s(type);
+    put_s("\n");
+    p_i("  case", n);
+    p_i("  got", got);
+    p_i("  want", want);
+}
+
+#define GCC_LATE 1
+
+#define CASES(NAME, T, V) \
+static T NAME##_x, NAME##_y; \
+static T NAME##_mk(long k) { T r = { 0 }; r.V = k; return r; } \
+static T NAME##_id(T a, int k) { (void)k; return a; } \
+static int NAME##_set(void) { NAME##_x.V = LATE; NAME##_y.V = LATE; return 1; } \
+static long NAME##_f(T a, int k) { (void)k; return (long)a.V; } \
+static long NAME##_h(int k, T a) { (void)k; return (long)a.V; } \
+static long NAME##_two(T a, T b, int k) { (void)k; return (long)a.V * 100 + (long)b.V; } \
+static long NAME##_va(int n, ...) \
+{ \
+    va_list ap; \
+    T a; \
+    va_start(ap, n); \
+    while (n-- > 0) \
+        (void)va_arg(ap, int); \
+    a = va_arg(ap, T); \
+    va_end(ap); \
+    return (long)a.V; \
+} \
+static long (*volatile NAME##_fp)(T, int) = NAME##_f; \
+static void NAME##_cases(void) \
+{ \
+    T *p = &NAME##_x; \
+    /* the stored value: required by C whatever the order */ \
+    expect(#NAME, 1, NAME##_f(NAME##_x = NAME##_mk(1), NAME##_set()), 1, 0); \
+    expect(#NAME, 2, NAME##_h(NAME##_set(), NAME##_x = NAME##_mk(2)), 2, GCC_LATE); \
+    expect(#NAME, 3, NAME##_f((one, NAME##_x = NAME##_mk(3)), NAME##_set()), 3, 0); \
+    expect(#NAME, 4, NAME##_f(one ? (NAME##_x = NAME##_mk(4)) : NAME##_y, NAME##_set()), 4, 0); \
+    expect(#NAME, 5, NAME##_f(!one ? NAME##_y : (NAME##_x = NAME##_mk(5)), NAME##_set()), 5, 0); \
+    expect(#NAME, 6, NAME##_f(_Generic(0, int: NAME##_x = NAME##_mk(6)), NAME##_set()), 6, 0); \
+    expect(#NAME, 7, NAME##_f(NAME##_y = NAME##_x = NAME##_mk(7), NAME##_set()), 7, 0); \
+    expect(#NAME, 8, NAME##_f(*p = NAME##_mk(8), NAME##_set()), 8, 0); \
+    expect(#NAME, 9, NAME##_fp(NAME##_x = NAME##_mk(9), NAME##_set()), 9, 0); \
+    expect(#NAME, 10, NAME##_two(NAME##_x = NAME##_mk(10), NAME##_y = NAME##_mk(11), \
+                                 NAME##_set()), 1011, 0); \
+    expect(#NAME, 11, NAME##_f(NAME##_id(NAME##_x = NAME##_mk(12), NAME##_set()), \
+                               NAME##_set()), 12, 0); \
+    expect(#NAME, 12, NAME##_va(0, NAME##_x = NAME##_mk(13), NAME##_set()), 13, 0); \
+    expect(#NAME, 13, NAME##_va(1, NAME##_set(), NAME##_x = NAME##_mk(14)), 14, GCC_LATE); \
+    expect(#NAME, 14, NAME##_f(NAME##_mk(15), NAME##_set()), 15, 0); \
+    /* a plain name: C allows both values, slopcc's order gives the one before */ \
+    NAME##_x = NAME##_mk(16); \
+    expect(#NAME, 15, NAME##_f(NAME##_x, NAME##_set()), 16, GCC_LATE); \
+    NAME##_x = NAME##_mk(17); \
+    expect(#NAME, 16, NAME##_f((one, NAME##_x), NAME##_set()), 17, GCC_LATE); \
+    NAME##_x = NAME##_mk(18); \
+    expect(#NAME, 17, NAME##_f(one ? NAME##_x : NAME##_y, NAME##_set()), 18, GCC_LATE); \
+    /* changed by the other argument's own assignment, not by a call */ \
+    NAME##_x = NAME##_mk(19); \
+    expect(#NAME, 18, NAME##_f(NAME##_x, (NAME##_set(), 0)), 19, GCC_LATE); \
+    /* nothing later changes it: the same value without a copy */ \
+    expect(#NAME, 19, NAME##_f(NAME##_x = NAME##_mk(20), cases + 1), 20, 0); \
+}
+
+CASES(big, struct big, v[0])
+CASES(wide, struct wide, v)
+CASES(pack, struct pack, v)
+CASES(ld, struct ld, v)
+CASES(ints, struct ints, v)
+CASES(pair, struct pair, v)
+CASES(mixed, struct mixed, v)
+CASES(both, union both, v)
+
+/* scalars take the same path as any value: the stored value too */
+static __int128 qx;
+static long double lx;
+static int set_scalars(void) { qx = LATE; lx = LATE; return 1; }
+static long take(__int128 q, long double l, int k) { (void)k; return (long)q * 100 + (long)l; }
+
+int main(void)
+{
+    big_cases();
+    wide_cases();
+    pack_cases();
+    ld_cases();
+    ints_cases();
+    pair_cases();
+    mixed_cases();
+    both_cases();
+    expect("scalars", 1, take(qx = 21, lx = 22.0L, set_scalars()), 2122, 0);
+    p_i("cases", cases);
+    p_i("wrong", wrong);
+    return 0;
+}

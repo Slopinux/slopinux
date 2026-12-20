@@ -739,6 +739,39 @@ never end up in a runtime image, and the ELF audit enforces that.
   keeps), random decimal and hexadecimal constants of every range, constant expressions
   of every operator, conversion and floating builtin — compiles them with `slopcc -S` and
   GNU `as` and with `gcc -c`, and requires every object's bytes to be equal.
+- `make slopcc-abi-matrix` and `make slopcc-libc-math` (both part of `make check`;
+  Stage 8 #14f, D-144, docs/slopcc/README.md §14). `slopcc-abi-matrix`
+  (`tests/slopcc/abi_matrix.py`) generates two translation units of calls covering
+  every argument and result class of the System V x86-64 ABI, by value and through
+  `...` (every scalar type and 164 structures and unions chosen to reach each
+  classification rule, among them INTEGER merged with X87 and X87UP and packed
+  structures nested in other types, alone, after the integer and the vector registers are used up,
+  and in random signatures of up to 16 arguments), each signature called in both
+  directions, every argument and result member checked at run time (of a union, the
+  member that covers every byte but a `long double`'s padding); the pair is linked
+  with A by slopcc and B by GCC, the reverse, both by GCC and both by slopcc, and every
+  build must run every call without a mismatch. `slopcc-libc-math`
+  (`tests/slopcc/libc_math.py`, 14e's second acceptance test) compiles sloplibc's
+  maths and number formatting (`sloplibc/src/math*.c`, `intmath.c`, `printf.c`,
+  `printf-float.c`) with slopcc into a copy of `libsloplibc.a`, links libc-test
+  against it (once with libc-test's own objects from GCC, once with its float, math,
+  mtrans and printf parts also compiled by slopcc) and requires the default run of
+  `scripts/tests/libc-test.sh` to pass (status 0, no standard error, the exact
+  standard output). `slopcc-codegen-test` refuses a narrow register operand used as
+  an `__asm__` address register (the owners' decision of 2026-12-13) and checks the
+  accepted neighbours. The run tests gain `int128` (with `switch` on `__int128` and a
+  zero divisor faulting in a child process), `gnubuiltins` (with every constant copy
+  size from 0 to 17 at odd alignments), `variadic`, `structval` and `asm`, and
+  `slopcc-codegen-fuzz` an ABI section per program (structures by value, variadic
+  calls, `__int128`). For the thread features (D-200) the run tests gain `atomics` (every
+  `__atomic_*` builtin, width and accepted order, then four contending threads, two of them
+  in GCC's code), `threadabi` (thread-local and atomic objects in calls, builtins and
+  `__asm__`, and `__asm__` outside functions) and `trap`; `slopcc-codegen-test` the exact
+  instruction of every builtin, width and order; and the fuzzer an atomic section per
+  program. A missing `lock` before `cmpxchg` shows only in the instruction check when the
+  x86-64 code is emulated. Locally on the arm64 Mac,
+  libc-test (also the plain GCC build) crashes under Rosetta; under `qemu-x86_64` the
+  slopcc builds give exactly the GCC build's output.
 - `make slopas-test`, `make slopas-diff`, `make slopas-fuzz` (all part of `make check`;
   Stage 8 #14g, D-142, docs/slopcc/README.md §11) — the assembler `slopas`.
   `slopas-test` runs, on `slopas` and `slopas-ubsan`, the instructions of
@@ -1650,7 +1683,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
-  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
+  `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish` and the three UBSan images); it fails
   if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 

@@ -238,7 +238,7 @@ def generated(binary, d):
     lnk = os.path.join(d, "link.s")
     bad = os.path.join(d, "refused.c")
     write(tgt, "precious\n")
-    write(bad, "int g(int n, ...) { return n; }\n")
+    write(bad, "void g(void) { _Alignas(32) char c = 0; (void)c; }\n")
     if os.path.lexists(os.path.join(ROOT, lnk)):
         os.unlink(os.path.join(ROOT, lnk))
     os.symlink("target.s", os.path.join(ROOT, lnk))
@@ -314,10 +314,10 @@ def generated(binary, d):
                   for k in range(3000))
     write(late, "int sink(char *);\n" + fns +
           "int big(void) { char a[1100000000]; return sink(a); }\n"
-          "int later(int n, ...) { return n; }\n")
+          "int later(void) { _Alignas(32) char c = 0; return c; }\n")
     expect("a late frame error writes nothing to a pipe", ["-S", "-o", "/dev/stdout", late], 1,
            out="", err="%s:3002: error: function frame too large: more than 1073741824 bytes\n"
-                       "%s:3003: error: not supported yet: variadic function definitions (sub-item 14f)\n"
+                       "%s:3003: error: not supported yet: automatic objects aligned to more than 16 bytes\n"
                        % (late, late))
 
 
@@ -353,6 +353,21 @@ int c2(void) { return (vs = vt).b; }
 void g6(void) { extern int f6(void); f6(); }
 inline int f6(void) { return 1; }
 void h6(void) { extern int f6(void); f6(); }
+void asm1(void) { __asm__(""); __asm__("nop\\n\\n\\tpause\\n  mfence\\n"); }
+void an1(long i, long *out) { __asm__("leaq 1(%1), %0" : "=r"(*out) : "r"(i)); }
+void an2(long *p, long i, long *out) { __asm__("movq (%1,%2,8), %0" : "=r"(*out) : "r"(p), "r"(i)); }
+void an3(char *p, long *out) { __asm__("leaq 4(%[base]), %0" : "=r"(*out) : [base] "r"(p)); }
+void an4(int i, int *out) { __asm__("movl %1, %0\\n\\taddl %2, %0" : "=&r"(*out) : "r"(i), "r"(i)); }
+void an5(int *p, int *out) { __asm__("movl %1, %0" : "=r"(*out) : "m"(*p)); }
+void an6(void) { __asm__ volatile("movl (%%ecx), %%eax" : : : "rax", "memory"); }
+void cp8(void *d, const void *s) { __builtin_memcpy(d, s, 8); }
+void cp15(void *d, const void *s) { __builtin_memcpy(d, s, 15); }
+void cp14(void *d, const void *s) { __builtin_memcpy(d, s, 14); }
+void cp17(void *d, const void *s) { __builtin_memcpy(d, s, 17); }
+void cpn(void *d, const void *s, unsigned long n) { __builtin_memcpy(d, s, n); }
+struct s16 { char c[16]; }; struct s17 { char c[17]; };
+void sc16(struct s16 *d, struct s16 *s) { *d = *s; }
+void sc17(struct s17 *d, struct s17 *s) { *d = *s; }
 _Thread_local int tdef = 4;
 static _Thread_local const int tconst = 3;
 static _Thread_local const int tcz;
@@ -376,6 +391,13 @@ void at2(int x) { atom = x; }
 void at3(int x) { tatom = x; }
 int at4(void) { _Atomic int l = 5; return l; }
 void at5(void) { atom; }
+void *tp1(void) { return __builtin_thread_pointer(); }
+void tp2(void) { __builtin_trap(); }
+int tp3(void) { return __atomic_add_fetch(&tdef, 1, __ATOMIC_RELAXED); }
+void tp4(void) { __asm__("incl %0" : "+m"(tdef)); __asm__("movl %1, %0" : "=m"(tmem.c) : "r"(tdef)); }
+void tp5(struct mem *d) { __builtin_memcpy(&tmem, d, 17); __builtin_memcpy(d, &tmem, 8); }
+static _Thread_local __int128 wide;
+void tp6(__int128 *p) { wide = *p; }
 """
 
 
@@ -397,6 +419,130 @@ def section_of(text, name):
         elif line == name + ":":
             return sec
     return None
+
+
+BUILTIN_WIDTHS = [("signed char", "b", "%al", "%dl", "\tmovsbl\t%al, %eax\n"),
+                 ("unsigned char", "b", "%al", "%dl", "\tmovzbl\t%al, %eax\n"),
+                 ("short", "w", "%ax", "%dx", "\tmovswl\t%ax, %eax\n"),
+                 ("unsigned short", "w", "%ax", "%dx", "\tmovzwl\t%ax, %eax\n"),
+                 ("int", "l", "%eax", "%edx", ""), ("unsigned", "l", "%eax", "%edx", ""),
+                 ("long", "q", "%rax", "%rdx", ""), ("unsigned long", "q", "%rax", "%rdx", ""),
+                 ("int *", "q", "%rax", "%rdx", "")]
+ATOMIC_LOADS = {"signed char": "movsbl\t(%rcx), %eax", "unsigned char": "movzbl\t(%rcx), %eax",
+                "short": "movswl\t(%rcx), %eax", "unsigned short": "movzwl\t(%rcx), %eax",
+                "int": "movl\t(%rcx), %eax", "unsigned": "movl\t(%rcx), %eax"}
+
+
+def atomics(binary, d):
+    """The instructions of every __atomic_* builtin at every width with every memory order
+    (README §14 "Atomic builtins"): the access itself is one instruction, locked for a
+    read-modify-write one, and nothing is fenced."""
+    b = os.path.basename(binary)
+    src, want = [], []
+
+    def case(result, args, expr, text):
+        src.append("%s f%d(%s) { return %s; }" % (result, len(want), args, expr))
+        want.append(text)
+
+    widths = [(t, t) + tuple(r) for t, *r in BUILTIN_WIDTHS]
+    # the same on volatile objects: not one access more or less
+    widths += [(t, t + "volatile" if "*" in t else "volatile " + t) + tuple(r)
+               for t, *r in BUILTIN_WIDTHS]
+    for t, obj, s, ax, dx, widen in widths:
+        for o in ("RELAXED", "ACQUIRE"):
+            case(t, "%s *p" % obj, "__atomic_load_n(p, __ATOMIC_%s)" % o,
+                 "\t%s\n" % ATOMIC_LOADS.get(t, "movq\t(%rcx), %rax"))
+        for o in ("RELAXED", "RELEASE"):
+            src.append("void f%d(%s *p, %s v) { __atomic_store_n(p, v, __ATOMIC_%s); }" %
+                       (len(want), obj, t, o))
+            want.append("\tmov%s\t%s, (%%rcx)\n" % (s, ax))
+        for o in ("RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"):
+            case(t, "%s *p, %s v" % (obj, t), "__atomic_exchange_n(p, v, __ATOMIC_%s)" % o,
+                 "\txchg%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
+            if "*" not in t:
+                for op in ("add", "sub"):
+                    case(t, "%s *p, %s v" % (obj, t), "__atomic_%s_fetch(p, v, __ATOMIC_%s)" %
+                         (op, o), "\tlock xadd%s\t%s, (%%rcx)\n%s" % (s, ax, widen))
+        for o, f in (("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
+                     ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")):
+            case("_Bool", "%s *p, %s *e, %s v" % (obj, t, t),
+                 "__atomic_compare_exchange_n(p, e, v, 0, __ATOMIC_%s, __ATOMIC_%s)" % (o, f),
+                 "\tlock cmpxchg%s\t%s, (%%rcx)\n%s" % (s, dx, widen))
+    path = os.path.join(d, "atomics.c")
+    write(path, "\n".join(src) + "\n")
+    rc, o, e = run([binary, "-S", "-o", path + ".s", path])
+    t = read(path + ".s") if rc == 0 else ""
+    wrong = []
+    for k, text in enumerate(want):
+        body = asm_body(t, "f%d" % k)
+        rmw = "lock" in text or "xchg" in text
+        if body.count(text) != 1 or body.count("lock") != text.count("lock") or \
+                body.count("xchg") != text.count("xchg") or "fence" in body or \
+                (rmw and body.count("(%rcx)") != (3 if "cmpxchg" in text else 1)):
+            wrong.append("%s\nwants %r:\n%s" % (src[k], text, body))
+    check(rc == 0 and not wrong, "%s atomics: the instruction of each of %d builtins" %
+          (b, len(want)), e + "\n".join(wrong[:3]))
+    rc, o, e = run([AS, "--64", "-o", path + ".o", path + ".s"])
+    check(rc == 0, "%s atomics: GNU as accepts them" % b, e)
+
+
+# a call with a structure passed in memory, and how often it copies one before the call
+# (an assignment's own copy included)
+ARGUMENT_COPIES = [
+    ("f(x = mk(), g())", 2, "the value assigned, before g() can change x"),
+    ("f(x, g())", 1, "the value of x, before g() can change it"),
+    ("f(*(k ? &x : &y), k++)", 1, "before k++ (any later side effect)"),
+    ("f(mk(), g())", 0, "a call's result is a temporary of its own"),
+    ("f(x, k + y.a[1] - *p)", 0, "nothing later changes an object"),
+    ("h(g(), x)", 0, "nothing comes later"),
+    ("h(g(), x = mk())", 1, "nothing comes later than the assignment"),
+    ("two(x, y, k)", 0, "two objects, nothing changed"),
+    ("two(x, y = mk(), k)", 2, "x before the assignment, y not again"),
+]
+
+
+def argument_copies(binary, d):
+    """The copy of a structure argument whose object a later argument may change, and no
+    copy where none can (D-144 choice 7); run/argvalue checks the values."""
+    b = os.path.basename(binary)
+    src = os.path.join(d, "argcopies.c")
+    write(src, "struct s { long a[5]; };\nextern struct s x, y;\nstruct s mk(void);\n"
+               "int g(void);\nint f(struct s a, int k);\nint h(int k, struct s a);\n"
+               "int two(struct s a, struct s b, int k);\n" +
+          "".join("int t%d(int k, long *p) { (void)k; (void)p; return %s; }\n" % (n, call)
+                  for n, (call, _, _) in enumerate(ARGUMENT_COPIES)))
+    rc, o, e = run([binary, "--dump-ir", src])
+    if not check(rc == 0 and e == "", "%s argument copies: compiled" % b, e):
+        return
+    for n, (call, copies, why) in enumerate(ARGUMENT_COPIES):
+        m = re.search(r"^function t%d .*?(?=^function |\Z)" % n, o, re.M | re.S)
+        body = m.group(0) if m else ""
+        check(body.count("copymem") == copies, "%s argument copies: %s has %d: %s" %
+              (b, call, copies, why), body)
+
+
+def file_asm(binary, d):
+    """An __asm__ outside a function: its text exactly, in .text, where it stands between
+    the items of the source, and the section named again after it (D-144)."""
+    b = os.path.basename(binary)
+    path = os.path.join(d, "fileasm.c")
+    write(path, 'int a = 1;\nint f(void) { return a; }\n'
+                '__asm__("  # 100% %0 %% as written\\n\\n\\t.section .rodata\\nleft: .byte 1");\n'
+                'const int b = 2;\n__asm__("");\n'
+                '__asm__("one:\\tnop; nop\\n");\n__asm__("two:" " nop" "\\n");\n'
+                'int g(void) { return b; }\nint t;\n')
+    rc, o, e = run([binary, "-S", "-o", path + ".s", path])
+    t = read(path + ".s") if rc == 0 else ""
+    check("\tret\n  # 100% %0 %% as written\n\n\t.section .rodata\nleft: .byte 1\n"
+          "\t.section\t.rodata\n\t.balign\t4\n" in t,
+          "%s file asm: the text as written, then the next item's section" % b, e + t)
+    check("\t.text\none:\tnop; nop\n\t.text\ntwo: nop\n\t.text\n\t.globl\tg\n" in t,
+          "%s file asm: each text starts in .text, an empty one is not written" % b, t)
+    check(t.find("\na:\n") < t.find("\nf:\n") < t.find("left:") < t.find("\nb:\n") <
+          t.find("\none:") < t.find("\ntwo:") < t.find("\ng:\n") < t.find("\nt:\n"),
+          "%s file asm: in the order of the source" % b, t)
+    rc, o, e = run([AS, "--64", "-o", path + ".o", path + ".s"])
+    check(rc == 0, "%s file asm: GNU as accepts it" % b, e)
 
 
 # C type, xchg with the register that holds a value of its width
@@ -503,6 +649,47 @@ def choices(binary, d):
     check("\nf6:\n" not in t,
           "%s choices: block-scope declarations do not make an inline definition external "
           "(C17 6.7.4p7)" % b)
+    body = asm_body(t, "asm1")
+    check("\tnop\n\tpause\n\tmfence\n" in body and "\t\n" not in body and
+          "\n\n" not in body,
+          "%s choices: __asm__ template lines are written as a tab and the line without its "
+          "leading blanks, empty ones not at all (D-144 choice 8)" % b, body)
+    # a register operand in a base or index position of a memory reference must be 64-bit
+    # (the owners' decision of 2026-12-13, D-144; narrow ones are refused cases): 64-bit
+    # ones, narrow operands outside parentheses, "m" operands and literal template text
+    # are written as before
+    for fn, want in (("an1", "\tleaq 1(%rcx), %rax\n"), ("an2", "\tmovq (%rcx,%rdx,8), %rax\n"),
+                     ("an3", "\tleaq 4(%rcx), %rax\n"),
+                     ("an4", "\tmovl %ecx, %eax\n\taddl %edx, %eax\n"),
+                     ("an6", "\tmovl (%ecx), %eax\n")):
+        check(want in asm_body(t, fn), "%s choices: __asm__ %s written as %r" % (b, fn, want),
+              asm_body(t, fn))
+    check(re.search(r"\tmovl (-?[0-9]+\(%rbp\)|\(%r[a-z0-9]+\)|-?[0-9]+\(%r[a-z0-9]+\)), %eax\n",
+                    asm_body(t, "an5")) is not None,
+          "%s choices: an \"m\" operand is an address slopcc forms itself" % b, asm_body(t, "an5"))
+    # small copies of a constant size (D-144 choice 15): loads and stores of 8, 4, 2 and
+    # 1 bytes through %rax, the source address in %rcx and the destination's in %rdi;
+    # above 16 bytes and for a size known only at run time, rep movsb
+    cp8, cp15, cp17 = asm_body(t, "cp8"), asm_body(t, "cp15"), asm_body(t, "cp17")
+    check("rep movsb" not in cp8 and "\tmovq\t(%rcx), %rax\n\tmovq\t%rax, (%rdi)\n" in cp8,
+          "%s choices: __builtin_memcpy of 8 bytes is one load and one store" % b, cp8)
+    check("rep movsb" not in cp15 and "\tmovq\t(%rcx), %rax\n\tmovq\t%rax, (%rdi)\n"
+          "\tmovl\t8(%rcx), %eax\n\tmovl\t%eax, 8(%rdi)\n"
+          "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n"
+          "\tmovzbl\t14(%rcx), %eax\n\tmovb\t%al, 14(%rdi)\n" in cp15,
+          "%s choices: __builtin_memcpy of 15 bytes is 8 + 4 + 2 + 1" % b, cp15)
+    cp14 = asm_body(t, "cp14")
+    check("rep movsb" not in cp14 and "\tmovl\t8(%rcx), %eax\n\tmovl\t%eax, 8(%rdi)\n"
+          "\tmovzwl\t12(%rcx), %eax\n\tmovw\t%ax, 12(%rdi)\n" in cp14 and "movzbl" not in cp14,
+          "%s choices: __builtin_memcpy of 14 bytes is 8 + 4 + 2" % b, cp14)
+    check("rep movsb" in cp17 and "rep movsb" in asm_body(t, "cpn"),
+          "%s choices: __builtin_memcpy above 16 bytes or of a run-time size is rep movsb" % b,
+          cp17)
+    sc16, sc17 = asm_body(t, "sc16"), asm_body(t, "sc17")
+    check("rep movsb" not in sc16 and "\tmovq\t8(%rcx), %rax\n\tmovq\t%rax, 8(%rdi)\n" in sc16
+          and "rep movsb" in sc17,
+          "%s choices: a structure copy of up to 16 bytes is loads and stores, above that "
+          "rep movsb" % b, sc16 + sc17)
     # thread-local objects: local-exec for every one, also external ones (D-200)
     tp = "\tmovq\t%fs:0, %rax\n\taddq\t$"
     for name, text in (("tl1", "\tmovl\t%fs:tdef@tpoff, %eax\n"),
@@ -519,7 +706,14 @@ def choices(binary, d):
                        ("at2", "\txchgl\t%eax, atom(%rip)\n"),
                        ("at3", "\txchgb\t%al, %fs:tatom@tpoff\n"),
                        ("at4", "\tmovl\t$5, -16(%rbp)\n"),
-                       ("at5", "\tmovl\tatom(%rip), %eax\n")):
+                       ("at5", "\tmovl\tatom(%rip), %eax\n"),
+                       ("tp1", "\tmovq\t%fs:0, %rax\n"),
+                       ("tp2", "\tud2\n"),
+                       ("tp3", "\tmovq\t%fs:0, %rax\n\taddq\t$tdef@tpoff, %rax\n"),
+                       ("tp4", "\tincl %fs:tdef@tpoff\n"),
+                       ("tp4", ", %fs:tmem@tpoff+8\n"),
+                       ("tp5", "\tmovq\t%fs:0, %rax\n\taddq\t$tmem@tpoff, %rax\n"),
+                       ("tp6", "\tmovq\t%rax, %fs:wide@tpoff+8\n")):
         check(text in asm_body(t, name), "%s threads: %s has %s" % (b, name, repr(text)),
               asm_body(t, name))
     check("xchg" not in asm_body(t, "at1") and "xchg" not in asm_body(t, "at4"),
@@ -674,6 +868,9 @@ def main():
         refused(b, d, cases)
         generated(b, d)
         choices(b, d)
+        atomics(b, d)
+        file_asm(b, d)
+        argument_copies(b, d)
         al_counts(b, d)
         atomic_stores(b, d)
         decl_alignments(b, d)
