@@ -161,7 +161,7 @@ implement is the owner's (§1).
 | 14h | Static linker **`slopld`** (static `ET_EXEC`, no `PT_INTERP`) and the archiver **`sloparc`** (its own command; `.a` archives) | programs linked by `slopld` pass the ELF audit (ARCHITECTURE.md §4.1) and run like the GNU-linked ones; archives from the archiver are read by GNU `ld` and by `slopld`; ≥ 10,000 generated object/archive inputs |
 | 14i | Building sloplibc's C library `libsloplibc.a` (and `start.o`) with slopcc, slopas and the archiver only | libc-test passes (normal and debug-allocator builds) with sloplibc and the test built, assembled and linked by slopcc's tools, on the host and in QEMU |
 | 14j | Building every other C component and the C test programs with slopcc only: slopbox, slopsh, slopinit, sloplog, slopcrypto, slopuser, slopnet, slophello | each component's suite passes with the slopcc-built binaries (`slopbox-test`, `slopsh-test`, the slopinit, sloplog, slopcrypto, slopuser and slopnet suites, `slophello-test`), and the QEMU suites that boot them |
-| 14k | Trap-on-undefined-behaviour instrumentation in slopcc (the checks the project's `UBSAN_FLAGS` ask GCC for: `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`), so that the UBSan trap builds are built with slopcc | a case program per check (signed overflow, shifts, division, conversions, out-of-bounds indexes of arrays of known size, null and misaligned pointers, `__builtin_unreachable`, return from a value-returning function without a value, float-to-integer overflow, …) traps with the instrumentation and runs without it; `ubsan-trap-run` and every UBSan suite of `make check` (libc-test, slopbox, slopsh, sloplog, slopuser, slopcrypto, slopnet, slopinit UBSan builds) and the UBSan QEMU suites pass with the slopcc-built UBSan binaries |
+| 14k | Trap-on-undefined-behaviour instrumentation in slopcc (the checks the project's `UBSAN_FLAGS` ask GCC for: `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`), so that the UBSan trap builds are built with slopcc | a case program per check (signed overflow, shifts, division, conversions, out-of-bounds indexes of arrays of known size, null and misaligned pointers, `__builtin_unreachable`, float-to-integer overflow, …) traps with the instrumentation and runs without it (no check for a missing return value: the row asked for one until the owners' decision of 2026-12-19, D-150); `ubsan-trap-run` and every UBSan suite of `make check` (libc-test, slopbox, slopsh, sloplog, slopuser, slopcrypto, slopnet, slopinit UBSan builds) and the UBSan QEMU suites pass with the slopcc-built UBSan binaries |
 | 14l | Basic optimisation: constant folding and propagation, dead-code elimination, register allocation, and the measured gain (§1 item 8) | a test per transformation showing it on IR and on emitted code; the gain measured as in ROADMAP criterion 12.6 |
 | 14m | Self-hosting | stage 1 = slopcc built by GCC; stage 2 = built by stage 1; stage 3 = built by stage 2; stage 2 and stage 3 (and the `libsloplibc.a` each links) are byte-identical and stage 2 passes every slopcc test |
 | 14n | SPAM package | a `slopcc` package (`slopcc`, `slopas`, `slopld`, the archiver, sloplibc's headers, `libsloplibc.a`, `start.o`) built by `spam build`; a test recipe that declares it as a build dependency builds and runs a C program in QEMU (needs SPAM work item 11) |
@@ -220,8 +220,8 @@ small-stack tests and slopcrypto's branch audit fail as on 14j's plain build;
 `slopsh-fuzz` exceeds its 90 s budget on both builds under Rosetta, and whether the
 slopcc build's fuzz suites meet their budgets on x86-64 is open, because
 `slopcc-components-ubsan-test`, which runs the UBSan host suites on the slopcc build, is
-in no CI job; the `return` case program waits for the owners' answer (the check cannot
-be exact in C: D-150's open question). 14l to 14n have not started.
+in no CI job. A missing return value is not checked
+(the owners' decision of 2026-12-19, D-150). 14l to 14n have not started.
 
 ## 3. Design
 
@@ -1169,8 +1169,7 @@ functions, structures by value, the rest of the ABI, `__int128`, the builtins,
   `R_X86_64_TPOFF32` against the thread-local symbol itself, also a `.Ls` one (§10), and the
   sections `.tdata` and `.tbss`. Branches are
   relaxed by GNU `as` (§10 "Branches"). 14e added no directive and no relocation.
-- **14k is implemented on its branch, not accepted** (§16, D-150; it merges 14j; the
-  `return` check awaits the owners): `-fsanitize=undefined,float-cast-overflow
+- **14k is implemented on its branch, not accepted** (§16, D-150; it merges 14j): `-fsanitize=undefined,float-cast-overflow
   -fsanitize-trap=all` adds the checks in the lowering (`lcheck.c`); the IR gains the
   `trap` terminator and the `trapv` flag of `add`, `sub`, `mul` and `neg`, the
   assembler contract `ud2` and `jo .LBn` (§16 "What slopcc emits"). The slopcc build
@@ -4850,10 +4849,9 @@ tests, slopcrypto's constant-time branch audit) and `slopsh-fuzz`, whose fixed 9
 budget both builds exceed under Rosetta (CI's `make check` passes GCC's; the slopcc
 build's runs in no CI job); no check
 traps in a slopcc-built program where GCC's does not. The four UBSan QEMU suites of the slopcc build are in
-`make run-tests`; they did not boot here, and CI run 49100100593 on `195c207e` passed all four under KVM. The case program for "return
-from a value-returning function without a value" is not written because the check is
-not implemented: in C it cannot be exact, and whether to amend the row or trap anyway
-is a question for the owners (D-150, open question). §15 is 14i's.
+`make run-tests`; they did not boot here, and CI run 49100100593 on `195c207e` passed all four under KVM. There is no check for a missing
+return value, by the owners' decision of 2026-12-19, which also corrected the plan row
+(D-150). §15 is 14i's.
 
 `slopcc -S` and `--dump-ir` with the project's `UBSAN_FLAGS`
 (`-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`) add a check before
@@ -4901,7 +4899,7 @@ The checks `-fsanitize=undefined` enables in GCC 16 for C, and
 | `pointer-overflow` | 6.5.6p8 | yes | `p + n`, `p - n`, `p[n]`, `&p[n]`, `++`, `--`, `+=`, `-=` and a member offset from a pointer base: the address must not wrap around (D-150 choice 4) |
 | `builtin` | GCC | yes | `__builtin_clz` and `__builtin_ctz` (and `l`, `ll`) of 0 |
 | `float-cast-overflow` | 6.3.1.4p1 | yes | a real floating value converted to an integer type of 8 to 128 bits (or stored to a bit-field, by assignment, compound assignment, an initializer or a compound literal: its width, 6.7.2.1p10, which is the only test then) whose integral part does not fit, and NaN and the infinities; exact at the limits (`(int)2147483647.9` is defined, `(int)2147483648.0` is not). `_Bool` takes every value (6.3.1.2). A static initializer is a constant expression: an out-of-range value there is a compile-time error (D-150 choice 11) |
-| `return` | 6.9.1p12 | no | GCC checks it in C++ only. In C, reaching the `}` of a value-returning function is undefined only when the caller uses the value, which the callee cannot know. The owners' acceptance row asks for a case program for it: **open question** (D-150) |
+| `return` | 6.9.1p12 | no | GCC checks it in C++ only. In C, reaching the `}` of a value-returning function is undefined only when the caller uses the value, which the callee cannot know. The owners decided on 2026-12-19 that slopcc has no check for a missing return value (D-150) |
 | `enum` | 6.7.2.2p4 | no | GCC checks it in C++ only. In C an enumerated type is compatible with an integer type and every value of that type is a value of the enum |
 | `object-size` | 6.5.6p8 | no | needs the size of the object a pointer points into, which GCC takes from its optimiser's object-size analysis; slopcc has none before 14l. GCC catches `*(arr + 4)` this way (`bounds.c.in` `arr_plus_ok`, `notchecked.c.in` `object_size`) |
 | `vla-bound` | 6.7.6.2p5 | no | slopcc has no variable length arrays (`__STDC_NO_VLA__`, 14c) |
@@ -5170,7 +5168,7 @@ An independent review of the branch at `e57c6c82` found, each now fixed test fir
 | **Difference from GCC, the `offsetof` idiom** `&((struct s *)0)->m` | not checked, as GCC folds it (`14128209`, `0bfe0071`), D-150 choice 10 |
 | needless wrap-around test of a member of a declared array element (`t[1].b`), which also lost the symbol's direct addressing | the constant index keeps the object's addressing, an element of a declared array is marked inside its object (`b71e3c50`, `c5b932c2`) |
 | a floating value stored to a bit-field range-tested twice (width, then declared type) | the width only (`ac94436d`, `9f3d9ecb`) |
-| the `return` row of the acceptance test met only by an argument | the open question of D-150; this section's state line, "What is open", STATUS |
+| the `return` row of the acceptance test met only by an argument | asked of the owners, who dropped the check on 2026-12-19 (D-150) |
 | coverage: the reviewer's M3 passed `slopcc-ubsan-test` | mixed-sign 128-bit cases (`1faa7595`) |
 | stale text | corrected (§7 "Locations", `ir.h`, the size figures, the libc-test results) |
 
@@ -5390,13 +5388,11 @@ the same CI run, `slopcc-ubsan-libc` passed. No budget was changed.
 
 ### What is open
 
-1. **`return` (a question for the owners).** The acceptance row asks for a case program
-   for "return from a value-returning function without a value" that traps with the
-   instrumentation. slopcc does not implement the check: in C, reaching the `}` of a
-   value-returning function is undefined only if the caller uses the value (6.9.1p12),
-   which the callee cannot know, and GCC checks `-fsanitize=return` in C++ only. A trap
-   at the `}` would fire on defined programs. The options and their consequences are in
-   D-150's open question; until the owners choose, this part of the row is not met.
+1. **`return`: closed.** The plan row asked for a case program for "return from a
+   value-returning function without a value". The owners decided on 2026-12-19 (question
+   331.a): "No check for a missing return value; the plan row is corrected." In C,
+   reaching the `}` of a value-returning function is undefined only if the caller uses
+   the value (6.9.1p12), which the callee cannot know (D-150).
 2. **The suites with slopcc-built components** (the rest of the row; "The UBSan builds
    and suites of the slopcc build"). Done: the UBSan builds of sloplibc and of every
    C component built by slopcc's tools alone and compared with GCC's; `ubsan-trap` and

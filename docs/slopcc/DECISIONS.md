@@ -2715,8 +2715,8 @@ D-149 14j's).*
      `vla-bound` (no variable length arrays, `__STDC_NO_VLA__`), `nonnull-attribute`
      and `returns-nonnull-attribute` (slopcc refuses those attributes and no source
      uses them), `vptr` (C++). Alternatives: (a) as now; (b) `object-size` after 14l.
-     The owners' acceptance row for 14k (README §2, fixed by §1 item 29) asks for a
-     case program for `return`; that conflict is the open question below.
+     The owners' acceptance row for 14k (README §2, fixed by §1 item 29) asked for a
+     case program for `return`; the owners dropped it on 2026-12-19 (below).
   9. **Address differences and comparisons are checked like any other use of an
      address.** `&m[i][0] - &m[0][0]`, `&a[i] - &a[0]` and `&a[i] == &a[0]` trap
      when the index is out of the range `&` allows (`&m[3][0]` with `int m[3][4]`:
@@ -2853,7 +2853,12 @@ D-149 14j's).*
       plain `libc-test-debug` exceeds its 90 s (second open question). Alternatives:
       (a) as now; (b) all three builds in the slopcc targets (fails on that budget under
       Rosetta, CI unknown); (c) plain-build targets of their own for 14j.
-- **Open question for the owners (14k's acceptance row and `return`):** the row asks
+- **Owners' decision: no `return` check (2026-12-19, question 331.a; it answers the
+  first open question, option (a)):** "No check for a missing return value; the plan row
+  is corrected." README §2's row for 14k and the roadmap no longer ask for the case
+  program. Nothing changes in slopcc.
+- **History: the open question that was answered (14k's acceptance row and `return`):**
+  the row asked
   for a case program for "return from a value-returning function without a value"
   that traps with the instrumentation. C17 6.9.1p12 makes reaching the `}` of a
   value-returning function undefined only if the caller uses the value; the callee
@@ -2865,8 +2870,7 @@ D-149 14j's).*
   by C17, against the exactness 14k requires); (c) a trap at the call site
   when the value of a call that fell off the `}` is used (exact, but needs a way for
   the callee to tell the caller, e.g. a register or flag the calling convention does
-  not have: an ABI change, against D-140's System V ABI). Until the owners decide,
-  14k is unfinished in this point, and README §16, STATUS and the pull request say so.
+  not have: an ABI change, against D-140's System V ABI).
 - **Second open question for the owners (time budgets on the slopcc build, raised by
   the review of part 2):** two fixed budgets may not hold for slopcc's unoptimised
   code. `slopsh-fuzz` runs 12,288 inputs in 90 s; under Rosetta both builds exceed it
