@@ -2774,19 +2774,27 @@ D-149 14j's).*
       sanitizer option, so the UBSan `start.o` and the other `.S` members are
       preprocessed as the plain ones are. Alternatives: (a) as now; (b) the two words
       on the `-E -P` form too (a second widening that changes no output).
-  14. **What is not built.** The UBSan builds and fuzzers of the toolchain
-      (`slopcc-ubsan`, `slopas-ubsan`, `slopld-ubsan`, `sloparc-ubsan`, the slopcc,
-      slopas and slopld fuzzers): 14j builds none of the toolchain. The Rust programs
-      linked with the UBSan libraries (`sloptls-test-ubsan`, `sloptls-trace-ubsan`,
-      `spam-https-test-ubsan`): rustc, not slopcc, compiles them. `malloc-test-ubsan`
-      and `malloc-test-ubsan-debug`: `malloc-test.sh` checks its four builds and the
-      Rust program as one, the plain builds are in neither 14i nor 14j, and running the
-      UBSan pair alone needs a larger change of that suite. So `ubsan-trap` on the
-      slopcc build checks the 20 C UBSan programs it has. Alternatives: (a) as now;
-      (b) also the malloc-test pair, with a builds variable in `malloc-test.sh`;
-      (c) also the toolchain; (d) link the Rust programs' rustc objects against the
-      slopcc-built `libsloplibc-ubsan.a` (named by the review of part 2; it would put
-      the slopcc-built library under `sloptls-test-ubsan` and the other two; not built).
+  14. **What is not built (the owners' decision of 2026-12-19, question 332.a; it was
+      the agent's choice until then).** The owners: the compiler's own tools, the
+      allocator's test programs and the three Rust test programs stay outside the slopcc
+      UBSan build; GCC's build covers them. Read from the Makefile on 2026-12-20: GCC
+      links 36 programs with UBSan objects, the slopcc build 22 of them (the 20 C UBSan
+      programs, `slopnet-parser-test` and `resolv-test`). The 14 outside are exactly:
+      - the compiler's own tools, 9: `slopcc-ubsan`, `slopas-ubsan`, `slopld-ubsan`,
+        `sloparc-ubsan` and their fuzzers `slopcc-pp-fuzz`, `slopcc-parse-fuzz`,
+        `slopcc-sema-fuzz`, `slopas-fuzz`, `slopld-fuzz`;
+      - the allocator's test programs, 2: `malloc-test-ubsan`,
+        `malloc-test-ubsan-debug` (`malloc-debug-ubsan`, the probe of the debug
+        allocator, is not one of them: the slopcc build has it);
+      - the Rust test programs, 3: `sloptls-test-ubsan`, `sloptls-trace-ubsan`,
+        `spam-https-test-ubsan`.
+      History, the agent's reasons of 2026-12-13: 14j builds none of the toolchain;
+      rustc, not slopcc, compiles the Rust programs; `malloc-test.sh` checks its four
+      builds and the Rust program as one, so running the UBSan pair alone needs a larger
+      change of that suite. The alternatives not taken: (b) also the malloc-test pair,
+      with a builds variable in `malloc-test.sh`; (c) also the toolchain; (d) link the
+      Rust programs' rustc objects against the slopcc-built `libsloplibc-ubsan.a`
+      (named by the review of part 2).
   15. **`slopnet-parser-test` and `resolv-test` become UBSan programs in the slopcc
       build, as in the GCC build.** D-149 choice 3 built them from plain objects until
       14k; now they are compiled with `UBSAN_FLAGS` and linked with

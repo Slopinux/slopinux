@@ -5198,9 +5198,15 @@ and `passwd-test-ubsan`; `slopnet-parser-test` and `resolv-test` are now the GCC
 UBSan programs too (choice 15). Each gets the ELF audit, the three account tools also
 the test-hook check. On 2026-12-13: 1,585 recorded commands (230 of them `slopcc -S`
 with `UBSAN_FLAGS`; 849 before 14k), all 1,092 files reproduced by the replay, 172 s
-for the build in the dev container. Not built (choice 14): the UBSan builds and fuzzers
-of the toolchain itself (14j builds none of the toolchain), the three Rust programs
-linked with the UBSan libraries, and `malloc-test-ubsan`/`-ubsan-debug`.
+for the build in the dev container.
+
+**What stays outside** (the owners' decision of 2026-12-19, D-150 choice 14; GCC's build
+covers these 14 programs): the compiler's own tools `slopcc-ubsan`, `slopas-ubsan`,
+`slopld-ubsan`, `sloparc-ubsan` and their fuzzers `slopcc-pp-fuzz`, `slopcc-parse-fuzz`,
+`slopcc-sema-fuzz`, `slopas-fuzz`, `slopld-fuzz`; the allocator's test programs
+`malloc-test-ubsan` and `malloc-test-ubsan-debug`; the Rust test programs
+`sloptls-test-ubsan`, `sloptls-trace-ubsan` and `spam-https-test-ubsan`. (GCC links 36
+programs with UBSan objects and the slopcc build the other 22.)
 
 **The form.** The driver's `slopcc -S` form takes the two words of `UBSAN_FLAGS`,
 `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`, both, in that order,

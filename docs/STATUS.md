@@ -3801,7 +3801,8 @@ UBSan object and program. New: `make slopcc-components-ubsan-test` (twelve
 (`run-test-libc-ubsan-slopcc`, `run-test-slopinit-ubsan-slopcc`,
 `run-test-login-ubsan-slopcc`, `run-test-stage6-system-ubsan-slopcc`); `slopcc-libc-repro`
 covers the UBSan files. Not built: the toolchain's UBSan builds and fuzzers, the three
-Rust UBSan programs, `malloc-test-ubsan(-debug)` (choice 14). Evidence, 2026-12-13, dev
+Rust UBSan programs, `malloc-test-ubsan(-debug)` (choice 14; the owners' decision since
+2026-12-19, which names the 14 programs). Evidence, 2026-12-13, dev
 container under Rosetta, `build/test` and the run directories on a tmpfs, one suite at a
 time, each beside GCC's: `slopcc-build-check-test` PASS (64 cases); `slopcc-libc` PASS
 (1,585 commands, 1,092 files replayed, every UBSan program audited; 172 s);
