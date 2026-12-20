@@ -868,7 +868,7 @@ def objects(binary, d):
     """slopcc -c (the owners' decision of 2026-12-19, D-145 choice 2)."""
     b = os.path.basename(binary)
     d = os.path.abspath(os.path.join(ROOT, d, "objects"))
-    bindir = os.path.abspath(os.path.join(ROOT, BUILD, "bin"))
+    bindir = os.path.dirname(os.path.abspath(os.path.join(ROOT, binary)))
     slopas = os.path.join(bindir, "slopas")
     src = os.path.join(d, "unit.c")
     os.makedirs(d)
