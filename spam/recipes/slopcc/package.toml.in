@@ -1,0 +1,21 @@
+# The slopcc package (D-219, docs/slopcc/README.md section 20). @SHA256@ is filled in by
+# `make slopcc-packages`, which makes the source archive.
+[package]
+name = "slopcc"
+version = "0.1.0"
+description = "Slopinux's C17 compiler, assembler, linker and archiver, with the C library to build against"
+license = "MIT"
+maintainer = "The Slopinux contributors"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc-bootstrap"]
+optional = []
+
+[source]
+file = "slopcc-0.1.0.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

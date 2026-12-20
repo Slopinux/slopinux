@@ -1,0 +1,21 @@
+# slophello built with the slopcc package (D-219): the C program that shows the compiler
+# package at work. @SHA256@ is filled in by `make slopcc-packages`.
+[package]
+name = "slophello"
+version = "0.1.0"
+description = "Prints the Slopinux greeting; built from source with the slopcc package"
+license = "MIT"
+maintainer = "The Slopinux contributors"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "slophello-0.1.0.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

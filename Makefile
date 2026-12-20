@@ -4084,6 +4084,34 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built scripts/elf-audit.py
 	done
 	@echo "slopcc-selfhost: PASS (stage 2 = stage 3 byte for byte, -O0 and -O1)"
 
+# 14n (D-219, README section 20): the compiler as SPAM packages. slopcc-packages puts
+# together, below SLOPCC_PACKAGES, the trees a key holder signs with `spam package` (the
+# starting package slopcc-bootstrap, slopcc and slophello) and the recipes of the last two.
+# It signs nothing and reads no key. The tools are stage 2's, without optimisation, and
+# slophello is the slopcc build's; all are audited here or by their own stamps.
+.PHONY: slopcc-packages
+SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
+SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
+$(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
+        slophello/slophello.c scripts/elf-audit.py scripts/make-slopcc-packages.py \
+        $(wildcard spam/recipes/*/*)
+	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
+	@$(SLOPB_VERIFY)
+	@mkdir -p $(LOGS)
+	@for t in slopcc slopas slopld sloparc; do \
+	    $(BUILD_STEP) $(LOGS)/audit-slopcc-packages-$$t.log \
+	        $(PYTHON) scripts/elf-audit.py --map $(SLOPCC2)-O0/bin/$$t.map \
+	            $(SLOPCC2)-O0/bin/$$t || exit 1; \
+	done
+	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --stage2 $(SLOPCC2)-O0 \
+	    --slophello $(SLOPB)/bin/slophello --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)" \
+	    --sloplibc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLIBC_OBJS))" \
+	    --slopcc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPCC_OBJS))" \
+	    --slopas "$(call SLOPCC_PACKAGES_OBJS,$(SLOPAS_OBJS))" \
+	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
+	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
+slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
+
 # The comparison of slopcc-selfhost against planted differences in copies of the -O0
 # trees (14m): each must fail it, and pass again once taken out.
 slopcc-selfhost-compare-test: $(SLOPCC3)-O0/.built

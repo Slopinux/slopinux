@@ -1,0 +1,69 @@
+#!/bin/slopsh
+# slopsh-version: 1
+#
+# Builds slopcc, slopas, slopld and sloparc, and the C library they are linked with, from
+# source, with the tools of the starting package and nothing else (D-219). No optimisation:
+# the result must be byte for byte stage 2 of the ordinary build. The file lists, in link
+# order, are the ordinary build's: `make slopcc-packages` fills them in.
+set -eu
+
+start=/deps/slopcc-bootstrap/bin
+obj=/build/obj
+cd /build/src/slopcc-0.1.0
+mkdir -p "$obj/sloplibc/src" "$obj/sloplibc/arch/x86_64" "$obj/slopcc" \
+    "$DESTDIR/bin" "$DESTDIR/lib" "$DESTDIR/include"
+
+# compile NAME: NAME.c or NAME.S becomes $obj/NAME.o, once
+compile() {
+    if [ -f "$obj/$1.o" ]; then
+        return 0
+    fi
+    if [ -f "$1.c" ]; then
+        "$start/slopcc" -c -Isloplibc/include -Isloplibc/arch/x86_64 -o "$obj/$1.o" "$1.c"
+    else
+        "$start/slopcc" -E -P -Isloplibc/include -Isloplibc/arch/x86_64 -o "$obj/$1.s" "$1.S"
+        "$start/slopas" -o "$obj/$1.o" "$obj/$1.s"
+    fi
+}
+
+# library NAME...: lib/libsloplibc.a of these objects, in this order
+library() {
+    for name; do
+        compile "$name"
+        shift
+        set -- "$@" "$obj/$name.o"
+    done
+    "$start/sloparc" rcs "$DESTDIR/lib/libsloplibc.a" "$@"
+}
+
+# program TOOL NAME...: bin/TOOL of slopcc/NAME..., linked in this order
+program() {
+    local tool="$1"
+    shift
+    for name; do
+        compile "slopcc/$name"
+        shift
+        set -- "$@" "$obj/slopcc/$name.o"
+    done
+    "$start/slopld" -static -o "$DESTDIR/bin/$tool" "$@" \
+        "$DESTDIR/lib/start.o" "$DESTDIR/lib/libsloplibc.a"
+    echo "built $tool"
+}
+
+compile sloplibc/arch/x86_64/start
+cp "$obj/sloplibc/arch/x86_64/start.o" "$DESTDIR/lib/start.o"
+library @SLOPLIBC@
+echo "built libsloplibc.a"
+program slopcc @SLOPCC@
+program slopas @SLOPAS@
+program slopld @SLOPLD@
+program sloparc @SLOPARC@
+
+cd sloplibc/include
+for header in *.h; do
+    cp "$header" "$DESTDIR/include/$header"
+done
+for header in */*.h; do
+    mkdir -p "$DESTDIR/include/${header%/*}"
+    cp "$header" "$DESTDIR/include/$header"
+done
