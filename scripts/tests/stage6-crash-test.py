@@ -32,6 +32,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from stage6_journal import read_record, send_record
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 if not BUILD.is_absolute():
@@ -304,13 +306,12 @@ def boot(accel, image, index, history, kill):
 
         record = f"crash-boot{index + 1}".encode()
         marker = f"crash-boot{index + 1}-journal-ok".encode()
-        check(f"{label}: sloplogd accepts a record",
-              run_command(console, b"/bin/stage6-journal-record " + record + b" " +
-                          marker, b"recorded " + record + b": " + marker, 30))
-        console.wait_for(SHELL_PROMPT, 15)
+        sent = send_record(console, record, marker)
+        ready = console.wait_for(SHELL_PROMPT, 15)
+        check(f"{label}: sloplogd accepts a record", sent and ready)
         check(f"{label}: sloplog returns the record",
-              run_command(console, b"/bin/sloplog -u " + record + b" -n 5", marker, 30))
-        console.wait_for(SHELL_PROMPT, 15)
+              sent and ready and read_record(console, record, marker) and
+              console.wait_for(SHELL_PROMPT, 15))
 
         if kill is None:
             console.type(b"/bin/slopctl poweroff\n")
