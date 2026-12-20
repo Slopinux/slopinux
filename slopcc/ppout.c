@@ -199,8 +199,10 @@ int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
         if (t->kind == TK_PRAGMA) {
             if (!w.at_bol && newline(&w) < 0)
                 return -1;
-            if (put(&w, "#pragma ", 8) < 0 || put_text(&w, t->text, t->len) < 0 ||
-                newline(&w) < 0)
+            if (put(&w, "#pragma ", 8) < 0 || put_text(&w, t->text, t->len) < 0)
+                return -1;
+            w.last_backslash = t->len != 0 && t->text[t->len - 1] == '\\';
+            if (newline(&w) < 0)
                 return -1;
             prev = NULL;
             continue;
