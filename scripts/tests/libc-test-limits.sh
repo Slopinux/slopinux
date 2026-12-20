@@ -56,7 +56,8 @@ check() {
     rm -rf "$WORK/build"
 }
 
-for pair in normal=60 debug=360 ubsan=60 ubsan-debug=870 slopcc=120 slopcc-debug=2670; do
+for pair in normal=60 debug=360 ubsan=60 ubsan-debug=870 slopcc=120 slopcc-debug=2670 \
+        slopcc-ubsan=120 slopcc-ubsan-debug=1980; do
     check "${pair%%=*}" "${pair#*=}"
     check "${pair%%=*}" 77 77
 done
@@ -76,4 +77,4 @@ if [ "$failures" -ne 0 ]; then
     echo "libc-test-limits: FAIL ($failures problem(s) in $checks checks)" >&2
     exit 1
 fi
-echo "libc-test-limits: PASS ($checks checks: 6 build tags, $runs runs each, with and without RUN_TIMEOUT; 4 refused values)"
+echo "libc-test-limits: PASS ($checks checks: 8 build tags, $runs runs each, with and without RUN_TIMEOUT; 4 refused values)"

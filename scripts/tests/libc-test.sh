@@ -34,7 +34,8 @@ STDIN_FILE=$TMP/stdin.txt
 # make check. Each build's per-run limit follows D-191 (D-081's rule on the slow
 # D-070 host): 4x the slowest measured run, rounded up to 30 s with a 60 s minimum.
 # Measured there: default 1-3 s, UBSan 1-2 s, debug 79-86 s, UBSan-debug 213-216 s; the
-# slopcc build (D-145) 10-30 s, with the debug allocator 172-667 s.
+# slopcc build (D-145) 10-30 s, with the debug allocator 172-667 s, its UBSan builds
+# (D-150) 8.2 to 23.5 s and 138 to 488.7 s.
 # RUN_TIMEOUT=N (command line or environment) overrides every run.
 RUN_TIMEOUT=${RUN_TIMEOUT:-}
 case "$RUN_TIMEOUT" in
@@ -55,6 +56,8 @@ limit_for_tag() {
         ubsan-debug) echo 870 ;;
         slopcc) echo 120 ;;
         slopcc-debug) echo 2670 ;;
+        slopcc-ubsan) echo 120 ;;
+        slopcc-ubsan-debug) echo 1980 ;;
         *) echo 60 ;;
     esac
 }

@@ -545,6 +545,10 @@ static const char *ins_problem(const struct ir_func *f, const struct ir_ins *i)
 {
     int t = i->type;
 
+    if (i->trapv && !((i->op == IR_ADD || i->op == IR_SUB || i->op == IR_MUL ||
+                       i->op == IR_NEG) && is_int_type(t) && i->t != NULL &&
+                      i->t->head != NULL && i->t->head->op == IR_TRAP))
+        return "trapv";
     switch (i->op) {
     case IR_CONST:
         return vreg_ok(f, i->dst, t) ? NULL : "const";
@@ -706,9 +710,9 @@ int ir_check(struct cg *g, struct ir_func *f)
     for (b = f->blocks; b != NULL; b = b->next) {
         const struct ir_ins *i;
 
-        if (b->tail == NULL || !is_terminator(b->tail->op)) {
+        if (b->tail == NULL || (!is_terminator(b->tail->op) && b->tail->op != IR_TRAP)) {
             cg_error(g, f->file, f->line, "internal error: IR block %u does not end in "
-                     "a jump or return", b->id);
+                     "a jump, return or trap", b->id);
             return -1;
         }
         for (i = b->head; i != NULL; i = i->next) {

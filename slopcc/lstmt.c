@@ -449,7 +449,7 @@ void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
         ir_located(g, x->file, x->line);
         if (e->width != 0) {
             int sign = e->type->kind != TY_BOOL && is_signed_kind(int_kind(e->type));
-            unsigned v = lower_rvalue(g, x);
+            unsigned v = chk_field_value(g, x, e->type, e->width); /* 14k: the width test */
 
             (void)bitfield_store(g, &m, e->bit, e->width, sign, v,
                                  (e->type->quals & Q_VOLATILE) != 0);

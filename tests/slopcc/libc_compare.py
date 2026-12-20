@@ -58,12 +58,18 @@ files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
      differs between the compilers, and is not compared);
   4. each libc-test program must have linked the same archive members (the link maps)
      and define the same global symbols (name and type; GNU ld's own __bss_start,
-     _edata and _end apart).
+     _edata and _end apart); since 14k also the same objects (the maps' LOAD lines,
+     each path relative to its build), so a plain object linked where GCC links the
+     UBSan one fails;
+  5. since 14k, each UBSan object (obj/ubsan/) whose GCC build has a trap instruction
+     (ud2, in GNU objdump's disassembly) must have one in slopcc's assembly: an object
+     compiled without UBSAN_FLAGS has the same symbols as an instrumented one, so only
+     this check sees it.
 
 Since 14j every archive under BUILD/slop/lib and every program under BUILD/slop/bin is
-compared, but the two test programs the GCC build makes only with UBSan traps
-(UBSAN_ONLY), whose objects are compared with the GCC build's UBSan objects of the same
-sources. The components show GCC -O2 effects libc-test did not; each is accepted only
+compared; since 14k (D-150) that includes the UBSan builds (objects under obj/ubsan/,
+the UBSan archives and programs), each against the GCC build's UBSan file of the same
+path. The components show GCC -O2 effects libc-test did not; each is accepted only
 where a named list expects it, each counted:
   - DROPPED_REFS: an undefined symbol only in slopcc's object that only local functions
     GCC does not keep refer to (checked through the relocations of .text);
@@ -99,12 +105,8 @@ BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 SLOPB = os.path.join(BUILD, "slop")
 SOURCE_ROOT = os.environ.get("SOURCE_ROOT", ROOT)  # the negative test names another
 AS = os.environ.get("AS", "as")
+OBJDUMP = os.environ.get("OBJDUMP", "objdump")
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-compare")
-# The C test programs the GCC build builds only with UBSan traps (14j, D-149 choice 3):
-# their objects are compared with the GCC build's UBSan objects of the same sources,
-# their programs not at all (the GCC program links the UBSan library).
-UBSAN_ONLY = {"slopnet-parser-test": "tests/slopnet/parser-test.o",
-              "resolv-test": "tests/sloplibc/resolv-test.o"}
 GNU_LD_OWN = {"__bss_start", "_edata", "_end"}
 # slopcc's read-only block-scope statics that GCC folds away, by object, size and count:
 # `static const char *const fmt` in libc-test-time.c (default and debug-allocator build).
@@ -194,6 +196,22 @@ OBJECT, FUNC, SECTION, FILE, TLS = 1, 2, 3, 4, 6  # STT_*
 BLOCK_STATIC = re.compile(r"^(?:[A-Za-z_]\w*\.\d+|\.Ls\d+)$")
 ZERO_FILLED = ("bss", "tbss")
 STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
+# 14k (D-150): the GCC build's UBSan objects (ubsan/PATH) show the same effects as its
+# objects of the same sources, each listed again under its own path, except those GCC's
+# instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
+# `standard_fd_guard` in both builds of passwd.c (found 2026-12-13), and it keeps the
+# function of slopuser/db.c that calls `chown` in the two test builds (2026-12-20). The
+# slopuser auth test, slopinit's service test and slopfetch have no UBSan build.
+NOT_IN_UBSAN = {("slopfetch/info.o", 16), ("slopcrypto/src/fe25519.o", 40),
+                ("slopuser/passwd.o", "standard_fd_guard"),
+                ("passwd-test/passwd.o", "standard_fd_guard"),
+                ("passwd-test/db.o", "chown"), ("slopuser-test/db.o", "chown"),
+                "tests/slopinit/service-test.o"}
+for _table in (FOLDED, DROPPED_REFS, FOLDED_GLOBAL):
+    _table.update({("ubsan/" + k[0], k[1]): v for k, v in list(_table.items())
+                   if k not in NOT_IN_UBSAN})
+GCC_CALLS.update({"ubsan/" + k: v for k, v in list(GCC_CALLS.items())
+                  if k not in NOT_IN_UBSAN})
 FORMS_14F = [("leaq N(%rsp)", r"\bleaq\s+-?\d+\(%rsp\)"), ("mulq", r"\bmulq\b"),
              ("bsrl/bsfl", r"\bbs[rf]l\b"), ("bsrq/bsfq", r"\bbs[rf]q\b"),
              ("bswapl", r"\bbswapl\b"), ("bswapq", r"\bbswapq\b"), ("fsqrt", r"\bfsqrt\b"),
@@ -432,6 +450,11 @@ def unused_entries():
                 fail("%s expects %r, which no longer applies" % (name, key))
 
 
+def source_of(label):
+    """The C source of the object LABEL names; a UBSan object's is the plain one's."""
+    return (label[6:] if label.startswith("ubsan/") else label)[:-2] + ".c"
+
+
 def compare_with_gcc(label, gcc, slop, slop_asm, counts):
     COMPARED.add(label)
     a, b = summary(gcc), summary(slop)
@@ -448,7 +471,7 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
         fail("%s: GCC_CALLS expects %s undefined in GCC's object only" %
              (label, sorted(calls)))
     elif calls:
-        with open(os.path.join(SOURCE_ROOT, label[:-2] + ".c"), encoding="utf-8") as f:
+        with open(os.path.join(SOURCE_ROOT, source_of(label)), encoding="utf-8") as f:
             text = f.read()
         for n in sorted(calls):
             if re.search(r"\b%s\b" % re.escape(n), text):
@@ -523,6 +546,25 @@ def compare_with_gcc(label, gcc, slop, slop_asm, counts):
     counts["global symbols defined"] += len(b["def"])
     counts["undefined symbols"] += len(b["undef"])
     counts["global objects"] += len(b["gobj"])
+
+
+def check_traps(rel, gcc_obj, slop_asm, counts):
+    p = subprocess.run([OBJDUMP, "-d", gcc_obj], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        fail("%s: objdump cannot disassemble GCC's object: %s" %
+             (rel, p.stderr.decode("utf-8", "replace").strip()[:200]))
+        return
+    if re.search(rb"\bud2\b", p.stdout) is None:
+        counts["UBSan objects GCC does not instrument"] += 1
+        return
+    with open(slop_asm, encoding="utf-8", errors="replace") as f:
+        # in slopcc's own layout, or as a .S file writes it
+        if re.search(r"^\s*ud2\s*$", f.read(), re.M) is None:
+            fail("%s: GCC's UBSan object has trap instructions, slopcc's has none "
+                 "(compiled without UBSAN_FLAGS?)" % rel)
+            return
+    counts["UBSan objects with traps in both builds"] += 1
 
 
 def check_assembler(rel, slop_obj, counts):
@@ -600,12 +642,11 @@ def compare_archives(counts):
 
 
 def compare_programs(counts):
-    progs = sorted(n for n in os.listdir(os.path.join(SLOPB, "bin"))
-                   if not n.endswith(".map") and n not in UBSAN_ONLY)
+    progs = sorted(n for n in os.listdir(os.path.join(SLOPB, "bin")) if not n.endswith(".map"))
     for prog in progs:
-        maps, syms = [], []
-        for d, who in ((os.path.join(BUILD, "bin"), "GCC-built"),
-                       (os.path.join(SLOPB, "bin"), "slopcc-built")):
+        maps, syms, loads = [], [], []
+        for d, who, top in ((os.path.join(BUILD, "bin"), "GCC-built", BUILD),
+                            (os.path.join(SLOPB, "bin"), "slopcc-built", SLOPB)):
             m = read(os.path.join(d, prog + ".map"), who + " link map")
             e = read(os.path.join(d, prog), who + " program")
             if m is None or e is None:
@@ -617,16 +658,24 @@ def compare_programs(counts):
                 fail("%s: cannot read the %s program or its map: %s" % (prog, who, err))
                 return
             maps.append(sorted(re.sub(r"^.*/", "", p[0]) for p in pulled))
+            loads.append(sorted(os.path.relpath(f, top) for f in
+                                re.findall(r"^LOAD (\S+\.o)$",
+                                           m.decode("utf-8", "replace"), re.M)))
             syms.append({(s["name"], s["type"]) for s in o.symbols[1:]
                          if s["bind"] != 0 and s["shndx"] != 0 and s["name"] not in GNU_LD_OWN})
         if maps[0] != maps[1]:
             fail("%s: linked archive members differ: only GNU ld %s, only slopld %s" %
                  (prog, sorted(set(maps[0]) - set(maps[1])), sorted(set(maps[1]) - set(maps[0]))))
+        if loads[0] != loads[1]:
+            fail("%s: linked objects differ: only GNU ld %s, only slopld %s" %
+                 (prog, sorted(set(loads[0]) - set(loads[1])),
+                  sorted(set(loads[1]) - set(loads[0]))))
         if syms[0] != syms[1]:
             fail("%s: global symbols differ: only GCC build %s, only slopcc build %s" %
                  (prog, sorted(syms[0] - syms[1])[:8], sorted(syms[1] - syms[0])[:8]))
         counts["programs"] += 1
         counts["members linked"] += len(maps[1])
+        counts["objects linked"] += len(loads[1])
         counts["global symbols in programs"] += len(syms[1])
 
 
@@ -643,8 +692,7 @@ def main():
     for slop_obj in sorted(objs):
         rel = os.path.relpath(slop_obj, os.path.join(SLOPB, "obj"))
         gcc_obj = os.path.join(BUILD, "obj", rel)
-        if rel in UBSAN_ONLY.values():
-            gcc_obj = os.path.join(BUILD, "obj", "ubsan", rel)
+        if rel.startswith("ubsan/"):
             counts["objects compared with GCC's UBSan object"] += 1
         check_assembler(rel, slop_obj, counts)
         try:
@@ -662,6 +710,8 @@ def main():
             fail("%s: %s" % (gcc_obj, e))
             continue
         compare_with_gcc(rel, gcc, o, slop_obj[:-2] + ".s", counts)
+        if rel.startswith("ubsan/"):
+            check_traps(rel, gcc_obj, slop_obj[:-2] + ".s", counts)
     compare_archives(counts)
     compare_programs(counts)
     unused_entries()
@@ -686,17 +736,21 @@ def main():
            counts["unused static functions slopcc emits"]))
     print("slopcc-libc-compare: %d archives: the same %d members in the same order, %d "
           "index entries listing the members in the same order with the same symbols "
-          "each; %d programs: the same %d archive members linked and %d global symbols" %
+          "each; %d programs: the same %d objects and %d archive members linked and %d "
+          "global symbols" %
           (len(os.listdir(os.path.join(SLOPB, "lib"))), counts["archive members"], counts["archive index entries"],
-           counts["programs"], counts["members linked"], counts["global symbols in programs"]))
+           counts["programs"], counts["objects linked"], counts["members linked"],
+           counts["global symbols in programs"]))
+    print("slopcc-libc-compare: UBSan objects (14k): %d with trap instructions in both "
+          "builds, %d that GCC does not instrument" %
+          (counts["UBSan objects with traps in both builds"],
+           counts["UBSan objects GCC does not instrument"]))
     effects = sorted((k, v) for k, v in counts.items()
                      if k.startswith(("references only from",
                                       "never-written statics", "unread or constant",
                                       "file-scope statics GCC", "objects compared with")))
     print("slopcc-libc-compare: GCC -O2 effects of the components (14j, named lists): %s" %
           ("; ".join("%s %d" % kv for kv in effects) or "none"))
-    print("slopcc-libc-compare: programs not compared (built by GCC only with UBSan "
-          "traps): %s" % " ".join(sorted(UBSAN_ONLY)))
     print("slopcc-libc-compare: open points of D-141/D-142 in these objects: relocations "
           "%s; largest alignment %d; sections %s" %
           (", ".join("%s %d" % kv for kv in sorted(stats["relocs"].items())),
