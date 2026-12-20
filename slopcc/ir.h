@@ -408,7 +408,6 @@ void opt_function(struct cg *g, struct ir_func *f);
 typedef void (*ir_use_fn)(void *ctx, struct ir_ins *i, unsigned *use);
 void ir_for_uses(struct ir_ins *i, ir_use_fn fn, void *ctx);
 void ir_for_defs(struct ir_ins *i, ir_use_fn fn, void *ctx);
-int ir_is_terminator(int op);
 void ir_successors(const struct ir_ins *t, struct ir_block **s, unsigned *n);
 
 /* the per-function counts the passes share (opt.c) */

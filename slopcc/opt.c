@@ -31,11 +31,6 @@
 
 #include "ir.h"
 
-int ir_is_terminator(int op)
-{
-    return op == IR_JMP || op == IR_BR || op == IR_BRCMP || op == IR_RET || op == IR_TRAP;
-}
-
 /* The blocks a block ending in terminator t can continue in; *n of them in s[0..1].
  * The trap edge of an instruction with trapv is not among them (odce.c follows it; no
  * vreg is live into the trap block). */
