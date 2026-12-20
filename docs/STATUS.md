@@ -91,6 +91,14 @@ images, 7 twins), `httpfixture-test` (149), `slopuser-auth-test` on both builds 
 quick component suites. `MIN_RUNS` 393, `MIN_LINKS` 79 and the floor of 38 programs are still
 the counts. Not run locally: QEMU, `slopcc-libc-repro`, the full `make check` and the slow
 component suites (CI).
+*14i merged a fifth time (2026-12-20, `281ae914`, with `main` at `08d0a4d1`, 14g merged):*
+only `docs/` changed; this file and the roadmap conflicted, both sides kept. PASS in the
+container: `decisions-check` and `object-deps-test`. CI on `f0bea241` (run 50563283125), the
+same tree but for `docs/`: `make run-tests` passed, the stricter `run-test-slopinit-slopcc`
+included; both `make check` jobs failed in `slopcc-libc-test` alone (`slopcc-debug limited`,
+stopped at 60 s); `make slopcc-components-test`, its fourth run, failed on the same four
+suites' time limits as the second (18 min, a slow runner). So that job has passed twice and
+failed twice; the limits await the owners (D-149 open question C).
 
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**

@@ -5080,6 +5080,20 @@ and `slopcc-codegen-sources` (393 runs each), `slopcc-abi-matrix` (1,595 signatu
 `slopld-diff` (79 links), `slopas-diff`, `slopuser-auth-test` on both builds (one check
 skipped: the mount does not enforce file modes) and twelve quick component suites.
 
+**The fourth run of the CI job failed as the second did** (run 50563283125 on `f0bea241`,
+18 min): `journal-fuzz-debug` stopped at 90 s, `slopcrypto-test` at 120 s, the `slopuser
+passwd` step at 15 s, and `passwd` was twice still computing under the lock (state R).
+Every other suite passed. The `suite-time:` lines, against the third run's: `passwd-test`
+787 s (315), `slopuser-auth-test` 208 s (90), `slopcrypto-test` 121 s (58), `slopuser-test`
+110 s (53), `journal-fuzz` 100 s (43), `sloplog-test` 34 s (15), `slopgfx-test` 32 s (11),
+`slopsh-test` 31 s (28), `resolv-host-test` 11 s (11), `slopnet-test` 8 s (8), the other ten
+0 to 3 s. In each of the four that failed a step was stopped at its limit, so their
+times are not full run times. `make run-tests` passed; `slopinit`'s boot, which now fails on an unmount error
+too, took 17 s of its 120 s. Both `make check` jobs failed in `slopcc-libc-test` alone, with
+`slopcc-debug limited` stopped at 60 s.
+
+The fifth merge (14i at `281ae914`) changed nothing outside `docs/`.
+
 ### Results (2026-12-13)
 
 Run locally in the dev container (x86-64 under Rosetta on an arm64 Mac), one suite at
