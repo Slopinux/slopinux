@@ -303,6 +303,25 @@ script = "./build.sh"
     state = p.client("paired")
     p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
     assert p.cval(state, "info", "paired")["recipe"] == ref
+    out = p.base / "fetched"
+    out.mkdir()
+    fetch = ["fetch-recipe", "paired@1", "--output", out]
+    saved = out / archive.name
+    stored.write_bytes(b"X" + archive.read_bytes()[1:])
+    assert p.cerr(state, *fetch)["code"] == "untrusted" and not list(out.iterdir())
+    stored.unlink()
+    stored.symlink_to(archive)
+    assert p.cerr(state, *fetch)["code"] == "unavailable" and not list(out.iterdir())
+    stored.unlink()
+    stored.write_bytes(archive.read_bytes())
+    saved.symlink_to(binary)
+    assert p.cerr(state, *fetch)["code"] == "exists" and saved.is_symlink()
+    saved.unlink()
+    result = p.cval(state, *fetch)
+    assert result["recipe"] == ref and result["repository"] == "main" and result["path"] == str(saved)
+    assert saved.read_bytes() == archive.read_bytes() and saved.stat().st_mode & 0o777 == 0o600
+    assert p.cerr(state, *fetch)["code"] == "exists"
+    saved.unlink()
     p.cval(state, "install", "paired")
     p.cval(state, "verify", "paired")
     p.value("repo", "unpublish", directory, "paired@1.0.0", "--reason", "withdrawn",
@@ -310,6 +329,8 @@ script = "./build.sh"
     assert p.value(*sign)["committed"]
     assert made["sha256"] not in (directory / "metadata/targets/3.json").read_text()
     assert stored.read_bytes() == archive.read_bytes()
+    p.cval(state, "update")
+    assert p.cerr(state, *fetch) and not list(out.iterdir())
     later = p.base / "later"
     root = p.create(later)
     p.publish(later, root, [binary])

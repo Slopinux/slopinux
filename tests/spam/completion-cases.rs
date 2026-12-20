@@ -29,7 +29,7 @@ fn sample(words: &str) -> Option<Vec<&'static str>> {
     let date_targets = "targets=2030-01-01T00:00:00Z";
     Some(match words {
         "install" => vec!["install", "./a.slpkg", "--key", "/k"],
-        "remove" | "info" | "files" | "verify" | "mark-explicit" | "mark-dependency" | "protect"
+        "remove" | "info" | "fetch-recipe" | "files" | "verify" | "mark-explicit" | "mark-dependency" | "protect"
         | "unprotect" | "deps" | "rdeps" | "graph" | "versions" | "current" | "pin" | "unpin" => {
             vec![static_word(words), "pkg"]
         }

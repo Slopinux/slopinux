@@ -7042,6 +7042,14 @@ commands including SIGKILL after each archive write), `clippy-spam-library`,
 `clippy-spam-unit`, `decisions-check`. No production changes. Client
 fetch/build by name, recipe archive cleanup and catalog support remain open.
 
+**SPAM recipe downloads (2026-12-20, D-139 proposal, #432 plus #428).**
+`spam fetch-recipe NAME[@VERSION] [--output DIR]` verifies the paired
+archive before writing it exclusively. No extraction or execution.
+Local PASS: `spam-unit-run` (7,533), `spam-build-run` (2,443, non-root,
+HTTP and TLS), local `paired_recipes` integration, `run-test-spam-repo`
+(61 existing QEMU checks), `clippy-spam-library`, `clippy-spam-unit`,
+`decisions-check`. `install --build` and web catalog support remain open.
+
 ## In progress
 
 | Agent / model | Since | Task |

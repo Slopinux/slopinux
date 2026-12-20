@@ -84,6 +84,7 @@ pub const COMMANDS: &[Command] = &[
     command("autoremove", STATE, PD, Nothing),
     command("list", STATE, &["--profile", "--explicit", "--dependencies"], Installed),
     command("info", STATE, P, Installed),
+    command("fetch-recipe", STATE, &["--output"], Nothing),
     command("files", STATE, P, Installed),
     command("owns", STATE, P, Nothing),
     command("verify", STATE, P, Installed),

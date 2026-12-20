@@ -603,6 +603,7 @@ fn commands(c: &mut Checks) {
     let downloading: &[&[&str]] = &[
         &["install", "hello"],
         &["install", "hello@1.2"],
+        &["fetch-recipe", "hello@1.2", "--output", "/out"],
         &["install", "hello", "--dry-run", "--json"],
         &["install", "hello", "--user"],
         &["update"],

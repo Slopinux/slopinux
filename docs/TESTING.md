@@ -2987,6 +2987,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   connection, unrelated CA, downgrade and cross-port refusal, digest mismatch
   before the runner, same-origin redirect and packaged output. A local-only
   recipe refuses an unused CA.
+- `fetch-recipe`: `spam-build-run` checks HTTP and TLS repositories,
+  exact bytes and no request for an older recipe when the newest package
+  has none. `spam-core-run` checks local tampering, symlinks, exclusive
+  output creation, mode 0600 and withdrawal.
 - `make spam-core-run` includes `paired_recipes` in the non-root publisher
   suite: separate publisher keys, a mixed pending release, tamper detection
   before cosigning, client discovery, binary installation and withdrawal.

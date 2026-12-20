@@ -3658,6 +3658,14 @@ immutable except that removing a binary version also removes its recipes.
 Keep recipe bytes on disk: D-130 removal records cover binary digests only.
 This does not assert that a binary was built from its paired recipe.
 
+**Client proposal (2026-12-20).** `fetch-recipe NAME[@VERSION]` uses
+repository `info` selection on a verified snapshot and `fetch_listed` on
+the configured repository transport. Never search another version or
+repository for a missing recipe. Verify the archive before writing a
+new file exclusively. This gives users a way to obtain the signed bytes
+independently of running any build. The command does not populate the
+binary cache or change repository state.
+
 **Owners' question: how does a repository carry a recipe?** (`spam install --build
 NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
 read only targets entries of kind `package`, skip entries of any other kind (the

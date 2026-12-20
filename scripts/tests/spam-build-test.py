@@ -251,7 +251,8 @@ def usage():
         (["package", r], "package needs --sign-key FILE"),
         (["build", r, "--recipe", "--sign-key", key], "--recipe requires package"),
         (["build", r, "--sign-key", key, "--key", key], "--key is only valid for local install"),
-        (["list", "--sign-key", key], "--sign-key and --output require build or package"),
+        (["list", "--sign-key", key], "--sign-key requires build or package"),
+        (["fetch-recipe", "hello", "--sign-key", key], "--sign-key requires build or package"),
         (["list", "--no-cache"], "--option, --no-cache, --install and --time-limit require build"),
         (["install", "x", "--install"], "--option, --no-cache, --install and --time-limit require build"),
         (["build", r, "--sign-key", key, "--time-limit", "0"], "--time-limit takes whole seconds"),
@@ -1371,6 +1372,31 @@ def https_dependencies(repo):
         check("requires an https:// source" in err(res), "unused source CA refused")
     finally:
         source.stop()
+    # Fetching a recipe needs only the repository CA. Its source server
+    # has stopped; fetching the recipe must not access the source at all.
+    packaged = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+    signed = Path(json.loads(packaged.stdout)["recipe"])
+    paired = Repo("recipes", [make_package("hello", "1.0", {"bin/hello": b"unused"}), signed,
+                              make_package("hello", "2.0", {"bin/hello": b"newer"})])
+    fetched = fresh("fetched")
+    fetch = ["fetch-recipe", "hello@1.0", "--output", fetched, "--json"]
+    server = httpfixture.RepoServer(paired.dir, tls=ctx)
+    try:
+        st = fresh("recipe-https") / "state"
+        run(st, "repo", "add", paired.name, server.url, "--root-sha256", paired.digest, "--ca", certs / "ca.pem")
+        before = server.paths()[:]
+        missing = run(st, "fetch-recipe", "hello", "--output", fetched, status=1)
+        check("no recipe for hello 2.0" in err(missing), "recipe: missing latest recipe names the selected version")
+        check(server.paths() == before, "recipe: no fallback to older version with recipe")
+        result = json.loads(run(st, *fetch).stdout)
+        check(server.paths()[len(before):] == ["/recipes/" + signed.name] and Path(result["path"]).read_bytes() == signed.read_bytes(),
+              "recipe: one TLS request, signed bytes preserved")
+    finally:
+        server.stop()
+    http = client("recipe-http", [(paired, paired.served("paired"))])
+    (fetched / signed.name).unlink()
+    run(http, *fetch)
+    check((fetched / signed.name).read_bytes() == signed.read_bytes(), "recipe: HTTP signed archive")
     tls = httpfixture.RepoServer(repo.dir.parent, tls=ctx)
     try:
         st = fresh("deps-https") / "state"

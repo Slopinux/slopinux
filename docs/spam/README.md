@@ -1274,6 +1274,24 @@ errors. Every document has:
   supports paired recipes (see `repo publish` below). Building by repository
   name is separate work.
 
+  **Downloading a signed recipe** (D-139 proposal):
+
+  ```sh
+  spam fetch-recipe hello@1.0.0 --output ./downloads --json
+  ```
+
+  `fetch-recipe NAME[@VERSION]` selects the same repository and version
+  as repository `info`, regardless of installed packages. A missing recipe
+  fails without trying older versions or lower-priority repositories.
+  Update the repository state first with `spam update` if necessary.
+  The repository's mirrors, CA and download settings apply. SPAM checks
+  the signed length, SHA-256, publisher signature, local source digests
+  and manifest identity before creating `<sha256>.slrecipe` (0600) in an
+  existing directory (default `.`). Existing files are never replaced.
+  JSON reports `path`, `repository`, `recipe` and `warnings`. This command
+  does not extract files, contact upstream source servers, run scripts or
+  install a package.
+
   **Creating a recipe archive** (proposed D-139 format 1):
 
   ```sh

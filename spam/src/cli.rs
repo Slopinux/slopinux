@@ -37,6 +37,7 @@ Health: doctor checks every profile, ~/.local/bin and the repositories and cache
           doctor --fix --yes also makes the safe repairs spam check makes.
 Environments: env shell NAME starts $SHELL (default /bin/slopsh) with profile NAME's
           programs first in PATH and SPAM_ENV=NAME; env shell NAME --dry-run shows it.
+Recipes: fetch-recipe NAME[@VERSION] [--output DIR] saves a verified .slrecipe without running it.
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
           repo add NAME https://URL --root-sha256 HEX --ca FILE [--mirror https://URL ...],
@@ -292,7 +293,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     }
     // Some(true): argument required, Some(false): none, None: optional.
     let wants = match o.command.as_str() {
-        "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
+        "install" | "remove" | "info" | "fetch-recipe" | "owns" | "files" | "verify" | "mark-explicit"
         | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
         | "versions" | "current" | "use" | "pin" | "unpin" | "build" | "package" => Some(true),
         "check" | "autoremove" | "history" | "clean" | "outdated" | "lock" | "unlock" | "doctor" => Some(false),
@@ -407,8 +408,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.recipe && o.command != "package" {
         return Err("--recipe requires package".to_string());
     }
-    if !building && o.command != "package" && (o.sign_key.is_some() || o.output.is_some()) {
-        return Err("--sign-key and --output require build or package".to_string());
+    if o.command == "fetch-recipe" && o.profile.is_some() {
+        return Err("--profile does not apply to fetch-recipe".to_string());
+    }
+    if !building && o.command != "package" && (o.sign_key.is_some() || (o.output.is_some() && o.command != "fetch-recipe")) {
+        return Err("--sign-key requires build or package; --output requires build, package or fetch-recipe".to_string());
     }
     if !building && (!o.build_options.is_empty() || o.no_cache || o.install_after || o.time_limit.is_some()) {
         return Err("--option, --no-cache, --install and --time-limit require build".to_string());
@@ -557,7 +561,7 @@ fn downloads(o: &Options) -> bool {
         "repo" => matches!(o.sub.as_deref(), Some("add" | "update")),
         // upgrade and import fetch archives from the repositories as install NAME
         // does; build fetches its sources and its build dependencies (D-133, D-139).
-        "update" | "upgrade" | "import" | "build" => true,
+        "update" | "upgrade" | "import" | "build" | "fetch-recipe" => true,
         "install" => !archive_path(o.argument.as_deref().unwrap_or("")) && o.candidates.is_empty(),
         _ => false,
     }
@@ -1838,6 +1842,10 @@ fn execute(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
         return cache_clean(o, &target, hook);
     }
     let argument = o.argument.as_deref().unwrap_or("");
+    if o.command == "fetch-recipe" {
+        let (value, human) = repo_cli::fetch_recipe(&target, &Spec::parse(argument)?, o.output.as_deref().unwrap_or("."))?;
+        return output(o, value, &human);
+    }
     if o.command == "install" {
         let key = match &o.key {
             Some(path) => Some(trusted_key(path)?),
