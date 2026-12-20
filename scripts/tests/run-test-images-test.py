@@ -24,6 +24,12 @@ build's account-tool audit stamps had after a merge, D-149), and an ELF-audit st
 (`.audit-*`) listed with a `%` in its name (a pattern rule that `make -pq` shows like a
 target, which slopcc-diff and slopld-diff then try to build, D-145).
 
+It also compares every QEMU suite of the slopcc build with the default build's suite of
+the same name without `-slopcc`: the boot command must be the same, variable by variable,
+but for the image and the names in TWIN_OWN. Otherwise a check that only one of them asks
+for (run-test-slopinit-slopcc had no UNEXPECTED_PATTERN, so a failed umount passed there)
+goes unnoticed.
+
 Usage: run-test-images-test.py MAKE
 """
 
@@ -35,6 +41,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE_RE = re.compile(r'\b(?:INITRAMFS|IMAGE)="\$\(([A-Za-z0-9_]+)\)"')
 PROBE = ".run-test-images-probe"
+# What a slopcc suite and its twin may set differently: the image, the report's label and
+# the interactive target that the console tests boot.
+TWIN_OWN = {"INITRAMFS", "IMAGE", "LABEL", "RUN_TARGET"}
+# The one slopcc suite whose name without -slopcc is no target: libc-test with the debug
+# allocator, which the default build runs on the host only.
+TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
 
 
 def makefile_problems(result):
@@ -124,6 +136,42 @@ def provides(start, image, var, prereqs, recipes):
     return False
 
 
+def boot_command(recipe):
+    """(variables, command) of the recipe line that boots, or None."""
+    for line in "\n".join(recipe).replace("\\\n", " ").splitlines():
+        words = re.findall(r'(?:"[^"]*"|\$\([^)]*\)|[^\s"])+', line.lstrip("@"))
+        if not words or not words[0].startswith("BUILD="):
+            continue
+        settings = {}
+        while words and re.match(r"[A-Z][A-Z0-9_]*=", words[0]):
+            name, _, value = words.pop(0).partition("=")
+            settings[name] = value
+        return settings, " ".join(words)
+    return None
+
+
+def twin_problems(recipes):
+    """(number of slopcc suites, differences from their default-build twins)."""
+    suites = [t for t in sorted(recipes) if re.match(r"run-test-(.*-)?slopcc(-|$)", t)]
+    problems = []
+    for target in suites:
+        twin = TWIN_OF.get(target, target.replace("-slopcc", "", 1))
+        ours, theirs = (boot_command(recipes.get(t, [])) for t in (target, twin))
+        if ours is None or theirs is None:
+            problems.append(f"{target}: no boot command in "
+                            f"{target if ours is None else twin}")
+            continue
+        for name in sorted((ours[0].keys() | theirs[0].keys()) - TWIN_OWN):
+            if ours[0].get(name) != theirs[0].get(name):
+                problems.append(f"{target}: {name} is {ours[0].get(name, 'not set')}, "
+                                f"in {twin} {theirs[0].get(name, 'not set')}")
+        if ours[1] != theirs[1]:
+            problems.append(f"{target}: runs '{ours[1]}', {twin} runs '{theirs[1]}'")
+    if len(suites) < 7:
+        problems.append(f"only {len(suites)} suites of the slopcc build found")
+    return len(suites), problems
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: run-test-images-test.py MAKE")
@@ -147,15 +195,21 @@ def main():
                 print(f"run-test-images-test: FAIL: {target} boots $({var}) = {image}, "
                       f"but no prerequisite makes it (prerequisites: "
                       f"{' '.join(prereqs.get(target, [])) or 'none'})")
+    twins, differences = twin_problems(recipes)
+    for problem in differences:
+        print(f"run-test-images-test: FAIL: {problem}")
+    failures += len(differences)
     if checks < 40:
         print(f"run-test-images-test: FAIL: only {checks} images found in run-* rules")
         return 1
     if failures:
         print(f"run-test-images-test: FAIL ({failures} problem(s): {len(problems)} in the "
-              f"Makefile, {failures - len(problems)} of {checks} run-* images)")
+              f"Makefile, {len(differences)} in the slopcc suites, "
+              f"{failures - len(problems) - len(differences)} of {checks} run-* images)")
         return 1
     print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
-          f"no make warning, no audit stamp with %)")
+          f"{twins} slopcc suites boot as their twins do; no make warning, no audit stamp "
+          f"with %)")
     return 0
 
 
