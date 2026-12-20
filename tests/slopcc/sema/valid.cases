@@ -1,3 +1,6 @@
+### anonymous-qualified-read
+struct S { volatile struct { const union { int x; }; }; };
+int f(const struct S *p) { const volatile int *q = &p->x; return *q; }
 ### hidden-prototype-not-visible
 void f(void) { extern int g(int); }
 int g();

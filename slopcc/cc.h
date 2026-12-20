@@ -157,6 +157,7 @@ struct tag {
 struct member_ref {
     struct ident *name;
     struct decl *member;
+    unsigned char quals;      /* qualifiers from enclosing anonymous members */
     uint64_t offset;          /* byte offset of the member in the outer struct or union */
     struct decl *via;         /* the anonymous member of this tag that contains it, or
                                  NULL for a direct member */

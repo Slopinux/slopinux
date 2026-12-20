@@ -267,7 +267,7 @@ static struct node *member(struct sema *s, struct node *n)
         serr(s, n, "'%s' has no member named '%s'", type_str(s, t), n->name->name);
         return efail(s, n);
     }
-    quals = t->quals;
+    quals = t->quals | m->quals;
     n->decl = m->member;
     n->off = m->offset;
     n->ety = with_quals(s, m->member->type, m->member->type->quals | quals);

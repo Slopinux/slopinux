@@ -1,3 +1,12 @@
+### anonymous-qualifiers
+struct S { const struct { union { int x; }; }; volatile union { int y; }; };
+void f(struct S *s) {
+    s->x = 1;
+    int *p = &(*s).y;
+}
+>>>
+FILE:3: error: the left operand of assignment is not modifiable: it is const-qualified (C17 6.5.16p2)
+FILE:4: error: initializing 'pointer to int' from 'pointer to volatile int' discards qualifiers of the pointed-to type (C17 6.5.16.1p1)
 ### lvalue-assign
 int f(void) { int a, b; (a) = 1; (a + b) = 2; return a; }
 >>>
