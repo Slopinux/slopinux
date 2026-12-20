@@ -69,6 +69,28 @@ owners (D-149 open question C).
 that run: the `limited` run of `slopcc-debug` was stopped at 60 s. `limit_for_tag` in
 `scripts/tests/libc-test.sh` gives GCC's `debug` build 360 s (D-191) but has no entry for
 the tag `slopcc-debug`, which gets the default. Reported, not changed here.
+*14i merged a fourth time (2026-12-20, `873de1d0`, with `main` at `69735db1`):* conflicts in
+the `Makefile`'s list, this file and `scripts/tests/slopuser-auth-test.sh`, both sides kept.
+Three test objects of the slopcc build changed, because `main` changed their sources
+(`gfx-test.c`, `parser-test.c`, `resolv-test.c`); built from the sources before the merge,
+the new slopcc gives every object and program byte for byte, so 14f's new classes for nested
+packed members change nothing in the components. Fixed: `run-test-slopinit-slopcc` did not
+fail on an unmount error ("slopinit: umount "), as its default twin does since `main`'s
+change; `run-test-images-test` now compares all seven slopcc QEMU suites with their twins (the
+other six matched). CI's last boot of that suite has no such line; the stricter target itself
+runs in CI only. CI on `635fa26d` (run 50553592922): `make slopcc-components-test` (8 min
+22 s) and `make run-tests` passed; both `make check` jobs failed in `slopcc-libc-test` alone
+(the time limit above). PASS in the container: `slopcc-libc`,
+`slopcc-libc-compare` (no new entry), `slopcc-libc-compare-test` (37),
+`slopcc-build-check-test` (56), `slopcc-sema` and `slopcc-codegen-sources` (393 runs each),
+`slopcc-abi-matrix` (1,595 signatures), `slopcc-test` (422), `slopcc-parse-test` (450),
+`slopcc-sema-test` (852), `slopcc-codegen-test` (683), `slopld-test` (848, 3 skipped),
+`slopcc-diff` (393 runs), `slopld-diff` (79 links), `slopas-diff`, `decisions-check`,
+`object-deps-test` (745), `run-tests-order-test` (40 suites), `run-test-images-test` (49
+images, 7 twins), `httpfixture-test` (149), `slopuser-auth-test` on both builds and twelve
+quick component suites. `MIN_RUNS` 393, `MIN_LINKS` 79 and the floor of 38 programs are still
+the counts. Not run locally: QEMU, `slopcc-libc-repro`, the full `make check` and the slow
+component suites (CI).
 
 **slopcc's build of sloplibc with the thread library, and `slopcc -c` (branch
 `stage8-14i-slopcc-libc`, PR #212, D-145, 2026-12-19, owner request, Claude Opus 5.5).**

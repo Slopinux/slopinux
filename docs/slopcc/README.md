@@ -4941,7 +4941,12 @@ libc-tests (through `LIBC_TEST_SRCS`), and slopinit's `supervise.o` and `service
 link of `logfwd-test`. No component source uses an atomic builtin on a `volatile` object
 or assigns to the location counter. The third merge (14i at `e5a650c1`: atomic builtins on
 `volatile` objects, the alignment of redeclared objects, slopld's check of the entry
-address) left every file of `build/slop/` byte-identical.
+address) left every file of `build/slop/` byte-identical. The fourth (14i at `873de1d0`:
+the classes of nested packed members, §14, and `main` at `69735db1`) changed three test
+objects, `tests/slopgfx/gfx-test.o`, `tests/slopnet/parser-test.o` and
+`tests/sloplibc/resolv-test.o`, and the three programs linked from them, because `main`
+changed those sources. The compiler changed nothing: the sources from before the merge, built with
+the new slopcc, give every assembly file, object, archive and program byte for byte.
 
 ### What is left out
 
@@ -4971,7 +4976,7 @@ Building them was not tried, so none is left out because a tool refused it. slop
 | `run-test-slopcc`, `run-test-slopinit-slopcc`, `run-test-login-slopcc`, `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` | the GCC suites' QEMU boots of images made by the same image scripts from `build/slop/bin` (`build/slopcc-initramfs.cpio`, `slopcc-slopinit-`, `slopcc-login-`, `slopcc-slopnet-initramfs.cpio`, `slopcc-stage6-root.img`), with the same deadlines (D-149 choice 5), after every default-build suite (choice 11) | `make run-tests` |
 | `run-login-slopcc` | interactive boot of the login image (choice 14) | by hand |
 | `slopcc-libc-repro` | 14i's two clean builds of the slopcc build compared byte for byte (`scripts/tests/slopcc-repro-test.sh`), now also `libslopcrypto.a`, every program of `slop/bin` (at least 38 besides libc-test) and the five images above; needs `fakeroot` for the stage 6 image; `repro-check` is the default build's only (choice 13) | `make check`, last |
-| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%` | `make check` |
+| `run-test-images-test` | every `run-*` rule's `INITRAMFS="$(VAR)"` or `IMAGE="$(VAR)"` is non-empty and made by one of its prerequisites (from make's database, `make -pq`; boots nothing); also no make warning while reading the makefiles and no `.audit-*` stamp with `%`; and every slopcc QEMU suite boots with the same command and variables as its default twin, but for the image, the label and the console tests' interactive target | `make check` |
 | `run-tests-order-test` | no slopcc QEMU suite runs before the last default-build suite of `run-tests` (all seven, 14i's two libc-test boots included) | `make check` |
 
 The host suites, one target each (`make slopcc-components-test` runs them all):
@@ -5068,6 +5073,30 @@ four suites finished here: three PASS, and `passwd-test` with only the container
 failures. **So the job can fail on a slow runner until the owners decide** (D-149 open
 question C).
 
+The third run (50553592922 on `635fa26d`) passed in 8 min 22 s, on a runner like the first
+one's. Its `suite-time:` lines, side by side: `passwd-test` 315 s, `slopuser-auth-test`
+90 s, `slopcrypto-test` 58 s, `slopuser-test` 53 s, `journal-fuzz` 43 s, `slopsh-test` 28 s,
+`sloplog-test` 15 s, `resolv-host-test` and `slopgfx-test` 11 s each, `slopnet-test` 8 s, the
+other ten 0 to 1 s. `make run-tests` passed too, and `slopcc-sema`,
+`slopcc-codegen-sources` and `slopcc-libc-math` (65 checks) in both `make check` jobs, which
+failed in `slopcc-libc-test` alone (§15): in one, all four long runs of `slopcc-debug` were
+stopped at 60 s; in the other three passed and the one under `ulimit -v` was stopped. In QEMU
+with KVM the same program, alone, needed 14 s of its 60 s (slopcc's default build: 3 s).
+Four `make check` jobs of that night (two on 14i's `e5a650c1`, two here) give the whole suite
+`slopcc-libc-test` 165, 220, 230 and 267 s, with one run stopped in the first three and four
+in the last: so one long run of `slopcc-debug` takes roughly 25 to 50 s on three of the
+runners and more than 60 s on the fourth, side by side with other suites. How long the
+run under `ulimit -v` takes on a runner is not known: it was stopped every time.
+
+After the fourth merge (14i at `873de1d0`), PASS in the dev container: `slopcc-libc` (986
+commands, 683 files replayed), `slopcc-libc-compare` (every count as after the second merge,
+no new entry), `slopcc-libc-compare-test` (37), `slopcc-build-check-test` (56), `slopcc-sema`
+and `slopcc-codegen-sources` (393 runs each), `slopcc-abi-matrix` (1,595 signatures),
+`slopcc-test` (422), `slopcc-parse-test` (450), `slopcc-sema-test` (852),
+`slopcc-codegen-test` (683), `slopld-test` (848, 3 skipped), `slopcc-diff` (393),
+`slopld-diff` (79 links), `slopas-diff`, `slopuser-auth-test` on both builds (one check
+skipped: the mount does not enforce file modes) and twelve quick component suites.
+
 ### Results (2026-12-13)
 
 Run locally in the dev container (x86-64 under Rosetta on an arm64 Mac), one suite at
@@ -5132,7 +5161,9 @@ All together: GCC about 141 s, slopcc about 969 s (16 min).
   (`tests/slopnet/parser-test.c` line 619, `tests/sloplibc/resolv-test.c` line 478),
   whose evaluation order C leaves unspecified; GCC and slopcc pick different orders,
   so the inputs and the rejected counts differ while both builds pass every check.
-  This is a defect of the tests on `main`, left to the owners and not changed here.
+  This was a defect of the tests on `main`, fixed there since (merged 2026-12-20): both
+  builds now report 6,562 netlink and 3,862 DHCP inputs rejected and 4,367 DNS replies
+  malformed.
   What was verified instead: the reviewer of PR #217 built copies with the order fixed
   with each tool chain, and they agree at 12,000, 400,000 and 1,000,000 inputs per
   parser and DNS replies.

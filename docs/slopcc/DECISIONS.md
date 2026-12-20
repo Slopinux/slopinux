@@ -2293,7 +2293,7 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
   Revised on 2026-12-19: choices 1 and 4 and open question A are owners' decisions now
   (questions 328.d, 330.b and 329.b), choice 15 names what the build leaves out
   (question 338.a), and choices 8 and 9 follow what `main` added, merged through 14i at
-  `b7cd2e63`, `fe3d369e` and `e5a650c1`. Open question C added (the suites' time limits).
+  `b7cd2e63`, `fe3d369e`, `e5a650c1` and `873de1d0`. Open question C added (the suites' time limits).
 - **Problem:** sub-item 14j must build slopbox, slopsh, slopinit, sloplog, slopcrypto,
   slopuser, slopnet, slophello and their C test programs with slopcc's tools only, and
   show that each component's suite, and the QEMU suites that boot them, pass with those
@@ -2399,7 +2399,9 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
      `run-test`), `run-test-slopinit-slopcc` (120 s), `run-test-login-slopcc` (360 s),
      `run-test-slopnet-slopcc`, `run-test-stage6-system-slopcc` (180 s). The managing
      agent ruled that deadlines stay. Alternatives: (a) as now; (b) longer deadlines for
-     the slopcc builds.
+     the slopcc builds. `run-test-images-test` compares each suite's boot command with its
+     default twin's (2026-12-20): `run-test-slopinit-slopcc` had missed the
+     `UNEXPECTED_PATTERN` that `main` gave the twin.
   6. **`journal-fuzz-debug`'s 90-second limit stays.** The first version of 14j saw
      the slopcc build of that program need about 175 s for the suite's 10,000 cases:
      it spends its time in the debug allocator's re-check of every freed block's
@@ -2418,8 +2420,8 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
      (`$(BUILD)/.audit-slopb-slopuser`, `-login`, `-passwd`). This also keeps it away
      from a weakness of the script that the review of PR #217 found: it ignores the
      status of its pipeline, so a `grep` that cannot run reports "no test-only hooks"
-     with status 0; that is a defect of `main`'s script for the owners, not changed
-     here. Alternatives: (a) as now; (b) `grep` and `tr` on the restricted `PATH`, as
+     with status 0. (`main` fixed that on 2026-12-20: the script fails closed now; the
+     choice stays.) Alternatives: (a) as now; (b) `grep` and `tr` on the restricted `PATH`, as
      the first version of 14j did (it needs a seventh form).
   8. **The comparison allows GCC `-O2` effects only by name.** Besides 14i's allowed
      differences, each effect the components show is listed object by object in
@@ -2620,7 +2622,7 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
     first two from estimates, because that runner's runs were stopped); (c) leave the four suites, or the
     steps that fail, out until 14l's `-O1` build, as open question A does: the password
     and crypto code of the slopcc build would then run in no host suite of 14j; (d) as
-    now, a job that fails on a slow runner.
+    now, a job that fails on a slow runner. The third run of the job passed (README §17).
 - **Why:** extending 14i's build keeps one mechanism and one check for "built with
   slopcc alone"; reusing the suites unchanged is the only way the result means "the
   suite passes"; keeping the long runs out of `make check` follows the limit the
@@ -2631,7 +2633,7 @@ its branch); this entry is D-142, given by the managing agent, and is not renumb
   slopcc build. On 2026-12-13 every suite gave the same result on both builds except
   two (choice 4, open question A), the
   parser and resolver fuzz counts (the tests' unspecified evaluation order, README
-  §17) and the timings; no bug of 14d to 14h was found and no component source
+  §17; fixed in `main` since, the counts are equal) and the timings; no bug of 14d to 14h was found and no component source
   needed a change.
 
 ## D-200 — slopcc supports the thread features Slopinux's sources use

@@ -929,7 +929,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   for target", which two rules giving the slopcc build's account-tool audit stamps a
   recipe caused after a merge) and on an `.audit-*` stamp listed with a `%` (a pattern
   rule that `make -pq` shows like a target, which `slopcc-diff` and `slopld-diff` would
-  try to build); it failed on both trees before their fixes (D-149).
+  try to build); it failed on both trees before their fixes (D-149). Last, every QEMU suite
+  of the slopcc build must boot like the default suite of the same name without `-slopcc`
+  (`run-test-libc-slopcc-debug`: like `run-test-libc`): same script, same variables and
+  values (time limit, banner, failure patterns, processors), except the image, `LABEL` and
+  `RUN_TARGET`. Before its fix it reported `run-test-slopinit-slopcc`, which had no
+  `UNEXPECTED_PATTERN`; five mutants (a variable gone, another value, another script, a
+  variable only the twin has) fail.
 - `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
   minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
