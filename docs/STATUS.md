@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**#336 integration with #217 (2026-12-20).** The slopcc authentication
+test failed to link without `attempts.o`. Added it and merged #338's
+probe build; `slopcc-libc` and `slopcc-libc-compare` passed. The limits
+test now covers both blocked diagnostics and the attempt-charge stop
+(74 checks passed). Host slopuser, authentication and both passwd suites
+passed, as did KVM login (74 per build) and lock protection (226 checks).
+
 **#336 review (2026-12-20, D-194/D-196).** Merged #338 and deferred the
 attempt-reset diagnostic until after unlock and hash cleanup. A malformed
 attempt record injected after verification refused the change without
