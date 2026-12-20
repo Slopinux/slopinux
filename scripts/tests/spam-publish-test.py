@@ -242,7 +242,7 @@ def basics(p):
     digest = p.create(directory)
     assert digest == hashlib.sha256((directory / "metadata/root/1.json").read_bytes()).hexdigest()
     assert sorted(str(f.relative_to(directory)) for f in directory.rglob("*") if f.is_file()) == [
-        ".lock", "metadata/root/1.json", "metadata/snapshot/1.json", "metadata/targets/1.json", "repository.json"]
+        "metadata/root/1.json", "metadata/snapshot/1.json", "metadata/targets/1.json", "repository.json"]
     assert all(f.stat().st_mode & 0o777 == (0o755 if f.is_dir() else 0o644) for f in [directory, *directory.rglob("*")])
     assert p.error("repo", "create", directory, "--name", "main", *sum((["--role-key", f"{r}={p.pub(r)}"] for r in
                    ("root", "timestamp", "snapshot", "targets")), []), "--expires", f"root={p.far}", "--expires",
@@ -611,14 +611,27 @@ def concurrency(p, directory, digest):
     args = ["repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}", "--signing-key",
             p.key("timestamp"), "--json"]
     c = dict(p.c, scratch=p.base)
+    for mode in (0o775, 0o757):
+        directory.chmod(mode)
+        try:
+            assert p.error(*args[:-1])["code"] == "repository"
+        finally:
+            directory.chmod(0o755)
+    legacy = directory / ".lock"
+    legacy.touch()
     for label in ("pending-written", "timestamp-written"):
         proc = held(c, args, label)
         try:
+            # Replacing a legacy lock file must not admit a second writer.
+            legacy.unlink()
+            legacy.write_text("legacy")
             assert p.error(*args[:-1])["code"] == "busy"
             assert p.cval(state, "update")[0]["last_update"] == "ok"
         finally:
             status, _, err = release(proc)
         assert status == 0, err
+    assert legacy.read_text() == "legacy"
+    legacy.unlink()
     assert p.cval(state, "update")[0]["last_update"] == "ok"
 
 

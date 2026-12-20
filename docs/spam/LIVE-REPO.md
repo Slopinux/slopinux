@@ -98,8 +98,8 @@ the root metadata SHA-256 printed by `spam repo create` (the client's
 `TREE/package.toml` is the package metadata (`hello`, 1.0.0, x86_64, MIT) and
 `TREE/payload/bin/hello` is `build/bin/slophello`. The upload uses an explicit
 allowlist: only versioned metadata and package archives first, then
-`repository.json` last through a temporary file and a rename. `.lock` is a
-publisher lock, and private keys, build files and symbolic links are not
+`repository.json` last through a temporary file and a rename. Legacy `.lock`
+files, private keys, build files and symbolic links are not
 uploaded. For example, with Bash, set `REPO` to the publisher's staging tree
 and `PUBLIC` to an absolute path on the mounted destination. Use a trusted,
 exclusive destination. For a remote transport replace the receiving `tar`
@@ -195,7 +195,8 @@ and log are under `build/test/spam-install-image` and `build/spam-live-repo`
   Slopinux crypto has had no independent review, and the repository must not be
   used as a production trust root. Back the key directory up offline: losing it
   means clients must add a new root fingerprint instead of renewing in place.
-- The upload excludes the publisher's `.lock`. The key directory is mode 0700
+- Use a publisher-owned `REPO` (0755) and stop all file-lock publishers
+  before switching to directory locks. The key directory is mode 0700
   and no raw seed copy is kept.
 
 ## Key compromise and rotation

@@ -3224,21 +3224,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   a root rotation that stays pending with the new key alone, whose half-signed root
   file put in place is refused (`root-rotation`), completed with the old key, and a
   client added with the first fingerprint walking to root 3; the repository lock
-  held at `pending-written` and `timestamp-written` (`busy`, a client reads
-  meanwhile); error and self-SIGKILL at every checkpoint of `publish` (7),
+  held at `pending-written` and `timestamp-written` (`busy` even after replacing
+  `.lock`, a client reads meanwhile); refusal of group/other writable repositories;
+  error and self-SIGKILL at every checkpoint of `publish` (7),
   `sign` of three roles (6), `rotate-key` of the snapshot key (6) and `create` (7),
   each followed by a client update (old or new release accepted), `repo sign`
   (finishes or `usage`), no `pending/` left, the publish visible after a retry, and
   a further command that removes every leftover; and finally a search of every
   publisher command's output for each private key in hex and raw.
   `make run-test-spam-publish` (part of `run-tests`) boots a PID 1 selftest in which
-  root only prepares two homes and three signed archives; uid 1000 generates keys,
+  root prepares two homes and three signed archives and checks that even root
+  cannot publish into another user's repository; uid 1000 generates keys,
   creates a repository in its home, publishes a program and its dependency, rotates
   the targets key and publishes a second version; uid 1001 adds the repository by
   fingerprint, installs, runs the program, updates through the rotation and upgrades;
   then expired metadata, an older `repository.json`, a tampered targets file, a
   tampered archive and unknown keys are each refused, and nothing outside the homes
-  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  and /srv changes (46 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
   run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
   Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and

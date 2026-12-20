@@ -1870,7 +1870,7 @@ the owners' answer 194.a, relayed by the project member who forwards the owners'
 message names the role, its date and what to do), `incomplete` (the release is kept in
 `DIR/pending`; the report on stdout says which role needs how many more signatures
 or is still to be created), `pending` (another command found a pending release),
-`busy` (another publisher command holds `DIR/.lock`), `repository` (the directory's
+`busy` (another publisher command locks `DIR`), `repository` (unsafe owner or mode, the directory's
 metadata does not verify from `--root-sha256`, a file newer than the entry point
 references, or a pending release that SPAM did not make), `untrusted` (an archive
 not signed by a given publisher key, or invalid), `exists`, `invalid` (unsafe key
@@ -1913,7 +1913,13 @@ moment sees one signature error). An interrupted command leaves
 `pending/`; `spam repo sign DIR --root-sha256 HEX` finishes it. The fingerprint of
 an interrupted `create` is the SHA-256 of `DIR/pending/root.json`.
 
-**Layout added to a repository:** `.lock`, `packages/<SHA-256>.slpkg`, and while a
+**Publisher directory:** `DIR` must not be `/`. It must belong to the publishing
+user (root when publishing as root) and must not be writable by group or others.
+0755 works. The publisher locks the directory itself; clients can still read it.
+Stop older publishers before upgrading all writers: their `.lock` file does not
+coordinate with the directory lock. A leftover `.lock` can stay in place.
+
+**Layout added to a repository:** `packages/<SHA-256>.slpkg`, and while a
 release is pending `pending/`. Directories 0755, files 0644.
 
 **Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per

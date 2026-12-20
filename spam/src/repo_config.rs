@@ -207,14 +207,18 @@ pub fn location(url: &str) -> Result<String, Refused> {
 
 /// A local repository directory only (the publisher commands, D-116: they
 /// write a directory; publishing over HTTP is not supported): `location`'s
-/// rules, with `http://` and `https://` refused.
+/// rules, with remote URLs and the filesystem root refused.
 pub fn directory(url: &str) -> Result<String, Refused> {
     if is_remote(url) {
         return Err(Refused::Unavailable(
             "a repository directory must be an absolute local path; publishing over HTTP is not supported",
         ));
     }
-    location(url)
+    let path = location(url)?;
+    if path == "/" {
+        return Err(Refused::Invalid("cannot publish at the filesystem root"));
+    }
+    Ok(path)
 }
 
 /// An `http://` (D-118) or `https://` (D-120) repository URL, under the same

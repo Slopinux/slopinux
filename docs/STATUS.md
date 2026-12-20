@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM publisher directory lock (#216, 2026-12-20, D-116 amendment).**
+Reproduced a second writer succeeding after the locked `.lock` was unlinked.
+Publisher commands now lock the opened directory, reject `/`, and require
+publisher ownership and no group/other write permission before cleanup.
+Stop old writers before upgrading: file and directory locks do not interact.
+Local PASS: `spam-unit-run` (7,462 checks), `spam-core-run` (11,662 commands,
+including replacement of `.lock` during publication; root-only cases skipped),
+`run-test-spam-publish` (46 checks, KVM, including foreign ownership as root),
+`decisions-check`. Redirect restrictions and private file checks remain in #216.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
