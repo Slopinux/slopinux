@@ -2,6 +2,22 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**Issue #394: slopcc slopsh suites' SLOPSH_SPAM path with a relative BUILD (branch
+`fix/394-slopsh-spam-path`, 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).**
+`slopsh-test-slopcc` and `slopsh-test-ubsan-slopcc` now pass
+`SLOPSH_SPAM="$(abspath $(BIN)/spam)"`, and `tests/slopsh/test_slopsh.py` resolves its
+`SLOPSH_SPAM` override before creating the completion test's symlink. The new
+`make slopsh-spam-path-test` (in `make check`) runs `make -n` with a relative `BUILD`
+for both targets, checks the value is absolute and its placeholder symlink resolves
+from the suite's work directory, and imports the test module with a relative override.
+It failed 5 of 7 checks before the fix and PASSes 7 checks after it. PASS:
+`make slopsh-spam-path-test` (7), `make -n BUILD=build/custom slopsh-test-slopcc`,
+`slopsh-test-ubsan-slopcc` and `SLOPB_OPT=-O1 slopsh-test-slopcc` (absolute spam
+path), `make component-limits-test` (92 checks), `make run-tests-order-test` (45
+suites), and Python `compile()` syntax checks on both changed test files. Not run:
+the full `make check`, `make run-tests`, real `slopsh-test-slopcc` /
+`slopsh-test-ubsan-slopcc` runs (need the slopcc build) and QEMU suites; CI runs them.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
