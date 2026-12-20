@@ -33,13 +33,16 @@ import optkeep  # noqa: E402
 import parse_sources  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
 # runs the suites again with SLOPCC_OPT=-O1.
 OPTS = shlex.split(os.environ.get("SLOPCC_OPT", ""))
 S_OPT = ["-S"] + OPTS
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
-SLOPAS = os.path.join(BUILD, "bin", "slopas")
+SLOPAS = os.path.join(TOOLS_DIR, "slopas")
 AS = os.environ.get("AS", "as")
 OUT = os.path.join(BUILD, "test", "slopcc", "codegen-sources")
 TIMEOUT = 300

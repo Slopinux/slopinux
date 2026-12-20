@@ -34,15 +34,20 @@ import signal
 import subprocess
 import sys
 
+import limits
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+BINARIES = [os.path.join(TOOLS_DIR, "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
 CASES = os.path.join("tests", "slopcc", "codegen")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen")
 AS = os.environ.get("AS", "as")
 READELF = os.environ.get("READELF", "readelf")
-TIMEOUT = 300
+TIMEOUT = limits.limit("slopcc-codegen-test")
 OPTS = shlex.split(os.environ.get("SLOPCC_OPT", ""))
 OPTIMISED = [o for o in OPTS if o.startswith("-O")][-1:] not in ([], ["-O0"])
 UMASK = os.umask(0o022)
@@ -865,7 +870,7 @@ def objects(binary, d):
     """slopcc -c (the owners' decision of 2026-12-19, D-145 choice 2)."""
     b = os.path.basename(binary)
     d = os.path.abspath(os.path.join(ROOT, d, "objects"))
-    bindir = os.path.abspath(os.path.join(ROOT, BUILD, "bin"))
+    bindir = os.path.dirname(os.path.abspath(os.path.join(ROOT, binary)))
     slopas = os.path.join(bindir, "slopas")
     src = os.path.join(d, "unit.c")
     os.makedirs(d)

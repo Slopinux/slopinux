@@ -50,14 +50,18 @@ import subprocess
 import sys
 
 import as_elf
+import limits
 import optkeep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
-SLOPAS = os.path.join(BUILD, "bin", "slopas")
+SLOPAS = os.path.join(TOOLS_DIR, "slopas")
 CC = os.environ.get("CC", "gcc")
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
@@ -69,7 +73,7 @@ RUNNER = shlex.split(os.environ.get("RUNNER", ""))
 CASES = os.path.join("tests", "slopcc", "opt")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "opt")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64"]
-TIMEOUT = 120
+TIMEOUT = limits.limit("slopcc-opt-test")
 VARIANTS = [["-O0"], ["-O1"], ["-O1", "--opt-passes=fold"], ["-O1", "--opt-passes=dce"],
             ["-O1", "--opt-passes=regalloc"], ["-O1", "--opt-passes=fold,dce"]]
 

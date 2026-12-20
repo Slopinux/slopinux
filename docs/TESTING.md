@@ -1129,6 +1129,60 @@ never end up in a runtime image, and the ELF audit enforces that.
   on 2026-12-20; none was changed. docs/slopcc/README.md §18 has the table, what was not
   measured there, and the four limits of older suites that GCC's own compiles do not meet
   4 times over.
+- `make slopcc-stage3`, `slopcc-selfhost`, `slopcc-selfhost-compare-test`,
+  `slopcc-libc-stage2`, `slopcc-stage2-suites-check` and `slopcc-limits-test` (all part of
+  `make check`), `slopcc-stage2-suites` and `slopcc-stage2-opt-suites` (a CI job each;
+  Stage 8 #14m, D-152,
+  docs/slopcc/README.md §19) — self-hosting. `slopcc-stage3` builds stage
+  3 (`build/slop-stage3-O0`, `-O1`) with stage 2's slopcc, slopas, slopld and sloparc
+  through 14i's driver and the stage-2 makefile. `slopcc-selfhost` verifies the stage-2
+  and stage-3 trees, runs the ELF audit on their 16 tool binaries and runs
+  `scripts/slopcc-build.py compare` on each level: every file byte for byte (link maps
+  after each tree's own path), the same recorded commands, stage 3's tools the links
+  to stage 2's. `slopcc-selfhost-compare-test` (`tests/slopcc/selfhost_compare_test.py`)
+  plants 20 differences in copies of the `-O0` trees (each tool, archive, `start.o`,
+  object and assembly of slopcc and of sloplibc, map, extra and missing files, changed,
+  dropped and swapped commands, the wrong tools, a tree changed after its build) and requires each to fail and to pass
+  once removed. `slopcc-libc-stage2` remakes the build of `build/slop` with stage
+  2's tools (`SLOPB_TOOLS`) in `build/slop-by-stage2` and requires it to equal stage
+  1's (with `SLOPB_OPT=-O1`, both at `-O1`). `slopcc-stage-ir`, a part of it, compares
+  the UBSan IR dumps of stage 1 and stage 2 for `tests/slopcc/stage-ir.c.in`, which has
+  a function for each place in slopcc where the order of evaluation changes the IR.
+  `slopcc-stage2-suites` runs 29 slopcc suites with stage 2's tools
+  (`SLOPCC_TOOLS=build/slop-stage2-O0/bin`; their UBSan builds stay `build/bin`'s), and
+  `slopcc-stage2-opt-suites` the 30th, `slopcc-codegen-fuzz`, then the eleven of
+  `slopcc-opt-suites` with `SLOPCC_OPT=-O1` on stage 2 too, each as a
+  target (`stage2-NAME`, `stage2-opt-NAME`) with a `suite-time:` line; before the first,
+  `stage2-no-tools-NAME` requires each suite to fail without the tools `SLOPCC_TOOLS`
+  names. `slopcc-stage2-suites-check` (`scripts/tests/stage2-suites-check.py`) fails if a
+  compiler suite of `make check` is neither in one of those jobs nor listed with the
+  reason why not, if a run is in both, and if a suite names the GCC build's tools.
+  Time of the two jobs: 23 and 32 minutes in their first run (50599417993, 2026-12-20);
+  up to 49 and 58 are expected on a slow runner (estimated from two runs of the single job
+  they replace, 59 min and 1 h 42 min).
+  The suites' time limits on stage 2 follow D-081's rule (4 times the slowest measured,
+  rounded up to 30 s) from one run of each step in the D-070 test VM on 2026-12-20; with
+  the GCC-built tools they are as before. `tests/slopcc/limits.py` has both, chosen by
+  `SLOPCC_LIMITS` (unset or `stage2`), and `slopcc-limits-test` pins them:
+
+  | Limit | GCC-built tools | Slowest measured | Stage 2 |
+  |---|---|---|---|
+  | `slopas-test`, one command | 120 s | 345.4 s | 1,410 s |
+  | `slopcc-codegen-test`, one command | 300 s | 225.9 s | 930 s |
+  | `slopcc-codegen-fuzz` and `-opt`, one command | 300 s | 381.4 s | 1,530 s |
+  | `slopcc-abi-matrix`, one command | 600 s | 382.9 s | 1,560 s |
+  | `slopcc-run-test`, one command | 120 s | 31.0 s | 150 s |
+  | `slopcc-opt-test`, one command | 120 s | 30.5 s | 150 s |
+  | `slopld-test`, the rescan link | 60 s | 15.9 s | 90 s |
+  | `slopld-diff`, one program's run | 120 s | 37.0 s | 150 s |
+  | `slopcc-fuzz`, the whole fuzzer | 600 s | 164.2 s | 660 s |
+  | `slopas-fuzz`, the comparison with GNU as | 1,200 s | 635.7 s | 2,550 s |
+
+  `slopcc-ubsan-libc` has 14k's limits on both (900 s a command, 5,190 s one
+  `libc-test.sh`, its tags' limits a program), which the test pins too. A hang is therefore
+  reported after up to 86.5 minutes in `slopcc-ubsan-libc`, 42.5 in `slopas-fuzz` and 23.5 in
+  `slopas-test` (20 and 2 for the last two with the GCC-built tools). README §19
+  "Time limits on stage 2" has the arithmetic and how the other limits were checked.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also

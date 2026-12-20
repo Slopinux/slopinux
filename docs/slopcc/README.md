@@ -39,7 +39,8 @@ the component suites on them (§2).
 14k (§16, D-150) adds slopcc's trap-on-undefined-behaviour instrumentation and the
 UBSan builds of the same build; implemented, not yet accepted (CI passed on
 `195c207e`; two suites fail on the slopcc build as on 14j's, §2). **14l (§18, D-151) is done on its
-branch; 14m is next (§7).**
+branch; 14m (§19, D-152) is implemented on its branch, its suites in a CI job of their
+own; 14n is next (§7).**
 
 ## 1. Owner decisions (2026-12-06, D-095)
 
@@ -224,7 +225,11 @@ slopcc-components-test` beside 14j's. Its acceptance is still not met: slopsh's 
 small-stack tests are left out there and run on the `-O1` build since 14l (§18). The suites whose time limits
 fitted GCC's code have limits of their own since 2026-12-20 (§16 "The time limits"). A
 missing return value is not checked (the owners' decision of 2026-12-19, D-150). 14l is
-done on its branch (§18); 14m and 14n have not started.
+done on its branch (§18); 14m is
+implemented, not yet accepted (2026-12-20, §19): stage 2 = stage 3 byte for byte with
+the thread features and `slopcc -c`, and stage 2's build of every component equals stage
+1's; stage 2 passed every slopcc suite in the CI jobs `make slopcc-stage2-suites` and `make
+slopcc-stage2-opt-suites` on `65354e8f` (run 50599417993, 2026-12-20). 14n has not started.
 
 ## 3. Design
 
@@ -1038,6 +1043,23 @@ that carry a name are internal errors no program reaches.
 
 ## 7. Handoff (for 14m and later sub-items)
 
+**14m is implemented, not yet accepted** (2026-12-13, brought up to date 2026-12-20,
+branch `stage8-14m-slopcc-selfhost`, stacked on 14l; §19, D-152):
+`scripts/slopcc-stage2.mk` builds all four tools; `make slopcc-stage3` builds stage 3
+with stage 2's tools through the same driver and makefile; `make slopcc-selfhost` audits
+the 16 binaries and runs `scripts/slopcc-build.py compare` (stage 2 = stage 3 byte for
+byte at `-O0` and `-O1`: 317 files, 472 commands); `slopcc-libc-stage2` (in `make
+check`), `slopcc-stage2-suites` and `slopcc-stage2-opt-suites` (two CI jobs) run the
+second half of the row. The 2026-12-17 follow-up to #227 sequences IR emission
+explicitly (§19). Check those jobs in CI before accepting 14m. A new slopcc suite of
+`make check` goes into `SLOPCC_STAGE2_SUITES` too (`slopcc-stage2-suites-check` fails
+otherwise), finds the tools through `SLOPCC_TOOLS` and takes a limit that stage 2 needs
+longer from `tests/slopcc/limits.py`. **For 14n** (the package that bootstraps slopcc):
+the stage-2 tree is one driver build whose only inputs are the source directories
+`slopcc sloplibc slopinit sloplog scripts` and the four tools, so a package recipe needs
+the same sources and `scripts/slopcc-stage2.mk`; `slopcc -c` runs the `slopas` beside
+it, so the four tools are installed in one directory.
+
 **14l is done on its branch** (2026-12-13, brought up to date 2026-12-20, branch
 `stage8-14l-slopcc-opt`, stacked on 14k; §18, D-151): `-O1` adds constant folding and propagation (`ofold.c`), dead-code
 elimination (`odce.c`) and register allocation (`opromote.c`, `ra.c`, `x86reg.c`),
@@ -1218,7 +1240,7 @@ the archiver, §12).
   when the IR does; what may not be done to an access with a memory order is in §14
   "Atomic builtins". 14m: the output depends only on the input (no addresses, times or
   hash order; labels are numbered in source order), and slopcc and slopcc-ubsan give
-  byte-identical text in every suite.
+  byte-identical text in every suite. See §19 for the cross-stage regression.
 - **Bugs found in earlier sub-items during 14d:** one, in the analysis (14c), found by
   the independent review of 14d: a brace-enclosed initializer for a subobject did not
   override earlier initializers of its members (C17 6.7.9p19), so 14d wrote the wrong
@@ -6709,3 +6731,415 @@ caller takes three, so the suite stops with a Python error instead of naming the
   is for the owners (D-151 choice 13).
 - Liveness has no time bound (choice 20): a function with deep loop nesting and many
   live variables can still take long at `-O1`.
+
+## 19. Self-hosting (14m)
+
+**Update (2026-12-20, #227):** 14l merged at `5ff749aa`, with everything the lower
+layers gained: the thread features (D-200), sloplibc's thread library, `slopcc -c`
+(`driver.c`) and the UBSan build of the components. slopcc, slopas, slopld and sloparc
+compile themselves with no change of 14m's: the source list is derived from the GCC
+build's objects, so `slopcc/driver.c` and sloplibc's `thread.c`, `mutex.c` and
+`pthread.c` are in it. At `-O0` and at `-O1` stage 2 and stage 3 have the same 317 files
+(4 tools, `libsloplibc.a`, 4 link maps, 154 objects, 154 assembly files) and the same 472
+recorded commands, and the 16 tool binaries pass the ELF audit. `slopcc-libc-stage2`:
+1,270 files and 1,848 commands the same. Dev container, 2026-12-20. Also:
+
+- the stage-2 suites run in two CI jobs of their own ("Stage 2 runs every slopcc test"),
+  with time limits of their own ("Time limits on stage 2");
+- `slopcc-stage-ir` covers all 22 places whose order changes the IR (6 were missing) and
+  the atomic builtins: each place taken back alone makes it fail (the 23rd hunk of the
+  fix, `lmem.c`, changes no dump); 1,539 lines;
+- `slopcc-selfhost-compare-test` plants 20 differences (14 before): one in each tool, in
+  an object and an assembly file of sloplibc, and two commands in the other order; three
+  mutants of `compare` that survived before are caught;
+- `slopcc-codegen-sources` and `slopcc-codegen-test` ran stage 1's slopas and `slopcc -c`
+  also with `SLOPCC_TOOLS`; they run stage 2's now;
+- `make SLOPB_OPT=-O1 slopcc-libc-stage2` compared the `-O1` build with an unoptimised
+  one; it makes both at `-O1` now (`build/slop-O1-by-stage2`).
+**Update (2026-12-17, #227):** the 29 sites below now sequence IR emission.
+`make slopcc-stage-ir`, a prerequisite of `slopcc-libc-stage2`, compares
+the GCC-built and self-built compilers' UBSan dumps for `tests/slopcc/stage-ir.c.in`
+(member address, overflow builtin, wide integer arithmetic and conversion).
+Before the fix the dumps first differed at byte 345, line 14; afterwards all
+586 lines matched. `slopcc-libc-stage2` now passes (1,092 identical files,
+1,585 matching commands), as do both `slopcc-selfhost` comparisons and
+the 14 planted differences. The results below describe the original build.
+
+**Initial state (2026-12-13):** implemented, not yet accepted (branch
+`stage8-14m-slopcc-selfhost`, stacked on 14l; D-152). Stage 2 and stage 3 are byte
+for byte the same at `-O0` and at `-O1`, and the first half of the row is met
+locally. The second half ("stage 2 passes every slopcc test") was **not met** then: a bug in
+slopcc (below, "Bug found") makes stage 2's output differ from stage 1's for UBSan
+checks, `__int128` operations and the overflow builtins, so `slopcc-libc-stage2` and 9
+of the 30 stage-2 suites fail on it, and 5 of the 11 at `-O1`. The bug is reported to
+the owners, not fixed here. The agent's choices of D-152 await the owners.
+
+### The three stages
+
+| Stage | Tools | Made by | Linked against | Where |
+|---|---|---|---|---|
+| 1 | slopcc, slopas, slopld, sloparc | GCC, GNU as and ld (`-O2` with the project's flags; as before 14m) | GCC's `start.o` and `libsloplibc.a` | `build/bin` |
+| 2 | the same four | stage 1's four tools, through 14i's driver (`scripts/slopcc-stage2.mk`, extended from 14l with slopld and sloparc) | the `start.o` and `libsloplibc.a` stage 1 compiled, assembled and archived in the same tree | `build/slop-stage2-O0`, `-O1` |
+| 3 | the same four | stage 2's four tools, the same makefile and driver (`--tool NAME=build/slop-stage2-LEVEL/bin/NAME`) | the `start.o` and `libsloplibc.a` stage 2 made in the same tree | `build/slop-stage3-O0`, `-O1` |
+
+Each stage-2 and stage-3 tree is one driver build (D-145): 472 recorded commands (159
+`mkdir`, 150 `slopcc -S`, 4 `slopcc -E -P` for sloplibc's `.S` files, 154 `slopas`, 1
+`sloparc`, 4 `slopld`; 2026-12-20) in an empty environment whose `PATH` holds only `mkdir` and the
+four tools (43 forbidden names probed, none found), every command one of the fixed
+forms, and a replay with the hashed tools that reproduces all 317 files. Stage 3 reads
+the same source directories as 14l's stage 2 (`slopcc sloplibc slopinit sloplog
+scripts`, D-151 choice 24; slopld's and sloparc's sources are in `slopcc/`): 399 files
+hashed and copied for the replay, which passes from that copy alone. The only files a
+stage takes from the stage before are its four tools, which the driver hashes as
+tools (`--tool`); the stage's own `start.o` and `libsloplibc.a` are outputs of its own
+build in its own tree. `-O1` trees
+compile with `-O1` everywhere: stage 2 `-O1` by stage 1 with `-O1`, stage 3 `-O1` by
+stage 2 `-O1` with `-O1` (D-152 choice 3).
+
+### The comparison
+
+`make slopcc-selfhost` verifies the four trees (`slopcc-build.py verify`), runs the
+ELF audit (`scripts/elf-audit.py --map`) on their 16 tool binaries and then, for each
+level, `scripts/slopcc-build.py compare STAGE2 STAGE3 --b-tools STAGE2/bin`:
+
+1. both trees verified (their files are still those their builds checked);
+2. the same set of files, and each byte for byte the same; a link map names its
+   inputs by absolute path, so in `.map` files each tree's own path is first read as
+   `DIR/`; nothing else is rewritten;
+3. the two `commands.rec` records the same command for command (paths read the same
+   way);
+4. with `--b-tools DIR`: each `toolbin/` link of B leads to `DIR`'s file of the same
+   name (stage 3's to stage 2's `bin/`); the tools of both trees are printed.
+
+Result, 2026-12-13 (dev container), on the pre-merge head and again after the merge of
+14l at `3652e93f` (which changed slopas and the driver; every stage rebuilt): ELF audit passed on the 16 binaries; at `-O0` and
+at `-O1` alike, `PASS: 293 files byte-identical (4 (no suffix), 1 .a, 4 .map, 142 .o,
+142 .s), the link maps after the tree paths; the same 436 recorded commands`, stage 3
+made by stage 2's tools and stage 2 by `build/bin`'s. The 142 objects include
+`start.o`; the archive is `libsloplibc.a`; the four binaries are the four tools.
+
+
+### Tests
+
+`make slopcc-selfhost-compare-test` (`tests/slopcc/selfhost_compare_test.py`) copies
+the `-O0` stage-2 and stage-3 trees to `build/test/slopcc/selfhost-compare-test/`
+(the tree paths in the record and the maps rewritten, the copy's tools relinked to the
+copy of stage 2, `.built` rewritten), requires the comparison of the copies to pass,
+then plants one difference at a time and requires it to fail with its message and pass
+again once the difference is removed: a changed byte in each tool binary, a binary one
+byte longer, the archive, `start.o`, an object and an assembly file of slopcc and of
+sloplibc, a map, an extra file, a missing file, a changed recorded command, a dropped
+one, two recorded commands in the other order, stage
+3's tools leading to stage 1's, one tool of stage 2's replaced, and a tree whose
+`.built` no longer matches. PASS: the control and 20 cases (2026-12-20; 14
+cases until then, 14 s with the trees built).
+
+Mutation check of `compare`: seven hand-made mutants of the driver (no record check,
+no tools check, files missing from B ignored, extra files in B ignored, maps skipped,
+a prefix compared instead of the whole file, no verification), each killed by the
+test; the driver restored and checked with `cmp` (pre-merge head).
+
+### Stage 2 runs every slopcc test
+
+`SLOPCC_TOOLS=DIR` points the slopcc suites at another `slopcc`, `slopas`, `slopld` and
+`sloparc` (default `build/bin`; the 28 suite scripts and the `slopcc-fuzz` and
+`slopas-fuzz` recipes read it); their UBSan builds (`slopcc-ubsan`, ...) stay
+`build/bin`'s. 30 suites run with `SLOPCC_TOOLS=build/slop-stage2-O0/bin`, and the
+eleven of `slopcc-opt-suites` again with `SLOPCC_OPT=-O1` on stage 2. Since 2026-12-20
+they are in CI jobs of their own, beside 14j's, and no longer part of `make check`,
+which did not finish within the job's two hours with them (run 50022955417, 2026-12-17:
+17 of the 30 suites done when it was cancelled). One job took 59 minutes on one runner
+and 1 h 42 min on another ("Time"), so two share them: `make slopcc-stage2-suites` has
+29 plain runs, `make slopcc-stage2-opt-suites` the eleven at `-O1` and the plain
+`slopcc-codegen-fuzz`. Each suite is a target, `stage2-NAME` or `stage2-opt-NAME`: they
+run side by side, a failure hides no other suite (`-k`), and each prints a `suite-time:`
+line. Order in the first job: `slopcc-selfhost`, so that the stage 2 under test is the
+one that equals stage 3; then `stage2-no-tools-NAME` for each of the 30, which requires
+the suite to fail when `SLOPCC_TOOLS` names no directory; then the 29. The second job
+runs `slopcc-codegen-fuzz` first and the eleven after it, because the two runs of a
+suite use one scratch directory; with both targets as goals of one make, the first job's
+runs come first. `make check` keeps the stage-1 runs, `slopcc-selfhost`,
+`slopcc-selfhost-compare-test`, `slopcc-stage-ir` and `slopcc-libc-stage2`.
+
+Not run with stage 2: `slopcc-parse-fuzz`, `slopcc-sema-fuzz` and `slopld-fuzz`
+(in-process fuzzers of the GCC-compiled code, which run none of the four programs) and
+`slopcc-opt-gain` (it measures the stage-2 trees; stage 1's slopcc and slopas only make
+the output and the size it compares them with). `make slopcc-stage2-suites-check`
+(`scripts/tests/stage2-suites-check.py`, in `make check`) reads make's database and fails
+if a compiler suite of `make check` is neither in a job nor in its list of suites left
+out with a reason, if a run is in both jobs, if two runs of one suite have no `.WAIT`
+between them, if a job runs a suite on other tools than stage 2's or without stage 2's
+time limits, if a suite's recipe or script names the GCC build's tools, if something a
+suite is built from is not built before the suites start, if `ci.yml` has no job for one
+of the targets, or if `slopcc-libc-stage2` would compare builds of two levels. It then
+takes each run out of a copy of its job, and puts it into both, and requires the check
+to notice.
+
+### Time limits on stage 2
+
+The first complete run of the suites on CI (run 50571674080, 2026-12-20) failed in two
+fixed limits, 120 s for a `slopas` command and 900 s for a run of `libc-test.sh`; on a
+faster runner (run 50576567369) every suite passed. The limits that depend on the build
+are in `tests/slopcc/limits.py`, one column per build: with `SLOPCC_LIMITS` unset the
+lower layers' limits, unchanged, with `SLOPCC_LIMITS=stage2`, which the stage-2 recipes
+set, stage 2's. Those follow D-081's rule: 4 times the slowest time of what the limit
+bounds on the slowest supported host, rounded up to 30 s, at least 60 s. The host is the
+test VM of D-070 (`qemu-system-x86_64`, TCG, 2 CPUs, 1 GB, 1.5 or 2.5 GB where 1 GB is
+too little) on the development Mac, 2026-12-20, one run per step. No other measurement
+ran beside the first three, at most one beside each of the others; other agents' containers
+were running all the time.
+
+| Limit | Bounds | GCC-built tools | Slowest, measured | 4 times | Stage 2 |
+|---|---|---|---|---|---|
+| `slopas-test` | one `slopas` command; slowest `memory-largest` (256 MiB filled byte by byte) | 120 s | 345.4 s | 1,381.5 | 1,410 s |
+| `slopcc-codegen-test` | one command; slowest `memlimit.c` at `-O1` | 300 s | 225.9 s | 903.5 | 930 s |
+| `slopcc-codegen-fuzz` (both fuzzers) | one command on a unit of 100 programs; slowest GCC on the largest unit (slopcc: 92.2 s) | 300 s | 381.4 s | 1,525.7 | 1,530 s |
+| `slopcc-abi-matrix` | one command; slowest GCC on `a.c` | 600 s | 382.9 s | 1,531.8 | 1,560 s |
+| `slopcc-run-test` | one command; slowest GCC on `int128.c.in` | 120 s | 31.0 s | 124.0 | 150 s |
+| `slopcc-opt-test` | one command; slowest `fold-int.c` | 120 s | 30.5 s | 121.9 | 150 s |
+| `slopld-test rescan` | the link of the bounded-rescan case | 60 s | 15.9 s | 63.7 | 90 s |
+| `slopld-diff run` | one linked program's run; slowest `slopcrypto-test-ubsan` | 120 s | 37.0 s | 148.0 | 150 s |
+| `slopcc-fuzz` | the whole preprocessor fuzzer | 600 s | 164.2 s | 656.7 | 660 s |
+| `slopas-fuzz` | the whole comparison with GNU as | 1,200 s | 635.7 s | 2,542.6 | 2,550 s |
+
+`slopcc-ubsan-libc` left the table on 2026-12-20, when 14k took the 1,292 s measured here
+into its own limits: 5,190 s for one `libc-test.sh` and, by build tag, 120 to 1,980 s for
+one program of it (§16 "The time limits"), where stage 2 had 1,710 s from a slowest run of
+421.0 s. The programs it runs do not depend on the stage, so both builds of the tools now
+have 14k's limits. Its other commands keep 900 s on stage 2 as well; the slowest,
+`slopcc -S` on a source of libc-test, took stage 2's slopcc 4.9 s in the container, about
+44 s in the VM by the factor below.
+
+How the other limits were checked: every child process of 28 of the 30 suites (all but
+`slopas-test` and `slopcc-ubsan-libc`) and of ten of the eleven `-O1` runs was timed once
+in the container (the two program fuzzers with 400 of their 10,000 programs). In the VM
+slopcc's commands took 7 to 9 times as long and GCC's 13 to 23 times, so slopcc commands
+above 1/37 of their limit and GCC commands above 1/92 were measured there. The others keep
+the rule with the limits as they are, by that estimate and not by a VM run each; the
+fuzzer proper of `slopas-fuzz` was measured (27.8 s of 900 s), and so were GCC's compiles
+of six case files of `slopcc-ubsan-test` (0.3 s of 120 s), but not of its generated file of
+float-to-integer bounds (1.4 s in the container), which should have been: 14l measured
+49.9 s for it in the VM (§18), and 4 times that is above the 120 s. That limit is 14k's, for
+GCC's work on either stage, and was not changed here. The VM's image has no `cc1`, so its GCC ran the
+container's, the same version. `slopcc-libc-math` fails in the container (Rosetta crashes
+its programs); its compiles were timed before that.
+
+Two things the measurements show besides:
+
+- **Only part of this depends on stage 2.** GCC's compiles and the programs that
+  `slopld-diff` runs are the same whichever build of the tools is under test, so the limits
+  of `make check`'s own runs of `slopcc-codegen-fuzz` (381.4 s of 300 s), `slopcc-abi-matrix`
+  (382.9 of 600), `slopcc-run-test` (31.0 of 120) and `slopld-diff` (37.0 of 120) break the
+  rule as well; they were not changed. (`slopcc-ubsan-libc`, the fifth, was: 14k.)
+- **The VM's speed varies.** GCC's UBSan debug build took 94 s in its memory-limited run
+  where D-191 recorded 213 to 216 s on the same kind of host. At that speed a limit in
+  this table would leave a factor of about 1.8, not 4; by D-081's rule a slower run recorded later
+  raises a limit again.
+
+What a hang costs now: at most 86.5 minutes in `slopcc-ubsan-libc` (33 for one hung
+program), 42.5 in `slopas-fuzz`, 26 in `slopcc-abi-matrix`, 25.5 in the program fuzzers,
+23.5 in `slopas-test` and 15.5 or less elsewhere, against 20 at most before. Each is
+below the job's two hours, but a hang that shows in both runs of `libc-test.sh` reaches
+the job's limit first.
+
+`make slopcc-limits-test` (`tests/slopcc/limits_test.py`, in `make check`) pins both
+columns, that stage 2's is never the shorter one, and `slopcc-ubsan-libc`'s two limits and
+its build tags for both: it calls each suite's own function that starts a program with a
+stand-in that only writes down the limit. Each of four wrong values planted in a copy (that
+suite's two limits, one of its tags, stage 2's limit of `slopas-test`) fails it.
+
+`SLOPB_TOOLS=DIR` gives 14i's build of `build/slop` other tools (default `build/bin`).
+`make slopcc-libc-stage2` remakes the `-O0` build of 14i–14k with stage 2's tools in
+`build/slop-by-stage2` and compares it with `build/slop` the same way, so that every
+suite and QEMU boot of 14i–14k would have run on stage 2's output.
+
+Results, 2026-12-13, dev container, one suite at a time, **on the pre-merge head**
+(`6234b1bd`: 14l at `6857a2b1`; the merge of 14l at `3652e93f` changed slopas, so these
+are evidence for that head; the suites rerun after the merge are listed below the
+tables). Local times; the runs that
+start sloplibc test programs need `qemu-x86_64`, because Rosetta crashes them, so
+those were run with `RUNNER=qemu-x86_64`; "neutral" is a local run in which the
+`slopcc-ubsan` the suite compares with is replaced by stage 2's `slopcc` (a wrapper
+used for this run only, not in the repository), to see what fails apart from the bug:
+
+| Suite | Stage 2 | Time | Cause of each failure |
+|---|---|---|---|
+| `slopcc-test` | PASS (340 checks) | 6 s | |
+| `slopcc-diff` | PASS (350 runs, 313 sources, 3,710,114 tokens) | 53 s | |
+| `slopcc-fuzz` | PASS (12,000 inputs; 285 through the stage-2 binary equal) | 17 s | |
+| `slopcc-parse-test` | PASS (400) | 18 s | |
+| `slopcc-parse` | PASS | 89 s | |
+| `slopcc-sema-test` | PASS (688) | 50 s | |
+| `slopcc-sema` | PASS | 148 s | |
+| `slopcc-sema-diff` | PASS | 42 s | |
+| `slopcc-run-test` | FAIL, 3 of 392 checks; neutral PASS (43 s) | 43 s | bug: "slopcc-ubsan gives the same assembly" on `gnubuiltins`, `int128`, `variadic` |
+| `slopcc-codegen-test` | PASS (281) | 9 s | |
+| `slopcc-codegen-fuzz` | FAIL, every chunk; neutral PASS (10,000 programs, the 2 known GCC `-O2` disagreements; 981 s) | 137 s | bug: "slopcc and slopcc-ubsan give different assembly" (the run stopped when the scratch tmpfs was full: every failing chunk keeps its files) |
+| `slopcc-codegen-sources` | FAIL; neutral PASS (78 s) | 65 s | bug: `slopcrypto/src/fe25519.c`, `slopsh/arith.c` "slopcc-ubsan differs" |
+| `slopcc-float-consts` | PASS (100 units) | 31 s | |
+| `slopcc-abi-matrix` | FAIL, 2 of 16 checks; neutral PASS (795 signatures; 26 s) | 24 s | bug: same assembly |
+| `slopcc-libc-math` | FAIL, 6 of 65 under `qemu-x86_64`: the same 6 FAIL lines as stage 1's run there (14 s) | 19 s | environment: `access` ×4, `finit_module`, `getrlimit`, `close_range` under qemu-user; under Rosetta the programs crash (status −11) |
+| `slopas-test` | PASS | 90 s | |
+| `slopas-diff` | PASS | 127 s | |
+| `slopas-fuzz` | PASS | 164 s | |
+| `slopld-diff` | PASS | 113 s | |
+| `slopld-test` | PASS (621 checks, 3 GNU-linked skips) | 29 s | |
+| `sloparc-test` | PASS (133) | 6 s | |
+| `slopcc-ubsan-test` | FAIL, 24 checks (1,441 trap runs right); neutral 6 of 4,103 (28 s) | 18 s | bug: same assembly, and the golden IR dumps `ir-arith`, `ir-memory`, `ir-object` (made by stage 1); neutral: only the golden dumps, for both binaries |
+| `slopcc-ubsan-fuzz` | PASS (1,152 cases) | 26 s | |
+| `slopcc-ubsan-sources` | FAIL, 283 of 354 runs; neutral PASS (149 s) | 117 s | bug: "slopcc-ubsan differs" |
+| `slopcc-ubsan-libc` | FAIL, 58 of 396 under `qemu-x86_64` (stage 1 there: 1 of 396, 378 s); neutral 4 of 396 (468 s) | 392 s | bug: 57 "same assembly"; environment: the rest, in the debug-allocator runs (`getcwd`, `.err`/`.out` of the debug programs), which fail in GCC's own debug build too and vary from run to run under qemu-user here |
+| `slopcc-opt-test` | FAIL, 1 of 1,151 under `qemu-x86_64`; neutral the same 1 (80 s) | 73 s | bug: the golden IR dump `fold_checks.ir` (made by stage 1) |
+| `slopcc-codegen-fuzz-opt` | FAIL, every chunk; neutral PASS (10,000 programs; 636 s) | 320 s | bug: same assembly |
+| `qemu-insn-count-test` | PASS (17 checks) | 19 s | |
+| `slopcc-build-check-test` | PASS (76 cases) | 152 s | |
+| `slopcc-libc-compare-test` | PASS (22 cases) | 41 s | |
+
+The eleven `-O1` suites on stage 2 (`SLOPCC_OPT=-O1`, all under `qemu-x86_64` here):
+
+| Suite at `-O1` | Stage 2 | Neutral | Cause of each failure |
+|---|---|---|---|
+| `slopcc-run-test` | FAIL (`gnubuiltins`, `int128`), 50 s | PASS, 51 s | bug: same assembly |
+| `slopcc-abi-matrix` | PASS, 32 s | PASS, 38 s | |
+| `slopcc-codegen-test` | PASS (281), 36 s | PASS, 37 s | |
+| `slopcc-codegen-sources` | FAIL (`fe25519.c`, `arith.c`), 81 s | PASS, 105 s | bug: slopcc-ubsan differs |
+| `slopcc-float-consts` | PASS, 53 s | PASS, 59 s | |
+| `slopcc-codegen-fuzz` | FAIL (100 of 100 units), 266 s | PASS, 867 s | bug: same assembly |
+| `slopcc-ubsan-test` | FAIL, 37 of 2,115, 888 s | FAIL, 32 of 4,103, 972 s | bug: 8 same assembly, 3 golden IR dumps; environment: 26 case programs meant to die of `SIGSEGV` time out after 30 s under qemu-user, GCC's UBSan build among them |
+| `slopcc-ubsan-fuzz` | PASS (1,152), 155 s | PASS, 147 s | |
+| `slopcc-ubsan-sources` | FAIL (`arith.c`), 147 s | PASS, 167 s | bug: slopcc-ubsan differs |
+| `slopcc-libc-math` | FAIL, the same 6 of 65, 21 s | the same, 27 s | environment (as above) |
+| `slopcc-ubsan-libc` | FAIL, 1 of 396, 361 s | FAIL, 1 of 396, 312 s | environment: a debug program's `.err` (as above); no "same assembly" failure at `-O1` |
+
+No failure is a bug in 14m's own work: every one is either the bug below (its
+differences disappear when the `slopcc-ubsan` they are compared with is stage 2's own
+`slopcc`, apart from the golden IR dumps made by stage 1) or the environment (qemu-user
+on this machine: the same failures in stage 1's or GCC's builds there; on CI the
+programs run natively).
+
+After the merge of 14l at `3652e93f` (merge `2b039c9e`), with every stage rebuilt,
+one at a time: stage 1's `slopcc-build-check-test` (81 cases, 170 s) and
+`slopcc-libc-compare-test` (36 cases, 69 s) PASS; on stage 2 (`SLOPCC_TOOLS`)
+`slopas-test` (105 s), `slopas-diff` (133 s), `slopas-fuzz` (201 s),
+`slopcc-libc-compare-test` (36 cases, 72 s), `slopcc-build-check-test` (81 cases,
+175 s), `slopcc-test` (340, 7 s), `slopld-test` (621, 3 skips, 35 s) and `sloparc-test`
+(133, 8 s) PASS; `slopcc-run-test` (48 s) fails as before, on the same three "same
+assembly" checks (the bug). The other suites were not run again after the merge.
+
+`slopcc-libc-stage2`: FAIL, 369 of the 1,092 files differ (369 s, mostly the stage-2
+tools' build: 1,585 commands). All of them are UBSan objects or depend on two plain
+ones: 168 UBSan `.s` and their 168 `.o`, 3 UBSan archives and 20 UBSan binaries; of the
+plain build only `slopcrypto/src/fe25519` (`__int128`) and `slopsh/arith`
+(`__builtin_mul_overflow`), their `.s` and `.o`, `libslopcrypto.a` and the five binaries
+that link them. Every difference has the same size in both builds.
+
+### Bug found: slopcc's output depended on the compiler that built it (fixed in #227)
+
+slopcc's lowering passes several IR-emitting calls as arguments of one call, for
+example `slopcc/lcheck.c:388`:
+
+```c
+chk_require(g, CC_EQ, ir_binop(g, IR_AND, IT_I64, p, ir_const(g, IT_I64, align - 1)),
+            ir_const(g, IT_I64, 0));
+```
+
+C leaves the order in which a call's arguments are evaluated unspecified. GCC
+evaluates these right to left, slopcc left to right, so the instructions are emitted
+in a different order (here `const 0` first in stage 1's slopcc, `const 7` and `and`
+first in stage 2's), and the vreg numbers and the assembly differ. Both outputs are
+correct; they are not the same. Shown with `--dump-ir` on `slopuser/auth.c` (the
+UBSan alignment check), `slopcrypto/src/fe25519.c` (the order of a `pair` of 64-bit
+halves, `l128.c`) and `slopsh/arith.c` (`umulw` and `trunc`, `lbuiltin.c:243`). A
+scan of slopcc's sources for calls with two or more IR-emitting arguments finds 29
+candidate sites: `l128.c` lines 53, 318, 337, 387, 443, 448, 500, 507, 509, 511, 536,
+579 and `lbuiltin.c` 54, 243, 244, 267, 269 (14f), `lcheck.c` 97, 103, 154, 159, 162,
+163, 202, 207, 279, 388, 448 and `lmem.c` 454 (14k).
+
+What it affects: stage 1 and stage 2 give different text for UBSan checks, `__int128`
+arithmetic and the overflow builtins, so `slopcc-libc-stage2` fails, and so does
+every stage-2 suite check that compares stage 2's text with stage 1's: `slopcc-ubsan`
+"gives the same assembly" (`slopcc-run-test`, `slopcc-abi-matrix`,
+`slopcc-codegen-sources`, `slopcc-codegen-fuzz`, `slopcc-ubsan-test`,
+`slopcc-ubsan-sources`, `slopcc-ubsan-libc`, `slopcc-codegen-fuzz-opt`) and the golden
+IR dumps (`ir-arith`, `ir-memory`, `ir-object` of `slopcc-ubsan-test`,
+`fold_checks.ir` of `slopcc-opt-test`). It did not show in stage 2 = stage 3, although that comparison is one
+of stage 1's output (the files of stage 2) with stage 2's (the files of stage 3): the
+tools' and sloplibc's own sources, compiled without the UBSan options, contain none of
+the affected constructs. So that comparison is as strong as one of the two compilers for
+plain code, and blind to the constructs its sources do not use, which `slopcc-stage-ir`
+and `slopcc-libc-stage2` cover. Neither the GCC-built tools' output nor any program's
+behaviour is affected. §7's
+handoff said slopcc's output depends only on its input; that holds for one slopcc
+binary, not across the compilers that built it.
+
+The follow-up preserves stage 1's existing dumps by emitting right-hand
+operands first. Never pass two expressions that emit IR as arguments of
+the same call: bind the earlier emission to a local first.
+
+### Time
+
+Local, dev container under Rosetta on an Apple machine, one target at a time:
+
+- Stage builds, one at a time on the pre-merge head: stage 2 `-O0` 26 s, `-O1` 26 s;
+  stage 3 `-O0` 36 s, `-O1` 28 s. After the merge of 14l (`3652e93f`), `make -j4
+  slopcc-selfhost` from a changed slopas: 1 min 25 s for stage 1's slopas, the four
+  stage trees, the audits and the comparisons.
+- `slopcc-selfhost-compare-test` 14 s (trees built), `slopcc-libc-stage2` 4 min 47 s
+  after the merge (both 1,585-command builds; it fails).
+- `slopcc-stage2-suites`, from the table above: the 30 suites 2,438 s as they ran (the
+  failing fuzz runs stop early), 3,738 s with the neutral runs' times in their place
+  (what they take when they pass); the eleven `-O1` suites 2,090 s, 2,782 s neutral, of
+  which about 780 s are the 26 qemu-user timeouts of `slopcc-ubsan-test`. So, once the
+  bug is fixed, about 1 h 45 min here under Rosetta and qemu-user; the same suites on
+  stage 1 were not timed for comparison.
+- 2026-12-20, merged tree: `make -j4 slopcc-selfhost` with all GCC builds before it 2 min
+  23 s; `make -j3 slopcc-libc-stage2` 5 min 46 s beside another suite. On stage 2's tools,
+  three suites at a time: `slopcc-codegen-sources` 203 s, `slopld-diff` 115 s,
+  `slopld-test` 82 s, `slopcc-diff` 76 s, `slopcc-run-test` 73 s, `slopcc-codegen-test` 32 s.
+
+On CI's run 50022955417 (2026-12-17) `slopcc-selfhost` took 18 s, its compare test 6 s,
+`slopcc-libc-stage2` 2 minutes, and the first 17 stage-2 suites 29 minutes one after the
+other; the whole list was estimated at about an hour from that.
+
+The single CI job with all 41 runs took 1 h 42 min in run 50571674080 (two suites
+stopped at their limits) and 59 minutes in run 50576567369 (every suite passed; 14n's
+branch, the same stage 2). The same suite took 1.3 to 2.8 times as long on the slower
+runner, most 1.6 to 2. The three runs of the program fuzzers are about four fifths of
+the work (49, 49 and 30 minutes there), and the suites already keep all four CPUs busy,
+so more of them side by side would gain nothing. **The two jobs are estimated at 49 and
+58 minutes on the slower runner and 28 and 36 on the faster one**, setup included: a
+model that shares four CPUs among the running suites, with each suite's work taken from
+the `suite-time:` lines; it gives 67 + 31 minutes for the plain and the `-O1` runs of
+the first job, which took 66 + 31.
+
+The two jobs' first run (50599417993 on `65354e8f`, 2026-12-20) passed, every suite:
+`slopcc-stage2-suites` in 23 minutes and `slopcc-stage2-opt-suites` in 32, of 120 each. The
+longest runs were the three of the program fuzzers (922, 766 and 961 s) and
+`slopcc-ubsan-libc` (447 s, 336 s at `-O1`). The merge of 14l that followed changed none of
+their work, only `slopcc-ubsan-libc`'s limits.
+
+`make check` with 14m in it took 58 minutes there as the ordinary user and 76 as root; on
+14l's `5ff749aa` (run 50568205153) it took 98 and 76. Runners differ more than that: the
+`-O1` run of `slopcc-codegen-fuzz` took 10 min 40 s in one and 19 min in the other. Both
+runs finished every target (`-k`), with `slopcc-libc-test` failing on 14i's old limit. What
+14m adds cannot be read from that; from the single times above it is about 3 minutes of
+one processor on a fast runner and, estimated, 5 to 6 on the slow one, where the job would
+have about 15 to 20 of its 120 minutes left.
+
+### Bugs found in earlier sub-items
+
+One, above: the evaluation-order dependence in `l128.c` and `lbuiltin.c` (14f) and
+`lcheck.c` and `lmem.c` (14k). Fixed in the #227 follow-up.
+
+### Not done in 14m
+
+- CI must confirm the branch after the merge of 14l at `d1a9a8b1`: on `65354e8f` both
+  stage-2 jobs passed, and `make check` and `make run-tests` failed only on limits of 14i
+  and 14j that this merge brings in raised.
+- Four limits of the same suites on the GCC-built tools, in `make check`, are unchanged and
+  break D-081's rule ("Time limits on stage 2"), and so does `slopcc-ubsan-test`'s for
+  GCC's compile of the float-to-integer bounds, on both stages (§18).
+- The owners' answers to D-152's numbered choices (among them whether the fixed
+  point is the whole toolchain, both `-O` levels, and what "every slopcc test" means).
+- The UBSan builds of the tools, the debug-allocator library and the fuzzers are not
+  built with slopcc (D-152 choice 1 (c)).

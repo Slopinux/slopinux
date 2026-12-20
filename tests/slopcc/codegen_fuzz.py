@@ -142,10 +142,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import limits  # noqa: E402
 import optkeep  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
 # runs the suites again with SLOPCC_OPT=-O1.
 S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
@@ -174,7 +178,7 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
 KNOWN_GCC_O2 = {}
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz-opt" if OPT_DIFF else "codegen-fuzz")
 PER_UNIT = 100
-TIMEOUT = 300
+TIMEOUT = limits.limit("slopcc-codegen-fuzz")
 
 # name, rank, signed, bits
 TYPES = [

@@ -42,9 +42,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import limits  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
 # runs the suites again with SLOPCC_OPT=-O1.
 S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
@@ -61,7 +65,7 @@ PYTHON = sys.executable or "python3"
 RUN = os.path.join("tests", "slopcc", "run")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "run")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64"]
-TIMEOUT = 120
+TIMEOUT = limits.limit("slopcc-run-test")
 CALLEE_SAVED = ["%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15"]
 
 checks = 0
