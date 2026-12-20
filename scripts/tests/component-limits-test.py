@@ -72,10 +72,13 @@ spec.loader.exec_module(suite)
 # of the polls. `timeout` writes down its limit, `sleep` which poll of its loop it is,
 # `python3` (the lock holders, `python3 - LOCK READY [RELEASE SECONDS]`) how long it may
 # hold the lock. `awk` answers what passwd-test reads as a process state.
+# `python3` starts late, as on a busy machine, and `sleep` waits for the last background
+# command to end: a loop that waits for a stand-in to start then polls once, on any
+# machine, and only the loops that run to their limit poll often.
 STUBS = """
 timeout() { echo "timeout $1" >>"$LIMITS_SEEN"; }
-sleep() { echo "poll ${tries:-0}" >>"$LIMITS_SEEN"; }
-python3() { [ "$#" -ne 5 ] || echo "holder $5" >>"$LIMITS_SEEN"; : >"$3"; }
+sleep() { echo "poll ${tries:-0}" >>"$LIMITS_SEEN"; [ -z "${!:-}" ] || wait "$!"; }
+python3() { command sleep 0.2; [ "$#" -ne 5 ] || echo "holder $5" >>"$LIMITS_SEEN"; : >"$3"; }
 awk() { echo "$LIMITS_STATE"; }
 grep() { return 1; }
 . "$0"
@@ -132,7 +135,7 @@ def run(suite, settings, state=""):
                             stdin=subprocess.DEVNULL, capture_output=True, check=False)
     seen = Counter(seen.read_text().splitlines())
     # Poll N of a loop is written down once per loop that polls more than N times. The
-    # loops that wait for a stand-in to start are short and differ from run to run.
+    # loops that wait for a stand-in to start poll at most once.
     polls = {int(line.split()[1]): seen.pop(line) for line in list(seen)
              if line.startswith("poll ")}
     for last, count in polls.items():
@@ -190,7 +193,8 @@ def main():
                                  (given, dict(zip(variables, map(str, given))))):
             for state in ("", "T") if suite == "passwd-test" else ("",):
                 _, seen = run(suite, settings, state)
-                check(f"{suite} with {settings or 'its defaults'}",
+                check(f"{suite} with {settings or 'its defaults'}"
+                      + (" and a passwd that stops" if state else ""),
                       seen == expected(suite, limits, state),
                       f"expected {expected(suite, limits, state)}, got {dict(seen)}")
         for name in variables:
