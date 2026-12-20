@@ -131,7 +131,7 @@ pub const COMMANDS: &[Command] = &[
     command(
         "build",
         BUILD_STATE,
-        &["--sign-key", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
+        &["--sign-key", "--ca", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
         Nothing,
     ),
     command("package", PUBLISHER, &["--sign-key", "--output", "--recipe"], Nothing),

@@ -56,6 +56,7 @@ fn valid(c: &mut Checks) {
     );
     let query = recipe(&format!("\n[source]\nurl = \"http://h/x.tar.gz?token=1\"\nsha256 = \"{}\"\n{}", SHA, BUILD));
     c.check(parse(&query).is_ok(), "recipe: a query after the file name is allowed");
+    c.check(parse(&query.replace("http://", "https://")).is_ok(), "recipe: HTTPS source with a query and digest");
     let plain = recipe(&format!("{}\n[build]\nscript = \"build.sh\"\n", SOURCE));
     c.check(matches!(parse(&plain), Ok(r) if r.script == "build.sh"), "recipe: script without ./");
     let deps = format!("{}{}{}", head("\"x86_64\"", "\"cc@1\""), SOURCE, BUILD);
@@ -76,8 +77,7 @@ fn refused(c: &mut Checks) {
         (format!("{}{}{}", head("\"x86_64\", \"aarch64\"", ""), SOURCE, BUILD), Error::Target, "two architectures"),
         (format!("{}{}{}", head("\"x86_64\"", "\"bad name\""), SOURCE, BUILD), Error::Dependency, "a malformed build dependency"),
         (recipe(BUILD), Error::Source(1, "a recipe needs at least one [source] or [[source]]"), "no source"),
-        (recipe(&format!("\n[source]\nurl = \"https://h/x.tar\"\nsha256 = \"{}\"\n{}", SHA, BUILD)), Error::Https(1), "https"),
-        (recipe(&format!("\n[source]\nurl = \"ftp://h/x.tar\"\nsha256 = \"{}\"\n{}", SHA, BUILD)), Error::Source(1, "only http:// URLs are supported"), "ftp"),
+        (recipe(&format!("\n[source]\nurl = \"ftp://h/x.tar\"\nsha256 = \"{}\"\n{}", SHA, BUILD)), Error::Source(1, "only http:// and https:// URLs are supported"), "ftp"),
         (recipe(&format!("\n[source]\nurl = \"http://u@h/x.tar\"\nsha256 = \"{}\"\n{}", SHA, BUILD)), Error::Source(1, "invalid URL"), "user information"),
         (recipe(&format!("\n[source]\nurl = \"http://h/x.zip\"\nsha256 = \"{}\"\n{}", SHA, BUILD)), Error::Source(1, "the file name must end in .tar or .tar.gz"), "a .zip URL"),
         (recipe(&format!("\n[source]\nurl = \"http://h/\"\nsha256 = \"{}\"\n{}", SHA, BUILD)), Error::Source(1, "the file name must end in .tar or .tar.gz"), "a URL without file name"),

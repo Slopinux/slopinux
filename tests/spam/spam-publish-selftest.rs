@@ -1,9 +1,10 @@
 //! QEMU-only PID 1 integration of repository publishing (Stage 8 #9 part 3,
 //! D-116; acceptance criteria 7, local-repository half, and 9, with no fixture
-//! program writing metadata). Root only prepares: the two users' homes and
+//! program writing metadata). Root prepares the two users' homes and
 //! three signed `.slpkg` archives (built here with `package::build` and a fixed
 //! test seed, as every test makes packages until `spam build` exists).
-//! Everything else is `/bin/spam` run by ordinary users: the publisher (uid
+//! Root also checks it cannot publish into another user's repository.
+//! The CLI runs as ordinary users: the publisher (uid
 //! 1000) generates keys, creates a repository in its home, publishes a program
 //! and its dependency, rotates the targets key and publishes a second version;
 //! a second user (uid 1001) adds the repository by its fingerprint, installs,
@@ -295,6 +296,8 @@ fn test(c: &mut Checks) -> Result<()> {
     spam(c, u, &refs, 0, "publisher: repo create as an ordinary user");
     let digest = hex(&package::sha256(&read(&format!("{}/metadata/root/1.json", REPO))?));
     c.check(lstat(REPO).is_some_and(|s| s.st_uid == u && s.st_mode & 0o777 == 0o755), "publisher: the repository is the user's, mode 0755");
+    c.check(matches!(spam::publish_repo::open(REPO, false), Err(Error::Repo("repository", _))),
+        "publisher: even root must own the repository to publish");
     c.check(lstat(&format!("{}/repository.json", REPO)).is_some_and(|s| s.st_mode & 0o777 == 0o644), "publisher: repository files are 0644");
     let publish = |c: &mut Checks, files: &[&str], targets: &str, label: &str| {
         let mut a: Vec<String> = ["repo", "publish", REPO].iter().map(|s| s.to_string()).collect();

@@ -38,10 +38,9 @@
 //! every command then refuses until `spam repo sign` finishes it (it repeats the
 //! steps, skipping files already in place with identical content).
 //!
-//! **Locking.** `DIR/.lock` (0644) is held with `flock(LOCK_EX|LOCK_NB)` for the
+//! **Locking.** The directory itself is held with `flock(LOCK_EX|LOCK_NB)` for the
 //! whole command; a second publisher command on the same directory fails `busy`.
-//! The kernel releases the lock when the process ends, also on SIGKILL, so a
-//! leftover `.lock` file is never stale.
+//! The kernel releases the lock when the process ends, also on SIGKILL.
 use crate::{
     fs::{self, Error, Fd, Result},
     keyfile::Seed,
@@ -107,7 +106,6 @@ fn release_file(name: &str) -> bool {
 pub struct Opened {
     pub path: String,
     dir: Fd,
-    _lock: Fd,
     /// Device and inode of the directory (private keys must not be inside).
     pub id: (u64, u64),
     /// Leftovers of interrupted runs removed when it was opened.
@@ -116,7 +114,7 @@ pub struct Opened {
 
 /// Opens (with `create`, creates with mode 0755 if missing; its parent must
 /// exist) the directory at the absolute `path`, every component without following
-/// symbolic links, takes `DIR/.lock` and removes leftovers of interrupted runs.
+/// symbolic links, locks the directory and removes leftovers of interrupted runs.
 pub fn open(path: &str, create: bool) -> Result<Opened> {
     repo_config::directory(path).map_err(|r| refuse("usage", r.message().to_string()))?;
     let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
@@ -129,51 +127,26 @@ pub fn open(path: &str, create: bool) -> Result<Opened> {
             Err(e) => return Err(io(path, e)),
         };
     }
-    let lock = lock(&fd).map_err(|e| match e {
-        Error::Busy => refuse("busy", format!("another publisher command holds {}/.lock", path)),
-        other => io(&format!("{}/.lock", path), other),
-    })?;
-    let st = fd.stat()?;
+    let st = fd.stat().map_err(|e| io(path, e))?;
+    if st.st_uid != fs::uid() || st.st_mode & 0o022 != 0 {
+        return Err(refuse("repository", format!("{}: directory must be owned by the publisher and not writable by group or others", path)));
+    }
+    // SAFETY: Opened owns this directory descriptor until publication finishes.
+    // LOCK_EX|LOCK_NB never blocks; replacing a child cannot change this lock.
+    if unsafe { ffi::flock(fd.0, 6) } != 0 {
+        return Err(match ffi::errno() {
+            ffi::EAGAIN => refuse("busy", format!("another publisher command holds the lock on {}", path)),
+            errno => io(path, Error::Io(errno)),
+        });
+    }
     let mut opened = Opened {
         path: path.to_string(),
         dir: fd,
-        _lock: lock,
         id: (st.st_dev, st.st_ino),
         removed: Vec::new(),
     };
     opened.cleanup()?;
     Ok(opened)
-}
-
-fn lock(dir: &Fd) -> Result<Fd> {
-    let name = fs::cstr(".lock")?;
-    // SAFETY: fixed leaf, exclusive create first so a new lock file gets its mode.
-    let created = unsafe {
-        ffi::openat(
-            dir.0,
-            name.as_ptr(),
-            ffi::O_RDWR | ffi::O_CREAT | ffi::O_EXCL | ffi::O_NOFOLLOW | ffi::O_CLOEXEC | ffi::O_NONBLOCK,
-            FILE_MODE,
-        )
-    };
-    let fd = if created >= 0 {
-        let fd = Fd(created);
-        fd.mode(FILE_MODE)?;
-        fd
-    } else if ffi::errno() == ffi::EEXIST {
-        dir.open(".lock", ffi::O_RDWR).or_else(|_| dir.open(".lock", 0))?
-    } else {
-        return Err(Error::Io(ffi::errno()));
-    };
-    let st = fd.stat()?;
-    if st.st_mode & ffi::S_IFMT != ffi::S_IFREG {
-        return Err(Error::Invalid(".lock is not a regular file"));
-    }
-    // SAFETY: an open regular file; LOCK_EX|LOCK_NB never blocks.
-    if unsafe { ffi::flock(fd.0, 6) } != 0 {
-        return Err(if ffi::errno() == ffi::EAGAIN { Error::Busy } else { Error::Io(ffi::errno()) });
-    }
-    Ok(fd)
 }
 
 /// Removes a release directory `name` below `parent` if it holds only release
@@ -242,7 +215,7 @@ impl Opened {
         Ok(())
     }
 
-    /// Whether the directory holds nothing but `.lock` (`create`).
+    /// Whether the directory is empty apart from a legacy `.lock` (`create`).
     fn empty(&self) -> Result<bool> {
         Ok(self.dir.children(&self.path)?.iter().all(|n| n == ".lock"))
     }

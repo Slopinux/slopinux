@@ -393,6 +393,7 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
     let mut offset = 0u64;
     let clock = |offset: u64| net::now_ms().map(|t| t + offset).map_err(|e| format!("clock: errno {}", e));
     let fetch = Fetch {
+        redirect_origins: None,
         url,
         sink,
         written: 0,
@@ -538,6 +539,7 @@ fn ready_after_connect_limit(listener: &Fd, port: u16, sink: i32, resolver: &mut
     let limits = Limits { connect_ms: 2_000, idle_ms: 20_000, total_ms: 60_000 };
     let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
     let fetch = Fetch {
+        redirect_origins: None,
         url,
         sink,
         written: 0,
@@ -603,6 +605,7 @@ fn alert_reset_while_sending(listener: &Fd, port: u16, sink: i32, resolver: &mut
     let limits = Limits { connect_ms: 10_000, idle_ms: 10_000, total_ms: 60_000 };
     let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
     let fetch = Fetch {
+        redirect_origins: None,
         url,
         sink,
         written: 0,

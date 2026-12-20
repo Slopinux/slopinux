@@ -61,7 +61,7 @@ Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERS
 --profile NAME selects one (default: default). --root DIR selects another state directory.
 Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
 Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.
-Build: build DIR --sign-key FILE [--output DIR] [--option NAME=VALUE]... [--no-cache]
+Build: build DIR --sign-key FILE [--ca FILE] [--output DIR] [--option NAME=VALUE]... [--no-cache]
        [--time-limit SECONDS] [--install [--profile NAME]]; package DIR [--recipe] --sign-key FILE [--output DIR].
 build runs DIR/package.toml's recipe in the build sandbox and writes NAME-VERSION-ARCH.slpkg;
 package signs DIR/payload/ with DIR/package.toml. Neither runs as root. --sign-key FILE is a
@@ -118,7 +118,7 @@ struct Options {
     root_sha256: Option<String>,
     /// `repo add … --mirror URL` (repeatable, in order; D-118).
     mirrors: Vec<String>,
-    /// `repo add NAME https://… --ca FILE` (D-120).
+    /// `repo add` (D-120) or `build` (D-133) with `--ca FILE`.
     ca: Option<String>,
     /// `repo remove --forget NAME`.
     forget: bool,
@@ -466,8 +466,8 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
             return Err("mirrors may not mix http:// and https://".to_string());
         }
     }
-    if o.ca.is_some() && !add {
-        return Err("--ca is only valid for repo add (to change a repository's CA file: repo set-ca NAME FILE)".to_string());
+    if o.ca.is_some() && !add && o.command != "build" {
+        return Err("--ca is only valid for repo add or build (to change a repository's CA file: repo set-ca NAME FILE)".to_string());
     }
     if o.command == "repo" && o.sub.as_deref() == Some("set-ca") && o.extra.is_none() {
         return Err("repo set-ca needs NAME FILE: the repository and its new CA file (PEM)".to_string());
@@ -649,7 +649,7 @@ fn target(o: &Options) -> Result<Target> {
         fs::environment("HOME").as_deref(),
     )
 }
-/// The CA file of `repo add --ca FILE` (D-120): read under the rules of a
+/// The CA file of `repo add` or `build --ca FILE`: read under the rules of a
 /// trusted `--key` file (no symbolic link in the path, every ancestor and the
 /// file owned by root or the caller and not writable by group or others, a
 /// single-link regular file), at most sloptls's 4 MiB, and parsed as PEM
@@ -1371,7 +1371,9 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     if downloads(o) {
         config::apply(target.kind, o.root.is_some(), fs::environment("HOME").as_deref())?;
     }
+    let ca = o.ca.as_deref().map(read_ca).transpose()?;
     let request = build::Request {
+        source_anchors: ca.as_ref().map(|file| file.anchors.clone()),
         recipe: argument,
         state: &target.state,
         output: output_dir,
@@ -1384,6 +1386,12 @@ fn build_command(o: &Options, hook: Hook, runner: Runner) -> Result<()> {
     };
     let built = build::build(&request, runner, hook)?;
     let (mut fields, mut human) = built_answer(&built, "built", "package");
+    if let Some(file) = ca {
+        for warning in &file.skipped {
+            human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));
+        }
+        fields.push(("source_ca_warnings", Json::Array(file.skipped.iter().map(|w| text(w)).collect())));
+    }
     if o.install_after {
         let request = Request::File(built.path.clone());
         let (value, text) = install(o, &target, &request, Some(&built.public_key), hook)?;

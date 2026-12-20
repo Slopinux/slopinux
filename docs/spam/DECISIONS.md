@@ -620,6 +620,11 @@ decision file; the rules and the index of all decisions are in
      yet"); the next mirror is tried.
   5. Redirects may go to **any host and port**, including loopback and private
      addresses (trust comes from signatures; docs/spam/README.md states it for the integration).
+     **Superseded for repository downloads** (owner, 2026-12-16,
+     [#216](https://github.com/Slopinux/slopinux/issues/216), also amends D-118
+     and D-120): allow only the origin of this repository and its configured
+     mirrors. Check scheme, host and port before resolving each hop; a refusal
+     fails that mirror only. Configure CDNs as mirrors.
   6. Name lookup is **synchronous** for now (sloplibc has no asynchronous
      resolver); it pauses the other transfers for at most the time it may use.
   7. After a **cut connection**, the next mirror **continues from the bytes already
@@ -1872,6 +1877,13 @@ writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
 
 ## D-133 — Recipes, `spam build` and `spam package` (Stage 8 #11 part 3)
 
+**HTTPS sources (2026-12-20, proposed option a below, awaiting owner review).**
+The caller supplies `build --ca FILE` for HTTPS recipes, including cached builds.
+Reuse the trusted PEM reader and TLS client. A recipe cannot supply its own
+trust anchors. Keep repository CA settings separate. With this option restrict
+each source to same-origin redirects, including HTTP sources in mixed recipes.
+The SHA-256 check still precedes extraction. No change to HTTP-only recipes.
+
 - **Date:** 2026-12-12 · **Status:** implemented on `stage8-11c-build` (stacked on
   `stage8-11b-archives`). The owners' answers below are decided; every item marked
   **agent's choice** is the implementing agent's most conservative reading,
@@ -2799,13 +2811,19 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
   `archive-written` (per archive), `pending-written` (or `pending-signed` per
   changed pending file), `targets-written`, `snapshot-written`, `timestamp-written`,
   `root-written`, `pending-retired`, `pending-removed`.
-- **Locking:** `DIR/.lock` (0644) with `flock(LOCK_EX|LOCK_NB)` for the whole command;
+- **Locking and ownership amendment (owner, 2026-12-16, [#216](https://github.com/Slopinux/slopinux/issues/216)):**
+  replace the file lock and permissive ownership rules below. A replaceable
+  child cannot serialize publishers. Lock the opened `O_DIRECTORY | O_NOFOLLOW`
+  directory itself with `flock(LOCK_EX|LOCK_NB)` before cleanup. Refuse `/`,
+  a different owner (even for root), and group or other write access. Upgrade
+  all writers together: the old and new locks are independent.
+- **Original locking (superseded):** `DIR/.lock` (0644) with `flock(LOCK_EX|LOCK_NB)` for the whole command;
   a second publisher command fails `busy`. The kernel drops the lock when the process
   ends, also on SIGKILL, so the file is never a stale lock. Clients take no lock.
 - **Modes:** repository directories 0755, files 0644 (readable by a web server and
   other users), set explicitly whatever the umask; key files 0600, public key files
-  0644. The repository directory needs no particular owner (trust is in signatures);
-  it may be writable by others, which can only make commands refuse.
+  0644. The original permission to publish into shared or foreign-owned directories
+  is superseded by #216.
 - **Packages:** `publish` reads each archive (bounded, no-follow final component,
   single link), verifies it with the existing package reader against the given
   `--publisher-key`s (1–8), and derives its targets entry from the verified archive

@@ -187,6 +187,9 @@ fn urls(c: &mut Checks) {
         "http repo: publisher directories refuse http://",
     );
     c.check(repo_config::directory("/srv/r").as_deref() == Ok("/srv/r"), "http repo: publisher directories accept a path");
+    for path in ["/", "///"] {
+        c.check(matches!(repo_config::directory(path), Err(Refused::Invalid(_))), "publisher refuses the filesystem root");
+    }
 }
 
 fn strings(items: &[&str]) -> Vec<String> {

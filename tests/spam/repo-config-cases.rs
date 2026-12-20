@@ -111,6 +111,7 @@ fn every_error() -> Vec<Error> {
         FetchError::Network(Net::Status(999)),
         FetchError::Network(Net::Protocol),
         FetchError::Network(Net::Redirect),
+        FetchError::Network(Net::RedirectOrigin),
         FetchError::Network(Net::Https),
     ];
     let mut all = vec![

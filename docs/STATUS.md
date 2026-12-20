@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM HTTPS recipe sources (2026-12-20, D-133 option a, stacked on #426).**
+`spam build DIR --ca FILE --sign-key FILE` uses explicit source trust and
+same-origin redirects. Local PASS: `spam-unit-run` (7,480 checks),
+`spam-build-run` (2,412 checks, non-root, loopback TLS and stand-in runner),
+`run-test-spam-build` (62 checks in QEMU), `decisions-check`. Recipe
+distribution and `install --build NAME` are still open (D-139).
+
+**SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
+Before the fix a redirect to an unconfigured loopback port succeeded. Check
+scheme, host and effective port on every hop against this repository's own
+servers before lookup. A refused origin permits mirror fallback. Local PASS:
+`spam-unit-run` (7,477 checks), `spam-http-repo-run` (874 commands) and
+`spam-https-repo-run` (771 commands). Private file checks remain in #216.
+
+**SPAM publisher directory lock (#216, 2026-12-20, D-116 amendment).**
+Reproduced a second writer succeeding after the locked `.lock` was unlinked.
+Publisher commands now lock the opened directory, reject `/`, and require
+publisher ownership and no group/other write permission before cleanup.
+Stop old writers before upgrading: file and directory locks do not interact.
+Local PASS: `spam-unit-run` (7,462 checks), `spam-core-run` (11,662 commands,
+including replacement of `.lock` during publication; root-only cases skipped),
+`run-test-spam-publish` (46 checks, KVM, including foreign ownership as root),
+`decisions-check`. Redirect restrictions and private file checks remain in #216.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the

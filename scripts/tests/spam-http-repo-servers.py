@@ -933,8 +933,13 @@ def as_built(v):
     assert [r["last_update"] for r in s.value(st2, "update")] == ["ok", "ok"]
     assert both.peak == 1 and len(both.paths()) >= 4, (both.peak, both.paths())
     names.append("sequential-update")
-    # as-built:redirect-to-private — a redirect to a loopback address is followed.
+    # as-built:redirect-to-private — loopback must be explicitly configured.
     both.clear()
+    srv.clear()
+    both.rule("/built/repository.json", "redirect", f"http://127.0.0.1:{srv.port}/repository.json", times=1)
+    assert "unconfigured origin" in s.error(st2, "update", "bt")["message"]
+    assert not srv.paths(), srv.paths()
+    s.value(st2, "repo", "set-mirrors", "bt", "--mirror", srv.url)
     both.rule("/built/repository.json", "redirect", f"http://127.0.0.1:{srv.port}/repository.json", times=1)
     assert [r["last_update"] for r in s.value(st2, "update", "bt")] == ["ok"]
     assert srv.paths()[-1] == "/repository.json", srv.paths()

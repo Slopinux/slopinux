@@ -2982,9 +2982,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `stage8-11-build`): dependencies from an `https://` repository added with `repo
   add --ca FILE` (a loopback TLS 1.3 server whose CA and certificate for 127.0.0.1
   the suite makes with `openssl`): built, handshakes seen, the dependency and its
-  runtime dependency in the store and in the answer; and the `https://` source
-  refusal names its real reason (no option names CA certificates). 2,278 checks as
-  uid 1000 (2026-12-12; the root branch was not rerun).
+  runtime dependency in the store and in the answer. The source tests now use
+  a separate TLS server: explicit source CA, malformed or missing CA before
+  connection, unrelated CA, downgrade and cross-port refusal, digest mismatch
+  before the runner, same-origin redirect and packaged output. A local-only
+  recipe refuses an unused CA.
 - `make spam-core-run` includes `paired_recipes` in the non-root publisher
   suite: separate publisher keys, a mixed pending release, tamper detection
   before cosigning, client discovery, binary installation and withdrawal.
@@ -3232,21 +3234,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   a root rotation that stays pending with the new key alone, whose half-signed root
   file put in place is refused (`root-rotation`), completed with the old key, and a
   client added with the first fingerprint walking to root 3; the repository lock
-  held at `pending-written` and `timestamp-written` (`busy`, a client reads
-  meanwhile); error and self-SIGKILL at every checkpoint of `publish` (7),
+  held at `pending-written` and `timestamp-written` (`busy` even after replacing
+  `.lock`, a client reads meanwhile); refusal of group/other writable repositories;
+  error and self-SIGKILL at every checkpoint of `publish` (7),
   `sign` of three roles (6), `rotate-key` of the snapshot key (6) and `create` (7),
   each followed by a client update (old or new release accepted), `repo sign`
   (finishes or `usage`), no `pending/` left, the publish visible after a retry, and
   a further command that removes every leftover; and finally a search of every
   publisher command's output for each private key in hex and raw.
   `make run-test-spam-publish` (part of `run-tests`) boots a PID 1 selftest in which
-  root only prepares two homes and three signed archives; uid 1000 generates keys,
+  root prepares two homes and three signed archives and checks that even root
+  cannot publish into another user's repository; uid 1000 generates keys,
   creates a repository in its home, publishes a program and its dependency, rotates
   the targets key and publishes a second version; uid 1001 adds the repository by
   fingerprint, installs, runs the program, updates through the rotation and upgrades;
   then expired metadata, an older `repository.json`, a tampered targets file, a
   tampered archive and unknown keys are each refused, and nothing outside the homes
-  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  and /srv changes (46 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
   run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
   Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
@@ -3660,7 +3664,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   no request from a local repository); `repo set-mirrors` (validation, state kept,
   error and SIGKILL at its 5 checkpoints); and the "as built" answers by name
   (`lock`, `redirects-not-remembered`, `dry-run-downloads`, `proxies-ignored`,
-  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). The
+  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). For #216
+  the loopback redirect is refused until configured. The HTTP repository suite
+  checks metadata and archive refusals without a request to the other port,
+  a root probe redirected to a mirror and a second hop refused with fallback.
+  The HTTPS suite checks that a trusted certificate cannot authorize an
+  unconfigured server, then accepts it as a mirror and still refuses downgrades. The
   existing host-suite cases changed where they encoded answered questions (the
   mirrors are not asked for the next root; a stale first mirror now moves on; at
   most 10 archive requests after a failure); the timestamp misbehaviour cases also
