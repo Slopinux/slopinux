@@ -6,7 +6,9 @@
 //! `spam build` builds slopcc from source in the sandbox with it; slopcc is published in
 //! the same repository; a second recipe builds slophello with it, which is installed and
 //! run. Both results must be the prepared trees byte for byte, which hold stage 2 of the
-//! ordinary build and the slopcc build's slophello.
+//! ordinary build and the slopcc build's slophello. The tools of the published starting
+//! package end with one zero byte more than stage 2's, so a recipe that hands them on
+//! instead of compiling cannot pass; a recipe that does so is built too, to show it.
 use super::*;
 
 const PACKAGES: &str = "/fixtures/packages";
@@ -14,6 +16,16 @@ const TOOLS: [&str; 4] = ["slopcc", "slopas", "slopld", "sloparc"];
 /// What the owners require to be stage 2's, byte for byte (D-219).
 const REQUIRED: [&str; 6] = ["bin/slopcc", "bin/slopas", "bin/slopld", "bin/sloparc", "lib/libsloplibc.a", "lib/start.o"];
 const OUT: &str = "/home/guest/out";
+const RECIPES: &str = "/fixtures/recipes";
+/// A build script that hands on the starting package's tools and compiles nothing.
+const COPIED: &str = "# slopsh-version: 1
+set -eu
+mkdir -p \"$DESTDIR/bin\"
+for tool in slopcc slopas slopld sloparc; do
+    cp \"/deps/slopcc-bootstrap/bin/$tool\" \"$DESTDIR/bin/$tool\"
+    chmod 755 \"$DESTDIR/bin/$tool\"
+done
+";
 const BANNER: &str = "Slopinux slophello: boot ok\n";
 
 pub fn wanted() -> bool {
@@ -75,6 +87,40 @@ fn copy_tree(from: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// One zero byte after the end of each tool of the starting package in `package`: an ELF
+/// loader does not read it, and the tools are no longer stage 2's byte for byte.
+fn mark_tools(package: &str) -> Result<(), String> {
+    for tool in TOOLS {
+        let path = format!("{}/payload/bin/{}", package, tool);
+        let mut content = read_file(&path).ok_or_else(|| format!("read {}", path))?;
+        content.push(0);
+        write_file(&path, &content, 0o755, USER)?;
+    }
+    Ok(())
+}
+
+/// The comparison must be able to see a compiler that was not compiled: the `slopcc`
+/// recipe with `COPIED` as its script builds, and no tool in its package is stage 2's.
+fn copied_tools(c: &mut Checks) -> Result<(), String> {
+    let recipe = format!("{}/copied", RECIPES);
+    copy_tree(&format!("{}/slopcc", RECIPES), &recipe)?;
+    let toml = format!("{}/package.toml", recipe);
+    let metadata = String::from_utf8(read_file(&toml).unwrap_or_default()).map_err(|_| "package.toml")?;
+    write_file(&toml, metadata.replace("name = \"slopcc\"", "name = \"copied\"").as_bytes(), 0o644, USER)?;
+    write_file(&format!("{}/build.sh", recipe), COPIED.as_bytes(), 0o644, USER)?;
+    let r = build(c, "copied", &[]);
+    expect(c, &r, 0, "build dependency: slopcc-bootstrap@0.1.0", "a recipe that copies the starting package's tools builds");
+    let archive = read_file("/home/guest/out/copied-0.1.0-x86_64.slpkg").unwrap_or_default();
+    let package = spam::package::inspect(&archive).map_err(|e| e.text())?;
+    for tool in TOOLS {
+        let path = format!("bin/{}", tool);
+        let stage2 = read_file(&format!("{}/slopcc/payload/{}", PACKAGES, path)).unwrap_or_default();
+        c.check(package.entries().iter().any(|e| e.path == path && matches!(&e.content, spam::package::Content::File(f) if *f != stage2)),
+                &format!("the copied {} is not taken for a built one", tool));
+    }
+    Ok(())
+}
+
 /// The unpacked content of a package archive in the user's store.
 fn stored(archive: &str) -> String {
     let digest = spam::package::sha256(&read_file(archive).unwrap_or_default());
@@ -82,7 +128,7 @@ fn stored(archive: &str) -> String {
 }
 
 fn build(c: &mut Checks, name: &str, more: &[&str]) -> Run {
-    let recipe = format!("/fixtures/recipes/{}", name);
+    let recipe = format!("{}/{}", RECIPES, name);
     let mut args = Vec::from(["build", &recipe, "--sign-key", KEY, "--output", OUT]);
     args.extend(more);
     let start = now_ms();
@@ -99,12 +145,15 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     mkdir(OUT, 0o700, USER)?;
     mkdir("/home/guest/signed", 0o700, USER)?;
 
-    // The three prepared trees are what `spam package` takes; the starting package and,
-    // for the comparison below, the content the two builds must have.
+    // The three prepared trees are what `spam package` takes; the starting package, its
+    // tools marked, and, for the comparison below, the content the two builds must have.
     let mut public = String::new();
     for name in ["slopcc-bootstrap", "slopcc", "slophello"] {
         let own = format!("{}/{}", HOME, name);
         copy_tree(&format!("{}/{}", PACKAGES, name), &own)?;
+        if name == "slopcc-bootstrap" {
+            mark_tools(&own)?;
+        }
         let r = spam(Some(USER), &["package", &own, "--sign-key", KEY, "--output", "/home/guest/signed", "--json"]);
         expect(c, &r, 0, &format!("{}-0.1.0-x86_64.slpkg", name), &format!("spam package signs the prepared tree of {}", name));
         public = json_field(&r.out, "public_key").ok_or("public key")?;
@@ -116,6 +165,8 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     expect(c, &spam(Some(USER), &["repo", "add", "main", REPOSITORY, "--root-sha256", &digest]), 0, "", "the repository is added");
     let r = build(c, "slophello", &[]);
     expect(c, &r, 1, "slopcc", "slophello cannot be built before slopcc is in the repository");
+
+    copied_tools(c)?;
 
     // slopcc from source, with the starting package's tools only.
     let r = build(c, "slopcc", &[]);
