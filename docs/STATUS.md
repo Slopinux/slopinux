@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**libc-test refuses empty suite selections (#391, branch `fix/391-libc-suites-empty`,
+2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).** `scripts/tests/libc-test.sh` now
+treats `LIBC_TEST_SUITES` as a custom selection whenever it is set, requires at least
+one `TAG=PATH` word, and fails without a PASS line for empty or whitespace-only values;
+unset still runs the four default builds, and malformed words are still rejected
+individually. `scripts/tests/libc-test-limits.sh` gained regression checks for empty and
+whitespace-only selections. Before the fix it FAILED (2 problems in 22 checks: status 0
+and a PASS line for `'   '`); after it, `scripts/tests/libc-test-limits.sh` PASSED
+(22 checks: 8 build tags, 13 runs each, with and without RUN_TIMEOUT; 4 refused values,
+2 refused selections). `sh -n` passed on both scripts; manual runs with
+`BUILD=build/issue391-manual` gave status 1 and no PASS line for `'   '` and `''`, and
+the default branch (4 missing-binary failures) when unset. Not run: `make check`,
+`make run-tests`, `decisions-check` (no decision added).
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
