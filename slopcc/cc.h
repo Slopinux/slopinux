@@ -218,6 +218,7 @@ struct decl {
     unsigned char tentative;  /* a tentative definition (C17 6.9.2) */
     unsigned char analysed;
     unsigned char bitfield;   /* member: a bit-field (also zero-width) */
+    unsigned char bpacked;    /* bit-field: placed as a packed one */
     unsigned char adjusted;   /* parameter: array and function types adjusted */
     unsigned char evaluated;  /* enumerator: `value` holds its value */
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */

@@ -13,7 +13,8 @@ every return class:
       memory as arguments, %st0 as a result), MEMORY by size, by an unaligned
       (packed) member and by X87UP without X87, __int128 members, arrays, nested
       structures, bit-fields, unions merging classes (among them INTEGER with X87 and
-      X87UP, which gives INTEGER), over-aligned structures;
+      X87UP, which gives INTEGER), over-aligned structures, packed structures inside
+      structures, unions, arrays and each other, some of them random (nested());
   the signatures, for each type T: `T f(T)`; T after five integer arguments (one
       general register left: a two-register T goes to the stack) and after six;
       T after seven doubles and after eight; T as the only variadic argument, after
@@ -89,6 +90,7 @@ SCALARS = {
 
 # structures and unions: name -> (keyword, [(scalar, member, count or None, bits or
 # None)], attribute text)
+PACKED = "__attribute__((packed))"
 AGGS = {
     "S1c": ("struct", [("c", "a", None, None)], ""),
     "S2s": ("struct", [("s", "a", None, None)], ""),
@@ -166,11 +168,101 @@ AGGS = {
     # second eightbyte X87UP alone: MEMORY)
     "ULd": ("union", [("L", "a", None, None), ("d", "b", None, None)], ""),
     "ULi": ("union", [("L", "a", None, None), ("i", "b", None, None)], ""),
+    # packed structures inside others: what counts is a scalar's offset in the whole
+    # argument, not in the structure that declares it (D-144 choice 12). The P* are the
+    # inner ones; the N* say where the scalar lands.
+    "Pi": ("struct", [("i", "x", None, None)], PACKED),
+    "Pci": ("struct", [("c", "b", None, None), ("i", "x", None, None)], PACKED),
+    "Pd": ("struct", [("d", "x", None, None)], PACKED),
+    "PL": ("struct", [("L", "x", None, None)], PACKED),
+    "Pq": ("struct", [("q", "x", None, None)], PACKED),
+    "Psi": ("struct", [("s", "a", None, None), ("Pi", "b", None, None)], PACKED),
+    "Pc2ci": ("struct", [("c", "a", 2, None), ("Pci", "b", None, None)], PACKED),
+    "Paic": ("struct", [("i", "x", None, None), ("c", "b", None, None)], PACKED),
+    "PUi": ("union", [("Pi", "a", None, None), ("uc", "b", 4, None)], ""),
+    "PUci": ("union", [("Pci", "a", None, None), ("uc", "b", 5, None)], ""),
+    "PUbf": ("union", [("u", "a", None, 22)], PACKED),
+    "PUb1": ("union", [("u", "a", None, 1)], PACKED),
+    "PUb12": ("union", [("u", "a", None, 12)], PACKED),
+    "Pb16": ("struct", [("u", "a", None, 16)], PACKED),
+    "Sb8": ("struct", [("i", "a", None, 8)], ""),
+    "PA4": ("struct", [("c", "a", None, None)], "__attribute__((aligned(4)))"),
+    "Sbf4c": ("struct", [("u", "a", None, 3), ("u", "b", None, 13)], ""),
+    "Pal": ("struct", [("c", "a", None, None), ("c", "b", None, None)], ""),
+    "Nci": ("struct", [("c", "c", None, None), ("Pi", "i", None, None)], ""),    # at 1
+    "Nc3ci": ("struct", [("c", "c", 3, None), ("Pci", "i", None, None)], ""),    # at 4
+    "Ncd": ("struct", [("c", "c", None, None), ("Pd", "d", None, None)], ""),    # at 1
+    "Nid": ("struct", [("i", "c", None, None), ("Pd", "d", None, None)], ""),    # at 4
+    "Nld": ("struct", [("l", "c", None, None), ("Pd", "d", None, None)], ""),    # at 8
+    "NL": ("struct", [("PL", "a", None, None)], ""),
+    "Nq": ("struct", [("Pq", "a", None, None)], ""),
+    "Nbfi": ("struct", [("u", "a", None, 5), ("Pi", "b", None, None)], ""),      # at 1
+    # three deep: at 3, and at 4 (3 in the middle structure)
+    "Ncsi": ("struct", [("c", "c", None, None), ("Psi", "i", None, None)], ""),
+    "Ncsci": ("struct", [("c", "c", None, None), ("Pc2ci", "i", None, None)], ""),
+    # arrays: each element at its own offset, but GCC checks only the first
+    "Ncai": ("struct", [("c", "c", None, None), ("Pi", "a", 2, None)], ""),      # at 1
+    "Nc3aci": ("struct", [("c", "c", 3, None), ("Pci", "a", 2, None)], ""),      # at 4, 9
+    "Nasi": ("struct", [("Psi", "a", 2, None)], ""),                             # at 2, 8
+    "Naic": ("struct", [("Paic", "a", 3, None)], ""),                            # at 0, 5, 10
+    # unions with packed members, and a bit-field of a union (checked by its type)
+    "NcU": ("struct", [("c", "c", None, None), ("PUi", "u", None, None)], ""),   # at 1
+    "Nc3U": ("struct", [("c", "c", 3, None), ("PUci", "u", None, None)], ""),    # at 4
+    "Nc3Ubf": ("struct", [("c", "c", 3, None), ("PUbf", "u", None, None)], ""),  # at 3
+    "Ncub1": ("struct", [("c", "c", None, None), ("PUb1", "u", None, None)], ""),
+    "Nsub12": ("struct", [("s", "c", None, None), ("PUb12", "u", None, None)], ""),
+    "Ud0": ("union", [("d", "a", None, None), ("u", "", None, 0)], ""),          # INTEGER
+    "UNci": ("union", [("Nci", "a", None, None), ("uc", "b", 5, None)], ""),     # at 1
+    # a packed outer structure: its inner structure may be misaligned for its type while
+    # every scalar is aligned (characters, bit-fields)
+    "PcS4i": ("struct", [("c", "c", None, None), ("S4i", "i", None, None)], PACKED),
+    "PsA4": ("struct", [("s", "c", None, None), ("PA4", "a", None, None)], PACKED),
+    "Pcal": ("struct", [("c", "c", None, None), ("Pal", "a", None, None)], PACKED),
+    # but a bit-field of 16 bits in the place of a short counts as one (Sbf's c, here
+    # at 3), unless it is packed itself
+    "Pcbf": ("struct", [("c", "c", None, None), ("Sbf", "b", None, None)], PACKED),
+    "Pcbf4": ("struct", [("c", "c", None, None), ("Sbf4c", "b", None, None)], PACKED),
+    "Ncb16": ("struct", [("c", "c", None, None), ("Pb16", "b", None, None)], ""),
+    # the second element's last byte, padding, gives the second eightbyte the element's class
+    "Ncab8": ("struct", [("c", "c", None, None), ("Sb8", "a", 2, None)],
+              "__attribute__((packed, aligned(8)))"),
+    # ULi is MEMORY by itself (X87UP without X87), so also inside another union
+    "NULi": ("union", [("ULi", "a", None, None), ("uc", "b", 16, None)], ""),
 }
+NESTED = 24  # random nests, added by nested()
 
 # the member of a union that is set and checked: one that covers every byte of the
 # union except a long double's padding (the first member when not listed)
-UNION_CHECK = {"Ufd": "b", "Uc12": "a", "ULc16": "b", "ULl2": "b"}
+UNION_CHECK = {"Ufd": "b", "Uc12": "a", "ULc16": "b", "ULl2": "b", "NULi": "b"}
+
+# members declared with _Alignas
+ALIGNAS = {("Pal", "a"): 4}
+
+
+def nested(rng, n):
+    """n random structures of at most 16 bytes of packed members, each two to four deep;
+    the types they are made of are in the catalogue too."""
+    small = {"c": 1, "uc": 1, "s": 2, "i": 4, "u": 4, "f": 4, "l": 8, "d": 8, "p": 8}
+    made = 0
+    while made < n:
+        chain, inner, used = {}, None, 0
+        for depth in range(rng.randrange(2, 5)):
+            members = []
+            for m in "abc"[:rng.randrange(1, 4)]:
+                t = rng.choice(list(small))
+                count = rng.choice([None, None, None, 2, 3]) if small[t] < 4 else None
+                members.append((t, m, count, None))
+                used += small[t] * (count or 1)
+            if inner:
+                members.insert(rng.randrange(len(members) + 1), (inner, "n", None, None))
+            inner = "R%d_%d" % (made, depth)
+            chain[inner] = ("struct", members, rng.choice([PACKED, PACKED, ""]))
+        if used <= 16:
+            AGGS.update(chain)
+            made += 1
+
+
+nested(random.Random(2112), NESTED)
 
 # the variadic argument types: those default argument promotions leave alone
 VARIADIC = ["i", "u", "l", "ul", "ll", "ull", "p", "d", "L", "q", "uq"] + list(AGGS)
@@ -188,9 +280,11 @@ def definitions():
         body = []
         for t, m, count, bits in members:
             decl = "    %s %s" % (cname(t), m)
+            if (name, m) in ALIGNAS:
+                decl = "    _Alignas(%d) %s %s" % (ALIGNAS[name, m], cname(t), m)
             if count:
                 decl += "[%d]" % count
-            if bits:
+            if bits is not None:
                 decl += " : %d" % bits
             body.append(decl + ";")
         out.append("%s %s {\n%s\n} %s;" % (kw, name, "\n".join(body), attr))
@@ -499,7 +593,7 @@ def slopcc(src, obj):
 
 
 def gcc(src, obj):
-    rc, _, se = run([CC] + CFLAGS + ["-Wno-psabi", "-c", "-o", obj, src])
+    rc, _, se = run([CC] + CFLAGS + ["-Wno-psabi", "-Wno-packed-not-aligned", "-c", "-o", obj, src])
     return check(rc == 0, "%s -c %s" % (CC, src), se.decode("utf-8", "replace"))
 
 
