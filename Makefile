@@ -3615,7 +3615,8 @@ run-tests: run-test-slopbox-find-race run-test-login-termios run-test run-test-l
            run-test-slopcc run-test-slopinit-slopcc run-test-login-slopcc \
            run-test-slopnet-slopcc run-test-stage6-system-slopcc \
            run-test-libc-ubsan-slopcc run-test-slopinit-ubsan-slopcc \
-           run-test-login-ubsan-slopcc run-test-stage6-system-ubsan-slopcc
+           run-test-login-ubsan-slopcc run-test-stage6-system-ubsan-slopcc \
+           run-test-slopcc-package
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -4111,6 +4112,22 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
+
+# The whole chain inside Slopinux: the starting package in a test repository, spam build
+# makes slopcc from source, slopcc is published there, and a second recipe builds slophello
+# with it, which is installed and run; both results byte for byte those of slopcc-packages.
+# Deadline: D-081's rule over the measured TCG run (TESTING.md): 4 x 75 s -> 300 s.
+.PHONY: slopcc-package-initramfs run-test-slopcc-package
+SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
+$(SLOPCC_PACKAGE_INITRAMFS): $(SLOPCC_PACKAGES)/SHA256SUMS $(BUILD)/.audit-spam-build-selftest \
+        $(BUILD)/.audit-spam $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT) scripts/make-spam-build-initramfs.py \
+        scripts/mkcpio.py
+	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-build-initramfs.py slopcc-package
+slopcc-package-initramfs: $(SLOPCC_PACKAGE_INITRAMFS)
+run-test-slopcc-package: $(SLOPCC_PACKAGE_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_PACKAGE_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,300)" LABEL="QEMU boot (slopcc package)" \
+	    BANNER="spam-build-selftest: PASS (" scripts/run-qemu.sh test
 
 # The comparison of slopcc-selfhost against planted differences in copies of the -O0
 # trees (14m): each must fail it, and pass again once taken out.

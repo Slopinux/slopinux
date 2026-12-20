@@ -10,7 +10,11 @@ script must not reach), `suid` (leaves a set-user-ID file in $DESTDIR), `slow`
 `greeter`, which needs `greetlib` at run time; the self-test packages and publishes
 both into a repository of the user's, then the script reads and runs them at
 /deps/greeter and /deps/greetlib and probes what it must not do). The self-test copies them after it moves the
-root onto a tmpfs; FIXTURES there must list exactly the files written here.
+root onto a tmpfs.
+
+With the argument `slopcc-package` it builds the image of run-test-slopcc-package instead
+(D-219): the same programs without sandbox-probe, and in /fixtures what `make
+slopcc-packages` made (the self-test runs its second suite when it finds that).
 """
 from pathlib import Path
 import gzip
@@ -26,13 +30,15 @@ root = Path(__file__).resolve().parents[1]
 build = Path(os.environ.get("BUILD", root / "build")).resolve()
 if not build.is_relative_to(root / "build"):
     raise SystemExit("BUILD must be inside the repository's build directory")
-work = build / "rootfs-spam-build"
+slopcc = sys.argv[1:] == ["slopcc-package"]
+image = "slopcc-package" if slopcc else "spam-build"
+work = build / f"rootfs-{image}"
 if work.exists():
     shutil.rmtree(work)
 for name in ["bin", "dev", "fixtures"]:
     (work / name).mkdir(parents=True, mode=0o755)
-for name, destination in [("spam-build-selftest", "init"), ("spam", "bin/spam"), ("slopsh", "bin/slopsh"),
-                          ("slopbox", "bin/slopbox"), ("sandbox-probe", "bin/sandbox-probe")]:
+programs = [("spam-build-selftest", "init"), ("spam", "bin/spam"), ("slopsh", "bin/slopsh"), ("slopbox", "bin/slopbox")]
+for name, destination in programs + ([] if slopcc else [("sandbox-probe", "bin/sandbox-probe")]):
     shutil.copyfile(build / "bin" / name, work / destination)
     (work / destination).chmod(0o755)
 for command in ["cat", "chmod", "cp", "echo", "env", "ls", "mkdir", "sleep"]:
@@ -130,6 +136,10 @@ SCRIPTS = {
         "",
     ]),
 }
+if slopcc:
+    SCRIPTS = {}
+    for name in ["packages", "recipes"]:
+        shutil.copytree(build / "slopcc-packages" / name, work / "fixtures" / name)
 for name, script in SCRIPTS.items():
     recipe = work / "fixtures" / name
     (recipe / "sources").mkdir(parents=True, mode=0o755)
@@ -161,5 +171,5 @@ script = "./build.sh"
         (recipe / "patches").mkdir(mode=0o755)
         (recipe / "patches" / "fix.patch").write_text(PATCH)
 subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
-                build / "spam-build-initramfs.cpio", "--device", "dev/console:0600:5:1"],
+                build / f"{image}-initramfs.cpio", "--device", "dev/console:0600:5:1"],
                check=True)
