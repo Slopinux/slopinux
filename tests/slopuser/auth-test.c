@@ -179,6 +179,45 @@ static void test_account_disabled(void)
     sp.sp_inact = 2147483647;
     check(disabled_is(&sp, NULL),
           "aging rule: maximum day fields do not overflow the deadline");
+    {
+        int change;
+
+        check(auth_aging_at(&sp, 2147483647, &change) != NULL && !change,
+              "maximum absolute expiry is enforced on its exact day");
+        sp.sp_expire = -1;
+        check(auth_aging_at(&sp, 2147483647, &change) == NULL && !change,
+              "maximum age fields do not force renewal on the day of change");
+        sp.sp_max = 0;
+        sp.sp_inact = -1;
+        check(auth_aging_at(&sp, 2147483647, &change) == NULL && !change,
+              "maximum age zero allows re-login on the day of change");
+        sp.sp_lstchg = 100;
+        sp.sp_max = 10;
+        sp.sp_inact = -1;
+        check(auth_aging_at(&sp, 109, &change) == NULL && !change,
+              "ordinary session before maximum age");
+        check(auth_aging_at(&sp, 110, &change) == NULL && change,
+              "renew at maximum age without inactivity");
+        sp.sp_inact = 2;
+        check(auth_aging_at(&sp, 111, &change) == NULL && change,
+              "renew during grace period");
+        check(auth_aging_at(&sp, 112, &change) != NULL && !change,
+              "no renewal on inactivity deadline");
+        sp.sp_inact = 0;
+        check(auth_aging_at(&sp, 110, &change) != NULL && !change,
+              "zero grace locks at maximum age");
+        sp.sp_max = -1;
+        check(auth_aging_at(&sp, 110, &change) == NULL && !change,
+              "disabled maximum age");
+        sp.sp_lstchg = 0;
+        check(auth_aging_at(&sp, 110, &change) == NULL && change,
+              "day zero forces renewal even without maximum age");
+        check(auth_aging_at(&sp, -1, &change) != NULL && !change,
+              "clock failure blocks both shell and renewal");
+        sp.sp_expire = 110;
+        check(auth_aging_at(&sp, 110, &change) != NULL && !change,
+              "absolute expiry precedes forced change");
+    }
 }
 
 static void test_roundtrip(void)

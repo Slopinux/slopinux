@@ -209,6 +209,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
+| D-222 | Password renewal before shell access | [slopuser](slopuser/DECISIONS.md) |
 
 ---
 
