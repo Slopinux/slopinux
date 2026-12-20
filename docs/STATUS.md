@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
 
+**#403: distinct QEMU banners for the two spam-build suites (branch
+`fix/403-qemu-banners`, 2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214).**
+`tests/spam/spam-build-selftest.rs` prints `spam-build-selftest: PASS (N checks)` for the
+ordinary suite and `slopcc-package-selftest: PASS (N checks)` for the suite of
+`tests/spam/slopcc-package.rs`; `run-test-spam-build` and `run-test-slopcc-package`
+require the matching banner in `Makefile`. `run-test-images-test` requires each target's
+banner and image variable and checks that swapping the two banners or images fails.
+Before the fix it failed with `run-test-slopcc-package: BANNER is spam-build-selftest:
+PASS (`; after it PASS (55 run-* images, 11 slopcc suites, 17 deadlines of 9). Also PASS:
+`make run-test-images-test`, `make -j2 $PWD/build/bin/spam-build-selftest` (compiled),
+`make clippy-spam-build-selftest`, `make -j2 $PWD/build/.audit-spam-build-selftest`
+(`spam-build-selftest: audited`), `decisions-check`. Not run: the QEMU image builds and
+boots (`run-test-spam-build`, `run-test-slopcc-package`), full `make check` and
+`make run-tests` (CI).
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the

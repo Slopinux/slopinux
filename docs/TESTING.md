@@ -993,7 +993,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   for a suite the table does not name). 14k's four UBSan suites, whose deadlines are in the
   same table, are compared the same way with
   the GCC UBSan suites (`run-test-login-ubsan-slopcc`: like `run-test-login-ubsan`), and
-  the test needs all eleven slopcc suites.
+  the test needs all eleven slopcc suites. Since #403 it also requires each of the two
+  suites of `spam-build-selftest` (`run-test-spam-build` and `run-test-slopcc-package`)
+  to boot its own image variable and require its own final banner, and fails if either
+  is swapped between the two targets.
 - `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
   minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
