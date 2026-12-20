@@ -23,6 +23,24 @@ ifeq ($(CASE),link-gcc-library)
 LINK_EXTRA := $(FOREIGN)/libgcc.a
 endif
 
+# 14l (D-151): the -S form takes one -O0 or -O1, directly after -S (and after the
+# sanitizer options); not twice, not among the other options, no other level.
+ifeq ($(CASE),good-opt)
+BC_OPT := -O1
+endif
+ifeq ($(CASE),good-opt0)
+BC_OPT := -O0
+endif
+ifeq ($(CASE),opt-other)
+BC_OPT := -O2
+endif
+ifeq ($(CASE),opt-repeated)
+BC_OPT := -O1 -O1
+endif
+ifeq ($(CASE),opt-misplaced)
+EXTRA_CPPFLAGS := -O1
+endif
+
 # Headers from outside the source tree.
 ifeq ($(CASE),include-outside)
 EXTRA_CPPFLAGS := -I/usr/include
@@ -48,6 +66,26 @@ endif
 # Directory and option words that are names of forbidden tools must not be taken for a
 # call of one (review P3-1).
 ifeq ($(CASE),good-paths)
+evil: ;
+endif
+
+ifeq ($(CASE),good-opt)
+evil: ;
+endif
+
+ifeq ($(CASE),good-opt0)
+evil: ;
+endif
+
+ifeq ($(CASE),opt-other)
+evil: ;
+endif
+
+ifeq ($(CASE),opt-repeated)
+evil: ;
+endif
+
+ifeq ($(CASE),opt-misplaced)
 evil: ;
 endif
 
@@ -425,6 +463,36 @@ ifeq ($(CASE),ubsan-path-plain)
 evil:
 	@mkdir -p $(D)/obj/ubsan
 	@slopcc -S $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+# 14l: the optimisation option after the sanitizer options, not before them, and not
+# in the -E -P form.
+ifeq ($(CASE),ubsan-opt)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S $(UBSAN) -O1 $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+	@slopas -o $(D)/obj/ubsan/a.o $(UB_OUT)
+endif
+ifeq ($(CASE),opt-before-ubsan)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -S -O1 $(UBSAN) $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
+endif
+ifeq ($(CASE),opt-preprocess)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	-@slopcc -E -P -O1 $(BC_CPPFLAGS) -o $(D)/obj/ubsan/s.s $(BC)/s.S
+endif
+# 14l with 14k's paths: the optimisation option changes nothing about where each -S form
+# may write.
+ifeq ($(CASE),opt-ubsan-plain-path)
+evil:
+	@mkdir -p $(D)/obj/plain
+	@slopcc -S $(UBSAN) -O1 $(BC_CPPFLAGS) -o $(D)/obj/plain/a.s $(UB_SRC)
+endif
+ifeq ($(CASE),opt-path-plain)
+evil:
+	@mkdir -p $(D)/obj/ubsan
+	@slopcc -S -O1 $(BC_CPPFLAGS) -o $(UB_OUT) $(UB_SRC)
 endif
 
 # A write below a directory the build does not read (an agent's worktree, ignored by

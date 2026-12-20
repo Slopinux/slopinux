@@ -1,0 +1,74 @@
+/* Thread-local objects with -O1 (README §10, §18): the address is the thread pointer at
+ * %fs:0 plus the object's offset, never `leaq` of a %fs operand (which gives the offset
+ * alone), and is computed where the source takes it; reads and writes by name stay
+ * %fs-relative, constants included. The thread pointer is read, not folded. */
+//! asm address -O1 has movq\t%fs:0, (%\w+)\n\taddq\t\$counter@tpoff, \1
+//! asm element -O1 has movq\t%fs:0, (%\w+)\n\taddq\t\$table@tpoff, \1
+//! asm member -O1 has movq\t%fs:0, (%\w+)\n\taddq\t\$pair@tpoff\+8, \1
+//! asm address -O1 lacks leaq
+//! asm element -O1 lacks leaq
+//! asm set -O1 has movl\t\$9, %fs:counter@tpoff\n\tmovb\t\$200, %fs:small@tpoff
+//! asm again -O1 has %fs:0, (.*\n)*.*call\ttouch\n(.*\n)*.*%fs:0, 
+//! ir self -O1 has threadptr
+//! asm self -O1 has movq\t%fs:0, %rax
+static _Thread_local int counter = 4;
+static _Thread_local unsigned char small;
+static _Thread_local long table[4] = { 1, 2, 3, 4 };
+static _Thread_local struct { int a; long b; } pair = { 5, 6 };
+static int ordinary = 40;
+
+int *address(void)
+{
+    return &counter;
+}
+
+long element(int i)
+{
+    return table[i];
+}
+
+long *member(void)
+{
+    return &pair.b;
+}
+
+void set(void)
+{
+    counter = 9;
+    small = 200;
+}
+
+void touch(int *p)
+{
+    (*p)++;
+}
+
+/* two address computations, each where it stands; a write through one is seen by name */
+int again(void)
+{
+    touch(&counter);
+    ordinary++;
+    touch(&counter);
+    return counter;
+}
+
+void *self(void)
+{
+    return __builtin_thread_pointer();
+}
+
+int main(void)
+{
+    if (*address() != 4 || element(0) != 1 || element(3) != 4 || *member() != 6)
+        return 1;
+    if (again() != 6 || ordinary != 41)
+        return 2;
+    set();
+    if (counter != 9 || small != 200 || *address() != 9)
+        return 3;
+    table[2] = element(1) + 5;
+    /* the objects stand below the thread pointer, whose first word is itself */
+    if (element(2) != 7 || (char *)address() >= (char *)self() || *(void **)self() != self())
+        return 4;
+    return 0;
+}

@@ -38,7 +38,10 @@ sys.path.insert(0, HERE)
 import pptokens  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+BINARIES = [os.path.join(TOOLS_DIR, "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
 CASES = os.path.join("tests", "slopcc", "cases")
 SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
@@ -52,7 +55,9 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
          "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
-         "-S, -c and --dump-ir add the checks\n")
+         "-S, -c and --dump-ir add the checks\n"
+         "       -O1 (or -O): -S, -c and --dump-ir optimise; -O0 (the default) does not; "
+         "--opt-passes=fold,dce,regalloc selects the transformations of -O1\n")
 
 checks = 0
 failures = 0

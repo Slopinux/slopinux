@@ -2597,11 +2597,11 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
       itself is 14m.
 - **Open questions (A and B are resolved, C is open):**
   - **A. slopsh's nesting limits with a small stack (owners' decision of 2026-12-19,
-    question 329.b): Slopsh's tests run on the `-O1` build.** That build comes with 14l;
-    nothing is built for it here. Until then `test_deep_recursion_through_nested_bodies`,
+    question 329.b): Slopsh's tests run on the `-O1` build.** 14l runs them there, all of
+    them (D-151 choices 28 and 29). On the unoptimised build `test_deep_recursion_through_nested_bodies`,
     `test_eval_and_dot_nesting_with_a_small_stack` and
     `test_nesting_limits_with_a_small_stack` are left out of `slopsh-test-slopcc`
-    (choice 1), with the note "moves to the `-O1` build in 14l"; the GCC build runs them
+    (choice 1), with a note that names the `-O1` suite; the GCC build runs them
     as before. *As first recorded:* Three slopsh tests run the shell
     with a 1 MiB stack and expect its documented nesting limits to be reached with a
     diagnostic; the slopcc-built slopsh overflows the stack first (`SIGSEGV`). Not a
@@ -3124,6 +3124,478 @@ D-149 14j's).*
   the suites have time limits that follow from this build's own times (the second open
   question above).
 
+## D-151 — slopcc's basic optimisation and its measured gain (Stage 8 #14l)
+
+*The number was given by the managing agent: first D-148, renumbered D-151 on
+2026-12-13 because PR #220 (slopfetch) had already taken D-148 (D-149 is 14j's, D-150
+14k's).*
+
+- **Date:** 2026-12-13 · **Status:** agent decision inside the owners' decisions of
+  D-095 (§1 item 8: the fixed list, each with tests, plus a measured gain; item 26: the
+  workload and how the gain is measured) and the managing agent's brief for 14l
+  (2026-12-13: nothing added to the list, criterion 12.6 measured with a QEMU
+  user-mode instruction-counting plugin, the compiler and assembler runs counted
+  separately and added, `qemu-user` in CI and the dev container definition, structure
+  copies inline, no `_Thread_local`, function sizes unchanged, `volatile` accesses never
+  removed, merged or reordered, 14k's traps neither lost nor introduced). The numbered
+  choices below are the agent's and await the owners.
+- **Problem:** sub-item 14l must add constant folding and propagation, dead-code
+  elimination and register allocation to slopcc, each with tests, and show that the
+  stage-2 compiler built with them executes at least 2 times fewer instructions on the
+  owners' workload, and has a `.text` at least 25% smaller, than built without.
+- **Choice:** as README §18 describes: four passes on 14d's IR (`slopcc/opromote.c`,
+  `ofold.c`, `odce.c`, `ra.c`, driven by `opt.c`) and an instruction selector for
+  allocated vregs (`x86reg.c`); the plugin `scripts/qemu-insn-count.c` and
+  `scripts/count-insns.sh` (build-time tools); the stage-2 builds through 14i's driver;
+  `make slopcc-opt-gain`. The agent's choices:
+  1. **Optimisation is off by default.** `-O1` (or `-O`) turns it on, `-O0` off, the
+     last of them counts; every other level (`-O2`, `-O3`, `-Os`, `-Oz`, `-Ofast`,
+     `-Og`, `-O01`, ...) is a usage error (status 2), read conservatively: slopcc has
+     one level and does not pretend to have others. `--opt-passes=LIST` (`fold`,
+     `dce`, `regalloc`, comma-separated) runs a subset of `-O1`, only together with
+     `-O1`, so that each transformation can be shown and tested alone. Every build
+     and suite that existed before 14l keeps its exact commands and output.
+     Alternatives: (a) as now; (b) `-O1` by default (every build changes; the golden
+     files would have to move); (c) `-O2`/`-O3`/`-Os` accepted as `-O1` (lets a GCC
+     command line through unchanged, but claims levels slopcc does not have).
+  2. **Promotion and copy coalescing count as register allocation.** The lowering of
+     14d gives every C variable a frame slot read and written by loads and stores, so
+     an allocator alone would only see temporaries. `opt_promote` turns a scalar
+     automatic object (a whole 1, 2, 4 or 8-byte integer, pointer, float or double;
+     never volatile, never address-taken, never a block operand) into a vreg, and
+     `opt_coalesce` removes copies. Constant propagation through variables needs the
+     promotion too. Alternatives: (a) as now; (b) promotion counted as part of
+     constant propagation; (c) no promotion (the gain would not be reached).
+  3. **Only integer vregs get registers.** `float`, `double`, `long double` and
+     `__int128` values keep their frame homes and x86.c's code; so do the operand of an
+     integer-to-floating conversion and the result of a floating-to-integer one, which
+     x86.c reads and writes in memory. A function with an `__asm__` statement gets
+     neither promotion nor allocation (its operands name frame slots and registers the
+     allocator would have to model). Alternatives: (a) as now; (b) SSE registers for
+     `float` and `double` (more instruction forms, more risk, not needed for the
+     gain); (c) asm functions allocated around the statement.
+  4. **The pool.** `%r8`, `%r9`, `%r10` (caller-saved: only for a vreg that is not
+     live across a call, and `%r8`/`%r9` neither for a vreg defined before the last
+     parameter is read nor for one a call reads) and `%rbx`, `%r12`–`%r15`
+     (callee-saved: saved with `movq` into the frame in the prologue and restored
+     before each return, only when used). `%rax`, `%rcx`, `%rdx`, `%rsi`, `%rdi` and
+     `%r11` stay the scratch registers of x86.c's sequences. Linear scan over
+     intervals without holes, spilling the interval that ends last. Alternatives: (a)
+     as now; (b) the argument registers in the pool too (needs moves around every
+     call); (c) `push`/`pop` for the saves (changes the frame layout of 14d).
+  5. **A liveness cap.** Liveness takes four bit sets per block; when they would pass
+     32 MiB a function keeps every vreg in its home, which is correct and
+     unoptimised. The cap bounds memory only; time is choice 20.
+  6. **What dead-code elimination removes.** Unreachable blocks, and instructions
+     whose result nobody reads when removing them changes nothing but time: integer
+     arithmetic, comparisons and conversions, copies, constants, addresses and
+     non-volatile loads. Kept: stores, calls, `__asm__`, volatile loads, every
+     operation marked trapv (14k), a division or remainder whose divisor is not a
+     known constant other than 0 (and -1 when signed), and floating arithmetic and
+     conversions, which can raise exception flags. A removed load could have faulted;
+     C17 makes such a program undefined, and 14k's null and alignment checks are
+     branches, which are never removed. Alternatives: (a) as now; (b) keep every load.
+  7. **Floating folds are exact only (D-143's arithmetic).** Folded: negation of any
+     value (a sign flip, NaNs and subnormals included, as the processor does it), a
+     widening conversion of a value that is not a NaN or subnormal, an integer
+     converted to a floating type that holds it exactly, and comparisons of values
+     that are zero, normal or infinite. Never folded: `+ - * /`, conversions to
+     integers, narrowing conversions, anything on a NaN or subnormal operand of a
+     conversion or comparison (they raise flags). Alternatives: (a) as now; (b) fold
+     whatever rounds to the same value (loses the inexact flag).
+  8. **An uninitialised variable reads what its register holds.** C17 makes the value
+     indeterminate. Without optimisation it was the old content of the frame slot;
+     with `-O1` it is whatever the register or home holds, and folding treats a use
+     before the only definition, a constant, as that constant.
+  9. **The gain's stage 2.** `make slopcc-stage2` builds two trees, `build/slop-stage2-O0`
+     and `-O1`: slopcc's and slopas's own sources compiled by the GCC-built slopcc (stage
+     1) with `-O0` or `-O1`, assembled by the GCC-built slopas, linked by slopld against
+     a `libsloplibc.a` compiled the same way. The workload runs both stage-2 compilers
+     without an `-O` option (the default, as the build compiles sloplibc) on the 59 C
+     sources of `libsloplibc.a`, and the stage-2 slopas of the same tree on each
+     output; every run is counted and the counts added. Alternatives: (a) as now; (b)
+     GCC's sloplibc in the stage-2 programs; (c) the workload with `-O1`; (d) the
+     GCC-built slopas for the assembler runs.
+  10. **"Built with slopcc alone" for stage 2** is 14i's driver (`scripts/slopcc-build.py`)
+      with one change: the `-S` form may take one `-O0` or `-O1`, directly after `-S`
+      and the UBSAN words (`slopcc -S [UBSAN_FLAGS] [-O0|-O1] OPTION... -o FILE.s
+      SOURCE.c`), where `scripts/slopcc-libc.mk` puts `SLOPB_OPT`. Any other level, a
+      second `-O`, an `-O` among the other options or before the UBSAN words, and an
+      `-O` in the `-E -P` form fail the check (cases `opt-other`, `opt-repeated`,
+      `opt-misplaced`, `opt-before-ubsan`, `opt-preprocess`). Until the review of PR
+      #221 the check took `-O0`/`-O1` as ordinary options, anywhere and any number of
+      times. Alternatives: (a) as now, one fixed place; (b) anywhere, any number (the
+      first version: looser than 14i's fixed forms).
+  11. **`SLOPB_OPT=-O1`** builds 14i's and 14j's slopcc build with `-O1` in its own
+      trees (`build/slop-O1`, `build/slop-O1-run`, its own audit stamps and image
+      names), so that every component suite can run on optimised code. It is not part
+      of `make check` (since 2026-12-20 CI runs Slopsh's suites on it, choice 28); empty, the default, keeps 14i's and 14j's commands exactly.
+      Alternatives: (a) as now; (b) the slopcc build optimised by default; (c) both
+      builds in `make check` (doubles the slopcc build's time).
+  12. **`imul` never takes an immediate.** The two-operand `imul` has no immediate form;
+      the constant goes into `%rcx`. The three-operand form would be one more new form.
+  13. **`make check` gains** `slopcc-opt-test`, `slopcc-codegen-fuzz-opt` (10,000
+      programs), `slopcc-opt-suites` (eleven slopcc suites again with `SLOPCC_OPT=-O1`),
+      `qemu-insn-count-test` and `slopcc-opt-gain`, which fails below either threshold.
+      Golden files stay `-O0`. Alternatives: (a) as now; (b) the `-O1` suites and the
+      gain in a CI job of their own. Measured cost: on CI (`6857a2b1`, 2026-12-13) the
+      `make check` job took 83 minutes (11:28:18 to 12:51:49 UTC; the root job 62),
+      against 43 minutes on 14i and 14j and 62 on 14k. Which of 14l's targets belong in
+      `make check` is a point for the owners; none was moved.
+  14. **The dev container definition** is not in this branch (only
+      `experiments/rust-rewrite` has one), so `qemu-user` went into CI's package list
+      only; where the definition should live is the owners' question.
+  15. **The instruction selector of `-O1` (`x86reg.c`).** Once vregs have registers,
+      x86.c's scheme (every operand loaded into a scratch register from its home, the
+      result stored back) is replaced, for integer instructions, by one that uses an
+      operand where it is: a register, an immediate for a constant that fits (32-bit
+      sign-extended; 8-bit for shift counts), or a memory operand for a vreg in its
+      home (`addl -80(%rbp), %r9d`, `cmpl $65535, -600(%rbp)`, `idivq -24(%rbp)`),
+      also for vregs that stay in their homes. A comparison with 0 is `test r,r`, a
+      zero is `xor r,r`, and a vreg with a single `IR_CONST` definition (`RL_CONST`)
+      gets no storage at all: each use takes the immediate. It writes 39 instruction
+      forms that `-O0` never writes (README §18), which slopas accepts and assembles
+      like GNU as. Part of this is needed to use registers at all; the memory and
+      immediate operands for vregs in their homes are an improvement of instruction
+      selection beside allocation, and they are inside the measured gain. How much of
+      the gain they give is **not measured**: without `regalloc` the code is x86.c's
+      (`--opt-passes=fold,dce` gives the `-O0` selector), so `--opt-passes` cannot
+      separate the selector from allocation, and the stage-2 builds go through the
+      build check, which takes only `-O0` or `-O1` (choice 10); measuring it would need
+      new code. Alternatives: (a) as now; (b) a minimal selector that only reads and
+      writes allocated registers and loads every other operand into a scratch register
+      as x86.c does (fewer new forms, a smaller gain).
+  16. **Frame compaction at `-O1`.** After allocation the frame has homes only for the
+      vregs that need one (`nhomes`, plus the scratch home), promoted objects get no
+      slot, and the callee-saved registers' save slots are below the homes. Without
+      allocation every vreg has a home, as in 14d. Frame sizes change no instruction
+      count by themselves; they are why `sh_p_compound` goes from 1,208 to 56 bytes.
+      Alternatives: (a) as now; (b) 14d's layout kept at `-O1` (every vreg and object a
+      slot, registers on top).
+  17. **Copy propagation inside coalescing.** `opt_coalesce` first propagates copies
+      within each block (a use of a copy's destination reads the copy's source
+      directly while neither has been written since the copy), then computes a value
+      that only a copy reads straight into the copy's destination. The first step is
+      propagation, counted under choice 2 with register allocation rather than under
+      "folding and propagation". Alternatives: (a) as now; (b) counted as
+      propagation; (c) no copy removal (more moves, more registers in use).
+  18. **A second round after a folded branch.** When folding turns a conditional branch
+      into a jump (the control flow changes), folding and dead-code elimination run
+      once more before allocation (with both `fold` and `dce` selected): blocks became
+      unreachable, and a vreg assigned in two blocks (a value of `&&` or `?:`) can be
+      left with one definition that folding then propagates. Alternatives: (a) as now, one extra round; (b) one round only;
+      (c) repeat until nothing changes.
+  19. **Dead-code elimination also removes** unused `IR_PARAM` reads (the argument
+      stays in its register or stack slot, nothing else reads it) and unused `pair`,
+      `hi`, `umulw`, `clz`, `ctz` and `bswap` (integer operations that cannot trap;
+      choice 6 calls them conversions and arithmetic). `clz` and `ctz` of 0 are never
+      folded (README §18), but an unused one is removed: its result is undefined, the
+      instruction raises nothing. Alternatives: (a) as now; (b) keep them.
+  20. **No time bound on liveness.** The data flow visits the blocks in postorder from
+      the entry, so a pass carries liveness along any chain of jumps whatever their
+      layout order, and the number of passes is bounded by the loop nesting, not by
+      the number of blocks; each pass is linear in blocks × tracked vregs / 64. Until
+      the review of PR #221 the passes ran in reverse layout order, and a chain of
+      jumps backwards in the layout took one pass per block: a 9,000-label reverse
+      `goto` chain with 6,000 variables compiled in 15.2 s at `-O1` against 0.19 s at
+      `-O0` (Rosetta 2, dev container); now 0.84 s, the same output.
+      `qemu-insn-count-test` bounds the work: on 2,000 such blocks with 1,500 live
+      variables `-O1` must execute fewer than 4 times `-O0`'s instructions (now 2.45
+      times; 19 times before). There is no pass cap or time limit: a function with
+      deep loop nesting and many live variables can still take long. Alternatives:
+      (a) as now; (b) a cap on passes or on blocks × tracked vregs that falls back to
+      homes (bounded time, an unoptimised function past it).
+  21. **`-O` with options that write no code.** With `-E`, `-fsyntax-only`, and the
+      token, tree and type dumps, `-O0`/`-O1`/`-O` are accepted and ignored (as GCC
+      does); another level is still a usage error. Alternatives: (a) as now; (b) a
+      usage error with options that do not optimise.
+  22. **The counting rules.** Each counted run gets a fixed environment (`env -i`, plus
+      the shell's `PWD`, `SHLVL` and `_`) and a fresh output path (slopcc runs 74
+      instructions more when its output file exists); a `rep` string instruction counts
+      as one, however many times it repeats (QEMU executes it as one guest
+      instruction); a program that forks gives one count per process and is refused;
+      the plugin is written against plugin API version 7 (QEMU 11.1.4 in the dev
+      container; CI installs Arch's current `qemu-user`, a rolling release). The exact
+      counts can change with the QEMU version; the gain check enforces the thresholds,
+      not the counts. Alternatives: (a) as now; (b) `rep` iterations counted (needs
+      a per-iteration callback); (c) a pinned QEMU version in CI.
+  23. **The gain check also compares outputs.** Before the counts are used, every
+      assembly file and object must be identical from both stage-2 builds and from the
+      GCC-built tools, so an optimisation that changed the generated code would fail
+      the gain check, not only the other suites. Alternatives: (a) as now; (b) the
+      thresholds only.
+  24. **The stage-2 builds' source directories.** Since 14i's review the driver hashes
+      and copies only the directories named by `--source-dirs` and replays the build
+      from that copy (D-145). Each driver run names its own set, so the two stage-2
+      trees get `SLOPCC2_SOURCE_DIRS` (`slopcc sloplibc slopinit sloplog scripts`) and
+      the slopcc build, also with `SLOPB_OPT=-O1`, keeps 14j's `SLOPB_SOURCE_DIRS`. The
+      set is derived from the recorded commands by 14j's rule: the top directory of
+      every source (`slopcc`, `sloplibc`) and of every `-I` option (`sloplibc`,
+      `slopinit`, `sloplog`), and `scripts` for the makefile. The replay shows the set
+      is enough: without `sloplibc` it fails (127 problems). `slopinit` and `sloplog`
+      are named by the `-I` options, but no stage-2 source reads a header there (the
+      replay passes without either); they are kept, as 14j's rule asks. Alternatives:
+      (a) as now; (b) only the directories the replay needs (`slopcc sloplibc
+      scripts`).
+
+  *Added 2026-12-20, with 14k's thread features (D-200) merged; choice 28 is the owners',
+  25 to 27, 29 and 30 are the agent's and await them:*
+
+  25. **`-O1` leaves every access with a memory order alone.** README §14 "Atomic
+      builtins" forbids removing, duplicating, splitting, widening and merging one; the
+      passes keep to the plainest reading: an unused load with an order stays, `relaxed`
+      too; an object with one such access stays in memory, also a local whose address
+      nobody takes; a `seq_cst` store is always the `xchg` of the unoptimised code; and no
+      pass moves any instruction, so no order has to be reasoned about. Before this the
+      optimiser got all of it wrong but the moves (README §18). Alternatives: (a) as now;
+      (b) remove an unused `relaxed` load that is not `volatile`, and promote an `_Atomic`
+      local that cannot be shared (both allowed by C17, for code no source has).
+  26. **The address of a thread-local object is an ordinary value once computed.** It is
+      computed where the source takes it, from `%fs:0`, and may stay in a register until
+      the function returns, also across calls. This relies on one call of a function
+      running on one thread throughout, which the kernel's threads give. It is never a
+      constant to the folder, and reads of `__builtin_thread_pointer` are never removed or
+      joined. Alternatives: (a) as now; (b) compute the address again after every call
+      (needed only with a user-level scheduler that moves running functions between
+      threads).
+  27. **What `-O1` may not touch is compared, not only sampled**
+      (`tests/slopcc/optkeep.py`): the IR dump and the assembly with and without `-O1`
+      must hold the same atomic and volatile accesses, stores, calls, block operations,
+      traps and thread-pointer reads, in order, in every block that is left. It runs on
+      the case programs, on every C source and on the fuzzer's units. An optimisation that
+      is allowed to change one of these later must change this check too. Alternatives:
+      (a) as now; (b) single cases only.
+  28. **Slopsh's tests run on the `-O1` build (the owners' decision of 2026-12-19,
+      question 329.b: "For the slopcc build, the Slopsh tests are run on the `-O1` build
+      (no change to the compiler).")** `slopcc-slopsh-opt-test` runs both Slopsh suites,
+      plain and UBSan, on `build/slop-O1` with no test left out.
+  29. **Where and beside what they run.** In 14j's CI job, as the last step of
+      `slopcc-components-test`, after the build of `build/slop-O1` (`slopcc-libc-opt`),
+      which runs beside the other suites. The unoptimised build keeps its two Slopsh runs
+      without the three small-stack tests, because it is the build the components' other
+      suites and the QEMU suites use. slopcrypto's branch audit is not run on the `-O1`
+      build: it was not before, and it would need a list reviewed from the `-O1` code.
+      Alternatives: (a) as now; (b) only the `-O1` runs (shorter; the unoptimised Slopsh
+      then runs in QEMU only); (c) every component suite on the `-O1` build too.
+  30. **The `-O1` build keeps the time limits of the unoptimised slopcc build.** Its suites
+      run through the same targets, whose limits follow D-081's rule for slower code, so
+      they hold a fortiori. The limits that only `-O1` runs meet, and the defaults where
+      such a run uses them, were checked on the D-070 host and hold 4 times over for every
+      step of slopcc, the assembler and the programs (README §18 "The time limits of the
+      `-O1` runs", with four that do not for GCC's compiles); none was changed. The cost is
+      that a hang on the `-O1` build is reported as late as on the unoptimised one.
+      Alternatives: (a) as now; (b)
+      limits of its own for the `-O1` build by the same rule, shorter (a password hash, for
+      example, takes a fifth of the time), which needs a new set of slow-host measurements
+      and a third column in `component-limits-test`.
+- **Why:** the most conservative reading of every point the owners left open: one
+  level, off by default; only what the measurements need (integers in registers, the
+  three listed transformations); every transformation exact (no folding that could
+  change a result, a trap or an exception flag); the existing builds, golden files and
+  suites unchanged; the gain measured on exactly the owners' workload and checked by
+  `make check`.
+- **Consequences:** the stage-2 slopcc built with `-O1` executes 2.990 times fewer
+  instructions on the workload than built with `-O0` and its `.text` is 63.9% smaller
+  (README §18, 2026-12-20; 2.973 and 64.1% on 2026-12-13); both thresholds are met. `make check` takes longer (the `-O1` suites,
+  the 10,000-program fuzz, two stage-2 builds and 236 counted runs under
+  `qemu-x86_64`). CI needs `qemu-user`.
+
+## D-152 — slopcc self-hosting: stage 2 equals stage 3 (Stage 8 #14m)
+
+- **Date:** 2026-12-13 · **Status:** agent decision inside the owners' plan row 14m
+  (README §2: "stage 1 = slopcc built by GCC; stage 2 = built by stage 1; stage 3 = built
+  by stage 2; stage 2 and stage 3 (and the `libsloplibc.a` each links) are
+  byte-identical and stage 2 passes every slopcc test") and ROADMAP criterion 12.5, and
+  the managing agent's brief for 14m (2026-12-13: build exactly the row, reuse 14i's
+  driver and 14l's stage-2 build, no design decisions, the most conservative reading of
+  every open point recorded here). The numbered choices below are the agent's and await
+  the owners, except where choice 7 names a decision of the owners.
+- **Problem:** show that slopcc compiles itself to a fixed point: the compiler GCC built
+  (stage 1) builds a compiler (stage 2), which builds a compiler (stage 3) identical to
+  itself, each stage linked against a C library the stage before it compiled, and that
+  stage 2 is as good a compiler as stage 1 by the project's own tests.
+- **Choice:** as README §19 describes: 14l's stage-2 trees (`build/slop-stage2-O0` and
+  `-O1`, `scripts/slopcc-stage2.mk` through `scripts/slopcc-build.py`) hold the whole
+  toolchain; stage 3 (`build/slop-stage3-O0`, `-O1`) is the same makefile and driver
+  with stage 2's four tools; `make slopcc-selfhost` audits the 16 tool binaries and runs
+  the new `slopcc-build.py compare`; `slopcc-selfhost-compare-test` plants differences
+  in copies; `slopcc-libc-stage2` remakes 14i–14k's build with stage 2's tools and
+  requires it to equal stage 1's; `slopcc-stage2-suites` and `slopcc-stage2-opt-suites` run
+  30 slopcc suites with stage 2's tools (`SLOPCC_TOOLS`). The agent's choices:
+  1. **Each stage is the whole toolchain.** slopcc, slopas, slopld and sloparc, with the
+     `start.o` and `libsloplibc.a` they are linked against, all compiled, assembled,
+     archived and linked by the stage before (the row's "(and the `libsloplibc.a` each
+     links)", and the purpose of 14n: building on Slopinux with no GCC). Stage 1 is the
+     GCC build of the four tools as it is (`build/bin`, GCC `-O2` with the project's
+     flags, GNU as and ld). Alternatives: (a) as now; (b) only slopcc, assembled and
+     linked by stage 1's (or GNU) tools; (c) also the debug allocator's library and the
+     UBSan builds and fuzzers of the tools (D-150 builds none of the toolchain with
+     slopcc; not needed by the row).
+  2. **Stage 2 is 14l's stage-2 tree, extended.** `scripts/slopcc-stage2.mk` builds
+     slopld and sloparc too (436 commands, 293 files per tree instead of 390 and 261);
+     stage 3 is the same file through the same driver, the tools chosen only by
+     `--tool`, stage 2 verified first. So both stages run exactly the same commands, and
+     the driver's fixed forms, record and replay (D-145) prove for each stage which four
+     programs made every file and that nothing else did. Stage 3 reads the same source
+     directories as stage 2 (`slopcc sloplibc slopinit sloplog scripts`, D-151 choice
+     24; slopld's and sloparc's sources are in `slopcc/`), shown by its replay from a
+     copy of them; the only files it takes from stage 2 are the four tools, which the
+     driver hashes as tools, and its `start.o` and `libsloplibc.a` are outputs of its
+     own build. Alternatives: (a) as now; (b) a makefile of its own for 14m (two
+     descriptions of one build that could drift).
+  3. **Both optimisation levels.** The default (`-O0`) is the self-hosting chain the
+     row asks for; `-O1` is the same mechanism (the trees exist for 14l's gain) and
+     costs one more stage-3 build: stage 2 `-O1` compiled by stage 1 with `-O1`, stage 3
+     `-O1` compiled by stage 2 `-O1` with `-O1`. Alternatives: (a) as now; (b) `-O0`
+     only; (c) also mixed chains (stage 3 at `-O1` from the `-O0` stage 2).
+  4. **What "byte-identical" compares.** Every file the driver checked in both trees:
+     the four tool binaries, `libsloplibc.a`, every object (`start.o` among them), every
+     assembly file and the four link maps; the maps after each tree's own path is read
+     as `DIR` (a map names its inputs by absolute path), every other file unchanged;
+     and the two records, which must hold the same commands in the same order (paths
+     read the same way). Alternatives: (a) as now; (b) only the binaries and the
+     archive; (c) maps left out.
+  5. **How "stage 3 used only stage 2's tools" is shown.** The driver's own checks for
+     the stage-3 build (empty environment, `PATH` of `mkdir` and four links, every
+     command one of the six fixed forms, the replay with the hashed tools reproducing
+     every file) plus `compare --b-tools`: each of stage 3's `toolbin` links leads to
+     stage 2's `bin/` file of the same name; stage 2's lead to `build/bin`. No GCC,
+     GNU as, ld or ar runs after stage 1 (the record holds no other program).
+  6. **"Stage 2 passes every slopcc test".** Read as: every slopcc target of
+     `make check` that runs slopcc, slopas, slopld or sloparc runs with stage 2's
+     (`-O0`) instead of stage 1's, unchanged otherwise (30 suites, then the eleven
+     `-O1` suites of `slopcc-opt-suites`, through one variable `SLOPCC_TOOLS` the
+     suites' scripts read); their UBSan builds (`slopcc-ubsan`, `slopas-ubsan`, ...)
+     stay the GCC-built ones, which stage 2 has none of, so every "slopcc-ubsan gives
+     the same output" check now compares stage 2 with stage 1's UBSan build; and the
+     slopcc build of 14i–14k (`slopcc-libc`, whose tree `slopcc-libc-test`,
+     `slopcc-libc-compare`, `slopcc-libc-repro` and the QEMU boots use) is made again
+     by stage 2's tools and must equal stage 1's byte for byte, so those suites would
+     have run on stage 2's output. Not run with stage 2: `slopcc-parse-fuzz`,
+     `slopcc-sema-fuzz` and `slopld-fuzz` (in-process fuzzers of the GCC-compiled code,
+     which run none of the four programs) and `slopcc-opt-gain` (it measures the stage-2
+     trees themselves; stage 1's slopcc and slopas only make the output and the size it
+     compares them with). Alternatives: (a) as now; (b) only stage 2 = stage 3 (the row's
+     second half left to the existing suites on stage 1); (c) the stage-2 runs replacing
+     the stage-1 runs (stage 1 would then be untested).
+  7. **Where the targets run.** **Decision** (relayed by the project member who forwards
+     the owners' decisions, 2026-12-19): 14m's self-built (stage-2) suites get their own
+     CI job, like 14j's `make slopcc-components-test` job (D-149 choice 1). CI could not
+     finish `make check` with them within its 2-hour limit (run 50022955417, 2026-12-17:
+     both jobs cancelled, 17 of the 30 suites done), because they ran one after the
+     other at its end. So CI jobs of their own run them (choice 12), and `make
+     check` keeps `slopcc-stage3`, `slopcc-selfhost`, `slopcc-selfhost-compare-test`,
+     `slopcc-stage-ir` and `slopcc-libc-stage2`. The details are choice 12. (Until
+     2026-12-20 all five targets were in `make check`.)
+  8. **How the suites and the slopcc build are pointed at stage 2.** One variable each,
+     whose default keeps every command as it was: `SLOPCC_TOOLS` (a directory holding
+     `slopcc`, `slopas`, `slopld` and `sloparc`; read by the 28 suite scripts that run
+     them and by the `slopcc-fuzz` and `slopas-fuzz` recipes; default `build/bin`) and
+     `SLOPB_TOOLS` (the tools the driver gives 14i's build of `build/slop`; default
+     `build/bin`). Alternatives: (a) as now; (b) overriding `BIN` (it would also move
+     the GCC-built UBSan tools, the fuzzers and every other program of `make check`);
+     (c) copies of the suites for stage 2 (two descriptions of every suite).
+  9. **`slopcc-libc-stage2`.** The `-O0` build of 14i–14k (`build/slop`: sloplibc,
+     libc-test, every component, the C test programs and their UBSan builds; 1,585
+     commands, 1,092 files) is made again by stage 2's four tools in
+     `build/slop-by-stage2` and compared with stage 1's by the same `compare` (every
+     file and the record, `--b-tools` the stage-2 directory). If the two are equal,
+     every suite and QEMU boot of 14i–14k has run on stage 2's output, without being run
+     twice. Alternatives: (a) as now; (b) the component suites run again on the
+     stage-2 build (the same files if the comparison passes, and not needed if it
+     does not); (c) also the `SLOPB_OPT=-O1` build (not in `make check`, D-151
+     choice 11).
+  10. **Names.** Stage 3's trees `build/slop-stage3-O0` and `-O1` beside 14l's
+      `build/slop-stage2-*` (driver names `slopcc-stage3-O0`/`-O1`); the stage-2 build
+      of 14i–14k `build/slop-by-stage2`; targets `slopcc-stage3`, `slopcc-selfhost`,
+      `slopcc-selfhost-compare-test`, `slopcc-libc-stage2`, `slopcc-stage2-suites` and,
+      since 2026-12-20, `slopcc-stage2-opt-suites` and `slopcc-limits-test`.
+  11. **The bug 14m found is not fixed here, and the targets that show it stay in
+      `make check`.** slopcc's output depends on the compiler that built slopcc (README
+      §19 "Bug found"): stage 1 and stage 2 give different (equally correct) assembly
+      for UBSan alignment checks, `__int128` operations and the overflow builtins.
+      Stage 2 = stage 3 holds; `slopcc-libc-stage2` and every stage-2 suite check that
+      compares stage 2's text with stage 1's (`slopcc-ubsan` "gives the same
+      assembly", golden IR dumps) fail. The brief excludes fixes outside 14m, and a
+      failing test is not weakened (AGENTS.md §5), so `make check` stops at
+      `slopcc-libc-stage2` until the bug is fixed. Alternatives: (a) as now; (b) the two
+      targets outside `make check` until the fix; (c) the fix made in 14m (the
+      arguments sequenced into locals at the 29 sites; outside the brief).
+      **Follow-up (2026-12-17, owner request #227):** implement (c) as a
+      separate fix. Emit right-hand operands first to preserve existing GCC
+      dumps and vreg numbering. Compare raw stage-1 and stage-2 IR as well
+      as the existing full-tree comparisons; do not normalize instructions.
+  12. **The CI jobs of the stage-2 suites** (2026-12-20; details the decision of choice 7
+      leaves open; the agent's choice, awaiting the owners). There are two: one job took
+      1 h 42 min of its 2 hours on a slow runner and 59 minutes on a fast one (runs
+      50571674080 and 50576567369). `slopcc-stage2-suites` has `slopcc-selfhost`, the runs
+      without tools and 29 plain suites; `slopcc-stage2-opt-suites` has the eleven at
+      `-O1` and the plain `slopcc-codegen-fuzz`, so that the two take about as long (49
+      and 58 minutes on the slow runner, estimated; README §19 "Time"). Each has the limit, the
+      user and the options of 14j's (2 hours, the ordinary user, `make -j$(nproc) -k
+      -Otarget`). Nothing stops being tested: the 30 suites and the eleven at `-O1` are
+      the ones `make check` ran, with the same inputs. Each is a target of its own,
+      `stage2-NAME` or `stage2-opt-NAME`, which runs side by side with the others and
+      prints a `suite-time:` line. The stage-1 runs are no longer prerequisites, because
+      `make check` runs them in its own job; if both are named as goals of one make, the
+      stage-1 runs come first, as before. `slopcc-selfhost` runs in `make check` and in
+      the first stage-2 job, so the stage 2 under test is known to equal stage 3. `make
+      slopcc-stage2-suites-check`, in `make check`, fails if a compiler suite of `make
+      check` is neither in one of the jobs nor listed with a reason for leaving it out, or
+      if a run is in both, and shows it by taking each run out of a copy of its job;
+      `stage2-no-tools-NAME`, in the first job, requires each suite to fail without the
+      tools. Alternatives: (a) as now; (b) the jobs
+      also run the in-process fuzzers and `slopcc-opt-gain` (they would repeat `make
+      check`); (c) two jobs, the plain and the `-O1` suites exactly apart (the first would
+      take about 70 minutes on the slow runner); (d) the jobs run also as root, as `make
+      check` is (not built; an open question); (e) one job, as until 2026-12-20, with more
+      suites side by side (the suites already keep every CPU busy). In their first run
+      (50599417993, 2026-12-20) the two took 23 and 32 minutes.
+  13. **Time limits per build of the tools** (2026-12-20; D-081's and D-191's rule
+      applied; the agent's choice, awaiting the owners). Two limits stopped correct suites
+      in run 50571674080: 120 s for one `slopas` command and 900 s for one run of
+      `libc-test.sh` in `slopcc-ubsan-libc`. `tests/slopcc/limits.py` holds the limits that
+      depend on the build: the values of before with the GCC-built tools, and 4 times the
+      slowest time measured in the D-070 test VM, rounded up to 30 s, with
+      `SLOPCC_LIMITS=stage2`, which only the stage-2 recipes set. `slopas-test` 120 -> 1,410
+      s; `slopcc-ubsan-libc` 900 -> 5,190 s, and 1,710 s for each program of its script; and
+      nine more limits that kept less than a factor of 4 (README §19 "Time
+      limits on stage 2" has each measurement). `slopcc-limits-test` pins both columns.
+      **Cost:** a hang in `slopcc-ubsan-libc` is reported after up to 86.5 minutes instead
+      of 15, one in `slopas-test` after 23.5 instead of 2. **Open:** GCC's
+      compiles and the programs that `slopcc-ubsan-libc` and `slopld-diff` run do not
+      depend on the stage, so `make check`'s unchanged limits for them break the rule too
+      (1,292 s against 900 s, 381 s against 300 s).
+      **2026-12-20, after 14k's new limits (D-150):** `slopcc-ubsan-libc` is no longer in
+      the table. Both builds of the tools have 14k's limits: the same 5,190 s for the
+      script, 900 s for any other command and, for each program, the limit of its build tag
+      (at most 1,980 s, above the 1,710 s chosen here). Ten limits depend on the build. Open
+      remain GCC's compiles in `slopcc-codegen-fuzz`, `slopcc-abi-matrix`, `slopcc-run-test`
+      and `slopcc-ubsan-test` and the programs of `slopld-diff`.
+      Alternatives: (a) as now; (b) the new values for both builds (the brief keeps the
+      GCC-built tools' limits); (c) only the two limits that failed on CI.
+- **Why:** the most conservative reading of every open point: the whole toolchain in
+  every stage; every file compared, not a chosen few; the proof of who made each file
+  from the build's own record, not from flags; every suite that can run on stage 2 runs
+  on it; nothing added that the row does not need; a bug found is reported, not worked
+  around.
+- **Consequences:** stage 2 and stage 3 are byte-identical at `-O0` and at `-O1` (293
+  files and 436 recorded commands each; README §19), and the 16 tool binaries pass the
+  ELF audit. (2026-12-20, with the thread features and
+  `slopcc -c`: 317 files and 472 commands.) When 14m was first built (2026-12-13) the
+  second half of the row was not met: the bug of choice 11 made `slopcc-libc-stage2` (369
+  files of 1,092 differed) and 9 of the 30 stage-2 suites and 5 of the 11 at `-O1` fail.
+  Since the fix of 2026-12-17 `slopcc-libc-stage2` passes (2026-12-20: 1,270 files and
+  1,848 commands the same); that the suites pass is for the CI job of choice 7 to show.
+  The other failures of the local runs are qemu-user artefacts, the same
+  in stage 1's or GCC's builds there (README §19 has every suite, its result, cause and
+  time). `make check` gains, measured in the dev
+  container under Rosetta: the stage-3 builds and comparisons about 1 to 2 minutes, the
+  compare test 14 s and `slopcc-libc-stage2` about 5 minutes. The stage-2 suites (about
+  1 h 45 min there one after the other, estimated; README §19 "Time") are in the CI job
+  of choice 7. No test or input count was changed for time; the time limits on stage 2 are
+  choice 13.
+
 ---
 
 ## D-200 — slopcc supports the thread features Slopinux's sources use
@@ -3303,3 +3775,114 @@ request had taken that number.
   and the predefined macros. The `-E` output of a `.S` file reads back as the same tokens
   only as assembly, so under a `.S` name. `slopcc-diff` covers the `.S` files of
   the build, tokens and objects (docs/slopcc/README.md §6).
+
+---
+
+## D-219 — slopcc as a SPAM package built from source (Stage 8 #14n)
+
+- **Date:** 2026-12-20 · **Status:** the owners' decisions below are **owner-approved**;
+  the agent's choices await the owners.
+- **Problem:** ROADMAP criterion 12.7: `spam build` builds a `slopcc` package, and a
+  recipe that names it as its build dependency builds a C program in QEMU that runs. The
+  build sandbox (D-112) holds no compiler and has no network, so the first compiler must
+  come from somewhere.
+- **Owners' decisions** (questions 318 to 327, relayed by the project member who forwards
+  the owners' decisions, 2026-12-19):
+  - 318.a: the first compiler is a starting package with a name of its own, made by the
+    ordinary build outside the sandbox and signed with `spam package`; the `slopcc`
+    recipe names it as its build dependency.
+  - 319.a: it holds stage 2, the tools slopcc compiled itself (D-152).
+  - 320.a: the four tools, `libsloplibc.a` and `start.o` built in the sandbox must be
+    byte-identical to stage 2 of the ordinary build; any difference fails the test.
+  - 321.a: the packaged tools are built without optimisation.
+  - 322.a: no search path is built; recipes write full paths.
+  - 323.a: the QEMU test shows the whole chain: the starting package in a test
+    repository, `spam build` of `slopcc` from source, its publication there, a second
+    recipe that builds a C program with it, which is installed and run.
+  - 324.b: that program is a real one of Slopinux, byte-identical to the ordinary slopcc
+    build's.
+  - 325.a: the test is part of `make run-tests`.
+  - 326.b: once the test passes, the packages go into the live test repository. Agents
+    hold no signing key and upload nothing: a key holder does it.
+  - 327.b: `slopcc -c` runs the `slopas` beside it (built in 14i, D-145 choice 2), so the
+    four tools are in one directory.
+- **Choice:** README §20. `make slopcc-packages` puts the packages and the recipes
+  together; `make run-test-slopcc-package` is the test. SPAM, its sandbox and slopcc are
+  unchanged: both recipes work with what was there. The agent's choices:
+  1. **Names and versions.** `slopcc-bootstrap` (the owners' example), `slopcc` and
+     `slophello`, each version 0.1.0, MIT, for `x86_64`. slopcc has no version number of
+     its own yet. Alternatives: (a) as now; (b) a version taken from the date or the
+     commit; (c) 1.0.0, as the live repository's `hello`.
+  2. **The recipes are in `spam/recipes/NAME/`**, without two things that follow from
+     the tree and would otherwise drift from it: the source archive's SHA-256 and the
+     lists of objects in link order, which `make slopcc-packages` fills in from the
+     archive it makes and from the Makefile's variables. Alternatives: (a) as now; (b)
+     complete recipes in the repository, changed by hand with every change of a source;
+     (c) the script generated whole from stage 2's recorded commands.
+  3. **The source archive of `slopcc`** holds the 240 sources and headers stage 2 is built
+     from and `LICENSE`: no test, no makefile, no other component. Alternatives: (a) as
+     now; (b) the whole repository as `git archive` writes it.
+  4. **The starting package holds the four tools only.** 319.a says "the tools", and the
+     recipe compiles its own C library. Alternative: also the library and the headers,
+     which would make it a complete second compiler package.
+  5. **The `slopcc` package** has `bin/` (the four tools), `lib/` (`libsloplibc.a`,
+     `start.o`) and `include/` (sloplibc's public headers), and no licence text or
+     documentation, like `hello` and `slopfetch`. Alternative: `share/licenses/slopcc/`
+     as in the `rust` package (D-169).
+  6. **Build dependencies are named without a version** (`slopcc-bootstrap`, `slopcc`), so
+     the newest one is used. Alternative: an exact version (`slopcc-bootstrap@=0.1.0`).
+  7. **More is compared than 320.a asks**: every entry of both packages (names, types,
+     permissions, content), so the headers and modes too, and nothing extra.
+  8. **The test repository** is a directory in the guest that the user made and signed
+     with the real publisher commands and keys generated there, as in
+     `run-test-spam-build` (D-139); no network and no server. The starting package is
+     signed in the guest with that suite's fixed test key.
+  9. **The test** is the second suite of `spam-build-selftest`, chosen by what is in the
+     image. It runs last in `make run-tests`, after `.WAIT`, as the other suites that
+     need the slopcc build. Its deadline is 390 s by D-081's rule. Alternative: a
+     self-test program of its own, with a second copy of the first one's helpers.
+  10. **What is prepared for 326.b:** three trees for `spam package`, so that a key
+      holder signs on any Linux host and no key enters a build. A package signed this way
+      is not marked as built locally (`[local-build]`, D-133); its files are those the
+      test requires `spam build` to make. Alternative: the key holder runs `spam build` on
+      the two recipes inside Slopinux, with the key in that system; the packages then
+      carry the mark.
+  11. **`slophello` is prepared too**, because 326.b says "the packages of 14n". The live
+      repository has the same program, built by GCC, as `hello` 1.0.0. Alternative:
+      publish the two compiler packages only.
+  12. **The starting package in the test is not stage 2 byte for byte** (added after the
+      review of PR #387). As first written the suite passed a `slopcc` recipe that copied
+      the four tools instead of compiling them, because stage 2 was both the input and the
+      expected result. The test now adds one zero byte to the end of each tool before it
+      signs the starting package; an ELF loader does not read it. A copied tool then
+      differs from stage 2, and a compiled one does not. The trees prepared for 326.b are
+      not touched. The test also builds a recipe that only copies, and requires each of
+      its four tools to differ from stage 2. Alternatives: (a) as now; (b) stage 2 with
+      `-O1` as the test's starting package, another real compiler but not the one 319.a
+      names; (c) a search of the recipe's text for copies.
+  13. **Reproducibility** is checked in `slopcc-libc-repro`, the last target of `make
+      check`, which already makes the slopcc build twice: it now also makes
+      `slopcc-packages` in both and compares their `SHA256SUMS`. That adds stage 2 without
+      optimisation to each build. Alternative: no standing check.
+- **Why:** the owners' answers as written, with SPAM's existing commands, formats and
+  test repository; no new mechanism, flag or file format.
+- **Consequences and limits:**
+  - The compiler is in no image and no default profile; it is there for a build that
+    names it.
+  - The comparison shows that this source, built by this starting package, gives stage 2.
+    It holds when both come from the same tree, as here. After a change of slopcc's code
+    generation an older starting package gives a working compiler that can differ from
+    stage 2 until it has built itself once more.
+  - The starting package is trusted as any binary is: the test shows that it reproduces
+    itself from source, not that the GCC-built stage 1 it descends from is honest.
+  - slopcc does not link, so recipes call `slopld` with `start.o` and `libsloplibc.a`.
+  - Slopinux has no `make`: the recipe compiles the files one after another in a Slopsh
+    script.
+- **Evidence (2026-12-20, dev container under Rosetta, QEMU with TCG):** 49 checks PASS
+  in 96 s, of which `spam build slopcc` took 74 s and the copying recipe 2.4 s; 63 entries
+  of `slopcc` and 2 of `slophello` identical. With `-O1` written into the recipe, and with
+  one byte of the expected `libsloplibc.a` changed, the first version (42 checks, 75 s)
+  failed and named the files. With the recipe's `program` function copying the tools, the
+  first version passed and the present one fails, naming the four tools. Two clean
+  `slopcc-packages` builds gave the same `SHA256SUMS` (64 s each, side by side, after the
+  slopcc build).
