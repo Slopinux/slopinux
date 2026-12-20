@@ -1952,7 +1952,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   remount or root-mount failure line; `/` must be writable, `stage6-crash-writer verify`
   must accept every earlier cycle's log and state file and find at least the number of
   records the writer had acknowledged before the kill, and `sloplogd` must accept a
-  record that `sloplog` returns. Boots 1-3 then start `stage6-crash-writer write`
+  record that `sloplog` returns. Login can precede the journal socket: retry
+  only `ENOENT`/`ECONNREFUSED` at connect, before any write. Read back the
+  service, PID and message. `make stage6-journal-test` replays startup,
+  write failure and a shell history echo containing the marker.
+  Boots 1-3 then start `stage6-crash-writer write`
   (64-byte records, fsync every 16, a temporary state file renamed into place and the
   directory fsynced, then a `durable N` line) and SIGKILL QEMU at a fixed pattern:
   after 1, 4 and 12 `durable` lines plus 0, 0.5 and 1.5 s. The writer must still be
