@@ -2,6 +2,7 @@
 """Host tests for the persistent sloplogd journal and sloplog (Stage 3 #5, Stage 6 #7)."""
 
 import os
+import re
 import resource
 import select
 import shutil
@@ -23,9 +24,23 @@ RATELIMIT_TEST = Path(os.environ.get("SLOPLOG_RATELIMIT_TEST",
 failures = 0
 checks = 0
 daemon = None
+
+
+def limit(name, default):
+    """A time limit in seconds. The slopcc build's target passes longer ones: its code is
+    not optimised (Stage 8 #14j, D-149)."""
+    text = os.environ.get(name) or str(default)
+    if not re.fullmatch(r"[1-9][0-9]*", text):
+        print(f"sloplog-test: {name}={text!r}: expected a positive integer", file=sys.stderr)
+        sys.exit(2)
+    return int(text)
+
+
 # Records reach the journal asynchronously: a check that needs one polls for it, up
 # to this many seconds, instead of sleeping a fixed time a loaded machine overruns.
-POLL_TIMEOUT = 10.0
+POLL_TIMEOUT = limit("SLOPLOG_TEST_POLL_LIMIT", 10)
+# One run of the sloplog client.
+QUERY_TIMEOUT = limit("SLOPLOG_TEST_QUERY_LIMIT", 5)
 
 
 def check(name, condition, detail=""):
@@ -116,7 +131,7 @@ def devlog_send(ident, text, total_size=None):
 
 def query(*args):
     result = subprocess.run([str(LOG), *args], env=env(), capture_output=True,
-                            timeout=5)
+                            timeout=QUERY_TIMEOUT)
     return result
 
 
