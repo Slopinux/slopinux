@@ -34,6 +34,13 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
 ## Optional packages
 
+`slopai` (D-221) uses only existing Slopinux libraries. The demo and live
+catalog test copy the host's public GTS Root R4 certificate
+(`/etc/ssl/certs/GTS_Root_R4.pem`, override `SLOPAI_CA`) into their own
+temporary image. The offline QEMU test uses Python 3, `ssl` and `openssl`
+for a disposable server and certificates on the host. No upstream OpenCode
+installation is needed. See [slopai](slopai/README.md).
+
 The optional `opencode` client (D-220) links only sloplibc. `make opencode-package`
 uses the existing SPAM tool and host `mktemp`, `mv`, `cp`, `mkdir` and `rm`.
 Only `run-opencode` and `run-test-opencode` additionally require the upstream

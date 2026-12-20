@@ -807,6 +807,7 @@ $(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB),$(SLOP
 $(eval $(call RUST_PROGRAM,spam-codec,tests/spam/spam-codec.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-package,tests/spam/spam-package.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam,spam/main.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,slopai,slopai/main.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-fixture,tests/spam/spam-core-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-repo-fixture,tests/spam/spam-repo-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
@@ -1446,6 +1447,7 @@ audit-slopfetch: $(SLOPFETCH_AUDIT)
 
 # Experimental client: separate outputs, never part of all or the base image.
 OC := $(BUILD)/opencode
+AI := $(BUILD)/slopai
 .PHONY: opencode-package opencode-test run-opencode run-test-opencode
 -include $(OC)/main.d
 $(OC)/main.o: opencode/main.c
@@ -1462,23 +1464,28 @@ $(OC)/audited: $(OC)/opencode scripts/elf-audit.py
 opencode-test: $(OC)/audited
 	$(PYTHON) -B opencode/tests/client.py $(OC)/opencode
 
-$(OC)/publisher: | $(BUILD)/.audit-spam
-	@mkdir -p $(OC)
+# Local signing keys stay outside the demo overlays.
+$(AI)/publisher $(OC)/publisher: | $(BUILD)/.audit-spam
+	@mkdir -p $(dir $@)
 	$(BIN)/spam key generate $@
 
-$(OC)/overlay/publisher.pub: $(OC)/publisher
-	@mkdir -p $(OC)/overlay
+$(AI)/overlay/publisher.pub $(OC)/overlay/publisher.pub: $(BUILD)/%/overlay/publisher.pub: $(BUILD)/%/publisher
+	@mkdir -p $(dir $@)
 	cp $<.pub $@
 
-$(OC)/overlay/opencode.slpkg: $(OC)/audited opencode/package.toml $(BUILD)/.audit-spam $(OC)/publisher
-	@mkdir -p $(OC)/overlay
-	@set -e; tmp=$$(mktemp -d $(OC)/package.XXXXXX); \
+define local_package
+	@mkdir -p $(dir $@)
+	@set -e; tmp=$$(mktemp -d $(abspath $(dir $@)..)/package.XXXXXX); \
 	    trap 'rm -rf "$$tmp"' EXIT; \
 	    mkdir -p "$$tmp/stage/payload/bin" "$$tmp/out"; \
-	    cp opencode/package.toml "$$tmp/stage/"; \
-	    cp $(OC)/opencode "$$tmp/stage/payload/bin/"; \
-	    $(BIN)/spam package "$$tmp/stage" --sign-key $(OC)/publisher --output "$$tmp/out"; \
+	    cp $(1)/package.toml "$$tmp/stage/"; \
+	    cp $(2) "$$tmp/stage/payload/bin/"; \
+	    $(BIN)/spam package "$$tmp/stage" --sign-key $(abspath $(dir $@)../publisher) --output "$$tmp/out"; \
 	    mv "$$tmp/out"/*.slpkg $@
+endef
+
+$(OC)/overlay/opencode.slpkg: $(OC)/audited opencode/package.toml $(BUILD)/.audit-spam $(OC)/publisher
+	$(call local_package,opencode,$(OC)/opencode)
 
 opencode-package: $(OC)/overlay/opencode.slpkg $(OC)/overlay/publisher.pub
 
@@ -1488,6 +1495,21 @@ $(OC)/demo.cpio: $(OC)/overlay/opencode.slpkg $(OC)/overlay/publisher.pub $(SLOP
 
 run-opencode run-test-opencode: $(OC)/demo.cpio
 	$(PYTHON) -B opencode/demo.py "$(KERNEL)" $< $(if $(filter run-test-opencode,$@),--test)
+
+SLOPAI_CA ?= /etc/ssl/certs/GTS_Root_R4.pem
+.PHONY: slopai-package slopai-test run-slopai run-test-slopai run-live-slopai
+$(AI)/overlay/slopai.slpkg: $(BUILD)/.audit-slopai slopai/package.toml $(BUILD)/.audit-spam $(AI)/publisher
+	$(call local_package,slopai,$(BIN)/slopai)
+
+slopai-package: $(AI)/overlay/slopai.slpkg $(AI)/overlay/publisher.pub
+
+slopai-test: $(BUILD)/.audit-slopai
+	$(PYTHON) -B slopai/tests/client.py $(BIN)/slopai
+
+run-slopai run-test-slopai run-live-slopai: slopai-package $(RUN_INITRAMFS)
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" SLOPINIT_EXTRA_BINS="slopnet spam" \
+	    SLOPINIT_KMODS="$(NET_KMODS)" SLOPINIT_OVERLAY="$(RUN_OVERLAY) $(AI)/overlay" \
+	    $(PYTHON) -B slopai/tests/boot.py $@ "$(KERNEL)" "$(SLOPAI_CA)" "$(RUN_CONFIG)"
 
 # ---------------------------------------------------------------------------
 # Stage 6 #1: ext4 persistence probe (test binary and disk image)
@@ -3206,7 +3228,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test opencode-test libc-test-run malloc-debug-run \
+check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test opencode-test slopai-test libc-test-run malloc-debug-run \
        malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        hostcaps-test \

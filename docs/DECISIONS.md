@@ -193,8 +193,30 @@ one and mark the old one `Superseded by D-NNN`.
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
 | D-220 | Experimental OpenCode serial client as an optional SPAM package | project (this file) |
+| D-221 | Native slopai coding chat over OpenCode Go HTTPS | project (this file) |
 
 ---
+
+## D-221 — Native slopai coding chat over OpenCode Go HTTPS
+
+- **Date:** 2026-12-20 · **Status:** experimental, owner requested a simple native client.
+- **Choice:** a standalone optional SPAM package uses the documented Go
+  Chat Completions endpoint instead of porting Bun. Rust `no_std` with `alloc`
+  lets the client reuse SPAM's bounded HTTP parser, JSON codec, file checks,
+  DNS and nonblocking TLS transport for untrusted replies. The only other
+  runtime inputs are Slopinux code and a trusted CA file. No base image changes.
+- **Boundary:** `slopai/0.1.0` identifies itself and uses a random session ID
+  per conversation. Only the user's messages and bounded history go to the
+  fixed provider over authenticated TLS, with no redirects or automatic
+  replays. Keys come from a hidden terminal prompt or private file; requests
+  and keys are wiped on drop. No tool execution or automatic file collection.
+  The free Console chat tier requires the official client; D-220 remains an
+  alternative for it.
+- **Test:** only the opt-in test opens a short-lived host loopback TLS listener
+  as the build user. QEMU guest forwarding targets this fixture only; no
+  real credentials, guest listener, host command selection or file uploads.
+  Payloads are limited to 4095 bytes, replies are predetermined. A separate
+  live check fetches the public catalog only.
 
 ## D-220 — Experimental OpenCode serial client as an optional SPAM package
 

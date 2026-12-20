@@ -150,7 +150,8 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 
 ## Components
 
-Experimental branch: [optional OpenCode CLI client and QEMU demo](docs/opencode/README.md).
+Experimental branch: [native OpenCode Go chat (slopai)](docs/slopai/README.md)
+and [host-backed OpenCode CLI](docs/opencode/README.md), both optional SPAM packages.
 
 | Component | Role |
 |---|---|
