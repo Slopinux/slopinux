@@ -1,6 +1,9 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #416:** the scripted timeout selects normal mode and restores
+`OPT_DIFF`. All ten self-tests passed both normally and with `FUZZ_OPT_DIFF=1`.
 
 **`slopcc-codegen-fuzz` time-out result (issue #383, branch `fix/383-fuzz-timeout`,
 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).** `build_unit` in

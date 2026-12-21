@@ -103,7 +103,8 @@ def main():
                      scripted("p5=1\n", "p5=1\n", "p5=1\n", timed_out=("-O0", "-O1")),
                      "u5-O0: timed out")
 
-        saved = (F.SLOPCC, F.SLOPCC_UBSAN, sys.argv, os.environ.get("FUZZ_JOBS"))
+        saved = (F.SLOPCC, F.SLOPCC_UBSAN, F.OPT_DIFF, sys.argv, os.environ.get("FUZZ_JOBS"))
+        F.OPT_DIFF = False
         F.SLOPCC = F.SLOPCC_UBSAN = sys.executable
         sys.argv = ["codegen_fuzz.py", "1", "14"]
         os.environ["FUZZ_JOBS"] = "1"
@@ -119,7 +120,7 @@ def main():
             text = out.getvalue()
             failure = "%s: %s" % (type(e).__name__, e)
         finally:
-            F.SLOPCC, F.SLOPCC_UBSAN, sys.argv, jobs = saved
+            F.SLOPCC, F.SLOPCC_UBSAN, F.OPT_DIFF, sys.argv, jobs = saved
             if jobs is None:
                 os.environ.pop("FUZZ_JOBS", None)
             else:
