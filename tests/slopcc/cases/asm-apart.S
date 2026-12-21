@@ -6,6 +6,8 @@
 #define LS L"x"
 #define EMPTY(x)
 #define PAIR(x, y) x y
+#define LAST(x) x $N
+nested: PAIR(a,)$N, G(a EMPTY(1))$N, G(a)LAST()
 name: G(a) $N, G(1) D, G(a)/**/$N, G(N) G($N)
 empty: a EMPTY(1)$N, G(a) EMPTY( 1 )$N, 1 EMPTY()EMPTY()$N, G(b EMPTY(1)$N), $ EMPTY()LS
 pair: PAIR(a, $N), PAIR(mov, $1)

@@ -179,15 +179,31 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
 
     memset(p, 0, sizeof *p);
     p->off = e->offset;
+    if (t->kind == TY_BOOL && !is_folded(x)) {
+        /* C17 6.3.1.2: an object or function address is non-null; a numeric
+         * address is null only at zero. Convert before packing any bit-field. */
+        struct ir_sym *sym = NULL;
+        int64_t addend = 0;
+
+        if (addr_const(g, x, &sym, &addend) < 0)
+            return -1;
+        p->value = sym != NULL || addend != 0;
+        if (e->width == 0) {
+            p->kind = PK_INT;
+            p->size = cg_size(t);
+            return 0;
+        }
+    }
     if (e->width != 0) {
-        if (!is_folded(x)) {
+        if (is_folded(x))
+            p->value = (uint64_t)const_i64(x);
+        else if (t->kind != TY_BOOL) {
             cg_error(g, x->file, x->line, "internal error: bit-field initializer");
             return -1;
         }
         p->kind = PK_BITS;
         p->bit = e->bit;
         p->width = e->width;
-        p->value = (uint64_t)const_i64(x);
         p->size = (e->bit + e->width + 7) / 8;
         return 0;
     }
@@ -221,16 +237,6 @@ static int make_piece(struct cg *g, struct init_elem *e, struct piece *p)
     }
     if (addr_const(g, x, &p->sym, &p->addend) < 0)
         return -1;
-    if (t->kind == TY_BOOL) {
-        /* an address constant converted to _Bool (6.3.1.2): the address of an object
-         * or a function is never a null pointer, an integer cast to a pointer is one
-         * only when it is 0 */
-        p->kind = PK_INT;
-        p->value = p->sym != NULL || p->addend != 0;
-        p->sym = NULL;
-        p->addend = 0;
-        return 0;
-    }
     if (p->sym == NULL) {
         p->kind = PK_INT;
         p->value = (uint64_t)p->addend;

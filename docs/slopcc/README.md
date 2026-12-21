@@ -463,9 +463,9 @@ Two things differ from C:
 | `$ ## x` | error: not a valid token | error: not a valid token |
 | `$` in `#if`, or as a macro name | error | error |
 
-White space between the two keeps them apart (`G(a) $N`), except around an empty argument or
-macro inside another macro, which slopcc does not see: with `#define PAIR(x, y) x y`,
-`PAIR(a,)$N` is an error too. GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
+White space between the two keeps them apart (`G(a) $N`), including across an empty
+argument: with `#define PAIR(x, y) x y`, `PAIR(a,)$N` gives `a $56`.
+GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
 in a `.S` file. It also accepts lines like
 `# comment`, a lone `'`, and `#y` where `y` is not a parameter; slopcc refuses those as in
 C, because no Slopinux source uses them. The `-E` output of a `.S` file reads back as the
@@ -7206,7 +7206,9 @@ entries refused nonzero and named. `make slopcc-packages-test` (in `make check`;
 `tests/slopcc/slopcc_packages_test.py`) builds a synthetic tree with the real script,
 plants 12 defects and checks four of them through the make target itself (34 checks).
 
-It signs nothing and reads no key. The output depends on the tree only. The recipes'
+It signs nothing and reads no key. The output depends on the tree only. Even with
+`SLOPB_OPT=-O1`, the package uses the ordinary unoptimized `slophello` to match
+its recipe. The recipes'
 fixed parts are in `spam/recipes/`; the checksum of the source archive and the lists of
 objects, in link order, are filled in. How a key holder publishes the packages is in
 [LIVE-REPO.md](../spam/LIVE-REPO.md).
