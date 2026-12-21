@@ -363,6 +363,14 @@ FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
 spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
 Not run: `make check`, `make run-tests`, QEMU suites.
 
+**Review #435 (2026-12-21).** The new 1 KiB file-size limit test left a
+partial destination in both GCC builds before the fix. For new names `cp`
+now publishes an anonymous file via `linkat` after copying (D-224). This
+requires `O_TMPFILE` and permission to link the open inode. Existing files
+still use in-place writes. PASS: Slopbox normal and UBSan with both GCC
+and slopcc (275 checks each), KVM libc normal and UBSan including linkat,
+Slopsh console (52), decisions-check. Full suites left to CI.
+
 **Stage 7 security fixes (#131, #132, #133, #116, #115).** `cp` creates targets
 exclusively and never grants set-ID bits (D-224); `rm -r` anchors recursive
 removal to open directories (D-224). `slopinit` processes readiness peers

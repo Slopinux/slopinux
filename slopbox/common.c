@@ -438,6 +438,8 @@ int box_copy_file(const char *source, const char *destination, int preserve)
     char buffer[8192];
     int input = -1;
     int output = -1;
+    int parent = -1;
+    const char *leaf = destination;
     int result = -1;
 
     input = open(source, O_RDONLY | O_CLOEXEC);
@@ -453,12 +455,29 @@ int box_copy_file(const char *source, const char *destination, int preserve)
         box_error("%s: not a regular file", source);
         goto done;
     }
-    /* Follow a live link only for an existing file. Exclusive creation
-     * cannot follow a dangling link, even if the name just changed. */
+    /* Existing files retain their inode. For a new name, pin the directory
+     * and publish only the completed inode. Never unlink a path on error. */
     output = open(destination, O_WRONLY | O_CLOEXEC | O_NONBLOCK);
-    if (output < 0 && errno == ENOENT)
-        output = open(destination, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
-                      preserve ? 0600 : 0666);
+    if (output < 0 && errno == ENOENT) {
+        const char *slash = strrchr(destination, '/');
+        char *dir = strdup(slash ? destination : ".");
+        if (dir == NULL) {
+            box_perror(destination);
+            goto done;
+        }
+        if (slash != NULL) {
+            dir[slash - destination + 1] = '\0';
+            leaf = slash + 1;
+        }
+        parent = open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        free(dir);
+        if (parent < 0) {
+            box_perror(destination);
+            goto done;
+        }
+        output = openat(parent, ".", O_WRONLY | O_TMPFILE | O_CLOEXEC,
+                        preserve ? 0600 : 0666);
+    }
     if (output < 0 || fstat(output, &dst) != 0) {
         box_perror(destination);
         goto done;
@@ -492,6 +511,10 @@ int box_copy_file(const char *source, const char *destination, int preserve)
                     box_perror(destination);
                     goto done;
                 }
+                if (n == 0) {
+                    box_error("%s: short write", destination);
+                    goto done;
+                }
                 written += n;
             }
         }
@@ -511,7 +534,15 @@ done:
         box_perror(source);
         result = -1;
     }
+    if (result == 0 && parent >= 0 && linkat(output, "", parent, leaf, AT_EMPTY_PATH) != 0) {
+        box_perror(destination);
+        result = -1;
+    }
     if (output >= 0 && close(output) != 0) {
+        box_perror(destination);
+        result = -1;
+    }
+    if (parent >= 0 && close(parent) != 0) {
         box_perror(destination);
         result = -1;
     }

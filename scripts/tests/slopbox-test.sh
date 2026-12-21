@@ -252,6 +252,34 @@ check_status "cp keeps existing link" 0 test -L cp-existing-link
 ln -s cp-absent cp-dangling
 check_status "cp refuses dangling link" 1 "$BOX" cp -p cp-source cp-dangling
 check_missing "cp leaves dangling target absent" cp-absent
+check_status "cp failed write publishes no partial file and keeps existing inode" 0 \
+    "$PYTHON" - "$BOX" <<'PY'
+import os
+import resource
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+Path("cp-large").write_bytes(b"x" * 8192)
+existing = Path("cp-existing")
+existing.write_bytes(b"old")
+os.link(existing, "cp-existing-alias")
+def limit_copy():
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+for target in (existing, Path("cp-new")):
+    result = subprocess.run([sys.argv[1], "cp", "-p", "cp-large", target],
+                            preexec_fn=limit_copy, capture_output=True)
+    if result.returncode != 1 or b"File too large" not in result.stderr:
+        sys.exit(f"expected a failed write: {result!r}")
+    if target == existing:
+        if not existing.samefile("cp-existing-alias"):
+            sys.exit("existing destination replaced")
+    elif os.path.lexists(target):
+        sys.exit("partial file left at new destination")
+PY
 cp cp-source cp-special
 chmod 6755 cp-special
 check_status "cp -p special source" 0 "$BOX" cp -p cp-special cp-ordinary
