@@ -1243,9 +1243,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/slopcc-build.py compare` on each level: every file byte for byte (link maps
   after each tree's own path), the same recorded commands, stage 3's tools the links
   to stage 2's. `slopcc-selfhost-compare-test` (`tests/slopcc/selfhost_compare_test.py`)
-  plants 20 differences in copies of the `-O0` trees (each tool, archive, `start.o`,
+  plants 25 differences in copies of the `-O0` trees (each tool, archive, `start.o`,
   object and assembly of slopcc and of sloplibc, map, extra and missing files, changed,
-  dropped and swapped commands, the wrong tools, a tree changed after its build) and requires each to fail and to pass
+  dropped and swapped commands, paired empty and truncated records, whitespace-only
+  commands alone or after another command in both records, a missing record,
+  the wrong tools, a tree changed after its build) and requires each to fail and to pass
   once removed. `slopcc-libc-stage2` remakes the build of `build/slop` with stage
   2's tools (`SLOPB_TOOLS`) in `build/slop-by-stage2` and requires it to equal stage
   1's (with `SLOPB_OPT=-O1`, both at `-O1`). `slopcc-stage-ir`, a part of it, compares

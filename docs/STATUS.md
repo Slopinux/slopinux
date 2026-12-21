@@ -48,6 +48,15 @@ toolchain update and installation of qemu-user 11.1.4, full `make -k -j7
 check` passed in a fresh build tree (Rust 1.100.1, 7.3.9-zen1-1-zen),
 including instruction counts, both reproducibility tests, UBSan comparisons
 and byte-identical stage 2/3 tools at both optimization levels.
+**Review #408.** Paired records containing only whitespace or a blank
+command after a real one passed before the fix. Both now fail with the
+offending paths. `PYTHON="python3 -B"` previously raised FileNotFoundError.
+With real stage 2/3 trees the control and all 25 planted differences pass
+with both the default and that override. `decisions-check` passed.
+
+**Issue #400: slopcc self-host comparison validates both command records (branch
+`fix/400-command-records`, 2026-12-20, OpenCode DeepSeek V4.1 Flash 1214).** `scripts/slopcc-build.py compare` now rejects a missing, empty, non-NUL-terminated or empty-command record in either tree with a clean failure and message before normalizing paths, instead of passing two empty/truncated records or raising `FileNotFoundError`; `tests/slopcc/selfhost_compare_test.py` adds paired `record-empty` and `record-truncated` cases and `record-missing` (23 planted differences in all), checking the error messages. Verified on synthetic tiny stage-2/stage-3 trees under `build/test/synth/` (not committed; no real stage-2/3 trees exist in this worktree): `BUILD=... SLOPCC2=... SLOPCC3=... PYTHON=python3 python3 tests/slopcc/selfhost_compare_test.py` PASS (control and 23 cases) after the fix; before the fix only the 3 new cases failed (paired empty and truncated records passed the comparison with 0 and 4 recorded commands; the missing record raised `FileNotFoundError`). Not run: `make slopcc-selfhost-compare-test`, `make check`, `make run-tests` with the real built stage-2/stage-3 trees.
+
 
 **Optional Rust review fixes (#286, `fix/286-rust-port`, D-227, 2026-12-21).**
 The `std` guest now checks `ReadDir: Send + Sync`, four Linux error kinds,
