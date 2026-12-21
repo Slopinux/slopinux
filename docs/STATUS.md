@@ -2,6 +2,23 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #416:** the scripted timeout selects normal mode and restores
+`OPT_DIFF`. All ten self-tests passed both normally and with `FUZZ_OPT_DIFF=1`.
+
+**`slopcc-codegen-fuzz` time-out result (issue #383, branch `fix/383-fuzz-timeout`,
+2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).** `build_unit` in
+`tests/slopcc/codegen_fuzz.py` returned two values instead of `(error, lines, notes)` when
+a generated program ran past 60 s, so its caller stopped with a Python `ValueError`
+instead of printing a `FAIL` line; it now returns `..., lines, []`. The related time-out
+paths report the time-out the same way instead of as status `-1000` or as undefined
+behaviour: the sanitized `-O0` check build in `build_unit` and the `-O0`/`-O1` programs in
+`build_unit_opt_diff` (which also no longer passes when both time out).
+`tests/slopcc/codegen_fuzz_selftest.py` adds scripted time-out cases for all of these and
+for `main()`'s `FAIL` line naming the programs and seed. Test run:
+`python3 tests/slopcc/codegen_fuzz_selftest.py` — before the fix FAIL (5 of 10 cases),
+after the fix PASS (10 cases). Not run: the full `make slopcc-codegen-fuzz` and
+`make check` (no compiler build here).
+
 **Review #414:** resolve the emulator on the host PATH, link the absolute probe
 and log guest basenames separately. `qemu-insn-count-test` passed 20 checks
 and logged 15 calls each with default BUILD, `build` and `build/slopcc-review`.
@@ -7626,10 +7643,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
-- **A generated program that runs out of time stops `slopcc-codegen-fuzz` with a Python
-  error (14f's layer, found 2026-12-20):** `build_unit` in `tests/slopcc/codegen_fuzz.py`
-  returns two values there, its caller takes three. The suite still fails, but does not name
-  the program. Reported, not changed.
 - **Four limits for GCC's compiles in slopcc's suites are below 4 times the slowest time
   (found 2026-12-20, reported, not changed):** `slopcc-codegen-fuzz` (300 s, 381.4 s in the
   D-070 test VM), `slopcc-abi-matrix` (600 s, 382.9 s), `slopcc-run-test` (120 s, 31.0 s) and

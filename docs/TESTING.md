@@ -807,7 +807,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   with slopcc in every line and every differing program is in the fuzzer's table of
   known GCC `-O2` disagreements (empty since 2026-12-19), the unit passes and they are
   printed; any other disagreement fails it (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
-  checks that rule with scripted results.
+  checks that rule with scripted results, and that a timed-out generated program fails
+  its unit with the three-value result and a `FAIL` line naming the programs and seed
+  (issue #383).
 - `make slopcc-float-consts` (part of `make check`; Stage 8 #14e, D-143,
   docs/slopcc/README.md §13) — slopcc's exact floating constant expressions against
   GCC's. `tests/slopcc/float_consts.py` generates 100 translation units (`FLOAT_UNITS`,
