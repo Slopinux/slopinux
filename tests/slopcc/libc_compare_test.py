@@ -60,6 +60,13 @@ CASES = [
     ("embed-nul", "MUT_EMBED", None,
      ["initial contents of named objects differ", "['bc_embed']"]),
     ("embed-nul-equal", None, "embed-same", None),
+    ("interior-equal", None, "interior", None),
+    ("interior-short", "MUT_SHORT", "interior",
+     ["initial contents of named objects differ", "short1"]),
+    ("interior-unlabelled", None, "unlabelled",
+     ["has no established extent", "interior pointer"]),
+    ("short-unlabelled", "MUT_SHORT", "unlabelled",
+     ["has no established extent", "interior pointer"]),
     ("embed-nul-ambiguous", None, "embed-pad",
      ["has no established extent", "could be padding"]),
     ("constant-static", "MUT_CONST", None,
@@ -171,10 +178,14 @@ def make_builds(t, mut, change):
         slop_obj = os.path.join(t, "slop", "obj", rel)
         os.makedirs(os.path.dirname(gcc_obj), exist_ok=True)
         os.makedirs(os.path.dirname(slop_obj), exist_ok=True)
-        both_defs = {"embed-same": "MUT_EMBED_SAME", "embed-pad": "MUT_EMBED_PAD"}
+        both_defs = {"embed-same": "MUT_EMBED_SAME", "embed-pad": "MUT_EMBED_PAD",
+                     "interior": "INTERIOR", "unlabelled": "INTERIOR"}
         both = (["-D" + both_defs[change]] if change in both_defs and name == "m1"
                 else [])
-        run([CC] + CFLAGS + both + ["-c", "-o", gcc_obj, src])
+        # Retain .LC labels to distinguish adjacent constants from suffix
+        # pointers. Also exercise the same input without this evidence.
+        labels = ["-Wa,-L"] if change == "interior" else []
+        run([CC] + CFLAGS + labels + both + ["-c", "-o", gcc_obj, src])
         defs = both + (["-D" + mut] if mut and name in ("m1", "netdb") else [])
         run([os.path.join(TOOLS_DIR, "slopcc"), "-S"] + defs + ["-o", slop_obj[:-2] + ".s", src])
         run([os.path.join(TOOLS_DIR, "slopas"), "-o", slop_obj, slop_obj[:-2] + ".s"])

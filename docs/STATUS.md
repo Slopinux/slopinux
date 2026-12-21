@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #421:** a relocation into a literal no longer bounds the preceding
+bytes. With GCC's `.LC` labels retained in the fixture, equal suffix pointers
+pass and shortened literals fail. Without labels both cases explicitly fail
+as ambiguous when the extent cannot be established. The unmodified comparator
+missed the shortened literal and rejected the equal one. All 50 regression
+cases and `slopcc-libc-compare` passed after the change.
 
 **tests/slopcc/libc_compare.py: embedded NULs in unnamed constants (issue #388; branch
 `fix/388-reloc-nul`, 2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)).**

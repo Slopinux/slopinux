@@ -327,9 +327,8 @@ def asm_literals(asm_path):
 
 
 def section_bounds(o, shndx, size):
-    """Sorted offsets where an unnamed constant in section SHNDX can start or end: the
-    section's ends, defined symbols and their object ends, and relocation targets that
-    name the section symbol. Also returns the symbol starts."""
+    """Section and symbol boundaries, symbol starts and possible interior pointers.
+    A section-relative relocation is not evidence that a new object starts there."""
     bounds, starts = {0, size}, set()
     for sym in o.symbols[1:]:
         if sym["shndx"] != shndx or sym["type"] in (SECTION, FILE):
@@ -342,14 +341,15 @@ def section_bounds(o, shndx, size):
             e = v + sym["size"]
             if 0 <= e <= size:
                 bounds.add(e)
+    references = set()
     for rels in o.relocs.values():
         for _off, _type, symidx, addend in rels:
             if symidx < len(o.symbols):
                 sym = o.symbols[symidx]
                 if sym["type"] == SECTION and sym["shndx"] == shndx and \
                         0 <= addend <= size:
-                    bounds.add(addend)
-    return sorted(bounds), starts
+                    references.add(addend)
+    return sorted(bounds), starts, references
 
 
 def unnamed_constant(o, shndx, addend):
@@ -372,10 +372,18 @@ def unnamed_constant(o, shndx, addend):
         if end < 0:
             return ("ambiguous", "string in section %s is not NUL-terminated" % sec.name)
         return ("constant", bytes(data[addend:end]))
-    bounds, starts = section_bounds(o, shndx, len(data))
+    bounds, starts, references = section_bounds(o, shndx, len(data))
     end = next((b for b in bounds if b > addend), None)
     if end is None:
         return ("ambiguous", "no end boundary after %#x in section %s" % (addend, sec.name))
+    # With retained GCC literal labels, the next label bounds the entire
+    # literal even when another relocation addresses a suffix of it.
+    start = max(b for b in bounds if b <= addend)
+    labelled = any(sym["shndx"] == shndx and sym["value"] == start and
+                   re.fullmatch(r"\.LC\d+", sym["name"]) for sym in o.symbols[1:])
+    if not labelled and any(addend < r < end for r in references):
+        return ("ambiguous", "another reference before %#x in section %s could be "
+                "an interior pointer or a separate constant" % (end, sec.name))
     if data[end - 1] != 0:
         if end == len(data):
             return ("constant", bytes(data[addend:end]))
