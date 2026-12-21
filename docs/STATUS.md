@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #425:** incorporated #436's journal checks from `c51689c6`.
+The original reader accepted both a shell history suggestion and a record
+from another service. It now requires the service, numeric PID and exact
+message. PASS: four replay tests, QEMU Stage 6 system (54), crash (93)
+and `decisions-check`.
 
 **Stage 7 ordered fixes (2026-12-20, branch `stage7-medium-issues`).**
 Assembly output keeps empty macro gaps (#361, D-220). The pragma writer
