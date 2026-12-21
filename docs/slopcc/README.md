@@ -6751,9 +6751,9 @@ recorded commands, and the 16 tool binaries pass the ELF audit. `slopcc-libc-sta
 - `slopcc-stage-ir` covers all 22 places whose order changes the IR (6 were missing) and
   the atomic builtins: each place taken back alone makes it fail (the 23rd hunk of the
   fix, `lmem.c`, changes no dump); 1,539 lines;
-- `slopcc-selfhost-compare-test` plants 23 differences (20 before): one in each tool, in
+- `slopcc-selfhost-compare-test` plants 25 differences (20 before): one in each tool, in
   an object and an assembly file of sloplibc, two commands in the other order, paired
-  empty and truncated records and a missing record; three mutants of `compare` that
+  empty, blank-command and truncated records and a missing record; three mutants of `compare` that
   survived before are caught;
 - `slopcc-codegen-sources` and `slopcc-codegen-test` ran stage 1's slopas and `slopcc -c`
   also with `SLOPCC_TOOLS`; they run stage 2's now;

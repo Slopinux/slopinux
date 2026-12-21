@@ -21,6 +21,7 @@ and BUILD/slop-stage3), PYTHON.
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 SLOPCC2 = os.environ.get("SLOPCC2", os.path.join(BUILD, "slop-stage2")) + "-O0"
 SLOPCC3 = os.environ.get("SLOPCC3", os.path.join(BUILD, "slop-stage3")) + "-O0"
-PYTHON = os.environ.get("PYTHON", sys.executable)
+PYTHON = shlex.split(os.environ["PYTHON"]) if os.environ.get("PYTHON") else [sys.executable]
 DRIVER = os.path.join(ROOT, "scripts", "slopcc-build.py")
 WORK = os.path.join(BUILD, "test", "slopcc", "selfhost-compare-test")
 A = os.path.join(WORK, "a")
@@ -47,7 +48,7 @@ def fail(msg):
 
 
 def driver(*args):
-    p = subprocess.run([PYTHON, DRIVER] + list(args), cwd=ROOT, stdout=subprocess.PIPE,
+    p = subprocess.run([*PYTHON, DRIVER, *args], cwd=ROOT, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
@@ -159,9 +160,14 @@ def plant(case):
             return b"\0".join([cmds[0], cmds[2], cmds[1]] + cmds[3:])
         old = edit("commands.rec", swap)
         return lambda: edit("commands.rec", lambda d: old)
-    if case == "record-empty":
-        old_a = edit_at(A, "commands.rec", lambda d: b"")
-        old_b = edit("commands.rec", lambda d: b"")
+    if case in ("record-empty", "record-blank", "record-blank-after"):
+        def malformed(data):
+            if case == "record-empty":
+                return b""
+            prefix = data.split(b"\0", 1)[0] + b"\0" if case == "record-blank-after" else b""
+            return prefix + b" \t \0"
+        old_a = edit_at(A, "commands.rec", malformed)
+        old_b = edit("commands.rec", malformed)
         return lambda: (edit_at(A, "commands.rec", lambda d: old_a),
                         edit("commands.rec", lambda d: old_b))
     if case == "record-truncated":
@@ -198,6 +204,10 @@ CASES = [(case, [rel + " differs between"]) for case, rel in CHANGED.items()] + 
     ("record-swapped", ["the records of"]),
     ("record-empty", [os.path.join(A, "commands.rec") + " is empty",
                       os.path.join(B, "commands.rec") + " is empty"]),
+    ("record-blank", [os.path.join(d, "commands.rec") + " holds an empty command"
+                      for d in (A, B)]),
+    ("record-blank-after", [os.path.join(d, "commands.rec") + " holds an empty command"
+                            for d in (A, B)]),
     ("record-truncated", [os.path.join(A, "commands.rec") +
                           " does not end with a NUL byte",
                           os.path.join(B, "commands.rec") +

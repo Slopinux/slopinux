@@ -398,7 +398,7 @@ def read_record_bytes(d, require_commands=False):
     if not data.endswith(b"\0"):
         fail("%s does not end with a NUL byte" % path)
         return None
-    if b"" in data.split(b"\0")[:-1]:
+    if any(not command.strip() for command in data.split(b"\0")[:-1]):
         fail("%s holds an empty command" % path)
         return None
     return data
