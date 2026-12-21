@@ -949,6 +949,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `.S`): the honest ones must pass, every
   attempt to beat the check (among them each of PR #212's review) must fail with the
   message meant for it, and each test checks the attempt really ran.
+  `slopcc_libc_target_test.py` (in the same target's recipe, issue #389) runs the real
+  `make slopcc-libc` target against a stand-in build with current stamps: a missing
+  `libsloplibc.a` and a changed `bin/libc-test` must fail, and restoring them must let
+  the target succeed and leave a tree `slopcc-build.py verify` accepts.
   `slopcc-libc-test` runs `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming
   the two slopcc-built programs (every run the GCC builds get).
   `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
