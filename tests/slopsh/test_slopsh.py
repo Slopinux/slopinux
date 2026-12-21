@@ -27,8 +27,9 @@ SHELL = BUILD / "bin" / f"slopsh{SUFFIX}"
 BOX = BUILD / "bin" / "slopbox"
 FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
 # The real spam (Rust, built by rustc) for the completion hook test; SLOPSH_SPAM names it
-# when BUILD is a build without Rust programs (the slopcc build, Stage 8 #14j).
-SPAM = Path(os.environ.get("SLOPSH_SPAM", BUILD / "bin" / "spam"))
+# when BUILD is a build without Rust programs (the slopcc build, Stage 8 #14j). Resolve it
+# because the test creates the symlink in its work directory below BUILD, not the cwd.
+SPAM = Path(os.environ.get("SLOPSH_SPAM", BUILD / "bin" / "spam")).resolve()
 # The limit of one run of the shell, in seconds. The slopcc build's target passes a longer
 # one: its code is not optimised (Stage 8 #14j, D-149).
 RUN_LIMIT = os.environ.get("SLOPSH_TEST_RUN_LIMIT") or "5"
