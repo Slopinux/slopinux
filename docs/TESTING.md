@@ -2035,8 +2035,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   records the writer had acknowledged before the kill, and `sloplogd` must accept a
   record that `sloplog` returns. Login can precede the journal socket: retry
   only `ENOENT`/`ECONNREFUSED` at connect, before any write. Read back the
-  service, PID and message. `make stage6-journal-test` replays startup,
-  write failure and a shell history echo containing the marker.
+  service, PID and message. A socket write can precede ingestion: repeat
+  only an empty query within the same 30 seconds. The root write probe uses
+  `WRITE_TIMEOUT` like the durable acknowledgements. `make stage6-journal-test`
+  replays a slow root write, startup, empty and failed queries, write failure,
+  a wrong service and a shell history echo containing the marker.
   Boots 1-3 then start `stage6-crash-writer write`
   (64-byte records, fsync every 16, a temporary state file renamed into place and the
   directory fsynced, then a `durable N` line) and SIGKILL QEMU at a fixed pattern:
