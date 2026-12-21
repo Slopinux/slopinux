@@ -170,6 +170,88 @@ def check_shadow_metadata(console, when):
     check(f"the shell survives the metadata check {when}", console.wait_for(SHELL_PROMPT))
 
 
+def shell_command(console, command, marker, seconds=15):
+    """Run a shell command and wait for a marker that is not in the echoed input."""
+    start = len(console.output)
+    console.type(command + b"; printf '%s-%s\\n' " + marker + b" end\n")
+    done = console.wait_for(marker + b"-end\r\n", seconds)
+    return done, console.output[start:console.seen]
+
+
+def shell_background(console, command, marker, seconds=15):
+    """Start an asynchronous shell job and wait for the marker after it."""
+    start = len(console.output)
+    console.type(command + b" & printf '%s-%s\\n' " + marker + b" end\n")
+    done = console.wait_for(marker + b"-end\r\n", seconds)
+    return done, console.output[start:console.seen]
+
+
+def parse_probe_output(output):
+    """Parse the key=value lines written by the console probe helper."""
+    fields = {}
+    text = output.decode("utf-8", "replace").replace("\r", "\n")
+    for line in text.split("\n"):
+        line = line.strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if (re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", key) and
+                re.fullmatch(r"[A-Za-z0-9_-]+", value)):
+            fields[key] = value
+    return fields
+
+
+def read_probe_result(console, path, marker):
+    done, output = shell_command(console, b"cat " + path.encode(), marker)
+    return done, parse_probe_output(output)
+
+
+def check_old_descriptor_result(label, data, detached, ok):
+    """Check one surviving descendant after the session leader is gone (D-188)."""
+    kind = "detach" if detached else "same"
+    check(f"the {label} probe finished", ok and data.get("finished") == "1"
+          and data.get("kind") == kind)
+    check(f"the {label} probe ran unprivileged", data.get("uid") == "1000")
+    if detached:
+        check(f"the {label} descendant has its own session",
+              data.get("pid") == data.get("session") and
+              data.get("pid") == data.get("pgrp"))
+    else:
+        check(f"the {label} descendant stayed in the old session",
+              data.get("session") not in (None, "-1") and
+              data.get("session") != data.get("pid"))
+    check(f"the {label} had an open /dev/tty descriptor", data.get("extra_open") == "1")
+    for fd in ("fd0", "fd1", "fd2", "fd10"):
+        check(f"the {label} old {fd} is revoked (not a tty, EOF, EIO)",
+              data.get(f"{fd}_present") == "1" and
+              data.get(f"{fd}_isatty") == "0" and
+              data.get(f"{fd}_read") == "0" and
+              data.get(f"{fd}_write") == "-1" and
+              data.get(f"{fd}_write_errno") == "5")
+    check(f"the {label} descendant cannot reopen the console devices",
+          data.get("open_ttyS0_noctty") == "-1" and
+          data.get("open_ttyS0_noctty_errno") == "13" and
+          data.get("open_ttyS0") == "-1" and
+          data.get("open_ttyS0_errno") == "13" and
+          data.get("open_console") == "-1" and
+          data.get("open_console_errno") == "13" and
+          data.get("open_dev_tty") == "-1" and
+          data.get("open_dev_tty_errno") == "6")
+
+
+def check_current_session_result(label, data, ok, uid):
+    """Check that a new login session has a working controlling terminal."""
+    pgrp = data.get("pgrp", "-1")
+    fg = data.get("tcgetpgrp0", "-2")
+    check(f"the {label} has a controlling terminal and job control",
+          ok and data.get("finished") == "1" and
+          data.get("kind") == "current" and data.get("uid") == uid and
+          data.get("isatty0") == "1" and data.get("tcgetattr0") == "0" and
+          pgrp.isdigit() and int(pgrp) > 0 and fg == pgrp and
+          data.get("open_dev_tty", "-1") != "-1" and
+          data.get("open_dev_tty_isatty") == "1")
+
+
 def run_marked(console, command, marker, timeout=120):
     """Run a root-shell command and return (output slice, done) through marker-end."""
     start = len(console.output)
@@ -297,8 +379,33 @@ def run(make):
         # A locked account is refused even with the right password.
         failed, _ = login(console, b"locked", b"secret")
         check("a locked account is refused", failed is True)
+        # An account past its shadow expiry date is refused with the right password.
         failed, _ = login(console, b"expired", b"secret")
         check("an expired account is refused", failed is True)
+
+        console.type(b"renew\n")
+        check("renewal starts with authentication", console.wait_for(b"Password: "))
+        time.sleep(0.1)
+        console.type(b"secret\n")
+        prompt = b"Current password: "
+        forced = console.wait_for_any([prompt, SHELL_PROMPT, b"Login incorrect\r\n"],
+                                      LOGIN_TIMEOUT)
+        check("zero last-change day requires passwd before shell", forced == prompt)
+        if forced != prompt:
+            return 1
+        console.type(b"secret\n")
+        check("renewal verifies current password", console.wait_for(b"New password: ", LOGIN_TIMEOUT))
+        console.type(b"renewedsecret\n")
+        check("renewal requests confirmation", console.wait_for(b"Retype new password: "))
+        console.type(b"renewedsecret\n")
+        check("renewal returns to login without a shell",
+              console.wait_for_any([PROMPT, SHELL_PROMPT], LOGIN_TIMEOUT) == PROMPT)
+        failed, _ = login(console, b"renew", b"renewedsecret")
+        check("new password unlocks shell", failed is None)
+        if failed is not None:
+            return 1
+        console.type(b"exit\n")
+        check("renew logs out", console.wait_for(PROMPT, 15))
 
         # Successful login: uid/gid, passwd-backed names, environment and tty.
         failed, _ = login(console, b"alice", b"secret", "successful login")
@@ -336,6 +443,15 @@ def run(make):
         check("alice cannot list another account's home",
               console.wait_for(b"ls-status=1\r\n") and
               b"Permission denied" in console.output[start:console.seen])
+
+        # D-188: start a detached setsid descendant and a same-session background
+        # job that ignore SIGHUP and keep their inherited console descriptors.
+        shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result "
+                     b"/tmp/tty-current-*.result", b"ttyrm1")
+        shell_command(console, b"/bin/slopinit-test-service tty-detach "
+                     b"/tmp/tty-det.trigger /tmp/tty-det.result", b"ttydetstart")
+        shell_background(console, b"/bin/slopinit-test-service tty-same "
+                         b"/tmp/tty-same.trigger /tmp/tty-same.result", b"ttysamestart")
 
         # passwd is setuid root but only changes the caller's own password.
         console.type(b"passwd root\n")
@@ -393,19 +509,75 @@ def run(make):
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
         if failed is None:
-            console.type(b"logout\n")
-            check("logout after the password change returns to login",
-                  console.wait_for(PROMPT, 15))
+            # D-188: the descendants from the first alice session are triggered in
+            # this new login session; their old descriptors and opens must be dead.
+            normal_mark = len(console.output)
+            shell_command(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger",
+                          b"ttytrig1")
+            shell_command(console, b"/bin/slopbox sleep 1", b"ttywait1")
+            det_ok, det = read_probe_result(console, "/tmp/tty-det.result", b"ttydetread1")
+            same_ok, same = read_probe_result(console, "/tmp/tty-same.result",
+                                              b"ttysameread1")
+            check_old_descriptor_result("detached descendant after logout", det, True,
+                                        det_ok)
+            check_old_descriptor_result("background descendant after logout", same,
+                                        False, same_ok)
+            cur_ok, cur_out = shell_command(
+                console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+                b"/tmp/tty-current-normal.result", b"ttycur1")
+            _, cur = read_probe_result(console, "/tmp/tty-current-normal.result",
+                                       b"ttycurread1")
+            check_current_session_result("new session after logout", cur, cur_ok, "1000")
+            console.read(0.1)
+            check("PID 1 logs orphan reaping after the new session starts",
+                  b"slopinit: reaped orphan" in console.output[normal_mark:])
+
+            # D-188 abnormal termination: the next alice session is killed with
+            # SIGKILL while its descendants survive into the getty restart.
+            shell_command(console, b"rm -f /tmp/tty-kill-*.trigger "
+                         b"/tmp/tty-kill-*.result", b"ttyrm2")
+            shell_command(console, b"/bin/slopinit-test-service tty-detach "
+                         b"/tmp/tty-kill-det.trigger /tmp/tty-kill-det.result",
+                         b"ttydetstart2")
+            shell_background(console, b"/bin/slopinit-test-service tty-same "
+                             b"/tmp/tty-kill-same.trigger /tmp/tty-kill-same.result",
+                             b"ttysamestart2")
+            console.type(b"/bin/kill -9 $$\n")
+            check("an abnormally terminated session leader returns to the login prompt",
+                  console.wait_for(PROMPT, 20))
 
         # Root can log in and read the failure journal through the root-only socket.
         failed, _ = login(console, b"root", b"rootpw")
         check("root can log in", failed is None)
         if failed is not None:
             return 1
+        # D-188: trigger the descendants left by the SIGKILLed alice session.
+        kill_mark = len(console.output)
+        shell_command(console, b"touch /tmp/tty-kill-det.trigger "
+                     b"/tmp/tty-kill-same.trigger", b"ttytrig2")
+        shell_command(console, b"/bin/slopbox sleep 1", b"ttywait2")
+        det_ok, det = read_probe_result(console, "/tmp/tty-kill-det.result",
+                                        b"ttydetread2")
+        same_ok, same = read_probe_result(console, "/tmp/tty-kill-same.result",
+                                          b"ttysameread2")
+        check_old_descriptor_result("detached descendant after SIGKILL", det, True,
+                                    det_ok)
+        check_old_descriptor_result("background descendant after SIGKILL", same, False,
+                                    same_ok)
+        cur_ok, _ = shell_command(
+            console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+            b"/tmp/tty-current-root.result", b"ttycur2")
+        _, cur = read_probe_result(console, "/tmp/tty-current-root.result",
+                                   b"ttycurread2")
+        check_current_session_result("new session after SIGKILL", cur, cur_ok, "0")
+        console.read(0.1)
+        check("PID 1 logs orphan reaping after the restarted session starts",
+              b"slopinit: reaped orphan" in console.output[kill_mark:])
+
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
-        check("root can read /etc/shadow with root, alice, locked and expired hashes",
-              set(hashes) == {b"root", b"alice", b"locked", b"expired"})
+        check("root can read all five shadow entries",
+              set(hashes) == {b"root", b"alice", b"locked", b"expired", b"renew"})
         check("every stored hash uses 600,000 PBKDF2 iterations",
               bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
                                    for h in hashes.values()))
@@ -618,9 +790,11 @@ def main():
         "home writable by its owner and private from another account, "
         "terminal, setuid passwd and cross-user refusal, two-second wrong-old-password "
         "delay, no password echo, password change, root:root 0600 single-link "
-        "shadow after passwd, logout, "
-        "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
-        "failure journal, root:root 0600 /etc/.slopuser.attempts, six parallel "
+        "shadow after passwd, surviving background and setsid descendants after "
+        "logout and SIGKILL (revoked descriptors, refused console reopens, new "
+        "controlling terminal, PID 1 console logs, D-188), old/new password, root "
+        "login, 600,000-iteration hashes in /etc/shadow, failure journal, root:root 0600 "
+        "/etc/.slopuser.attempts, six parallel "
         "failures without counting, expired record preserved, "
         "symlink/malformed/non-root-owned state ignored, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"

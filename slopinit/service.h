@@ -97,6 +97,9 @@ struct service {
     int manual_stop;
     int stop_failed;        /* a stop that must leave the unit failed (notify timeout) */
     int notify_fd;          /* listening readiness socket, -1 when not waiting */
+    int notify_peer;
+    size_t notify_used;
+    char notify_message[4096];
     slop_u64 start_time_ms;
     slop_u64 restart_at_ms;
     unsigned int restart_attempts;

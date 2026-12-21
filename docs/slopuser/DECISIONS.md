@@ -450,6 +450,21 @@ D-161 scopes the last database diagnostic to the calling thread.
 
 ---
 
+## D-222 — Password renewal before shell access
+
+- **2026-12-20, #116, owner decision:** require a change after authentication
+  for day zero or at maximum age, including during grace. Preserve D-170's
+  absolute expiry and inactivity refusal, including equality. Unset last
+  change or maximum disables age calculation. A negative clock fails closed.
+  At maximum age zero a change made today permits a fresh login that day
+  unless already inactive; otherwise repeated changes could never let a user in.
+- **Choice:** drop to the authenticated identity and replace login with the
+  existing `/bin/passwd` and an empty environment. It verifies the current
+  password again for non-root, updates under lock and exits to getty. A fresh
+  login checks the updated policy; no child exit status grants shell access.
+  This avoids a second privileged shadow writer or a password passed between
+  programs. Administrator resets retain D-170's current-day semantics.
+
 ## D-170 — Expired or inactive accounts cannot change their password
 
 - **Date:** 2026-12-16 · **Status:** implemented (issue #142).

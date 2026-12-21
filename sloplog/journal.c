@@ -276,8 +276,8 @@ static void sync_directory(const char *path)
 }
 
 /*
- * Read exactly `length` bytes. Returns 1 when complete, 0 at a clean end of file, and
- * -1 for an error or a partial record.
+ * Read exactly `length` bytes. Returns 1 when complete, 0 at EOF (including
+ * a truncated tail), and -1 for a read error.
  */
 static int read_full(int fd, unsigned char *buffer, size_t length)
 {
@@ -292,7 +292,7 @@ static int read_full(int fd, unsigned char *buffer, size_t length)
             return -1;
         }
         if (n == 0)
-            return done == 0 ? 0 : -1;
+            return 0;
         done += (size_t)n;
     }
     return 1;
@@ -582,70 +582,106 @@ fail:
     return -1;
 }
 
+int journal_trim(const struct journal_store *store)
+{
+    char path[JOURNAL_PATH_MAX];
+    unsigned int i;
+
+    for (i = store->keep_files; i < 64; i++) {
+        if (path_for(store, i, path, sizeof path) != 0 ||
+            (unlink(path) != 0 && errno != ENOENT))
+            return -1;
+    }
+    return 0;
+}
+
+struct cursor {
+    const struct journal_store *store;
+    unsigned int remaining;
+    int fd;
+    struct journal_record record;
+};
+
+/* One lookahead per ring, even for an unfiltered query on a full disk.
+ * A damaged tail ends only its file. */
+static int advance(struct cursor *c)
+{
+    unsigned char buffer[JOURNAL_RECORD_MAX];
+    for (;;) {
+        size_t used;
+        unsigned int total;
+        int rc;
+
+        if (c->fd < 0) {
+            char path[JOURNAL_PATH_MAX];
+
+            if (!c->remaining)
+                return 0;
+            if (path_for(c->store, --c->remaining, path, sizeof path) != 0)
+                return -1;
+            c->fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            if (c->fd < 0) {
+                if (errno == ENOENT)
+                    continue;
+                return -1;
+            }
+        }
+        rc = read_full(c->fd, buffer, JOURNAL_HEADER_SIZE);
+        if (rc == 1 && memcmp(buffer, journal_magic, JOURNAL_MAGIC_SIZE) == 0) {
+            total = read_le32(buffer + 8);
+            if (total >= JOURNAL_HEADER_SIZE && total <= JOURNAL_RECORD_MAX) {
+                rc = read_full(c->fd, buffer + JOURNAL_HEADER_SIZE,
+                               total - JOURNAL_HEADER_SIZE);
+                if (rc == 1 && journal_decode(buffer, total, &c->record, &used) == 0 &&
+                    used == total)
+                    return 1;
+            }
+        }
+        (void)close(c->fd);
+        c->fd = -1;
+        if (rc < 0)
+            return -1;
+    }
+}
+
+int journal_merge(const struct journal_store *first, const struct journal_store *second,
+                  unsigned long long after, const char *service, const char *ident,
+                  journal_visit visit, void *context)
+{
+    struct cursor c[2] = {
+        { .store = first, .remaining = first->keep_files, .fd = -1 },
+        { .store = second, .remaining = second ? second->keep_files : 0, .fd = -1 }
+    };
+    int have[2] = { advance(&c[0]), advance(&c[1]) };
+    int result = 0;
+
+    while (have[0] > 0 || have[1] > 0) {
+        int i = !have[0] || (have[1] && c[1].record.seq < c[0].record.seq);
+        const struct journal_record *r = &c[i].record;
+
+        if (have[0] < 0 || have[1] < 0)
+            break;
+        if (r->seq > after &&
+            (!service || (r->origin == JOURNAL_ORIGIN_MANAGED && !strcmp(service, r->service))) &&
+            (!ident || (r->origin == JOURNAL_ORIGIN_DEVLOG && !strcmp(ident, r->ident)))) {
+            result = visit(r, context);
+            if (result != 0)
+                break;
+        }
+        have[i] = advance(&c[i]);
+    }
+    for (int i = 0; i < 2; i++) {
+        if (c[i].fd >= 0)
+            (void)close(c[i].fd);
+        if (have[i] < 0)
+            result = -1;
+    }
+    return result;
+}
+
 int journal_walk(const struct journal_store *store, unsigned long long after,
                  const char *service, const char *ident, journal_visit visit,
                  void *context)
 {
-    char path[JOURNAL_PATH_MAX];
-    unsigned int suffix;
-
-    suffix = store->keep_files > 0 ? store->keep_files - 1 : 0;
-    for (;;) {
-        int fd;
-        int status;
-
-        if (path_for(store, suffix, path, sizeof path) != 0)
-            return -1;
-        fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-        if (fd < 0) {
-            if (errno != ENOENT)
-                return -1;
-        } else {
-            /* Scan this file with the same framing rules; corruption ends only it. */
-            unsigned char buffer[JOURNAL_RECORD_MAX];
-
-            for (;;) {
-                struct journal_record record;
-                size_t used;
-                unsigned int total;
-                int visit_status;
-
-                status = read_full(fd, buffer, JOURNAL_HEADER_SIZE);
-                if (status != 1)
-                    break;
-                if (memcmp(buffer, journal_magic, JOURNAL_MAGIC_SIZE) != 0)
-                    break;
-                total = read_le32(buffer + 8);
-                if (total < JOURNAL_HEADER_SIZE || total > JOURNAL_RECORD_MAX)
-                    break;
-                if (total > JOURNAL_HEADER_SIZE &&
-                    read_full(fd, buffer + JOURNAL_HEADER_SIZE,
-                              total - JOURNAL_HEADER_SIZE) != 1)
-                    break;
-                if (journal_decode(buffer, total, &record, &used) != 0 ||
-                    used != total)
-                    break;
-                if (record.seq <= after)
-                    continue;
-                if (service != NULL &&
-                    (record.origin != JOURNAL_ORIGIN_MANAGED ||
-                     strcmp(service, record.service) != 0))
-                    continue;
-                if (ident != NULL &&
-                    (record.origin != JOURNAL_ORIGIN_DEVLOG ||
-                     strcmp(ident, record.ident) != 0))
-                    continue;
-                visit_status = visit(&record, context);
-                if (visit_status != 0) {
-                    (void)close(fd);
-                    return visit_status;
-                }
-            }
-            (void)close(fd);
-        }
-        if (suffix == 0)
-            break;
-        suffix--;
-    }
-    return 0;
+    return journal_merge(store, NULL, after, service, ident, visit, context);
 }
