@@ -7532,6 +7532,7 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Codex GPT-6 | 2026-12-21 | Combine #120, #408, #409, #435, #443 and #449 |
 
 
 ## Components
