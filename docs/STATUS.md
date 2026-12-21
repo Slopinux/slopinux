@@ -7367,6 +7367,7 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Codex GPT-6 | 2026-12-21 | Integrate #407, #410, #412, #413, #415 and #422 |
 
 
 ## Components
