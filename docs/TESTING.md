@@ -133,6 +133,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   the table: with a stand-in for `timeout` that only records its limit, every run of every
   tag must get the tag's limit, with `RUN_TIMEOUT=77` 77 s, the log must name it, and
   `RUN_TIMEOUT` values that are not positive integers must be refused.
+  `make libc-test-parallel` runs two real suites in the same build directory.
+  FIFOs hold the second between the two writes of its expected output while
+  the first compares its own file. The stdin paths must differ too. The first
+  suite uses a repository-relative binary path to cover relative `BUILD`
+  overrides when the runner enters a scratch directory.
   `libc-test.sh` also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
@@ -1005,6 +1010,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   copied to the UBSan twin of their object: listed passes, another section kind or size
   fails); `slopcc-libc-repro` requires
   the programs of `build/slop/bin` to be exactly the Makefile's `SLOPB_ALL_PROGRAMS`.
+  It also checks `slopcc-packages` across default → `SLOPB_OPT=-O1` → default
+  without cleaning. Each `slophello` must match one built with the packaged
+  tools, headers, start object and library using the recipe's options.
+  The package-order test runs with `-B` appended to `PYTHON` to exercise the
+  ELF audit with a multi-word interpreter command.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
@@ -2018,6 +2028,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `stage6-crash-writer` programs. It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
+- `make stage6-journal-test` (part of `check`) replays a delayed logger and
+  a failed write with stale console echo. Both Stage 6 suites retry missing
+  or refused connections for up to 30 seconds within the boot deadline.
+  The crash suite requires a successful send and a fresh `sloplog` response.
 - `make run-test-stage6-system` (part of `run-tests`) — copies the root image, boots it
   twice on virtio (`root=/dev/vda`) and drives the serial console
   (`scripts/tests/stage6-system-test.py`). Boot 1 logs in as root, creates bob with

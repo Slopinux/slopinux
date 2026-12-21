@@ -898,6 +898,14 @@ def objects(binary, d):
               "status %d, expected %d\n%s" % (p.returncode, rc, e[:1500]))
 
     # the object is the one slopas makes of the -S output by hand
+    write(os.path.join(d, "bits.c"),
+          "int x;\nstruct B { unsigned lo:2; _Bool yes:1, no:1; unsigned hi:4; };\n"
+          "struct B bits = { 3, &x, (void *)0, 10 };\n")
+    go("address and null in boolean bit-fields", ["-c", "bits.c"], 0, err="")
+    rc, contents, err = run([READELF, "-x", ".data", os.path.join(d, "bits.o")])
+    check(rc == 0 and re.search(r"0x00000000\s+a7000000\b", contents),
+          b + " boolean bits and neighbours", err + contents)
+
     subprocess.run([os.path.join(bindir, b), "-S"] + opts + ["-o", "unit.s", src], cwd=d, check=True)
     subprocess.run([slopas, "-o", "hand.o", "unit.s"], cwd=d, check=True)
     want = data(os.path.join(d, "hand.o"))
