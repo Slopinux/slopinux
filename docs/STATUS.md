@@ -2,6 +2,36 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #421:** a relocation into a literal no longer bounds the preceding
+bytes. With GCC's `.LC` labels retained in the fixture, equal suffix pointers
+pass and shortened literals fail. Without labels both cases explicitly fail
+as ambiguous when the extent cannot be established. The unmodified comparator
+missed the shortened literal and rejected the equal one. All 50 regression
+cases and `slopcc-libc-compare` passed after the change.
+
+**tests/slopcc/libc_compare.py: embedded NULs in unnamed constants (issue #388; branch
+`fix/388-reloc-nul`, 2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)).**
+`reloc_target()` no longer stops at the first NUL for an unnamed constant: it compares
+the complete bytes before the terminating NUL where the extent is known — from a
+`SHF_STRINGS` section's entry, the next symbol or constant boundary in the object, or
+slopcc's `.Lstr` label extents read from its assembly — and reports a relocation target
+whose extent could be alignment padding or is otherwise not established as an explicit
+FAIL line instead of silently truncating. New negative tests in
+`tests/slopcc/libc_compare_test.py` and `m1.c.in`: `embed-nul` (slopcc `"x\0b"` against
+GCC `"x\0a"`), `embed-nul-equal` (both compile `"x\0b"`) and `embed-nul-ambiguous`
+(GCC's embedded-NUL literal before an aligned symbol reports "no established extent" /
+"could be padding"). Built the four slopcc tools and their audits with `make -j2` on the
+absolute paths of the `.audit-slopcc`, `.audit-slopas`, `.audit-slopld` and
+`.audit-sloparc` targets. With the first two new cases before the fix,
+`make slopcc-libc-compare-test` failed at `embed-nul` (reported PASS, expected FAIL; 45
+cases) while `embed-nul-equal` passed. After the fix, PASS (46 cases) both from `make
+slopcc-libc-compare-test` and from `BUILD="$PWD/build" CC=gcc AR=ar python3
+tests/slopcc/libc_compare_test.py`. Also checked `named_contents` over a locally
+compiled `sloplibc/src/strftime.c` pair (the two named tables and their string
+relocations equal; slopcc's `.Lstr` extents from its assembly). Not run locally: `make
+check`, `make run-tests`, `make slopcc-libc-compare` (full slopcc-libc build), `make
+slopcc-libc-repro`, `make analyze` and the QEMU suites.
+
 **Review #420:** only the two unoptimised slopcc recipes pass the explicit
 `--unoptimised-slopcc` argument. Both misleading GCC directory names failed
 the new tests before the fix. Selection (16) and component limits (92) passed.
