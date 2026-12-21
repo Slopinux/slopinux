@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #425:** incorporated #436's journal checks from `c51689c6`.
+The original reader accepted both a shell history suggestion and a record
+from another service. It now requires the service, numeric PID and exact
+message. PASS: four replay tests, QEMU Stage 6 system (54), crash (93)
+and `decisions-check`.
 
 **Stage 7 slopcc fixes (2026-12-20, `stage7-hard-slopcc`).** #367 preserves
 aggregate values across side effects (D-221); `argvalue` now gets 5 and 6
@@ -41,6 +47,356 @@ toolchain update and installation of qemu-user 11.1.4, full `make -k -j7
 check` passed in a fresh build tree (Rust 1.100.1, 7.3.9-zen1-1-zen),
 including instruction counts, both reproducibility tests, UBSan comparisons
 and byte-identical stage 2/3 tools at both optimization levels.
+**Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
+`integration/approved-2026-12-21` combines #330, #336 (including #338),
+#404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423
+and #436 on main at 9a9de1cb. Both Slopsh regression targets remain in
+`.PHONY` and `check`. The decision index retains D-194, D-196 and D-197.
+Local targeted checks passed, including HTTP fixtures (182), Slopsh paths
+and exclusions (7 and 16), SPAM units (7,471), slopcc optimisation (1,404)
+and libc comparison fixtures (50). KVM passed the password lock suite (226),
+Stage 6 crash and system suites (93 and 54), and both package banner boots.
+Full `make check` and `make run-tests` are left to integration CI.
+
+**Review #423:** compare one sequence of memory operations, traps and fences
+per retained block, allowing only loads to disappear. All three reorderings
+were missed before the fix. All 24 self-tests and 1,404 optimisation checks passed.
+
+**slopcc -O1 test gaps (issue #386, branch `fix/386-opt-test-gaps`, 2026-12-20, OpenCode
+agent (DeepSeek V4.1 Flash 1214)).** Tests and docs only; no compiler source changed.
+`tests/slopcc/opt/atomic.c.in` adds `store_wide` and an `asm` assertion for
+`__atomic_store_n(p, 0x123456789abcL, RELEASE)` (`movabsq` + `movq`, no `movl`);
+`atomics()` in `tests/slopcc/test_opt.py` generates that large 64-bit constant store at
+every order/kind of object (1,800 → 1,820 accesses). `threadlocal.c.in` adds
+`unused_pointer` and checks that an unused `__builtin_thread_pointer()` keeps `threadptr`
+in the IR and `movq %fs:0` in the assembly (with `-O1` and `--opt-passes=dce`).
+`tests/slopcc/optkeep.py`'s assembly comparison now checks locked/trap/fence
+instructions with operands (register names and frame offsets canonicalized), every store
+outside the frame by mnemonic, direction and memory operand, and every surviving load
+with the same fields; it has a 21-case self-test run by `slopcc-opt-test`. Temporary
+fault checks, all reverted: splitting `x86reg.c` `store()`'s 64-bit constant into two
+`movl` made `slopcc-opt-test` FAIL 7 of 1,404 checks; making `IR_THREADPTR` removable in
+`odce.c` FAILed 5 of 1,404 (the four new directives and `optkeep.ir`); writing an
+O1-only volatile global constant store as `movb` in `x86reg.c` FAILed `kept` alone on
+`trap_order` and `volatile` (1 of 1,404). Final PASS: `make -j2 slopcc-opt-test` (1,404
+checks: 31 case programs each built 6 ways, 93 sources, 1,820 atomic accesses, 6,535
+integer and 19 floating expressions folded, 15 not) and `python3
+tests/slopcc/optkeep.py` (PASS, 21 cases). `docs/slopcc/README.md` §18 and
+`docs/TESTING.md` counts updated. Not run: full `make check`, `make run-tests`,
+`slopcc-codegen-fuzz-opt`, `slopcc-opt-suites`, `decisions-check`, QEMU suites.
+
+**Review #421:** a relocation into a literal no longer bounds the preceding
+bytes. With GCC's `.LC` labels retained in the fixture, equal suffix pointers
+pass and shortened literals fail. Without labels both cases explicitly fail
+as ambiguous when the extent cannot be established. The unmodified comparator
+missed the shortened literal and rejected the equal one. All 50 regression
+cases and `slopcc-libc-compare` passed after the change.
+
+**tests/slopcc/libc_compare.py: embedded NULs in unnamed constants (issue #388; branch
+`fix/388-reloc-nul`, 2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)).**
+`reloc_target()` no longer stops at the first NUL for an unnamed constant: it compares
+the complete bytes before the terminating NUL where the extent is known — from a
+`SHF_STRINGS` section's entry, the next symbol or constant boundary in the object, or
+slopcc's `.Lstr` label extents read from its assembly — and reports a relocation target
+whose extent could be alignment padding or is otherwise not established as an explicit
+FAIL line instead of silently truncating. New negative tests in
+`tests/slopcc/libc_compare_test.py` and `m1.c.in`: `embed-nul` (slopcc `"x\0b"` against
+GCC `"x\0a"`), `embed-nul-equal` (both compile `"x\0b"`) and `embed-nul-ambiguous`
+(GCC's embedded-NUL literal before an aligned symbol reports "no established extent" /
+"could be padding"). Built the four slopcc tools and their audits with `make -j2` on the
+absolute paths of the `.audit-slopcc`, `.audit-slopas`, `.audit-slopld` and
+`.audit-sloparc` targets. With the first two new cases before the fix,
+`make slopcc-libc-compare-test` failed at `embed-nul` (reported PASS, expected FAIL; 45
+cases) while `embed-nul-equal` passed. After the fix, PASS (46 cases) both from `make
+slopcc-libc-compare-test` and from `BUILD="$PWD/build" CC=gcc AR=ar python3
+tests/slopcc/libc_compare_test.py`. Also checked `named_contents` over a locally
+compiled `sloplibc/src/strftime.c` pair (the two named tables and their string
+relocations equal; slopcc's `.Lstr` extents from its assembly). Not run locally: `make
+check`, `make run-tests`, `make slopcc-libc-compare` (full slopcc-libc build), `make
+slopcc-libc-repro`, `make analyze` and the QEMU suites.
+
+**Review #420:** only the two unoptimised slopcc recipes pass the explicit
+`--unoptimised-slopcc` argument. Both misleading GCC directory names failed
+the new tests before the fix. Selection (16) and component limits (92) passed.
+
+**Slopsh `SLOPSH_LEFT_OUT` is scoped and cannot empty the suite (#393, branch
+`fix/393-slopsh-left-out`, 2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).**
+`tests/slopsh/test_slopsh.py` refuses a `SLOPSH_LEFT_OUT` that leaves no test to run,
+names a test outside D-149's three 1 MiB-stack tests
+(`test_deep_recursion_through_nested_bodies`,
+`test_eval_and_dot_nesting_with_a_small_stack`,
+`test_nesting_limits_with_a_small_stack`) or is used on any build but the unoptimised
+slopcc run trees (`build/slop-run` plain and `build/slop-ubsan` UBSan; not the GCC build,
+its UBSan suites or `build/slop-O1-*`); unknown names are still refused. The new
+`scripts/tests/slopsh-left-out-test.py` and `make slopsh-left-out-test` (in `make check`)
+drive the suite script with a stand-in runner and check every case, the approved
+selection on both unoptimised slopcc builds and the Makefile's `SLOPSH_SLOPCC_LEFT_OUT`
+(also empty with `SLOPB_OPT=-O1`). Before the fix it FAILED (6 of 14 checks: `PASS
+(0 tests)` for all tests left out, accepted on the GCC plain/UBSan and -O1 builds and for
+one other valid test); after it `make slopsh-left-out-test` PASSED (14 checks) and
+`make component-limits-test` PASSED (92 checks). Not run: the full `make check`,
+`make run-tests`, any Slopsh suite against real binaries, and `slopsh-test-slopcc`
+(`make slopsh-left-out-test` uses a stand-in runner; no decision added).
+
+**Review #419:** split the verifier's Python command into arguments. All 81
+build checks and three target checks passed with default Python and `PYTHON="python3 -B"`.
+
+**Issue #389: `make slopcc-libc` verifies its build (branch
+`fix/389-slopcc-libc-verify`, 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).**
+`slopcc-libc` now runs `@$(SLOPB_VERIFY)` in its own recipe (elsewhere a missing or
+changed output with current stamps made make print "Nothing to be done" and exit 0).
+New `tests/slopcc/slopcc_libc_target_test.py`, run by `slopcc-build-check-test`, sets up
+a stand-in verified build with current stamps and runs the real public target: a removed
+`libsloplibc.a` and a changed `bin/libc-test` must fail with the verifier's message; after
+restoring them the target must succeed and leave a tree `slopcc-build.py verify` accepts.
+*Regression evidence:* before the Makefile fix the test failed both cases (`make
+slopcc-libc` exited 0 with "Nothing to be done for 'slopcc-libc'"); after it,
+`python3 tests/slopcc/slopcc_libc_target_test.py` PASS (3 checks), also PASS with
+`SLOPB_OPT=-O1`, `SLOPB_TOOLS=/no/such` and `MAKEFLAGS='-j2 --jobserver-auth=3,4'` in the
+environment; `python3 -m py_compile` PASS. *Not run:* `make slopcc-build-check-test`
+(needs built slopcc tools), the full `make slopcc-libc` build, `make check` and
+`make run-tests`; no DECISIONS entry was needed.
+
+**Review #418:** reject symlink roots before resolution and verify root mode
+0755. Direct and public-target tests cover failure and restoration. All 42
+checks passed with default Python and `PYTHON="python3 -B"`.
+
+**#402: `make slopcc-packages` verifies the prepared tree on every invocation (2026-12-20,
+branch `fix/402-slopcc-packages-verify`).** `scripts/make-slopcc-packages.py --verify`
+checks all 70 expected entries plus `SHA256SUMS`: paths, file and directory modes (0755
+executables and directories, 0644 data), every digest and the exact sorted `SHA256SUMS`
+entries, and rejects missing or unexpected files, directories, symlinks and entries. The
+`slopcc-packages` target runs it as its recipe after `$(SLOPCC_PACKAGES)/SHA256SUMS`, so
+the phony target always verifies and cannot race preparation under `make -j`. New
+`slopcc-packages-test` (in `make check`; `tests/slopcc/slopcc_packages_test.py`) builds
+a synthetic prepared tree with the real script, plants 12 defects (missing and changed
+payloads/headers/recipes, an unexpected path, wrong executable/data/directory modes,
+missing or tampered `SHA256SUMS` entries and a missing `SHA256SUMS`), requires failure
+naming the path and a pass after restoration, and runs `make slopcc-packages` on
+synthetic trees (stamp rule suppressed) for four of them. Regression before the fix:
+`python3 tests/slopcc/slopcc_packages_test.py` failed at the control check (the script
+had no `--verify`). After: `make slopcc-packages-test` PASS (34 checks); a synthetic
+tree with all 50 sloplibc headers verified at 70 checksums (71 files) both with
+explicit `--sources` and with `--verify` alone; `make -n slopcc-packages` lists the
+verifier recipe; `make slopcc-stage2-suites-check` PASS (30 suites, 11 with -O1 and 16
+left out with a reason). Not run: a full `make slopcc-packages` (stage 2 and all
+component builds), full `make check`, `make run-tests`.
+
+**Review #416:** the scripted timeout selects normal mode and restores
+`OPT_DIFF`. All ten self-tests passed both normally and with `FUZZ_OPT_DIFF=1`.
+
+**`slopcc-codegen-fuzz` time-out result (issue #383, branch `fix/383-fuzz-timeout`,
+2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).** `build_unit` in
+`tests/slopcc/codegen_fuzz.py` returned two values instead of `(error, lines, notes)` when
+a generated program ran past 60 s, so its caller stopped with a Python `ValueError`
+instead of printing a `FAIL` line; it now returns `..., lines, []`. The related time-out
+paths report the time-out the same way instead of as status `-1000` or as undefined
+behaviour: the sanitized `-O0` check build in `build_unit` and the `-O0`/`-O1` programs in
+`build_unit_opt_diff` (which also no longer passes when both time out).
+`tests/slopcc/codegen_fuzz_selftest.py` adds scripted time-out cases for all of these and
+for `main()`'s `FAIL` line naming the programs and seed. Test run:
+`python3 tests/slopcc/codegen_fuzz_selftest.py` — before the fix FAIL (5 of 10 cases),
+after the fix PASS (10 cases). Not run: the full `make slopcc-codegen-fuzz` and
+`make check` (no compiler build here).
+
+**Review #414:** resolve the emulator on the host PATH, link the absolute probe
+and log guest basenames separately. `qemu-insn-count-test` passed 20 checks
+and logged 15 calls each with default BUILD, `build` and `build/slopcc-review`.
+
+**#399: `QEMU_USER` reaches every counted run (2026-12-20, OpenCode agent, DeepSeek
+V4.1 Flash 1214).** `tests/slopcc/opt_gain.py` and the fixed environment of
+`tests/slopcc/insn_count_test.py` (the three deterministic runs and both jump-chain
+runs) now pass `QEMU_USER` (default `qemu-x86_64`) to `scripts/count-insns.sh`; the
+script removes it before starting the guest, so the guest environment stays fixed.
+`qemu-insn-count-test` builds a wrapper around the emulator that logs its arguments and
+execs the real emulator, checks every counted phase of the test (probe, status and
+error cases, deterministic and chain runs) and both counted phases of
+`opt_gain.one` for both stage-2 levels (`slopcc` and `slopas`), and checks that the
+guest environment carries no `QEMU_USER` (3 new checks, 20 in all).
+*Verified here:* `make -j2 qemu-insn-count qemu-insn-count-check` PASS (the plugin
+declarations match `qemu-plugin.h`); `python3 -m py_compile` on both test scripts and
+`sh -n scripts/count-insns.sh` PASS. Real `qemu-x86_64` is not installed on this host,
+so the full `qemu-insn-count-test` was run only with a local, uncommitted stand-in
+emulator that writes `insns:` lines without executing the guest: on the pre-fix tree it
+failed 10 of 20 checks (the wrapper logged 6 calls, none for `ofold.c` or `chain.c`,
+and `opt_gain.py` counted none through the wrapper); on this tree it passed 20 of 20
+checks. Not run here: real `make qemu-insn-count-test`, `make slopcc-opt-gain`, `make
+check`, `make run-tests`.
+
+**Review #406:** explicit path checks survive Python optimisation. All seven
+`slopsh-spam-path-test` checks passed normally and with `PYTHONOPTIMIZE=1`;
+removing `.resolve()` failed both runs.
+
+**Issue #394: slopcc slopsh suites' SLOPSH_SPAM path with a relative BUILD (branch
+`fix/394-slopsh-spam-path`, 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).**
+`slopsh-test-slopcc` and `slopsh-test-ubsan-slopcc` now pass
+`SLOPSH_SPAM="$(abspath $(BIN)/spam)"`, and `tests/slopsh/test_slopsh.py` resolves its
+`SLOPSH_SPAM` override before creating the completion test's symlink. The new
+`make slopsh-spam-path-test` (in `make check`) runs `make -n` with a relative `BUILD`
+for both targets, checks the value is absolute and its placeholder symlink resolves
+from the suite's work directory, and imports the test module with a relative override.
+It failed 5 of 7 checks before the fix and PASSes 7 checks after it. PASS:
+`make slopsh-spam-path-test` (7), `make -n BUILD=build/custom slopsh-test-slopcc`,
+`slopsh-test-ubsan-slopcc` and `SLOPB_OPT=-O1 slopsh-test-slopcc` (absolute spam
+path), `make component-limits-test` (92 checks), `make run-tests-order-test` (45
+suites), and Python `compile()` syntax checks on both changed test files. Not run:
+the full `make check`, `make run-tests`, real `slopsh-test-slopcc` /
+`slopsh-test-ubsan-slopcc` runs (need the slopcc build) and QEMU suites; CI runs them.
+
+**Review #405:** `libc-test-limits` checks the empty-selection diagnostic for
+both inputs. All 22 checks passed; restoring the default-suite fallback failed.
+
+**libc-test refuses empty suite selections (#391, branch `fix/391-libc-suites-empty`,
+2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).** `scripts/tests/libc-test.sh` now
+treats `LIBC_TEST_SUITES` as a custom selection whenever it is set, requires at least
+one `TAG=PATH` word, and fails without a PASS line for empty or whitespace-only values;
+unset still runs the four default builds, and malformed words are still rejected
+individually. `scripts/tests/libc-test-limits.sh` gained regression checks for empty and
+whitespace-only selections. Before the fix it FAILED (2 problems in 22 checks: status 0
+and a PASS line for `'   '`); after it, `scripts/tests/libc-test-limits.sh` PASSED
+(22 checks: 8 build tags, 13 runs each, with and without RUN_TIMEOUT; 4 refused values,
+2 refused selections). `sh -n` passed on both scripts; manual runs with
+`BUILD=build/issue391-manual` gave status 1 and no PASS line for `'   '` and `''`, and
+the default branch (4 missing-binary failures) when unset. Not run: `make check`,
+`make run-tests`, `decisions-check` (no decision added).
+
+**Review #404:** the nested HTTP fixture lives under `BUILD/test`, created on
+demand. Direct Python and `make BUILD=build/custom httpfixture-test` passed 168 checks each.
+
+**Issue #375: the bare-status scan visits nested test directories (branch
+`fix/375-httpfixture-subdirs`, 2026-12-20).** `scripts/tests/httpfixture-test.py` now
+scans both `scripts/tests/` and `tests/` with `rglob("*.py")` (previously `glob("*.py")`
+missed `scripts/tests/gfx_lab/` and other subdirectories) via the new
+`scan_python_tests` helper. A regression check writes `assert "404" not in msg` into a
+nested file of an isolated temporary tree for each of the two trees and requires the
+scan to catch it; simulating the old top-level scan for `scripts/tests/` failed it
+(`httpfixture-test: FAIL (1 of 164 checks)`). PASS after the fix:
+`python3 scripts/tests/httpfixture-test.py` and `make httpfixture-test` (168 checks).
+Not run: full `make check`, `make run-tests` and QEMU suites; CI runs them.
+
+**Review #336:** `slopuser passwd` and `passwd` validate attempts before
+writing shadow and clear the record only after the update succeeds (D-194).
+Both SIGKILL regressions failed before the change. The tests compare both
+files and cover a refused invalid shadow edit, successful resets and malformed
+attempt state. PASS: account administration (regular and UBSan), authentication,
+regular passwd, KVM passwd lock (226 checks) and console login (74 per build).
+The timing assertion failed under parallel load before the change (regular)
+and afterwards (UBSan, 593 ms difference against a 1,400 ms minimum).
+`passwd-test-ubsan-run` passed on its own with the original threshold.
+`decisions-check`, full `make check` (default BUILD) and `make run-tests`
+(KVM, `build/system`) passed. With the longer `build/regression` path,
+`slopcc-libc-repro` exceeded the host's shell argument length limit.
+
+**#336 (2026-12-20).** Integrated #338 through fc0d74bb, including main
+through #387 and the updated QEMU suite count.
+
+**#336 slopcc parallel passwd regression (2026-12-20).** Five waiters
+timed out in CI while the first hash held the pending lock. In this burst
+only, allow one hash step for the lock and freeze policy time so a slow
+hash cannot expire the cooldown. The focused slopcc run returned six
+authentication failures and one increment (4 → 5). Both host passwd
+builds, authentication, slopcc comparison and 74 limit checks passed.
+
+**#336 integration with #217 (2026-12-20).** The slopcc authentication
+test failed to link without `attempts.o`. Added it and merged #338's
+probe build; `slopcc-libc` and `slopcc-libc-compare` passed. The limits
+test now covers both blocked diagnostics and the attempt-charge stop
+(74 checks passed). Host slopuser, authentication and both passwd suites
+passed, as did KVM login (74 per build) and lock protection (226 checks).
+
+**#336 review (2026-12-20, D-194/D-196).** Merged #338 and deferred the
+attempt-reset diagnostic until after unlock and hash cleanup. A malformed
+attempt record injected after verification refused the change without
+touching shadow. After repairing the record, a second edit failed while the
+first was blocked on stderr before this fix and succeeded after it. Both
+the changed-hash and reset cases passed the focused host regression.
+Full `make check` passed including both passwd suites and 158 authentication
+checks. `make run-tests` passed on KVM (226 lock checks and 74 per login build).
+
+**#338 (2026-12-20).** Merged main through #387. With the passwd lock and
+slopcc package suites, `run-tests-order-test` verified 46 suites.
+
+**#338 integration with #217 (2026-12-20).** Apply the per-build hash and
+stop limits to the full-pipe regression and all stop stages. The limit
+probe now distinguishes the diagnostic helper from lock holders and models
+the prompt stop. `component-limits-test` failed four cases before adaptation
+and passed all 74 afterwards. The image and suite-order checks passed (41 suites).
+The slopcc build rejected the missing `passwd-lock-probe` object; included
+the probe in the program list and verified `slopcc-libc` and its comparison
+with GCC. Both host passwd suites and all 218 KVM lock checks passed.
+
+**PR #338 review (2026-12-20, D-196).** `passwd` captures transaction
+errors, including account and shadow lookup details, then unlocks and wipes
+hashes before writing to stderr. With the changed-hash diagnostic blocked
+on a full pipe, a second edit timed out before the fix and succeeded after it.
+Full `make check` passed (both passwd builds and reproducibility), as did
+`make run-tests` on KVM, including 218 passwd lock checks.
+
+**#336 review (2026-12-19).** Integrated #338 and extended its signal protection
+to the shared attempt lock and pending verification lock. The caller regains
+normal signal permissions before new-password prompts. QEMU reproduced the
+caller stop before the fix; `run-test-passwd-lock` now passes 226 checks,
+including EPERM during verification and a root reset of another account.
+Both login suites pass 74 checks each. Both host `passwd` suites passed,
+including the stop just after the durable charge, as did `slopuser-auth-test-run`,
+`decisions-check` and `object-deps-test`.
+
+**PR #336, #118 (2026-12-18, D-194).** Root and all console logins are exempt.
+Non-root `passwd` durably charges before verification; interruption retains the
+charge. A new state file is root:root even when passwd inherits the caller's gid.
+Abort and SIGKILL regressions failed before the fix. PASS: `slopuser-auth-test-run`,
+`slopuser-test-run`, `passwd-test-run`, `passwd-test-ubsan-run`, `decisions-check`,
+`object-deps-test`, `run-test-login` and `run-test-login-ubsan` (72 checks each).
+
+**PR #338, #119 (2026-12-19, D-196).** D-083 now marks the caller-stopped
+holder as historical throughout. Protect the passwd transaction after
+all prompts. The original binary permitted six caller stops during locked writes;
+the new QEMU probe requires denial at all three stages and checks that a waiting
+root edit completes. Privileged stops still exercise timeout and recovery.
+PASS: `run-test-passwd-lock` (218 checks), `run-test-login` (53), `passwd-test-run`,
+`passwd-test-ubsan-run`, `slopuser-auth-test-run`, `decisions-check`, `object-deps-test`.
+
+**#338 lock probe (2026-12-19).** Forcing a missed staged stop reproduced
+#336's authentication failures. Restoring the original password via `passwd`
+before retrying passed all 218 QEMU checks with that forced miss.
+
+**#330 (2026-12-20).** Merged main through #387; retained the D-197
+publication regression and the slopcc package reports.
+
+**#330 review (2026-12-20, D-197).** Removing or upgrading alpha@2
+published beta → delta before the fix. Both CLI regressions now see
+beta → alpha@1 → charlie in `graph` and both beta aliases; `check` passes.
+Use format 5 for generations whose strict requirements change the graph;
+read formats 3 and 4 and still write 4 for ordinary graphs. `spam-unit-run`
+passed 7,471 checks, Clippy passed for library, CLI and unit tests, and
+`make run-tests` passed on KVM. Full `make check` passed including 11,732
+SPAM core commands and two byte-identical clean builds.
+
+**#403: distinct QEMU banners for the two spam-build suites (branch
+`fix/403-qemu-banners`, 2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214).**
+`tests/spam/spam-build-selftest.rs` prints `spam-build-selftest: PASS (N checks)` for the
+ordinary suite and `slopcc-package-selftest: PASS (N checks)` for the suite of
+`tests/spam/slopcc-package.rs`; `run-test-spam-build` and `run-test-slopcc-package`
+require the matching banner in `Makefile`. `run-test-images-test` requires each target's
+banner and image variable and checks that swapping the two banners or images fails.
+Before the fix it failed with `run-test-slopcc-package: BANNER is spam-build-selftest:
+PASS (`; after it PASS (55 run-* images, 11 slopcc suites, 17 deadlines of 9). Also PASS:
+`make run-test-images-test`, `make -j2 $PWD/build/bin/spam-build-selftest` (compiled),
+`make clippy-spam-build-selftest`, `make -j2 $PWD/build/.audit-spam-build-selftest`
+(`spam-build-selftest: audited`), `decisions-check`. Not run: the QEMU image builds and
+boots (`run-test-spam-build`, `run-test-slopcc-package`), full `make check` and
+`make run-tests` (CI).
+
+**Issue #374: restore the short-form `HTTP 404` expiry assertion (2026-12-20, branch
+`fix/374-http-404`).** `answered_status()` in `tests/spam/httpfixture.py` now also
+matches the stale short detail `HTTP 404` beside SPAM's two current wordings, still
+ignoring ports and paths such as `127.0.0.1:40469` and `/404/`. `messages()` in
+`scripts/tests/spam-http-repo-servers.py` restores the short-form expiry case and an
+expiry behind a `/404/` path beside the existing longer wording; `httpfixture-test.py`
+adds the short-form, expiry-path and `/404/` negative cases. `make httpfixture-test`
+FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
+spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
+Not run: `make check`, `make run-tests`, QEMU suites.
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
@@ -205,6 +561,14 @@ suite of the default build whose programs and script are `main`'s: in boot 1 the
 its record before `sloplogd` had bound its socket ("connect: No such file or directory").
 Not a slopcc or UBSan program, and not changed here; reported to the owner. Every other
 QEMU suite of the run passed, the eleven of the slopcc build among them.
+
+**Stage 6 journal race (#382, 2026-12-21).** The same failure occurred
+in #432, run 50682572005. Reuse #425's isolated startup fix (`dbe3960b`)
+and check the service, PID and message even when slopsh displays a history
+suggestion during the query. The history and wrong-service cases failed
+before the stricter check. Local PASS: `stage6-journal-test` (4), QEMU
+`run-test-stage6-crash` (93), `run-test-stage6-system` (54), `decisions-check`.
+
 *14j is merged, and the UBSan suites have time limits of their own (2026-12-20):* merged 14j
 at `6148996d` and then `main` at `ff3bf590` (PR #217, the same tree); the Makefile comment
 above the suites, `run-test-images-test` and the docs conflicted, both sides kept. CI on
@@ -658,6 +1022,19 @@ that assertion; restoring it gives 134/134 in both host graphics suites.
 `session_parse` before the loop bound was explicit. Targeted `-fanalyzer` on
 `app.c`, both host graphics suites (129 checks each), `run-test-gfx` (81),
 `decisions-check` and `object-deps-test` passed after the change.
+
+**SPAM #180 / #330 (2026-12-19, D-197).** `remove` and `upgrade` apply
+strict repository claims only to requirements the removed version could
+satisfy, including provided versions. Other installed requirements keep normal
+provider matching. Unrelated removal skips the repository list. Regression
+fixtures reproduced failures for local `--with`, later claims and a missing
+second state. Using discovery alone also lost a needed provider during upgrade.
+Host tests passed: unit 7,465 checks, core 11,689 commands, HTTP repository 868,
+HTTPS repository 766, Clippy (library, CLI, unit) and decision checks. QEMU
+`run-test-spam-unit`, `run-test-spam-core` and `run-test-spam-repo` passed.
+Root CI caught the missing-state test restoring a 0644 file as 0600. The
+fixture now moves the original out and back, preserving ownership and mode;
+the four focused provider and removal cases passed as an ordinary user.
 
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,
@@ -2351,7 +2728,8 @@ anywhere in a message that carries the server's random port, and failed in CI on
 `127.0.0.1:40487`; `spam-build-test.py` had the same bare test the other way round (a
 port with 404 in it could pass it). Both now use `answered_status()` in
 `tests/spam/httpfixture.py`, which matches SPAM's two wordings ("server answered 404",
-"the server answered HTTP status 404"), unit-tested by the new `make httpfixture-test`
+"the server answered HTTP status 404") and, since #374, the stale short detail "HTTP 404",
+unit-tested by the new `make httpfixture-test`
 (in `make check`), which also fails if any Python test under `scripts/tests/` or
 `tests/` looks for a bare registered HTTP status code as a substring (`"404" in`). (2) `out[below(n)] ^= (uint8_t)(1 + below(255))` in the slopnet and
 resolver fuzz tests, and the same shape in `gfx-test.c`'s PPM fuzz, left the order of
@@ -7066,9 +7444,9 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | sloptls | UNIT-TESTED | Stage 8 #13 part 3 (D-115): strict DER reader; X.509 parser (RFC 5280 §4.1, profile checks); signature algorithms RSA PKCS#1 v1.5/PSS (SHA-256/384/512), ECDSA P-256/SHA-256 and P-384/SHA-384, Ed25519 through slopcrypto; key policy of D-110; path building in the server's order and RFC 5280 §6 validation (no revocation, name constraints and policy extensions refused); host names (RFC 9525, subjectAltName only, IPv4/IPv6); PEM trust-anchor files (unparseable certificates skipped with warnings); `ServerKey` for CertificateVerify; limits in `limits.rs`; Stage 8 #13 part 4 (D-117): TLS 1.3 client, sans-I/O `Client`: record layer (RFC 8446 §5), key schedule (§7), handshake state machine with HelloRetryRequest, CertificateRequest (empty Certificate), KeyUpdate, ignored tickets, close_notify; X25519/P-256, ChaCha20-Poly1305/AES-128-GCM, SNI, ALPN http/1.1 (a server that does not confirm it is refused, T-3 as answered 2026-12-11); every failure with its RFC alert; bounded buffers; data kept across EOF and failures, call-order independent; test-hooks build for the RFC 8448 replays and the scripted-server tests | `spam` integration and the QEMU HTTPS test (part 5); D-115 answers implemented in fix round 2; email entries with a quoted local part holding a space or `@` refuse the certificate by the owners' decision (question 189, 2026-12-11); D-117 questions all answered 2026-12-07, T-3 again and T-7/T-8/receive limit confirmed 2026-12-11 | ok 2026-12-11 (container build, ELF audits, Clippy on 6 targets) | `sloptls-test` 1,281 checks (part 3, codec, key schedule, records; 2026-12-11, after merging PR #123's fix round 3) and `sloptls-trace` 858 checks (RFC 8448 §3/§5 replayed byte for byte; scripted server: successes, every fatal path, buffers, call order, close, every limit at its boundary), each in normal and UBSan-trap builds; hooks compile probe; `sloptls-fuzz` 5 families incl. TLS over 12 setups (part 3: signature, accepted-chain and anchor-file oracles, counted, with minimums; 200,000 × 5 seeds PASS); 168 OpenSSL-checked chains (125 agree), RFC 5280/8448 certificates; OpenSSL `s_server` loopback 13 of 13 scenarios; mutants (D-115, D-117 fix round 1: 32 of 32 caught); `make check` on CI pending | — | part 5: `https://` in `spam` |
 | slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK, stop/exit cleanup removes its route, address and resolver and restores configured nameservers; D-073, D-187); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [docs/slopnet/README.md](slopnet/README.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-17 (ELF audit; `analyze` PASS) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS; 2026-12-06 after #95/#96 (D-086): `slopnet-unit` 94 checks PASS (9 new: the directory the writer syncs) and `slopnet-test`'s writer cases alone 16 PASS (2 new: a name without a directory; a failed directory sync is reported with the new file in place), the QEMU stub moved to `/run/stub/resolve` (not run locally; CI); 2026-12-17 issue #138 (D-187): `slopnet-test` 162 checks, `slopnet-unit` 94 checks and `slopnet-fuzz` 24,000 checks PASS, `run-test-slopnet-dhcp` PASS including stopping `dhcp` and restoring the configured nameserver, `run-test-slopnet` PASS, under KVM with kernel 7.3.7-zen1-1-zen | the network images need the booting kernel's modules (D-071); SIGKILL or a crash leaves DHCP lease state behind (D-187) | Stage 10 |
 | slopcc | UNIT-TESTED (preprocessor, parser, semantic analysis, integer, pointer and floating-point code generation, the rest of the ABI, optimiser; assembler, linker and archiver) | `slopcc -E [-P] [-I] [-D] [-U] [-o]`: C17 translation phases 1-4 (trigraphs, splices, all pp-tokens, every directive, macros with `#`/`##`/variadics and hide sets, `#if` in intmax/uintmax with overflow checks, `#include` search and guard detection, `#line`, `_Pragma`), the predefined macros Slopinux's headers use, explicit limits and a 256 MiB arena, `-E` output that reads back as the same tokens (D-095); `slopcc --dump-tree`: the C17 parser (phases 5-7, declarations, declarators, typedef and tag scopes, statements, expressions, initializers, constants and string literals) and the GCC syntax the sources use, the thread features the sources use (`_Thread_local`, `_Atomic`, `__atomic_*`, file-scope `__asm__`, D-200), typed declarations, a syntax tree with resolved names, explicit limits (D-111, [docs/slopcc/README.md](slopcc/README.md) §5); `slopcc -fsyntax-only` and `--dump-types`: semantic analysis — expression types with explicit conversion nodes, exact 128-bit integer constant expressions, SysV/GCC struct, union, bit-field and enum layout, linkage, composite types, tentative definitions, flattened initializers, the constraints of C17 6.5-6.9, functions without a prototype as the C17 text reads and the owner-decided differences from GCC (D-113, docs/slopcc/README.md §9), the types of atomic objects, the `__atomic_*` builtins, the thread pointer and a trap (D-200); `slopcc -S` and `--dump-ir`: code generation for integer and pointer code (14d, D-140, docs/slopcc/README.md §10) — a three-address IR and x86-64 AT&T assembly for GNU `as`, static non-PIE, the SysV calling convention for scalars, bit-fields, structures in memory (`rep movsb`, no `memcpy`), every statement and static initializer, `.note.GNU-stack`, thread-local objects (local-exec) and reads and `=` of atomic integers (D-200); floating point (14e, D-143, docs/slopcc/README.md §13) — `float`/`double` in SSE2, `long double` on the x87, every operator and conversion, the SysV floating calling convention, floating static initializers, the floating builtins, floating constant expressions computed exactly (bit-identical to GCC), `__STDC_NO_COMPLEX__`; the rest of the ABI (14f, D-144, docs/slopcc/README.md §14) — variadic definitions and calls, structures and unions passed and returned by value (System V classification, the hidden result pointer), `__int128` everywhere with inline division and floating conversions, the integer builtins (`clz`, `ctz`, `bswap`, the overflow builtins, `memcpy`, `unreachable`, `va_*`) and the `__asm__` subset of the sources, the `__atomic_*` builtins, the thread pointer, a trap and `__asm__` outside a function (D-200); every real source compiles; `slopas` (14g, D-142, docs/slopcc/README.md §11): GNU `as` AT&T x86-64 subset, with thread-local storage and `lock`ed atomics, to ELF64 objects equal to GNU `as`'s, refusing the rest with `FILE:LINE`; `slopld` and `sloparc` (14h, D-141, docs/slopcc/README.md §12): static linking of the build's objects and archives (seven relocation types with overflow checks, thread-local storage with a `PT_TLS` segment, GNU ld's archive rule, weak and common symbols, `--wrap`, the audit's link map, three page-aligned segments) and deterministic `rcs` archives, everything outside the surveyed build refused by name; the slopcc build of sloplibc (14i, D-145, docs/slopcc/README.md §15): `start.o`, `libsloplibc.a` (default and debug allocator) and libc-test built by slopcc, slopas, sloparc and slopld alone in `build/slop/`, with a `PATH` of `mkdir` and those four only, every recorded command held to six fixed forms and every output reproduced byte for byte by a replay from a copy of the source directories alone (merged, PR #212: CI on `c71a9d34` passed libc-test of both slopcc builds on the host and in QEMU, `slopcc-libc-compare` and `slopcc-libc-repro`); `slopcc -c` running the `slopas` of slopcc's own directory (D-145 choice 2); every other C component and the components' C test programs in the same build, their host suites in the CI job `make slopcc-components-test` (14j, D-149, docs/slopcc/README.md §17, which names what GCC alone builds); trap-on-undefined-behaviour instrumentation (14k, D-150, docs/slopcc/README.md §16) — `UBSAN_FLAGS` accepted, every other sanitizer option refused, GCC's `-fsanitize=undefined` checks for C except `return`, `enum`, `object-size`, `vla-bound`, the `nonnull` attributes and `vptr` (reasons in §16), and `float-cast-overflow`, each failing check a `ud2`; the UBSan builds of sloplibc and every C component in the slopcc build, with their host and QEMU suites (D-150 choices 12-20; implemented, not yet accepted); the SPAM packages `slopcc-bootstrap` and `slopcc`, the second built from source by `spam build` inside Slopinux (14n, D-219, docs/slopcc/README.md §20); basic optimisation (14l, D-151, docs/slopcc/README.md §18) — `-O1`/`-O` (off by default; other levels refused, `--opt-passes` for single transformations): constant folding and propagation, dead-code elimination, register allocation (scalar locals promoted, linear scan over `%r8`–`%r10`, `%rbx`, `%r12`–`%r15`), volatile accesses and 14k's traps kept; atomic and thread-local accesses left as they are; the stage-2 compiler built with `-O1` executes 2.990 times fewer instructions on criterion 12.6's workload and its `.text` is 63.9% smaller (thresholds 2× and 25%: met) | structures aligned to more than 16 bytes by value, the overflow builtins with `__int128` operands, `__asm__` beyond the sources' subset (14f, D-144) — refused as not supported yet; linking through slopcc (`slopld` does it); 14m; a NaN with a payload (`__builtin_nan("1")`, not supported yet, 14e); in 14c: format strings at call sites, `aligned` on typedefs/functions/parameters and `packed`/`aligned` on enums and bit-fields (not supported yet); refused by design (strictness, D-095, docs/slopcc/README.md §5, §9): every pragma but `GCC diagnostic` push, pop and ignored (and `#pragma once`), universal character names and `$` in identifiers (in a `.S` file `$` before a name or number is accepted, D-214), wide/multi-character constants in `#if`, implicit `int`, `_Complex`, VLAs, `[*]`, the GCC laxities of docs/slopcc/README.md §9; not supported yet (no source uses them): `asm goto`, asm labels; `_Atomic(type)`, atomic pointers, operands on a file-scope `__asm__` and every other `__atomic_*` name are refused, and of `_Atomic` only reads, `=` and initialization of integers of at most 8 bytes are accepted (D-200); automatic objects aligned above 16 (14d, D-140) | ok 2026-12-12 (`make -j12 slopcc` in the x86-64 container, ELF audits of `slopcc`, `slopcc-ubsan`, `slopcc-pp-fuzz`, `slopcc-parse-fuzz`, `slopcc-sema-fuzz`; `slopld`, `slopld-ubsan`, `sloparc`, `sloparc-ubsan`, `slopld-fuzz`; the run-test programs built by slopcc pass the ELF audit); `slopas`, `slopas-ubsan` and `slopas-fuzz` 2026-12-19<br>ok 2026-12-13 on `745bfbd4` `make slopcc-libc` (first version of the check) and the QEMU boots of both slopcc builds; `make check` not past `slopas-diff` | local 2026-12-20 in the dev container after the merge of 14f with `main` (14a to 14e, 14g and 14h): `slopld-diff` 79 links, `slopld-test` 848 checks, `sloparc-test` 133 checks, `slopas-diff` 716 inputs the same as GNU `as`, `slopcc-diff` 392 runs, `slopcc-codegen-sources` 392 runs (all compiled), `slopcc-run-test` 31 programs, 490 checks, `slopcc-abi-matrix` 1,595 signatures, all PASS; `slopcc-libc-math` links and crashes under Rosetta like the plain GCC libc-test<br>local 2026-12-20 in the dev container after the merge of 14f with `main` (14a to 14e and 14g): `slopas-diff` 687 inputs the same as GNU `as`, `slopas-test` 6,612 checks, `slopcc-test` 422 checks, `slopcc-sema` 377 runs, `slopcc-sema-test` 852 checks, `slopcc-codegen-test` 583 checks, `slopcc-codegen-sources` 377 runs (all compiled), `slopcc-run-test` 31 programs, 490 checks, `slopcc-abi-matrix` 1,595 signatures, `slopcc-float-consts`, all PASS; `slopcc-libc-math` links and crashes under Rosetta like the plain GCC libc-test<br>local 2026-12-20 in the dev container after the merge of 14g with `main` (14a to 14e): `slopas-test` 6,612 checks, `slopas-diff` 670 inputs the same as GNU `as`, `slopas-fuzz` 10,000 programs and 12,000 inputs, `slopcc-test` 422 checks, `slopcc-sema` 373 runs, `slopcc-codegen-test` 561 checks, `slopcc-codegen-sources` 373 runs (102 compiled, 271 refused by reason, 0 failed), `slopcc-run-test` 22 programs, 352 checks, `slopcc-float-consts`, `slopcc-codegen-fuzz`, all PASS<br>local 2026-12-19 in the dev container on the 14j branch: the suites of its dated entry at the top<br>local 2026-12-19 in the dev container on the 14i branch with the thread library: the suites of the dated entry at the top, all PASS<br>local 2026-12-19 in the dev container on the 14f branch with the thread features (D-200): `slopcc-run-test` 30 programs (475 checks), `slopcc-codegen-test` 369 checks, `slopcc-abi-matrix` 795 signatures, `slopcc-codegen-sources` 362 runs (all compiled), `slopcc-sema-test` 804 checks, `slopcc-codegen-fuzz` 1,500 programs (seed 21), all PASS<br>CI 2026-12-13 on 14k's `195c207e` (run 49100100593): all three jobs passed, `slopcc-ubsan-test` (4,103 checks), `slopcc-ubsan-libc`, the four UBSan QEMU suites of the slopcc build under KVM far inside their deadlines<br>CI 2026-12-13 on 14j's `96bae894` (run 49096622584): all three jobs passed, `slopcc-libc-compare` and `slopcc-libc-repro` with every component, the seven slopcc QEMU suites in `make run-tests`<br>CI 2026-12-13 on `c71a9d34` (run 49093300899): all three jobs passed, `slopas-diff`, `libc-test: PASS (slopcc, slopcc-debug)`, `slopcc-libc-compare` (104 objects), `slopcc-libc-compare-test` (13), `slopcc-libc-repro` among them<br>local 2026-12-13 on the 14i branch after the maintainer's review of `c71a9d34`: `slopcc-libc-compare-test` 16, `slopcc-libc-compare` PASS (160 named objects compared, no new allowance), `slopcc-build-check-test` 52, `slopcc-libc` PASS (296 files hashed and copied), `decisions-check` PASS<br>local 2026-12-13 on the 14i branch with D-145 A and B merged, from a clean build: `slopas-diff` PASS (626 of 626), `slopas-fuzz`, `slopld-diff` (after the stamp-rule fix), `slopld-test`, `sloparc-test`, `slopld-fuzz`, `slopcc-libc`, `slopcc-libc-compare`, `slopcc-build-check-test` 48, `slopcc-libc-compare-test` 13 PASS; `slopcc-libc-test` under `qemu-x86_64` the same as the GCC builds<br>local 2026-12-13 in the dev container on the 14i branch after its review round and the 14f merge: `slopcc-build-check-test` 36 cases (48 since the `--wrap` form), `slopcc-libc` PASS (320 commands, 214 files replayed), `slopcc-libc-repro` PASS, `slopcc-libc-compare-test` 13 cases, `slopcc-libc-compare` PASS (104 objects), libc-test of both slopcc builds under `qemu-x86_64` identical to the GCC builds (the same 7 qemu-user failures); after merging 14g and 14h `slopas-test` 6,004, `slopas-fuzz`, `slopld-test` 621, `sloparc-test` 133, `slopld-diff` 76 links, `slopld-fuzz` 12,000 PASS, `slopas-diff` then FAIL on 2 of 626 inputs (D-145 A, B, since decided)<br>local 2026-12-13 in the dev container on the 14f branch after the review round: `slopcc-run-test` 25 programs (392 checks; also under `qemu-x86_64`), `slopcc-codegen-test` 261 checks, `slopcc-sema-test` 688, `slopcc-abi-matrix` 795 signatures (1,590 calls, 4 builds; also under `qemu-x86_64`), `slopcc-codegen-sources` 320 runs (all compiled), `slopcc-codegen-fuzz` 10,000 programs (seed 14), all PASS<br>local 2026-12-13 in the dev container on the 14h branch after merging the 14c branch with `main` (`b9f53971`): `slopld-test` 621 checks (3 counted SKIPs), `slopld-diff` 73 links, `sloparc-test` 133 checks, `slopld-fuzz` 12,000 inputs, `slopcc-parse` and `slopcc-sema` 320 runs of 283 sources, `decisions-check`, all PASS<br>local 2026-12-13 in the dev container on the 14f branch after merging the 14e branch (`c3b0099d`): `slopcc-run-test` 25 programs (392 checks), `slopcc-codegen-test` 243 checks, `slopcc-abi-matrix` 763 signatures (1,526 calls, 4 builds), `slopcc-codegen-fuzz` 2,000 programs (seed 14), `slopcc-codegen-sources` 320 runs (320 compiled, 0 refused, 0 failed), `slopcc-float-consts` 100 units, `slopcc-test` 340, `slopcc-parse-test` 400, `slopcc-sema-test` 684, all PASS; `slopcc-libc-math` fails under Rosetta like the plain GCC libc-test, its three builds identical under `qemu-x86_64`<br>local 2026-12-13 in the dev container on the 14e branch after its second round and the merge of the 14d branch with `main` (`265eadb1`): `slopcc-float-consts` 100 units (about 112,000 values), `slopcc-run-test` 20 programs (316 checks), `slopcc-codegen-test` 329 checks, `slopcc-codegen-fuzz` 10,000 programs (seed 14; the 2 listed Rosetta-only `-O2` disagreements) and 2,000 (seed 7), `slopcc-codegen-sources` 316 runs (92 compiled, 224 refused, 0 failed), `slopcc-test` 340, `slopcc-parse-test` 400, `slopcc-sema-test` 684, `slopcc-sema` 316 runs, `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; local 2026-12-12 in the dev container on the 14d branch after the merge of the final 14c branch: `slopcc-run-test` 16 programs (247 checks), `slopcc-codegen-test` 405 checks, `slopcc-codegen-fuzz` 10,000 programs (and earlier 50,000 with seed 15), `slopcc-codegen-sources` 314 runs (89 compiled, 225 refused by reason, 0 failed), `slopcc-test` 340, `slopcc-parse-test` 400, `slopcc-sema-test` 672 checks, all PASS (at `0db4e199`, after the merge with `main` through 14c; `analyze.sh` over slopcc PASS at `3f436aa5`)<br>local 2026-12-13 in the dev container on the 14c branch after merging the 14b branch with `main` (`82e46a97`): `slopcc-test` 340 checks, `slopcc-parse-test` 400 checks, `slopcc-parse` 305 runs (60,907 types checked by GCC), `slopcc-sema-test` 672 checks, `slopcc-sema` 305 runs (6,409 items checked by GCC, 194 wrong and 29 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs, all PASS<br>local 2026-12-13 in the `slopinux-dev:latest` container on the 14b branch after merging `main` through the 14a branch: `slopcc-test` 340 checks, `slopcc-diff` 286 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 400 checks, `slopcc-parse` 290 runs (50,715 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, all PASS<br>local 2026-12-12 in the `slopinux-dev:latest` container on the 14b branch after its `for` static-assertion fix and the second merge of the updated 14a branch: `slopcc-test` 340 checks, `slopcc-diff` 272 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 398 checks, `slopcc-parse` 276 runs (48,620 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, all PASS; local 2026-12-12 in the dev container on the 14c branch after its third review round and the merge of the final 14b branch (`738e4bd0`): `slopcc-test` 340 checks, `slopcc-diff` 287 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 398 checks, `slopcc-parse` 291 runs (58,769 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, `slopcc-sema-test` 658 checks, `slopcc-sema` 291 runs (6,139 items checked by GCC, 190 wrong and 29 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; local 2026-12-12 in the dev container on the 14c branch after the merge of the earlier 14b head and the `for` static-assertion and floating-range fixes: `slopcc-test` 330 checks, `slopcc-diff` 287 runs, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 398 checks, `slopcc-parse` 291 runs (58,728 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, `slopcc-sema-test` 618 checks, `slopcc-sema` 291 runs (6,138 items checked by GCC, 183 wrong and 25 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; local 2026-12-12 in the dev container after 14c's second review round: `slopcc-sema-test` 590 checks, `slopcc-sema` 281 runs (5,964 items checked by GCC, 178 wrong and 22 valid programs), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, `slopcc-parse-fuzz` 12,000 inputs, all PASS; local 2026-12-07 in the dev container after the owner's answers: `slopcc-test` 306 checks, `slopcc-diff` 266 runs identical to `gcc -E`, `slopcc-fuzz` 12,000 inputs, `slopcc-parse-test` 388 checks, `slopcc-parse` 270 runs (55,628 types checked by GCC), `slopcc-parse-fuzz` 12,000 inputs, `slopcc-sema-test` 546 checks, `slopcc-sema` 270 runs (5,718 items checked by GCC), `slopcc-sema-diff`, `slopcc-sema-fuzz` 12,000 inputs with a GCC check of 2,000, all PASS; CI passed at `a5b3b91` | choices of the 2026-12-12 review rounds await the owners (docs/slopcc/README.md §8), among them the 43 of 14h (D-141; 13 added in its fix round, 7 with thread-local storage, 1 after the maintainer's review): `\?` in `-E` literals where a splice leaves a trigraph (spelled unlike `gcc -E`), a `##` result `__VA_ARGS__` refused and `__VA_ARGS__` in `#error` text not diagnosed (D-095), a `for` static assertion kept as `N_STATIC_ASSERT` (D-111), a conditional operator in an address constant refused (`static int *p = 1 ? a : 0;`, GCC accepts), and whether `_Generic(1, int: (void *)0)` is a null pointer constant (slopcc: no, GCC: yes) (D-113); the 25 choices of 14d (D-140); the choices of 14e (D-143), among them the owners' open point that floating constants out of range (`1e400`, `1e39f`) are accepted as infinities; the 41 choices of 14g (D-142); the 28 choices of 14f (D-144, eight added in the review round, six for the thread features); the choices of 14i (D-145; six added or rewritten after its review; choice 2 decided by the owners on 2026-12-19, seven details of `slopcc -c` open); its questions A and B were decided by the owners on 2026-12-13; the choices of 14j and its open questions (D-149); the choices of 14k (D-150); the choices of 14l (D-151); the choices of 14m (D-152); the 13 choices of 14n (D-219) | 14m's acceptance (stage 2 passing every slopcc test) and 14n's; a key holder publishes 14n's packages (docs/spam/LIVE-REPO.md) |
-| slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
-| getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), complete terminal baseline reset before every prompt (`reset_terminal`, `TCOON` and IXON-off `TCSANOW` under N_TTY before `TCSAFLUSH`, D-195), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, expired/inactive refusal after a correct password via the shared rule (D-170), root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, the rest of the password-aging policy (#116), independent review | ok 2026-12-05 (ELF audits; getty and login re-audited 2026-12-17) | `slopuser-auth-test` 77 checks (including Ctrl-S with and without N_NULL, CR and CRLF regressions, 13 aging-rule boundary cases and the 14 login `PATH` checks, D-093); `run-test-login-termios` 37 QEMU checks (2026-12-19, issue #135: Ctrl-S, Ctrl-C at `Password:`, ECHO, `no-icrnl`, `verase-a`, `iuclc`, `tcooff`, complete baseline after all fields changed, `no-cread`, clean poweroff; before the fix 11 of 19 failed); `run-test-login` 51 QEMU checks (2026-12-17, 2026-12-16, 2026-12-05: unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats them with the UBSan login/passwd/shell (2026-12-17 PASS 51; it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see the top of this file); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot; `run-test-vga` 11 checks on the dual-console image (2026-12-10): serial root login, VGA tty1 prompt in `/dev/vcs1`, alice login and command on tty1 through QMP keys, screenshot, clean poweroff (D-123/D-124) | test accounts/salts are public test data; no `su`, PAM or session accounting; a Ctrl-S blocking the previous session from exiting or a leftover tty descriptor (#117) is outside this reset | Stage 7; independent review |
-| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, expired/inactive refusal after old-password verification (D-170), safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification after a successful write, no external commands (D-048, D-057); every password read before the lock, account and stored hash re-checked under it, 10 s waiter limit, two-second delay after a wrong old password, stale temporary files removed by the next edit, passwords and hashes wiped (D-082, D-083); installed 4755 in the Stage 6 #9 ext4 image | the caller can stop it while it holds the lock, blocking other account edits (not logins) until it is continued or killed (D-083 residual); no per-account failure counter; no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, expired/inactive accounts (wrong old password stays authentication failure with no state leak, correct old password refused with the exact reason and unchanged hash/mode/no temporary file, root can still reset), symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures, no lock while prompting, lock wait limit, stored hash re-checked under the lock, the 2 s delay, a stopped lock holder; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change and assert root:root 0600 shadow afterwards (`run-test-login-ubsan` booted the normal image until 2026-12-06, D-056 correction); `run-test-stage6-system` has bob change his own password on ext4 and asserts the same | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); attributed partial independent review D-059; a full review is required before calling it production-ready (D-048) | Stage 7 for the residuals |
+| slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); successful `slopuser passwd` resets the target `/etc/.slopuser.attempts` record and malformed attempt state refuses the change (D-194); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, attempt-record reset and malformed-state refusal, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
+| getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), complete terminal baseline reset before every prompt (`reset_terminal`, `TCOON` and IXON-off `TCSANOW` under N_TTY before `TCSAFLUSH`, D-195), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, expired/inactive refusal after a correct password via the shared rule (D-170), root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, the rest of the password-aging policy (#116), independent review | ok 2026-12-05 (ELF audits; getty and login re-audited 2026-12-17) | `slopuser-auth-test` 158 checks (including the D-194 attempt policy, Ctrl-S with and without N_NULL, CR and CRLF regressions, 13 aging-rule boundary cases and the 14 login `PATH` checks, D-093); `run-test-login-termios` 37 QEMU checks (2026-12-19, issue #135: Ctrl-S, Ctrl-C at `Password:`, ECHO, `no-icrnl`, `verase-a`, `iuclc`, `tcooff`, complete baseline after all fields changed, `no-cread`, clean poweroff; before the fix 11 of 19 failed); `run-test-login` 74 QEMU checks including the D-194 console exemption (2026-12-17, 2026-12-16, 2026-12-05: unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats them with the UBSan login/passwd/shell (2026-12-17 PASS 51; it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see the top of this file); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot; `run-test-vga` 11 checks on the dual-console image (2026-12-10): serial root login, VGA tty1 prompt in `/dev/vcs1`, alice login and command on tty1 through QMP keys, screenshot, clean poweroff (D-123/D-124) | test accounts/salts are public test data; no `su`, PAM or session accounting; a Ctrl-S blocking the previous session from exiting or a leftover tty descriptor (#117) is outside this reset | Stage 7; independent review |
+| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, expired/inactive refusal after old-password verification (D-170), safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification after a successful write, no external commands (D-048, D-057); every password read before the lock, account and stored hash re-checked under it, 10 s waiter limit, two-second delay after a wrong old password (friction, not the limit), shared per-account failure policy with cooldown reset on successful authentication/password change and 15-minute expiry (D-194), stale temporary files removed by the next edit, passwords and hashes wiped (D-082, D-083); installed 4755 in the Stage 6 #9 ext4 image | root can still stop a transaction (D-196); no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, expired/inactive accounts (wrong old password stays authentication failure with no state leak, correct old password refused with the exact reason and unchanged hash/mode/no temporary file, root can still reset), symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures, no lock while prompting, lock wait limit, stored hash re-checked under the lock, the 2 s delay, blocked changed-hash and attempt-reset diagnostics, six parallel wrong attempts bounded to one recorded failure after count 4, cooldown bypass refusal, 30/60 s expiry, 15-minute reset, success/root reset, and symlink/malformed/mode/hard-link/oversize/lock/root-state tampering; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change and assert root:root 0600 shadow afterwards (`run-test-login-ubsan` booted the normal image until 2026-12-06, D-056 correction); `run-test-stage6-system` has bob change his own password on ext4 and asserts the same | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); attributed partial independent review D-059; a full review is required before calling it production-ready (D-048) | Stage 7 for the residuals |
 
 "Builds" and "Tests" give the result of the last real run with its date, e.g.
 `ok 2026-12-03` or `FAIL 2026-12-03 (see build/reports/…)`, never a guess.
@@ -7465,10 +7843,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
-- **A generated program that runs out of time stops `slopcc-codegen-fuzz` with a Python
-  error (14f's layer, found 2026-12-20):** `build_unit` in `tests/slopcc/codegen_fuzz.py`
-  returns two values there, its caller takes three. The suite still fails, but does not name
-  the program. Reported, not changed.
 - **`make check` takes 83 minutes on the 14l branch (CI, `6857a2b1`, 2026-12-13):**
   11:28:18 to 12:51:49 UTC (the root job 62 minutes), against 43 minutes on 14i and 14j
   and 62 on 14k. 14l adds two stage-2 builds, eleven slopcc suites again with `-O1`, a
@@ -7663,9 +8037,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   old-password guesses against one's own account; some password buffers are not zeroed;
   a shadow line longer than the 1 KiB replacement buffer cannot be edited but fails
   safely). Since #70/#71 (D-082, D-083) no prompt holds the lock and the buffers are
-  wiped; the 1 KiB limit stands, and there is still no per-account failure counter:
-  the two-second delay after a wrong old password is friction, not a limit (parallel
-  runs are not slowed, and a right guess is visible as soon as PBKDF2 ends). The host suite runs `passwd` from a scratch root with simulated IDs and
+  wiped; the 1 KiB limit stands. Since #118 (D-194) non-root `passwd` enforces the
+  bounded per-account policy in `/etc/.slopuser.attempts` (root:root 0600, validated,
+  atomic writes, short `flock` updates, one per-account pending verification lock
+  during PBKDF2): five failures impose 30/60/120/240/300 s cooldowns, reset by
+  successful authentication/password change or after 15 minutes, never permanently
+  locking the account. The fixed two-second delay remains friction, not the guessing
+  limit. Tampered or malformed attempt state fails closed until root removes it (for
+  example from `slop.rescue`); cooldowns use wall-clock timestamps, so root clock
+  changes can shorten them. The host suite runs `passwd` from a scratch root with simulated IDs and
   injected privilege-drop failures, including a UBSan-trap test build; the QEMU login
   image exercises the real 4755 setuid path and password change, but the successful
   post-write drop itself is only observed indirectly (the process exits). The test build
@@ -7675,8 +8055,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   poweroff; the Stage 6 #9 ext4 image and the two-boot suite now exercise the same
   getty/login path on a persistent root. Both images use public test salts
   (`config/slop/login-overlay`, `config/slop/stage6-overlay`). Login journals failures
-  only; there is no successful-session accounting, attempt counter, account-expiry
-  check, `su`, PAM or password-quality policy.
+  only; there is no successful-session accounting, `su`, PAM or password-quality policy;
+  the shared attempt policy is D-194.
 - `sloplogd` accepts at most four concurrent root-only ingest clients (PID 1, login and
   two spare slots), and counts and logs a refused fifth connection (D-053). The socket is
   protected only by its 0600 mode and the root-owned `/run/slop` directory. A `/var` or
@@ -7688,17 +8068,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   through an intent record and finished by the next locked edit (D-083, replacing
   D-051's rollback); if root deletes the staged files of a pending change by hand, the
   next edit takes them for published (`slopuser check` lists them first).
-- **`passwd` stopped while it holds the account lock (D-083 residual, accepted after
-  the PR #90 review removed the "shield"):** the caller may signal its own setuid
-  `passwd`, so it can SIGSTOP it during the short locked write. The `flock` stays held
-  while it is stopped; every other account edit (`passwd` of any user, every locking
-  `slopuser` command, `slopuser check`) gives up after 10 s and writes nothing; logins
-  and other readers are not affected. The caller or root ends it with SIGCONT (the
-  change completes) or SIGKILL (the kernel drops the lock; the old hash stays and the
-  next edit removes the staged file). A user who knows their own password can repeat
-  this to block account edits until root kills the stopped process; it grants no
-  privilege and corrupts nothing. Tested on the host with the test build stopping
-  itself; not closed with privilege changes.
+- D-196 protects the account lock from caller signals. Root can still stop a
+  holder, in which case every waiting edit times out after 10 seconds until root
+  continues or kills the process. Readers and console login do not need this lock.
+- Root can also stop `passwd` while it holds the shared attempt lock (all
+  accounts) or the pending verification lock (one hash slot). Waiters fail
+  closed after 10 s. D-196 protects both from the caller.
 - **`slop.rescue` (D-077):** a kernel command-line word gives a root shell on the
   console without credentials. It adds nothing for someone who can already edit the
   kernel command line (`init=/bin/slopsh`), but protecting the boot loader and the
@@ -8015,11 +8390,11 @@ audit intact.
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
 6. A full independent review before `passwd` is called production-ready (D-048,
-   D-059). The D-057 residuals are hardened on `main` (#70, #71; D-082, D-083); the
-   review should look at what remains: the stopped-lock-holder
-   residual and the delay that is not a guessing limit (D-083), the `slop.rescue` boot
-   (D-077) and the refused shadow modes (D-076). Still open there: a per-account
-   failure counter for `passwd`.
+   D-059). The D-057 residuals are hardened on `main` (#70, #71; D-082, D-083);
+   #118 (D-194) adds the per-account policy for non-root `passwd`
+   (fixed delay remains friction). The review should still look at the D-196 signal
+   protection, attempt state fail-closed/wall-clock limits, the `slop.rescue` boot
+   (D-077) and the refused shadow modes (D-076).
 7. Record a kernel config once a project-built kernel is approved (D-010).
 8. CI (D-085): Actions is enabled and has passed on `Slopinux/slopinux`; the owners
    can make the `make check` and `make run-tests` jobs required checks for merging;

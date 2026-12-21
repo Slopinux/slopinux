@@ -1,4 +1,5 @@
 """Stage 6 serial-console journal checks."""
+import re
 import time
 
 
@@ -30,6 +31,12 @@ def send_record(console, unit, marker):
 
 
 def read_record(console, unit, marker):
-    console.seen = len(console.output)
+    start = console.seen = len(console.output)
     console.type(b"/bin/sloplog -u " + unit + b" -n 5\n")
-    return console.wait_for_any((marker, b"slopsh$ "), 30) == marker
+    # A history suggestion can echo the marker *after* the query starts.
+    # Require sloplog's service[pid]: message, leaving the prompt to boot().
+    suffix = b"]: " + marker + b"\r\n"
+    if console.wait_for_any((suffix, b"slopsh$ "), 30) != suffix:
+        return False
+    entry = rb" " + re.escape(unit) + rb"\[\d+" + re.escape(suffix) + rb"\Z"
+    return re.search(entry, console.output[start:console.seen]) is not None

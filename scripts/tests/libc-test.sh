@@ -263,11 +263,14 @@ run_suite() {
 }
 
 # LIBC_TEST_SUITES, when set, names other builds as TAG=PATH words and only those run
-# (make slopcc-libc-test: the slopcc build of Stage 8 #14i, D-145).
-if [ -n "${LIBC_TEST_SUITES:-}" ]; then
+# (make slopcc-libc-test: the slopcc build of Stage 8 #14i, D-145); it must name at
+# least one suite, while unset keeps the default builds.
+if [ "${LIBC_TEST_SUITES+x}" = x ]; then
     binaries=""
     builds=""
-    for pair in $LIBC_TEST_SUITES; do
+    entries=0
+    for pair in ${LIBC_TEST_SUITES:-}; do
+        entries=$((entries + 1))
         case "$pair" in
             ?*=?*) ;;
             *)
@@ -279,6 +282,9 @@ if [ -n "${LIBC_TEST_SUITES:-}" ]; then
         binaries="$binaries${binaries:+, }${pair#*=}"
         builds="$builds${builds:+, }${pair%%=*}"
     done
+    if [ "$entries" -eq 0 ]; then
+        fail "LIBC_TEST_SUITES is set but names no TAG=PATH suites"
+    fi
 else
     run_suite "$BIN" normal
     run_suite "$BIN_DEBUG" debug
