@@ -13,6 +13,15 @@ and libc comparison fixtures (50). KVM passed the password lock suite (226),
 Stage 6 crash and system suites (93 and 54), and both package banner boots.
 Full `make check` and `make run-tests` are left to integration CI.
 
+**CI #432, issue #440 (2026-12-21).** The slopcc job spanned UTC midnight;
+the artifact shows an inactivity refusal for Alice. In `passwd-test` a
+test-only day now controls both shadow checks and writes. The new fixture
+failed against the old binary (day 20808 instead of 20000, renewal refused).
+It checks refusal without mutation on day 20001 and renewal on day 20000.
+PASS: GCC normal and UBSan passwd suites, auth including hook audit (0 skips),
+KVM console login (74), decisions-check. Slopcc suites started separately;
+full check and run-tests left to CI.
+
 **Review #423:** compare one sequence of memory operations, traps and fences
 per retained block, allowing only loads to disappear. All three reorderings
 were missed before the fix. All 24 self-tests and 1,404 optimisation checks passed.

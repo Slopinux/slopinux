@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "aging.h"
 #include "auth.h"
 #include "slopcrypto.h"
 
@@ -85,7 +86,7 @@ const char *auth_account_disabled(const struct spwd *sp)
 
     if (sp == NULL)
         return "missing shadow entry";
-    now = time(NULL);
+    now = aging_time();
     if (now == (time_t)-1)
         return "cannot read the clock";
     today = (long)(now / 86400);
