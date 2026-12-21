@@ -1332,6 +1332,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   640 pixels with a script grant, window limits, menu input and slot reuse.
   Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
   soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
+  Resize after a coloured `CSI 1 K` or `CSI 1 J` and after replacing an
+  automatic wrap with an explicit newline.
   Font checks distinguish each visible Latin-1 cell from the fallback and
   measure box joins, stroke widths, shading density and clipped blocks.
   Feed decomposed accents across PTY reads and resizes, including when
@@ -1371,6 +1373,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   in column 29, `Ł2` wraps, and maximising rejoins `éŁ2`. Send Shift+right Alt+L and
   check the shell echoes `Ł` in its output. Check that the top stroke of
   `┌─┐` is continuous across both character boundaries in the framebuffer.
+  In canonical mode, type `ł`, Backspace, `7`, Enter and Ctrl-D into `cat`
+  and verify via the serial console that the file contains exactly `7\n`.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
   G6 runs `slopui` from Slopsh against the partially covered counter and

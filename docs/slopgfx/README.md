@@ -142,7 +142,8 @@ separate PTYs. Use left Alt-Tab to switch between them.
 - Hold right Alt (AltGr) with
   `a c e l n o s x z` for `ą ć ę ł ń ó ś ź ż`. Add Shift for capitals.
   For example, type `echo Łódź` and press Enter. Left Alt remains reserved
-  for desktop shortcuts.
+  for desktop shortcuts. Backspace removes a complete Polish letter in
+  canonical input mode (for example, when typing into `cat`).
 - Wrapping, tab stops, line and screen erase, cursor
   movement, visibility and 16 colours. This is a subset of ANSI terminal
   behaviour for Slopsh, not a full xterm. No clipboard or mouse reporting.
