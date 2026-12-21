@@ -150,6 +150,13 @@ default output. Both new path checks in `test_run_selftest.py` failed before
 the fix and passed afterwards. `slopcc-codegen-test` passed 691 checks each
 with relative and absolute `BUILD` and with `-O1` and both paths relative.
 
+**CI #433, journal flood fixture (2026-12-21).** A fast reader reproduced
+both failures: the helper exited 1 without a loss note, sending zero quiet
+records in flood-first order. Limiting pressure flushes to one byte during
+enqueue in the test helper alone keeps the queue under pressure. Host PASS:
+`logfwd-test-run` (12), `sloplog-test` and `sloplog-test-ubsan` (82 each),
+`decisions-check`. Full suites left to CI.
+
 **Integration of six approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-407-422` combines #407, #410, #412, #413, #415
 and #422 on main at ddb98053. Conflicts were confined to this file.

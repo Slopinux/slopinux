@@ -93,7 +93,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   oneshot exceeds its share of PID 1's 64 KiB journal queue. `sloplog-test`
   sends a uid-1000 flood before and after 80 quiet root records through the
   forwarder, requiring all 80 in the journal and a loss note naming the noisy
-  service in either order; it also sends a single service's >16 KiB burst
+  service in either order. The flood fixture limits each pressure flush to
+  one byte during enqueue, then restores normal sends. `logfwd-test` checks
+  both orders with a fast reader too. `sloplog-test` also sends a single service's >16 KiB burst
   through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
   with a live daemon, requiring every line and no loss note. `logfwd-test` also
   checks one bounded connection attempt for an offline burst and one retry on an
