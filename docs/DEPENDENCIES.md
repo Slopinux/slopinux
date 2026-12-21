@@ -38,7 +38,7 @@ The optional `rust` SPAM package contains upstream `std`, `rustc`, the
 target sysroot and necessary toolchain components under D-167 (R6, D-169).
 Rust 1.96.0 is the documented minimum, while the verified R5/R6 opt-in builds
 use the installed host Rust 1.100.1 and matching source archives. The R6
-acceptance package is built only under `build/r6/` with a deterministic test
+acceptance package is built only under `build/rust-native-toolchain/` with a deterministic test
 signing key and is not a distributed release or a default-image input.
 
 The pinned R5 archive supplies `hashbrown`, `cfg_if`, `rustc_demangle`,
@@ -59,7 +59,7 @@ The opt-in R6 build additionally uses, only when `make rust-native-package` or
 
 | Name | Version / digest | Purpose | Permitted | Verified |
 |---|---|---|---|---|
-| `rustc` source archive | `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad` | Full upstream Rust compiler/std/vendor source tree including Cranelift 0.135.0; extracted only under `build/r6/src` by `rust-port/compiler.py`, never vendored. Licences: Rust project MIT OR Apache-2.0, Cranelift Apache-2.0 WITH LLVM-exception; vendored crate licence files are in the archive (D-169) | yes for D-167/D-169 opt-in package development; production licence review still required before publication | yes 2026-12-15 (`rust-port/compiler.py` hash-checked extraction; `run-test-rust-native` PASS) |
+| `rustc` source archive | `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad` | Full upstream Rust compiler/std/vendor source tree including Cranelift 0.135.0; extracted only under `build/rust-native-toolchain/src` by `rust-port/compiler.py`, never vendored. Licences: Rust project MIT OR Apache-2.0, Cranelift Apache-2.0 WITH LLVM-exception; vendored crate licence files are in the archive (D-169) | yes for D-167/D-169 opt-in package development; production licence review still required before publication | yes 2026-12-15 (`rust-port/compiler.py` hash-checked extraction; `run-test-rust-native` PASS) |
 | host `rustc`, `cargo` and `rustdoc` | 1.100.1 (Arch Rust package) | Bootstrap the R6 compiler and build the target sysroot/package; not placed in an image | yes, build-time only | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
 | GNU `strip` (binutils) | 2.47 | Strip symbol tables from the packaged `rustc`/`rust-slopld` ELF executables after audit | yes, build-time only; binutils already required | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
 

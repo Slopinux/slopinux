@@ -1201,7 +1201,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
   Rust cases, check 7 and rejection of inputs under `build/rust-port/` and
-  `build/r6/` (ARCHITECTURE.md §4.1).
+  `build/rust-native-toolchain/`, including the distinction between old R6
+  inputs and ordinary `build/r6/obj` files (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
   case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
@@ -1973,9 +1974,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   official source under `build/rust-port/`, injects the `rust-port` adapters,
   builds the 13 target archives, compiles `tests/rust/optional-std.rs` with
   `rust-port/platform.c`, `tests/rust/optional-init.c`, sloplibc `start.o` and
-  `libsloplibc.a`, and checks the exact 24-input link map plus the normal ELF
+  `libsloplibc.a`, and checks the link map against the expected inputs plus the normal ELF
   audit (7/7) with `--rust-std-guest`. The base audit rejects any input under
-  `build/rust-port/` and `build/r6/`; `--rust-std-guest` lifts that rejection
+  `build/rust-port/` and `build/rust-native-toolchain/`; `--rust-std-guest` lifts that rejection
   only for a binary resolving to `rust-port/guest`. `make run-test-rust-std`
   then boots a dedicated initramfs where
   the wrapper creates `/dev/null`, brings up loopback, runs the Rust `std`
@@ -1989,7 +1990,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   deadline; signals during `Command::output()` must not lose the pipe read
   (EINTR is retried); and a failed `ReadDir` must close once and return `None`
   on later calls (the guest link wraps `slop_std_next_dirent` and
-  `slop_std_closedir` in the test fixture for the fault injection). Expected:
+  `slop_std_closedir` in the test fixture for the fault injection). #286 checks
+  `ReadDir: Send + Sync`, four Linux error kinds, 1025-element reads and writes,
+  failed exec after closing standard descriptors and large simultaneous stdout
+  and stderr. The guest wraps `read` and `slop_std_spawn` to inject EIO and
+  count threads. `waitpid` must report ECHILD after capture errors. Expected:
   `rust-std: PASS`. The base build and images never invoke or link this test.
   `tests/rust/optional-init.c` has a local `-Wanalyzer-fd-leak` suppression for
   the intentional redirected child standard descriptors; both C files pass
@@ -2003,19 +2008,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   TLS symbol offsets and TPOFF32/64 data values, and the 16-byte TLSGD here-relaxed
   value. The synthetic package policy suite has one bad fixture per rule
   (PT_INTERP, PT_DYNAMIC, symlink, undefined symbol, host string and a missing
-  required file), each checked for its exact error code. No guest needed.
+  required file), each checked for its exact error code. #286 adds W+X,
+  REL/CREL, common/weak conflicts, non-regular outputs, verbatim `-l:`,
+  both strip modes and native objects added to or substituted in an `.rlib`.
+  A simulated `rustc -vV` change must invalidate both bootstrap caches.
+  No guest needed.
 - `make rust-native-package` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-167/D-169) — requires the local
   `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
   host Rust 1.100.1. `rust-port/compiler.py` extracts and patches the official
-  source under `build/r6/src`, builds the static-Cranelift native `rustc`,
+  source under `build/rust-native-toolchain/src`, builds the static-Cranelift native `rustc`,
   populates the public target `std` sysroot, builds the original
   `rust-port/rust-slopld.rs`, audits both link maps and unstripped
   executables, strips the two executables, gzip-compresses the
   standalone `.rmeta` files, runs `scripts/rust-package-audit.py` on the exact
   payload (static ELF checks, native objects, rlib archives, compressed
   metadata and the 256 MiB unpacked limit) and signs
-  `build/r6/rust-1.100.1-x86_64.slpkg` with the deterministic test-only key.
+  `build/rust-native-toolchain/rust-1.100.1-x86_64.slpkg` with the deterministic test-only key.
   Nothing is vendored or placed in a default image.
 - `make run-test-rust-native` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-169) — builds the package and initramfs, then boots
