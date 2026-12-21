@@ -859,7 +859,7 @@ fn filter_script(fd: i32) {
     ];
     let mut code = [ALLOW; HEAD.len() + 2 * BLOCK.len() + 1];
     code[..HEAD.len()].copy_from_slice(HEAD);
-    for (pair, nr) in code[HEAD.len()..].chunks_exact_mut(2).zip(BLOCK) {
+    for (pair, nr) in code[HEAD.len()..].as_chunks_mut::<2>().0.iter_mut().zip(BLOCK) {
         pair[0] = op(0x15, 0, 1, *nr);
         pair[1] = DENY;
     }
