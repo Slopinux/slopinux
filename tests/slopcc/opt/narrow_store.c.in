@@ -1,0 +1,50 @@
+/* A constant the folder computes, stored into a narrow object: the instruction carries
+ * the stored bytes (300 stored into a char is 44), an immediate the assembler takes
+ * for the operand size. GNU as would also take $300 for movb, with a warning, but
+ * slopas rejects it, so every build here is also assembled by slopas. */
+//! asm f -O1 has movb\s+\$44, \(
+//! asm f -O1 has movb\s+\$24, 1\(
+//! asm f -O1 has movw\s+\$4763, \(
+//! asm f -O1 has movb\s+\$255, 2\(
+//! asm f -O1 has movw\s+\$65535, 2\(
+//! asm g -O1 has movb\s+\$137, \(
+//! asm g -O1 has movw\s+\$39031, 2\(
+unsigned char buf[4];
+unsigned short hw[2];
+
+void f(void)
+{
+    int x = 299;
+    int y = -1000;
+
+    buf[0] = x + 1;
+    buf[1] = y;
+    hw[0] = 70000 + x;
+    buf[2] = x - 300;
+    hw[1] = y + 999;
+    buf[3] = 0;
+}
+
+void g(signed char *p, short *q)
+{
+    long big = 0x123456789;
+
+    p[0] = big;
+    p[1] = -big;
+    q[0] = big + 7;
+    q[1] = -big;
+}
+
+int main(void)
+{
+    signed char c[2];
+    short s[2];
+
+    f();
+    if (buf[0] != 44 || buf[1] != 24 || hw[0] != 4763 || buf[2] != 255 || hw[1] != 65535)
+        return 1;
+    g(c, s);
+    if (c[0] != (signed char)0x89 || c[1] != 0x77 || s[0] != 0x6790 || s[1] != -0x6789)
+        return 2;
+    return buf[3];
+}

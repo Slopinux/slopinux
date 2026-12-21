@@ -30,7 +30,7 @@ int open(const char *path, int flags, ...)
 int fcntl(int fd, int cmd, ...)
 {
     va_list ap;
-    int arg = 0;
+    long arg = 0;
     long ret;
 
     switch (cmd) {
@@ -47,11 +47,22 @@ int fcntl(int fd, int cmd, ...)
         arg = va_arg(ap, int);
         va_end(ap);
         break;
+    case F_GETLK:
+    case F_SETLK:
+    case F_SETLKW: {
+        struct flock *lock;
+
+        va_start(ap, cmd);
+        lock = va_arg(ap, struct flock *);
+        va_end(ap);
+        arg = (long)(void *)lock;
+        break;
+    }
     default:
         errno = EINVAL;
         return -1;
     }
-    ret = slop_syscall3(SLOP_SYS_fcntl, (long)fd, (long)cmd, (long)arg);
+    ret = slop_syscall3(SLOP_SYS_fcntl, (long)fd, (long)cmd, arg);
     if (slop_syscall_failed(ret)) {
         errno = (int)-ret;
         return -1;

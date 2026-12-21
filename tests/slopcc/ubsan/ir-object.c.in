@@ -1,0 +1,9 @@
+/* members of elements of declared arrays: inside the object, so no wrap-around test of
+ * the member's offset; a constant index keeps the object's own addressing (a symbol or
+ * a frame slot); through a pointer the member's offset is still tested */
+struct pair { int a, b; };
+static struct pair t[4];
+int konst(void) { return t[1].b; }
+int var(int i) { return t[i].b; }
+int local(int i) { struct pair l[2] = {{0, 0}, {0, 0}}; return l[i].b + l[1].a; }
+int ptr(struct pair *p, int i) { return p[i].b; }

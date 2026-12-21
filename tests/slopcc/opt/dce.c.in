@@ -1,0 +1,23 @@
+/* Dead-code elimination: the branch on sizeof is decided by the front end, so the else
+ * part is unreachable and dce alone removes it; t and u are computed into promoted
+ * vregs and never used, so with register allocation dce removes their multiplication
+ * and their division by the constant 7 (which cannot trap). */
+//! golden: -O0
+//! golden: -O1 --opt-passes=dce
+//! golden: -O1 --opt-passes=regalloc
+//! golden: -O1 --opt-passes=dce,regalloc
+//! asm dead -O1 lacks imul|idiv
+//! asm dead -O1 --opt-passes=regalloc has \timull\t
+int dead(int a, int b)
+{
+    int t = a * b;
+    int u = a / 7;
+    if (sizeof(long) == 8)
+        return a + b;
+    return t + u;
+}
+
+int main(void)
+{
+    return dead(3, 4) == 7 ? 0 : 1;
+}
