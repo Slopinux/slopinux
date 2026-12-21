@@ -324,13 +324,32 @@ script = "./build.sh"
     saved.unlink()
     p.cval(state, "install", "paired")
     p.cval(state, "verify", "paired")
+    clean = ["repo", "clean", directory, "--root-sha256", digest]
+    assert not p.value(*clean)["deleted"] and stored.exists()
     p.value("repo", "unpublish", directory, "paired@1.0.0", "--reason", "withdrawn",
             "--root-sha256", digest, "--expires", f"targets={p.far}", "--signing-key", p.key("targets"), status=1)
+    assert p.error(*clean)["code"] == "pending" and stored.exists()
     assert p.value(*sign)["committed"]
     assert made["sha256"] not in (directory / "metadata/targets/3.json").read_text()
     assert stored.read_bytes() == archive.read_bytes()
     p.cval(state, "update")
     assert p.cerr(state, *fetch) and not list(out.iterdir())
+    history = directory / "metadata/targets/2.json"
+    original = history.read_bytes()
+    history.write_bytes(original[:-4])
+    unrelated = stored.with_name("a" * 64 + ".slrecipe")
+    unrelated.write_bytes(b"untracked")
+    assert ref["url"] not in p.value(*clean)["deleted"] and stored.exists()
+    history.write_bytes(original)
+    stored.unlink()
+    stored.symlink_to(archive)
+    assert ref["url"] in p.value(*clean)["left"] and stored.is_symlink()
+    stored.unlink()
+    stored.write_bytes(b"damaged")
+    assert ref["url"] in p.value(*clean)["left"] and stored.read_bytes() == b"damaged"
+    stored.write_bytes(archive.read_bytes())
+    assert p.value(*clean)["deleted"] == [ref["url"]] and not stored.exists()
+    assert not p.value(*clean)["deleted"] and unrelated.read_bytes() == b"untracked"
     later = p.base / "later"
     root = p.create(later)
     p.publish(later, root, [binary])

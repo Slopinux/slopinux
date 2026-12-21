@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM withdrawn recipes (2026-12-21, D-130/D-139, stacked on #438).**
+`repo clean` matches signed historical pairs to signed binary removals.
+Missing or unverifiable history leaves recipes on disk. Local PASS: QEMU
+publisher 46, repository 61, core 218, build 72; unit 7,538 checks.
+
 **SPAM cache cleanup (2026-12-21, D-138, stacked on #437).** `cache clean`
 checks both caches first, locking the build cache independently of the work
 area. `spam-build-run` passed 2,496 checks including contention and link refusal.

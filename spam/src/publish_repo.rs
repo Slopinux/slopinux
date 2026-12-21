@@ -54,7 +54,7 @@ use crate::{
     store::Hook,
 };
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     format,
     string::{String, ToString},
     vec::Vec,
@@ -1224,12 +1224,68 @@ pub fn deletable(targets: &Targets) -> Vec<[u8; 32]> {
 pub struct Cleaned {
     pub repository: String,
     pub directory: String,
-    /// Archive files deleted (`packages/<SHA-256>.slpkg`).
+    /// Archive files deleted under packages/ and recipes/.
     pub deleted: Vec<String>,
-    /// Entries at a removed archive's name that are not regular files: left alone.
+    /// Unsafe entries or recipes whose bytes could not be confirmed.
     pub left: Vec<String>,
     /// Leftovers of interrupted runs removed when the directory was opened.
     pub removed: Vec<String>,
+}
+
+// Removal records identify binaries only. Recover the exact recipe digest
+// from an older targets document signed under the *current* targets policy.
+// Never infer withdrawal from the absence of a digest in current metadata.
+fn withdrawn_recipes(repo: &Opened, base: &Base, dir: &Fd) -> Result<BTreeSet<[u8; 32]>> {
+    let current = &base.targets.doc;
+    let mut found = BTreeSet::new();
+    if current.removed.is_empty() {
+        return Ok(found);
+    }
+    let mut candidates = BTreeSet::new();
+    for leaf in dir.children("recipes")? {
+        if let Some(hash) = leaf.strip_suffix(".slrecipe").and_then(repo_config::digest) {
+            candidates.insert(hash);
+        }
+    }
+    for r in &current.recipes { candidates.remove(&r.sha256); }
+    for p in &current.packages { candidates.remove(&p.sha256); }
+    if !current.unread.is_empty() {
+        candidates.retain(|d| {
+            let digest = hex(d);
+            !current.unread.iter().any(|u| u.mentions(&digest))
+        });
+    }
+    if candidates.is_empty() { return Ok(found); }
+    let Some(history) = repo.sub(&["metadata", "targets"], false)? else { return Ok(found) };
+    let mut versions: Vec<u64> = history.children("metadata/targets")?.iter()
+        .filter_map(|s| s.strip_suffix(".json")?.parse().ok())
+        .filter(|v| *v > 0 && *v < current.header.version).collect();
+    versions.sort_unstable();
+    versions.dedup();
+    let removed: BTreeSet<_> = current.removed.iter()
+        .map(|r| (&r.name, &r.version, &r.architecture, r.sha256)).collect();
+    for version in versions.into_iter().rev() {
+        let leaf = format!("{}.json", version);
+        let Ok(bytes) = history.read(&leaf, crate::repo_metadata::MAX_TARGETS, false) else { continue };
+        let Ok(old) = repo_trust::verify::<Targets>(bytes, &base.root.doc.targets, &current.header.repository) else { continue };
+        if old.doc.header.version != version { continue; }
+        let mut pairs = BTreeSet::new();
+        for p in &old.doc.packages {
+            if removed.contains(&(&p.name, &p.version, &p.architecture, p.sha256)) {
+                for arch in &p.architecture {
+                    pairs.insert((&p.name, &p.version, arch.as_str()));
+                }
+            }
+        }
+        for r in &old.doc.recipes {
+            if (pairs.contains(&(&r.name, &r.version, r.architecture.as_str()))
+                || pairs.contains(&(&r.name, &r.version, "any"))) && candidates.remove(&r.sha256) {
+                found.insert(r.sha256);
+            }
+        }
+        if candidates.is_empty() { break; }
+    }
+    Ok(found)
 }
 
 /// `spam repo clean DIR --root-sha256 HEX` (D-130, owners' answer 153.c): the
@@ -1237,7 +1293,8 @@ pub struct Cleaned {
 /// repository is verified from the fingerprint as by every publisher command;
 /// only `packages/<SHA-256>.slpkg` files whose SHA-256 a signed removal record
 /// names and no current entry (package or unread) names are deleted, one
-/// `unlink` and a directory sync each (checkpoint `archive-removed`). Nothing
+/// `unlink` and a directory sync each (checkpoint `archive-removed`). Also
+/// clean historical pairs proven by withdrawn_recipes. Nothing
 /// else is touched: no metadata changes and no key is needed. Refused while a
 /// release is pending.
 pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<Cleaned> {
@@ -1254,9 +1311,29 @@ pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<C
         left: Vec::new(),
         removed: repo.removed.clone(),
     };
-    let Some(packages) = repo.sub(&["packages"], false)? else {
-        return Ok(cleaned);
-    };
+    if let Some(recipes) = repo.sub(&["recipes"], false)? {
+        for hash in withdrawn_recipes(repo, base, &recipes)? {
+            let leaf = format!("{}.slrecipe", hex(&hash));
+            let shown = format!("recipes/{}", leaf);
+            let st = fs::lstat(&recipes, &leaf)?;
+            if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1
+                || !recipes.read(&leaf, package::MAX_PACKAGE, false).is_ok_and(|b| package::sha256(&b) == hash)
+            {
+                cleaned.left.push(shown);
+                continue;
+            }
+            let again = fs::lstat(&recipes, &leaf)?;
+            if (again.st_dev, again.st_ino, again.st_nlink) != (st.st_dev, st.st_ino, 1) {
+                cleaned.left.push(shown);
+                continue;
+            }
+            recipes.unlink(&leaf).map_err(|e| io(&shown, e))?;
+            recipes.sync()?;
+            cleaned.deleted.push(shown);
+            hook("archive-removed")?;
+        }
+    }
+    let Some(packages) = repo.sub(&["packages"], false)? else { return Ok(cleaned) };
     for sha256 in deletable(targets) {
         let digest = hex(&sha256);
         let leaf = format!("{}.slpkg", digest);

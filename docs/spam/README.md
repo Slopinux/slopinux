@@ -1935,8 +1935,8 @@ public key their signature must verify with.
   archive and copies it to `recipes/<SHA-256>.slrecipe`. `repo sign` verifies
   new recipe files again before resuming the release. Both commands report
   additions under `recipes` in JSON. `repo unpublish` withdraws the matching
-  recipe references with the binary version; `repo clean` leaves recipe
-  archives on disk. Use upgraded writers for all operations on repositories
+  recipe references with the binary version; archives stay until explicit
+  `repo clean` (see below). Use upgraded writers for all operations on repositories
   with recipes. Check the web server and catalog support this kind before use.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
   with a pending release (below), adds the given keys' signatures, creates the
@@ -2095,6 +2095,13 @@ spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed arch
   it. It takes no keys, changes no metadata, and is refused while a release is
   pending; a non-regular file at that path is left alone and reported. Checkpoint
   `archive-removed` after each deletion (unlink and directory sync).
+- For a `.slrecipe` file, `repo clean` also requires an older targets document
+  signed under the current targets policy pairing the recipe digest with
+  that exact removed binary (name, version, architecture list and digest).
+  It excludes current and skipped references and checks the file digest.
+  Unsafe or damaged candidates appear under `left`. Files without evidence
+  of withdrawal remain untouched, including after loss of history or key
+  rotation. Keep the versioned targets files until cleanup is complete.
 - `repo publish` and `repo sign` copy the removal records into every later targets
   file unchanged; a pending targets file that drops or edits a record, drops an
   entry without its record, or both adds and drops entries is refused

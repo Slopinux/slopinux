@@ -3664,6 +3664,15 @@ immutable except that removing a binary version also removes its recipes.
 Keep recipe bytes on disk: D-130 removal records cover binary digests only.
 This does not assert that a binary was built from its paired recipe.
 
+**D-130/D-139 cleanup proposal (2026-12-21).** Leave the format and the
+withdrawal transaction unchanged. Only explicit `repo clean` may delete a
+recipe. Require a previous targets version verified under the current
+repository name and targets keys, pairing that recipe with the exact
+binary in a current signed removal record. Recheck live references,
+file type, link count, digest and identity. Missing history or rotated
+keys can leave extra files. Accept the cost of scanning signed history
+to avoid breaking older readers with new removal fields.
+
 **Client proposal (2026-12-20).** `fetch-recipe NAME[@VERSION]` uses
 repository `info` selection on a verified snapshot and `fetch_listed` on
 the configured repository transport. Never search another version or

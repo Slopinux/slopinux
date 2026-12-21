@@ -741,7 +741,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
                 done.deleted.len()
             )];
             lines.extend(done.deleted.iter().map(|d| format!("deleted {}", d)));
-            lines.extend(done.left.iter().map(|d| format!("left alone (not a regular file): {}", d)));
+            lines.extend(done.left.iter().map(|d| format!("left alone (unsafe file or digest mismatch): {}", d)));
             if !done.removed.is_empty() {
                 lines.push(format!("removed leftovers of an interrupted run: {}", done.removed.join(", ")));
             }
