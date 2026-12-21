@@ -386,6 +386,25 @@ directly; `make decisions-check` PASS. Not run: `make check`, `make run-tests`,
 `slopas-diff`, `slopas-fuzz`, full `analyze`. No new decision record (follows D-142
 choice 6).
 
+**Issue #384: `slopcc-libc-math` with a relative `BUILD` path (branch
+`fix/384-libc-math-build`, 2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214).**
+`tests/slopcc/libc_math.py` built its paths from `BUILD` as given, and a make
+command-line `BUILD=build/review` stays relative; `run_libc_test` starts the
+built executable with the scratch directory as working directory, so `make
+BUILD=build/review slopcc-libc-math` raised `FileNotFoundError`. `BUILD` and the
+paths derived from it or the environment (`SLOPCC_TOOLS`, `SLOPLIBC_START`,
+`SLOPLIBC_LIB`, `LIBC_TEST_OBJS`) now resolve against the repository root.
+`tests/slopcc/test_run_selftest.py` now imports `libc_math.py` with relative
+and absolute `BUILD` paths (and relative/absolute derived paths), runs
+`run_libc_test` with a stand-in executable in both scratch directories, and
+requires the same absolute paths and the same three passing checks; before the
+change it failed with the same `FileNotFoundError`, after it passes. PASS:
+`python3 tests/slopcc/test_run_selftest.py` (`slopcc-run-selftest: PASS`),
+`make -j2 BUILD=build/review slopcc-libc-math` (65 checks),
+`make -j1 BUILD="$PWD/build/review" slopcc-libc-math` (65 checks),
+`python3 -m py_compile` on both files. Not run: full `make check` and
+`make run-tests` (left to CI/coordinator per instructions).
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
