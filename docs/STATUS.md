@@ -238,7 +238,9 @@ regular passwd, KVM passwd lock (226 checks) and console login (74 per build).
 The timing assertion failed under parallel load before the change (regular)
 and afterwards (UBSan, 593 ms difference against a 1,400 ms minimum).
 `passwd-test-ubsan-run` passed on its own with the original threshold.
-`decisions-check` passed. Full `check` and `run-tests` started separately.
+`decisions-check`, full `make check` (default BUILD) and `make run-tests`
+(KVM, `build/system`) passed. With the longer `build/regression` path,
+`slopcc-libc-repro` exceeded the host's shell argument length limit.
 
 **#336 (2026-12-20).** Integrated #338 through fc0d74bb, including main
 through #387 and the updated QEMU suite count.
