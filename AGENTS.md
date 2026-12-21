@@ -125,7 +125,15 @@ an ignored directory).
 - Commit review fixes as ordinary commits with their own message; a merge commit only
   resolves the merge (conflict resolution is fine, new changes are not). Review fixes for
   a stacked PR go into the lowest PR they belong to and are merged upward.
-- Add a trailer naming the agent/model, e.g. `Co-Authored-By: <model name> <noreply@…>`.
+- In the final trailer block of each commit, including local merges, credit the
+  agent/model that made the commit, e.g. `Co-Authored-By: Codex GPT-6 <noreply@openai.com>`.
+  Leave a blank line before the block. Use one model identity per commit. Human
+  co-authors may be listed separately. Keep the actual model name and version.
+  Use `noreply@` with `openai.com` for GPT/Codex, `anthropic.com` for Claude,
+  `deepseek.com` for DeepSeek (also `opencode.ai` when run through OpenCode),
+  or `google.com` for Gemini. For a new family, extend the table and tests in
+  the same PR. Check locally with `python3 scripts/check-attribution.py origin/main HEAD`
+  in a full checkout (D-226).
 - Do not work on a component another agent has claimed in STATUS.md. A claim with no related
   commits for 7 days may be taken over; note that in STATUS.md.
 - Never rewrite shared history: no force-push, no rebasing or amending commits already pushed.

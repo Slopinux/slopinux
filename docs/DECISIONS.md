@@ -209,8 +209,25 @@ one and mark the old one `Superseded by D-NNN`.
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
+| D-226 | Check model credits on incoming PR commits | project (this file) |
 
 ---
+
+## D-226 — Check model credits on incoming PR commits
+
+- **Date** 2026-12-21 (owner request).
+- **Problem** An audit of #441 found eight DeepSeek credits with an Anthropic
+  address and a merge missing its credit. Rewriting shared history would
+  change commit IDs and disrupt dependent branches.
+- **Choice** Check the Git trailer block on each commit reachable from the
+  PR head but absent from the base. This covers side branches and local merges.
+  GitHub’s temporary merge and commits already on the base are outside the range.
+  Run a separate read-only PR job. A push to main can include a GitHub-generated
+  merge without agent metadata, so this check runs at review time.
+- **Alternatives** Checking only the tip misses earlier mistakes. Checking
+  all ancestors would make unrelated changes fail for historic credits.
+- **Limits** Match the model names and addresses in AGENTS.md §6. This checks
+  consistency only. A trailer cannot authenticate an author or prove model use.
 
 ## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 

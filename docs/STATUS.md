@@ -7415,6 +7415,17 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   - Not yet recorded: the pull request's CI run (`make check`, `make check (root)`,
     `make run-tests`), which is the evidence for everything not run locally.
 
+## PR commit attribution (2026-12-21)
+
+- D-226 adds a PR-only check for the model credits required by AGENTS.md §6.
+  The range excludes the target branch and GitHub's synthetic merge.
+  Run `make attribution-test` or check a range with
+  `python3 scripts/check-attribution.py origin/main HEAD` in a full checkout.
+- Local tests passed for valid credits, bad addresses, conflicting identities,
+  malformed trailers, side branches, merges and invalid revisions. A retrospective
+  run on #441 found the expected eight address mismatches and one missing credit
+  in 95 commits. Existing commits remain unchanged.
+
 ## Rust host CI follow-up (2026-12-15)
 
 - From #231: the P-256 branch audit now includes sloplibc's `errno.o`.

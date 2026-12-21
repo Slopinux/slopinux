@@ -53,6 +53,24 @@ env:
   LANG: C.UTF-8
 
 jobs:
+  attribution:
+    name: Commit attribution
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the attribution checker
+        run: python3 -B scripts/tests/attribution-test.py
+      - name: Check commits introduced by this PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B scripts/check-attribution.py "$BASE_SHA" "$HEAD_SHA"
+
   test:
     # The ordinary-user jobs are named after their target ("make check", "make run-tests",
     # "make slopcc-components-test", "make slopcc-stage2-suites",

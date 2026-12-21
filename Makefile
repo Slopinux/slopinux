@@ -3722,6 +3722,10 @@ hostcaps-test:
 decisions-check:
 	@$(PYTHON) scripts/check-decisions.py docs
 
+.PHONY: attribution-test
+attribution-test:
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/attribution-test.py
+
 decisions-check-test:
 	@$(PYTHON) scripts/tests/decisions-check-test.py
 
@@ -4772,7 +4776,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test httpfixture-test \
+       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test attribution-test httpfixture-test \
        spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
