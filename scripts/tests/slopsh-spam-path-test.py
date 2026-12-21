@@ -100,10 +100,12 @@ import sys
 spec = importlib.util.spec_from_file_location("slopsh_tests", sys.argv[1])
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
-assert suite.SPAM.is_absolute(), suite.SPAM
+if not suite.SPAM.is_absolute():
+    raise SystemExit(f"relative SPAM path: {suite.SPAM}")
 link = pathlib.Path(sys.argv[2])
 link.symlink_to(suite.SPAM)
-assert link.is_file(), link.resolve()
+if not link.is_file():
+    raise SystemExit(f"missing SPAM target: {link.resolve()}")
 """
         result = subprocess.run(
             [sys.executable, "-B", "-c", probe_code, str(TEST_SLOPSH),

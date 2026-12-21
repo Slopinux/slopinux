@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #406:** explicit path checks survive Python optimisation. All seven
+`slopsh-spam-path-test` checks passed normally and with `PYTHONOPTIMIZE=1`;
+removing `.resolve()` failed both runs.
 
 **Issue #394: slopcc slopsh suites' SLOPSH_SPAM path with a relative BUILD (branch
 `fix/394-slopsh-spam-path`, 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).**
