@@ -1989,9 +1989,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   to alice the probe must receive EPERM for SIGSTOP at all four protected stages.
   After verification resumes root must be able to reset another password.
   A waiting root group edit must finish
-  after root resumes the holder. The staged kill case forces one missed stop:
-  the probe must undo the completed password change with another real `passwd`
-  before retrying, so readers and the next edit still use the original password.
+  after root resumes the holder. After `waitpid` confirms a stop, the probe
+  checks the lock and, for database updates, the shadow inode and staging
+  state again. If the child advanced past the target, root resumes it and
+  waits for a successful update. The staged kill case forces both an exit
+  before SIGSTOP and a stop after rename (#451). The probe must undo each
+  completed change with another real `passwd` before retrying, so readers
+  and the next edit still use the original password.
   The test also checks:
   at the prompt a concurrent edit succeeds without waiting for the lock;
   at the three lock-holding stages a concurrent edit gives up after the real 10 s

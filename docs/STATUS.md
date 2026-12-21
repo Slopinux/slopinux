@@ -10,6 +10,13 @@ input, mount checks, poweroff and unchanged secondary disk. All seven
 installer boots passed after sharing the system tree. Physical hardware
 remains untested. See the README for raw USB writing and root access risks.
 
+**PR #451 CI (2026-12-21).** The passwd lock probe now rechecks the
+transaction stage after `waitpid` confirms SIGSTOP. CI had stopped a
+staged writer after rename, invalidating the password for later checks.
+The KVM regression forced that late stop and passed all 227 checks
+in 73.09 s with unchanged deadlines. Full host and guest suites started
+separately. Production `passwd` is unchanged.
+
 **Stage 10 UEFI installation (D-228, `stage10/boot-install`, 2026-12-21).**
 `make image` produces a 321 MiB disk with a FAT32 ESP and a 256 MiB ext4
 root. `make iso` adds an El Torito installer. See the README for VM usage.
