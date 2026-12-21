@@ -546,8 +546,10 @@ Common conventions every component follows. Expanded as components appear.
   follow mode. `sloplogd` writes checksummed records to `/var/log/slop/`, `fsync`s each
   one, rotates and recovers a truncated tail (D-053); a `login` writer cannot set a
   managed service name through `/dev/log`. `sloplogd` is an ordinary service; if it is
-  absent or dies, PID 1 never blocks: it queues up to 64 KiB of records, drops and counts
-  the rest, and still echoes the output of `console = yes` units to the console. The
+  absent or dies, PID 1 never blocks: it queues up to 64 KiB of records
+  (at most 16 KiB per service name across both streams), tries one non-blocking flush
+  before dropping, drops and counts the rest, names the affected services in its loss
+  note, and still echoes the output of `console = yes` units to the console. The
   journal survives a daemon restart and, on the ext4 root, a reboot (D-054).
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
   for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
@@ -694,6 +696,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
+| `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
@@ -805,9 +808,24 @@ network drivers are requested (D-100).
   `/etc` with mode 0600, `fsync`s and renames it, drops privileges after a successful
   write and runs no external command. It reads every password before taking
   `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
-  waits two seconds after a wrong old password, as `login` does (friction only, not a
-  limit on guessing). Its real uid stays the caller's, so the caller can signal it,
-  also while it holds the lock; other edits then give up after 10 s (D-083). The
+  waits two seconds after a wrong old password, as `login` does; that fixed delay is
+  friction, not the limit on guessing. Root and console `login` are exempt. Non-root
+  `passwd` charges before verification and removes the charge on success under the
+  per-account failure policy of D-194 in `/etc/.slopuser.attempts` (root:root 0600,
+  regular, single-linked, bounded at 64 KiB, versioned sorted records, atomic
+  `fsync`+rename writes): five failures impose cooldowns of 30 s, 60 s, 2 min, 4 min
+  and then 5 min (capped), reset by successful authentication or password change or
+  after 15 minutes without failures. During a cooldown the same dummy PBKDF2, two-
+  second delay and failure message run without counting another failure. State
+  updates take a short exclusive `flock` on `/etc/.slopuser.attempts.lock`, and one
+  per-account `fcntl` byte-range lock is held during PBKDF2 so parallel verifications
+  for an account serialize without holding the state lock across PBKDF2. Unsafe or
+  malformed attempt state refuses password changes but never blocks console
+  login. Before taking attempt locks and again before locking the database,
+  `passwd` switches all uids to root and ignores terminal job-control and
+  interrupt signals (D-196). It restores the real uid and signal dispositions
+  between these sections, before prompting for a new password. Authorization
+  and the final privilege drop use the saved caller identity. The
   console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
   on the VGA `tty1`, each with an explicit `tty` key (D-124). `login` constructs the
@@ -849,7 +867,11 @@ network drivers are requested (D-100).
   `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
   including a pending intent record or a leftover temporary file, slopinit names the
   line when a unit's `user`/`group` cannot be resolved, and `login` journals it while
-  the console only says `Login incorrect`. The test builds' fault hooks
+  the console only says `Login incorrect`. `/etc/.slopuser.attempts` is the shared
+  account-attempt state (D-194); it has its own lock file and atomic writer, stale
+  `.slopuser.attempts.tmp.PID.RANDOM` files are removed under that lock, and a
+  malformed or unsafe attempts file fails closed until root removes it (for example
+  from the `slop.rescue` shell); `slopuser check` does not validate it. The test builds' fault hooks
   (`SLOPUSER_TEST_*`) and `passwd-test`'s identity options never reach an image: the
   audit of the installed tools fails if their names are in the binary.
 - **Recovering a broken account database:** add the word `slop.rescue` to the kernel

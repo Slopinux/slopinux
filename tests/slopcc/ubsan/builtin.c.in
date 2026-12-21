@@ -1,0 +1,47 @@
+/* -fsanitize=builtin: __builtin_clz and __builtin_ctz (and their l, ll forms) of zero,
+ * whose result GCC documents as undefined. -fsanitize=unreachable: reaching
+ * __builtin_unreachable(). The overflow builtins (__builtin_add_overflow & co.) are
+ * defined for every operand and never trap. */
+#include "ubcase.h"
+
+CASE(clz_zero, trap, same, ok) { return __builtin_clz(vu(0)); }
+CASE(ctz_zero, trap, same, ok) { return __builtin_ctz(vu(0)); }
+CASE(clzl_zero, trap, same, ok) { return __builtin_clzl(vul(0)); }
+CASE(ctzl_zero, trap, same, ok) { return __builtin_ctzl(vul(0)); }
+CASE(clzll_zero, trap, same, ok) { return __builtin_clzll(vul(0)); }
+CASE(ctzll_zero, trap, same, ok) { return __builtin_ctzll(vul(0)); }
+CASE(clz_one_ok, ok, same, ok) { return __builtin_clz(vu(1)); }
+CASE(ctz_top_ok, ok, same, ok) { return __builtin_ctzll(vul(1UL << 63)); }
+CASE(add_overflow_ok, ok, same, ok)
+{
+    int r;
+    return __builtin_add_overflow(vi(IMAX), vi(1), &r) + r;
+}
+CASE(sub_overflow_ok, ok, same, ok)
+{
+    long r;
+    return __builtin_sub_overflow(vl(LMIN), vl(1), &r) + (r != 0);
+}
+CASE(mul_overflow_ok, ok, same, ok)
+{
+    int r;
+    return __builtin_mul_overflow(vi(IMIN), vi(-1), &r) + r;
+}
+CASE(mul_overflow_narrow_ok, ok, same, ok)
+{
+    signed char r;
+    return __builtin_mul_overflow(vi(100), vi(100), &r) + r;
+}
+CASE(unreachable, trap, same, ok) { if (vi(1)) __builtin_unreachable(); return 0; }
+CASE(unreachable_not_reached_ok, ok, same, ok) { if (vi(0)) __builtin_unreachable(); return 0; }
+CASE(unreachable_switch, trap, same, ok)
+{
+    switch (vi(3)) {
+    case 1:
+        return 1;
+    case 2:
+        return 2;
+    default:
+        __builtin_unreachable();
+    }
+}

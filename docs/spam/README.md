@@ -107,7 +107,7 @@ item 12 adds history and rollback; it does not make an unsafe database safe late
 
 Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
 (D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
-subset, assembler, linker) is agreed with the owners before item 14 starts.
+subset, assembler, linker) was agreed with the owner on 2026-12-06 (D-095, docs/slopcc/README.md).
 
 
 ### Local CLI and atomic database (Stage 8 #5, D-097)
@@ -188,8 +188,12 @@ version of a package adds it beside the installed ones; only the default version
 of each name is merged into `tree/`, and every version is reachable through
 `STATE/current/aliases/` (see "Versions and aliases" below).
 
-New database generations contain format 4 JSON (D-114; format 3 of D-090 is still
-read and written back as 4) with their ID, package
+New database generations normally contain format 4 JSON (D-114; format 3 of
+D-090 is still read). When a removal or upgrade needs strict name matching to
+reconstruct its provider choices, format 5 adds `strict`, a sorted unique list
+of affected requirements including version constraints (D-197). Publication,
+queries and audits use this generation's rules without reading live repositories.
+Both formats contain the generation ID, package
 records sorted by name and Version order (`name`, `version`, `archive`, accepted
 public `key`, `reason`, `protected`, `with_optional`, `files`, and since format 4
 `repository`: the configured repository it came from, or `null` for a local
@@ -451,12 +455,27 @@ is an exact match.
   `default` flag, `remove`) and selection changes of names that stay installed:
   `{"action":"default","from":…,"to":…}`, `pin` and `unpin`.
 
-**Dependencies.** A requirement is satisfied by any installed matching version.
-Graph reconstruction picks, among versions of one name, the newest that matches
+**Dependencies.** A requirement is satisfied by any installed matching version,
+except for the claimed-name rule below. Graph reconstruction picks, among versions of one name, the newest that matches
 (real names before virtual providers, independent of the default), so autoremove
 drops an older dependency version once a newer one serves the same requirement.
 A package may conflict with other versions of its own name (`conflicts =
 ['xyz@<2.0.0']`); such versions are never selected together.
+
+**Removal and the claimed-name rule (D-114, D-197).** Explicit `remove` (also
+`--dry-run`) checks the entire remaining dependency graph. Only requirements
+that the removed version could satisfy (its name or a `provides` entry, at a
+matching version) use the strict rule: if a configured repository lists the
+name as a package for this platform, only a real package of that name counts.
+Other requirements retain their previous rules, including ordinary matching
+for local `--with` installs whose name was claimed after installation. If the
+strict rule changes how the solver avoids a cycle, the generation records it
+so the published aliases, `graph` and `check` agree even after a repo update.
+
+`remove` and `upgrade` use the scope's current or last trusted targets for
+this check. A repository with unknown names conservatively claims all affected
+names. With no affected requirements `remove` skips repository metadata;
+otherwise a damaged repository list stops it with `invalid` before any change.
 
 **Limits.** 256 installed versions in total, 4,096 manifest entries across them.
 Alias trees: at most 4,096 entries below one exact alias (implied by the manifest
@@ -1087,6 +1106,11 @@ runs a script), the `recipe` cases of `spam-unit`, three `spam-fuzz` families
 (recipes, `--option` arguments, file names) and `make run-test-spam-build` (QEMU: the
 real sandbox). See TESTING.md.
 
+Recipes of the project itself are in `spam/recipes/`: `slopcc`, the C compiler, and
+`slophello`, built with it (Stage 8 #14n, D-219, docs/slopcc/README.md §20). `make
+slopcc-packages` completes them in `build/slopcc-packages/recipes/`, and `make
+run-test-slopcc-package` builds both in QEMU.
+
 ### Build dependencies from repositories (Stage 8 #11 part 4, D-139)
 
 `spam/src/build_deps.rs`. Owners' answer 61.a: build dependencies are "resolved from
@@ -1636,10 +1660,14 @@ fresh and drops it. Read-only commands read the list again
 **Terminal-safe output.** Every human-readable line writes each control character
 (Unicode Cc), format character (Cf: bidirectional overrides, zero-width
 characters, the byte-order mark, …) and line or paragraph separator (Zl, Zp) as
-`\u{X}` (lowercase hex); other text, backslashes included, is unchanged. `--json`
-output writes the same characters as JSON `\uXXXX` escapes, so it decodes to the
-original text. The metadata rules still accept such characters (a format change
-would be the owner's decision).
+`\u{X}` (lowercase hex); other text, backslashes included, is unchanged. Every
+embedded name, path and message is escaped as one line before lines are joined,
+so a line break in it prints as `\u{a}` and cannot start a forged line; only
+line breaks SPAM itself adds between human output lines stay real, and standard
+error messages are one line. `--json` output keeps the original text and writes
+the same characters as JSON `\uXXXX` escapes, so it decodes to the original text.
+The metadata rules still accept such characters (a format change would be the
+owner's decision).
 
 **Errors** (exit 1 unless stated): `repository` (metadata verification failed at
 add or update; the message names the D-091 result), `unavailable`, `untrusted` (an
@@ -2193,8 +2221,12 @@ may give each job one deadline over all its mirrors (`Job::limit_ms`, error
 allocated once on the heap. Lookups and hashing a finished file are synchronous
 and pause the other transfers while they run. A lookup lasts at most until the
 smallest of the connect limit, the total time left and the earliest overall
-limit of every job still running (answered, D-118 192.b): it never holds another
-file past its limit, and a lookup cut that way fails as unanswered.
+limit still ahead of every job still running (answered, D-118 192.b; a deadline
+already passed is left out, issue #191). Each mirror and redirect gets a fresh
+cap. A lookup cut at another file's limit fails as unanswered. A subsequent
+lookup can pause all transfers again for up to its connect limit, delaying
+notification of an expired job. If both job and attempt timeouts have elapsed
+when the loop resumes, `job-timeout` takes priority.
 
 **Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
 RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms). A target
@@ -2415,7 +2447,8 @@ its servers, attempts and redirects (answered): 1 hour plus 45 s per further ser
 server at a time and a metadata file fetched again from the next server share it;
 each root version is its own file (answered: 169.a, 188.a; the SHA-256 computed
 after the last byte is not counted: 191.a). A name lookup is cut short at the
-earliest limit of the files still downloading (answered: 192.b). A server that
+earliest limit still ahead of the files still downloading (answered: 192.b; a
+deadline already passed is left out on each mirror and redirect, issue #191). A server that
 drips data, accepts and never answers, or sends forever is cut by these and by the
 file's size bound. The three per-attempt limits are settings (174.b): see
 "Configuration files" (D-132); the per-file limit follows them through the formula
@@ -2800,9 +2833,10 @@ install a second version of a pinned name beside it when its new version require
 one, pin and default unchanged, as `install pa@2` does), it is protected (`spam
 protect`), or it is still needed: another remaining package requires the name at a
 version only it satisfies among the packages *of that name* (a package that
-merely provides the name does not count, install's claimed-name rule; stricter
-than `spam remove`), or the dependency graph of the rest cannot be built without
-it. With several installed versions the newest is the one
+merely provides the name does not count, install's claimed-name rule,
+D-114/D-197), or the dependency graph of the rest cannot be built without it
+under that same rule (`resolver::after_removal`, which `spam remove` also uses).
+With several installed versions the newest is the one
 replaced. The default moves to the new version when the replaced version was the
 default. The replaced version's own dependencies stay (run `spam autoremove`); a new
 version that conflicts with an installed one refuses the upgrade.

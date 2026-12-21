@@ -1,0 +1,141 @@
+/* status: 0 */
+/* Overriding initializers (C17 6.7.9p19) as the analysis flattens them (README §9,
+ * D-113): a later initializer of a subobject replaces what earlier ones put in it.
+ * Zero-fill elements: a braced list or string for part of an earlier struct or union
+ * value in an automatic object zeroes that part first. Where slopcc keeps the rest of
+ * the earlier value (D-113, an agent's choice awaiting the owners) GCC drops all of it;
+ * those lines check each compiler against its own rule (RUNTEST_SLOPCC, test_run.py). */
+#include "runtest.h"
+
+#pragma GCC diagnostic ignored "-Woverride-init"
+#pragma GCC diagnostic ignored "-Woverride-init-side-effects"
+
+struct In { int x, y, z; };
+struct Mid { int p; struct In in; int q; };
+struct Out { struct Mid a; int t; };
+struct S { int n; char name[8]; };
+struct W { struct S s; int k; };
+union U { int i; struct In in; };
+struct UW { union U u; int k; };
+
+static struct In iv = { 1, 2, 3 };
+static struct Mid mv = { 1, { 2, 3, 4 }, 5 };
+static struct S sv = { 3, "abcdefg" };
+
+#ifdef RUNTEST_SLOPCC
+#define KEPT(slopcc, gcc) (slopcc)
+#else
+#define KEPT(slopcc, gcc) (gcc)
+#endif
+
+static void zero_fill(void)
+{
+    union U uv = { .in = { 11, 12, 13 } };
+    struct Out o = { .a = mv, .a.in = { 7 }, .t = 9 };
+    struct W w = { .s = sv, .s.name = "xy", .k = 4 };
+    struct UW u = { .u = uv, .u.in = { 7 } };
+    struct Mid m2 = { .in = iv, .in.y = 9 };
+
+    p_i("o.a.in", o.a.in.x * 100 + o.a.in.y * 10 + o.a.in.z);
+    p_i("o.t", o.t);
+    p_i("o.a.p,q kept by the documented rule", o.a.p == KEPT(1, 0) && o.a.q == KEPT(5, 0));
+    p_bytes("w.s.name", w.s.name, sizeof w.s.name);
+    p_i("w.k", w.k);
+    p_i("w.s.n kept by the documented rule", w.s.n == KEPT(3, 0));
+    p_i("u.u.in", u.u.in.x * 100 + u.u.in.y * 10 + u.u.in.z);
+    p_i("u.k", u.k);
+    p_i("m2.in.y", m2.in.y);
+    p_i("m2.in.x,z kept by the documented rule",
+        m2.in.x == KEPT(1, 0) && m2.in.z == KEPT(3, 0) && m2.p == 0 && m2.q == 0);
+    p_i("compound literal", (&(struct Out){ .a = mv, .a.in = { 6, 5 } })->a.in.y +
+                            (&(struct Out){ .a = mv, .a.in = { 6, 5 } })->a.in.z);
+}
+
+/* The same overrides in static and automatic objects (GCC agrees on all of them). */
+struct Nest { int k; struct In in; };
+struct Row { int a[2][2]; };
+union Sw { struct { int a, b; } s; struct { int x, y; } t; };
+struct Str { char c[6]; int n; };
+struct Bits { unsigned a : 3, b : 5, c : 7; };
+struct BitsIn { struct { unsigned a : 3, b : 5; } in; int k; };
+struct Elide { int a[3]; int k; };
+struct Elide2 { struct In in; int k; };
+
+static struct Nest s_nest = { .in.y = 2, .in = { 7 }, .k = 1 };
+static struct Row s_row = { .a = { [0][1] = 4, [0] = { 1 }, [1] = { 5, 6 }, [1][0] = 8 } };
+static union Sw s_sw = { .s.a = 1, .t.y = 2 };
+static struct Str s_str1 = { .c[4] = 'z', .c = "ab" };
+static struct Str s_str2 = { .c = "abcde", .c[1] = 'Q', .n = 3 };
+static struct Bits s_bits = { .b = 9, .a = 1, .b = 3 };
+static struct BitsIn s_bitsin = { .in.b = 7, .in = { 2 } };
+static struct Elide s_elide = { .a[2] = 5, .a[0] = 1, 2 };
+static struct Elide2 s_elide2 = { .in.z = 9, .in.x = 1, 2 };
+static int s_arr[4] = { [3] = 1, [1] = 2, 3, [0] = 4, [1] = 5 };
+/* another union member drops the address the first one held (before the 14c fix of
+ * overriding initializers this was refused as a partial overwrite of an address) */
+static int s_x;
+static union { int *p; char c[8]; } s_au = { .p = &s_x, .c[1] = 2 };
+static union { struct { int *p; } s; char c[8]; } s_au2 = { .s.p = &s_x, .c[1] = 2 };
+
+static int calls;
+
+static int f(int v)
+{
+    calls += v;
+    return v;
+}
+
+static void show(const char *what, const struct Nest *nest, const struct Row *row,
+                 const union Sw *sw, const struct Str *str1, const struct Str *str2,
+                 const struct Bits *bits, const struct BitsIn *bitsin,
+                 const struct Elide *elide, const struct Elide2 *elide2, const int *arr)
+{
+    put_s(what);
+    put_s("\n");
+    p_i("nest", nest->k * 1000 + nest->in.x * 100 + nest->in.y * 10 + nest->in.z);
+    p_bytes("row", row->a, sizeof row->a);
+    p_i("sw.t", sw->t.x * 10 + sw->t.y);
+    p_bytes("str1", str1->c, sizeof str1->c);
+    p_i("str1.n", str1->n);
+    p_bytes("str2", str2->c, sizeof str2->c);
+    p_i("str2.n", str2->n);
+    p_i("bits", bits->a * 10000 + bits->b * 100 + bits->c);
+    p_i("bitsin", bitsin->in.a * 100 + bitsin->in.b * 10 + bitsin->k);
+    p_i("elide", elide->a[0] * 1000 + elide->a[1] * 100 + elide->a[2] * 10 + elide->k);
+    p_i("elide2", elide2->in.x * 1000 + elide2->in.y * 100 + elide2->in.z * 10 + elide2->k);
+    p_i("arr", arr[0] * 1000 + arr[1] * 100 + arr[2] * 10 + arr[3]);
+}
+
+static void automatic(int one)
+{
+    struct Nest nest = { .in.y = 2 * one, .in = { 7 * one }, .k = one };
+    struct Row row = { .a = { [0][1] = 4, [0] = { one }, [1] = { 5, 6 }, [1][0] = 8 } };
+    union Sw sw = { .s.a = one, .t.y = 2 * one };
+    struct Str str1 = { .c[4] = 'z', .c = "ab" };
+    struct Str str2 = { .c = "abcde", .c[1] = 'Q', .n = 3 * one };
+    struct Bits bits = { .b = 9, .a = one, .b = 3 };
+    struct BitsIn bitsin = { .in.b = 7, .in = { 2 * one } };
+    struct Elide elide = { .a[2] = 5, .a[0] = one, 2 };
+    struct Elide2 elide2 = { .in.z = 9, .in.x = one, 2 };
+    int arr[4] = { [3] = 1, [1] = f(100), 3, [0] = 4, [1] = 5 };
+    int side[3] = { [0] = f(1), [2] = f(1000), [0] = 2, [2] = 7 };
+    struct Nest snest = { .in = { f(20), f(30) }, .in.y = 4 };
+
+    show("automatic", &nest, &row, &sw, &str1, &str2, &bits, &bitsin, &elide, &elide2, arr);
+    p_i("side", side[0] * 100 + side[1] * 10 + side[2]);
+    p_i("snest", snest.in.x * 100 + snest.in.y * 10 + snest.in.z);
+    p_i("calls (overridden initializers are not evaluated)", calls);
+}
+
+int main(void)
+{
+    volatile int one = 1;
+
+    zero_fill();
+    p_bytes("s_au", s_au.c, sizeof s_au.c);
+    p_bytes("s_au2", s_au2.c, sizeof s_au2.c);
+    show("static", &s_nest, &s_row, &s_sw, &s_str1, &s_str2, &s_bits, &s_bitsin, &s_elide,
+         &s_elide2, s_arr);
+    automatic(one);
+    return 0;
+}

@@ -1,0 +1,218 @@
+/* status: 0 */
+/* Bit-fields (C17 6.7.2.1). slopcc accepts only the types C17 6.7.2.1p5 names
+ * (_Bool, int, signed int, unsigned int; docs/slopcc/README.md §9), so every field here
+ * has one of them: widths 1 to 32, fields that would straddle a 32-bit unit (the ABI
+ * starts the next unit), zero-width fields, _Bool fields, packed structures (fields that
+ * straddle bytes of unaligned units, up to 5 bytes), fields in unions; read, write,
+ * compound assignment, increment and decrement, assignment results, and the object bytes
+ * after each step. */
+#include "runtest.h"
+
+/* The truncations below are deliberate. */
+#pragma GCC diagnostic ignored "-Woverflow"
+#pragma GCC diagnostic ignored "-Wbool-operation"
+
+struct a {
+    unsigned u3 : 3;
+    signed s5 : 5;
+    unsigned u9 : 9;
+    int i15 : 15;
+    unsigned u2 : 2;
+    _Bool b : 1;
+    int i29 : 29;          /* bits 35-63: fills the rest of the unit exactly */
+    unsigned u3b : 3;      /* does not fit: starts the next unit at bit 64 */
+    unsigned : 0;
+    int i7 : 7;
+    unsigned u32 : 32;
+    int i32 : 32;
+    unsigned : 4;
+    int i1 : 1;
+};
+
+struct straddle {
+    char c;
+    unsigned x : 30;       /* bits 8-37 would cross the unit: starts at bit 32 */
+    unsigned y : 20;
+    unsigned z : 12;
+};
+
+struct __attribute__((packed)) packed {
+    unsigned char c;
+    unsigned v : 31;       /* bits 8-38 */
+    int w : 30;            /* bits 39-68: five bytes */
+    unsigned char tail;
+};
+
+union u {
+    unsigned all;
+    struct { unsigned lo : 12, mid : 8, hi : 12; } f;
+    signed sc : 4;
+};
+
+static void dump(const char *label, const void *p, unsigned long n)
+{
+    p_bytes(label, p, n);
+}
+
+static struct a ga;
+static struct packed gp;
+
+static int side;
+static int next(void) { return ++side; }
+
+int main(void)
+{
+    struct a x = { 0 };
+    struct straddle s = { 0 };
+    union u un;
+    volatile int v = -1;
+    int r;
+    unsigned ur;
+
+    p_i("sizeof a", sizeof(struct a));
+    p_i("sizeof straddle", sizeof(struct straddle));
+    p_i("sizeof packed", sizeof(struct packed));
+    p_i("sizeof u", sizeof(union u));
+
+    x.u3 = 9;              /* truncated to 1 */
+    x.s5 = -17;            /* wraps to 15 */
+    x.u9 = 511;
+    x.i15 = -16384;
+    x.u2 = 7;
+    x.b = 5;
+    x.i29 = -1;
+    x.u3b = 6;
+    x.i7 = -64;
+    x.u32 = 0xdeadbeef;
+    x.i32 = -2147483647 - 1;
+    x.i1 = -1;
+    dump("x", &x, sizeof x);
+    p_x("u3", x.u3);
+    p_i("s5", x.s5);
+    p_x("u9", x.u9);
+    p_i("i15", x.i15);
+    p_x("u2", x.u2);
+    p_x("b", x.b);
+    p_i("i29", x.i29);
+    p_x("u3b", x.u3b);
+    p_i("i7", x.i7);
+    p_x("u32", x.u32);
+    p_i("i32", x.i32);
+    p_i("i1", x.i1);
+
+    /* compound assignment, increment and decrement, results */
+    x.u3 += 7;
+    p_x("u3 += 7", x.u3);
+    x.s5 -= 1;
+    p_i("s5 -= 1", x.s5);
+    x.s5 = 15;
+    r = ++x.s5;
+    p_i("++s5 result", r);
+    p_i("++s5", x.s5);
+    r = x.s5--;
+    p_i("s5-- result", r);
+    p_i("s5--", x.s5);
+    x.u9 = 0;
+    r = x.u9--;
+    p_i("u9-- result", r);
+    p_x("u9--", x.u9);
+    x.i15 *= 2;
+    p_i("i15 *= 2", x.i15);
+    x.i15 = 100;
+    x.i15 /= -3;
+    p_i("i15 /= -3", x.i15);
+    x.i15 %= 7;
+    p_i("i15 %= 7", x.i15);
+    x.i15 = 13;
+    x.i15 <<= 10;
+    p_i("i15 <<= 10", x.i15);
+    x.i15 >>= 3;
+    p_i("i15 >>= 3", x.i15);
+    x.u2 ^= 1;
+    p_x("u2 ^= 1", x.u2);
+    x.u2 &= 1;
+    p_x("u2 &= 1", x.u2);
+    x.b = 0;
+    x.b++;
+    p_x("b++", x.b);
+    x.b += 2;
+    p_x("b += 2", x.b);
+    x.b--;
+    p_x("b--", x.b);
+    x.i29 = 0xffffffe;
+    x.i29++;
+    p_i("i29++", x.i29);
+    x.i29 = v;
+    x.i29 |= 0x100;
+    p_i("i29 |= 0x100", x.i29);
+    x.u32 += 0x21524111;
+    p_x("u32 += 0x21524111", x.u32);
+    x.u32--;
+    p_x("u32--", x.u32);
+    x.i32 = v;
+    x.i32 >>= 31;
+    p_i("i32 >>= 31", x.i32);
+    x.i1 = 0;
+    x.i1 = 1;
+    p_i("i1 = 1", x.i1);
+    r = (x.u3 = 12);
+    p_i("(u3 = 12)", r);
+    r = (x.s5 = 31);
+    p_i("(s5 = 31)", r);
+    ur = (x.u3b = v);
+    p_x("(u3b = -1)", ur);
+    p_i("sizeof(x.u3 + 0)", sizeof(x.u3 + 0));
+    p_i("sizeof(x.u32 + 0)", sizeof(x.u32 + 0));
+    p_i("u3 promotes to int", x.u3 - 5 < 0);
+    p_i("u32 stays unsigned", x.u32 - 0xdeadbeefu > 0);
+    dump("x after", &x, sizeof x);
+
+    /* fields that straddle units */
+    s.c = 'A';
+    s.x = 0x3fffffff;
+    s.y = 0xaaaaa;
+    s.z = 0xabc;
+    dump("s", &s, sizeof s);
+    s.x -= 0x10000001;
+    s.y >>= 1;
+    s.z = s.z + s.x;
+    p_x("s.x", s.x);
+    p_x("s.y", s.y);
+    p_x("s.z", s.z);
+    dump("s after", &s, sizeof s);
+
+    /* packed structures: fields across byte boundaries of unaligned units */
+    gp.c = 0xee;
+    gp.v = 0x55555555;
+    gp.w = -2;
+    gp.tail = 0x77;
+    dump("gp", &gp, sizeof gp);
+    gp.v += 0x2aaaaaaa;
+    gp.w *= 0x1234567;
+    p_x("gp.v", gp.v);
+    p_i("gp.w", gp.w);
+    dump("gp after", &gp, sizeof gp);
+    gp.w = 0x1fffffff;
+    gp.v = 0;
+    p_i("gp.w max", gp.w);
+    dump("gp max", &gp, sizeof gp);
+
+    /* unions */
+    un.all = 0;
+    un.f.lo = 0xfff;
+    un.f.mid = 0x12;
+    un.f.hi = 0x345;
+    p_x("un.all", un.all);
+    p_i("un.sc", un.sc);
+    un.sc = 7;
+    p_x("un.all after sc", un.all);
+
+    /* a field whose value comes from a function with a side effect */
+    ga.u9 = next() * 100;
+    ga.i15 += next();
+    p_x("ga.u9", ga.u9);
+    p_i("ga.i15", ga.i15);
+    p_i("side", side);
+    dump("ga", &ga, sizeof ga);
+    return 0;
+}

@@ -1,0 +1,26 @@
+/* Variadic functions: va_list's register save area and the va_arg slots are memory
+ * the allocator leaves alone; the count and the sums are allocated. */
+//! ir vsum -O1 has vastart
+//! ir vsum -O1 has locations
+#include <stdarg.h>
+
+double vsum(int n, ...)
+{
+    va_list ap;
+    double s = 0;
+    va_start(ap, n);
+    for (int i = 0; i < n; i++) {
+        if (i & 1)
+            s += va_arg(ap, double);
+        else
+            s += va_arg(ap, int);
+    }
+    va_end(ap);
+    return s;
+}
+
+int main(void)
+{
+    double r = vsum(9, 1, 0.5, 2, 0.25, 3, 0.125, 4, 0.0625, 5);
+    return r == 15.9375 ? 0 : 1;
+}

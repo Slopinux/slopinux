@@ -18,6 +18,7 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/slopuser-auth-$stamp.txt"
 log="$LOGS/slopuser-auth-$stamp.log"
 failures=0
+skips=0
 
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
@@ -26,6 +27,12 @@ fail() {
     echo "slopuser-auth-test: FAIL: $*" >&2
     echo "FAIL: $*" >>"$log"
     failures=$((failures + 1))
+}
+
+skip() {
+    echo "slopuser-auth-test: SKIP: $*"
+    echo "SKIP: $*" >>"$log"
+    skips=$((skips + 1))
 }
 
 if [ ! -x "$BIN" ]; then
@@ -103,7 +110,20 @@ check_wipes() {
 
 mkdir -p "$BUILD/test/slopuser-auth" || exit 1
 AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_read_line:2 auth_read_new_password:3"
-for suffix in "" -ubsan; do
+# SLOPUSER_AUTH_TEST_BUILDS names the builds under $BUILD/bin to check: "regular" (no
+# suffix) and "ubsan" (-ubsan); the slopcc build checks each separately (Stage 8 #14j,
+# D-149; its UBSan builds since 14k, D-150).
+builds=${SLOPUSER_AUTH_TEST_BUILDS:-regular ubsan}
+suffixes=
+for b in $builds; do
+    case "$b" in
+        regular) suffixes="$suffixes regular" ;;
+        ubsan) suffixes="$suffixes -ubsan" ;;
+        *) fail "SLOPUSER_AUTH_TEST_BUILDS: unknown build '$b'" ;;
+    esac
+done
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
     # shellcheck disable=SC2086
     check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "main:1"
     # shellcheck disable=SC2086
@@ -115,18 +135,115 @@ done
 
 # D-083: the installed account tools carry no test-only hook; the check the build runs
 # on them must also find the hooks in the test builds, or it proves nothing.
-for name in login passwd slopuser login-ubsan passwd-ubsan slopuser-ubsan; do
-    if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
-        fail "$name contains a test-only hook (or is missing)"
-    fi
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
+    for name in login$suffix passwd$suffix slopuser$suffix; do
+        if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
+            fail "$name contains a test-only hook (or is missing)"
+        fi
+    done
 done
-for name in slopuser-test passwd-test slopuser-test-ubsan passwd-test-ubsan; do
-    scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1
-    status=$?
-    if [ "$status" -ne 1 ]; then
-        fail "the test-hook check did not find the hooks in $name (status $status)"
-    fi
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
+    for name in slopuser-test$suffix passwd-test$suffix; do
+        scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            fail "the test-hook check did not find the hooks in $name (status $status)"
+        fi
+    done
 done
+
+# The check itself fails closed: a search tool that is missing or fails must not
+# pass as "no test-only hooks". Small crafted files stand in for the binaries.
+hooks=$BUILD/test/slopuser-auth/hooks
+rm -rf "$hooks"
+mkdir -p "$hooks/bin" || exit 1
+printf 'plain\000binary\n' >"$hooks/clean"
+printf 'x\000SLOPUSER_TEST_KILL_AT\000--fail-drop\000' >"$hooks/hooked"
+cp "$hooks/clean" "$hooks/-clean name" && cp "$hooks/hooked" "$hooks/-hooked name" || exit 1
+# A file named exactly "-", which grep reads as standard input even after "--".
+mkdir -p "$hooks/dash-clean" || exit 1
+cp "$hooks/hooked" "$hooks/-" && cp "$hooks/clean" "$hooks/dash-clean/-" || exit 1
+
+# expect_hooks STATUS LABEL FILE...: run the check in $hooks_dir (default $hooks), so
+# that a relative name can start with "-", with standard input from $hooks_input
+# (default /dev/null); STATUS is its expected exit status. Only a status of 0 may print
+# "no test-only hooks".
+hooks_dir=$hooks
+hooks_input=/dev/null
+expect_hooks() {
+    want=$1
+    label=$2
+    shift 2
+    out=$(cd "$hooks_dir" && "$root/scripts/check-no-test-hooks.sh" "$@" <"$hooks_input" 2>&1)
+    got=$?
+    printf '%s (status %s):\n%s\n' "$label" "$got" "$out" >>"$log"
+    if [ "$got" -ne "$want" ]; then
+        fail "test-hook check, $label: status $got, expected $want"
+    elif [ "$want" -ne 0 ] && printf '%s\n' "$out" | grep -q 'no test-only hooks'; then
+        fail "test-hook check, $label: reported no test-only hooks"
+    fi
+}
+
+expect_hooks 0 "a clean file" "$hooks/clean"
+expect_hooks 1 "a file with hooks" "$hooks/hooked"
+expect_hooks 0 "a clean file named with a leading dash and a space" "-clean name"
+expect_hooks 1 "a file with hooks named with a leading dash and a space" "-hooked name"
+expect_hooks 1 "a file with hooks named -" "-"
+# A clean file named "-" while standard input carries hooks: the file is checked.
+hooks_dir=$hooks/dash-clean
+hooks_input=$hooks/hooked
+expect_hooks 0 "a clean file named - with hooks on standard input" "-"
+hooks_dir=$hooks
+hooks_input=/dev/null
+expect_hooks 2 "a missing file" "$hooks/missing"
+# Root, and a filesystem that does not enforce modes (the Docker Desktop bind mount),
+# can still read the file after chmod 000; only then is the case skipped.
+cp "$hooks/clean" "$hooks/unreadable" && chmod 000 "$hooks/unreadable" || exit 1
+if [ -r "$hooks/unreadable" ]; then
+    skip "test-hook check, an unreadable file: still readable after chmod 000 (root, or a filesystem that does not enforce file modes)"
+else
+    expect_hooks 2 "an unreadable file" "$hooks/unreadable"
+fi
+
+# Each case gets a PATH with only the search tools it names, as links to the real ones
+# or as a stand-in that fails with status 2.
+real_grep=$(command -v grep) && real_sort=$(command -v sort) && real_tr=$(command -v tr) || {
+    fail "test-hook check: grep, sort or tr is not on PATH"
+    real_grep=
+}
+if [ -n "$real_grep" ]; then
+    for case in no-grep failing-grep no-sort failing-sort no-tr failing-tr; do
+        dir=$hooks/bin/$case
+        mkdir -p "$dir" || exit 1
+        for tool in grep sort tr; do
+            case "$case" in
+                no-$tool) ;;
+                failing-$tool) printf '#!/bin/sh\nexit 2\n' >"$dir/$tool" && chmod 755 "$dir/$tool" || exit 1 ;;
+                *)
+                    case "$tool" in
+                        grep) real=$real_grep ;;
+                        sort) real=$real_sort ;;
+                        *) real=$real_tr ;;
+                    esac
+                    ln -s "$real" "$dir/$tool" || exit 1
+                    ;;
+            esac
+        done
+        for file in clean hooked; do
+            out=$(PATH=$dir scripts/check-no-test-hooks.sh "$hooks/$file" </dev/null 2>&1)
+            got=$?
+            printf '%s, %s file (status %s):\n%s\n' "$case" "$file" "$got" "$out" >>"$log"
+            if [ "$got" -ne 2 ]; then
+                fail "test-hook check with $case, $file file: status $got, expected 2"
+            fi
+            case "$out" in
+                *"no test-only hooks"*) fail "test-hook check with $case, $file file: reported no test-only hooks" ;;
+            esac
+        done
+    done
+fi
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -138,8 +255,9 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/passwd/slopuser (builds: $builds), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
+    echo "skipped: $skips"
     echo "log: $log"
 } >"$report"
 
@@ -147,5 +265,5 @@ if [ "$failures" -ne 0 ]; then
     echo "slopuser-auth-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "slopuser-auth-test: PASS; report: $report"
+echo "slopuser-auth-test: PASS ($skips skipped); report: $report"
 exit 0

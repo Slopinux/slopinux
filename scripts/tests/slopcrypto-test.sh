@@ -11,6 +11,14 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
+# The limit of one run of the vectors, in seconds (D-081). The slopcc build's target
+# passes its own: its code is not optimised (Stage 8 #14j, D-149).
+TIMEOUT=${SLOPCRYPTO_TEST_TIMEOUT:-120}
+case "$TIMEOUT" in
+    *[!0-9]* | 0*)
+        echo "slopcrypto-test: SLOPCRYPTO_TEST_TIMEOUT='$TIMEOUT': expected a positive integer" >&2
+        exit 2 ;;
+esac
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -27,12 +35,18 @@ fail() {
     failures=$((failures + 1))
 }
 
-for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
+# SLOPCRYPTO_TEST_BINS and SLOPCRYPTO_TEST_ARCHIVES name the builds under $BUILD/bin and
+# $BUILD/lib to check (the slopcc build checks each separately: Stage 8 #14j, D-149; its
+# UBSan builds since 14k, D-150).
+bins=${SLOPCRYPTO_TEST_BINS:-slopcrypto-test slopcrypto-test-ubsan}
+archives=${SLOPCRYPTO_TEST_ARCHIVES:-libslopcrypto.a libslopcrypto-ubsan.a}
+for name in $bins; do
+    bin=$BUILD/bin/$name
     if [ ! -x "$bin" ]; then
         fail "missing binary: $bin"
         continue
     fi
-    if timeout 120 "$bin" >"$log.run" 2>>"$log"; then
+    if timeout "$TIMEOUT" "$bin" >"$log.run" 2>>"$log"; then
         if ! grep -qx 'slopcrypto-test: PASS' "$log.run"; then
             fail "$(basename "$bin") did not print the PASS line"
         fi
@@ -41,7 +55,7 @@ for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
             tee -a "$log"
     else
         status=$?
-        fail "$(basename "$bin") exited $status"
+        fail "$(basename "$bin") exited $status (timeout ${TIMEOUT}s)"
     fi
 done
 
@@ -138,17 +152,37 @@ branch_table='
 # of this path are listed as helpers (fmul, fadd, fsub, fcopy, ec_point_is_infinity,
 # reduce_once) from reading the source.
 
-# Lines "F object function branches" and "E object function callee" ("*": indirect)
-# from objdump -dr of one object: a call or jump leaves the function when its target,
-# or the symbol of its relocation, is another function.
+# The table above is for GCC's output. SLOPCRYPTO_BRANCH_LIST names a file with the table
+# for another compiler's (slopcrypto-branches-slopcc.txt, Stage 8 #14j, D-149 choice 4).
+# In a file every row is followed by one line "jump INSTRUCTION CONDITION" for each of its
+# conditional branches, in the order of the code; the instructions must match as well.
+branch_jumps=
+if [ -n "${SLOPCRYPTO_BRANCH_LIST:-}" ]; then
+    branch_jumps=$(awk '
+        /^#/ || NF == 0 { next }
+        $1 == "jump" { jumps = jumps (jumps == "" ? "" : ",") $2; next }
+        { if (row != "") print "J", row, (jumps == "" ? "-" : jumps); row = $1 " " $2; jumps = "" }
+        END { if (row != "") print "J", row, (jumps == "" ? "-" : jumps) }
+        ' "$SLOPCRYPTO_BRANCH_LIST")
+    branch_table=$(awk '/^#/ || NF == 0 || $1 == "jump" { next } { print }' \
+        "$SLOPCRYPTO_BRANCH_LIST")
+    if [ -z "$branch_table" ] || printf '%s\n' "$branch_table" | grep -qv \
+        '^[a-z0-9]*\.o  *[A-Za-z0-9_]*  *[0-9]*  *\(main\|root\|helper\)  *[^ ]*$'; then
+        fail "$SLOPCRYPTO_BRANCH_LIST: missing, empty or a malformed row"
+    fi
+fi
+
+# Lines "F object function branches instructions" and "E object function callee" ("*":
+# indirect) from objdump -dr of one object: a call or jump leaves the function when its
+# target, or the symbol of its relocation, is another function.
 branch_scan='
 function flush() {
     if (pending != "") { if (pending != cur) print "E", obj, cur, pending; pending = "" }
 }
 /^[0-9a-f]+ <[^>]+>:$/ {
     flush()
-    if (cur != "") print "F", obj, cur, n + 0
-    cur = $2; sub(/^</, "", cur); sub(/>:$/, "", cur); n = 0; next
+    if (cur != "") print "F", obj, cur, n + 0, (ops == "" ? "-" : ops)
+    cur = $2; sub(/^</, "", cur); sub(/>:$/, "", cur); n = 0; ops = ""; next
 }
 cur == "" { next }
 /^\t+[0-9a-f]+: R_X86_64_/ {
@@ -158,7 +192,7 @@ cur == "" { next }
 /^ +[0-9a-f]+:\t/ {
     flush()
     split($0, part, "\t"); split(part[2], word, " "); op = word[1]
-    if (op ~ /^(j|loop)/ && op != "jmp") n++
+    if (op ~ /^(j|loop)/ && op != "jmp") { n++; ops = ops (ops == "" ? "" : ",") op }
     if (op ~ /^(j|loop|call)/) {
         if (word[2] ~ /^\*/) { print "E", obj, cur, "*"; next }
         target = $0
@@ -166,52 +200,62 @@ cur == "" { next }
         sub(/>.*/, "", target); sub(/\+0x[0-9a-f]+$/, "", target); pending = target
     }
 }
-END { flush(); if (cur != "") print "F", obj, cur, n + 0 }
+END { flush(); if (cur != "") print "F", obj, cur, n + 0, (ops == "" ? "-" : ops) }
 '
 
-# Reads the table, then the scan lines; prints one line per problem.
+# Reads the table, then the "J" lines of a list file, then the scan lines; prints one line
+# per problem. Functions are told apart by object and name: two objects may each have a
+# static function of the same name, and a call means the one of its own object.
 branch_judge='
-FNR == NR { if (NF == 5) { want[$2] = $3; kind[$2] = $4; home[$2] = $1; allow[$2] = "," $5 "," } next }
-$1 == "E" { out[$3] = out[$3] SUBSEP $4 }
-$1 == "F" {
-    if (($3 in found) && found[$3] != $2) dup[$3] = 1
-    found[$3] = $2; count[$3] = $4; next
+function resolve(obj, g) {
+    if ((obj, g) in count) return obj SUBSEP g
+    return (g in def) ? def[g] SUBSEP g : ""
 }
-$1 == "E" { edges[++m] = $3 SUBSEP $4; next }
+FNR == NR && $1 != "J" {
+    if (NF == 5) { k = $1 SUBSEP $2; want[k] = $3; kind[k] = $4; allow[k] = "," $5 "," }
+    next
+}
+$1 == "J" { jumps[$2, $3] = $4; next }
+$1 == "F" {
+    if ($3 in def) dup[$3] = 1
+    def[$3] = $2; count[$2, $3] = $4; ops[$2, $3] = $5; next
+}
+$1 == "E" { edge_obj[++m] = $2; edge_from[m] = $3; edge_to[m] = $4; next }
 END {
-    for (f in want) {
-        if (f in dup) { print f ": defined in more than one checked object"; continue }
-        if (!(f in found)) {
-            if (kind[f] != "helper") print f ": not found in " home[f]
+    for (k in want) {
+        split(k, w, SUBSEP); f = w[2]
+        if (!(k in count)) {
+            if (f in def) print f ": found in " def[f] ", expected in " w[1]
+            else if (kind[k] != "helper") print f ": not found in " w[1]
             continue
         }
-        if (found[f] != home[f]) print f ": found in " found[f] ", expected in " home[f]
-        else if (count[f] != want[f])
-            print f " has " count[f] " conditional branch(es), expected " want[f]
+        if (count[k] != want[k])
+            print f " has " count[k] " conditional branch(es), expected " want[k]
+        else if ((k in jumps) && jumps[k] != ops[k])
+            print f " has the conditional branches " ops[k] ", expected " jumps[k]
     }
     for (i = 1; i <= m; i++) {
-        split(edges[i], e, SUBSEP)
-        if (!(e[1] in want)) continue
-        if (e[2] == "*") print e[1] ": indirect call or jump"
-        else if (!(e[2] in want) && index(allow[e[1]], "," e[2] ",") == 0)
-            print e[1] " calls " e[2] ", which is neither checked nor allowed"
+        from = edge_obj[i] SUBSEP edge_from[i]; f = edge_from[i]; g = edge_to[i]
+        if (!(from in want)) continue
+        if (g == "*") { print f ": indirect call or jump"; continue }
+        if (index(allow[from], "," g ",") != 0) continue
+        to = resolve(edge_obj[i], g)
+        if (to == "" || !(to in want))
+            print f " calls " g ", which is neither checked nor allowed"
+        else if (!((edge_obj[i], g) in count) && (g in dup))
+            print g ": defined in more than one checked object"
+        else out[from] = out[from] "\n" to
     }
-    # Reachability from the roots, derived from the scanned calls and jumps.
+    # Reachability from the roots, derived from the scanned calls and jumps. Every edge
+    # kept above leads to a function of the table.
     sp = 0
-    for (f in want) if (kind[f] == "root") { reach[f] = 1; stack[++sp] = f }
+    for (k in want) if (kind[k] == "root") { reach[k] = 1; stack[++sp] = k }
     while (sp > 0) {
-        f = stack[sp--]
-        k = split(out[f], callee, SUBSEP)
-        for (j = 2; j <= k; j++) {
-            g = callee[j]
-            if (g == "*" || index(allow[f], "," g ",") != 0 || (g in reach)) continue
-            reach[g] = 1; stack[++sp] = g
-        }
+        n = split(out[stack[sp--]], callee, "\n")
+        for (j = 2; j <= n; j++)
+            if (!(callee[j] in reach)) { reach[callee[j]] = 1; stack[++sp] = callee[j] }
     }
-    for (g in reach) {
-        if (!(g in want)) print g ": reachable from a root but missing from the table"
-        else print "REACHED " g
-    }
+    for (k in reach) { split(k, w, SUBSEP); print "REACHED " w[2] }
 }
 '
 
@@ -238,7 +282,8 @@ printf '%s\n' "$branch_table" | awk 'NF == 5 { print $2 }' | while read -r f; do
     awk -v f="$f" '$1 == "F" && $3 == f { print f ": " $4 " conditional branch(es)" }' \
         "$scan"
 done >>"$log"
-judged=$(printf '%s\n' "$branch_table" | awk "$branch_judge" - "$scan" | sort -u)
+judged=$(printf '%s\n%s\n' "$branch_table" "$branch_jumps" |
+    awk "$branch_judge" - "$scan" | sort -u)
 reached=$(printf '%s\n' "$judged" | grep -c '^REACHED ')
 echo "functions reachable from the roots (all in the table): $reached" >>"$log"
 problems=$(printf '%s\n' "$judged" | grep -v '^REACHED ')
@@ -254,7 +299,8 @@ rm -f "$scan"
 # D-110 (the owners' answer 1): the test-only RSA entry with the 1024-bit minimum is
 # linked into the test binaries only. The production archives must not define or
 # reference it, and the public header must not declare it.
-for archive in "$BUILD/lib/libslopcrypto.a" "$BUILD/lib/libslopcrypto-ubsan.a"; do
+for name in $archives; do
+    archive=$BUILD/lib/$name
     if [ ! -f "$archive" ]; then
         fail "missing archive $archive"
     elif ! symbols=$(nm "$archive" 2>>"$log"); then
@@ -279,7 +325,9 @@ fi
 {
     echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519, P-256 ECDH, ECDSA P-256/P-384 and RSA PKCS#1 v1.5/PSS verification) and branch checks"
     echo "when: $stamp"
-    echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
+    echo "binaries: $bins"
+    echo "archives: $archives"
+    echo "timeout per run: ${TIMEOUT}s"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

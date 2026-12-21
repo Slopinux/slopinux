@@ -1,0 +1,29 @@
+/* Struct, union and enum layout of the x86-64 System V ABI: alignment padding,
+ * bit-fields (straddling, zero width, unnamed), flexible array members, anonymous
+ * members, _Alignas, packed and aligned, __int128 and long double, unions. */
+struct basic { char c; double d; short s; };
+struct tail { int i; char c; };
+struct ld { char c; long double x; };
+struct i128 { char c; __int128 x; unsigned __int128 y; };
+struct bits1 { unsigned a : 3; unsigned b : 30; unsigned c : 31; };
+struct bits2 { char c; unsigned x : 9; char d; };
+struct bits3 { char c; int : 0; char d; };
+struct bits4 { char c; unsigned : 5; char d; };
+struct bits5 { _Bool a : 1; _Bool b : 1; int c : 7; unsigned long long z; };
+struct bits6 { int a : 31; int b : 2; };
+struct flex { long n; char data[]; };
+struct flex2 { char c; _Alignas(16) unsigned char data[]; };
+struct anon { int a; union { int b; float f; }; struct { char c, d; }; };
+struct al { char c; _Alignas(8) char d; char e; };
+struct pk { char c; int i; long l; } __attribute__((packed));
+struct pkbits { unsigned a : 3; unsigned b : 30; } __attribute__((packed));
+struct pkm { char c; int i __attribute__((packed)); };
+struct aligned16 { char c; } __attribute__((aligned));
+struct aligned32 { int i __attribute__((aligned(32))); char c; };
+union u { char c; double d; int a[3]; };
+union ubits { unsigned a : 3; unsigned long long b; };
+struct nested { struct basic b; union u u; struct tail t[2]; };
+struct va { __builtin_va_list ap; };
+enum small { S0, S1 = 3, S2 };
+enum negative { NG0 = -5, NG1 };
+_Static_assert(sizeof(struct basic) == 24, "basic");

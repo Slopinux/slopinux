@@ -2445,6 +2445,11 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
      each control character (Cc), format character (Cf) and line or paragraph
      separator (Zl, Zp) as `\u{X}`, and `--json` output writes them as JSON `\uXXXX`
      escapes (`display.rs`, `json::to_string_terminal`). Backslashes are not escaped.
+     (Issue #178, 2026-12-17: a line break embedded in a name, path or message
+     is escaped as `\u{a}` too. Human output is built from lines each escaped
+     with `display::line` before joining; only line breaks SPAM itself adds
+     between lines stay real, and errors print one escaped line. `--json` output
+     is unchanged.)
   7. *Lockless readers and retired states (suspicion d).* `repo list`, `search` and
      `info` read the list again (up to three times) when a state it names is missing,
      so a later cleanup (#12) that deletes states no list names, under the lock and
@@ -3223,21 +3228,19 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
     day): past its deadline a ready socket is read once more and the file ends
     unless that read finished it, so bytes that waited while another job's step
     blocked the loop are not thrown away and a flooding socket is still cut.
-    **Lookups (decision 18, 192.b):** every name lookup is cut short at the
-    earliest deadline of the downloads still running (`net::Resolver::cap_at`, set
-    by the scheduler before each job starts and before each ready socket is read),
-    as well as at the connect limit and its own file's deadline. A lookup cut this
-    way fails as unanswered ("no reply from the name servers"), so that server's
-    attempt fails and the file moves on to its next server; when the deadline that
-    cut it was another file's, that file then ends with `job-timeout`. Numeric
-    addresses and `/etc/hosts` names never wait. Hashing a finished file still
-    blocks the loop and is not counted (191.a): a file's deadline can pass while
-    up to 4 other finished archives are hashed (at most 128 MiB in all), and it is
-    enforced right after. The earlier bound for lookups (up to 540 s past a SPAM
-    archive's limit, 7,200 s in the library) is gone. Gap, the agent's choice
-    awaiting the owners: a lookup started after the earliest deadline has already
-    passed (that file ends at the next loop step) fails at once, without asking
-    the name servers.
+    **Lookups (decision 18, 192.b; #191, review #327, 2026-12-19):** before
+    each mirror attempt and each ready step that may redirect, refresh
+    `net::Resolver::cap_at` from the earliest strictly future job deadline.
+    A lookup still respects its own connect, attempt and job limits. A lookup
+    cut at another job's deadline fails as unanswered; the next mirror must
+    not inherit that expired cap. Numeric and hosts-file lookups do not wait.
+    DNS remains synchronous: each further lookup may pause the loop for up to
+    its connect limit, including notification of a job already past its limit.
+    Hashing also blocks (191.a). Keep the final ready step above. When both
+    job and connect, handshake or total timers have expired on resumption,
+    report `job-timeout` rather than retrying an already expired job. This
+    preserves the whole-file limit without turning stale caps into 1 ms DNS
+    failures or requiring a concurrent resolver.
     Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
     `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
     the scheduling at 1, 2 and 5 downloads.
@@ -3358,7 +3361,7 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
      entry; #124's format 2 read as no mirrors and no CA and written back with
      them; mixed entries refused; format 1 read; format 3 refused like any unknown
      number ("List format").
-  4. 192.b, a lookup started after the earliest deadline has passed fails at once
+  4. 192.b, a mirror lookup ignores expired limits and respects the next future one
      ("Time limits").
 - **Still open:** the progress display (question 9 of the earlier list, not in
   batch 7): (a) as built; (b) one updating line per download once the shell's
@@ -5209,10 +5212,14 @@ raised, its exit status and its class are unchanged. Host case
     always listed by its repository, so a package that only provides the name
     does not count; `upgrade::needed_by_name`, review P2-3), or when the
     dependency graph of the remaining packages cannot be built without it
-    (`resolver::graph`); repeated until nothing changes. Example: `xuser` requires
-    `foo@<2.0.0` and `fooprov` provides `foo@1.5.0`; upgrading `foo` 1.0.0 to
-    2.0.0 keeps `foo@1.0.0` (`needed`). This is stricter than `spam remove`,
-    which accepts the capability and removes `foo@1.0.0` (unchanged here). Aliases are derived from the installed
+    (`resolver::graph`; since D-197 `resolver::graph_claimed` with the
+    scope's claims on requirements the old version could satisfy; `needed_by_name` applies
+    the by-name rule only for a claimed name). Repeated until nothing changes.
+    Example: `xuser` requires `foo@<2.0.0` and `fooprov` provides `foo@1.5.0`;
+    upgrading `foo` 1.0.0 to 2.0.0 keeps `foo@1.0.0` (`needed`). This is the
+    same rule `spam remove` applies since D-197 (owner decision of 2026-12-16 on
+    issue #180); before it `spam remove` accepted the capability and removed
+    `foo@1.0.0`. Aliases are derived from the installed
     versions (D-090), so no alias keeps a version. The replaced version's own
     dependencies are not removed (`spam autoremove` does that). Options: 1. as
     built; 2. also remove dependencies nothing needs any more, in the same
@@ -5287,7 +5294,8 @@ raised, its exit status and its class are unchanged. Host case
      upgrade as much as fits?
   2. Does "still needed" mean the rule `install` uses (only a package of that
      name; built for `upgrade`) or any package that provides the name (what
-     `spam remove` does)?
+     `spam remove` did)? **Answered by the owner on 2026-12-16 and implemented in
+     D-197:** the strict `install` rule applies to both `remove` and `upgrade`.
   3. With a pre-release installed and an older release listed, should `upgrade`
      move to the next pre-release?
   4. Is a build-metadata-only change (`1.0.0+a` → `1.0.0+b`) an upgrade?
@@ -6376,3 +6384,77 @@ raised, its exit status and its class are unchanged. Host case
   (exit 0) on the damaged unused object, and the same object's reuse error was
   `modified, missing or unmanaged files: store/<sha>/root/bin/beta; mutation
   refused` (no digest/package/recovery wording).
+
+## D-197 — `spam remove` and `upgrade` still-needed use install's claimed-name rule
+
+- **Date:** 2026-12-17. **Status:** implemented for issue #180 from the owner decision
+  of 2026-12-16 (relayed on the issue). This answers D-134's open question 2 and
+  supersedes D-134 (h)'s note that `spam remove` was looser.
+- **Problem:** `spam remove NAME@VERSION` validated the remaining database with the
+  general dependency graph (`resolver::graph`), which lets any provider satisfy a
+  requirement. With `xuser` requiring `foo@<2.0.0`, `foo@1.0.0` and a package
+  providing `foo@1.5.0` installed, `remove foo@1.0.0` was accepted and left `xuser`
+  on the provider, whereas `install` would have required a package of the name
+  `foo` because the repository lists it. `upgrade`'s still-needed check already
+  applied the by-name rule to the upgraded name, but its graph fallback and its
+  by-name check were not tied to the claimed set.
+- **Owner decision:** "still needed" uses install's strict claimed-name rule: a
+  requirement on a name a repository lists as a package may be satisfied only by
+  a package of that name, never by another package's `provides`.
+- **Choice (review #330, 2026-12-19):** `resolver::graph_claimed` applies
+  the strict rule only to a remaining requirement that the removed record
+  could satisfy by name or `provides`, including its version constraint.
+  Rebuilding the graph still validates all requirements. Unrelated installed
+  dependencies retain normal provider matching, even after a new repository
+  claim. This matches the installed-record exemption in `install`.
+  `remove` (including `--dry-run`) skips repository loading when no edge can
+  be affected. Otherwise it reads the scope snapshot. A damaged list then
+  returns `invalid`; an unreadable individual state without trusted targets
+  conservatively claims every affected name. `upgrade::removals` uses the
+  same `Loaded::claims()` policy, not the smaller set visited by dependency
+  discovery for new versions. Both use usable names in current targets or
+  last trusted targets while unavailable. `needed_by_name` retains its
+  specific diagnostic.
+- **Review #330 (2026-12-20):** the plain graph could evade a cycle through
+  a different provider after validation. Keep the affected requirement texts
+  (including constraints, sorted and unique, bounded by `MAX_EDGES`) in format 5
+  only when plain reconstruction differs. Read formats 3 and 4 as before.
+  Apply the frozen rules to signed package metadata in canonical record order
+  for publication, audits, graph queries and autoremove. This avoids trusting
+  stored provider edges or changing history when repository lists change.
+  Accumulate constraints across successful upgrade removals; discard missing
+  requirements when planning the next generation and re-evaluate affected ones.
+- **Alternatives:** (1) leave `remove` on the general graph (the reported bug);
+  (2) change `install` to accept providers; (3) derive claims from installed
+  records' `repository` fields instead of configured repository metadata; (4)
+  fail `remove` with `unavailable` when a repository state is damaged. The owner
+  chose the install rule; configured metadata defines a claimed name (closed over
+  current/last trusted targets, with unknown metadata conservative), and ordinary
+  package removal still works while unrelated repository damage is present.
+- **Why safe:** the check only refuses operations that would leave an affected claimed
+  name satisfied by a capability; nothing is written on refusal, no store or
+  repository data is touched, and the owners, limits, graph and alias checks all
+  still run before anything is staged. `remove` reads repository metadata without
+  taking a second lock (`snapshot`), while a real removal already holds the scope
+  lock.
+- **Tests:** `scripts/tests/spam-repo-rules-test.py::remove_claimed_name`
+  reproduces the provider case on a real repository: before the fix `remove
+  foo@1.0.0` exited 0; after it both the real and `--dry-run` removal return
+  `dependency` naming `xuser@1.0.0 requires foo@<2.0.0`, the state is
+  byte-identical, removing the provider still works while the real package stays,
+  and removing one of two providers of a capability no repository lists still
+  works. `tests/spam/resolver-cases.rs` also checks out-of-range versions for `graph_claimed`
+  (plain graph accepts the provider, claimed name refuses it, unclaimed
+  capability accepts it, real package of the claimed name is chosen). Existing
+  `scripts/tests/spam-upgrade-test.py::needed_by_name` continues to cover the
+  upgrade provider case. Review regressions cover local `--with`, newly
+  claimed capabilities, a missing second state, a damaged list and a replaced
+  provider whose capability was not visited by upgrade discovery. Evidence (host x86_64, rustc/Clippy 1.100.1):
+  `make spam-core-run` PASS 11,623 commands (including the full repository and
+  upgrade suites); `make spam-http-repo-run` PASS 866 commands and
+  `make spam-https-repo-run` PASS 766 commands; `make spam-unit-run` PASS 7,461
+  checks; Clippy PASS for `clippy-spam-library`, `clippy-spam` and
+  `clippy-spam-unit`; `make decisions-check` PASS. Not run: `make check`,
+  `make run-tests`, QEMU suites.
+- **Docs:** `docs/spam/README.md` Dependencies and upgrade sections now state the
+  common rule; D-134 (h) and its open question 2 record the supersession.

@@ -1,0 +1,18 @@
+FILE:3: error: relocation operator @tpoff is not supported in data
+FILE:4: error: relocation operator @tpoff is not supported in data
+FILE:5: error: @dtpoff is only supported in .quad
+FILE:6: error: relocation operator @gottpoff is not supported in data
+FILE:7: error: relocation operator @tpoff is not supported in a symbol definition
+FILE:8: error: relocation operator @tpoff is not supported in a .size
+FILE:9: error: the size must be a constant
+FILE:11: error: five@tpoff: the symbol is a constant
+FILE:12: error: only constants can be added to x@tpoff
+FILE:13: error: only constants can be added to x@tpoff
+FILE:14: error: relocation operator @tpoff is not supported in a negated expression
+FILE:15: error: only constants can be added to x@tpoff
+FILE:16: error: operator * needs constant operands (not supported with symbols)
+FILE:17: error: relocation operator @TPOFF is not supported
+FILE:18: error: unexpected text in an operand: @tpoff
+FILE:19: error: unexpected text in an operand: @tpoff
+FILE:20: error: relocation operator @ is not supported
+FILE:21: error: unexpected text in an operand: @tpoff
