@@ -11,6 +11,10 @@
 //! asm again -O1 has %fs:0, (.*\n)*.*call\ttouch\n(.*\n)*.*%fs:0, 
 //! ir self -O1 has threadptr
 //! asm self -O1 has movq\t%fs:0, %rax
+//! ir unused_pointer -O1 has threadptr
+//! ir unused_pointer -O1 --opt-passes=dce has threadptr
+//! asm unused_pointer -O1 has movq\t%fs:0, %rax
+//! asm unused_pointer -O1 --opt-passes=dce has movq\t%fs:0, %rax
 static _Thread_local int counter = 4;
 static _Thread_local unsigned char small;
 static _Thread_local long table[4] = { 1, 2, 3, 4 };
@@ -57,6 +61,12 @@ void *self(void)
     return __builtin_thread_pointer();
 }
 
+/* a read of the thread pointer whose value nobody uses is never removed */
+void unused_pointer(void)
+{
+    (void)__builtin_thread_pointer();
+}
+
 int main(void)
 {
     if (*address() != 4 || element(0) != 1 || element(3) != 4 || *member() != 6)
@@ -70,5 +80,6 @@ int main(void)
     /* the objects stand below the thread pointer, whose first word is itself */
     if (element(2) != 7 || (char *)address() >= (char *)self() || *(void **)self() != self())
         return 4;
+    unused_pointer();
     return 0;
 }

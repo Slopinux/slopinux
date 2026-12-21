@@ -699,6 +699,28 @@ FILE:13: error: 'struct s@11' has no member named 'c'
 FILE:14: error: the first argument of 'offsetof' has type 'int', not a complete struct or union (C17 7.19p3)
 FILE:15: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to const int')
 FILE:16: error: argument 3 of '__builtin_add_overflow' is not a pointer to a non-const integer type other than _Bool and enum (has 'pointer to _Bool')
+### builtin-nan-nonliteral
+double f(const char *p)
+{
+    double a = __builtin_nan(p);
+    float b = __builtin_nanf(p);
+    long double c = __builtin_nanl(p);
+    double d = __builtin_nan((const char *)"");
+    return a + b + c + d;
+}
+>>>
+FILE:3: error: not supported yet: a non-string-literal argument to '__builtin_nan' (no Slopinux source uses one)
+FILE:4: error: not supported yet: a non-string-literal argument to '__builtin_nanf' (no Slopinux source uses one)
+FILE:5: error: not supported yet: a non-string-literal argument to '__builtin_nanl' (no Slopinux source uses one)
+FILE:6: error: not supported yet: a non-string-literal argument to '__builtin_nan' (no Slopinux source uses one)
+### builtin-nan-payloads
+double a = __builtin_nan("1");
+float b = __builtin_nanf("1");
+long double c = __builtin_nanl("1");
+>>>
+FILE:1: error: not supported yet: a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)
+FILE:2: error: not supported yet: a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)
+FILE:3: error: not supported yet: a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)
 ### builtin-bit-counts-and-memcpy
 _Static_assert(__builtin_ctz(8) == 3, "");
 static int a = __builtin_ctzl(16);
