@@ -24,7 +24,7 @@ Prints the totals and writes every count to build/reports/slopcc-opt-gain.txt. E
 status 1 if a check fails or a threshold is not met.
 
 Environment: BUILD, SLOPCC2 (the stage-2 trees' prefix: SLOPCC2-O0, SLOPCC2-O1),
-LIBC_C_SRCS, SLOPB_CPPFLAGS, QEMU_INSN_COUNT, JOBS.
+LIBC_C_SRCS, SLOPB_CPPFLAGS, QEMU_USER, QEMU_INSN_COUNT, JOBS.
 """
 
 import concurrent.futures
@@ -42,6 +42,9 @@ SLOPCC2 = os.environ.get("SLOPCC2", os.path.join(BUILD, "slop-stage2"))
 SRCS = shlex.split(os.environ.get("LIBC_C_SRCS", ""))
 CPPFLAGS = shlex.split(os.environ.get("SLOPB_CPPFLAGS", ""))
 PLUGIN = os.environ.get("QEMU_INSN_COUNT", os.path.join(BUILD, "tools", "qemu-insn-count.so"))
+QEMU_USER = os.environ.get("QEMU_USER", "qemu-x86_64")
+# Resolve host-only wrappers before restricting PATH for the counted guest.
+QEMU_USER = shutil.which(QEMU_USER) or QEMU_USER
 JOBS = int(os.environ.get("JOBS", str(os.cpu_count() or 1)))
 WORK = os.path.join(BUILD, "test", "slopcc", "opt-gain")
 REPORT = os.path.join(BUILD, "reports", "slopcc-opt-gain.txt")
@@ -50,8 +53,10 @@ LEVELS = ("O0", "O1")
 SPEED_THRESHOLD = 2.0
 SIZE_THRESHOLD = 0.25
 # The environment of every counted run (the guest also sees what the shell running
-# count-insns.sh adds: PWD, SHLVL and _).
-ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "BUILD": BUILD, "QEMU_INSN_COUNT": PLUGIN}
+# count-insns.sh adds: PWD, SHLVL and _; QEMU_USER selects the emulator and
+# count-insns.sh removes it before the guest starts).
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "BUILD": BUILD,
+       "QEMU_USER": QEMU_USER, "QEMU_INSN_COUNT": PLUGIN}
 
 errors = []
 
