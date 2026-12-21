@@ -16,6 +16,7 @@ done" and exited 0 for the broken trees.
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -129,7 +130,7 @@ def make_target(protected):
 
 
 def verify():
-    return run([PYTHON, os.path.join(ROOT, "scripts", "slopcc-build.py"), "verify",
+    return run([*shlex.split(PYTHON), os.path.join(ROOT, "scripts", "slopcc-build.py"), "verify",
                 SLOP, "--name", "slopcc-libc"], ROOT)
 
 

@@ -1,6 +1,9 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #419:** split the verifier's Python command into arguments. All 81
+build checks and three target checks passed with default Python and `PYTHON="python3 -B"`.
 
 **Issue #389: `make slopcc-libc` verifies its build (branch
 `fix/389-slopcc-libc-verify`, 2026-12-20, OpenCode agent, DeepSeek V4.1 Flash 1214).**
