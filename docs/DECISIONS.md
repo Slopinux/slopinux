@@ -220,6 +220,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-223 | Separate trusted and untrusted journal retention rings | [sloplog](sloplog/DECISIONS.md) |
 | D-224 | Symlink-safe cp targets and descriptor-anchored rm recursion | [slopbox](slopbox/DECISIONS.md) |
 | D-225 | Non-blocking readiness peer processing in PID 1 | [slopinit](slopinit/DECISIONS.md) |
+| D-227 | Optional Rust process capture, linker limits and package inputs (#286) | project (this file) |
 
 ---
 
@@ -1851,6 +1852,11 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-169 — Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6)
 
+- **Update (2026-12-21):** D-227 records the new build directory, bootstrap
+  key, archive member inventory and linker limits. The package audit detects
+  accidental foreign inputs. It cannot authenticate an object deliberately
+  made to match a permitted member's name, metadata and symbols.
+
 - **Owner review (2026-12-16):** D-141 reserves `bin/slopld` for the
   C toolchain. Install the distinct Rust linker as `bin/rust-slopld` and
   select it in the native target so SPAM can install both. The historical
@@ -1879,7 +1885,7 @@ one and mark the old one `Superseded by D-NNN`.
   (Rust Project dual licence MIT OR Apache-2.0; individual vendored crates
   keep the licence files recorded in the archive, notably Cranelift 0.135.0
   under Apache-2.0 WITH LLVM-exception). The archive is extracted only under
-  `build/r6/src` by `rust-port/compiler.py`, never placed in the repository;
+  `build/rust-native-toolchain/src` by `rust-port/compiler.py`, never placed in the repository;
   no crates.io dependency was added. The original `rust-port/rust-slopld.rs`,
   `rust-port/platform.c`, sloplibc startup objects and `libsloplibc.a` are
   Slopinux source. The acceptance package is signed with a deterministic
@@ -1947,6 +1953,35 @@ one and mark the old one `Superseded by D-NNN`.
   poweroff. A 1 GiB guest OOM-killed `spam install`; 2 GiB is the tested
   memory size. Base build, audit and `make check`/`run-tests` do not
   reference this package.
+
+## D-227 — Optional Rust process capture, linker limits and package inputs (#286)
+
+- **Date:** 2026-12-21 · **Status:** implemented. Amends D-168 and D-169.
+- **Problem:** a reader thread could fail to start or leave a child unreaped on
+  a read error. The linker silently accepted inputs it could not represent.
+  The bootstrap cache survived host compiler changes, and the base audit
+  reserved the common directory name `r6` while the package audit accepted
+  foreign ELF objects in valid `.rlib` files.
+- **Processes:** `Command::output` uses `poll` when capturing two streams.
+  A single read per ready descriptor avoids starving the other pipe. Close
+  readers before waiting and report the capture error after the wait. Keep
+  the close-on-exec error writer above fd 2 before `fork`.
+- **Linker:** refuse W+X, REL/CREL relocation sections and common/weak
+  conflicts until their semantics are supported. Honor verbatim archive names
+  and both rustc strip modes. Refuse non-regular destinations, including
+  symlinks, immediately before rename. As with other build outputs, the
+  caller must control the destination directory: another writer could race
+  the metadata check.
+- **Build:** reserve `rust-native-toolchain` below `BUILD`, keeping the old
+  source archive location as the default. Keep rejecting old R6 toolchain
+  inputs (ARCHITECTURE §4.1). Include `rustc -vV` in both the source cache
+  and the copied host sysroot so that they change together.
+- **Package:** verify GNU archive names including long names, Rust metadata,
+  the crate-specific codegen unit names in `lib.rmeta-link`, the Rust compiler
+  marker and matching assembly units. Only `compiler_builtins` may also carry
+  the recorded 31 native helpers. Require each once with its expected global
+  definition. These checks complement the pinned source digest and link maps;
+  they do not prove the provenance of individual object bytes.
 
 ## D-189 — CI runs the suites in parallel with make -j (amends D-085)
 

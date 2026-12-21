@@ -34,6 +34,42 @@ static pthread_t signal_thread;
 static struct sigaction old_sigusr1;
 static int signal_thread_started;
 static long signal_main_tid;
+static int fail_read;
+static int spawns;
+
+void slop_test_fail_read(void)
+{
+    __atomic_store_n(&fail_read, 1, __ATOMIC_RELEASE);
+}
+
+ssize_t __real_read(int fd, void *buf, size_t count);
+ssize_t __wrap_read(int fd, void *buf, size_t count)
+{
+    /* Leave the four-byte exec status pipe alone. */
+    if (count > 4 && __atomic_exchange_n(&fail_read, 0, __ATOMIC_ACQ_REL)) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_read(fd, buf, count);
+}
+
+int slop_test_no_children(void)
+{
+    int status;
+    return waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD;
+}
+
+int __real_slop_std_spawn(pthread_t *, size_t, void *(*)(void *), void *);
+int __wrap_slop_std_spawn(pthread_t *id, size_t stack, void *(*run)(void *), void *data)
+{
+    __atomic_add_fetch(&spawns, 1, __ATOMIC_RELAXED);
+    return __real_slop_std_spawn(id, stack, run, data);
+}
+
+int slop_test_spawns(void)
+{
+    return __atomic_load_n(&spawns, __ATOMIC_RELAXED);
+}
 
 int __real_slop_std_next_dirent(void *handle, char *name, size_t cap,
                                 unsigned char *type, unsigned long long *ino);
@@ -271,7 +307,8 @@ int __wrap_main(int argc, char **argv)
         "std: process ok\n"
         "std: network ok\n"
         "std: tls dropped\n";
-    char buf[sizeof expected];
+    /* Leave enough space to print assertion failures from the guest. */
+    char buf[2048];
     size_t count = 0;
     while (count < sizeof buf) {
         ssize_t n = read(channel[0], buf + count, sizeof buf - count);

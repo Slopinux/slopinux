@@ -302,7 +302,7 @@ The build fails unless every runtime binary passes all of these checks. The only
 is the opt-in Rust toolchain package permitted by D-167, which is never part of default
 images or base binaries and has a separate package audit
 (`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
-`build/rust-port/` and `build/r6/` (see below).
+`build/rust-port/` and `build/rust-native-toolchain/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -345,9 +345,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
 
-Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
-those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
-runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+Check 1 rejects `rust-port` and `rust-native-toolchain` directories anywhere
+under `build/` (D-167, D-168, D-169, D-227). In legacy `r6` directories it still
+rejects `src`, `pkg`, `host-sysroot`, `test-sysroot` and immediate `.rlib` files.
+Ordinary outputs such as `build/r6/obj` are allowed.
+`--rust-std-guest` lifts that rejection only for the R5 guest audit whose
 resolved binary path ends in `rust-port/guest`; the base build never passes it.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
@@ -437,7 +439,7 @@ The shared static contract remains for base `no_std` components. Host import
 counts alone do not define required entry points. R5 is verified in the
 dedicated guest described in TESTING. R6 (D-169) adds the opt-in native
 compiler: `rust-port/compiler.py` extracts the checked
-`rustc-1.100.1-src.tar.xz` under `build/r6/src`, applies the R6 source patches
+`rustc-1.100.1-src.tar.xz` under `build/rust-native-toolchain/src`, applies the R6 source patches
 from the repository without vendoring upstream code, and builds a static
 `rustc` with the in-tree Cranelift backend and a built-in
 `x86_64-unknown-slopinux` target (`Os::Slopinux`, panic abort, static
@@ -447,7 +449,7 @@ linker replaces GNU `ld` for guest links and appends the package's
 stripped `rustc` and `rust-slopld`, the public target rlibs, gzip-compressed
 standalone `.rmeta` files (decompressed by the patched metadata loader) and the
 native objects; the separate `scripts/rust-package-audit.py` checks its static
-ELF inputs and payload size. Default images, `make`, `make check` and
+ELF inputs, archive members (D-227) and payload size. Default images, `make`, `make check` and
 `make run-tests` do not build, install or link this package. Limits: no
 proc-macro loading, Cargo, self-hosting, unwinding or guest inline assembly
 (no assembler is packaged); the acceptance package uses a test signing key.
