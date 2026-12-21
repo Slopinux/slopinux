@@ -877,9 +877,13 @@ are separate milestones.
 
 ## Stage 10 — Complete distribution
 
-Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,
-release docs, install testing, first stable release. Real x86_64 hardware is a long-term goal
-after this.
+1. QEMU x86-64 UEFI (D-228): `make image`, `make iso`, text installer,
+   first-boot accounts and `make run-test-stage10` (implemented). See the
+   [VM installation guide](../README.md#stage-10-install-in-a-disposable-uefi-vm).
+2. Before a stable release: review the shipped kernel and bootloader inputs
+   and redistribution terms, run the release gates, publish versioned media,
+   checksums and release notes with owner approval. Real x86_64 hardware
+   remains a long-term goal.
 
 ## Stage 11 — Structured Slopsh
 

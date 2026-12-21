@@ -1890,6 +1890,38 @@ $(STAGE6_CRASH_WRITER_AUDIT): $(STAGE6_CRASH_WRITER)
 
 stage6-crash-writer: $(STAGE6_CRASH_WRITER_AUDIT)
 
+# Stage 10: firmware boots both media. Keep the optional host tools out of all.
+STAGE10_TOOLS := firstboot install
+$(OBJ)/stage10/%.o: stage10/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+-include $(STAGE10_TOOLS:%=$(OBJ)/stage10/%.d)
+$(STAGE10_TOOLS:%=$(BIN)/stage10-%): $(BIN)/stage10-%: $(OBJ)/stage10/%.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+.PHONY: image iso stage10-tools stage10-test
+stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
+	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-firstboot.map $(BIN)/stage10-firstboot
+	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-install.map $(BIN)/stage10-install
+
+stage10-test: stage10-tools
+	$(PYTHON) scripts/tests/stage10-layout.py
+
+EFI_BOOT ?= /usr/lib/systemd/boot/efi/systemd-bootx64.efi
+OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
+STAGE10_BUILD = $(PYTHON) scripts/stage10.py "$(BUILD)" "$(KERNEL)" "$(EFI_BOOT)"
+image: stage10-tools slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser slopnet slopfetch $(BUILD)/.audit-spam
+	$(STAGE10_BUILD) image
+
+iso: image
+	$(STAGE10_BUILD) iso
+
+.PHONY: run-test-stage10
+run-test-stage10: iso
+	$(PYTHON) scripts/tests/stage10-test.py "$(BUILD)" "$(OVMF)"
+
 stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
@@ -4836,7 +4868,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 stage6-journal-test:
 	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
 
-check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+check: stage10-test stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test \

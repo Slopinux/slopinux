@@ -212,8 +212,33 @@ one and mark the old one `Superseded by D-NNN`.
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
+| D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
 
 ---
+
+## D-228 — Stage 10 UEFI media and blank-disk installation
+
+- **Date:** 2026-12-21 · **Status:** proposed for review.
+- **Problem:** boot a persistent installation without QEMU supplying the kernel
+  and without exposing the Stage 6 test credentials.
+- **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI
+  stub. Use the existing systemd-boot EFI executable solely as a bootloader
+  (AGENTS §3); no systemd code enters userspace. This avoids implementing a
+  firmware loader or needing privileged host mounts. Both media use a FAT32
+  ESP. A DOS partition table gives the disk an ESP at 1 MiB and a journaled
+  ext4 root at 65 MiB. The ISO uses El Torito and a gzip initramfs containing
+  the complete disk image, trading RAM for a small installer with no partition
+  editor, optical driver or filesystem formatter in userspace.
+- **Safety:** the installer runs as PID 1 to mount devtmpfs and write the raw
+  device. It holds an exclusive descriptor, accepts only the fixed geometry,
+  checks every byte for zero, requires an exact console confirmation, syncs
+  and compares the written image. An interrupted write may require a new
+  blank disk. Never attach a host device. Use trusted media and a private
+  console: whoever completes first boot sets the passwords. Root starts
+  locked; the first-boot process uses slopuser and passwd, then replaces
+  `/init` atomically with slopinit before starting services. No installation
+  command or test accounts remain. Secure Boot and physical disks are out
+  of scope for this QEMU milestone.
 
 ## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 

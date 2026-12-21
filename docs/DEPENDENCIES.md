@@ -85,6 +85,10 @@ The host compiler below is a separate build dependency.
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
+| `mkfs.fat` (dosfstools), `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | installed |
+| `systemd-bootx64.efi` | 262.3 | UEFI bootloader only, outside userspace (D-228); `EFI_BOOT` override | yes, optional media targets | installed |
+| `xorriso` (libisoburn) | 1.5.8.2 | El Torito ISO | yes, `iso` | installed |
+| `OVMF.4m.fd` (edk2-ovmf) | 202611 | QEMU x86-64 UEFI firmware (`OVMF` override) | yes, `run-test-stage10` | installed |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-149) | yes | yes 2026-12-01 |
