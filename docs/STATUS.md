@@ -86,6 +86,18 @@ PASS: `run-test-passwd-lock` (218 checks), `run-test-login` (53), `passwd-test-r
 #336's authentication failures. Restoring the original password via `passwd`
 before retrying passed all 218 QEMU checks with that forced miss.
 
+**#330 (2026-12-20).** Merged main through #387; retained the D-197
+publication regression and the slopcc package reports.
+
+**#330 review (2026-12-20, D-197).** Removing or upgrading alpha@2
+published beta → delta before the fix. Both CLI regressions now see
+beta → alpha@1 → charlie in `graph` and both beta aliases; `check` passes.
+Use format 5 for generations whose strict requirements change the graph;
+read formats 3 and 4 and still write 4 for ordinary graphs. `spam-unit-run`
+passed 7,471 checks, Clippy passed for library, CLI and unit tests, and
+`make run-tests` passed on KVM. Full `make check` passed including 11,732
+SPAM core commands and two byte-identical clean builds.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
@@ -702,6 +714,19 @@ that assertion; restoring it gives 134/134 in both host graphics suites.
 `session_parse` before the loop bound was explicit. Targeted `-fanalyzer` on
 `app.c`, both host graphics suites (129 checks each), `run-test-gfx` (81),
 `decisions-check` and `object-deps-test` passed after the change.
+
+**SPAM #180 / #330 (2026-12-19, D-197).** `remove` and `upgrade` apply
+strict repository claims only to requirements the removed version could
+satisfy, including provided versions. Other installed requirements keep normal
+provider matching. Unrelated removal skips the repository list. Regression
+fixtures reproduced failures for local `--with`, later claims and a missing
+second state. Using discovery alone also lost a needed provider during upgrade.
+Host tests passed: unit 7,465 checks, core 11,689 commands, HTTP repository 868,
+HTTPS repository 766, Clippy (library, CLI, unit) and decision checks. QEMU
+`run-test-spam-unit`, `run-test-spam-core` and `run-test-spam-repo` passed.
+Root CI caught the missing-state test restoring a 0644 file as 0600. The
+fixture now moves the original out and back, preserving ownership and mode;
+the four focused provider and removal cases passed as an ordinary user.
 
 **Sixteen reviewed PRs combined with main (branch `merge-reviewed-prs-4`, 2026-12-18,
 owner request, Claude Opus 5.5).** #272, #274, #277, #295, #319, #320, #321, #322, #323,

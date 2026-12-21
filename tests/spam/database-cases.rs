@@ -37,6 +37,7 @@ pub(super) fn run(c: &mut Checks) {
     )
     .unwrap();
     let mut db = Database {
+        strict: Default::default(),
         id: "g-00000000000000000000000000000000".to_string(),
         packages: alloc::vec![record.clone()],
         selections: alloc::vec![Selection {
@@ -58,7 +59,7 @@ pub(super) fn run(c: &mut Checks) {
     // format give one defined error, checked before the object shape. D-114:
     // format 4 (records with their source repository) is written, 3 still read.
     const OLD: &str =
-        "unsupported database format: only formats 3 and 4 are read; older development formats are not converted";
+        "unsupported database format: only formats 3, 4 and 5 are read; older development formats are not converted";
     c.check(
         json::parse(&encoded).ok().and_then(|v| v.get("format").and_then(Json::as_u64)) == Some(4),
         "database: format 4 is written",
@@ -120,7 +121,23 @@ pub(super) fn run(c: &mut Checks) {
         .is_err(),
         "database: a format 3 record with a repository field is refused",
     );
-    for format in [0u64, 1, 2, 5, u64::MAX] {
+    let mut strict = db.clone();
+    strict.strict.insert("alpha@<3.0.0".to_string());
+    c.check(
+        Database::parse(&strict.encode().unwrap()).ok() == Some(strict.clone()),
+        "database: generation-local strict requirements round trip",
+    );
+    for bad in ["[]", "[1]", "[\"alpha\"]", "[\"a@*\",\"a@*\"]", "[\"b@*\",\"a@*\"]"] {
+        let mut v = strict.json();
+        if let Json::Object(fields) = &mut v {
+            fields.insert("strict".to_string(), json::parse(bad.as_bytes()).unwrap());
+        }
+        c.check(
+            Database::parse(json::to_string(&v).as_bytes()).is_err(),
+            "database: malformed or noncanonical strict requirements refused",
+        );
+    }
+    for format in [0u64, 1, 2, 6, u64::MAX] {
         c.check(
             message(edited(&db, |root| {
                 root.insert("format".to_string(), Json::from_u64(format));

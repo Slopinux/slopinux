@@ -3140,7 +3140,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   an unknown key, a key rotation, a revoked key, a root rotation without the old
   threshold), each with nothing installed or changed when it must fail; selection
   across repositories (first wins, architecture, `any`, an unavailable repository
-  blocking only its names, unknown names blocking every name, recipes); error and
+  blocking only its names, unknown names blocking every name, recipes); removal
+  with local providers, later claims and damaged state or list, and upgrade of a
+  still-needed capability provider (D-197); error and
   self-SIGKILL at every checkpoint of `repo add` (6), `repo remove` (5), `repo
   update` (6) and install from a repository (24, with two `cache-written`), each
   followed by `check` (no `.tmp-` left) and a retry; and the scope lock held at a
@@ -4001,8 +4003,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
   `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
   `--with-optional`, `--forget`. `spam-core` runs
-  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 510 commands on
-  its own): usage errors and an empty state (nothing created); `update` refreshing
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`): dry-run and
+  committed `remove` and `upgrade` with a provider cycle (D-197), checking the
+  published graph, both beta aliases and `check`; usage errors and an empty
+  state (nothing created); `update` refreshing
   what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
   report each repository's last update); a dry run's complete plan with nothing
   changed; an upgrade of an application and its library with both old versions
