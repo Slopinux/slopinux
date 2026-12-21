@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #404:** the nested HTTP fixture lives under `BUILD/test`, created on
+demand. Direct Python and `make BUILD=build/custom httpfixture-test` passed 168 checks each.
+
+**Issue #375: the bare-status scan visits nested test directories (branch
+`fix/375-httpfixture-subdirs`, 2026-12-20).** `scripts/tests/httpfixture-test.py` now
+scans both `scripts/tests/` and `tests/` with `rglob("*.py")` (previously `glob("*.py")`
+missed `scripts/tests/gfx_lab/` and other subdirectories) via the new
+`scan_python_tests` helper. A regression check writes `assert "404" not in msg` into a
+nested file of an isolated temporary tree for each of the two trees and requires the
+scan to catch it; simulating the old top-level scan for `scripts/tests/` failed it
+(`httpfixture-test: FAIL (1 of 164 checks)`). PASS after the fix:
+`python3 scripts/tests/httpfixture-test.py` and `make httpfixture-test` (168 checks).
+Not run: full `make check`, `make run-tests` and QEMU suites; CI runs them.
+
 **Review #336:** `slopuser passwd` and `passwd` validate attempts before
 writing shadow and clear the record only after the update succeeds (D-194).
 Both SIGKILL regressions failed before the change. The tests compare both

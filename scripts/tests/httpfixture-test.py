@@ -12,8 +12,10 @@ It also scans every Python test under scripts/tests/ and tests/ for such a bare
 substring test of a registered HTTP status code (`"404" in ...`, `"404" not in ...`).
 """
 
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "spam"))
@@ -31,6 +33,16 @@ BARE = re.compile(r"""["']([1-5][0-9][0-9])["']\s+(?:not\s+)?in\b""")
 def bare_status_tests(text):
     """Tests such as `"404" in message`: a status code as a bare substring."""
     return [m.group(0) for m in BARE.finditer(text) if int(m.group(1)) in STATUS]
+
+
+def scan_python_tests(roots, skip=None):
+    """Each Python file under the roots with its bare status substring hits."""
+    found = []
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            if skip is None or path.resolve() != skip:
+                found.append((path, bare_status_tests(path.read_text(errors="replace"))))
+    return found
 
 
 failures = 0
@@ -82,10 +94,22 @@ def main():
         check(f"the scan sees {line!r}" if found else f"the scan passes {line!r}",
               bool(bare_status_tests(line)) == found)
     me = Path(__file__).resolve()
-    for path in sorted((ROOT / "scripts" / "tests").glob("*.py")) + sorted((ROOT / "tests").rglob("*.py")):
-        if path.resolve() != me:
-            hits = bare_status_tests(path.read_text(errors="replace"))
-            check(f"no bare status code tested as a substring in {path.relative_to(ROOT)}", not hits, str(hits))
+    trees = [ROOT / "scripts" / "tests", ROOT / "tests"]
+    for path, hits in scan_python_tests(trees, skip=me):
+        check(f"no bare status code tested as a substring in {path.relative_to(ROOT)}", not hits, str(hits))
+    # A test nested in a subdirectory of either tree is scanned too (issue #375).
+    work = Path(__file__).resolve().parents[2] / os.environ.get("BUILD", "build") / "test"
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        base = Path(tmp)
+        for tree in trees:
+            relative = tree.relative_to(ROOT)
+            nested = base / relative / "nested" / "test_status.py"
+            nested.parent.mkdir(parents=True)
+            nested.write_text('assert "404" not in msg\n')
+            caught = any(path.resolve() == nested.resolve() and hits
+                         for path, hits in scan_python_tests([base / relative]))
+            check(f"the scan catches a nested bare status test in {relative}", caught)
     if failures:
         print(f"{NAME}: FAIL ({failures} of {checks} checks)", file=sys.stderr)
         return 1
