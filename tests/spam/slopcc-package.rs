@@ -13,6 +13,8 @@ use super::*;
 
 const PACKAGES: &str = "/fixtures/packages";
 const TOOLS: [&str; 4] = ["slopcc", "slopas", "slopld", "sloparc"];
+/// The final banner of this suite, which run-test-slopcc-package requires.
+pub const SUITE: &str = "slopcc-package-selftest";
 /// What the owners require to be stage 2's, byte for byte (D-219).
 const REQUIRED: [&str; 6] = ["bin/slopcc", "bin/slopas", "bin/slopld", "bin/sloparc", "lib/libsloplibc.a", "lib/start.o"];
 const OUT: &str = "/home/guest/out";

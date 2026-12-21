@@ -25,6 +25,8 @@ mod slopcc_package;
 sloplibc::entry!(selftest);
 
 const USER: u32 = 1000;
+/// The final banner of this suite, which run-test-spam-build requires.
+const SUITE: &str = "spam-build-selftest";
 const O_RDONLY: i32 = 0;
 const O_TRUNC: i32 = 0o1000;
 const HOME: &str = "/home/guest";
@@ -567,16 +569,13 @@ fn selftest(_args: sloplibc::args::Args) -> i32 {
         mkdir(HOME, 0o700, USER)?;
         write_file(KEY, format!("{}\n", KEY_HEX).as_bytes(), 0o600, USER)
     };
-    let suite = if slopcc_package::wanted() { slopcc_package::checks } else { checks };
-    if let Err(e) = setup().and_then(|_| suite(&mut c)) {
+    let slopcc = slopcc_package::wanted();
+    let suite = if slopcc { slopcc_package::SUITE } else { SUITE };
+    if let Err(e) = setup().and_then(|_| if slopcc { slopcc_package::checks(&mut c) } else { checks(&mut c) }) {
         let _ = errln!("spam-build-selftest: error {}", e);
         c.check(false, "suite setup");
     }
-    let _ = outln!(
-        "spam-build-selftest: {} ({} checks)",
-        if c.failed == 0 { "PASS" } else { "FAIL" },
-        c.run
-    );
+    let _ = outln!("{}: {} ({} checks)", suite, if c.failed == 0 { "PASS" } else { "FAIL" }, c.run);
     // SAFETY: only PID 1 in the disposable test VM reaches this fixed poweroff.
     unsafe { ffi::slop_reboot(ffi::SLOP_REBOOT_POWER_OFF) };
     loop {

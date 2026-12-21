@@ -15,13 +15,20 @@ docs/slopcc/README.md §18).
     blocks jump backwards in the layout, each to the one before it, with 1500
     variables live along the chain, slopcc -S -O1 executes fewer than 4 times the
     instructions of -O0 (2.45 times with the postorder; 19 times when the passes ran
-    in reverse layout order and one pass carried liveness one block back).
+    in reverse layout order and one pass carried liveness one block back);
+  - a wrapper emulator (QEMU_USER) that logs its arguments and execs the real
+    emulator runs every counted phase of this test and of tests/slopcc/opt_gain.py's
+    counted compile and assemble runs, while count-insns.sh keeps QEMU_USER out of
+    the guest environment.
 
 Needs qemu-x86_64 (QEMU_USER) with plugin support.
 """
 
+import importlib
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 
@@ -58,9 +65,35 @@ def run(argv, env=None):
     e = dict(os.environ) if env is None else env
     e.setdefault("BUILD", BUILD)
     e.setdefault("QEMU_INSN_COUNT", PLUGIN)
+    e.setdefault("QEMU_USER", os.environ.get("QEMU_USER", "qemu-x86_64"))
     p = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        stdin=subprocess.DEVNULL, timeout=TIMEOUT, env=e)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def fixed_env():
+    """The fixed environment of the deterministic and jump-chain runs."""
+    return {"PATH": "/usr/bin:/bin", "BUILD": BUILD, "QEMU_INSN_COUNT": PLUGIN,
+            "QEMU_USER": os.environ.get("QEMU_USER", "qemu-x86_64")}
+
+
+def make_wrapper(path, log, real):
+    with open(path, "w") as f:
+        # count-insns.sh passes -plugin FILE -d plugin -D LOG before the guest.
+        f.write("#!/bin/sh\n"
+                'if [ "${QEMU_USER+x}" = x ]; then state=leak; else state=clean; fi\n'
+                "printf '%s\\t%s\\t%s\\n' \"$state\" \"${7##*/}\" \"$*\" >> " + shlex.quote(log) + "\n"
+                "exec " + shlex.quote(real) + " \"$@\"\n")
+    os.chmod(path, 0o755)
+
+
+def wrapper_calls(log):
+    calls = []
+    if os.path.exists(log):
+        with open(log) as f:
+            for line in f:
+                calls.append(tuple(line.rstrip("\n").split("\t", 2)))
+    return calls
 
 
 def counted(argv, env=None):
@@ -94,6 +127,15 @@ def chain_source(blocks, nvars):
 
 def main():
     os.makedirs(SCRATCH, exist_ok=True)
+    saved_qemu_user = os.environ.get("QEMU_USER")
+    qemu = saved_qemu_user or "qemu-x86_64"
+    real_qemu = os.path.abspath(qemu) if os.sep in qemu else (shutil.which(qemu) or qemu)
+    wrapper = os.path.join(SCRATCH, "qemu-wrapper")
+    wlog = os.path.join(SCRATCH, "qemu-wrapper.log")
+    if os.path.exists(wlog):
+        os.remove(wlog)
+    make_wrapper(wrapper, wlog, real_qemu)
+    os.environ["QEMU_USER"] = wrapper
     probe = os.path.join(SCRATCH, "probe")
     rc, o, e = run([AS, "--64", "-o", probe + ".o",
                     os.path.join(ROOT, "tests", "slopcc", "insn-count", "probe.s")])
@@ -133,7 +175,7 @@ def main():
     check(rc == 125 and "usage" in e, "no command: status 125", e)
     # deterministic: three runs of slopcc on one of its own sources
     src = os.path.join("slopcc", "ofold.c")
-    env = {"PATH": "/usr/bin:/bin", "BUILD": BUILD, "QEMU_INSN_COUNT": PLUGIN}
+    env = fixed_env()
     counts = []
     for k in range(3):
         asm = os.path.join(SCRATCH, "ofold.s")
@@ -160,12 +202,71 @@ def main():
     check(work[0] > 0 and work[1] < 4 * work[0],
           "liveness of 2000 blocks jumping backwards: -O1 under 4 times -O0's instructions",
           "-O0 %d, -O1 %d" % tuple(work))
+    calls = wrapper_calls(wlog)
+
+    def called(text):
+        return sum(text in args for _, _, args in calls)
+
+    check(len(calls) == 11 and called(probe) == 3 and called("-O9") == 1 and
+          called("-E -P") == 1 and called("no-such-program") == 1 and
+          called("ofold.c") == 3 and called("chain.c") == 2,
+          "the wrapper emulator runs every counted phase",
+          "%d calls:\n%s" % (len(calls), "\n".join(args for _, _, args in calls)))
+    check(all(state == "clean" for state, _, _ in calls),
+          "count-insns.sh keeps QEMU_USER out of the guest environment",
+          repr([call for call in calls if call[0] != "clean"]))
+    # opt_gain.py's counted phases (the benchmark), with the probe as a stand-in for
+    # both stage-2 tools: the wrapper must see both compiles and both assemblies.
+    fake = os.path.join(SCRATCH, "slopcc-review-opt-gain-fake")
+    fake_work = os.path.join(SCRATCH, "opt-gain-work")
+    shutil.rmtree(fake_work, ignore_errors=True)
+    for level in ("O0", "O1"):
+        root = fake + "-" + level
+        shutil.rmtree(root, ignore_errors=True)
+        bindir = os.path.join(root, "bin")
+        os.makedirs(bindir)
+        os.makedirs(os.path.join(fake_work, level))
+        for tool in ("slopcc", "slopas"):
+            os.symlink(os.path.abspath(probe), os.path.join(bindir, tool))
+    saved_env = {k: os.environ.get(k) for k in ("QEMU_USER", "QEMU_INSN_COUNT", "BUILD", "PATH")}
+    os.environ["PATH"] = os.path.abspath(SCRATCH) + os.pathsep + os.defpath
+    os.environ["QEMU_USER"] = os.path.basename(wrapper)
+    os.environ["QEMU_INSN_COUNT"] = PLUGIN
+    os.environ["BUILD"] = BUILD
+    sys.modules.pop("opt_gain", None)
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    opt = importlib.import_module("opt_gain")
+    opt.SLOPCC2 = fake
+    opt.WORK = fake_work
+    before = len(calls)
+    try:
+        results = [opt.one(level, "wrapper.c") for level in ("O0", "O1")]
+    finally:
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        sys.modules.pop("opt_gain", None)
+    new = wrapper_calls(wlog)[before:]
+    check(all(r is not None and r[0] > 0 and r[1] > 0 for r in results) and
+          len(new) == 4 and
+          sorted(tool for _, tool, _ in new) == ["slopas", "slopas", "slopcc", "slopcc"] and
+          all(state == "clean" for state, _, _ in new),
+          "opt_gain.py: the wrapper emulator runs both counted phases of both builds",
+          "results %r, calls %r" % (results, new))
+    if saved_qemu_user is None:
+        os.environ.pop("QEMU_USER", None)
+    else:
+        os.environ["QEMU_USER"] = saved_qemu_user
     if failures:
         print("qemu-insn-count-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
     print("qemu-insn-count-test: PASS (%d checks; the probe counts 2006 and 2010 "
           "instructions; slopcc -S -O1 %s: %d instructions on each of 3 runs; the jump "
-          "chain: %d at -O0, %d at -O1)" % (checks, src, counts[0], work[0], work[1]))
+          "chain: %d at -O0, %d at -O1; the wrapper emulator caught all %d calls)" %
+          (checks, src, counts[0], work[0], work[1], len(wrapper_calls(wlog))))
     return 0
 
 
