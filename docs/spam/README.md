@@ -150,8 +150,11 @@ selects another independent state directory. Normal commands support `--user`,
 `--system`, `--profile NAME`, `--json`, `--verbose`, and `--yes` (commands are
 noninteractive); scopes and profiles are described in "Scopes and profiles" below.
 `--dry-run` previews mutations without creating state or publishing a generation.
-State paths must be absolute UTF-8 without `.`/`..` components. State/managed
-folders must belong to the caller and have no group/other permission bits.
+State paths must be absolute UTF-8 without `.`/`..` components. In user scope,
+the state root and managed directories must belong to the caller, have mode
+0700 exactly and have no extended access ACL. If a parent default ACL gives
+a new generation an extended access ACL, SPAM refuses the change before
+switching `current`. The previous generation remains readable.
 Ancestors must belong to root or the caller and not allow group/other writes,
 except root-owned sticky directories. The owner is responsible for same-uid
 concurrent changes. `HOME` is required unless an explicit root is supplied.

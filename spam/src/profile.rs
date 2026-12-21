@@ -108,9 +108,9 @@ pub fn create(target: &Target, name: &str, dry: bool, hook: Hook) -> Result<bool
     }
     hook("locked")?;
     let stage = fs::random_name(".create-")?;
-    let dir = profiles.mkdir_mode(&stage, policy.dir_mode())?;
+    let dir = profiles.mkdir_managed(&stage, policy)?;
     hook("profile-staged")?;
-    dir.mkdir_mode("generations", policy.dir_mode())?;
+    dir.mkdir_managed("generations", policy)?;
     dir.sync()?;
     profiles.sync()?;
     hook("profile-prepared")?;

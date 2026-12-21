@@ -588,7 +588,7 @@ impl Store {
         // Refuse a foreign ~/.local/bin entry before anything is written.
         let links = self.link_plan(&db)?;
         let policy = self.policy();
-        let generation = self.generations.mkdir_mode(&db.id, policy.dir_mode())?;
+        let generation = self.generations.mkdir_managed(&db.id, policy)?;
         hook("generation-created")?;
         generation.write_new_mode("database.json", &encoded, policy.file_mode())?;
         generation.write_new_mode(
@@ -597,11 +597,11 @@ impl Store {
             policy.file_mode(),
         )?;
         hook("database-written")?;
-        let tree = generation.mkdir_mode("tree", policy.dir_mode())?;
+        let tree = generation.mkdir_managed("tree", policy)?;
         build_tree(&tree, &owners, &self.path)?;
         hook("tree-written")?;
         tree.sync()?;
-        let aliases = generation.mkdir_mode("aliases", policy.dir_mode())?;
+        let aliases = generation.mkdir_managed("aliases", policy)?;
         aliases::build(&aliases, &layout, &self.path, policy, hook)?;
         hook("aliases-written")?;
         generation.sync()?;
@@ -887,7 +887,7 @@ pub fn stage_object(
         Err(e) => return Err(reuse_error(state, record, &e)),
     }
     let name = fs::random_name("stage-")?;
-    let dir = objects.mkdir_mode(&name, policy.dir_mode())?;
+    let dir = objects.mkdir_managed(&name, policy)?;
     hook("store-created")?;
     p.extract_at(dir.0, "root")
         .map_err(|e| Error::Dirty(format!("extraction: {:?}", e)))?;

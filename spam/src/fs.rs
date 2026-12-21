@@ -259,10 +259,25 @@ impl Fd {
     pub fn managed_dir(&self, component: &str, create: bool, policy: Policy) -> Result<Self> {
         let fd = match self.dir(component) {
             Ok(fd) => fd,
-            Err(Error::Io(ffi::ENOENT)) if create => self.mkdir_mode(component, policy.dir_mode())?,
+            Err(Error::Io(ffi::ENOENT)) if create => return self.mkdir_managed(component, policy),
             Err(e) => return Err(e),
         };
-        let st = fd.stat()?;
+        fd.check_managed(policy)?;
+        Ok(fd)
+    }
+    /// Exclusive creation for staging. chmod can mask inherited ACL entries
+    /// without removing them. Reject them while the directory is still empty.
+    pub fn mkdir_managed(&self, component: &str, policy: Policy) -> Result<Self> {
+        let fd = self.mkdir_mode(component, policy.dir_mode())?;
+        if let Err(e) = fd.check_managed(policy) {
+            self.remove_dir(component)?;
+            self.sync()?;
+            return Err(e);
+        }
+        Ok(fd)
+    }
+    fn check_managed(&self, policy: Policy) -> Result<()> {
+        let st = self.stat()?;
         if st.st_uid != policy.owner() || !policy.dir_ok(st.st_mode) {
             return Err(Error::Invalid(match policy {
                 Policy::Private => "state directory must be private and owned by the caller",
@@ -270,9 +285,9 @@ impl Fd {
             }));
         }
         if matches!(policy, Policy::Private) {
-            fd.no_access_acl()?;
+            self.no_access_acl()?;
         }
-        Ok(fd)
+        Ok(())
     }
     pub fn write_new(&self, path: &str, bytes: &[u8]) -> Result<()> {
         self.write_new_mode(path, bytes, 0o600)

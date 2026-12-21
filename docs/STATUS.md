@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
@@ -7003,6 +7003,18 @@ CI follow-up (#427, 2026-12-21): explicitly select `--user` for the
 private state mode and ACL tests. Reproduced the system-scope diagnostic
 as namespace uid 0 and verified both private refusals there after the fix.
 Non-root `spam-core-run` PASS (11,664 commands); `decisions-check` PASS.
+
+**Review #427 (2026-12-22).** Reproduced `mark-dependency` switching to
+a generation with an inherited access ACL. Exclusive directory creation
+now checks the opened descriptor before populating generations, profiles,
+store objects and alias trees. Tests confirm `current` and `list` stay
+unchanged on rejection, retry works and `check` rejects a masked alias ACL.
+PASS: `spam-core-run` (11,677 commands), `spam-unit-run` (7,460),
+`spam-build-run` (2,401), `libc-test-run`, `decisions-check`, full KVM
+`run-tests`. `make check` stopped at `slopcc-libc-repro`: both nested
+builds hit `/bin/sh: Argument list too long` at Makefile:3938 with the
+absolute build path under `build/review-batch-427` (137,300 characters
+in the expanded command). Recheck in a shorter checkout.
 
 ## In progress
 

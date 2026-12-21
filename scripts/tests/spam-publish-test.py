@@ -150,6 +150,35 @@ def masked_acl(path, default=False):
     return True
 
 
+def private_state(p):
+    """A default ACL may leave the current state safe but poison its successor."""
+    state = p.client("acl")
+    key = p.c["key"]
+    assert p.cval(state, "install", p.archive("alpha"), "--key", key, "--user")["changed"]
+    profile = state / "profiles/default"
+    current = profile / "current"
+    selected = os.readlink(current)
+    before = p.cval(state, "list", "--user")
+    for parent, command in [
+        (profile / "generations", ("mark-dependency", "alpha")),
+        (state / "profiles", ("profile", "create", "work")),
+        (state / "store", ("install", p.archive("beta"), "--key", key)),
+    ]:
+        if not masked_acl(parent, default=True):
+            return
+        entries = set(parent.iterdir())
+        assert p.cval(state, "list", "--user") == before
+        assert "ACL" in p.cerr(state, *command, "--user")["message"]
+        assert os.readlink(current) == selected
+        assert p.cval(state, "list", "--user") == before
+        assert set(parent.iterdir()) == entries
+        os.removexattr(parent, "system.posix_acl_default")
+    assert p.cval(state, "mark-dependency", "alpha", "--user")["changed"]
+    alias = current / "aliases/alpha@1.0.0"
+    if masked_acl(alias):
+        assert "aliases/alpha@1.0.0" in p.cerr(state, "check", "--user")["message"]
+
+
 def keys(p):
     """key generate: modes, refusal to replace, unsafe places, usage."""
     made = p.value("key", "generate", p.keys / "k1")
@@ -876,6 +905,7 @@ def secrets(p):
 
 def test(c):
     p = Pub(c)
+    private_state(p)
     keys(p)
     directory, digest, _ = basics(p)
     thresholds(p)
