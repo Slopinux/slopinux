@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #420:** only the two unoptimised slopcc recipes pass the explicit
+`--unoptimised-slopcc` argument. Both misleading GCC directory names failed
+the new tests before the fix. Selection (16) and component limits (92) passed.
 
 **Slopsh `SLOPSH_LEFT_OUT` is scoped and cannot empty the suite (#393, branch
 `fix/393-slopsh-left-out`, 2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).**

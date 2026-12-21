@@ -4292,7 +4292,7 @@ slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
 	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),15)" \
-	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py $(if $(SLOPB_OPT),,--unoptimised-slopcc)
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4401,7 +4401,7 @@ slopsh-test-ubsan-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
 	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),30)" \
-	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py $(if $(SLOPB_OPT),,--unoptimised-slopcc)
 
 slopuser-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)

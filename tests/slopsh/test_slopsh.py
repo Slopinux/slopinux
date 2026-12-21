@@ -3204,10 +3204,9 @@ def left_out_tests(names, env, build, suffix):
     if unknown:
         raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT names no test: "
                          f"{' '.join(unknown)}")
-    expected = "slop-ubsan" if suffix == "-ubsan" else "slop-run"
-    if build.name != expected:
+    if sys.argv[1:] != ["--unoptimised-slopcc"]:
         raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT is only for the "
-                         f"unoptimised slopcc build ({expected} build tree), not {build}")
+                         f"unoptimised slopcc build; refused for {build}")
     if all(name in left_out for name in names):
         raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT leaves no tests to run")
     outside = [name for name in left_out if name not in SMALL_STACK_TESTS]
