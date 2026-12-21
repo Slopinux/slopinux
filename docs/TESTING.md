@@ -495,6 +495,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   modes such as the Docker Desktop bind mount).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
+  shadow aging boundary (#440) uses `SLOPUSER_TEST_AGING_DAY` in `passwd-test`
+  only. The same entry must be refused unchanged on its inactivity deadline
+  (day 20001) and renew successfully on day 20000, moving the deadline by one
+  day. Checks and writes use this clock; attempt policy and delays do not.
+  The suite also covers the
   production binary's setuid refusal, wrong and correct old passwords, old-password
   revocation after a change, cross-user refusal, root changing another account, a
   locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
