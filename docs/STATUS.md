@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Integration of six approved PRs (2026-12-21, Codex GPT-6).** Branch
+`integration/approved-407-422` combines #407, #410, #412, #413, #415
+and #422 on main at ddb98053. Conflicts were confined to this file.
+Local checks passed for decisions, component selectors, libc test limits,
+slopas, slopcc parsing, semantic analysis, libc math and execution
+(490 checks each at default settings and with `-O1`), and Stage 6 crash
+recovery (93 checks). Codegen passed 691 checks with an absolute `BUILD`.
+With a relative `BUILD`, the codegen runner could not find `bin/slopcc`
+on both ddb98053 and the combined branch.
+
 **Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-2026-12-21` combines #330, #336 (including #338),
 #404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423
@@ -369,6 +379,114 @@ of every component and its `-O1` suites; full `make run-tests` also passed
 (38 QEMU boot PASS reports, kernel 7.3.9-zen1-1-zen on 2026-12-21). The deep
 worktree hits main's known `Argument list too long` build issue (fixed only in
 open PR #425, not mixed into this branch).
+
+**Issue #392: whitespace-only component build/archive selectors rejected
+(`fix/392-component-selectors`, 2026-12-20).** `scripts/tests/journal-fuzz-test.sh`,
+`slopcrypto-test.sh` and `slopuser-auth-test.sh` now fail with a clear "must name at
+least one …" diagnostic when `JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`,
+`SLOPCRYPTO_TEST_ARCHIVES` or `SLOPUSER_AUTH_TEST_BUILDS` is whitespace-only instead of
+word-splitting to zero entries and skipping the loop; unset defaults and the named slopcc
+subsets are unchanged. New `scripts/tests/component-selectors-test.py` / target
+`component-selectors-test` (in `make check`, docs/TESTING.md) runs the three suites in a
+fake build tree: 17 checks, the eight whitespace-only cases all passed silently before the
+fix. Run locally: `python3 -B scripts/tests/component-selectors-test.py` FAIL (8 of 17
+checks) before the fix and PASS (17 checks) after it; `make component-selectors-test` PASS
+(17 checks); `make component-limits-test` PASS (92 checks: 7 suites, GCC's limits and
+slopcc's); `sh -n scripts/tests/journal-fuzz-test.sh scripts/tests/slopcrypto-test.sh
+scripts/tests/slopuser-auth-test.sh` PASS. Not run locally: the full `make check` and
+`make run-tests`, builds and QEMU suites. No decision record needed.
+
+**Issue #380: nonliteral `__builtin_nan*` arguments (branch `fix/380-builtin-nan`,
+2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)). Implemented and unit-tested.**
+`__builtin_nan`, `__builtin_nanf` and `__builtin_nanl` now reject any argument that is
+not a plain string literal during semantic analysis with `not supported yet: a
+non-string-literal argument to '...' (no Slopinux source uses one)`; this covers pointer
+expressions and a cast of `""` to `const char *`, which previously reached an internal
+compiler error in code generation (`floating builtin without a value`). Empty literals
+still fold to quiet NaNs and a nonempty literal keeps its payload diagnostic. Added
+regression cases to `tests/slopcc/sema/constraints.cases` (`builtin-nan-nonliteral`,
+`builtin-nan-payloads`), `tests/slopcc/sema/valid.cases` (`builtin-nan-empty-literals`)
+and `tests/slopcc/codegen/refused.cases` (`nan-nonliteral`), and documented the refusal
+in `docs/slopcc/README.md` §13. PASS with `make -j2 slopcc-sema-test slopcc-codegen-test`:
+`slopcc-sema-test` (864 checks) and `slopcc-codegen-test` (691 checks). Before the fix
+the new cases failed: `make slopcc-sema-test` (4 of 864 checks) and `make
+slopcc-codegen-test` (4 of 691 checks, the latter with the internal error). Not run:
+`make check`, `make run-tests`, QEMU and the other slopcc suites.
+
+**Issue #373: slopas numeric local labels and references with leading zeros (2026-12-20,
+OpenCode agent/DeepSeek V4.1 Flash 1214).** slopas checks numeric label and reference
+spelling before converting their digits: definitions and forward/backward references with
+leading zeros (`01:`, `01f`, `01b`) are refused with
+`FILE:LINE: error: numeric local label 01: leading zeros are not supported`, while `0`,
+`10` and `99` remain valid. New cases: `tests/slopcc/as/err/numeric-leading-zero.s`/`.err`
+(definition, forward reference, backward reference) and
+`tests/slopcc/as/obj/numeric-valid.s`/`.dump` (`0`, `10`, `99`, both directions). Before
+the fix `slopas-test` failed the new error case on `slopas` and `slopas-ubsan` (status 0,
+4 failures including the two object checks); after it `make -j2 slopas-test` PASS (6,620
+checks) and `SLOPAS_TEST_GAS=1 make -j2 slopas-test` PASS (7,168 checks, the valid cases
+compared with GNU as 2.47); GNU as 2.47 also refuses the three leading-zero forms
+directly; `make decisions-check` PASS. Not run: `make check`, `make run-tests`,
+`slopas-diff`, `slopas-fuzz`, full `analyze`. No new decision record (follows D-142
+choice 6).
+
+**Issue #384: `slopcc-libc-math` with a relative `BUILD` path (branch
+`fix/384-libc-math-build`, 2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214).**
+`tests/slopcc/libc_math.py` built its paths from `BUILD` as given, and a make
+command-line `BUILD=build/review` stays relative; `run_libc_test` starts the
+built executable with the scratch directory as working directory, so `make
+BUILD=build/review slopcc-libc-math` raised `FileNotFoundError`. `BUILD` and the
+paths derived from it or the environment (`SLOPCC_TOOLS`, `SLOPLIBC_START`,
+`SLOPLIBC_LIB`, `LIBC_TEST_OBJS`) now resolve against the repository root.
+`tests/slopcc/test_run_selftest.py` now imports `libc_math.py` with relative
+and absolute `BUILD` paths (and relative/absolute derived paths), runs
+`run_libc_test` with a stand-in executable in both scratch directories, and
+requires the same absolute paths and the same three passing checks; before the
+change it failed with the same `FileNotFoundError`, after it passes. PASS:
+`python3 tests/slopcc/test_run_selftest.py` (`slopcc-run-selftest: PASS`),
+`make -j2 BUILD=build/review slopcc-libc-math` (65 checks),
+`make -j1 BUILD="$PWD/build/review" slopcc-libc-math` (65 checks),
+`python3 -m py_compile` on both files. Not run: full `make check` and
+`make run-tests` (left to CI/coordinator per instructions).
+
+**slopcc issue #363: type specifier counters past 255 (branch `fix/363-specifier-counters`,
+2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214). Fixed.** The `unsigned char`
+type specifier counters in `struct specs` (`slopcc/cc.h`) wrapped at 256, so 256 copies
+of `void`, `int`, `char`, `_Bool`, `__int128`, `struct S`, `union U` and the other
+data-type specifiers became valid declarations, while 257 or 258 copies of `long`
+became `long`/`long long`. All twelve counters are now `unsigned` (32 bits): a
+translation unit has at most `CC_MAX_TOKENS` (8,000,000) tokens, so no counter or sum
+in `specs_type` can wrap. The other narrow parser counters were checked and are
+already bounded: `parser.ntokens` (`unsigned long`, 8,000,000-token limit),
+`parser.nest` (`unsigned`, 512), `dop`/`type.nparams` (`unsigned`, 1024),
+`node`/`tag` depth and nest (`unsigned`, 1024), `type.depth` (`unsigned short`, 1024)
+and `tok.param` (`unsigned short`, 256 macro parameters); local parser counters are
+`unsigned`, `unsigned long` or `size_t`, bounded by the token limit, nesting limits or
+the 256 MiB arena. `tests/slopcc/test_parse.py` now generates cases for 255 to 258
+repetitions of all 12 counters (13 spellings, including `struct S` and `union U`),
+with exact diagnostics, on both builds.
+Before the fix `tests/slopcc/test_parse.py` FAILED (54 of 554 checks; the 256/257
+repetitions and 258 `long` were accepted). After: `make -j2 slopcc` PASS (build and
+ELF audits); `make -j2 slopcc-parse-test` PASS (554 checks: 20 tree cases, 118
+malformed inputs and the generated cases, each on `slopcc` and `slopcc-ubsan`; every
+recursion through 12 counting functions); `make -j2 slopcc-test` PASS (422 checks);
+`make -j2 slopcc-sema-test` PASS (852 checks). Not run locally: full `make check`,
+full `make run-tests`, `slopcc-parse`, the fuzz suites and stage 2.
+
+**Issue #385: -O1 tests cover atomic exchange and compare-exchange operands used later
+(branch `fix/385-atomic-exchange-test`, 2026-12-20, OpenCode agent/DeepSeek V4.1 Flash
+1214).** `tests/slopcc/run/atomics.c.in` gains run cases at 1, 2, 4 and 8 bytes in which
+`__atomic_exchange_n`'s operand and `__atomic_compare_exchange_n`'s desired value are
+used after the access (the compare-exchange on both outcomes); `atomics.out`'s final
+`checks` rises from 6526 to 6538. With a temporary fault in `slopcc/x86.c`
+`read_modify_write()` exchanging straight from the operand's register, the new `-O1`
+cases failed on all four widths (`failed=4`); an analogous temporary clobber of the
+compare-exchange desired register failed 8 checks (`failed=8`). Both faults were
+reverted (`slopcc/x86.c` unchanged) and the suites passed again. *PASS here:*
+`make -j2 slopcc-opt-test` (1,395 checks, 31 case programs, 93 kept sources, 1,800
+atomic accesses), `make -j2 slopcc-run-test` (31 programs, 490 checks, selftest),
+`SLOPCC_OPT=-O1 make -j2 slopcc-run-test` (31 programs, 490 checks, selftest).
+*Not run locally:* the full `make check`, the full `make run-tests` and
+`slopcc-opt-suites`, QEMU, and other suites (no production code changed).
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
