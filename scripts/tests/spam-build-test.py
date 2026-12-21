@@ -27,6 +27,7 @@ import hashlib
 import http.server
 import io
 import json
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -1745,7 +1746,7 @@ def management(repo):
     left = st / "build" / "build-0123456789abcdef"
     left.mkdir(mode=0o700)
     (left / "partial").write_bytes(b"x")
-    tmp = st / "build-cache" / ".spam-build-0123456789abcdef"
+    tmp = st / "build-cache" / (".spam-build-" + "0123456789abcdef" * 2)
     tmp.write_bytes(b"x")
     tmp.chmod(0o600)
     kept = (tree("store"), tree("build"), tree("build-cache"))
@@ -1757,12 +1758,25 @@ def management(repo):
     # clean removes old states only (D-131): never a store object, the build cache or a build directory.
     j("clean", "--yes")
     check((tree("store"), tree("build"), tree("build-cache")) == kept, "management: clean leaves the build's files")
-    # cache clean removes the cached archives only (D-138; build caches unfinished).
+    # Validate both directories before the first unlink.
     cached = tree("cache")
     check(cached != [], "management: dependency archives cached")
-    j("cache", "clean", "--yes")
-    check(tree("cache") in ([], ["cache"]) and (tree("store"), tree("build"), tree("build-cache")) == kept,
-          f"management: cache clean removes only STATE/cache {tree('cache')}")
+    unsafe = tmp.parent / ("a" * 64 + ".slpkg")
+    unsafe.symlink_to(left / "partial")
+    check(j("cache", "clean", "--yes", status=1)["error"]["code"] == "modified", "management: reject cache link")
+    unsafe.unlink()
+    fd = os.open(tmp.parent, os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        check(j("cache", "clean", "--yes", status=1)["error"]["code"] == "busy", "management: writer excludes clean")
+        preview = j("cache", "clean", "--yes", "--dry-run")
+        check(any(e["action"] == "remove-cached-build" for e in preview["plan"]), "management: build preview")
+    finally:
+        os.close(fd)
+    check(tree("cache") == cached and tree("build-cache") == kept[2], "management: both caches preserved")
+    check(j("cache", "clean", "--yes")["plan"] == preview["plan"], "management: clean follows preview")
+    check(not tree("cache") and not tree("build-cache") and (tree("store"), tree("build")) == kept[:2],
+          "management: both caches emptied, work and store retained")
     # While a build's script runs (no lock, D-139 C6): clean and cache clean
     # proceed and the running build's objects stay.
     _, hr, hout = dep_recipe("management-held", ["cc"])

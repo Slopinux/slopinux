@@ -2,9 +2,14 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM cache cleanup (2026-12-21, D-138, stacked on #437).** `cache clean`
+checks both caches first, locking the build cache independently of the work
+area. `spam-build-run` passed 2,496 checks including contention and link refusal.
+
 **SPAM build filter (2026-12-21, D-112, stacked on #434).** The script
 and descendants inherit a mandatory x86_64 seccomp filter. The sandbox
-probe checks filter mode and that even unshare(0) is denied.
+probe checks filter mode and that even unshare(0) is denied. Host sandbox
+131 checks, QEMU sandbox 218 and QEMU build 72 passed.
 
 **SPAM HTTPS recipe sources (2026-12-20, D-133 option a, stacked on #426).**
 `spam build DIR --ca FILE --sign-key FILE` uses explicit source trust and

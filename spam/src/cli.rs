@@ -50,7 +50,7 @@ Repositories (per scope, in the order added; the first that has a name wins):
 History: history (also: transaction list), rollback [ID], clean [--yes].
 rollback publishes a new state equal to the state before the current one, or to state ID
 from spam history; clean removes the states older than the current one and the 3 before it.
-Cache (per scope): cache clean [--dry-run] --yes removes the downloaded archives in STATE/cache.
+Cache (per scope): cache clean [--dry-run] --yes removes downloads and cached user builds.
 VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
 An install argument containing '/' or ending in .slpkg is a local archive;
 anything else is a package NAME[@VERSION].
@@ -1826,7 +1826,7 @@ fn cache_clean(o: &Options, target: &Target, hook: Hook) -> Result<()> {
     let bytes = cleaning.bytes();
     if count > 0 && !o.yes {
         return Err(Error::Confirm(format!(
-            "spam cache clean would remove {} file(s) ({} bytes) from {}; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)",
+            "spam cache clean would remove {} file(s) ({} bytes) from {}; cached builds must be rebuilt; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)",
             count, bytes, cleaning.path
         )));
     }

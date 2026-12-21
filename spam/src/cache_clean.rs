@@ -6,9 +6,8 @@
 //! repository serves again, and this command removes them. Nothing else is
 //! touched: not `repositories/` (trusted metadata and its rollback protection),
 //! `store/`, `profiles/` (generations, pending pointers, link records), keys or
-//! the lock, and not `STATE/build-cache/` or the `STATE/build/` work area, which
-//! exist since Stage 8 #11 part 3 (D-133): removing build caches is unfinished
-//! pending D-138 question 6 (the lock).
+//! the lock, or the `STATE/build/` work area. In private scopes also inspect
+//! build-cache under its own directory lock before deleting from either cache.
 //!
 //! Every entry is inspected before anything is removed. One entry that is not
 //! what spam writes (another name, a symbolic link, a hard link, a directory, a
@@ -71,7 +70,18 @@ pub fn classify(
     owner: u32,
     policy: Policy,
 ) -> core::result::Result<Kind, &'static str> {
-    let kind = if repos::leftover(name) {
+    classify_entry(name, mode, links, owner, policy, false)
+}
+
+fn classify_entry(name: &str, mode: u32, links: u64, owner: u32, policy: Policy, build: bool)
+    -> core::result::Result<Kind, &'static str>
+{
+    let interrupted = if build {
+        name.strip_prefix(".spam-build-").is_some_and(|h| {
+            h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    } else { repos::leftover(name) };
+    let kind = if interrupted {
         Kind::Interrupted
     } else if name.strip_suffix(".slpkg").and_then(repo_config::digest).is_some() {
         Kind::Archive
@@ -95,6 +105,7 @@ pub fn classify(
 
 /// One file to remove.
 pub struct Entry {
+    directory: &'static str,
     pub name: String,
     pub kind: Kind,
     pub size: u64,
@@ -105,10 +116,10 @@ pub struct Entry {
 /// The inspected cache of a scope; a real run holds the scope lock until it is
 /// dropped.
 pub struct Cleaning {
-    /// The shown path of the cache directory.
+    /// Common base for the summary; plan entries are always state-relative.
     pub path: String,
     pub entries: Vec<Entry>,
-    dir: Option<Fd>,
+    dirs: Vec<(&'static str, Fd)>,
     lock: Option<Fd>,
 }
 
@@ -123,31 +134,55 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
             "the system scope's cache can only be cleaned by root".to_string(),
         ));
     }
-    let path = format!("{}/{}", target.shown_state(), DIRECTORY);
     let mut cleaning = Cleaning {
-        path,
+        path: target.shown_state(),
         entries: Vec::new(),
-        dir: None,
+        dirs: Vec::new(),
         lock: None,
     };
-    let Some(root) = store::open_root(&target.state, policy, false, target.public)? else {
-        return Ok(cleaning);
-    };
-    if !dry {
-        cleaning.lock = Some(store::lock(&root, true)?);
-        hook("locked")?;
+    if let Some(root) = store::open_root(&target.state, policy, false, target.public)? {
+        if !dry {
+            cleaning.lock = Some(store::lock(&root, true)?);
+            hook("locked")?;
+        }
+        inspect(&mut cleaning, &root, DIRECTORY, policy, dry, hook)?;
+        if policy == Policy::Private {
+            inspect(&mut cleaning, &root, "build-cache", policy, dry, hook)?;
+        }
     }
-    let Some(dir) = open_dir(&root, &cleaning.path, policy)? else {
-        return Ok(cleaning);
-    };
-    let names = match dir.children(&cleaning.path) {
+    if !cleaning.entries.iter().any(|e| e.directory == "build-cache") {
+        cleaning.path.push_str("/cache");
+    }
+    Ok(cleaning)
+}
+
+/// Lock only for reads, publication or cleanup. Never hold this over a script.
+pub(crate) fn lock_build(dir: &Fd) -> Result<()> {
+    // SAFETY: live directory descriptor, LOCK_EX | LOCK_NB.
+    if unsafe { ffi::flock(dir.0, 6) } != 0 {
+        return Err(match ffi::errno() {
+            ffi::EAGAIN => Error::Busy,
+            n => Error::Io(n),
+        });
+    }
+    Ok(())
+}
+
+fn inspect(cleaning: &mut Cleaning, root: &Fd, directory: &'static str, policy: Policy, dry: bool, hook: Hook) -> Result<()> {
+    let build = directory == "build-cache";
+    let path = format!("{}/{}", cleaning.path, directory);
+    let Some(dir) = open_dir(root, directory, &path, policy)? else { return Ok(()) };
+    if build && !dry {
+        lock_build(&dir)?;
+    }
+    let names = match dir.children(&path) {
         Ok(names) => names,
         Err(Error::TooManyEntries(_)) => {
             return Err(repos::error(
                 "invalid",
                 format!(
                     "{} holds more than 32,768 entries, the most spam reads from one directory; nothing was removed. Move files out of that directory by hand until it holds at most 32,768, then run spam cache clean again; spam check cannot read it either until then (D-138)",
-                    cleaning.path
+                    path
                 ),
             ));
         }
@@ -166,13 +201,14 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
             Err(Error::Io(ffi::ENOENT)) if dry => continue,
             Err(e) => return Err(e),
         };
-        let kind = classify(&name, st.st_mode, st.st_nlink, st.st_uid, policy).map_err(|why| {
+        let kind = classify_entry(&name, st.st_mode, st.st_nlink, st.st_uid, policy, build).map_err(|why| {
             Error::Dirty(format!(
                 "{}/{} is {}; spam cache clean removes only what spam writes into the cache, so nothing was removed",
-                cleaning.path, name, why
+                path, name, why
             ))
         })?;
         cleaning.entries.push(Entry {
+            directory,
             name,
             kind,
             size: u64::try_from(st.st_size).unwrap_or(0),
@@ -180,14 +216,14 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
             inode: st.st_ino,
         });
     }
-    cleaning.dir = Some(dir);
-    Ok(cleaning)
+    cleaning.dirs.push((directory, dir));
+    Ok(())
 }
 
 /// `STATE/cache` when it is a directory of the scope's owner and mode, opened
 /// without following a link; None when it does not exist.
-fn open_dir(root: &Fd, shown: &str, policy: Policy) -> Result<Option<Fd>> {
-    let st = match fs::lstat(root, DIRECTORY) {
+fn open_dir(root: &Fd, directory: &str, shown: &str, policy: Policy) -> Result<Option<Fd>> {
+    let st = match fs::lstat(root, directory) {
         Ok(st) => st,
         Err(Error::Io(ffi::ENOENT)) => return Ok(None),
         Err(e) => return Err(e),
@@ -201,7 +237,7 @@ fn open_dir(root: &Fd, shown: &str, policy: Policy) -> Result<Option<Fd>> {
     if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_uid != policy.owner() || !policy.dir_ok(st.st_mode) {
         return Err(refused());
     }
-    let dir = root.dir(DIRECTORY)?;
+    let dir = root.dir(directory)?;
     let opened = dir.stat()?;
     if opened.st_dev != st.st_dev || opened.st_ino != st.st_ino {
         return Err(refused());
@@ -218,13 +254,15 @@ impl Cleaning {
         total
     }
 
-    /// The plan: one action per file, in name order.
+    /// One action per file in name order within each directory.
     pub fn changes(&self) -> Json {
         let mut plan = Vec::new();
         for e in &self.entries {
             plan.push(database::object(&[
-                ("action", Json::String(e.kind.action().to_string())),
-                ("path", Json::String(format!("{}/{}", DIRECTORY, e.name))),
+                ("action", Json::String(if e.directory == "build-cache" && e.kind == Kind::Archive {
+                    "remove-cached-build"
+                } else { e.kind.action() }.to_string())),
+                ("path", Json::String(format!("{}/{}", e.directory, e.name))),
                 ("size", Json::from_u64(e.size)),
             ]));
         }
@@ -238,10 +276,8 @@ impl Cleaning {
             return Err(Error::Invalid("cache clean without the scope lock"));
         }
         hook("checked")?;
-        let Some(dir) = &self.dir else {
-            return Ok(());
-        };
         for e in &self.entries {
+            let (_, dir) = self.dirs.iter().find(|(d, _)| *d == e.directory).ok_or(Error::Invalid("cache directory"))?;
             let st = fs::lstat(dir, &e.name)?;
             if st.st_dev != e.device || st.st_ino != e.inode {
                 return Err(Error::Dirty(format!(
@@ -252,7 +288,9 @@ impl Cleaning {
             dir.unlink(&e.name)?;
             hook("cache-file-removed")?;
         }
-        dir.sync()?;
+        for (_, dir) in &self.dirs {
+            dir.sync()?;
+        }
         hook("cache-synced")
     }
 }

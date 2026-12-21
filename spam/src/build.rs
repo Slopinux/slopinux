@@ -714,7 +714,10 @@ fn from_dir(request: &Request, dir: Fd, runner: Runner, hook: Hook, named: bool)
     };
     if !request.no_cache {
         let cache = root.private_dir("build-cache", true)?;
-        match cache.read(&cache_name, package::MAX_PACKAGE, false) {
+        crate::cache_clean::lock_build(&cache)?;
+        let hit = cache.read(&cache_name, package::MAX_PACKAGE, false);
+        drop(cache);
+        match hit {
             Ok(bytes) => {
                 let verified = package::verify(&bytes, &public).map_err(|_| {
                     unusable("does not verify with this signing key (it is damaged or was signed with another key)".to_string())
@@ -800,6 +803,7 @@ fn from_dir(request: &Request, dir: Fd, runner: Runner, hook: Hook, named: bool)
     drop(work);
     if !request.no_cache {
         let cache = root.private_dir("build-cache", true)?;
+        crate::cache_clean::lock_build(&cache)?;
         match publish(&cache, &cache_name, &bytes, hook, "build-cache") {
             Ok(()) | Err(Error::Exists(_)) => {}
             Err(e) => return Err(e),

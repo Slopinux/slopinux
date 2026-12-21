@@ -6304,6 +6304,12 @@ raised, its exit status and its class are unchanged. Host case
   only copy of an archive that a repository no longer serves? (6) For build caches:
   the scope lock for a whole build, or the separate build lock proposed above?
 
+- **Question 6 implementation for review (2026-12-21):** take a separate
+  nonblocking directory flock for cache reads and publication, released before
+  running a script or installing. Cleaning holds the scope lock first, then
+  this lock through inspection, deletion and sync. Dry runs take neither.
+  Do not mix older unlocked writers with cleanup. Preserve the work area.
+
 ## D-146 — `spam build` and `spam package` accept the `spam key generate` key file
 
 - **Date:** 2026-12-13 · **Status:** implemented on `spam-package-keyfile`, stacked

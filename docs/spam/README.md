@@ -1120,8 +1120,7 @@ is accepted and used. Placing it there needs write access to the user's own priv
 state directory, which the build script does not have. An entry that fails a check
 is an error that names it and says why (remove it, or use `--no-cache`); nothing is
 removed. `--no-cache` neither reads nor writes the cache, so it also leaves a bad
-entry in place. Nothing removes build-cache entries: `spam cache clean` (D-138) leaves
-`STATE/build-cache/` while its question 6 (the lock) is open.
+entry in place. `spam cache clean --yes` removes cached builds (D-138).
 
 **`spam package DIR --sign-key FILE [--output DIR] [--json]`** signs a prepared tree
 without running anything: `DIR/package.toml` (package metadata, exactly one
@@ -1187,8 +1186,7 @@ choice awaiting the owners (D-139 lists the alternatives).
 - **What is left behind.** Store objects and cached archives of build dependencies are
   in no profile and are kept, like the objects `remove` leaves. `spam clean` (D-131)
   removes no store object, so a running build's objects stay; `spam cache clean`
-  (D-138) removes the cached archives (fetched again by the next build) but not the
-  build cache. `spam check` audits every store object under `STATE/store/`, including
+  (D-138) removes cached archives and builds. `spam check` audits every store object under `STATE/store/`, including
   those no profile uses, and reports damage with its digest and path (D-192);
   `spam doctor` reports damaged objects no active profile covers once. An install or build
   that reuses a damaged object names its digest, package name/version and recovery:
@@ -1781,7 +1779,9 @@ passes (tested at every checkpoint).
 **`spam cache clean [--dry-run] [--yes]`** (Stage 8 #12 part 7, D-138; owners'
 answer 5: downloaded archives and build caches only) removes the scope's cached
 archives (`cache/<SHA-256>.slpkg`) and interrupted writes (`cache/.tmp-` followed
-by 32 hex digits of either case, as `spam check` matches them), and
+by 32 hex digits of either case, as `spam check` matches them), cached user
+builds (`build-cache/KEY.slpkg`) and interrupted writes in that directory
+(`.spam-build-` followed by 32 lowercase hex digits), and
 nothing else: not the repository list or trusted states, the store, profiles,
 generations, pending pointers, the lock or the cache directory itself. The cache is
 the scope's, shared by its profiles: `--profile` is a usage error. With anything to
@@ -1808,13 +1808,15 @@ command accepts. JSON: `changed`, `dry_run`, `would_change`, `plan` (entries
 "size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope;
 an ordinary user is refused (`permission`) even a dry run of it, as other dry runs
 of system-scope changes on this version.
-**Unfinished:** build caches. `cache clean` leaves `STATE/build-cache/` and the build
-area `STATE/build/` alone while question 6 (the lock) is open; build dependencies'
-archives in `STATE/cache/` are removed like any cached archive (D-138).
+For cached builds the action is `remove-cached-build`, plan paths start
+with `build-cache/`, and the summary path is the common state directory.
+The scope lock and a nonblocking build-cache directory lock protect removal.
+Builds lock that directory only for lookup and publication. A running script
+can populate it again after cleanup. The work area `STATE/build/` stays intact.
 
 ```text
 $ spam cache clean --root STATE
-spam: spam cache clean would remove 2 file(s) (7551 bytes) from STATE/cache; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)
+spam: spam cache clean would remove 2 file(s) (7551 bytes) from STATE/cache; cached builds must be rebuilt; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)
 $ spam cache clean --yes --root STATE
 plan: [{"action":"remove-cached-archive","path":"cache/3a6648e0….slpkg","size":3770},{"action":"remove-cached-archive","path":"cache/f13fd1f8….slpkg","size":3781}]
 cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
@@ -1822,7 +1824,6 @@ cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
 
 (a test state with `hello` 1.0.0 and `libgreet` installed; digests shortened.)
 
-**Not built:** removing build caches with `spam cache clean` (D-138, question 6).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),
@@ -2239,9 +2240,7 @@ the square of the number of states, from sloplibc's old first-fit allocator
 (measurements in D-131); D-121 bounds every allocator call, and they have not been
 re-measured since.
 
-**Unfinished:** removing build caches with `spam cache clean`: `STATE/build-cache/`
-and `STATE/build/` exist (Stage 8 #11 part 3, D-133) and `cache clean` leaves them
-while D-138 question 6 (the lock) is open. Removing store objects no generation
+**Unfinished:** Removing store objects no generation
 uses, abandoned generations and retired profiles is left to the owners' answers on
 D-131's questions.
 
