@@ -2,6 +2,17 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
+`integration/approved-2026-12-21` combines #330, #336 (including #338),
+#404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423
+and #436 on main at 9a9de1cb. Both Slopsh regression targets remain in
+`.PHONY` and `check`. The decision index retains D-194, D-196 and D-197.
+Local targeted checks passed, including HTTP fixtures (182), Slopsh paths
+and exclusions (7 and 16), SPAM units (7,471), slopcc optimisation (1,404)
+and libc comparison fixtures (50). KVM passed the password lock suite (226),
+Stage 6 crash and system suites (93 and 54), and both package banner boots.
+Full `make check` and `make run-tests` are left to integration CI.
+
 **Review #423:** compare one sequence of memory operations, traps and fences
 per retained block, allowing only loads to disappear. All three reorderings
 were missed before the fix. All 24 self-tests and 1,404 optimisation checks passed.
@@ -7354,7 +7365,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Codex GPT-6 | 2026-12-21 | Integrate the 16 approved PRs and verify conflict resolutions |
 
 
 ## Components
