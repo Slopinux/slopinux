@@ -710,6 +710,8 @@ static void test_channel(void)
     check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "protocol without control snapshots is refused");
+    check(!peer_press(&p, 500, 100) && !peer_press(&p, 5, 6) && !p.queued,
+          "ignore clicks before HELLO establishes the window size");
     check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
