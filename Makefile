@@ -1912,11 +1912,20 @@ stage10-test: stage10-tools
 EFI_BOOT ?= /usr/lib/systemd/boot/efi/systemd-bootx64.efi
 OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
 STAGE10_BUILD = $(PYTHON) scripts/stage10.py "$(BUILD)" "$(KERNEL)" "$(EFI_BOOT)"
-image: stage10-tools slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser slopnet slopfetch $(BUILD)/.audit-spam
+STAGE10_BASE := slopinit slopctl sloplogd sloplog slopbox slopsh getty login \
+                passwd slopuser slopnet slopfetch $(BUILD)/.audit-spam
+image: stage10-tools $(STAGE10_BASE)
 	$(STAGE10_BUILD) image
 
 iso: image
 	$(STAGE10_BUILD) iso
+
+.PHONY: live-iso run-test-live
+live-iso: $(STAGE10_BASE)
+	$(STAGE10_BUILD) live
+
+run-test-live: live-iso
+	$(PYTHON) scripts/tests/live-iso-test.py "$(BUILD)" "$(OVMF)"
 
 .PHONY: run-test-stage10
 run-test-stage10: iso

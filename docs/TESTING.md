@@ -25,6 +25,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
+- `make run-test-live` boots the Live ISO twice through OVMF: optical
+  media and a 1 GiB USB stick with xHCI keyboard and PS/2 disabled. QMP
+  sends commands to tty1, captures the screen and checks the response
+  via serial redirection. Each boot checks mounts, requests poweroff
+  and verifies the attached test disk's hash. Default `TIMEOUT`: 180 s.
+
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
   binaries and checks the partition table. `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots

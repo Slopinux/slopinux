@@ -880,7 +880,9 @@ are separate milestones.
 1. QEMU x86-64 UEFI (D-228): `make image`, `make iso`, text installer,
    first-boot accounts and `make run-test-stage10` (implemented). See the
    [VM installation guide](../README.md#stage-10-install-in-a-disposable-uefi-vm).
-2. Before a stable release: review the shipped kernel and bootloader inputs
+2. [Slopinux Live](../README.md#stage-10-slopinux-live) (D-229): hybrid
+   UEFI ISO, RAM-only local shell, optical and USB tests under OVMF.
+3. Before a stable release: review the shipped kernel and bootloader inputs
    and redistribution terms, run the release gates, publish versioned media,
    checksums and release notes with owner approval. Real x86_64 hardware
    remains a long-term goal.

@@ -213,8 +213,23 @@ one and mark the old one `Superseded by D-NNN`.
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
 | D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
+| D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
 
 ---
+
+## D-229 — One RAM-only Live image for UEFI optical and USB boot
+
+- **Date:** 2026-12-21 · **Status:** proposed for review.
+- **Goal:** try Slopinux from removable media without running the installer.
+- **Choice:** share the D-228 FAT32 ESP between El Torito and GPT using
+  xorriso's `-efi-boot-part --efi-boot-image`. OVMF failed to boot the
+  optical image with an ESP appended outside the ISO volume. The kernel
+  unpacks the full system from gzip cpio into RAM, so no storage driver or
+  root-device discovery is required after firmware loads the files.
+- **Boundary:** the VGA shell service grants local root on tty1 for a
+  private session. No installer, first-boot setup, disk mounts or network
+  services are enabled. Root can manually change physical disks. Never
+  use this image as an unattended login system.
 
 ## D-228 — Stage 10 UEFI media and blank-disk installation
 

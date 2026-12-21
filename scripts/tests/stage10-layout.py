@@ -2,6 +2,7 @@
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -9,6 +10,22 @@ import stage10
 
 
 class Layout(unittest.TestCase):
+    def test_live_tree(self):
+        binaries = Path(sys.argv[0]).resolve().parents[2] / "build"
+        with tempfile.TemporaryDirectory(dir=binaries) as tmp:
+            work = Path(tmp)
+            for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
+                         "passwd slopuser slopnet slopfetch spam").split():
+                (work / name).write_text(name)
+            tree = stage10.system_tree(work, work, live=True)
+            self.assertEqual((tree / "init").read_text(), "slopinit")
+            enabled = tree / "etc/slop/services/enabled"
+            self.assertEqual({p.name for p in enabled.iterdir()},
+                             {"logger.conf", "shell.conf", "welcome.conf"})
+            self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
+            self.assertFalse((tree / "disk.img").exists())
+            self.assertFalse(list(tree.rglob("stage10-*")))
+
     def test_partitions(self):
         sector = stage10.mbr()
         self.assertEqual(len(sector), 512)

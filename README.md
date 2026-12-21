@@ -148,6 +148,28 @@ starts a root shell on the console without a login, `slopuser check` names each 
 as `FILE:LINE`, and `exit` continues the normal boot after the repair. The procedure and
 its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9.
 
+### Stage 10: Slopinux Live
+
+`make live-iso KERNEL=/path/to/vmlinuz` builds `build/slopinux-live.iso`.
+The same file boots as an optical disc or as a raw USB image. It starts a
+local **root shell without a password** on tty1. Use a private machine.
+The session lives in RAM and has no installer or automatic disk mounts.
+Manual writes to devices can still destroy data. Networking is not configured.
+Try `slopfetch`, `ls /bin` and `slopctl poweroff`.
+
+```sh
+qemu-system-x86_64 -m 1024 -bios /usr/share/edk2/x64/OVMF.4m.fd \
+    -nic none -cdrom build/slopinux-live.iso
+```
+
+For an experimental hardware boot, use x86-64 UEFI with Secure Boot off.
+Write the ISO in **raw/DD mode** to a spare USB stick. This erases the
+selected device; verify its identity first. Extracting the ISO files misses
+the EFI partition. Select the UEFI USB entry in the one-time boot menu.
+Only QEMU/OVMF has been tested. The kernel needs built-in EFI stub, gzip
+initramfs, devtmpfs, VT, framebuffer console and keyboard drivers (including
+xHCI and USB HID for USB keyboards). Legacy BIOS is unsupported.
+
 ### Stage 10: install in a disposable UEFI VM
 
 Use a private serial console. The first person at the keyboard sets both

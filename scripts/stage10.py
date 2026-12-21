@@ -20,7 +20,7 @@ def run(*args):
     subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH="0"))
 
 
-def rootfs(work, binaries):
+def system_tree(work, binaries, *, live=False):
     tree = work / "root"
     for path in ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root",
                  "etc/slop/services/available", "etc/slop/services/enabled",
@@ -32,7 +32,10 @@ def rootfs(work, binaries):
     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
                  "passwd slopuser slopnet slopfetch spam").split():
         shutil.copy(binaries / name, tree / "bin" / name)
-    shutil.copy(binaries / "stage10-firstboot", tree / "init")
+    if live:
+        (tree / "bin/slopinit").rename(tree / "init")
+    else:
+        shutil.copy(binaries / "stage10-firstboot", tree / "init")
     for cmd in ("cat chmod chown cp date df dmesg echo env find grep head id kill ln ls "
                 "mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch "
                 "umount uname wc whoami").split():
@@ -40,31 +43,45 @@ def rootfs(work, binaries):
     conf = ROOT / "config/slop"
     shutil.copy(conf / "sloplog.conf", tree / "etc/slop")
     services = tree / "etc/slop/services"
-    for unit in ("logger.conf", "getty.conf"):
-        shutil.copy(conf / "services-stage6/available" / unit, services / "available")
+    units = conf / ("services-vga" if live else "services-stage6")
+    for unit in ("logger.conf", "shell.conf" if live else "getty.conf"):
+        shutil.copy(units / "available" / unit, services / "available")
         (services / "enabled" / unit).symlink_to("../available/" + unit)
+    if live:
+        shutil.copy(conf / "live/welcome.conf", services / "available")
+        (services / "enabled/welcome.conf").symlink_to("../available/welcome.conf")
+        with (services / "available/shell.conf").open("a") as f:
+            f.write("\nafter = welcome\n")
+        shutil.copy(conf / "live/motd", tree / "etc")
     (tree / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/slopsh\n")
     (tree / "etc/group").write_text("root:x:0:\n")
     (tree / "etc/shadow").write_text("root:!:19000:0:99999:7:::\n")
     (tree / "etc/shadow").chmod(0o600)
+    return tree
+
+
+def rootfs(work, binaries):
+    tree = system_tree(work, binaries)
     image = work / "root.ext4"
     run("env", "IMAGE_SIZE=256M", "scripts/make-disk-image.sh", "--tree",
         tree, image, work / "ext4-work")
     return image
 
 
-def esp(work, kernel, loader, initrd=None):
+def esp(work, kernel, loader, initrd=None, *, live=False):
     files = work / "fat"
     (files / "EFI/BOOT").mkdir(parents=True)
     (files / "loader/entries").mkdir(parents=True)
     shutil.copyfile(loader, files / "EFI/BOOT/BOOTX64.EFI")
     shutil.copyfile(kernel, files / "vmlinuz")
     (files / "loader/loader.conf").write_text("timeout 0\neditor no\n")
-    entry = "title Slopinux\nlinux /vmlinuz\n"
+    title = "Slopinux Live" if live else "Slopinux"
+    entry = f"title {title}\nlinux /vmlinuz\n"
     if initrd:
         shutil.copyfile(initrd, files / "initrd.gz")
         entry += "initrd /initrd.gz\n"
-    entry += "options console=ttyS0,115200 quiet panic=1"
+    console = "tty0" if live else "ttyS0,115200"
+    entry += f"options console={console} quiet panic=1"
     if not initrd:
         entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
     (files / "loader/entries/slop.conf").write_text(entry + "\n")
@@ -123,9 +140,32 @@ def iso(work, build, kernel, loader):
     image.replace(build / image.name)
 
 
+def live_iso(work, build, kernel, loader):
+    tree = system_tree(work, build / "bin", live=True)
+    archive = work / "live.cpio"
+    entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
+    mkcpio.write_archive(entries, str(archive), 0)
+    initrd = work / "live.gz"
+    with archive.open("rb") as src, gzip.GzipFile(str(initrd), "wb", mtime=0) as out:
+        shutil.copyfileobj(src, out, MIB)
+    fat = esp(work, kernel, loader, initrd, live=True)
+    cd = work / "cd"
+    cd.mkdir()
+    fat.rename(cd / "esp.img")
+    shutil.copy(ROOT / "config/slop/live/motd", cd / "README.TXT")
+    image = work / "slopinux-live.iso"
+    # One ESP, addressed by the optical boot catalog and by GPT on USB.
+    run("xorriso", "-as", "mkisofs", "-V", "SLOPLIVE", "-efi-boot-part",
+        "--efi-boot-image", "-e", "esp.img",
+        "-no-emul-boot", "--modification-date=2000010100000000",
+        "--set_all_file_dates", "2000010100000000", "-o", image, cd)
+    image.replace(build / image.name)
+
+
 if __name__ == "__main__":
     build = Path(sys.argv[1]).resolve()
     build.relative_to(ROOT / "build")
     os.umask(0o022)
     with tempfile.TemporaryDirectory(dir=build) as tmp:
-        {"image": disk, "iso": iso}[sys.argv[4]](Path(tmp), build, *sys.argv[2:4])
+        {"image": disk, "iso": iso, "live": live_iso}[sys.argv[4]](
+            Path(tmp), build, *sys.argv[2:4])
