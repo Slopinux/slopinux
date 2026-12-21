@@ -353,6 +353,22 @@ FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
 spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
 Not run: `make check`, `make run-tests`, QEMU suites.
 
+**Issue #392: whitespace-only component build/archive selectors rejected
+(`fix/392-component-selectors`, 2026-12-20).** `scripts/tests/journal-fuzz-test.sh`,
+`slopcrypto-test.sh` and `slopuser-auth-test.sh` now fail with a clear "must name at
+least one …" diagnostic when `JOURNAL_FUZZ_BINS`, `SLOPCRYPTO_TEST_BINS`,
+`SLOPCRYPTO_TEST_ARCHIVES` or `SLOPUSER_AUTH_TEST_BUILDS` is whitespace-only instead of
+word-splitting to zero entries and skipping the loop; unset defaults and the named slopcc
+subsets are unchanged. New `scripts/tests/component-selectors-test.py` / target
+`component-selectors-test` (in `make check`, docs/TESTING.md) runs the three suites in a
+fake build tree: 17 checks, the eight whitespace-only cases all passed silently before the
+fix. Run locally: `python3 -B scripts/tests/component-selectors-test.py` FAIL (8 of 17
+checks) before the fix and PASS (17 checks) after it; `make component-selectors-test` PASS
+(17 checks); `make component-limits-test` PASS (92 checks: 7 suites, GCC's limits and
+slopcc's); `sh -n scripts/tests/journal-fuzz-test.sh scripts/tests/slopcrypto-test.sh
+scripts/tests/slopuser-auth-test.sh` PASS. Not run locally: the full `make check` and
+`make run-tests`, builds and QEMU suites. No decision record needed.
+
 **Issue #380: nonliteral `__builtin_nan*` arguments (branch `fix/380-builtin-nan`,
 2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)). Implemented and unit-tested.**
 `__builtin_nan`, `__builtin_nanf` and `__builtin_nanl` now reject any argument that is
