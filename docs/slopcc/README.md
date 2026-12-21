@@ -3876,7 +3876,7 @@ feature of C17)"), and `__STDC_NO_COMPLEX__` is now defined as 1 (§4).
 | `slopcc-float-consts` | `tests/slopcc/float_consts.py`: 100 generated translation units (seed 14) of static floating objects, about 112,000 values — halfway points between adjacent values of each type written exactly in decimal (up to 11,500 digits) and just above and below them, random decimal and hexadecimal constants of every exponent range, the extremes and overflow of each type (the top values also in hexadecimal with leading digits of 1 to 4 bits), random constant expressions of every operator, conversions and builtins; the first unit also has, for each type, two halfway points followed by 12,000 zeros and a 1, past the 12,000 significant digits slopcc keeps, so only the sticky digit rounds them up; the bytes of every object must equal GCC's (`gcc -O2`, MPFR) |
 | `slopcc-run-test` | gains `float` (242 lines: arithmetic, rounding, subnormals, infinities, NaNs and their comparisons, every conversion at its boundaries, compound assignment, `++`/`--`, the builtins at the boundaries of each class, members, arrays, static initializers, `unsigned long` 0 and 2^63 converted at run time to each type, a function whose only vreg is a `long double` and one where it is the last vreg, and since 2026-12-19 the sign of 57 zero results of a constant and a converted 0, 19 for each type, stated in the test and not taken from GCC), `floatabi` with `floatabi.gcc.c.in` (59 lines, calls in both directions), `floatthreads` with `floatthreads.gcc.c.in` (2026-12-19, D-200: thread-local `float`, `double` and `long double` objects, arrays and structures, initialized, zero and `-0.0`, under every operator and conversion, defined by each compiler and used by the other, and three real threads with their own copies) and `libcfloat` (29 lines: sloplibc's `printf-float.c` and `time.c`, included as the second and third translation units, so the slopcc build runs slopcc's compilation of `slop_format_double` and `difftime` in place of libsloplibc.a's); every `.out` file was checked by hand |
 | `slopcc-codegen-test` | gains `ir-float`, the refusals `nan-with-payload` and `complex`, and an assembly check of `%al` before calls without a prototype (0, 1, 2, 8 and, through a pointer, 2 vector registers; no run test can see it) |
-| `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails |
+| `slopcc-codegen-fuzz` | generates floating code too (below); `codegen_fuzz_selftest.py` first checks with scripted results that a GCC `-O2` disagreement outside the known table fails and that a timed-out program fails its unit (issue #383) |
 | `slopcc-sema-test`, `slopcc-sema-fuzz` | the floating constant expressions of 14c's cases now carry values; the GCC check knows the new message |
 
 **The fuzzer's floating code** (`tests/slopcc/codegen_fuzz.py`, its docstring): each
@@ -4571,10 +4571,10 @@ slopcc-libc`:
 9. writes `build/slop/.built`, the SHA-256 of each of those files, and removes the
    replay and the copy.
 
-Every target that uses the build (`slopcc-libc-test`, `slopcc-libc-compare`, the two
-initramfs images, the ELF audits `build/.audit-slopb-*`) first runs
-`scripts/slopcc-build.py verify build/slop`: the files must still be those of
-`.built`.
+Every target that uses the build (`slopcc-libc`, `slopcc-libc-test`,
+`slopcc-libc-compare`, the two initramfs images, the ELF audits
+`build/.audit-slopb-*`) first runs `scripts/slopcc-build.py verify build/slop`:
+the files must still be those of `.built`.
 
 **What the check guarantees** (D-145 choice 8): when it passes, every file below
 `build/slop/` is exactly what slopcc, slopas, sloparc and slopld (as hashed before the
@@ -4652,7 +4652,7 @@ are usage errors (status 2): `slopcc -E` and slopas take those. `/proc` must be 
 | Target | What |
 |---|---|
 | `slopcc-libc` | the restricted build, its check and replay (above), then the ELF audit of both programs |
-| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 52 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source; the source directories are the fixtures' directory and `scripts`): 4 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`, one that writes below `.claude/worktrees/`, outside the source directories, during the build), 48 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote; and the `--wrap` cases: a program whose link needs `--wrap=bc_get` must pass and, run, exit with 42 (41 without the wrap), and slopld commands with `--wrap=` empty, a name that is not a C identifier, two names joined by a comma, `--wrap NAME` as two words, `-wrap=`, `-Wl,--wrap=`, `--wrap=` before `-Map=`, after `-o FILE`, after the inputs, followed by `-static` or by a bare word must fail (in five of them slopld itself accepts the spelling, and the test checks the program was linked); and a source changed during the build, a compile that reads a macro-only header outside the source directories (`tests/slopcc/bcout/out.h`), and that header changed by the build before the compile |
+| `slopcc-build-check-test` | `tests/slopcc/slopcc_build_check_test.py`: 52 small builds (`tests/slopcc/buildcheck/cases.mk`) made and checked by `scripts/slopcc-build.py`, each in a source tree of its own below `build/` (copies of the driver, the recorder, the makefiles and the sources, which are kept as `NAME.c.in` and `s.S.in`, never `NAME.c`, because `make analyze` and `slopcc-diff` take every `*.c` in the tree as a project source; the source directories are the fixtures' directory and `scripts`): 4 must pass (one with objects under `obj/as/ld/` and `-DMODE=as -DLD=ld`, one that writes below `.claude/worktrees/`, outside the source directories, during the build), 48 must fail, each with the message of the check meant for it: the review's attempts EV01–EV19 (for each, the test checks the attempt really ran), EV14 and EV17 with their record entries deleted, an object from outside linked in, an object no recorded command wrote, `gcc` added to `toolbin`, a `toolbin` link changed, an uncompiled source, a program changed after the check (caught by `verify`), slopcc overwritten during the build, a command added to the record, `-I/usr/include`, an output written twice, a command substitution inside a `-D` option, slopas on assembly no recorded slopcc wrote; and the `--wrap` cases: a program whose link needs `--wrap=bc_get` must pass and, run, exit with 42 (41 without the wrap), and slopld commands with `--wrap=` empty, a name that is not a C identifier, two names joined by a comma, `--wrap NAME` as two words, `-wrap=`, `-Wl,--wrap=`, `--wrap=` before `-Map=`, after `-o FILE`, after the inputs, followed by `-static` or by a bare word must fail (in five of them slopld itself accepts the spelling, and the test checks the program was linked); and a source changed during the build, a compile that reads a macro-only header outside the source directories (`tests/slopcc/bcout/out.h`), and that header changed by the build before the compile. Its recipe also runs `tests/slopcc/slopcc_libc_target_test.py` (issue #389): the real `slopcc-libc` target on a stand-in verified build with current stamps must fail with `libsloplibc.a` removed and with `bin/libc-test` changed, and pass after restoring them, leaving a verified build |
 | `slopcc-libc-test` | `scripts/tests/libc-test.sh` on `build/slop/bin/libc-test` and `libc-test-debug`, every run the GCC builds get (no arguments, one and three arguments, the memory-limited run, standard error order, the direct standard-input read, termination); must pass completely |
 | `slopcc-libc-compare` | `tests/slopcc/libc_compare.py`: each of the 123 objects (104 until 2026-12-19) assembled again by GNU `as` from slopcc's assembly (equal to slopas's under `as_elf.py`'s comparison: sections, contents, symbols, relocations, not byte identity) and compared with the GCC-built object of the same source and options; the archives and programs compared with GCC's (D-145 choice 7) |
 | `slopcc-libc-compare-test` | `tests/slopcc/libc_compare_test.py`: 23 pairs of small builds (`tests/slopcc/libccompare/NAME.c.in`, copied to `NAME.c` below `build/`), one good, each other with one difference the comparison must report with its message: an undefined symbol, slopas's object unlike GNU `as`'s (and not counted as equal), archive members, a global object's size, a binding, a block-scope static's size, a local function GCC keeps, an initial value, a relocation target, an unlisted constant static, the linked members and globals, a missing GCC archive (a FAIL line, not a traceback), a file-scope static's initialiser lost (`static int bc_s = 7;` against `static int bc_s;`) and one gained, a global's initialiser lost, a thread-local object's initial value, size and (block-scope) size, and the list `GCC_CALLS` (the listed call in another object, no longer there, another name missing, a source that names the function itself); the good pair holds `static int bc_zero = 0;`, which must compare equal |
@@ -5856,7 +5856,9 @@ open question A): `test_deep_recursion_through_nested_bodies`,
 `test_eval_and_dot_nesting_with_a_small_stack` and
 `test_nesting_limits_with_a_small_stack`, which run the shell with a 1 MiB stack; since 14l
 they run on the `-O1` build (`slopcc-slopsh-opt-test`, §18). The list is `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile;
-the suite prints each as `LEFT OUT`, and a name that is no test fails it.
+the suite prints each as `LEFT OUT`, and a name that is no test fails it, as do any other
+test, any other build (the GCC build, its UBSan suites and the `-O1` slopcc build) or a
+selection that leaves no test to run (`make slopsh-left-out-test`, in `make check`, #393).
 
 **slopcrypto's branch list for slopcc** (owners' decision of 2026-12-19, D-149 choice 4):
 `slopcrypto-test-slopcc` checks slopcc's objects against
@@ -6337,12 +6339,15 @@ function to another thread would break it.
 functions and objects at every level; no pass sees it.
 
 The tests that pin this are `slopcc-opt-test`'s cases `atomic`, `atomic_checks`,
-`threadlocal`, `trap_order` and `file_asm`, its 1,800 generated accesses (`atomics()`:
+`threadlocal`, `trap_order` and `file_asm`, its 1,820 generated accesses (`atomics()`:
 width × order × kind of object × used or not, each the one instruction expected, GNU
-`as`'s and slopas's objects equal) and `tests/slopcc/optkeep.py`, which compares the IR
-dump and the assembly with and without `-O1`: in every block that is left, the same
-atomic and volatile accesses, stores, calls, block operations, traps and reads of the
-thread pointer in the same order, and the same text outside functions. It runs on every
+`as`'s and slopas's objects equal; the 64-bit stores include a constant outside 32 bits)
+and `tests/slopcc/optkeep.py`, which compares the IR dump and the assembly with and
+without `-O1`: in every block that is left, the same atomic and volatile accesses, stores,
+calls, block operations, traps and reads of the thread pointer in the same order, and the
+same text outside functions. The assembly comparison checks locked instructions, traps
+and fences with their operands, every store outside the frame and every surviving load by
+mnemonic and memory operand, with 21 self-test cases. It runs on every
 case program, on every C source of Slopinux (`SLOPCC_OPT=-O1 make
 slopcc-codegen-sources`) and on every unit of the fuzzer (`slopcc-codegen-fuzz-opt`, whose
 programs also hold atomic and thread-local objects and the builtins). 14f's programs with
@@ -6405,10 +6410,10 @@ the `-O1` build found all 572 objects equal to GNU `as`'s.
 
 | Target | What it checks |
 |---|---|
-| `slopcc-opt-test` (`tests/slopcc/test_opt.py`) | 31 case programs (`tests/slopcc/opt/*.c.in`), each built six ways (`-O0`, `-O1`, and `-O1 --opt-passes=` `fold`, `dce`, `regalloc`, `fold,dce`), assembled by GNU `as` and by slopas (each slopas object must equal GNU `as`'s under `tests/slopcc/as_elf.py`'s comparison: GNU `as` takes some operands slopas rejects, such as `movb $300` with a warning), and run: output and status must be the `.out` file's and the `status:` directive's every way; `ir` and `asm` directives check the IR dump and the assembly of a function in a given build (`has`/`lacks` a regular expression); four golden IR dumps (`fold.ir`, `fold_checks.ir`, `dce.ir`, `regalloc.ir`) show before and after for each transformation; slopcc-ubsan `-O1` must write slopcc `-O1`'s assembly. The negative cases: `volatile`, `address` (address-taken variables), `across_calls` (more values live across calls than callee-saved registers, with a callee that clobbers `%r8`–`%r11`), `asm`, `variadic`, `x87`, `int128`, `bitfield`, `narrow`, `pun` (a byte read both signed and unsigned), the traps (`trap_kept`, `shift_trap`, `div_trap`, `dead_trap`: an unused overflowing addition), `nofold` (shifts by the width or more, division by 0, `MIN / -1`, `clz`/`ctz` of 0: never folded), `dce_float` (unused floating arithmetic kept), `imul` (no immediate form), `mul_trap` and `sub_trap` (overflowing products and differences of constants keep their checks), `narrow_store` (folded constants stored into bytes and words, as the stored bytes), `memcpy_size` (a computed `__builtin_memcpy` size used only as the size is kept). Since 2026-12-20 also `atomic`, `atomic_checks`, `threadlocal`, `trap_order`, `file_asm`, 1,800 generated atomic accesses and `optkeep.py` on 93 case sources ("Atomic and thread-local objects" above). Then the options (the default is `-O0`, `-O` is `-O1`, the last counts, eight other levels refused, bad `--opt-passes` refused), a folding table of 6,535 integer expressions without undefined behaviour (every C operator on the edge values of `int`, `unsigned`, `long`, `unsigned long` and the narrow types; each in its own function, its variables promoted so that only `-O1` folds them; values printed and compared with the `-O0` build's) and two floating tables: 19 expressions that must fold (no floating instruction left) and 15 that must not (the operation named stays) |
+| `slopcc-opt-test` (`tests/slopcc/test_opt.py`) | 31 case programs (`tests/slopcc/opt/*.c.in`), each built six ways (`-O0`, `-O1`, and `-O1 --opt-passes=` `fold`, `dce`, `regalloc`, `fold,dce`), assembled by GNU `as` and by slopas (each slopas object must equal GNU `as`'s under `tests/slopcc/as_elf.py`'s comparison: GNU `as` takes some operands slopas rejects, such as `movb $300` with a warning), and run: output and status must be the `.out` file's and the `status:` directive's every way; `ir` and `asm` directives check the IR dump and the assembly of a function in a given build (`has`/`lacks` a regular expression); four golden IR dumps (`fold.ir`, `fold_checks.ir`, `dce.ir`, `regalloc.ir`) show before and after for each transformation; slopcc-ubsan `-O1` must write slopcc `-O1`'s assembly. The negative cases: `volatile`, `address` (address-taken variables), `across_calls` (more values live across calls than callee-saved registers, with a callee that clobbers `%r8`–`%r11`), `asm`, `variadic`, `x87`, `int128`, `bitfield`, `narrow`, `pun` (a byte read both signed and unsigned), the traps (`trap_kept`, `shift_trap`, `div_trap`, `dead_trap`: an unused overflowing addition), `nofold` (shifts by the width or more, division by 0, `MIN / -1`, `clz`/`ctz` of 0: never folded), `dce_float` (unused floating arithmetic kept), `imul` (no immediate form), `mul_trap` and `sub_trap` (overflowing products and differences of constants keep their checks), `narrow_store` (folded constants stored into bytes and words, as the stored bytes), `memcpy_size` (a computed `__builtin_memcpy` size used only as the size is kept), `store_wide` (a 64-bit atomic store of a constant outside 32 bits is `movabsq` + `movq`, never two `movl`) and `unused_pointer` (an unused read of the thread pointer stays) since issue #386. Since 2026-12-20 also `atomic`, `atomic_checks`, `threadlocal`, `trap_order`, `file_asm`, 1,820 generated atomic accesses and `optkeep.py` on 93 case sources ("Atomic and thread-local objects" above). Then the options (the default is `-O0`, `-O` is `-O1`, the last counts, eight other levels refused, bad `--opt-passes` refused), a folding table of 6,535 integer expressions without undefined behaviour (every C operator on the edge values of `int`, `unsigned`, `long`, `unsigned long` and the narrow types; each in its own function, its variables promoted so that only `-O1` folds them; values printed and compared with the `-O0` build's) and two floating tables: 19 expressions that must fold (no floating instruction left) and 15 that must not (the operation named stays) |
 | `slopcc-codegen-fuzz-opt` | 14d's code generator fuzzer in a mode of its own: each of 10,000 programs (seed 14) built with slopcc `-O0` and `-O1`, both run; output and status must agree, `optkeep.py` must find no difference in what `-O1` may not touch, and slopcc-ubsan `-O1` must give slopcc `-O1`'s assembly |
 | `slopcc-opt-suites` | eleven slopcc suites again with `SLOPCC_OPT=-O1` (added to every slopcc compile they make, except where they pin `-O0` output: golden dumps and the register-choice checks): `slopcc-run-test`, `slopcc-abi-matrix`, `slopcc-codegen-test`, `slopcc-codegen-sources`, `slopcc-float-consts`, `slopcc-codegen-fuzz` (10,000 programs, GCC's output the oracle), `slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-ubsan-sources`, `slopcc-libc-math`, `slopcc-ubsan-libc` |
-| `qemu-insn-count-test` (`tests/slopcc/insn_count_test.py`) | the counter on a probe in assembly (`tests/slopcc/insn-count/probe.s`) whose instruction count is known by construction: 2,006 instructions, 2,010 with one argument (a `rep movsb` counts as one); the program's status passes through; error cases; three runs equal; the work of liveness: on a function of 2,000 blocks each jumping back to the one before it, 1,500 variables live along the chain, `slopcc -S -O1` must execute fewer than 4 times the instructions of `-O0` (D-151 choice 20) |
+| `qemu-insn-count-test` (`tests/slopcc/insn_count_test.py`) | the counter on a probe in assembly (`tests/slopcc/insn-count/probe.s`) whose instruction count is known by construction: 2,006 instructions, 2,010 with one argument (a `rep movsb` counts as one); the program's status passes through; error cases; three runs equal; the work of liveness: on a function of 2,000 blocks each jumping back to the one before it, 1,500 variables live along the chain, `slopcc -S -O1` must execute fewer than 4 times the instructions of `-O0` (D-151 choice 20); a wrapper emulator (`QEMU_USER`) that logs its arguments and execs the real emulator runs every counted phase, including `opt_gain.py`'s compile and assemble phases for both stage-2 levels, while `QEMU_USER` is not passed to the guest |
 | `qemu-insn-count-check` | the plugin compiled against QEMU's real `qemu-plugin.h` with static assertions on what it declares itself (needs the glib headers) |
 | `slopcc-opt-gain` | criterion 12.6 (below); fails below either threshold |
 | `slopcc-build-check-test` | eight cases more: `-S -O1`, `-S -O0` and `-S UBSAN_FLAGS -O1` accepted; `-O2`, `-O1 -O1`, `-O1` after `-I`/`-D`, `-O1` before the UBSAN words and `-O1` in the `-E -P` form refused (D-151 choice 10) |
@@ -6425,7 +6430,9 @@ under `qemu-x86_64 -plugin` and prints the count (to FILE, or to standard error)
 command's input, output and status pass through; status 125 when the emulator or the
 plugin fails. User mode only, so only user-space instructions are counted. A program
 that forks gives one count per process and is refused (libc-test, for example); the
-workload's programs do not fork.
+workload's programs do not fork. `QEMU_USER` selects the emulator on the host (default
+`qemu-x86_64`) and is removed before the guest starts, so the guest environment stays
+fixed; the counted runs of `opt_gain.py` and `insn_count_test.py` pass it in theirs.
 
 Deterministic: the count depends only on the program, its arguments, its environment
 and the files it reads. Each counted run gets a fixed environment (`env -i` plus what
@@ -6705,9 +6712,10 @@ program the agent or the review could write reaches.
 
 No miscompilation, assembler or linker difference in 14a to 14k was found by the `-O1`
 runs of every slopcc suite, the component suites on `build/slop-O1` and the stage-2 builds.
-One fault in a test of 14f, reported and not changed here: when a generated program runs
-out of time, `build_unit` in `tests/slopcc/codegen_fuzz.py` returns two values where its
-caller takes three, so the suite stops with a Python error instead of naming the program.
+One fault in a test of 14f, reported and not changed here (fixed in issue #383): when a
+generated program runs out of time, `build_unit` in `tests/slopcc/codegen_fuzz.py`
+returned two values where its caller takes three, so the suite stopped with a Python
+error instead of naming the program.
 
 ### Not done in 14l
 
@@ -7180,6 +7188,14 @@ Audits stage 2's four tools, then writes `build/slopcc-packages/`
   `slophello`, as `spam build` takes them;
 - `SHA256SUMS` of all of it.
 
+Every invocation of the phony target verifies the tree after the `SHA256SUMS` rule, even
+when `SHA256SUMS` already exists (`make-slopcc-packages.py --verify --sources ...`): the
+expected paths, file and directory modes, every digest and the exact sorted
+`SHA256SUMS` entries, with missing or unexpected files, directories, symlinks and
+entries refused nonzero and named. `make slopcc-packages-test` (in `make check`;
+`tests/slopcc/slopcc_packages_test.py`) builds a synthetic tree with the real script,
+plants 12 defects and checks four of them through the make target itself (34 checks).
+
 It signs nothing and reads no key. The output depends on the tree only. Even with
 `SLOPB_OPT=-O1`, the package uses the ordinary unoptimized `slophello` to match
 its recipe. The recipes'
@@ -7215,6 +7231,8 @@ they must: with `-O1` in the recipe the four tools, the library and `slophello` 
 with one byte of the expected `libsloplibc.a` changed that file differs.
 `slopcc-libc-repro` requires two clean builds of `make slopcc-packages` to have the same
 `SHA256SUMS`.
+`slopcc-packages-test` passes (34 checks) on 2026-12-20, including four defects through
+`make slopcc-packages` with its stamp rule suppressed.
 The guest has QEMU's default 256 MiB of memory.
 
 ### Not done in 14n
