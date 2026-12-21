@@ -221,6 +221,10 @@ static int f = (0.0 / 0.0) || 1 / 0;
 static int g = 0x1p-1074 || 1 / 0;
 static int h = -0.0 && 1 / 0;
 static double i = (1e300 * 1e300 > 0) ? 1.0 : 1 / 0;
+### builtin-nan-empty-literals
+static double d = __builtin_nan("");
+static float f = __builtin_nanf("");
+static long double l = __builtin_nanl("");
 ### floating-values-within-integer-range
 static int a = 2147483647.5 + 0;
 static int b = -2147483648.9 + 0;

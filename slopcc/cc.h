@@ -535,9 +535,10 @@ struct specs {
     struct attr **attrs_tail;
     struct tag *deftag;
     const struct tok *at;     /* first token */
-    /* type specifier counts (type.c) */
-    unsigned char n_void, n_char, n_short, n_int, n_long, n_float, n_double, n_signed,
-        n_unsigned, n_bool, n_int128, n_other;
+    /* type specifier counts (type.c): at most CC_MAX_TOKENS in a translation unit, so
+     * `unsigned` cannot wrap and lose duplicate-specifier evidence */
+    unsigned n_void, n_char, n_short, n_int, n_long, n_float, n_double, n_signed,
+             n_unsigned, n_bool, n_int128, n_other;
     struct type *other;       /* struct/union/enum or typedef type */
     unsigned quals;
     unsigned char seen_type;  /* any type specifier seen */
