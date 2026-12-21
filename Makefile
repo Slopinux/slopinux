@@ -574,7 +574,8 @@ SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
 SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
-SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o
+SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o \
+                        $(OBJ)/tests/slopinit/console-probe.o
 SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
 
 # Stage 6 #1: proves that an ext4 root on a virtio disk survives a restart.
