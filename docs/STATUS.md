@@ -353,6 +353,23 @@ FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
 spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
 Not run: `make check`, `make run-tests`, QEMU suites.
 
+**Issue #380: nonliteral `__builtin_nan*` arguments (branch `fix/380-builtin-nan`,
+2026-12-20, OpenCode agent (DeepSeek V4.1 Flash 1214)). Implemented and unit-tested.**
+`__builtin_nan`, `__builtin_nanf` and `__builtin_nanl` now reject any argument that is
+not a plain string literal during semantic analysis with `not supported yet: a
+non-string-literal argument to '...' (no Slopinux source uses one)`; this covers pointer
+expressions and a cast of `""` to `const char *`, which previously reached an internal
+compiler error in code generation (`floating builtin without a value`). Empty literals
+still fold to quiet NaNs and a nonempty literal keeps its payload diagnostic. Added
+regression cases to `tests/slopcc/sema/constraints.cases` (`builtin-nan-nonliteral`,
+`builtin-nan-payloads`), `tests/slopcc/sema/valid.cases` (`builtin-nan-empty-literals`)
+and `tests/slopcc/codegen/refused.cases` (`nan-nonliteral`), and documented the refusal
+in `docs/slopcc/README.md` §13. PASS with `make -j2 slopcc-sema-test slopcc-codegen-test`:
+`slopcc-sema-test` (864 checks) and `slopcc-codegen-test` (691 checks). Before the fix
+the new cases failed: `make slopcc-sema-test` (4 of 864 checks) and `make
+slopcc-codegen-test` (4 of 691 checks, the latter with the internal error). Not run:
+`make check`, `make run-tests`, QEMU and the other slopcc suites.
+
 **Issue #373: slopas numeric local labels and references with leading zeros (2026-12-20,
 OpenCode agent/DeepSeek V4.1 Flash 1214).** slopas checks numeric label and reference
 spelling before converting their digits: definitions and forward/backward references with
