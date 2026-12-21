@@ -12,6 +12,7 @@ It also scans every Python test under scripts/tests/ and tests/ for such a bare
 substring test of a registered HTTP status code (`"404" in ...`, `"404" not in ...`).
 """
 
+import os
 import re
 import sys
 import tempfile
@@ -97,7 +98,9 @@ def main():
     for path, hits in scan_python_tests(trees, skip=me):
         check(f"no bare status code tested as a substring in {path.relative_to(ROOT)}", not hits, str(hits))
     # A test nested in a subdirectory of either tree is scanned too (issue #375).
-    with tempfile.TemporaryDirectory() as tmp:
+    work = Path(__file__).resolve().parents[2] / os.environ.get("BUILD", "build") / "test"
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
         base = Path(tmp)
         for tree in trees:
             relative = tree.relative_to(ROOT)

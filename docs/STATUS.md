@@ -1,6 +1,9 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #404:** the nested HTTP fixture lives under `BUILD/test`, created on
+demand. Direct Python and `make BUILD=build/custom httpfixture-test` passed 168 checks each.
 
 **Issue #375: the bare-status scan visits nested test directories (branch
 `fix/375-httpfixture-subdirs`, 2026-12-20).** `scripts/tests/httpfixture-test.py` now
