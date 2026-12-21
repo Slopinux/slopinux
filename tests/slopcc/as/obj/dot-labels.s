@@ -14,3 +14,7 @@ local:
 ..global:
 	.byte	5
 	.quad	local, ..two, ..global
+	.globl	..ext
+	.quad	..ext
+	.weak	..weak
+	.quad	..weak

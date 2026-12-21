@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #409.** Both assembler builds rejected undefined `..ext` and
+`..weak` despite explicit global and weak bindings. Restricting the
+temporary-symbol diagnostic to locals retains both relocations. PASS:
+`slopas-test` (6,616), also with `SLOPAS_TEST_GAS=1` (7,164 including
+the updated object against GNU as), and `decisions-check`.
 
 **slopas: labels whose names begin with two dots (issue #372, branch `fix/372-dot-labels`,
 2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214).** GNU `as` 2.47 leaves labels whose

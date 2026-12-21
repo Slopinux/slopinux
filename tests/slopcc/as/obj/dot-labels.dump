@@ -1,7 +1,8 @@
 section .text PROGBITS AX align=1 entsize=0 size=0
-section .data PROGBITS AW align=1 entsize=0 size=29
+section .data PROGBITS AW align=1 entsize=0 size=45
   0000: 01 02 03 04 05 00 00 00 00 00 00 00 00 00 00 00
-  0010: 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0020: 00 00 00 00 00 00 00 00 00 00 00 00 00
 section .bss NOBITS AW align=1 entsize=0 size=0
 section .note.gnu.property NOTE A align=8 entsize=0 size=48
   0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
@@ -10,7 +11,11 @@ section .note.gnu.property NOTE A align=8 entsize=0 size=48
 symbol 1: [section .data] LOCAL SECTION .data value=0x0 size=0
 symbol 2: local LOCAL NOTYPE .data value=0x0 size=0
 symbol 3: ..global GLOBAL NOTYPE .data value=0x4 size=0
+symbol 4: ..ext GLOBAL NOTYPE UNDEF value=0x0 size=0
+symbol 5: ..weak WEAK NOTYPE UNDEF value=0x0 size=0
 first global: 3
 .rela.data 0x5 R_X86_64_64 [section .data]+0
 .rela.data 0xd R_X86_64_64 [section .data]+1
 .rela.data 0x15 R_X86_64_64 ..global+0
+.rela.data 0x1d R_X86_64_64 ..ext+0
+.rela.data 0x25 R_X86_64_64 ..weak+0
