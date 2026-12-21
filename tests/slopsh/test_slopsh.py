@@ -3185,22 +3185,49 @@ getopts a: o -a; printf '[%s|%s]' "$?" "$o" """, output=b"[0|?|unset][0|?]",
         session.send(b"exit 0\n")
         self.assertEqual(session.child.wait(timeout=5), 0)
 
+# The three 1 MiB-stack tests D-149 leaves out of the unoptimised slopcc build
+# (SLOPSH_SLOPCC_LEFT_OUT in the Makefile); no other test may be left out, and only on
+# the plain and UBSan runs of that build (build/slop-run and build/slop-ubsan), not on
+# the GCC build or the -O1 slopcc build (build/slop-O1-*).
+SMALL_STACK_TESTS = frozenset({
+    "test_deep_recursion_through_nested_bodies",
+    "test_eval_and_dot_nesting_with_a_small_stack",
+    "test_nesting_limits_with_a_small_stack",
+})
+
+
+def left_out_tests(names, env, build, suffix):
+    """Validate SLOPSH_LEFT_OUT and return the test names it leaves out (#393)."""
+    left_out = env.get("SLOPSH_LEFT_OUT", "").split()
+    if not left_out:
+        return []
+    unknown = [name for name in left_out if name not in names]
+    if unknown:
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT names no test: "
+                         f"{' '.join(unknown)}")
+    if sys.argv[1:] != ["--unoptimised-slopcc"]:
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT is only for the "
+                         f"unoptimised slopcc build; refused for {build}")
+    if all(name in left_out for name in names):
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT leaves no tests to run")
+    outside = [name for name in left_out if name not in SMALL_STACK_TESTS]
+    if outside:
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT leaves out tests "
+                         f"outside D-149's small-stack tests: {' '.join(outside)}")
+    return left_out
+
+
 if __name__ == "__main__":
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     report = reports / f"slopsh{SUFFIX}-{stamp}-{os.getpid()}.txt"
-    # SLOPSH_LEFT_OUT: tests not run on this build, by exact name (the Makefile's
-    # SLOPSH_SLOPCC_LEFT_OUT, with the reason there); a name that is no test is an error.
     names = unittest.defaultTestLoader.getTestCaseNames(SlopshTests)
-    left_out = os.environ.get("SLOPSH_LEFT_OUT", "").split()
-    unknown = [name for name in left_out if name not in names]
-    if unknown:
-        raise SystemExit(f"slopsh-test{SUFFIX}: FAIL: SLOPSH_LEFT_OUT names no test: "
-                         f"{' '.join(unknown)}")
+    left_out = left_out_tests(names, os.environ, BUILD, SUFFIX)
+    remaining = [name for name in names if name not in left_out]
     with report.open("w") as stream:
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(
-            unittest.TestSuite(SlopshTests(name) for name in names if name not in left_out)
+            unittest.TestSuite(SlopshTests(name) for name in remaining)
         )
     print(f"slopsh-test{SUFFIX}: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")

@@ -2,6 +2,29 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #420:** only the two unoptimised slopcc recipes pass the explicit
+`--unoptimised-slopcc` argument. Both misleading GCC directory names failed
+the new tests before the fix. Selection (16) and component limits (92) passed.
+
+**Slopsh `SLOPSH_LEFT_OUT` is scoped and cannot empty the suite (#393, branch
+`fix/393-slopsh-left-out`, 2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).**
+`tests/slopsh/test_slopsh.py` refuses a `SLOPSH_LEFT_OUT` that leaves no test to run,
+names a test outside D-149's three 1 MiB-stack tests
+(`test_deep_recursion_through_nested_bodies`,
+`test_eval_and_dot_nesting_with_a_small_stack`,
+`test_nesting_limits_with_a_small_stack`) or is used on any build but the unoptimised
+slopcc run trees (`build/slop-run` plain and `build/slop-ubsan` UBSan; not the GCC build,
+its UBSan suites or `build/slop-O1-*`); unknown names are still refused. The new
+`scripts/tests/slopsh-left-out-test.py` and `make slopsh-left-out-test` (in `make check`)
+drive the suite script with a stand-in runner and check every case, the approved
+selection on both unoptimised slopcc builds and the Makefile's `SLOPSH_SLOPCC_LEFT_OUT`
+(also empty with `SLOPB_OPT=-O1`). Before the fix it FAILED (6 of 14 checks: `PASS
+(0 tests)` for all tests left out, accepted on the GCC plain/UBSan and -O1 builds and for
+one other valid test); after it `make slopsh-left-out-test` PASSED (14 checks) and
+`make component-limits-test` PASSED (92 checks). Not run: the full `make check`,
+`make run-tests`, any Slopsh suite against real binaries, and `slopsh-test-slopcc`
+(`make slopsh-left-out-test` uses a stand-in runner; no decision added).
+
 **Review #419:** split the verifier's Python command into arguments. All 81
 build checks and three target checks passed with default Python and `PYTHON="python3 -B"`.
 
