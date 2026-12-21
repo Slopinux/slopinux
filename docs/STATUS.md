@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #414:** resolve the emulator on the host PATH, link the absolute probe
+and log guest basenames separately. `qemu-insn-count-test` passed 20 checks
+and logged 15 calls each with default BUILD, `build` and `build/slopcc-review`.
 
 **#399: `QEMU_USER` reaches every counted run (2026-12-20, OpenCode agent, DeepSeek
 V4.1 Flash 1214).** `tests/slopcc/opt_gain.py` and the fixed environment of

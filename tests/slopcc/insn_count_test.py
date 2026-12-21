@@ -79,9 +79,10 @@ def fixed_env():
 
 def make_wrapper(path, log, real):
     with open(path, "w") as f:
+        # count-insns.sh passes -plugin FILE -d plugin -D LOG before the guest.
         f.write("#!/bin/sh\n"
                 'if [ "${QEMU_USER+x}" = x ]; then state=leak; else state=clean; fi\n'
-                "printf '%s\\t%s\\n' \"$state\" \"$*\" >> " + shlex.quote(log) + "\n"
+                "printf '%s\\t%s\\t%s\\n' \"$state\" \"${7##*/}\" \"$*\" >> " + shlex.quote(log) + "\n"
                 "exec " + shlex.quote(real) + " \"$@\"\n")
     os.chmod(path, 0o755)
 
@@ -91,9 +92,7 @@ def wrapper_calls(log):
     if os.path.exists(log):
         with open(log) as f:
             for line in f:
-                state, sep, args = line.rstrip("\n").partition("\t")
-                if sep:
-                    calls.append((state, args))
+                calls.append(tuple(line.rstrip("\n").split("\t", 2)))
     return calls
 
 
@@ -206,19 +205,19 @@ def main():
     calls = wrapper_calls(wlog)
 
     def called(text):
-        return sum(text in args for _, args in calls)
+        return sum(text in args for _, _, args in calls)
 
     check(len(calls) == 11 and called(probe) == 3 and called("-O9") == 1 and
           called("-E -P") == 1 and called("no-such-program") == 1 and
           called("ofold.c") == 3 and called("chain.c") == 2,
           "the wrapper emulator runs every counted phase",
-          "%d calls:\n%s" % (len(calls), "\n".join(args for _, args in calls)))
-    check(all(state == "clean" for state, _ in calls),
+          "%d calls:\n%s" % (len(calls), "\n".join(args for _, _, args in calls)))
+    check(all(state == "clean" for state, _, _ in calls),
           "count-insns.sh keeps QEMU_USER out of the guest environment",
-          "\n".join("%s: %s" % pair for pair in calls if pair[0] != "clean"))
+          repr([call for call in calls if call[0] != "clean"]))
     # opt_gain.py's counted phases (the benchmark), with the probe as a stand-in for
     # both stage-2 tools: the wrapper must see both compiles and both assemblies.
-    fake = os.path.join(SCRATCH, "opt-gain-fake")
+    fake = os.path.join(SCRATCH, "slopcc-review-opt-gain-fake")
     fake_work = os.path.join(SCRATCH, "opt-gain-work")
     shutil.rmtree(fake_work, ignore_errors=True)
     for level in ("O0", "O1"):
@@ -228,9 +227,10 @@ def main():
         os.makedirs(bindir)
         os.makedirs(os.path.join(fake_work, level))
         for tool in ("slopcc", "slopas"):
-            os.symlink(probe, os.path.join(bindir, tool))
-    saved_env = {k: os.environ.get(k) for k in ("QEMU_USER", "QEMU_INSN_COUNT", "BUILD")}
-    os.environ["QEMU_USER"] = wrapper
+            os.symlink(os.path.abspath(probe), os.path.join(bindir, tool))
+    saved_env = {k: os.environ.get(k) for k in ("QEMU_USER", "QEMU_INSN_COUNT", "BUILD", "PATH")}
+    os.environ["PATH"] = os.path.abspath(SCRATCH) + os.pathsep + os.defpath
+    os.environ["QEMU_USER"] = os.path.basename(wrapper)
     os.environ["QEMU_INSN_COUNT"] = PLUGIN
     os.environ["BUILD"] = BUILD
     sys.modules.pop("opt_gain", None)
@@ -252,9 +252,8 @@ def main():
     new = wrapper_calls(wlog)[before:]
     check(all(r is not None and r[0] > 0 and r[1] > 0 for r in results) and
           len(new) == 4 and
-          sum("slopcc" in args for _, args in new) == 2 and
-          sum("slopas" in args for _, args in new) == 2 and
-          all(state == "clean" for state, _ in new),
+          sorted(tool for _, tool, _ in new) == ["slopas", "slopas", "slopcc", "slopcc"] and
+          all(state == "clean" for state, _, _ in new),
           "opt_gain.py: the wrapper emulator runs both counted phases of both builds",
           "results %r, calls %r" % (results, new))
     if saved_qemu_user is None:

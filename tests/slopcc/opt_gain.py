@@ -43,6 +43,8 @@ SRCS = shlex.split(os.environ.get("LIBC_C_SRCS", ""))
 CPPFLAGS = shlex.split(os.environ.get("SLOPB_CPPFLAGS", ""))
 PLUGIN = os.environ.get("QEMU_INSN_COUNT", os.path.join(BUILD, "tools", "qemu-insn-count.so"))
 QEMU_USER = os.environ.get("QEMU_USER", "qemu-x86_64")
+# Resolve host-only wrappers before restricting PATH for the counted guest.
+QEMU_USER = shutil.which(QEMU_USER) or QEMU_USER
 JOBS = int(os.environ.get("JOBS", str(os.cpu_count() or 1)))
 WORK = os.path.join(BUILD, "test", "slopcc", "opt-gain")
 REPORT = os.path.join(BUILD, "reports", "slopcc-opt-gain.txt")
