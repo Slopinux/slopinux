@@ -114,6 +114,10 @@ AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_r
 # suffix) and "ubsan" (-ubsan); the slopcc build checks each separately (Stage 8 #14j,
 # D-149; its UBSan builds since 14k, D-150).
 builds=${SLOPUSER_AUTH_TEST_BUILDS:-regular ubsan}
+case "$builds" in
+    *[![:space:]]*) ;;
+    *) fail "SLOPUSER_AUTH_TEST_BUILDS must name at least one build" ;;
+esac
 suffixes=
 for b in $builds; do
     case "$b" in

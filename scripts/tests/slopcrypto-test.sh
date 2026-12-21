@@ -40,6 +40,14 @@ fail() {
 # UBSan builds since 14k, D-150).
 bins=${SLOPCRYPTO_TEST_BINS:-slopcrypto-test slopcrypto-test-ubsan}
 archives=${SLOPCRYPTO_TEST_ARCHIVES:-libslopcrypto.a libslopcrypto-ubsan.a}
+case "$bins" in
+    *[![:space:]]*) ;;
+    *) fail "SLOPCRYPTO_TEST_BINS must name at least one binary" ;;
+esac
+case "$archives" in
+    *[![:space:]]*) ;;
+    *) fail "SLOPCRYPTO_TEST_ARCHIVES must name at least one archive" ;;
+esac
 for name in $bins; do
     bin=$BUILD/bin/$name
     if [ ! -x "$bin" ]; then
