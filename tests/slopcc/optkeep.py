@@ -240,18 +240,11 @@ def asm(before, after):
             problems.append("%s: a new block became %s" % (label, got))
             continue
         want = b0[label]
-        for kind, what in (("special", "locked instructions, traps and fences"),
-                           ("store", "stores to memory")):
-            w = [t for k, t in want if k == kind]
-            g = [t for k, t in got if k == kind]
-            if w != g:
-                problems.append("%s: the %s changed:\n  before: %s\n  after:  %s" %
-                                (label, what, w, g))
-        wl = [t for k, t in want if k == "load"]
-        gl = [t for k, t in got if k == "load"]
-        if not is_subsequence(gl, wl):
-            problems.append("%s: the memory loads changed (a load may go only when it "
-                            "is dead):\n  before: %s\n  after:  %s" % (label, wl, gl))
+        # A subsequence with every non-load retained can omit only loads.
+        if (not is_subsequence(got, want) or
+                sum(k != "load" for k, _ in got) != sum(k != "load" for k, _ in want)):
+            problems.append("%s: memory operations, traps or fences changed order or "
+                            "contents:\n  before: %s\n  after:  %s" % (label, want, got))
     return problems
 
 
@@ -285,6 +278,12 @@ def selftest():
          "\tlock cmpxchgq\t%rdx, (%rcx)", True),
         ("trap removed", "\tud2", "", True),
         ("fence mnemonic changed", "\tmfence", "\tlfence", True),
+        ("store across fence", "\tmovq\t%rax, g(%rip)\n\tmfence",
+         "\tmfence\n\tmovq\t%rax, g(%rip)", True),
+        ("load across store", "\tmovl\tg(%rip), %eax\n\tmovl\t%eax, h(%rip)",
+         "\tmovl\t%eax, h(%rip)\n\tmovl\tg(%rip), %eax", True),
+        ("store across lock", "\tmovq\t%rax, g(%rip)\n\tlock addl\t$1, h(%rip)",
+         "\tlock addl\t$1, h(%rip)\n\tmovq\t%rax, g(%rip)", True),
         ("store mnemonic changed", "\tmovl\t%eax, g(%rip)",
          "\tmovq\t%rax, g(%rip)", True),
         ("store memory operand changed", "\tmovl\t%eax, g(%rip)",

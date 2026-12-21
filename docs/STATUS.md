@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #423:** compare one sequence of memory operations, traps and fences
+per retained block, allowing only loads to disappear. All three reorderings
+were missed before the fix. All 24 self-tests and 1,404 optimisation checks passed.
 
 **slopcc -O1 test gaps (issue #386, branch `fix/386-opt-test-gaps`, 2026-12-20, OpenCode
 agent (DeepSeek V4.1 Flash 1214)).** Tests and docs only; no compiler source changed.
