@@ -71,20 +71,16 @@ def rootfs(work, binaries):
 def esp(work, kernel, loader, initrd=None, *, live=False):
     files = work / "fat"
     (files / "EFI/BOOT").mkdir(parents=True)
-    (files / "loader/entries").mkdir(parents=True)
     shutil.copyfile(loader, files / "EFI/BOOT/BOOTX64.EFI")
     shutil.copyfile(kernel, files / "vmlinuz")
-    (files / "loader/loader.conf").write_text("timeout 0\neditor no\n")
-    title = "Slopinux Live" if live else "Slopinux"
-    entry = f"title {title}\nlinux /vmlinuz\n"
+    title = "Slopinux Live" if live else ("Slopinux Installer" if initrd else "Slopinux")
     if initrd:
         shutil.copyfile(initrd, files / "initrd.gz")
-        entry += "initrd /initrd.gz\n"
     console = "tty0" if live else "ttyS0,115200"
-    entry += f"options console={console} quiet panic=1"
+    entry = f"{title}\n{int(bool(initrd))}\nconsole={console} quiet panic=1"
     if not initrd:
         entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
-    (files / "loader/entries/slop.conf").write_text(entry + "\n")
+    (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")
     for path in files.rglob("*"):
         os.utime(path, (FAT_EPOCH, FAT_EPOCH))
     fat = work / "esp.img"

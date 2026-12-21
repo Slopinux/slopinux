@@ -1909,10 +1909,15 @@ stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
 stage10-test: stage10-tools
 	$(PYTHON) scripts/tests/stage10-layout.py
 
-EFI_BOOT ?= /usr/lib/systemd/boot/efi/systemd-bootx64.efi
+.PHONY: slopboot
+slopboot:
+	@test -f slopboot/Makefile || { echo 'Run git submodule update --init -- slopboot' >&2; exit 1; }
+	$(MAKE) -C slopboot BUILD="$(abspath $(BUILD))/slopboot" check
+
+EFI_BOOT := $(BUILD)/slopboot/BOOTX64.EFI
 OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
 STAGE10_BUILD = $(PYTHON) scripts/stage10.py "$(BUILD)" "$(KERNEL)" "$(EFI_BOOT)"
-STAGE10_BASE := slopinit slopctl sloplogd sloplog slopbox slopsh getty login \
+STAGE10_BASE := slopboot slopinit slopctl sloplogd sloplog slopbox slopsh getty login \
                 passwd slopuser slopnet slopfetch $(BUILD)/.audit-spam
 image: stage10-tools $(STAGE10_BASE)
 	$(STAGE10_BUILD) image

@@ -882,7 +882,9 @@ are separate milestones.
    [VM installation guide](../README.md#stage-10-install-in-a-disposable-uefi-vm).
 2. [Slopinux Live](../README.md#stage-10-slopinux-live) (D-229): hybrid
    UEFI ISO, RAM-only local shell, optical and USB tests under OVMF.
-3. Before a stable release: review the shipped kernel and bootloader inputs
+3. SlopBoot (D-230): build the pinned standalone EFI loader for all three
+   media and test its normal and verbose startup in OVMF.
+4. Before a stable release: review the shipped kernel and bootloader inputs
    and redistribution terms, run the release gates, publish versioned media,
    checksums and release notes with owner approval. Real x86_64 hardware
    remains a long-term goal.

@@ -42,11 +42,17 @@ def boot(work, mode):
         qmp = None
         try:
             qmp = vga["QMP"](work / "control", deadline, proc)
-            # Sending keys during POST enters firmware setup. Wait until OVMF
-            # hands off, then allow the bootloader's hotkey window to close.
-            if not console.wait_for(b"BdsDxe: starting Boot", timeout):
-                raise TimeoutError("OVMF did not start the bootloader")
-            console.read(4)
+            if not console.wait_for(b"SlopBoot  /  Slopinux Live", timeout):
+                raise TimeoutError("missing SlopBoot Live menu")
+            if not console.wait_for(b"Starting automatically", 10):
+                raise TimeoutError("missing SlopBoot countdown")
+            qmp.screendump(build / f"slopboot-{mode}.ppm")
+            if mode == "usb":
+                qmp.send_key("v")
+                if not console.wait_for(b"Loading Linux (verbose)", 10):
+                    raise TimeoutError("verbose boot was not selected")
+            elif not console.wait_for(b"Loading Linux...", 10):
+                raise TimeoutError("default boot did not start")
             # No serial shell: issue commands using only the local keyboard.
             while time.monotonic() < deadline and proc.poll() is None:
                 qmp.send_key("\ncat /etc/motd > /dev/ttyS0\n")
@@ -55,12 +61,17 @@ def boot(work, mode):
             else:
                 raise TimeoutError("no response from tty1")
             qmp.screendump(build / f"live-{mode}.ppm")
+            qmp.send_key("cat /proc/cmdline > /dev/ttyS0\n")
+            if not console.wait_for(b"console=tty0 quiet panic=1", 10):
+                raise RuntimeError("wrong kernel command line")
             qmp.send_key("cat /proc/mounts > /dev/ttyS0\n")
             qmp.send_key("echo done > /dev/ttyS0\n")
             if not console.wait_for(b"done", 10):
                 raise RuntimeError("no mount list")
             if b" / " not in console.output or b"/dev/vda" in console.output:
                 raise RuntimeError("unexpected mounts")
+            if (b"loglevel=7" in console.output) != (mode == "usb"):
+                raise RuntimeError("wrong verbosity")
             qmp.send_key("slopctl poweroff\n")
             if proc.wait(timeout=max(0, deadline - time.monotonic())):
                 raise RuntimeError("QEMU failed")

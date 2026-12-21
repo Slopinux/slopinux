@@ -148,6 +148,23 @@ starts a root shell on the console without a login, `slopuser check` names each 
 as `FILE:LINE`, and `exit` continues the normal boot after the repair. The procedure and
 its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9.
 
+### Stage 10: SlopBoot
+
+The disk, installer and Live ISO use [SlopBoot](https://github.com/Slopinux/slopboot),
+our freestanding x86-64 UEFI bootloader. Initialize its pinned submodule
+before building media, including after switching to a different revision:
+
+```sh
+git submodule update --init -- slopboot
+make slopboot
+```
+
+The media targets build and audit `build/slopboot/BOOTX64.EFI` automatically
+using Clang and `lld-link`. The loader starts Linux after two seconds.
+Press Enter for immediate boot, V for verbose kernel output, or Esc to
+return to firmware. Use trusted media with Secure Boot off; the configuration
+and initramfs are unsigned. The `make run` development path boots directly.
+
 ### Stage 10: Slopinux Live
 
 `make live-iso KERNEL=/path/to/vmlinuz` builds `build/slopinux-live.iso`.
@@ -207,6 +224,7 @@ before `make clean`, which removes `build/`. `make image` builds just the pristi
 
 | Component | Role |
 |---|---|
+| slopboot | Standalone UEFI bootloader, pinned submodule for Stage 10 |
 | sloplibc | Original C library and syscall layer |
 | slopfetch | System-information tool with an original slop-bowl logo; installable through SPAM |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |

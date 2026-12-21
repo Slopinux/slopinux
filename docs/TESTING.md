@@ -25,6 +25,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
+- Stage 10 requires `git submodule update --init -- slopboot`. `make slopboot`
+  builds and audits the EFI image; `make -C slopboot firmware-test` exercises
+  seven failure paths in OVMF. `run-test-live` checks the SlopBoot title,
+  automatic start and USB keyboard selection of verbose mode against
+  `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
+  installer and installed-disk boot.
+
 - `make run-test-live` boots the Live ISO twice through OVMF: optical
   media and a 1 GiB USB stick with xHCI keyboard and PS/2 disabled. QMP
   sends commands to tty1, captures the screen and checks the response

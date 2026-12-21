@@ -214,8 +214,26 @@ one and mark the old one `Superseded by D-NNN`.
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
 | D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
 | D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
+| D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
 
 ---
+
+## D-230 — Build standalone SlopBoot for all Stage 10 media
+
+- **Date:** 2026-12-21 · **Status:** implemented on owner request. Supersedes
+  the bootloader choice in D-228, including its use in D-229.
+- **Goal:** maintain our own UEFI loader separately and build it with the
+  distribution without relying on a host bootloader binary.
+- **Choice:** pin `Slopinux/slopboot` as a Git submodule. A fresh checkout
+  needs an explicit submodule update for media builds. No network fetches
+  happen in Make. The loader uses the firmware filesystem, image services,
+  optional GOP logo and Linux EFI stub. All media use the same executable
+  and a bounded three-line configuration on the ESP. The root disk boots
+  without an initramfs. Both ISO variants use a `LoadFile2` provider.
+- **Boundary:** Clang and LLD emit PE32+ for firmware, checked for machine,
+  subsystem, entry point, imports, section permissions and relocations.
+  The existing userspace ELF audit remains unchanged. This unsigned loader
+  assumes trusted media. Real hardware and Secure Boot remain unverified.
 
 ## D-229 — One RAM-only Live image for UEFI optical and USB boot
 

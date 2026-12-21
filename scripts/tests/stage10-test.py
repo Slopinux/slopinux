@@ -26,7 +26,9 @@ def boot(disk, label, dialogue, cd=False):
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
-            for prompt, reply in dialogue:
+            title = b"Slopinux Installer" if cd else b"Slopinux"
+            for prompt, reply in [(b"SlopBoot  /  " + title, None),
+                                  (b"Loading Linux...", None), *dialogue]:
                 while prompt not in pending:
                     left = TIMEOUT - (time.monotonic() - start)
                     if left <= 0 or not select.select([proc.stdout], [], [], left)[0]:
