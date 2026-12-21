@@ -290,6 +290,8 @@ static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr
 /* Whether e is an integer constant converted to a pointer type: (T *)0, (T *)(void *)8. */
 static int const_pointer(const struct node *e)
 {
+    while (e->kind == N_GENERIC) /* the selected expression */
+        e = e->c;
     if (e->ety == NULL || !is_pointer(e->ety) ||
         (e->kind != N_CAST && (e->kind != N_CONV || e->op == CV_DECAY || e->op == CV_FUNC)))
         return 0;
@@ -300,7 +302,8 @@ static int const_pointer(const struct node *e)
  * Whether lvalue e designates an object at an address constant (C17 6.6p9) computed from
  * a constant pointer with members and constant indexes only: ((T *)0)->m,
  * (*(T *)0).a[2].b, the offsetof idiom. GCC folds such an address and checks none of
- * its parts; where only its address is taken, slopcc does not either (14k).
+ * its parts; where only its address is taken, slopcc does not either (14k). _Generic
+ * stands for the expression it selects (#398).
  */
 static int address_constant(const struct node *e)
 {
@@ -308,6 +311,9 @@ static int address_constant(const struct node *e)
         const struct node *ptr, *idx;
 
         switch (e->kind) {
+        case N_GENERIC:
+            e = e->c;
+            break;
         case N_MEMBER:
             if (e->op == P_ARROW)
                 return const_pointer(e->a);
