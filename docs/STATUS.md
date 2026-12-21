@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**slopcc codegen paths (#448, 2026-12-21).** The driver tests now resolve
+`BUILD` and `SLOPCC_TOOLS` from the repository root before running either
+compiler in a scratch directory. Reproduced `FileNotFoundError` at `-S`
+default output. Both new path checks in `test_run_selftest.py` failed before
+the fix and passed afterwards. `slopcc-codegen-test` passed 691 checks each
+with relative and absolute `BUILD` and with `-O1` and both paths relative.
+
 **Integration of six approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-407-422` combines #407, #410, #412, #413, #415
 and #422 on main at ddb98053. Conflicts were confined to this file.
