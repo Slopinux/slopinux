@@ -15,14 +15,21 @@ class Layout(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=binaries) as tmp:
             work = Path(tmp)
             for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                         "passwd slopuser slopnet slopfetch spam").split():
-                (work / name).write_text(name)
-            tree = stage10.system_tree(work, work, live=True)
+                         "passwd slopuser slopnet slopfetch spam slopgfx").split():
+                (work / "bin").mkdir(exist_ok=True)
+                (work / "bin" / name).write_text(name)
+            (work / "kmods-gpu").mkdir()
+            (work / "kmods-gpu/load-order").write_text("psmouse.ko\n")
+            (work / "kmods-gpu/psmouse.ko").write_bytes(b"fixture")
+            tree = stage10.system_tree(work, work / "bin", live=True)
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
                              {"logger.conf", "shell.conf", "welcome.conf"})
             self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
+            self.assertIn("arg = /bin/live-session", (enabled / "shell.conf").read_text())
+            self.assertTrue((tree / "bin/live-session").is_file())
+            self.assertEqual((tree / "lib/modules/psmouse.ko").read_bytes(), b"fixture")
             self.assertFalse((tree / "disk.img").exists())
             self.assertFalse(list(tree.rglob("stage10-*")))
 

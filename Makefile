@@ -1926,7 +1926,7 @@ iso: image
 	$(STAGE10_BUILD) iso
 
 .PHONY: live-iso run-test-live
-live-iso: $(STAGE10_BASE)
+live-iso: $(STAGE10_BASE) slopgfx $(GPU_KMODS)/load-order
 	$(STAGE10_BUILD) live
 
 run-test-live: live-iso

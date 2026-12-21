@@ -27,13 +27,17 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 10 requires `git submodule update --init -- slopboot`. `make slopboot`
   builds and audits the EFI image; `make -C slopboot firmware-test` exercises
-  seven failure paths in OVMF. `run-test-live` checks the SlopBoot title,
+  eight failure paths in OVMF. `run-test-live` checks the SlopBoot title,
   automatic start and USB keyboard selection of verbose mode against
   `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
   installer and installed-disk boot.
 
-- `make run-test-live` boots the Live ISO twice through OVMF: optical
-  media and a 1 GiB USB stick with xHCI keyboard and PS/2 disabled. QMP
+- `make run-test-live` boots the Live ISO five times through OVMF. Optical
+  boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
+  and PS/2 disabled covers `T`, `V` and `G` without a mouse. The graphical
+  case checks terminal pixels, runs `id -u` inside the PTY, exits with Esc
+  and checks the result (65534) from tty1. The missing-mouse case must
+  reach tty1 without manual intervention. QMP
   sends commands to tty1, captures the screen and checks the response
   via serial redirection. Each boot checks mounts, requests poweroff
   and verifies the attached test disk's hash. Default `TIMEOUT`: 180 s.

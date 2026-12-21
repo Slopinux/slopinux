@@ -160,7 +160,7 @@ make slopboot
 ```
 
 The media targets build and audit `build/slopboot/BOOTX64.EFI` automatically
-using Clang and `lld-link`. The loader starts Linux after two seconds.
+using Clang and `lld-link`. The disk and installer start after two seconds.
 Press Enter for immediate boot, V for verbose kernel output, or Esc to
 return to firmware. Use trusted media with Secure Boot off; the configuration
 and initramfs are unsigned. The `make run` development path boots directly.
@@ -168,11 +168,23 @@ and initramfs are unsigned. The `make run` development path boots directly.
 ### Stage 10: Slopinux Live
 
 `make live-iso KERNEL=/path/to/vmlinuz` builds `build/slopinux-live.iso`.
-The same file boots as an optical disc or as a raw USB image. It starts a
-local **root shell without a password** on tty1. Use a private machine.
+The same file boots as an optical disc or as a raw USB image. The build
+needs the selected kernel's matching module tree for graphics and input.
+Choose a session at the SlopBoot menu:
+
+| Key | Session |
+|---|---|
+| **G** | Slopgfx desktop with a Slopsh terminal (uid 65534). Esc closes the desktop and returns to the root console. |
+| **T**, **Enter**, or wait 8 seconds | Text console on tty1. |
+| **V** | Text console with verbose kernel messages. |
+
+Both modes allow local **root access without a password**. Use a private
+machine. The desktop needs a keyboard, a relative mouse and a 32-bit XRGB
+framebuffer. If setup fails, Slopinux continues in text mode. Use
+`slopctl poweroff` at the root console to shut down.
 The session lives in RAM and has no installer or automatic disk mounts.
 Manual writes to devices can still destroy data. Networking is not configured.
-Try `slopfetch`, `ls /bin` and `slopctl poweroff`.
+Try `slopfetch` and `ls /bin`.
 
 ```sh
 qemu-system-x86_64 -m 1024 -bios /usr/share/edk2/x64/OVMF.4m.fd \

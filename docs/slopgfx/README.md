@@ -83,7 +83,10 @@ focused window. A client that fails to exit within one second is terminated.
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
-No image includes `slopgfx` except the dedicated framebuffer test image.
+The dedicated framebuffer image and Stage 10 Live ISO include `slopgfx`.
+On Live, press G at SlopBoot for a graphical terminal. Esc returns to
+the unauthenticated tty1 root console. The installer and installed disk
+do not include the desktop.
 
 ## Terminal
 

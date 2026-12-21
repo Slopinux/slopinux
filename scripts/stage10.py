@@ -34,6 +34,7 @@ def system_tree(work, binaries, *, live=False):
         shutil.copy(binaries / name, tree / "bin" / name)
     if live:
         (tree / "bin/slopinit").rename(tree / "init")
+        shutil.copy(binaries / "slopgfx", tree / "bin")
     else:
         shutil.copy(binaries / "stage10-firstboot", tree / "init")
     for cmd in ("cat chmod chown cp date df dmesg echo env find grep head id kill ln ls "
@@ -51,8 +52,18 @@ def system_tree(work, binaries, *, live=False):
         shutil.copy(conf / "live/welcome.conf", services / "available")
         (services / "enabled/welcome.conf").symlink_to("../available/welcome.conf")
         with (services / "available/shell.conf").open("a") as f:
-            f.write("\nafter = welcome\n")
+            f.write("\nafter = welcome\narg = /bin/live-session\n")
         shutil.copy(conf / "live/motd", tree / "etc")
+        shutil.copy(conf / "live/live-session", tree / "bin")
+        shutil.copy(conf / "gfx/bin/load-gpu-modules", tree / "bin")
+        modules = binaries.parent / "kmods-gpu"
+        target = tree / "lib/modules"
+        target.mkdir(parents=True)
+        shutil.copy(modules / "load-order", target)
+        for name in (target / "load-order").read_text().splitlines():
+            if not name.endswith(".ko") or name.startswith(".") or "/" in name:
+                raise ValueError(f"invalid kernel module: {name!r}")
+            shutil.copy(modules / name, target)
     (tree / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/slopsh\n")
     (tree / "etc/group").write_text("root:x:0:\n")
     (tree / "etc/shadow").write_text("root:!:19000:0:99999:7:::\n")
@@ -77,7 +88,8 @@ def esp(work, kernel, loader, initrd=None, *, live=False):
     if initrd:
         shutil.copyfile(initrd, files / "initrd.gz")
     console = "tty0" if live else "ttyS0,115200"
-    entry = f"{title}\n{int(bool(initrd))}\nconsole={console} quiet panic=1"
+    mode = "L" if live else ("1" if initrd else "0")
+    entry = f"{title}\n{mode}\nconsole={console} quiet panic=1"
     if not initrd:
         entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
     (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")

@@ -17,6 +17,22 @@ accel = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
 timeout = float(os.getenv("TIMEOUT") or 180)
 
 
+def desktop(qmp, deadline, mode):
+    screenshot = build / f"desktop-{mode}.ppm"
+    while time.monotonic() < deadline:
+        qmp.screendump(screenshot)
+        pixels = screenshot.read_bytes().split(b"\n", 3)[-1]
+        if pixels.count(bytes((16, 24, 39))) > 50000:
+            break
+        time.sleep(0.25)
+    else:
+        raise TimeoutError("no graphical terminal")
+    # Verify a command actually runs in the unprivileged graphical PTY.
+    qmp.send_key("id -u > /tmp/desktop-uid\n")
+    time.sleep(0.5)
+    qmp.press(["esc"])
+
+
 def boot(work, mode):
     start = time.monotonic()
     deadline = start + timeout
@@ -26,7 +42,7 @@ def boot(work, mode):
             "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
             "-no-reboot", "-qmp", "unix:control,server=on,wait=off",
             "-drive", f"file={disk},format=raw,if=virtio"]
-    if mode == "cd":
+    if mode in ("cd", "graphical"):
         args += ["-cdrom", str(iso), "-boot", "order=d,strict=on"]
     else:
         stick = work / "usb.img"
@@ -47,12 +63,21 @@ def boot(work, mode):
             if not console.wait_for(b"Starting automatically", 10):
                 raise TimeoutError("missing SlopBoot countdown")
             qmp.screendump(build / f"slopboot-{mode}.ppm")
+            graphical = mode in ("graphical", "fallback")
+            if graphical:
+                qmp.send_key("g")
+                if not console.wait_for(b"Graphical desktop", 10):
+                    raise TimeoutError("graphical boot was not selected")
+            elif mode == "text":
+                qmp.send_key("t")
             if mode == "usb":
                 qmp.send_key("v")
                 if not console.wait_for(b"Loading Linux (verbose)", 10):
                     raise TimeoutError("verbose boot was not selected")
-            elif not console.wait_for(b"Loading Linux...", 10):
+            elif not console.wait_for(b"Loading Linux...", 20):
                 raise TimeoutError("default boot did not start")
+            if mode == "graphical":
+                desktop(qmp, min(deadline, time.monotonic()+30), mode)
             # No serial shell: issue commands using only the local keyboard.
             while time.monotonic() < deadline and proc.poll() is None:
                 qmp.send_key("\ncat /etc/motd > /dev/ttyS0\n")
@@ -61,8 +86,13 @@ def boot(work, mode):
             else:
                 raise TimeoutError("no response from tty1")
             qmp.screendump(build / f"live-{mode}.ppm")
+            if mode == "graphical":
+                qmp.send_key("cat /tmp/desktop-uid > /dev/ttyS0\n")
+                if not console.wait_for(b"65534", 5):
+                    raise RuntimeError("no command output from graphical terminal")
             qmp.send_key("cat /proc/cmdline > /dev/ttyS0\n")
-            if not console.wait_for(b"console=tty0 quiet panic=1", 10):
+            selected = b"graphical" if graphical else b"text"
+            if not console.wait_for(b"console=tty0 quiet panic=1 slop.live=" + selected, 10):
                 raise RuntimeError("wrong kernel command line")
             qmp.send_key("cat /proc/mounts > /dev/ttyS0\n")
             qmp.send_key("echo done > /dev/ttyS0\n")
@@ -93,5 +123,5 @@ def boot(work, mode):
 with tempfile.TemporaryDirectory(dir=build) as tmp:
     directory = Path(tmp)
     (directory / "sentinel.img").write_bytes(b"keep" + bytes(8 * 1024**2 - 4))
-    for medium in ("cd", "usb"):
+    for medium in ("graphical", "text", "cd", "usb", "fallback"):
         boot(directory, medium)

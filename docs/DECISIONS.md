@@ -215,8 +215,24 @@ one and mark the old one `Superseded by D-NNN`.
 | D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
 | D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
 | D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
+| D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
 
 ---
+
+## D-231 — Select graphical or text Live sessions in SlopBoot
+
+- **Date:** 2026-12-21 · **Status:** implemented on owner request.
+- **Goal:** one Live ISO offering either a local desktop or the tty1 shell.
+- **Choice:** mode `L` in SlopBoot uses one initramfs for both paths and
+  appends `slop.live=graphical` (G) or `slop.live=text` (T, Enter, V or
+  eight seconds without a key). Text is the default for machines without
+  compatible graphics or input. Modes `0` and `1` keep their existing boot
+  behaviour. Use the existing graphics module selection and desktop.
+- **Access and recovery:** only graphical startup loads GPU/input modules
+  and mounts devpts. The terminal runs as uid 65534. Esc, closing the
+  desktop or a setup error returns to the existing passwordless Live root
+  console. A marker under `/run` prevents restart loops. This is a private
+  Live session, with no login boundary between the desktop and local root.
 
 ## D-230 — Build standalone SlopBoot for all Stage 10 media
 
