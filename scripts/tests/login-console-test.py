@@ -383,6 +383,30 @@ def run(make):
         failed, _ = login(console, b"expired", b"secret")
         check("an expired account is refused", failed is True)
 
+        console.type(b"renew\n")
+        check("renewal starts with authentication", console.wait_for(b"Password: "))
+        time.sleep(0.1)
+        console.type(b"secret\n")
+        prompt = b"Current password: "
+        forced = console.wait_for_any([prompt, SHELL_PROMPT, b"Login incorrect\r\n"],
+                                      LOGIN_TIMEOUT)
+        check("zero last-change day requires passwd before shell", forced == prompt)
+        if forced != prompt:
+            return 1
+        console.type(b"secret\n")
+        check("renewal verifies current password", console.wait_for(b"New password: ", LOGIN_TIMEOUT))
+        console.type(b"renewedsecret\n")
+        check("renewal requests confirmation", console.wait_for(b"Retype new password: "))
+        console.type(b"renewedsecret\n")
+        check("renewal returns to login without a shell",
+              console.wait_for_any([PROMPT, SHELL_PROMPT], LOGIN_TIMEOUT) == PROMPT)
+        failed, _ = login(console, b"renew", b"renewedsecret")
+        check("new password unlocks shell", failed is None)
+        if failed is not None:
+            return 1
+        console.type(b"exit\n")
+        check("renew logs out", console.wait_for(PROMPT, 15))
+
         # Successful login: uid/gid, passwd-backed names, environment and tty.
         failed, _ = login(console, b"alice", b"secret", "successful login")
         check("the correct password starts the user's shell", failed is None)
@@ -552,8 +576,8 @@ def run(make):
 
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
-        check("root can read /etc/shadow with root, alice, locked and expired hashes",
-              set(hashes) == {b"root", b"alice", b"locked", b"expired"})
+        check("root can read all five shadow entries",
+              set(hashes) == {b"root", b"alice", b"locked", b"expired", b"renew"})
         check("every stored hash uses 600,000 PBKDF2 iterations",
               bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
                                    for h in hashes.values()))

@@ -410,6 +410,31 @@ FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
 spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
 Not run: `make check`, `make run-tests`, QEMU suites.
 
+**Review #435 (2026-12-21).** The new 1 KiB file-size limit test left a
+partial destination in both GCC builds before the fix. For new names `cp`
+now publishes an anonymous file via `linkat` after copying (D-224). This
+requires `O_TMPFILE` and permission to link the open inode. Existing files
+still use in-place writes. PASS: Slopbox normal and UBSan with both GCC
+and slopcc (275 checks each), KVM libc normal and UBSan including linkat,
+Slopsh console (52), decisions-check. Full suites left to CI.
+
+**Stage 7 security fixes (#131, #132, #133, #116, #115).** `cp` creates targets
+exclusively and never grants set-ID bits (D-224); `rm -r` anchors recursive
+removal to open directories (D-224). `slopinit` processes readiness peers
+non-blocking with the timeout enforced (D-225). Expired/max-age/day-zero
+passwords require authenticated renewal through `passwd` before a shell (D-222).
+`sloplogd` separates trusted and untrusted retention rings with a per-uid byte
+quota and merged chronological queries (D-223). Passed: `slopbox-test` and
+UBSan (274 checks each), `sloplog-test` and UBSan (88 checks each),
+`slopuser-auth-test-run` (87 checks), `passwd-test-run` and UBSan, `run-test-login`
+and `run-test-login-ubsan` (58 QEMU checks each), `run-test-slopinit`,
+`run-test-slopinit-ubsan` and `run-test-slopinit-sigterm`. Full `make check`
+passed on the same commit in a short-path worktree, including the slopcc build
+of every component and its `-O1` suites; full `make run-tests` also passed
+(38 QEMU boot PASS reports, kernel 7.3.9-zen1-1-zen on 2026-12-21). The deep
+worktree hits main's known `Argument list too long` build issue (fixed only in
+open PR #425, not mixed into this branch).
+
 **Issue #392: whitespace-only component build/archive selectors rejected
 (`fix/392-component-selectors`, 2026-12-20).** `scripts/tests/journal-fuzz-test.sh`,
 `slopcrypto-test.sh` and `slopuser-auth-test.sh` now fail with a clear "must name at
