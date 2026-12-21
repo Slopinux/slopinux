@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Integration of six approved PRs (2026-12-21, Codex GPT-6).** Branch
+`integration/approved-407-422` combines #407, #410, #412, #413, #415
+and #422 on main at ddb98053. Conflicts were confined to this file.
+Local checks passed for decisions, component selectors, libc test limits,
+slopas, slopcc parsing, semantic analysis, libc math and execution
+(490 checks each at default settings and with `-O1`), and Stage 6 crash
+recovery (93 checks). Codegen passed 691 checks with an absolute `BUILD`.
+With a relative `BUILD`, the codegen runner could not find `bin/slopcc`
+on both ddb98053 and the combined branch.
+
 **Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-2026-12-21` combines #330, #336 (including #338),
 #404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423
@@ -7475,7 +7485,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Codex GPT-6 | 2026-12-21 | Integrate #407, #410, #412, #413, #415 and #422 |
 
 
 ## Components
