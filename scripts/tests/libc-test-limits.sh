@@ -84,6 +84,11 @@ for empty in "   " ""; do
         echo "libc-test-limits: FAIL: LIBC_TEST_SUITES='$empty': status 0, expected nonzero" >&2
         failures=$((failures + 1))
     fi
+    if ! grep -Fq 'LIBC_TEST_SUITES is set but names no TAG=PATH suites' "$WORK/empty.log"; then
+        echo "libc-test-limits: FAIL: missing empty-selection diagnostic" >&2
+        cat "$WORK/empty.log" >&2
+        failures=$((failures + 1))
+    fi
     if grep -q '^libc-test: PASS' "$WORK/empty.log"; then
         echo "libc-test-limits: FAIL: LIBC_TEST_SUITES='$empty': printed a PASS line" >&2
         failures=$((failures + 1))

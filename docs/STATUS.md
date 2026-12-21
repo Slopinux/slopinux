@@ -1,6 +1,9 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #405:** `libc-test-limits` checks the empty-selection diagnostic for
+both inputs. All 22 checks passed; restoring the default-suite fallback failed.
 
 **libc-test refuses empty suite selections (#391, branch `fix/391-libc-suites-empty`,
 2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).** `scripts/tests/libc-test.sh` now
