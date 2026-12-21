@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #430 (2026-12-21, Claude Opus 5.6).** After merging main at c3479024,
+null-based address constants (the `offsetof` idiom) are recognized through
+`_Generic` (#398). The dot, arrow and array forms trapped falsely before the
+fix and pass now; a real null read still traps. `slopcc-ubsan-test` passed
+4,289 checks covering 1,395 cases. Full `make check` passed on 19e43386
+(kernel 7.3.9-zen1-1-zen). `make run-tests` was not rerun locally after
+the merge and is left to CI.
+
 **Combined review branch (2026-12-21, Codex GPT-6).** `integration/approved-120-449`
 combines #120, #408, #409, #435, #443 and #449 on cb625b87. Only the status
 history and decision index conflicted. Local integration checks passed for
