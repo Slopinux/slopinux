@@ -353,6 +353,22 @@ FAIL 2 of 169 checks before the helper change and PASS 169 after; `make -j2
 spam-http-repo-run` PASS 868 commands (report `build/reports/spam-http-repo-20261220T162742Z-818027.txt`).
 Not run: `make check`, `make run-tests`, QEMU suites.
 
+**Issue #373: slopas numeric local labels and references with leading zeros (2026-12-20,
+OpenCode agent/DeepSeek V4.1 Flash 1214).** slopas checks numeric label and reference
+spelling before converting their digits: definitions and forward/backward references with
+leading zeros (`01:`, `01f`, `01b`) are refused with
+`FILE:LINE: error: numeric local label 01: leading zeros are not supported`, while `0`,
+`10` and `99` remain valid. New cases: `tests/slopcc/as/err/numeric-leading-zero.s`/`.err`
+(definition, forward reference, backward reference) and
+`tests/slopcc/as/obj/numeric-valid.s`/`.dump` (`0`, `10`, `99`, both directions). Before
+the fix `slopas-test` failed the new error case on `slopas` and `slopas-ubsan` (status 0,
+4 failures including the two object checks); after it `make -j2 slopas-test` PASS (6,620
+checks) and `SLOPAS_TEST_GAS=1 make -j2 slopas-test` PASS (7,168 checks, the valid cases
+compared with GNU as 2.47); GNU as 2.47 also refuses the three leading-zero forms
+directly; `make decisions-check` PASS. Not run: `make check`, `make run-tests`,
+`slopas-diff`, `slopas-fuzz`, full `analyze`. No new decision record (follows D-142
+choice 6).
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
