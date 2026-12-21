@@ -4,9 +4,10 @@
 `answered_status(message, code)` tells whether a SPAM error message reports that a
 server answered with an HTTP status. SPAM words that in two ways: the download
 library's "server answered 404" (spam/src/http.rs) and the repository layer's "the
-server answered HTTP status 404" (spam/src/repo_config.rs). The messages also carry
-addresses ("127.0.0.1:40487: ...", "http://127.0.0.1:40404/..."), so a bare "404"
-substring test can be tripped by a port: the HTTP repository suite once failed on
+server answered HTTP status 404" (spam/src/repo_config.rs); the stale short "HTTP 404"
+detail is matched too. The messages also carry addresses ("127.0.0.1:40487: ...",
+"http://127.0.0.1:40404/..."), so a bare "404" substring test can be tripped by a port
+or a path: the HTTP repository suite once failed on
 "repository update failed: exp (127.0.0.1:40487: root metadata has expired)".
 It also scans every Python test under scripts/tests/ and tests/ for such a bare
 substring test of a registered HTTP status code (`"404" in ...`, `"404" not in ...`).
@@ -68,17 +69,21 @@ def main():
         "127.0.0.1:14040: root metadata has expired",
         "source 1: downloading http://127.0.0.1:40404/web-2.0.tar.gz failed: connection failed (errno 111)",
         "source 1: downloading http://127.0.0.1:8080/404/web-2.0.tar.gz failed: no data received in time",
+        "repository update failed: exp (http://127.0.0.1:8080/404/repo: root metadata has expired)",
         "I/O error 404",
         "none of root metadata versions 1 to 404 has the given SHA-256",
     ]:
         check(f"not a 404: {message}", not answered(message, 404), message)
-    # Both wordings SPAM uses, with and without an address in front or around.
+    # Both wordings SPAM uses and the stale short "HTTP 404" detail, with and
+    # without an address in front or around.
     for message in [
         "server answered 404",
         "127.0.0.1:40487: server answered 404",
         "source 1: downloading http://127.0.0.1:40404/web-2.0.tar.gz failed: server answered 404",
         "the server answered HTTP status 404",
         "repository update failed: exp (127.0.0.1:40487: the server answered HTTP status 404)",
+        "HTTP 404",
+        "repository update failed: exp (127.0.0.1:40469: root metadata has expired) HTTP 404",
     ]:
         check(f"a 404: {message}", answered(message, 404), message)
         check(f"not a 500: {message}", not answered(message, 500), message)
