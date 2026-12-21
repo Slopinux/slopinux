@@ -153,6 +153,9 @@ int ld_layout(struct ld *ld)
         if (!put(ld, OUT_DATA, end, min, &end) || !put(ld, OUT_BSS, end, 1, &end))
             return 0;
     } else {
+        /* Empty .data may still define symbols at the shared .bss start. */
+        if (ld->out[OUT_DATA].align > min)
+            min = ld->out[OUT_DATA].align;
         if (!put(ld, OUT_BSS, end, min, &end))
             return 0;
         ld->out[OUT_DATA].addr = ld->out[OUT_BSS].addr;

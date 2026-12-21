@@ -2,6 +2,53 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**#425 relative libc paths (2026-12-21).** Resolve suite binaries from the
+repository root before changing into each scratch directory. The overlap
+test now exercises a relative path even with an absolute BUILD. It reproduced
+exit 127 before the fix and passed with both BUILD forms afterwards.
+All four libc variants and 22 limit checks passed.
+
+**#425 package-order review (2026-12-21).** The ELF audit now receives
+the interpreter and its options as separate arguments. The real package
+transitions failed with `PYTHON="python3 -B"` before the fix and passed
+with python3, -B and -I -B afterwards. `slopcc-libc-repro` passed both clean
+builds and the package-order regression. After merging main the journal
+replays (4), KVM Stage 6 crash (93) and system (54) checks passed.
+
+**Review #425:** incorporated #436's journal checks from `c51689c6`.
+The original reader accepted both a shell history suggestion and a record
+from another service. It now requires the service, numeric PID and exact
+message. PASS: four replay tests, QEMU Stage 6 system (54), crash (93)
+and `decisions-check`.
+
+**Stage 7 ordered fixes (2026-12-20, branch `stage7-medium-issues`).**
+Assembly output keeps empty macro gaps (#361, D-220). The pragma writer
+protects trailing backslashes (#362); the current directive filter already
+rejects the reported `#pragma foo`, so the regression feeds the writer directly.
+Anonymous member qualifiers, selected `_Generic` lvalues, `_Alignas` across
+declarations and static `_Bool` fields are covered by #364–366 and #377.
+Empty `.data` after TLS and overlapping wrap names now respect alignment
+and exact matches (#378–379); slopas rejects subtraction-first symbol
+expressions (#381). Passed: `slopcc-test` (426), `slopcc-diff` (400 runs),
+`slopcc-sema-test` (876), `slopcc-sema-diff`, `slopcc-codegen-test` (687),
+`slopld-test` (851), `slopas-test` with GNU as (7,168).
+Stage 6 retries logger startup and excludes old console echoes (#382):
+the two replay cases and QEMU crash (93) and system (54) checks passed.
+Private libc fixtures (#390) passed forced overlap, limits and all four
+GCC variants. `slopcc-packages` pins the unoptimized recipe input (#401);
+the prepared tools reproduced the packaged `slophello` byte for byte
+after default → `-O1` → default builds in one directory.
+The owner's extra build fix defers repeated `$(SLOPB)` prefixes to the inner
+make. The deep worktree reproducer failed with `Argument list too long`
+before the fix and passed afterwards, including command replay. The second
+clean slopcc build now exercises a long path. Keep tagged libc outputs for
+the post-run UBSan comparison; only the two stream fixtures are private.
+Full `make run-tests` passed on KVM (7.3.8-zen1-1-zen). After the host
+toolchain update and installation of qemu-user 11.1.4, full `make -k -j7
+check` passed in a fresh build tree (Rust 1.100.1, 7.3.9-zen1-1-zen),
+including instruction counts, both reproducibility tests, UBSan comparisons
+and byte-identical stage 2/3 tools at both optimization levels.
+
 **Integration of six approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-407-422` combines #407, #410, #412, #413, #415
 and #422 on main at ddb98053. Conflicts were confined to this file.
