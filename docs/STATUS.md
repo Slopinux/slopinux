@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**#425 relative libc paths (2026-12-21).** Resolve suite binaries from the
+repository root before changing into each scratch directory. The overlap
+test now exercises a relative path even with an absolute BUILD. It reproduced
+exit 127 before the fix and passed with both BUILD forms afterwards.
+All four libc variants and 22 limit checks passed.
+
 **#425 package-order review (2026-12-21).** The ELF audit now receives
 the interpreter and its options as separate arguments. The real package
 transitions failed with `PYTHON="python3 -B"` before the fix and passed

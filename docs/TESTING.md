@@ -135,7 +135,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `RUN_TIMEOUT` values that are not positive integers must be refused.
   `make libc-test-parallel` runs two real suites in the same build directory.
   FIFOs hold the second between the two writes of its expected output while
-  the first compares its own file; the stdin paths must differ too.
+  the first compares its own file. The stdin paths must differ too. The first
+  suite uses a repository-relative binary path to cover relative `BUILD`
+  overrides when the runner enters a scratch directory.
   `libc-test.sh` also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
