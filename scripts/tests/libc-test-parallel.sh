@@ -8,7 +8,9 @@ export BUILD=$work
 mkfifo "$work/ready" "$work/resume"
 runner=scripts/tests/libc-test.sh
 
-LIBC_TEST_SUITES="normal=$1" sh -c '
+# Exercise a relative binary even when make supplied an absolute BUILD.
+relative=${1#"$PWD"/}
+LIBC_TEST_SUITES="normal=$relative" sh -c '
     cmp() {
         if [ ! -f "$BUILD/compared" ]; then
             : >"$BUILD/compared"

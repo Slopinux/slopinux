@@ -574,7 +574,8 @@ SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
 SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
-SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o
+SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o \
+                        $(OBJ)/tests/slopinit/console-probe.o
 SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
 
 # Stage 6 #1: proves that an ext4 root on a virtio disk survives a restart.
@@ -956,7 +957,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -1528,8 +1529,8 @@ run-test-rust-std: rust-std-guest
 
 # D-167 R6: opt-in native compiler package, built and tested only when requested.
 .PHONY: rust-native-package rust-native-guest run-test-rust-native
-R6_DIR := $(BUILD)/r6
-R6_SRC_ARCHIVE ?= $(R6_DIR)/rustc-1.100.1-src.tar.xz
+R6_DIR := $(BUILD)/rust-native-toolchain
+R6_SRC_ARCHIVE ?= $(BUILD)/r6/rustc-1.100.1-src.tar.xz
 R6_INIT := $(R6_DIR)/native-init
 R6_PACKAGE := $(R6_DIR)/rust-1.100.1-x86_64.slpkg
 R6_INITRAMFS := $(R6_DIR)/rust-native-initramfs.cpio
@@ -3762,6 +3763,10 @@ run-test-images-test:
 component-limits-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
 
+# Whitespace-only build/archive selectors of the component suites must fail (#392).
+component-selectors-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-selectors-test.py
+
 # SLOPSH_LEFT_OUT applies only to D-149's three small-stack tests on the unoptimised
 # slopcc build; another test, another build or an empty selection is refused (#393).
 slopsh-left-out-test:
@@ -4838,6 +4843,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 rust-linker-test: $(SLOPHELLO_AUDIT)
 	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
 	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
+	@$(PYTHON) scripts/tests/rust-bootstrap.py "$(BUILD)"
 
 # Every suite may run beside the others (make -j4 check, D-189), except those after the
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
@@ -4850,7 +4856,7 @@ stage6-journal-test:
 check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-parallel libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test \
+       run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \

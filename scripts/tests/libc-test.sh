@@ -243,7 +243,11 @@ run_limited() {
 }
 
 run_suite() {
-    bin=$1
+    # Resolve before run_one and run_limited enter their scratch directories.
+    case "$1" in
+        /*|"") bin=$1 ;;
+        *) bin=$root/$1 ;;
+    esac
     tag=$2
     run_timeout=$(limit_for_tag "$tag")
     echo "$tag per-run timeout: ${run_timeout}s" >>"$log"
