@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #414:** resolve the emulator on the host PATH, link the absolute probe
+and log guest basenames separately. `qemu-insn-count-test` passed 20 checks
+and logged 15 calls each with default BUILD, `build` and `build/slopcc-review`.
+
+**#399: `QEMU_USER` reaches every counted run (2026-12-20, OpenCode agent, DeepSeek
+V4.1 Flash 1214).** `tests/slopcc/opt_gain.py` and the fixed environment of
+`tests/slopcc/insn_count_test.py` (the three deterministic runs and both jump-chain
+runs) now pass `QEMU_USER` (default `qemu-x86_64`) to `scripts/count-insns.sh`; the
+script removes it before starting the guest, so the guest environment stays fixed.
+`qemu-insn-count-test` builds a wrapper around the emulator that logs its arguments and
+execs the real emulator, checks every counted phase of the test (probe, status and
+error cases, deterministic and chain runs) and both counted phases of
+`opt_gain.one` for both stage-2 levels (`slopcc` and `slopas`), and checks that the
+guest environment carries no `QEMU_USER` (3 new checks, 20 in all).
+*Verified here:* `make -j2 qemu-insn-count qemu-insn-count-check` PASS (the plugin
+declarations match `qemu-plugin.h`); `python3 -m py_compile` on both test scripts and
+`sh -n scripts/count-insns.sh` PASS. Real `qemu-x86_64` is not installed on this host,
+so the full `qemu-insn-count-test` was run only with a local, uncommitted stand-in
+emulator that writes `insns:` lines without executing the guest: on the pre-fix tree it
+failed 10 of 20 checks (the wrapper logged 6 calls, none for `ofold.c` or `chain.c`,
+and `opt_gain.py` counted none through the wrapper); on this tree it passed 20 of 20
+checks. Not run here: real `make qemu-insn-count-test`, `make slopcc-opt-gain`, `make
+check`, `make run-tests`.
+
 **Review #406:** explicit path checks survive Python optimisation. All seven
 `slopsh-spam-path-test` checks passed normally and with `PYTHONOPTIMIZE=1`;
 removing `.resolve()` failed both runs.
