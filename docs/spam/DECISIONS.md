@@ -1249,7 +1249,14 @@ decision file; the rules and the index of all decisions are in
     `CAP_SYS_CHROOT` in a nested user namespace.
   - A setuid helper (as `newuidmap` does) to map more IDs or drop supplementary groups.
     Rejected: `spam` is never setuid (D-064).
-  - seccomp filters. Not used: they need a BPF program generator; the namespace,
+  - **D-112 follow-up (2026-12-21):** require a classic BPF filter in the
+    script child after no_new_privs and before exec. A short static denylist
+    keeps the shell and toolchain usable. Reject compat and x32 calls before
+    matching native numbers, inspect clone flags and reject opaque clone3
+    with ENOSYS. The supervisor needs no filter. Test with unshare(0), allowed
+    by the kernel without capabilities, to distinguish filter and namespace
+    effects. Review the list when adding architectures or kernel interfaces.
+  - Original alternative: seccomp filters. Not used initially: the namespace,
     capability and mount barriers below are enough for the stated threats, and a
     nested user namespace is blocked by the per-namespace limit instead.
   - Unprivileged user namespace + `pivot_root` into a fresh tmpfs, the old root

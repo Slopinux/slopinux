@@ -854,7 +854,13 @@ build area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, plus `DESTDIR`, `SPAM_TARGE
 `SPAM_OPT_*`, no user variables), the base system's `/bin` as `Spec::base_bin`, a fresh
 private build area per build of which only `$DESTDIR` is copied out, and
 byte-identical builds. Build dependencies resolved from repositories are done (part
-4, D-139). The minimal seccomp filter is still pending.
+4, D-139). Linux seccomp filter support is mandatory. Just before exec,
+the sandbox restricts the script and its descendants to native x86_64,
+denying namespace creation and switching, mount operations, chroot,
+cross-process memory access, ptrace, pidfd_getfd, kernel keyrings, BPF,
+perf_event_open, userfaultfd and io_uring with EPERM. clone3 returns
+ENOSYS for fallback to ordinary clone. Installation failure stops the
+build at `seccomp`. This denylist supplements namespace and capability limits.
 
 ### Source archives and patches (Stage 8 #11 part 2, D-129)
 

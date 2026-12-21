@@ -706,6 +706,9 @@ int main(int argc, char **argv)
                             getegid() != 0);
     if (strcmp(cmd, "caps") == 0)
         return caps();
+    if (strcmp(cmd, "seccomp") == 0)
+        return property("seccomp filter", prctl(21, 0, 0, 0, 0) == 2 &&
+                        unshare(0) == -1 && errno == EPERM);
     if (strcmp(cmd, "mount") == 0)
         return report("mount tmpfs", mount("tmpfs", "/", "tmpfs", 0, NULL) == 0);
     if (strcmp(cmd, "remount") == 0 && argc == 3)

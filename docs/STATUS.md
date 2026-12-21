@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**SPAM build filter (2026-12-21, D-112, stacked on #434).** The script
+and descendants inherit a mandatory x86_64 seccomp filter. The sandbox
+probe checks filter mode and that even unshare(0) is denied.
 
 **SPAM HTTPS recipe sources (2026-12-20, D-133 option a, stacked on #426).**
 `spam build DIR --ca FILE --sign-key FILE` uses explicit source trust and
