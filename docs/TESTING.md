@@ -1011,6 +1011,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   It also checks `slopcc-packages` across default → `SLOPB_OPT=-O1` → default
   without cleaning. Each `slophello` must match one built with the packaged
   tools, headers, start object and library using the recipe's options.
+  The package-order test runs with `-B` appended to `PYTHON` to exercise the
+  ELF audit with a multi-word interpreter command.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a

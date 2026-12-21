@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**#425 package-order review (2026-12-21).** The ELF audit now receives
+the interpreter and its options as separate arguments. The real package
+transitions failed with `PYTHON="python3 -B"` before the fix and passed
+with python3, -B and -I -B afterwards. `slopcc-libc-repro` passed both clean
+builds and the package-order regression. After merging main the journal
+replays (4), KVM Stage 6 crash (93) and system (54) checks passed.
+
 **Review #425:** incorporated #436's journal checks from `c51689c6`.
 The original reader accepted both a shell history suggestion and a record
 from another service. It now requires the service, numeric PID and exact

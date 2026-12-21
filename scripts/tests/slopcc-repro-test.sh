@@ -108,7 +108,8 @@ for f in slopcc-initramfs.cpio slopcc-slopinit-initramfs.cpio slopcc-login-initr
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
 
-if ! sh scripts/tests/slopcc-package-order.sh "$B1" >>"$log1" 2>&1; then
+# Exercise an interpreter with an argument during the real package transitions.
+if ! PYTHON="${PYTHON:-python3} -B" sh scripts/tests/slopcc-package-order.sh "$B1" >>"$log1" 2>&1; then
     fail "incremental packages differ from the slophello recipe; log: $log1"
 fi
 
