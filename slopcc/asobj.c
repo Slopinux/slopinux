@@ -9,8 +9,8 @@
  * section header table, as GNU as places them.
  *
  * Symbol table: the null symbol, the FILE symbol of .file, then the local symbols (a
- * section symbol only if a relocation uses it; .L and numeric labels and `.` only if a
- * relocation names them), then the global, weak, common and undefined symbols, both in
+ * section symbol only if a relocation uses it; .L or .. names, numeric labels and `.` only
+ * if a relocation names them), then the global, weak, common and undefined symbols, both in
  * the order of as->chain (as_sym_place). No relocation is written for a symbol that has
  * no entry here: that would be an error of slopas, and is reported as one.
  *
@@ -256,8 +256,8 @@ static int symbols(struct as *as, struct esym **out, size_t *count, size_t *nloc
                 continue;
             }
             /* as GNU as: an undefined .weak symbol that nothing refers to is not written, an
-               undefined .globl one is; a .L symbol is written if either names it. One with
-               a .size that needs its position is an error in any case (below). */
+               undefined .globl one is; a .L or .. symbol is written if either names it. One
+               with a .size that needs its position is an error in any case (below). */
             if (s->kind == SK_UNDEF && s->size.add == NULL &&
                 (s->temp ? s->bind == BIND_NONE :
                             s->bind == BIND_WEAK && !s->referenced))

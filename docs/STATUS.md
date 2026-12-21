@@ -93,6 +93,25 @@ reproducibility suites. Both commands used
 `KERNEL=/usr/lib/modules/7.3.9-zen1-1-zen/vmlinuz`: the initial check
 without that override could not read `/boot/vmlinuz-linux-zen`.
 
+**Review #409.** Both assembler builds rejected undefined `..ext` and
+`..weak` despite explicit global and weak bindings. Restricting the
+temporary-symbol diagnostic to locals retains both relocations. PASS:
+`slopas-test` (6,616), also with `SLOPAS_TEST_GAS=1` (7,164 including
+the updated object against GNU as), and `decisions-check`.
+
+**slopas: labels whose names begin with two dots (issue #372, branch `fix/372-dot-labels`,
+2026-12-20, OpenCode agent DeepSeek V4.1 Flash 1214).** GNU `as` 2.47 leaves labels whose
+names begin with `.L` or two dots (`..`, `...`, `..foo`) out of the symbol table unless a
+directive makes them global or weak or a relocation names them; `assym.c` now gives all of
+them the temporary handling `.L` names already had. New `tests/slopcc/as/obj/dot-labels.s`
+covers an ordinary local label, `..two`, `..`, `...` and an explicitly global `..global`
+label. It failed on `slopas` and `slopas-ubsan` before the fix and matches GNU `as` after.
+PASS: `make slopas -j2` (builds and audits `slopas`, `slopas-ubsan`, `slopas-fuzz`);
+`SLOPAS_TEST_GAS=1 make slopas-test` (7,164 checks, 0 failures, both builds and GNU `as`
+comparison of the object cases); a manual GNU `as` comparison of 15 dot-label/directive
+forms (all equal). Not run: `slopas-diff`, `slopas-fuzz`, `make check`, `make run-tests`.
+No decision record needed: this matches GNU `as` without a new design choice.
+
 **Integration of six approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-407-422` combines #407, #410, #412, #413, #415
 and #422 on main at ddb98053. Conflicts were confined to this file.
