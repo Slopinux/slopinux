@@ -7183,6 +7183,14 @@ Audits stage 2's four tools, then writes `build/slopcc-packages/`
   `slophello`, as `spam build` takes them;
 - `SHA256SUMS` of all of it.
 
+Every invocation of the phony target verifies the tree after the `SHA256SUMS` rule, even
+when `SHA256SUMS` already exists (`make-slopcc-packages.py --verify --sources ...`): the
+expected paths, file and directory modes, every digest and the exact sorted
+`SHA256SUMS` entries, with missing or unexpected files, directories, symlinks and
+entries refused nonzero and named. `make slopcc-packages-test` (in `make check`;
+`tests/slopcc/slopcc_packages_test.py`) builds a synthetic tree with the real script,
+plants 12 defects and checks four of them through the make target itself (34 checks).
+
 It signs nothing and reads no key. The output depends on the tree only. The recipes'
 fixed parts are in `spam/recipes/`; the checksum of the source archive and the lists of
 objects, in link order, are filled in. How a key holder publishes the packages is in
@@ -7216,6 +7224,8 @@ they must: with `-O1` in the recipe the four tools, the library and `slophello` 
 with one byte of the expected `libsloplibc.a` changed that file differs.
 `slopcc-libc-repro` requires two clean builds of `make slopcc-packages` to have the same
 `SHA256SUMS`.
+`slopcc-packages-test` passes (34 checks) on 2026-12-20, including four defects through
+`make slopcc-packages` with its stamp rule suppressed.
 The guest has QEMU's default 256 MiB of memory.
 
 ### Not done in 14n

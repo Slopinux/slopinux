@@ -1005,7 +1005,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-test slopcc-libc-compare \
-        slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
+        slopcc-build-check-test slopcc-packages-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
         slopcc-components slopcc-components-test slopcc-components-images \
         slopcc-libc-opt slopcc-slopsh-opt-test \
@@ -4186,6 +4186,14 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
+	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --verify \
+	    --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)"
+
+# Regression test for #402: the prepared-tree verifier must reject missing or changed
+# payloads, unexpected paths and wrong modes, and pass again when they are restored.
+slopcc-packages-test:
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" MAKE="$(MAKE)" \
+	    $(PYTHON) tests/slopcc/slopcc_packages_test.py
 
 # The whole chain inside Slopinux: the starting package in a test repository, spam build
 # makes slopcc from source, slopcc is published there, and a second recipe builds slophello
@@ -4837,7 +4845,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopas-test slopas-diff slopas-fuzz \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
-       slopcc-libc-compare-test slopcc-libc-repro \
+       slopcc-packages-test slopcc-libc-compare-test slopcc-libc-repro \
        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
        slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
        slopcc-opt-gain slopcc-stage3 slopcc-selfhost slopcc-selfhost-compare-test \
