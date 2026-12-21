@@ -1146,6 +1146,19 @@ static void test_manager(void)
         check(0, "window manager desktop");
         return;
     }
+    struct scene initial = d.scene;
+    void *layers = desktop_bench_layers(&d);
+    struct window *stack = d.scene.stack;
+    check(layers && d.scene.count == 9 && stack[0].id == WINDOWS+1 &&
+          stack[0].image.pixels == initial.stack[0].image.pixels &&
+          stack[0].image.width == 640 && stack[0].image.height == 480 &&
+          stack[1].id == 1 && stack[8].id == 2, "benchmark preserves wallpaper and clients");
+    int separate = d.scene.count == 9;
+    for (unsigned i = 2; i+1 < d.scene.count; i++)
+        separate &= stack[i].id > WINDOWS+1;
+    check(separate, "benchmark layers use no desktop-owned IDs");
+    d.scene = initial;
+    free(layers);
     click_at(&d, 540, 232);
     check(desktop_focus(&d) == 1 && d.hidden[1].id == 2, "title minus minimises front client");
     click_at(&d, 220, 16);
