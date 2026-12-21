@@ -602,6 +602,24 @@ static int count_temps(void)
 
 static int try_edit(const char *old_password, const char *new_password, int restore);
 
+/* The observation that triggered SIGSTOP can be stale by the time waitpid
+ * confirms it. Check the phase while the child cannot advance. Leave the
+ * permission, ownership and content assertions to the console test. */
+static int stopped_at(const char *stage, pid_t pid, unsigned long long old_inode)
+{
+    unsigned long long inode;
+
+    if (strcmp(stage, "verify") == 0)
+        return holds_lock(pid, "/etc/.slopuser.attempts.lock", "POSIX");
+    if (shadow_inode(&inode) != 0 || !lock_held_by(pid))
+        return 0;
+    if (strcmp(stage, "renamed") == 0)
+        return inode != old_inode;
+    if (inode != old_inode)
+        return 0;
+    return count_temps() == (strcmp(stage, "staged") == 0 ? 1 : 0);
+}
+
 static int command_stop(int miss_first, const char *stage, const char *old_password,
                         const char *new_password)
 {
@@ -612,6 +630,8 @@ static int command_stop(int miss_first, const char *stage, const char *old_passw
     unsigned long long final_inode = 0;
     int status = 0;
     int stopped = 0;
+    int force_late = miss_first && strcmp(stage, "staged") == 0;
+    int late_retry = 0;
     long long deadline;
     int updated;
     int changed;
@@ -736,6 +756,10 @@ static int command_stop(int miss_first, const char *stage, const char *old_passw
                 iteration++;
                 if (strcmp(stage, "verify") == 0) {
                     ready = holds_lock(child.pid, "/etc/.slopuser.attempts.lock", "POSIX");
+                } else if (force_late && attempt > 0) {
+                    /* #451: delay the staged signal until the rename. Keep
+                     * trying if the child exits before SIGSTOP takes effect. */
+                    ready = shadow_inode(&loop_inode) == 0 && loop_inode != old_inode;
                 } else if (strcmp(stage, "staged") == 0) {
                     /* Only the directory scan and the signal in this loop: the
                      * temp file's window is short. Do not stop before the file
@@ -772,7 +796,19 @@ static int command_stop(int miss_first, const char *stage, const char *old_passw
                 if (ready && !(miss_first && attempt == 0)) {
                     if (kill(child.pid, SIGSTOP) == 0 &&
                         child_wait_stopped(child.pid, &status)) {
-                        stopped = 1;
+                        if (stopped_at(stage, child.pid, old_inode)) {
+                            stopped = 1;
+                        } else {
+                            /* Let a late stop finish and use the same verified
+                             * rollback as a child that exited before SIGSTOP. */
+                            if (force_late && attempt > 0) {
+                                force_late = 0;
+                                late_retry = 1;
+                            }
+                            if (kill(child.pid, SIGCONT) == 0 &&
+                                wait_child_end(child.pid, &status) == 0)
+                                reaped = 1;
+                        }
                     } else if (WIFEXITED(status) || WIFSIGNALED(status)) {
                         reaped = 1;
                     }
@@ -827,7 +863,8 @@ static int command_stop(int miss_first, const char *stage, const char *old_passw
     if (strcmp(stage, "prompt") != 0) {
         /* Signal permission is checked even when root already stopped it. */
         int denied = kill(child.pid, SIGSTOP) < 0 && errno == EPERM;
-        emit("passwd-lock-probe: permission stage=%s denied=%d", stage, denied);
+        emit("passwd-lock-probe: permission stage=%s denied=%d late_retry=%d",
+             stage, denied, late_retry);
     }
     inspect_process(child.pid, old_inode, NULL, &info);
     emit_inspect("stopped", stage, child.pid, old_inode, &info);
