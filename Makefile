@@ -4828,7 +4828,11 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+.PHONY: stage6-journal-test
+stage6-journal-test:
+	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
+
+check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test \
