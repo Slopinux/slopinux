@@ -2,6 +2,33 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #423:** compare one sequence of memory operations, traps and fences
+per retained block, allowing only loads to disappear. All three reorderings
+were missed before the fix. All 24 self-tests and 1,404 optimisation checks passed.
+
+**slopcc -O1 test gaps (issue #386, branch `fix/386-opt-test-gaps`, 2026-12-20, OpenCode
+agent (DeepSeek V4.1 Flash 1214)).** Tests and docs only; no compiler source changed.
+`tests/slopcc/opt/atomic.c.in` adds `store_wide` and an `asm` assertion for
+`__atomic_store_n(p, 0x123456789abcL, RELEASE)` (`movabsq` + `movq`, no `movl`);
+`atomics()` in `tests/slopcc/test_opt.py` generates that large 64-bit constant store at
+every order/kind of object (1,800 → 1,820 accesses). `threadlocal.c.in` adds
+`unused_pointer` and checks that an unused `__builtin_thread_pointer()` keeps `threadptr`
+in the IR and `movq %fs:0` in the assembly (with `-O1` and `--opt-passes=dce`).
+`tests/slopcc/optkeep.py`'s assembly comparison now checks locked/trap/fence
+instructions with operands (register names and frame offsets canonicalized), every store
+outside the frame by mnemonic, direction and memory operand, and every surviving load
+with the same fields; it has a 21-case self-test run by `slopcc-opt-test`. Temporary
+fault checks, all reverted: splitting `x86reg.c` `store()`'s 64-bit constant into two
+`movl` made `slopcc-opt-test` FAIL 7 of 1,404 checks; making `IR_THREADPTR` removable in
+`odce.c` FAILed 5 of 1,404 (the four new directives and `optkeep.ir`); writing an
+O1-only volatile global constant store as `movb` in `x86reg.c` FAILed `kept` alone on
+`trap_order` and `volatile` (1 of 1,404). Final PASS: `make -j2 slopcc-opt-test` (1,404
+checks: 31 case programs each built 6 ways, 93 sources, 1,820 atomic accesses, 6,535
+integer and 19 floating expressions folded, 15 not) and `python3
+tests/slopcc/optkeep.py` (PASS, 21 cases). `docs/slopcc/README.md` §18 and
+`docs/TESTING.md` counts updated. Not run: full `make check`, `make run-tests`,
+`slopcc-codegen-fuzz-opt`, `slopcc-opt-suites`, `decisions-check`, QEMU suites.
+
 **Review #421:** a relocation into a literal no longer bounds the preceding
 bytes. With GCC's `.LC` labels retained in the fixture, equal suffix pointers
 pass and shortened literals fail. Without labels both cases explicitly fail

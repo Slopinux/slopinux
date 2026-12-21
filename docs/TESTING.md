@@ -1162,9 +1162,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   by the case), `ir`/`asm` directives on the IR dump and assembly of single functions, golden
   IR dumps before and after each transformation, the negative cases (volatile,
   address-taken, live across calls, `__asm__`, variadic, x87, `__int128`, bit-fields,
-  14k's traps), atomic and thread-local objects, traps and file-scope `__asm__`, 1,800
+  14k's traps), atomic and thread-local objects, traps and file-scope `__asm__`, 1,820
   generated atomic accesses of every width, order and kind of object, what `-O1` may not
-  touch in every case program (`tests/slopcc/optkeep.py`), the options, a table of 6,535 integer expressions folded at `-O1` and
+  touch in every case program (`tests/slopcc/optkeep.py`, whose assembly comparison has
+  its own 21-case self-test), the options, a table of 6,535 integer expressions folded at `-O1` and
   compared with `-O0`, and floating expressions that must and must not fold
   (`RUNNER=qemu-x86_64` runs the case programs on hosts that cannot run them).
   `slopcc-codegen-fuzz-opt`: 10,000 generated programs built at `-O0` and `-O1`, which
