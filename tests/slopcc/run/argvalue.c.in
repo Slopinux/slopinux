@@ -122,6 +122,10 @@ static long take(__int128 q, long double l, int k) { (void)k; return (long)q * 1
 
 int main(void)
 {
+    struct big arr[2];
+    arr[big_set()] = (big_x = big_mk(5));
+    expect("assignment RHS", 1, arr[1].v[0], 5, GCC_LATE);
+    expect("array member", 2, (big_x = big_mk(6)).v[big_set() - 1], 6, GCC_LATE);
     big_cases();
     wide_cases();
     pack_cases();

@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**Review #430 (2026-12-21, Claude Opus 5.6).** After merging main at c3479024,
+null-based address constants (the `offsetof` idiom) are recognized through
+`_Generic` (#398). The dot, arrow and array forms trapped falsely before the
+fix and pass now; a real null read still traps. `slopcc-ubsan-test` passed
+4,289 checks covering 1,395 cases. Full `make check` passed on 19e43386
+(kernel 7.3.9-zen1-1-zen). `make run-tests` was not rerun locally after
+the merge and is left to CI.
+
 **Combined review branch (2026-12-21, Codex GPT-6).** `integration/approved-120-449`
 combines #120, #408, #409, #435, #443 and #449 on cb625b87. Only the status
 history and decision index conflicted. Local integration checks passed for
@@ -31,6 +39,18 @@ The original reader accepted both a shell history suggestion and a record
 from another service. It now requires the service, numeric PID and exact
 message. PASS: four replay tests, QEMU Stage 6 system (54), crash (93)
 and `decisions-check`.
+
+**Stage 7 slopcc fixes (2026-12-20, `stage7-hard-slopcc`).** #367 preserves
+aggregate values across side effects (D-221); `argvalue` now gets 5 and 6
+instead of 999 in both new cases. #395 applies D-081 to the shared compiler
+suite limits. #396–398 check folded and `_Generic`-selected floating stores
+against the field width and preserve address-only context through `_Generic`.
+Passed with and without `-O1`: `slopcc-run-test` (490 checks),
+`slopcc-codegen-test` (687) and `slopcc-ubsan-test` (4,277 checks covering
+1,391 cases). `slopcc-limits-test` and `slopcc-stage2-suites-check` passed.
+PR #430 depends on #425. Full `make check` passed, including all 11 `-O1`
+suites and two byte-identical clean slopcc builds. Full `make run-tests`
+passed on KVM (38 QEMU boot PASS reports, kernel 7.3.9-zen1-1-zen).
 
 **Stage 7 ordered fixes (2026-12-20, branch `stage7-medium-issues`).**
 Assembly output keeps empty macro gaps (#361, D-220). The pragma writer
@@ -2857,9 +2877,8 @@ in the D-070 test VM (choice 13, `tests/slopcc/limits.py`, pinned by the new
 `slopcc-limits-test`). Both jobs passed in their first run, 50599417993 on `65354e8f`, in 23
 and 32 minutes; `make slopcc-components-test` passed; both `make check` jobs failed only in
 `slopcc-libc-test` and `make run-tests` only in `run-test-login-slopcc`, on time limits of 14i
-and 14j raised since. **Known issue:** `make check`'s own limits of `slopcc-codegen-fuzz`,
-`slopcc-abi-matrix`, `slopcc-run-test`, `slopcc-ubsan-test` (GCC's compiles) and `slopld-diff`
-are unchanged and break D-081's rule on the slowest host; for the owners.
+and 14j raised since. #395 aligned the shared GCC and linked-program limits
+with D-081; `slopcc-limits-test` passed for both builds (docs/TESTING.md).
 **2026-12-20, 14l merged at `d1a9a8b1`** (with 14k `8f954a76`, 14j `6148996d` and `main`
 `ff3bf590`): `slopcc-ubsan-libc` has 14k's limits with both builds of the tools, so the two
 entries stage 2 had for it are gone. Dev container, one at a time, PASS: `slopcc-limits-test`
@@ -8077,11 +8096,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
-- **Four limits for GCC's compiles in slopcc's suites are below 4 times the slowest time
-  (found 2026-12-20, reported, not changed):** `slopcc-codegen-fuzz` (300 s, 381.4 s in the
-  D-070 test VM), `slopcc-abi-matrix` (600 s, 382.9 s), `slopcc-run-test` (120 s, 31.0 s) and
-  `slopcc-ubsan-test` (120 s, 49.9 s). CI's run on `5ff749aa` passed all
-  four suites (docs/slopcc/README.md §18).
 - **`make check` takes 83 minutes on the 14l branch (CI, `6857a2b1`, 2026-12-13):**
   11:28:18 to 12:51:49 UTC (the root job 62 minutes), against 43 minutes on 14i and 14j
   and 62 on 14k. 14l adds two stage-2 builds, eleven slopcc suites again with `-O1`, a

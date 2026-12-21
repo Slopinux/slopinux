@@ -1267,19 +1267,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   they replace, 59 min and 1 h 42 min).
   The suites' time limits on stage 2 follow D-081's rule (4 times the slowest measured,
   rounded up to 30 s) from one run of each step in the D-070 test VM on 2026-12-20; with
-  the GCC-built tools they are as before. `tests/slopcc/limits.py` has both, chosen by
+  the GCC-built tools the shared GCC and program runs use the same limits (#395).
+  `tests/slopcc/limits.py` has both, chosen by
   `SLOPCC_LIMITS` (unset or `stage2`), and `slopcc-limits-test` pins them:
 
   | Limit | GCC-built tools | Slowest measured | Stage 2 |
   |---|---|---|---|
   | `slopas-test`, one command | 120 s | 345.4 s | 1,410 s |
   | `slopcc-codegen-test`, one command | 300 s | 225.9 s | 930 s |
-  | `slopcc-codegen-fuzz` and `-opt`, one command | 300 s | 381.4 s | 1,530 s |
-  | `slopcc-abi-matrix`, one command | 600 s | 382.9 s | 1,560 s |
-  | `slopcc-run-test`, one command | 120 s | 31.0 s | 150 s |
+  | `slopcc-codegen-fuzz` and `-opt`, one command | 1,530 s | 381.4 s | 1,530 s |
+  | `slopcc-abi-matrix`, one command | 1,560 s | 382.9 s | 1,560 s |
+  | `slopcc-run-test`, one command | 150 s | 31.0 s | 150 s |
+  | `slopcc-ubsan-test`, one build command | 210 s | 49.9 s | 210 s |
   | `slopcc-opt-test`, one command | 120 s | 30.5 s | 150 s |
   | `slopld-test`, the rescan link | 60 s | 15.9 s | 90 s |
-  | `slopld-diff`, one program's run | 120 s | 37.0 s | 150 s |
+  | `slopld-diff`, one program's run | 150 s | 37.0 s | 150 s |
   | `slopcc-fuzz`, the whole fuzzer | 600 s | 164.2 s | 660 s |
   | `slopas-fuzz`, the comparison with GNU as | 1,200 s | 635.7 s | 2,550 s |
 
