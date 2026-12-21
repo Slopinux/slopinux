@@ -283,6 +283,7 @@ static int place_bitfield(struct sema *s, struct tag *tag, struct decl *m, struc
         return -1;
     }
     m->bwidth = width;
+    m->bpacked = (unsigned char)(packed != 0);
     if (tag->kind == TY_UNION) {
         m->offset = 0;
         m->bit = 0;

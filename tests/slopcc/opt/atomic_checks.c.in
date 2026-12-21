@@ -1,0 +1,37 @@
+/* 14k's checks on the pointers of the __atomic_* builtins (D-150 choice 21) with -O1: the
+ * null and the alignment check of the object and of the expected value stand before the
+ * access, and a misaligned object traps. */
+//! flags: -fsanitize=undefined -fsanitize-trap=all
+//! status: -4
+//! ir load -O1 has brcmp ne\.i64 (.*\n)*.*and (.*\n)*.*brcmp (.*\n)*.*load\.4s acquire (.*\n)*.*trap
+//! ir swap -O1 has (brcmp (.*\n)*.*){4}cmpxchg\.8
+//! ir add -O1 has (brcmp (.*\n)*.*){2}xadd\.4s
+//! ir add -O1 lacks trapv
+#include <stdio.h>
+
+int load(int *p)
+{
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+}
+
+_Bool swap(long *p, long *expected, long v)
+{
+    return __atomic_compare_exchange_n(p, expected, v, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+int add(int *p, int v)
+{
+    return __atomic_add_fetch(p, v, __ATOMIC_RELAXED);
+}
+
+int main(void)
+{
+    static long a[2] = { 1, 2 };
+    static int i = 2147483647;
+    long e = 1;
+
+    /* the sum wraps and traps in no build */
+    printf("%d %d %ld\n", add(&i, 1) == -2147483647 - 1, swap(&a[0], &e, 5), a[0]);
+    fflush(stdout);
+    return load((int *)((char *)&a[0] + 2));
+}

@@ -44,8 +44,11 @@ if ! $PYTHON -I tests/sloplibc/gen/gen-userdb-fuzz.py "$CORPUS" "$COUNT" "$SEED"
     fail "corpus generation failed; log: $log"
 fi
 
-for bin in "$BUILD/bin/libc-test-debug" "$BUILD/bin/libc-test-ubsan" \
-           "$BUILD/bin/libc-test"; do
+# USERDB_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build's UBSan
+# suite runs only libc-test-ubsan: Stage 8 #14k, D-150 choice 20).
+bins=${USERDB_FUZZ_BINS:-libc-test-debug libc-test-ubsan libc-test}
+for name in $bins; do
+    bin=$BUILD/bin/$name
     tag=$(basename "$bin")
     run_log="$LOGS/userdb-fuzz-$tag-$stamp.log"
     if [ ! -x "$bin" ]; then
@@ -83,7 +86,7 @@ fi
     echo "count: $COUNT"
     echo "seed: $SEED"
     echo "corpus: $CORPUS"
-    echo "binaries: libc-test-debug, libc-test-ubsan, libc-test"
+    echo "binaries: $bins"
     echo "timeout per run: ${TIMEOUT}s"
     echo "result: $result"
     echo "log: $log"
@@ -93,5 +96,5 @@ if [ "$failures" -ne 0 ]; then
     echo "userdb-fuzz: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "userdb-fuzz: PASS ($COUNT cases, three builds); report: $report"
+echo "userdb-fuzz: PASS ($COUNT cases; $bins); report: $report"
 exit 0

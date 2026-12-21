@@ -146,9 +146,6 @@ struct tag {
     unsigned nindex;
     uint64_t size;
     uint64_t align;
-    /* code generation (cgen.c cg_auto_object): 0 not looked at yet, 1 no __int128
-     * member or element at any depth, 2 an __int128 one */
-    unsigned char cg_holds;
     struct member_ref *index; /* members by name, those of anonymous members included */
     struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
     int64_t enext;            /* the value it gets without `= value`, */
@@ -221,6 +218,7 @@ struct decl {
     unsigned char tentative;  /* a tentative definition (C17 6.9.2) */
     unsigned char analysed;
     unsigned char bitfield;   /* member: a bit-field (also zero-width) */
+    unsigned char bpacked;    /* bit-field: placed as a packed one */
     unsigned char adjusted;   /* parameter: array and function types adjusted */
     unsigned char evaluated;  /* enumerator: `value` holds its value */
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */
@@ -588,8 +586,19 @@ int cc_dump_types(struct sema *s, struct cc_buf *out,
                   int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 /* cgen.c: code generation (14d) for an analysed translation unit without errors:
- * x86-64 assembly text, or the IR as text (ir.h). */
-int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+ * x86-64 assembly text, or the IR as text (ir.h). `sanitize` selects the checks that
+ * trap on undefined behaviour (14k, README §16, lcheck.c): SAN_UNDEFINED (the checks of
+ * -fsanitize=undefined) and SAN_FLOAT_CAST (-fsanitize=float-cast-overflow). */
+#define SAN_UNDEFINED  1u
+#define SAN_FLOAT_CAST 2u
+/* The transformations of -O1 (14l, docs/slopcc/README.md §18); --opt-passes= selects
+ * a subset. */
+#define OPT_FOLD     1u   /* constant folding and propagation (ofold.c) */
+#define OPT_DCE      2u   /* dead-code elimination (odce.c) */
+#define OPT_REGALLOC 4u   /* register allocation (opromote.c, ra.c) */
+#define OPT_ALL      (OPT_FOLD | OPT_DCE | OPT_REGALLOC)
+
+int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, unsigned opt, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

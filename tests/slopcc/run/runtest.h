@@ -2,8 +2,8 @@
  * Output helpers of the slopcc run tests (tests/slopcc/test_run.py): compiled by slopcc
  * in the slopcc build and by GCC in the GCC build, like the program including them.
  * They are `static inline`, so a program need not use them all (GCC warns about
- * unused static functions only when they are not inline). They use only write(2), since calls to variadic functions such as printf are not
- * supported before sub-item 14f.
+ * unused static functions only when they are not inline). They use only write(2), so the output of a program does not depend on stdio
+ * buffering or on sloplibc's printf (variadic.c.in tests printf on its own).
  */
 #ifndef RUNTEST_H
 #define RUNTEST_H

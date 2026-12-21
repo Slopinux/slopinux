@@ -1,0 +1,14 @@
+FILE:3: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:4: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:5: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:6: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:7: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:8: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:9: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:10: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:11: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:13: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:12: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:16: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:17: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator
+FILE:18: error: _GLOBAL_OFFSET_TABLE_ is only supported as the target of a call or jump, or with a TLS operator

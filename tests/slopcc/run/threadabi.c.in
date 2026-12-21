@@ -1,0 +1,223 @@
+/* status: 0 */
+/* Thread-local and atomic objects in what sub-item 14f compiles (D-200;
+ * docs/slopcc/README.md §14), each from the main thread and from a second one whose
+ * objects start with the initial values: structures (with _Atomic members too) and
+ * __int128 values read from and written to thread-local objects by calls, variadic calls
+ * and results, between slopcc's code and GCC's (threadabi.gcc.c.in); a thread-local
+ * va_list; __builtin_memcpy, __builtin_add_overflow and __asm__ with thread-local
+ * operands; __builtin_thread_pointer; and __asm__ outside functions, which defines
+ * functions, data and a thread-local object that C code uses, with % written once. */
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdint.h>
+
+#include "runtest.h"
+#include "threadabi.h"
+
+/* ------------------------------------------------- __asm__ outside a function */
+
+int asm_add(int a, int b);
+extern const char asm_text[];
+extern _Thread_local int asm_tls;
+extern int asm_order[], asm_order_end[];
+
+static int first = 1;
+__asm__(".globl asm_add\n"
+        ".type asm_add, @function\n"
+        "asm_add:\tleal (%rdi,%rsi), %eax   # 100% of it; no %% and no %0\n"
+        "\tret\n"
+        ".size asm_add, .-asm_add");
+__asm__("\t.section .rodata\n"
+        "asm_text:\n"
+        "\t.asciz \"from asm\"\n"
+        "\t.text\n");
+static int second = 2;
+__asm__("");
+__asm__(".pushsection .tdata,\"awT\",@progbits; .balign 4; asm_tls: .long 77; .popsection");
+
+/* the source order of __asm__ texts among themselves, whatever stands between them */
+__asm__(".pushsection .data.order,\"aw\",@progbits\n.balign 4\nasm_order: .long 1\n.popsection");
+static int between(void)
+{
+    return 3;
+}
+__asm__(".pushsection .data.order\n.long 2\n.popsection");
+static int third = 3;
+__asm__(".pushsection .data.order\n.long 3\nasm_order_end:\n.popsection\n");
+
+static void file_scope(void)
+{
+    const int *p;
+
+    p_i("asm function", asm_add(40, 2));
+    put_s(asm_text);
+    put_s("\n");
+    p_i("asm thread-local", asm_tls);
+    asm_tls++;
+    p_i("after", asm_tls);
+    for (p = asm_order; p < asm_order_end; p++)
+        p_i("in order", *p);
+    first += second + third;
+    second = third = between();
+    p_i("objects", first * 100 + second * 10 + third);
+}
+
+/* --------------------------------------------------- structures and __int128 */
+
+_Thread_local struct small tl_small = { 1, -2, 3 };
+_Thread_local struct mixed tl_mixed = { 2.5, 7 };
+_Thread_local struct large tl_large = { { 1, 2, 3, 4, 5 } };
+_Thread_local struct counted tl_counted = { 'a', 100, 5 };
+static _Thread_local unsigned __int128 tl_wide = ((unsigned __int128)1 << 100) + 9;
+static _Thread_local struct small tl_result;
+static struct counted counted = { 'b', 200, 6 };
+
+struct small slopcc_small(struct small s, int by)
+{
+    s.a += (short)by;
+    s.c *= by;
+    return s;
+}
+
+struct counted slopcc_counted(struct counted s)
+{
+    s.n = s.n + 1;
+    return s;
+}
+
+static struct large larger(struct large l)
+{
+    l.v[4] += l.v[0];
+    return l;
+}
+
+static long sum(int n, ...)
+{
+    static _Thread_local va_list ap;
+    long total = 0;
+    int i;
+
+    va_start(ap, n);
+    for (i = 0; i < n; i++) {
+        struct small s = va_arg(ap, struct small);
+        struct counted c = va_arg(ap, struct counted);
+
+        total = total * 10 + s.a + s.b + s.c + c.n + c.f;
+    }
+    total += (long)(va_arg(ap, unsigned __int128) >> 100);
+    va_end(ap);
+    return total;
+}
+
+static void by_value(void)
+{
+    struct counted c;
+
+    tl_result = slopcc_small(tl_small, 10);
+    p_i("small", tl_result.a * 10000 + tl_result.b * 100 + tl_result.c);
+    tl_small = gcc_small(tl_small, 10);
+    p_i("gcc's small", tl_small.a * 10000 + tl_small.b * 100 + tl_small.c);
+    tl_mixed = gcc_mixed(tl_mixed);
+    p_i("mixed", (long)(tl_mixed.d * 100) + tl_mixed.l);
+    tl_large = larger(gcc_large(tl_large));
+    p_i("large", tl_large.v[0] * 1000 + tl_large.v[4]);
+    c = slopcc_counted(tl_counted);
+    p_i("atomic member", c.n * 1000 + c.c + c.f);
+    tl_counted = gcc_counted(counted);
+    p_i("gcc's", tl_counted.n * 1000 + tl_counted.c + tl_counted.f);
+    counted = slopcc_counted(tl_counted);
+    p_i("copied back", counted.n);
+    p_i("variadic", sum(2, tl_small, tl_counted, tl_small, counted, tl_wide));
+    p_i("gcc variadic", gcc_sum(2, tl_small, tl_counted, tl_small, counted));
+    tl_wide = tl_wide * 3 - 7;
+    p_x("wide", (unsigned long long)(tl_wide >> 96));
+    p_x("wide", (unsigned long long)tl_wide);
+    p_i("gcc reads", gcc_reads());
+}
+
+/* ------------------------------------------------------- builtins and __asm__ */
+
+static _Thread_local int tl_int = 40;
+static _Thread_local long tl_longs[3] = { 5, 6, 7 };
+static _Thread_local double tl_double = 2.25;
+static _Thread_local float tl_float = 9;
+
+static void operands(void)
+{
+    long copy[3], l;
+    int i;
+    double d;
+
+    __builtin_memcpy(copy, tl_longs, sizeof copy);
+    copy[1] = 60;
+    __builtin_memcpy(tl_longs, copy, 2 * sizeof copy[0]);
+    p_i("memcpy", tl_longs[0] * 10000 + tl_longs[1] * 100 + tl_longs[2]);
+    p_i("overflow", __builtin_add_overflow(2147483647, 2, &tl_int));
+    p_i("wrapped", tl_int);
+    tl_int = 40;
+
+    __asm__("movl %1, %0" : "=r"(i) : "m"(tl_int));
+    p_i("m input", i);
+    __asm__("addl $2, %0" : "+m"(tl_int));
+    p_i("m output", tl_int);
+    __asm__("movq %1, %0" : "=m"(tl_longs[2]) : "r"(tl_longs[1] + 1));
+    p_i("m element", tl_longs[2]);
+    __asm__("leaq 1(%1), %0" : "=r"(l) : "r"(tl_longs[0]));
+    p_i("r input", l);
+    __asm__("incl %0" : "+r"(tl_int));
+    p_i("r output", tl_int);
+    __asm__("movq (%1), %0" : "=r"(l) : "r"(&tl_longs[1]));
+    p_i("address", l);
+    __asm__("sqrtsd %1, %0" : "=x"(d) : "x"(tl_double));
+    p_i("x input", (long)(d * 10));
+    __asm__("fsqrt" : "=t"(tl_float) : "0"(tl_float));
+    p_i("t output", (long)tl_float);
+}
+
+/* ------------------------------------------------------------- thread pointer */
+
+static uintptr_t tp_main;
+
+static void thread_pointer(int is_main)
+{
+    char *tp = __builtin_thread_pointer();
+    void *self;
+
+    __asm__("movq %%fs:0, %0" : "=r"(self));
+    p_i("points to itself", self == tp && *(void **)tp == self);
+    p_i("same as gcc's", tp == gcc_thread_pointer());
+    /* variant II: the objects lie below the thread pointer */
+    p_i("below it", (char *)&tl_int < tp && (char *)&tl_large < tp);
+    if (is_main)
+        tp_main = (uintptr_t)tp;
+    else
+        p_i("another one", (uintptr_t)tp != tp_main);
+}
+
+static void *everything(void *arg)
+{
+    static const struct counted start = { 'b', 200, 6 };
+
+    first = 1;
+    second = 2;
+    third = 3;
+    counted = start;
+    file_scope();
+    by_value();
+    operands();
+    thread_pointer(arg != NULL);
+    return NULL;
+}
+
+int main(void)
+{
+    static int is_main;
+    pthread_t id;
+
+    (void)everything(&is_main);
+    put_s("second thread\n");
+    if (pthread_create(&id, NULL, everything, NULL) != 0)
+        return 1;
+    (void)pthread_join(id, NULL);
+    return 0;
+}
