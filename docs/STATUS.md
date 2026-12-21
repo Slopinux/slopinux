@@ -1,6 +1,10 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #418:** reject symlink roots before resolution and verify root mode
+0755. Direct and public-target tests cover failure and restoration. All 42
+checks passed with default Python and `PYTHON="python3 -B"`.
 
 **#402: `make slopcc-packages` verifies the prepared tree on every invocation (2026-12-20,
 branch `fix/402-slopcc-packages-verify`).** `scripts/make-slopcc-packages.py --verify`

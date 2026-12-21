@@ -12,6 +12,7 @@ Environment: BUILD (default <repo>/build), PYTHON.
 
 import os
 import shlex
+import shlex
 import shutil
 import subprocess
 import sys
@@ -66,7 +67,7 @@ def make_good_tree():
     slophello = WORK / "fake-slophello"
     slophello.write_bytes(b"fake slophello\n")
     rc, out = run([
-        PYTHON, SCRIPT, GOOD,
+        *shlex.split(PYTHON), SCRIPT, GOOD,
         "--stage2", stage2,
         "--slophello", slophello,
         "--sources", SOURCES,
@@ -81,7 +82,7 @@ def make_good_tree():
 
 
 def verify(tree):
-    return run([PYTHON, SCRIPT, tree, "--verify", "--sources", SOURCES])
+    return run([*shlex.split(PYTHON), SCRIPT, tree, "--verify", "--sources", SOURCES])
 
 
 def make_slopcc_packages():
@@ -269,6 +270,23 @@ def main():
 
     case("missing SHA256SUMS", missing_sums, ["SHA256SUMS", "missing"])
 
+    def linked_root(tree):
+        target = tree.with_suffix(".original")
+        tree.rename(target)
+        tree.symlink_to(target)
+
+        def restore():
+            tree.unlink()
+            target.rename(tree)
+        return restore
+
+    def private_root(tree):
+        tree.chmod(0o700)
+        return lambda: tree.chmod(0o755)
+
+    case("linked root", linked_root, ["not a prepared-tree directory"])
+    case("private root", private_root, ["root mode", "0755"])
+
     passed = 0
     for label, mutate, needles in cases:
         if check_case(label, mutate, needles):
@@ -284,7 +302,7 @@ def main():
     make_passed = 0
     for label, mutate, needles in cases:
         if label not in ("missing payload", "changed payload", "unexpected payload path",
-                         "non-executable compiler"):
+                         "non-executable compiler", "linked root", "private root"):
             continue
         shutil.rmtree(PACKAGES, ignore_errors=True)
         shutil.copytree(GOOD, PACKAGES, symlinks=True)

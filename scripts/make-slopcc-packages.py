@@ -149,6 +149,9 @@ def verify(out, sources):
         return [f"{out}: not a prepared-tree directory"]
     expected_regular = {**expected, "SHA256SUMS": 0o644}
     dirs = {".": 0o755}
+    mode = stat.S_IMODE(out.stat().st_mode)
+    if mode != dirs["."]:
+        return [f"{out}: root mode is {mode:04o}, expected 0755"]
     for rel in expected_regular:
         parent = Path(rel).parent
         while parent != Path("."):
@@ -257,6 +260,8 @@ def main():
         parser.add_argument(f"--{name}",
                             help="its objects below obj/, in link order")
     args = parser.parse_args()
+    if args.out.is_symlink():
+        raise SystemExit(f"{args.out}: not a prepared-tree directory")
     out = args.out.resolve()
     if args.verify:
         problems = verify(out, args.sources)
