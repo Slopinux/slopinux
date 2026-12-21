@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
 
+**CI #433, journal flood fixture (2026-12-21).** A fast reader reproduced
+both failures: the helper exited 1 without a loss note, sending zero quiet
+records in flood-first order. Limiting pressure flushes to one byte during
+enqueue in the test helper alone keeps the queue under pressure. Host PASS:
+`logfwd-test-run` (12), `sloplog-test` and `sloplog-test-ubsan` (82 each),
+`decisions-check`. Full suites left to CI.
+
 **Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-2026-12-21` combines #330, #336 (including #338),
 #404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423
