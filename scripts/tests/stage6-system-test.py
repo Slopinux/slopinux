@@ -18,6 +18,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from stage6_journal import send_record
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 if not BUILD.is_absolute():
@@ -281,10 +283,7 @@ def boot_one(image, log_path):
           bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
                                for h in hashes.values()))
     check("boot 1 writes the journal marker",
-          run_command(console,
-                      b"/bin/stage6-journal-record stage6boot "
-                      b"boot1-persistence-marker\n",
-                      b"recorded stage6boot: boot1-persistence-marker", 30))
+          send_record(console, b"stage6boot", MARKER))
     check("the journal writer returns to the shell", console.wait_for(SHELL_PROMPT, 15))
     console.type(b"/bin/slopctl poweroff\n")
     ok = stop_qemu(process, log, console, True, "boot 1")
