@@ -1,6 +1,14 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**#356 focus review (2026-12-21, D-209).** The focus outline uses the
+button text colour. Both Increment backgrounds failed the new host checks
+with the old white outline. Normal and UBSan graphics suites now pass
+255 checks each. QEMU verifies that a click on Pause clears Language
+focus and a scripted pause/resume clears Increment focus. Removing each
+clearing condition separately broke its corresponding test. `make run-tests`
+passed; the graphics suite passed 201 checks on both KVM and TCG.
 
 **SlopUI focus (2026-12-19, D-209).** Tab and Shift+Tab traverse enabled
 Counter buttons. Space and Enter activate the outlined control. Script
