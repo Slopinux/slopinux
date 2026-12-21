@@ -112,6 +112,98 @@ def provides_rule(s):
     s.value(st, "install", local, "--with", b_foo, "--key", s.c["key"])
     assert s.names(st) == {("localapp", "1.0.0"), ("libfoo", "9.0.0")}, sorted(s.names(st))
 
+    other = s.archive("other")
+    s.value(st, "install", other, "--key", s.c["key"])
+    assert s.value(st, "remove", "other")["changed"]
+    assert s.value(st, "check")["ok"]
+
+
+def remove_unrelated(s):
+    # A new claim or unreadable second repository cannot retroactively
+    # invalidate capuser's existing, unrelated provider binding.
+    user = s.archive("capuser", dependency="vcap")
+    provider = s.archive("capone", provides="vcap@1.0.0")
+    packages = [(user, "p/user"), (provider, "p/provider")]
+    first = repo(s, "existing", packages)
+    second = repo(s, "unrelated", [])
+    st = s.state("remove-unrelated")
+    add(s, st, "existing", *first)
+    add(s, st, "unrelated", *second)
+    s.value(st, "install", "capone")
+    s.value(st, "install", "capuser")
+    for name in ("zed", "zed2"):
+        s.value(st, "install", s.archive(name), "--key", s.c["key"])
+    entry = listing(st)["repositories"][1]
+    path = st / "repositories" / (entry["state"] + ".json")
+    # Preserve the scope's owner and mode (0644 as root, 0600 as a user).
+    saved = st / "missing-repository-state"
+    path.rename(saved)
+    try:
+        assert s.value(st, "remove", "zed2")["changed"]
+    finally:
+        saved.rename(path)
+    s.publish(first[0], "existing", packages=packages + [(s.archive("vcap"), "p/vcap")], version=2)
+    s.value(st, "update")
+    assert s.value(st, "check")["ok"]
+    s.value(st, "remove", "zed", "--dry-run")
+    # A broken repository list is needed only for a potentially affected edge.
+    repo_list = st / "repositories/list.json"
+    original = repo_list.read_bytes()
+    repo_list.write_bytes(b"not JSON")
+    assert s.value(st, "remove", "zed")["changed"]
+    error = s.error(st, "remove", "capone")
+    assert error["code"] == "invalid" and "repository list is damaged" in error["message"], error
+    repo_list.write_bytes(original)
+    assert s.value(st, "check")["ok"]
+
+
+def remove_claimed_name(s):
+    """Issue #180 (owner decision 2026-12-16): "still needed" for `spam remove`
+    uses install's claimed-name rule: a requirement on a name a repository lists
+    as a package is satisfied only by a package of that name, never by another
+    package's `provides`. Before the fix the general dependency graph accepted
+    the provider and removed foo while xuser still required it. A capability no
+    repository lists as a package keeps the plain rule."""
+    foo = s.archive("foo", "1.0.0", path="bin/foo")
+    xuser = s.archive("xuser", "1.0.0", path="bin/xuser", dependency="foo@<2.0.0")
+    prov = s.archive("fooprov", "1.0.0", path="bin/fooprov", provides="foo@1.5.0")
+    d = repo(s, "rmneed", [(foo, "p/foo.slpkg"), (xuser, "p/xuser.slpkg"), (prov, "p/fooprov.slpkg")])
+    st = s.state("remove-claimed")
+    add(s, st, "rmneed", *d)
+    s.value(st, "install", "xuser")
+    s.value(st, "install", "fooprov")
+    installed = {("foo", "1.0.0"), ("xuser", "1.0.0"), ("fooprov", "1.0.0")}
+    assert s.names(st) == installed, s.names(st)
+    before = s.snapshot(st)
+    for args in (["remove", "foo@1.0.0"], ["remove", "foo@1.0.0", "--dry-run"]):
+        error = s.error(st, *args)
+        assert error["code"] == "dependency", (args, error)
+        assert "xuser@1.0.0 requires foo@<2.0.0" in error["message"], (args, error)
+        no_internal(error)
+        assert s.snapshot(st) == before, args
+    assert s.names(st) == installed
+    # With the real package present the provider is not needed: it can go.
+    assert s.value(st, "remove", "fooprov")["changed"]
+    assert s.names(st) == {("foo", "1.0.0"), ("xuser", "1.0.0")}, s.names(st)
+    s.value(st, "remove", "xuser")
+    s.value(st, "remove", "foo")
+    assert s.names(st) == set()
+    # A capability no repository lists as a package keeps the plain rule: one of
+    # two installed providers can be removed while the other still provides it.
+    cap_user = s.archive("capuser", "1.0.0", path="bin/capuser", dependency="vcap@>=1.0.0")
+    cap1 = s.archive("capone", "1.0.0", path="bin/capone", provides="vcap@1.0.0")
+    cap2 = s.archive("captwo", "1.0.0", path="bin/captwo", provides="vcap@1.0.0")
+    d2 = repo(s, "rmcap", [(cap_user, "p/capuser.slpkg"), (cap1, "p/capone.slpkg"), (cap2, "p/captwo.slpkg")])
+    st2 = s.state("remove-capability")
+    add(s, st2, "rmcap", *d2)
+    s.value(st2, "install", "capone")
+    s.value(st2, "install", "captwo")
+    s.value(st2, "install", "capuser")
+    assert s.names(st2) == {("capuser", "1.0.0"), ("capone", "1.0.0"), ("captwo", "1.0.0")}, s.names(st2)
+    s.value(st2, "remove", "capone")
+    assert s.names(st2) == {("capuser", "1.0.0"), ("captwo", "1.0.0")}, s.names(st2)
+    assert s.value(st2, "check")["ok"]
+
 
 def dependency_rules(s):
     """First-repository-wins and blocking at the dependency level, through the CLI."""
@@ -834,6 +926,8 @@ def forget(s):
 
 def test(s):
     provides_rule(s)
+    remove_claimed_name(s)
+    remove_unrelated(s)
     dependency_rules(s)
     manifest_mismatch(s)
     cache_rules(s)

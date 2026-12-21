@@ -2,13 +2,14 @@
 /* The __atomic_* builtins the sources use (D-200; docs/slopcc/README.md §14): every
  * builtin on every integer type and on object and function pointers, with every memory
  * order the analysis accepts, the results checked against the same operation on ordinary
- * integers, the stored values, wrap-around, the bytes around the object, and both
- * outcomes of __atomic_compare_exchange_n (a failed one writes the value it found to
- * *expected, and only as many bytes as the object has). Then four threads, two of them
- * running atomics.gcc.c.in's GCC code, on the same objects: counters of each width whose
- * results must all be different, a spin lock, a compare-exchange loop, a reference count
- * that exactly one thread brings to zero, and a value handed over with release and
- * acquire. */
+ * integers, the stored values, wrap-around, the bytes around the object, both outcomes
+ * of __atomic_compare_exchange_n (a failed one writes the value it found to *expected,
+ * and only as many bytes as the object has), and an exchange's operand and a
+ * compare-exchange's desired value used after the access at every width. Then four
+ * threads, two of them running atomics.gcc.c.in's GCC code, on the same objects:
+ * counters of each width whose results must all be different, a spin lock, a
+ * compare-exchange loop, a reference count that exactly one thread brings to zero, and
+ * a value handed over with release and acquire. */
 #include <pthread.h>
 #include <stdint.h>
 #include <time.h>
@@ -223,6 +224,58 @@ static void pointers(void)
     CHECK(e == 9);
 }
 
+/* The operand of an exchange and the desired value of a compare-exchange are read once
+ * and stay usable after the access: v is used in the result, at every width. A fault
+ * exchanging straight from the operand's register would replace v with the old value.
+ * The early branch in the compare-exchange keeps v in one vreg across the operation
+ * (the compiled copies of a slot are only coalesced within a block). */
+#define KEEP(NAME, T, OLD, V)                                                                 \
+static long long NAME##_exchange(T *p, T old, T v)                                            \
+{                                                                                             \
+    T o;                                                                                      \
+                                                                                              \
+    __atomic_store_n(p, old, __ATOMIC_RELAXED);                                               \
+    o = __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL);                                          \
+    return (long long)o * 10 + (long long)v;                                                  \
+}                                                                                             \
+                                                                                              \
+static long long NAME##_cas(T *p, T old, T want, T v)                                         \
+{                                                                                             \
+    T e = want;                                                                               \
+    int r;                                                                                    \
+                                                                                              \
+    if (old == 0)                                                                             \
+        return -1;                                                                            \
+    __atomic_store_n(p, old, __ATOMIC_RELAXED);                                               \
+    r = __atomic_compare_exchange_n(p, &e, v, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);         \
+    return (long long)r * 10 + (long long)v;                                                  \
+}                                                                                             \
+                                                                                              \
+static void NAME##_test(void)                                                                 \
+{                                                                                             \
+    T x;                                                                                      \
+                                                                                              \
+    CHECK(NAME##_exchange(&x, (T)(OLD), (T)(V)) ==                                            \
+          (long long)(T)(OLD) * 10 + (long long)(T)(V) && x == (T)(V));                       \
+    CHECK(NAME##_cas(&x, (T)(OLD), (T)(OLD), (T)(V)) == 10 + (long long)(T)(V) &&             \
+          x == (T)(V));                                                                       \
+    CHECK(NAME##_cas(&x, (T)(OLD), (T)((OLD) + 1), (T)(V)) == (long long)(T)(V) &&            \
+          x == (T)(OLD));                                                                     \
+}
+
+KEEP(keep_char, signed char, 0x21, 0x5a)
+KEEP(keep_short, short, 0x1234, 0x5678)
+KEEP(keep_int, int, 0x12345678, 0x76543210)
+KEEP(keep_long, long, 0x0123456789abcdefL, 0x0fedcba987654321L)
+
+static void kept_operands(void)
+{
+    keep_char_test();
+    keep_short_test();
+    keep_int_test();
+    keep_long_test();
+}
+
 /* ------------------------------------------------------------------ contention */
 
 struct shared shared;
@@ -287,6 +340,7 @@ int main(void)
 {
     every_type();
     pointers();
+    kept_operands();
     wrap_around();
     contention();
     p_i("checks", checks);
