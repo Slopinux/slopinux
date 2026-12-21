@@ -4201,7 +4201,7 @@ slopcc-package-initramfs: $(SLOPCC_PACKAGE_INITRAMFS)
 run-test-slopcc-package: $(SLOPCC_PACKAGE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_PACKAGE_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,390)" LABEL="QEMU boot (slopcc package)" \
-	    BANNER="spam-build-selftest: PASS (" scripts/run-qemu.sh test
+	    BANNER="slopcc-package-selftest: PASS (" scripts/run-qemu.sh test
 
 # The comparison of slopcc-selfhost against planted differences in copies of the -O0
 # trees (14m): each must fail it, and pass again once taken out.
