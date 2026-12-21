@@ -474,6 +474,8 @@ def kept():
                     bad.append("%s %s %s: %s" % (src, mode, " ".join(opts), p))
     check(not bad, "kept: the operations -O1 may not touch, in %d comparisons of %d sources" %
           (n, len(sources)), "\n".join(bad[:10]) + "\n(%d problems)" % len(bad))
+    selftest, cases = optkeep.selftest()
+    check(not selftest, "optkeep.py: self-test (%d cases)" % cases, "\n".join(selftest))
     return len(sources)
 
 
@@ -513,7 +515,10 @@ def atomics(d):
                         case("%s%s%sf@(%s) { %s }" % (decl, t, sep, params, body % (ptr, o)),
                              r"\t%s\t%s, %%\w+" % (mov, OBJECT))
                 for o in ("RELAXED", "RELEASE"):
-                    for v in ("v", "0"):
+                    values = ["v", "0"]
+                    if s == "q" and not t.endswith("*"):
+                        values.append("0x123456789abcL")
+                    for v in values:
                         case("%svoid f@(%s) { __atomic_store_n(%s, %s, __ATOMIC_%s); }" %
                              (decl, with_v, ptr, v, o),
                              r"\tmov%s\t(?:%%\w+|\$0), %s" % (s, OBJECT))
