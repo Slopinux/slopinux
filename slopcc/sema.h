@@ -238,6 +238,7 @@ struct type *vtype(struct sema *s, const struct node *e);
 struct type *ptype(struct sema *s, const struct node *e);
 struct node *promote(struct sema *s, struct node *e);
 int is_register(const struct node *e);
+const struct decl *selected_bitfield(const struct node *e);
 struct node *convert(struct sema *s, struct node *e, struct type *to, int reason);
 struct node *assign_conv(struct sema *s, struct node *e, struct type *to,
                          const char *what, const struct node *at);
