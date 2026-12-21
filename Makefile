@@ -1512,8 +1512,8 @@ run-test-rust-std: rust-std-guest
 
 # D-167 R6: opt-in native compiler package, built and tested only when requested.
 .PHONY: rust-native-package rust-native-guest run-test-rust-native
-R6_DIR := $(BUILD)/r6
-R6_SRC_ARCHIVE ?= $(R6_DIR)/rustc-1.100.1-src.tar.xz
+R6_DIR := $(BUILD)/rust-native-toolchain
+R6_SRC_ARCHIVE ?= $(BUILD)/r6/rustc-1.100.1-src.tar.xz
 R6_INIT := $(R6_DIR)/native-init
 R6_PACKAGE := $(R6_DIR)/rust-1.100.1-x86_64.slpkg
 R6_INITRAMFS := $(R6_DIR)/rust-native-initramfs.cpio
@@ -4750,6 +4750,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 rust-linker-test: $(SLOPHELLO_AUDIT)
 	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
 	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
+	@$(PYTHON) scripts/tests/rust-bootstrap.py "$(BUILD)"
 
 # Every suite may run beside the others (make -j4 check, D-189), except those after the
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
