@@ -198,6 +198,13 @@ tests/slopcc/optkeep.py` (PASS, 21 cases). `docs/slopcc/README.md` §18 and
 `docs/TESTING.md` counts updated. Not run: full `make check`, `make run-tests`,
 `slopcc-codegen-fuzz-opt`, `slopcc-opt-suites`, `decisions-check`, QEMU suites.
 
+**Stage 6 crash CI on #415 (2026-12-21).** The boot-1 log showed `rw-1`
+after the next command was sent and an empty journal query after a successful
+socket write. Use the existing write deadline for the root probe and retry
+only empty reads within the original query deadline. Both new timing cases
+failed before the fix. PASS: seven replay tests, KVM crash (93) and system
+(54), decisions-check. Full suites left to CI.
+
 **Review #421:** a relocation into a literal no longer bounds the preceding
 bytes. With GCC's `.LC` labels retained in the fixture, equal suffix pointers
 pass and shortened literals fail. Without labels both cases explicitly fail
