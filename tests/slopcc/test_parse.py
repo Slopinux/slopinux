@@ -209,6 +209,27 @@ def generated(binary):
           "more than 16384 members in one struct or union", 16386)
     limit("enumerators", "enum e {\n" + "".join("E%d,\n" % i for i in range(16385)) + "};\n",
           "more than 16384 enumerators in one enum", 16386)
+    # Every type specifier counter holds CC_MAX_TOKENS: a repeated specifier must stay
+    # invalid after 255, when an unsigned char counter used to wrap to zero (issue #363).
+    specifiers = [
+        ("void", "two or more data types in declaration specifiers"),
+        ("char", "two or more data types in declaration specifiers"),
+        ("short", "invalid combination of 'short' and 'long'"),
+        ("int", "two or more data types in declaration specifiers"),
+        ("long", "'long long long' is too long"),
+        ("float", "two or more data types in declaration specifiers"),
+        ("double", "two or more data types in declaration specifiers"),
+        ("signed", "duplicate 'signed' or 'unsigned'"),
+        ("unsigned", "duplicate 'signed' or 'unsigned'"),
+        ("_Bool", "two or more data types in declaration specifiers"),
+        ("__int128", "two or more data types in declaration specifiers"),
+        ("struct S", "two or more data types in declaration specifiers"),
+        ("union U", "two or more data types in declaration specifiers"),
+    ]
+    for spec, message in specifiers:
+        for n in (255, 256, 257, 258):
+            limit("specifiers-%s-%d" % (spec.replace(" ", "-"), n),
+                  " ".join([spec] * n) + " x;\n", message)
     p = os.path.join(d, "huge.c")
     write(p, "int a[] = {\n" + "0,\n" * 3000000 + "0 };\n")
     expect("memory limit", ["--dump-tree", p], 1, out="",
