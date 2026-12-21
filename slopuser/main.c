@@ -275,9 +275,7 @@ static int command_passwd(const char *root, int argc, char **argv)
             break;
         }
         report_recovery(&recovery, stderr, "");
-        /* A successful password change clears the shared failure policy state
-         * (D-194); validate/reset before replacing the shadow file. */
-        if (auth_attempt_reset(root, argv[1], attempts_allow_owner()) != 0) {
+        if (auth_attempt_validate(root, argv[1], attempts_allow_owner()) != 0) {
             fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,
                     attempt_error_text(errno));
             db_unlock();
@@ -287,6 +285,13 @@ static int command_passwd(const char *root, int argc, char **argv)
             fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
                     db_strerror(errno));
             db_unlock();
+            break;
+        }
+        if (auth_attempt_reset(root, argv[1], attempts_allow_owner()) != 0) {
+            int saved = errno;
+            db_unlock();
+            fprintf(stderr, "%s: password updated, cannot reset the attempt state: %s\n",
+                    program, attempt_error_text(saved));
             break;
         }
         db_unlock();

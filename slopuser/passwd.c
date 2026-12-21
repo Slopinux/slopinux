@@ -705,10 +705,8 @@ int main(int argc, char **argv)
             goto done;
         }
     }
-    /* A successful password change clears the account's failure policy state,
-     * including a root reset of an account that was in cooldown (D-194). Done
-     * before the shadow write so a malformed state stops the change. */
-    if (auth_attempt_reset(root, names, allow_owner()) != 0) {
+    /* Reject malformed state now, but keep the cooldown until shadow commits. */
+    if (auth_attempt_validate(root, names, allow_owner()) != 0) {
         (void)snprintf(diagnostic, sizeof diagnostic,
                        "cannot reset the attempt state: %s", attempt_error_text(errno));
         goto done;
@@ -716,6 +714,12 @@ int main(int argc, char **argv)
     if (db_set_shadow(root, names, hash) != 0) {
         (void)snprintf(diagnostic, sizeof diagnostic,
                        "cannot update the password for %s: %s", names, db_strerror(errno));
+        goto done;
+    }
+    if (auth_attempt_reset(root, names, allow_owner()) != 0) {
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "password updated, cannot reset the attempt state: %s",
+                       attempt_error_text(errno));
         goto done;
     }
     result = 0;

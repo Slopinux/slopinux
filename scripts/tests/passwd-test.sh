@@ -1112,6 +1112,14 @@ fi
 # A successful root password change clears any cooldown for the account.
 reset_database
 write_attempts "alice 9 $(date +%s)"
+cp "$attempt_state" "$SCRATCH/attempts.before"
+cp "$ETC/shadow" "$SCRATCH/shadow.before"
+printf 'rootset\nrootset\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" --uid 0 --euid 0 alice >>"$log" 2>&1
+if [ "$?" -ne 137 ] || ! cmp -s "$SCRATCH/attempts.before" "$attempt_state" ||
+        ! cmp -s "$SCRATCH/shadow.before" "$ETC/shadow"; then
+    fail "interrupted root passwd did not preserve shadow and attempt state"
+fi
 if ! printf 'rootset\nrootset\n' | run_root alice; then
     fail "root could not reset an account in cooldown"
 fi

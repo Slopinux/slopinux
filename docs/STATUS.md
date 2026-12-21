@@ -1,6 +1,17 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+
+**Review #336:** `slopuser passwd` and `passwd` validate attempts before
+writing shadow and clear the record only after the update succeeds (D-194).
+Both SIGKILL regressions failed before the change. The tests compare both
+files and cover a refused invalid shadow edit, successful resets and malformed
+attempt state. PASS: account administration (regular and UBSan), authentication,
+regular passwd, KVM passwd lock (226 checks) and console login (74 per build).
+The timing assertion failed under parallel load before the change (regular)
+and afterwards (UBSan, 593 ms difference against a 1,400 ms minimum).
+`passwd-test-ubsan-run` passed on its own with the original threshold.
+`decisions-check` passed. Full `check` and `run-tests` started separately.
 
 **#336 (2026-12-20).** Integrated #338 through fc0d74bb, including main
 through #387 and the updated QEMU suite count.

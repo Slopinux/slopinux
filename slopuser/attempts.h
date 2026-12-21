@@ -63,6 +63,9 @@ int auth_attempt_finish_now(const char *root, const char *name,
 /* Release the pending lock of an attempt that will not call finish. */
 void auth_attempt_abort(struct auth_attempt *attempt);
 
+/* Check the lock and state before changing shadow, preserving all charges. */
+int auth_attempt_validate(const char *root, const char *name, int allow_nonroot_owner);
+
 /*
  * Clear the account's failure state after a successful password change. Takes
  * the account pending lock, validates the state, and writes it only if the

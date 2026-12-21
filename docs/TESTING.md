@@ -432,7 +432,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`SLOPUSER_TEST_FAIL_SYNC=staged`) changes nothing and leaves nothing; and the usage
   text explains exit status 143. It also checks that a successful `slopuser passwd`
   resets the target's `/etc/.slopuser.attempts` record and that malformed attempt
-  state refuses the change untouched (D-194). Report in
+  state refuses the change untouched (D-194). A refused shadow edit and
+  SIGKILL at `staged:shadow` must preserve both shadow and the attempt file.
+  Report in
   `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
   fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
@@ -475,7 +477,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   no temp, another change times out, SIGKILL keeps the new hash, SIGCONT completes).
   D-194 checks ignored terminal signals while stopped just after charging,
   a root reset of another account after resume, and charge retention after
-  SIGKILL following verification. Six parallel wrong attempts are bounded to
+  SIGKILL following verification. Killing root `passwd` at `staged:shadow`
+  must preserve both the old hash and the account's cooldown.
+  Six parallel wrong attempts are bounded to
   one recorded failure after a seeded count of four. Only this burst freezes
   policy time (`SLOPUSER_TEST_ATTEMPT_TIME` in the passwd test build) and
   allows one `PASSWD_TEST_STEP_LIMIT` for the pending lock: a slopcc hash can

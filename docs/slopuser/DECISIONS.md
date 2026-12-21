@@ -580,8 +580,12 @@ D-161 scopes the last database diagnostic to the calling thread.
   - The
     `passwd` account-selection, safe-database, lock, secret-wiping and privilege-drop
     rules (D-048, D-082, D-083, D-170) are unchanged; `passwd` verifies the old
-    password, then resets attempts before replacing the shadow file under the
-    database lock.
+    password. **Review #336 (2026-12-21):** both commands validate attempt state
+    before replacing shadow and reset it only after `db_set_shadow` succeeds,
+    under the database lock. The reset rereads state under its own locks to
+    preserve concurrent updates to other accounts. A crash between writes
+    can leave a cooldown on a changed password. A reset error explicitly
+    reports that the password changed.
 - **Why:** a bounded, sorted text state with strict parsing gives a simple
   persistent, root-owned file that cannot grow without bound or be redirected by a
   symlink/hard link; short `flock` sections let other accounts proceed and never

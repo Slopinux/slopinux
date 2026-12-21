@@ -1036,7 +1036,8 @@ void auth_attempt_abort(struct auth_attempt *attempt)
     }
 }
 
-int auth_attempt_reset(const char *root, const char *name, int allow_nonroot_owner)
+static int check_or_reset(const char *root, const char *name, int allow_nonroot_owner,
+                          int reset)
 {
     char lock_path[4096];
     char state_path[4096];
@@ -1069,7 +1070,7 @@ int auth_attempt_reset(const char *root, const char *name, int allow_nonroot_own
         read_state(state_path, name, allow_nonroot_owner, &old_data, &old_length,
                    &exists, &target) != 0)
         goto cleanup;
-    if (exists) {
+    if (reset && exists) {
         if (build_state(old_data, old_length, exists, name, 0, 0, 0, 0, 0,
                         &new_data, &new_length, &changed) != 0)
             goto cleanup;
@@ -1090,4 +1091,14 @@ cleanup:
     if (result != 0)
         errno = saved;
     return result;
+}
+
+int auth_attempt_validate(const char *root, const char *name, int allow_nonroot_owner)
+{
+    return check_or_reset(root, name, allow_nonroot_owner, 0);
+}
+
+int auth_attempt_reset(const char *root, const char *name, int allow_nonroot_owner)
+{
+    return check_or_reset(root, name, allow_nonroot_owner, 1);
 }
