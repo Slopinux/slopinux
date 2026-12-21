@@ -222,12 +222,14 @@ SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
 SLOPUSER_AUTH_OBJ := $(OBJ)/slopuser/auth.o
-SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
+SLOPUSER_ATTEMPTS_OBJ := $(OBJ)/slopuser/attempts.o
+SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o \
+                 $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ)
 SLOPUSER := $(BIN)/slopuser
 SLOPUSER_AUDIT := $(BUILD)/.audit-slopuser
 SLOPUSER_TEST := $(BIN)/slopuser-test
 SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/db.o \
-                      $(OBJ)/slopuser-test/auth.o
+                      $(OBJ)/slopuser-test/auth.o $(OBJ)/slopuser-test/attempts.o
 SLOPUSER_TEST_AUDIT := $(BUILD)/.audit-slopuser-test
 GETTY := $(BIN)/getty
 GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
@@ -239,15 +241,21 @@ LOGIN_SURVIVOR := $(BIN)/login-tty-survivor
 LOGIN_SURVIVOR_OBJ := $(OBJ)/tests/login/tty-survivor.o
 LOGIN_SURVIVOR_AUDIT := $(BUILD)/.audit-login-tty-survivor
 PASSWD := $(BIN)/passwd
-PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
+PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o \
+               $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ)
 PASSWD_AUDIT := $(BUILD)/.audit-passwd
 PASSWD_TEST := $(BIN)/passwd-test
 PASSWD_TEST_OBJS := $(OBJ)/passwd-test/passwd.o $(OBJ)/passwd-test/db.o \
-                    $(OBJ)/passwd-test/auth.o
+                    $(OBJ)/passwd-test/auth.o $(OBJ)/passwd-test/attempts.o
 PASSWD_TEST_AUDIT := $(BUILD)/.audit-passwd-test
 SLOPUSER_AUTH_TEST := $(BIN)/slopuser-auth-test
 SLOPUSER_AUTH_TEST_OBJ := $(OBJ)/tests/slopuser/auth-test.o
 SLOPUSER_AUTH_TEST_AUDIT := $(BUILD)/.audit-slopuser-auth-test
+# Issue #119: test-only helper that drives the real setuid passwd in the QEMU login
+# image (never installed in a default image).
+PASSWD_LOCK_PROBE := $(BIN)/passwd-lock-probe
+PASSWD_LOCK_PROBE_OBJ := $(OBJ)/tests/slopuser/passwd-lock-probe.o
+PASSWD_LOCK_PROBE_AUDIT := $(BUILD)/.audit-passwd-lock-probe
 
 # Stage 8 #1 (D-065): the Rust interface to sloplibc and its test program.
 SLOPLIBC_RLIB    := $(LIBDIR)/libsloplibc.rlib
@@ -720,7 +728,7 @@ SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: the GCC build's lists are defined further down.
 SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login \
-    login-tty-survivor passwd passwd-test slopuser-auth-test stage6-disk-test stage6-journal-record \
+    login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
     slopinit-test-service slopbox slopbox-guard-test slopbox-ps-race-test \
@@ -738,7 +746,9 @@ SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_login_tty_survivor = $(LOGIN_SURVIVOR_OBJ) $(SLOPB_SL)
 SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
-SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPB_CSL)
+SLOPB_LINK_passwd_lock_probe = $(PASSWD_LOCK_PROBE_OBJ) $(SLOPB_SL)
+SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
+                                $(SLOPUSER_ATTEMPTS_OBJ) $(SLOPB_CSL)
 SLOPB_LINK_stage6_disk_test = $(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_journal_record = $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_crash_writer = $(STAGE6_CRASH_WRITER_OBJ) $(SLOPB_SL)
@@ -899,6 +909,8 @@ LOGIN_CONFIG         := config/slop/services-login
 LOGIN_OVERLAY        := config/slop/login-overlay
 LOGIN_SURVIVOR_INITRAMFS := $(BUILD)/login-survivor-initramfs.cpio
 ROOTFS_LOGIN_SURVIVOR    := $(BUILD)/rootfs-login-survivor
+PASSWD_LOCK_INITRAMFS := $(BUILD)/passwd-lock-initramfs.cpio
+ROOTFS_PASSWD_LOCK   := $(BUILD)/rootfs-passwd-lock
 VGA_INITRAMFS        := $(BUILD)/vga-initramfs.cpio
 ROOTFS_VGA           := $(BUILD)/rootfs-vga
 VGA_CONFIG           := config/slop/services-vga
@@ -942,7 +954,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -957,6 +969,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopuser-test-ubsan login-ubsan passwd-ubsan passwd-test-ubsan ubsan-components \
         slopbox-test-ubsan slopuser-test-ubsan-run passwd-test-ubsan-run sloplog-test-ubsan \
         slopuser-auth-test-run passwd-test-run \
+        passwd-lock-probe passwd-lock-initramfs \
         userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
@@ -971,7 +984,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-libc-ubsan console-image-test \
         login-tty-survivor login-survivor-initramfs run-login-survivor \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-gfx run-test-login run-test-login-termios run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell run-test-gfx run-test-login run-test-login-termios run-test-passwd-lock run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
@@ -992,7 +1005,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopas slopas-test slopas-diff slopas-fuzz \
         slopld-diff slopld-test sloparc-test slopld-fuzz \
         slopcc-libc slopcc-libc-test slopcc-libc-compare \
-        slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
+        slopcc-build-check-test slopcc-packages-test slopcc-libc-compare-test slopcc-libc-repro \
         slopcc-libc-initramfs run-test-libc-slopcc run-test-libc-slopcc-debug \
         slopcc-components slopcc-components-test slopcc-components-images \
         slopcc-libc-opt slopcc-slopsh-opt-test \
@@ -1024,6 +1037,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPFETCH) $(SLOPFETCH_AUDIT) $(SLOPINIT_
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(LOGIN_SURVIVOR_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
+     $(PASSWD_LOCK_PROBE_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
      $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test $(BUILD)/.audit-spam-http-selftest $(BUILD)/.audit-spam-https-selftest $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-https-test-ubsan \
      $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz \
@@ -1721,12 +1735,13 @@ $(OBJ)/tests/login/%.o: tests/login/%.c
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
+                        $(SLOPUSER_ATTEMPTS_OBJ) \
                         $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopuser-auth-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) \
-	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ) \
+	    $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LOGIN_SURVIVOR): $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -1735,7 +1750,7 @@ $(LOGIN_SURVIVOR): $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	    $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
-$(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_SURVIVOR_AUDIT): \
+$(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_SURVIVOR_AUDIT) $(PASSWD_LOCK_PROBE_AUDIT): \
     $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
@@ -1743,12 +1758,19 @@ $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_SURVIVOR_AUDIT): \
 	@touch $@
 	@echo "$*: audited"
 
+$(PASSWD_LOCK_PROBE): $(PASSWD_LOCK_PROBE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-passwd-lock-probe.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(PASSWD_LOCK_PROBE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
 getty: $(GETTY_AUDIT)
 login: $(LOGIN_AUDIT)
 login-tty-survivor: $(LOGIN_SURVIVOR_AUDIT)
 passwd: $(PASSWD_AUDIT)
 passwd-test: $(PASSWD_TEST_AUDIT)
 slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
+passwd-lock-probe: $(PASSWD_LOCK_PROBE_AUDIT)
 
 # The wipe check (D-082) disassembles the tools that handle passwords.
 slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
@@ -3084,6 +3106,24 @@ $(LOGIN_SURVIVOR_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT
 	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(LOGIN_CONFIG) $@ $(ROOTFS_LOGIN_SURVIVOR)
 
+# Issue #119: console-login image plus the test-only passwd-lock-probe helper, used
+# by run-test-passwd-lock to test signal permissions on the real setuid passwd.
+passwd-lock-initramfs: $(PASSWD_LOCK_INITRAMFS)
+
+$(PASSWD_LOCK_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                          $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                          $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                          $(PASSWD_LOCK_PROBE_AUDIT) $(SLOPUSER_AUDIT) $(SLOPSH_SMOKE) \
+                          $(SLOPINIT_SELFTEST_AUDIT) $(SLOPINIT_SERVICE_AUDIT) \
+                          scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
+                          $(wildcard $(LOGIN_CONFIG)/available/*.conf) \
+                          $(wildcard $(LOGIN_CONFIG)/enabled/*.conf) \
+                          $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-passwd-lock.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" SLOPINIT_EXTRA_BINS="passwd-lock-probe slopuser" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(LOGIN_CONFIG) $@ $(ROOTFS_PASSWD_LOCK)
+
 # Dual-console login image: the same accounts and login, with one getty on ttyS0
 # and one on the VGA virtual terminal tty1 (explicit `tty` unit key).
 vga-login-initramfs: $(VGA_LOGIN_INITRAMFS)
@@ -3547,6 +3587,18 @@ run-test-login-termios: $(LOGIN_SURVIVOR_INITRAMFS)
 	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/login-termios-test.py \
 	    "$(MAKE_COMMAND)"
 
+# Issue #119: the real setuid passwd protected from its caller while it holds the account
+# lock (D-196), driven through the test-only passwd-lock-probe in
+# QEMU with two CPUs.
+run-test-passwd-lock: $(PASSWD_LOCK_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-passwd-lock: KERNEL is not set (make run-test-passwd-lock KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(PASSWD_LOCK_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,540)" \
+	    $(PYTHON) scripts/tests/passwd-lock-console-test.py
+
 run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-login-ubsan: KERNEL is not set (make run-test-login-ubsan KERNEL=...)" >&2; \
@@ -3616,7 +3668,7 @@ run-test-stage6-crash: stage6-root-image
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here. The suites are
 # prerequisites, so `make -j4 run-tests` boots several guests at a time (D-189).
-run-tests: run-test-slopbox-find-race run-test-login-termios run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
+run-tests: run-test-slopbox-find-race run-test-login-termios run-test-passwd-lock run-test run-test-libc run-test-libc-ubsan run-test-slopinit \
            run-test-slopinit-reboot run-test-slopinit-sigterm run-test-slopinit-sigint \
            run-test-slopinit-nolog run-test-slopsh run-test-vga run-test-vga-shell \
            run-test-gfx run-test-login run-test-slopnet run-test-slopnet-dhcp \
@@ -3704,6 +3756,15 @@ run-test-images-test:
 # The limits of the component suites, for GCC's build and slopcc's (Stage 8 #14j, D-149).
 component-limits-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
+
+# SLOPSH_LEFT_OUT applies only to D-149's three small-stack tests on the unoptimised
+# slopcc build; another test, another build or an empty selection is refused (#393).
+slopsh-left-out-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopsh-left-out-test.py "$(MAKE)"
+
+# The slopcc slopsh suites' SLOPSH_SPAM is absolute even with a relative BUILD (issue #394).
+slopsh-spam-path-test:
+	@$(PYTHON) scripts/tests/slopsh-spam-path-test.py "$(MAKE)"
 
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
@@ -3970,6 +4031,7 @@ $(SLOPB_ACCOUNT_AUDITS): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: $(SLOPB_STAMP) scr
 	@echo "slopcc-libc: $*: audited, no test hooks"
 
 slopcc-libc: $(SLOPB_STAMP) $(SLOPB_AUDITS)
+	@$(SLOPB_VERIFY)
 
 # libc-test of the slopcc build on the host, as libc-test-run runs the GCC build's.
 slopcc-libc-test: $(SLOPB_AUDITS)
@@ -3995,6 +4057,7 @@ slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIB
 slopcc-build-check-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
                          $(BUILD)/.audit-sloparc
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/slopcc_build_check_test.py
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" $(PYTHON) tests/slopcc/slopcc_libc_target_test.py
 
 # The comparison against pairs of small builds that differ in one property each (14i).
 slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
@@ -4130,6 +4193,14 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
+	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --verify \
+	    --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)"
+
+# Regression test for #402: the prepared-tree verifier must reject missing or changed
+# payloads, unexpected paths and wrong modes, and pass again when they are restored.
+slopcc-packages-test:
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" MAKE="$(MAKE)" \
+	    $(PYTHON) tests/slopcc/slopcc_packages_test.py
 
 # The whole chain inside Slopinux: the starting package in a test repository, spam build
 # makes slopcc from source, slopcc is published there, and a second recipe builds slophello
@@ -4145,7 +4216,7 @@ slopcc-package-initramfs: $(SLOPCC_PACKAGE_INITRAMFS)
 run-test-slopcc-package: $(SLOPCC_PACKAGE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPCC_PACKAGE_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,390)" LABEL="QEMU boot (slopcc package)" \
-	    BANNER="spam-build-selftest: PASS (" scripts/run-qemu.sh test
+	    BANNER="slopcc-package-selftest: PASS (" scripts/run-qemu.sh test
 
 # The comparison of slopcc-selfhost against planted differences in copies of the -O0
 # trees (14m): each must fail it, and pass again once taken out.
@@ -4227,7 +4298,9 @@ $(SLOPCC_UBSAN_HOST_SUITES): private SLOPB_RUN := $(abspath $(BUILD))/slop$(SLOP
 # the owners' decisions of 2026-12-19, questions 328.d and 329.b): three tests that run the shell with
 # a 1 MiB stack. slopcc's unoptimised code gives every value its own frame slot, so the
 # shell overflows that stack before it reaches its nesting limits (D-149 open question A).
-# tests/slopsh/test_slopsh.py prints each one as LEFT OUT and fails on a name it has not.
+# tests/slopsh/test_slopsh.py prints each one as LEFT OUT, and fails on a name it has
+# not, a test outside these three, another build or a selection that leaves no test
+# (#393; slopsh-left-out-test).
 # With SLOPB_OPT=-O1 nothing is left out: slopcc-slopsh-opt-test (below) runs both
 # slopsh suites whole on the -O1 build (the owners' decision 329.b, D-151).
 SLOPSH_SLOPCC_LEFT_OUT := $(if $(SLOPB_OPT),,test_deep_recursion_through_nested_bodies \
@@ -4281,11 +4354,11 @@ slopbox-test-slopcc: $(SLOPB_AUDITS)
 
 slopsh-test-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(BIN)/spam" \
+	@BUILD="$(SLOPB_RUN)" SLOPSH_SPAM="$(abspath $(BIN)/spam)" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
 	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),15)" \
-	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py $(if $(SLOPB_OPT),,--unoptimised-slopcc)
 
 sloplog-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4390,11 +4463,11 @@ slopbox-test-ubsan-slopcc: $(SLOPB_AUDITS)
 
 slopsh-test-ubsan-slopcc: $(SLOPB_AUDITS) $(BUILD)/.audit-spam
 	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" SLOPSH_UBSAN=1 SLOPSH_SPAM="$(BIN)/spam" \
+	@BUILD="$(SLOPB_RUN)" SLOPSH_UBSAN=1 SLOPSH_SPAM="$(abspath $(BIN)/spam)" \
 	    SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)" \
 	    SLOPSH_LEFT_OUT_REASON="$(SLOPSH_SLOPCC_LEFT_OUT_REASON)" \
 	    SLOPSH_TEST_RUN_LIMIT="$(or $(SLOPSH_TEST_RUN_LIMIT),30)" \
-	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py
+	    scripts/tests/suite-time.sh $@$(SLOPB_OPT) $(PYTHON) tests/slopsh/test_slopsh.py $(if $(SLOPB_OPT),,--unoptimised-slopcc)
 
 slopuser-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
@@ -4755,10 +4828,14 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-check: rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+.PHONY: stage6-journal-test
+stage6-journal-test:
+	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
+
+check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test component-limits-test \
+       run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
@@ -4781,7 +4858,7 @@ check: rust-linker-test check-env rust-version-test kernel-module-test all toolc
        slopas-test slopas-diff slopas-fuzz \
        slopld-diff slopld-test sloparc-test slopld-fuzz \
        slopcc-libc slopcc-libc-test slopcc-libc-compare slopcc-build-check-test \
-       slopcc-libc-compare-test slopcc-libc-repro \
+       slopcc-packages-test slopcc-libc-compare-test slopcc-libc-repro \
        slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources slopcc-ubsan-libc \
        slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites qemu-insn-count-test \
        slopcc-opt-gain slopcc-stage3 slopcc-selfhost slopcc-selfhost-compare-test \
@@ -4860,3 +4937,4 @@ clean:
          $(SANDBOX_PROBE_OBJ:.o=.d) $(OBJ)/tests/rust/native-init.d
 
 -include $(LOGIN_SURVIVOR_OBJ:.o=.d)
+-include $(PASSWD_LOCK_PROBE_OBJ:.o=.d)
