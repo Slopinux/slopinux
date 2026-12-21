@@ -1,6 +1,15 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
+combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
+status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`
+rules are kept and `auth_aging` reads the day through `aging_time`, so the
+fixed test day (#440) covers both checks and writes. Passed on the combined
+code: `passwd-test-run`, `passwd-test-ubsan-run`, `slopuser-auth-test-run`,
+`logfwd-test-run` (12), `stage6-journal-test` and `decisions-check`. The
+slopcc suites, full `make check` and `make run-tests` are left to CI.
 
 **Review #430 (2026-12-21, Claude Opus 5.6).** After merging main at c3479024,
 null-based address constants (the `offsetof` idiom) are recognized through
