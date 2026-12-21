@@ -954,7 +954,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -3757,6 +3757,10 @@ run-test-images-test:
 component-limits-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
 
+# Whitespace-only build/archive selectors of the component suites must fail (#392).
+component-selectors-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-selectors-test.py
+
 # SLOPSH_LEFT_OUT applies only to D-149's three small-stack tests on the unoptimised
 # slopcc build; another test, another build or an empty selection is refused (#393).
 slopsh-left-out-test:
@@ -4836,7 +4840,7 @@ stage6-journal-test:
 check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test \
+       run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
