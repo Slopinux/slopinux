@@ -294,6 +294,9 @@ static int renderer(int parent, const struct session *session)
 {
     struct fbdev fb;
     struct desktop d;
+    /* Only the supervisor stays in the launching shell's terminal session. */
+    if (setsid() < 0)
+        return 1;
     int keyboard = device(0);
     if (keyboard < 0)
         return 1;
