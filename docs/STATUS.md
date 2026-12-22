@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-346-463`
+combines all 38 open PRs on e6804ed0: #346, the desktop stack (#348 to #376), #424,
+the SPAM stacks (#426 to #439), #442, Stage 10 (#450 to #453) and #460 to #463.
+`slopgfx/seat.c` keeps session isolation (#462), the Live device wait (#453) and
+the viewer without a mouse (#352). Follow-ups: the Apps menu's Linux VT entry returns
+Live users to tty1 like F2; the terminal icon follows the lowercase title (#347);
+the nine commands of #346 are in the Stage 10 images.
+PASS on the combined code: `make all`, `clippy`, both graphics host suites (330
+checks before the last SPAM-only merges), `decisions-check`, Stage 10 layout, seven
+installer boots and six Live boots (KVM, OVMF, SlopBoot c634b51). PASS on the SPAM
+stack top before merging: `spam-core-run` (11,771 commands, non-root), `spam-unit-run`
+(7,604) and `spam-build-run` (2,529). Two older #437 commits lack a model credit, so
+the attribution job reports them. Full `make check` and `make run-tests` are left to CI.
+
 **#347 naming review (2026-12-22).** Merged main at `c3479024` and
 lowercased component names in the newer documentation and test comments.
 The slopsh script-version test passed with mixed-case and lowercase
