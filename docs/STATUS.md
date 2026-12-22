@@ -7062,10 +7062,17 @@ HTTP and TLS), local `paired_recipes` integration, `run-test-spam-repo`
 (61 existing QEMU checks), `clippy-spam-library`, `clippy-spam-unit`,
 `decisions-check`. `install --build` and web catalog support remain open.
 
+**SPAM review #433 (2026-12-22).** Recipe downloads try all configured
+servers even after connection or certificate failure. Metadata keeps
+170.b. Output requires `O_TMPFILE` and `/proc/self/fd` for exclusive
+publication after sync. Baseline: both mirror cases failed and SIGXFSZ
+left 210 of 420 bytes at the final name. Focused recheck pending.
+
 ## In progress
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-22 | #433 recipe mirrors and atomic output |
 
 
 ## Components
