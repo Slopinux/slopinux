@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -250,6 +251,52 @@ static void test_mounts_and_environment(void)
           "/run is root:root 0755, not world-writable");
     check(stat("/tmp", &st) == 0 && (st.st_mode & 07777) == 01777,
           "/tmp is sticky and world-writable (1777)");
+    {
+        struct statfs fs;
+        FILE *meminfo = fopen("/proc/meminfo", "r");
+        char line[128];
+        unsigned long pages = 0;
+        int closed = -1;
+
+        if (meminfo != NULL) {
+            size_t used = 0;
+            int c;
+
+            while (used < sizeof line - 1 && (c = fgetc(meminfo)) != EOF) {
+                line[used++] = (char)c;
+                if (c == '\n')
+                    break;
+            }
+            line[used] = '\0';
+            if (ferror(meminfo) == 0 && strncmp(line, "MemTotal:", 9) == 0) {
+                const char *p = line + 9;
+                unsigned long kib = 0;
+                int valid;
+
+                while (*p == ' ')
+                    p++;
+                valid = *p >= '0' && *p <= '9';
+                while (*p >= '0' && *p <= '9') {
+                    unsigned long digit = (unsigned long)(*p++ - '0');
+
+                    if (kib > (~0UL - digit) / 10) {
+                        valid = 0;
+                        break;
+                    }
+                    kib = kib * 10 + digit;
+                }
+                if (valid && strcmp(p, " kB\n") == 0)
+                    pages = kib / 4;
+            }
+            closed = fclose(meminfo);
+        }
+        /* Linux x86_64 has 4096-byte pages; allow one page for rounding. Read
+         * capacity instead of filling tmpfs, so the test cannot exhaust the VM. */
+        check(pages >= 10 && closed == 0 && statfs("/run", &fs) == 0 &&
+                  fs.f_type == 0x01021994 && fs.f_bsize == 4096 &&
+                  fs.f_blocks >= pages / 10 && fs.f_blocks <= pages / 10 + 1,
+              "/run tmpfs capacity is ten percent of guest RAM");
+    }
     {
         int fd = open("/run/slop/selftest-probe", O_WRONLY | O_CREAT | O_TRUNC |
                                                     O_CLOEXEC, 0600);
@@ -1453,6 +1500,26 @@ static void test_persistent_journal(void)
               sizeof output) == 0 &&
               !contains(output, "devlog record before restart"),
           "a /dev/log ident is not a managed service filter");
+    check(stat("/var/log/slop/untrusted/journal.log", &st) == 0 &&
+              S_ISREG(st.st_mode) && (st.st_mode & 0777) == 0600,
+          "separate untrusted ring has private mode");
+    {
+        int pressure_ok = 1;
+        int index;
+
+        for (index = 0; index < 30; index++) {
+            char text[64];
+
+            (void)snprintf(text, sizeof text, "separate ring pressure %d\n", index);
+            if (devlog_send("selftest-pressure", text) != 0)
+                pressure_ok = 0;
+        }
+        check(pressure_ok, "/dev/log accepts isolated-ring traffic");
+    }
+    sleep_ms(200);
+    check(run("/bin/sloplog", "-u", "hello", output, sizeof output) == 0 &&
+              contains(output, "hello: service output"),
+          "untrusted traffic preserves managed service records");
 
     check(run("/bin/slopctl", "status", "logger", output, sizeof output) == 0,
           "slopctl reports the journal daemon");
@@ -1549,6 +1616,8 @@ static void test_journal(void)
               "HOME, USER, LOGNAME and SHELL come from the passwd entry");
         check(status == 0 && contains(output, "rootfile=denied"),
               "the service cannot read a root-only file");
+        check(status == 0 && contains(output, " run=create-denied"),
+              "the unprivileged service cannot create files in /run");
         check(status == 0 && contains(output, "root=denied group=denied"),
               "the service cannot regain root or its old group");
         check(query_has_identity("serviceuser", 1000, 1002),

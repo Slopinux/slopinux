@@ -56,6 +56,11 @@ struct emit_context {
 };
 
 static struct journal_store journal;
+static struct journal_store untrusted;
+static struct rate_table byte_limits;
+static unsigned long long byte_drops;
+static unsigned long long trusted_drops;
+static unsigned long long untrusted_drops;
 static struct sloplog_config configuration;
 #define SLOPLOG_INGEST_CLIENTS 4
 static struct log_ingest ingest_clients[SLOPLOG_INGEST_CLIENTS];
@@ -217,12 +222,13 @@ static int is_known_service(const char *ident)
     return 0;
 }
 
-static void add_entry(unsigned int origin, unsigned long long timestamp,
+static void add_entry(int trusted, unsigned int origin, unsigned long long timestamp,
                       int pid, uid_t uid, gid_t gid, const char *service,
                       const char *ident, const char *stream, const char *data,
                       size_t len)
 {
     struct journal_record record;
+    struct journal_store *ring = trusted ? &journal : &untrusted;
 
     memset(&record, 0, sizeof record);
     record.timestamp_ns = timestamp;
@@ -243,7 +249,24 @@ static void add_entry(unsigned int origin, unsigned long long timestamp,
         memcpy(record.data, data, len);
     if (origin == JOURNAL_ORIGIN_MANAGED)
         remember_service(service);
-    (void)journal_append(&journal, &record);
+    if (!trusted) {
+        unsigned int cost = JOURNAL_HEADER_SIZE + (unsigned int)strlen(record.service)
+                            + (unsigned int)strlen(record.ident) + record.len;
+        if (!untrusted.keep_files || !rate_charge(&byte_limits, uid, monotonic_ns(), cost)) {
+            byte_drops++;
+            untrusted_drops++;
+            return;
+        }
+    }
+    ring->next_seq = journal.next_seq;
+    if (journal_append(ring, &record) != 0) {
+        if (trusted)
+            trusted_drops++;
+        else
+            untrusted_drops++;
+        return;
+    }
+    journal.next_seq = ring->next_seq;
 }
 
 static int parse_header(struct log_ingest *client, char *line)
@@ -317,9 +340,11 @@ static void ingest_add(struct log_ingest *client)
     if (client->has_uid && client->uid != 0 &&
         !rate_allow(&rate_limits, client->uid, monotonic_ns())) {
         rate_limited_datagrams++;
+        untrusted_drops++;
         return;
     }
-    add_entry(JOURNAL_ORIGIN_MANAGED, client->timestamp, client->pid, client->uid,
+    add_entry(!client->has_uid || client->uid == 0, JOURNAL_ORIGIN_MANAGED,
+              client->timestamp, client->pid, client->uid,
               client->gid, client->service, "", client->stream, client->payload,
               client->payload_len);
 }
@@ -461,6 +486,7 @@ static void devlog_read(int fd)
         }
         if (!rate_allow(&rate_limits, credentials.uid, monotonic_ns())) {
             rate_limited_datagrams++;
+            untrusted_drops++;
             continue;
         }
         newline = memchr(buffer, '\n', (size_t)n);
@@ -487,7 +513,7 @@ static void devlog_read(int fd)
             spoofed_idents++;
         payload = newline + 1;
         message_len = (size_t)n - (size_t)(newline - buffer) - 1;
-        add_entry(JOURNAL_ORIGIN_DEVLOG, realtime_ns(), credentials.pid,
+        add_entry(0, JOURNAL_ORIGIN_DEVLOG, realtime_ns(), credentials.pid,
                   credentials.uid, credentials.gid, "", ident, "out", payload,
                   message_len);
     }
@@ -689,7 +715,7 @@ static void handle_query(int fd)
         }
     }
 
-    status = journal_walk(&journal, after, service, ident_filter, count_visit,
+    status = journal_merge(&journal, &untrusted, after, service, ident_filter, count_visit,
                           &total);
     if (status != 0) {
         (void)close(fd);
@@ -700,17 +726,18 @@ static void handle_query(int fd)
     emit.fd = fd;
     emit.skip = skip;
     emit.limit = limit;
-    status = journal_walk(&journal, after, service, ident_filter, emit_visit,
+    status = journal_merge(&journal, &untrusted, after, service, ident_filter, emit_visit,
                           &emit);
     if (status < 0 || emit.failed) {
         (void)close(fd);
         return;
     }
     n = snprintf(footer, sizeof footer,
-                 "END %llu %llu %llu %llu %llu %llu %llu %llu\n",
-                 journal.next_seq, journal.disk_drops, oversized_datagrams,
+                 "END %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+                 journal.next_seq, journal.disk_drops + untrusted.disk_drops, oversized_datagrams,
                  rate_limited_datagrams, spoofed_idents, missing_credentials,
-                 malformed_datagrams, refused_ingest_connections);
+                 malformed_datagrams, refused_ingest_connections,
+                 trusted_drops, untrusted_drops, byte_drops);
     if (n > 0 && (size_t)n < sizeof footer)
         (void)write_all(fd, footer, (size_t)n);
     (void)close(fd);
@@ -771,6 +798,7 @@ int main(void)
     config_path = environment_or(SLOPLOG_CONFIG_ENV, SLOPLOG_CONFIG);
     sloplog_config_load(config_path, &configuration);
     rate_init(&rate_limits, configuration.rate, configuration.burst);
+    rate_init(&byte_limits, 65536, 131072);
 
     (void)sigemptyset(&empty);
     (void)sigprocmask(SIG_SETMASK, &empty, NULL);
@@ -785,12 +813,28 @@ int main(void)
         return 1;
     }
     (void)umask(077);
-    if (journal_open(&journal, journal_dir, configuration.max_file_size,
-                     configuration.keep_files) != 0) {
+    char other[JOURNAL_PATH_MAX];
+    unsigned int shared = configuration.keep_files / 2;
+    int len = snprintf(other, sizeof other, "%s/untrusted", journal_dir);
+
+    untrusted.fd = -1;
+    if (len < 0 || (size_t)len >= sizeof other ||
+        journal_open(&journal, journal_dir, configuration.max_file_size,
+                     configuration.keep_files - shared) != 0 ||
+        (shared && journal_open(&untrusted, other, configuration.max_file_size, shared) != 0) ||
+        journal_trim(&journal) != 0) {
         (void)fprintf(stderr, "sloplogd: cannot open %s: errno %d\n", journal_dir,
                       errno);
         return 1;
     }
+    if (!shared)
+        memcpy(untrusted.dir, other, (size_t)len + 1);
+    if (journal_trim(&untrusted) != 0) {
+        (void)fprintf(stderr, "sloplogd: cannot trim %s: errno %d\n", other, errno);
+        return 1;
+    }
+    if (untrusted.next_seq > journal.next_seq)
+        journal.next_seq = untrusted.next_seq;
     ingest_listener = make_listener(ingest_path);
     query_listener = make_listener(query_path);
     devlog_listener = make_devlog(devlog_path);
@@ -798,6 +842,7 @@ int main(void)
     if (ingest_listener < 0 || query_listener < 0 || devlog_listener < 0) {
         (void)fprintf(stderr, "sloplogd: cannot bind sockets: errno %d\n", errno);
         journal_close(&journal);
+        journal_close(&untrusted);
         return 1;
     }
     (void)printf("sloplogd: ready\n");

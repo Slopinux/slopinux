@@ -73,8 +73,31 @@ for bad in abc 0 -5 1.5; do
     fi
 done
 
+# A custom selection that names no suites (empty or whitespace only) must fail
+# instead of reporting PASS (#391).
+for empty in "   " ""; do
+    checks=$((checks + 1))
+    BUILD="$WORK/build" LIBC_TEST_SUITES="$empty" \
+        scripts/tests/libc-test.sh >"$WORK/empty.log" 2>&1
+    status=$?
+    if [ "$status" -eq 0 ]; then
+        echo "libc-test-limits: FAIL: LIBC_TEST_SUITES='$empty': status 0, expected nonzero" >&2
+        failures=$((failures + 1))
+    fi
+    if ! grep -Fq 'LIBC_TEST_SUITES is set but names no TAG=PATH suites' "$WORK/empty.log"; then
+        echo "libc-test-limits: FAIL: missing empty-selection diagnostic" >&2
+        cat "$WORK/empty.log" >&2
+        failures=$((failures + 1))
+    fi
+    if grep -q '^libc-test: PASS' "$WORK/empty.log"; then
+        echo "libc-test-limits: FAIL: LIBC_TEST_SUITES='$empty': printed a PASS line" >&2
+        failures=$((failures + 1))
+    fi
+    rm -rf "$WORK/build"
+done
+
 if [ "$failures" -ne 0 ]; then
     echo "libc-test-limits: FAIL ($failures problem(s) in $checks checks)" >&2
     exit 1
 fi
-echo "libc-test-limits: PASS ($checks checks: 8 build tags, $runs runs each, with and without RUN_TIMEOUT; 4 refused values)"
+echo "libc-test-limits: PASS ($checks checks: 8 build tags, $runs runs each, with and without RUN_TIMEOUT; 4 refused values, 2 refused selections)"

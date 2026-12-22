@@ -92,6 +92,28 @@ CASE(int_to_float_ok, ok, same, ok) { return vd(vl(LMAX)) > 0; }
 
 /* bit-fields: the target is the field's width */
 struct bf { int s3 : 3; unsigned u3 : 3; _Bool b : 1; int s32 : 32; };
+CASE(field_generic, trap, same, ok)
+{
+    struct bf s;
+    _Generic(0, default: s.u3) = vd(9.0);
+    return s.u3;
+}
+CASE(field_nested, trap, same, ok)
+{
+    struct bf s;
+    _Generic(0, int: _Generic(0, default: s.s3), default: s.s32) = vd(4.0);
+    return s.s3;
+}
+CASE(field_generic_ok, ok, same, ok)
+{
+    struct bf s;
+    _Generic(0, int: s.u3, default: ((struct bf *)vp(0))->s3) = vd(7.9);
+    return s.u3;
+}
+CASE(field_const, trap, same, ok) { struct bf s; s.u3 = 9.0; return s.u3; }
+CASE(field_const_ok, ok, same, ok) { struct bf s; s.u3 = 7.9; return s.u3; }
+CASE(field_integer_ok, ok, same, ok) { struct bf s; s.u3 = (unsigned)9.0; return s.u3; }
+CASE(field_init_const, trap, same, ok) { struct bf s = { .s3 = -5.0 }; return s.s3; }
 CASE(bitfield_max, trap, same, ok) { struct bf s; s.s3 = vd(4.0); return s.s3; }
 CASE(bitfield_max_ok, ok, same, ok) { struct bf s; s.s3 = vd(3.5); return s.s3; }
 CASE(bitfield_min_ok, ok, same, ok) { struct bf s; s.s3 = vd(-4.5); return s.s3; }

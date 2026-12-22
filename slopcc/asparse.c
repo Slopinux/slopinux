@@ -16,12 +16,16 @@ static int define_numeric(struct as *as, const char *s, size_t len)
     size_t i;
     struct as_sym *sym;
 
-    for (i = 0; i < len; i++)
-        n = n * 10u + (unsigned)(s[i] - '0');
-    if (len > 2 || n > 99) {
+    if (len > 1 && s[0] == '0') {
+        as_error(as, "numeric local label %.*s: leading zeros are not supported", (int)len, s);
+        return -1;
+    }
+    if (len > 2) {
         as_error(as, "numeric local label %.*s: only 0 to 99 are supported", (int)len, s);
         return -1;
     }
+    for (i = 0; i < len; i++)
+        n = n * 10u + (unsigned)(s[i] - '0');
     sym = as->fb_next[n];
     as->fb_next[n] = NULL;
     if (sym == NULL) {

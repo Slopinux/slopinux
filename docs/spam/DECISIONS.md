@@ -5226,10 +5226,14 @@ raised, its exit status and its class are unchanged. Host case
     always listed by its repository, so a package that only provides the name
     does not count; `upgrade::needed_by_name`, review P2-3), or when the
     dependency graph of the remaining packages cannot be built without it
-    (`resolver::graph`); repeated until nothing changes. Example: `xuser` requires
-    `foo@<2.0.0` and `fooprov` provides `foo@1.5.0`; upgrading `foo` 1.0.0 to
-    2.0.0 keeps `foo@1.0.0` (`needed`). This is stricter than `spam remove`,
-    which accepts the capability and removes `foo@1.0.0` (unchanged here). Aliases are derived from the installed
+    (`resolver::graph`; since D-197 `resolver::graph_claimed` with the
+    scope's claims on requirements the old version could satisfy; `needed_by_name` applies
+    the by-name rule only for a claimed name). Repeated until nothing changes.
+    Example: `xuser` requires `foo@<2.0.0` and `fooprov` provides `foo@1.5.0`;
+    upgrading `foo` 1.0.0 to 2.0.0 keeps `foo@1.0.0` (`needed`). This is the
+    same rule `spam remove` applies since D-197 (owner decision of 2026-12-16 on
+    issue #180); before it `spam remove` accepted the capability and removed
+    `foo@1.0.0`. Aliases are derived from the installed
     versions (D-090), so no alias keeps a version. The replaced version's own
     dependencies are not removed (`spam autoremove` does that). Options: 1. as
     built; 2. also remove dependencies nothing needs any more, in the same
@@ -5304,7 +5308,8 @@ raised, its exit status and its class are unchanged. Host case
      upgrade as much as fits?
   2. Does "still needed" mean the rule `install` uses (only a package of that
      name; built for `upgrade`) or any package that provides the name (what
-     `spam remove` does)?
+     `spam remove` did)? **Answered by the owner on 2026-12-16 and implemented in
+     D-197:** the strict `install` rule applies to both `remove` and `upgrade`.
   3. With a pre-release installed and an older release listed, should `upgrade`
      move to the next pre-release?
   4. Is a build-metadata-only change (`1.0.0+a` → `1.0.0+b`) an upgrade?
@@ -6393,3 +6398,77 @@ raised, its exit status and its class are unchanged. Host case
   (exit 0) on the damaged unused object, and the same object's reuse error was
   `modified, missing or unmanaged files: store/<sha>/root/bin/beta; mutation
   refused` (no digest/package/recovery wording).
+
+## D-197 — `spam remove` and `upgrade` still-needed use install's claimed-name rule
+
+- **Date:** 2026-12-17. **Status:** implemented for issue #180 from the owner decision
+  of 2026-12-16 (relayed on the issue). This answers D-134's open question 2 and
+  supersedes D-134 (h)'s note that `spam remove` was looser.
+- **Problem:** `spam remove NAME@VERSION` validated the remaining database with the
+  general dependency graph (`resolver::graph`), which lets any provider satisfy a
+  requirement. With `xuser` requiring `foo@<2.0.0`, `foo@1.0.0` and a package
+  providing `foo@1.5.0` installed, `remove foo@1.0.0` was accepted and left `xuser`
+  on the provider, whereas `install` would have required a package of the name
+  `foo` because the repository lists it. `upgrade`'s still-needed check already
+  applied the by-name rule to the upgraded name, but its graph fallback and its
+  by-name check were not tied to the claimed set.
+- **Owner decision:** "still needed" uses install's strict claimed-name rule: a
+  requirement on a name a repository lists as a package may be satisfied only by
+  a package of that name, never by another package's `provides`.
+- **Choice (review #330, 2026-12-19):** `resolver::graph_claimed` applies
+  the strict rule only to a remaining requirement that the removed record
+  could satisfy by name or `provides`, including its version constraint.
+  Rebuilding the graph still validates all requirements. Unrelated installed
+  dependencies retain normal provider matching, even after a new repository
+  claim. This matches the installed-record exemption in `install`.
+  `remove` (including `--dry-run`) skips repository loading when no edge can
+  be affected. Otherwise it reads the scope snapshot. A damaged list then
+  returns `invalid`; an unreadable individual state without trusted targets
+  conservatively claims every affected name. `upgrade::removals` uses the
+  same `Loaded::claims()` policy, not the smaller set visited by dependency
+  discovery for new versions. Both use usable names in current targets or
+  last trusted targets while unavailable. `needed_by_name` retains its
+  specific diagnostic.
+- **Review #330 (2026-12-20):** the plain graph could evade a cycle through
+  a different provider after validation. Keep the affected requirement texts
+  (including constraints, sorted and unique, bounded by `MAX_EDGES`) in format 5
+  only when plain reconstruction differs. Read formats 3 and 4 as before.
+  Apply the frozen rules to signed package metadata in canonical record order
+  for publication, audits, graph queries and autoremove. This avoids trusting
+  stored provider edges or changing history when repository lists change.
+  Accumulate constraints across successful upgrade removals; discard missing
+  requirements when planning the next generation and re-evaluate affected ones.
+- **Alternatives:** (1) leave `remove` on the general graph (the reported bug);
+  (2) change `install` to accept providers; (3) derive claims from installed
+  records' `repository` fields instead of configured repository metadata; (4)
+  fail `remove` with `unavailable` when a repository state is damaged. The owner
+  chose the install rule; configured metadata defines a claimed name (closed over
+  current/last trusted targets, with unknown metadata conservative), and ordinary
+  package removal still works while unrelated repository damage is present.
+- **Why safe:** the check only refuses operations that would leave an affected claimed
+  name satisfied by a capability; nothing is written on refusal, no store or
+  repository data is touched, and the owners, limits, graph and alias checks all
+  still run before anything is staged. `remove` reads repository metadata without
+  taking a second lock (`snapshot`), while a real removal already holds the scope
+  lock.
+- **Tests:** `scripts/tests/spam-repo-rules-test.py::remove_claimed_name`
+  reproduces the provider case on a real repository: before the fix `remove
+  foo@1.0.0` exited 0; after it both the real and `--dry-run` removal return
+  `dependency` naming `xuser@1.0.0 requires foo@<2.0.0`, the state is
+  byte-identical, removing the provider still works while the real package stays,
+  and removing one of two providers of a capability no repository lists still
+  works. `tests/spam/resolver-cases.rs` also checks out-of-range versions for `graph_claimed`
+  (plain graph accepts the provider, claimed name refuses it, unclaimed
+  capability accepts it, real package of the claimed name is chosen). Existing
+  `scripts/tests/spam-upgrade-test.py::needed_by_name` continues to cover the
+  upgrade provider case. Review regressions cover local `--with`, newly
+  claimed capabilities, a missing second state, a damaged list and a replaced
+  provider whose capability was not visited by upgrade discovery. Evidence (host x86_64, rustc/Clippy 1.100.1):
+  `make spam-core-run` PASS 11,623 commands (including the full repository and
+  upgrade suites); `make spam-http-repo-run` PASS 866 commands and
+  `make spam-https-repo-run` PASS 766 commands; `make spam-unit-run` PASS 7,461
+  checks; Clippy PASS for `clippy-spam-library`, `clippy-spam` and
+  `clippy-spam-unit`; `make decisions-check` PASS. Not run: `make check`,
+  `make run-tests`, QEMU suites.
+- **Docs:** `docs/spam/README.md` Dependencies and upgrade sections now state the
+  common rule; D-134 (h) and its open question 2 record the supersession.

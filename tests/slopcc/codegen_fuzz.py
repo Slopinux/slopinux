@@ -1541,7 +1541,7 @@ def known_gcc_o2(seed, name):
 
 
 def build_unit(seed, first, count):
-    """Builds and runs one translation unit; (error text or None, lines)."""
+    """Builds and runs one translation unit; (error text or None, lines, notes)."""
     src = os.path.join(SCRATCH, "u%d.c" % first)
     with open(src, "w") as f:
         f.write(unit(seed, first, count))
@@ -1570,7 +1570,8 @@ def build_unit(seed, first, count):
                     [])
         rc, so, se = run([exe], timeout=60)
         if rc == childrun.TIMED_OUT:
-            return "%s: %s" % (os.path.basename(exe), se.decode("utf-8")), lines
+            return ("%s: %s" % (os.path.basename(exe), se.decode("utf-8", "replace")),
+                    lines, [])
         outs.append((rc, so))
     if outs[1][0] != 0:
         return "the GCC build exits with status %d" % outs[1][0], lines, []
@@ -1590,6 +1591,9 @@ def build_unit(seed, first, count):
         if rc != 0:
             return report + "link of the check build: status %d" % rc, lines, []
         rc, so, se = run([base + "-check"], timeout=60)
+        if rc == childrun.TIMED_OUT:
+            return report + ("%s: %s" % (os.path.basename(base + "-check"),
+                                         se.decode("utf-8", "replace"))), lines, []
         if rc != 0:
             return report + ("GCC -O0 -fsanitize=undefined exits with status %d: undefined "
                              "behaviour in the generated program\n" % rc), lines, []
@@ -1611,7 +1615,8 @@ def build_unit(seed, first, count):
 
 
 def build_unit_opt_diff(seed, first, count):
-    """FUZZ_OPT_DIFF: slopcc -O1 against slopcc unoptimised; (error text or None, lines)."""
+    """FUZZ_OPT_DIFF: slopcc -O1 against slopcc unoptimised; (error text or None, lines,
+    notes)."""
     src = os.path.join(SCRATCH, "u%d.c" % first)
     with open(src, "w") as f:
         f.write(unit(seed, first, count))
@@ -1645,6 +1650,9 @@ def build_unit_opt_diff(seed, first, count):
         if rc != 0:
             return "link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines, []
         rc, so, se = run([exe], timeout=60)
+        if rc == childrun.TIMED_OUT:
+            return ("%s: %s" % (os.path.basename(exe), se.decode("utf-8", "replace")),
+                    lines, [])
         outs.append((rc, so))
     if outs[0][0] != 0:
         return "the unoptimised slopcc build exits with status %d" % outs[0][0], lines, []
