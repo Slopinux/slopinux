@@ -226,16 +226,30 @@ def capture_frame(qmp, path, expected, deadline):
 
 def test_delayed_frame():
     # Serial readiness can precede the QMP scanout by one or more frames.
-    frames = iter((b"\0\0\0"*2, b"\xff\0\0\0\0\0", b"\xff\0\0\0\x80\x7f"))
+    stale = b"\0\0\0"*2
+    partial = b"\xff\0\0\0\0\0"
+    complete = b"\xff\0\0\0\x80\x7f"
 
     class Display:
+        def __init__(self, *frames):
+            self.frames = frames
+            self.captures = 0
+
         def screendump(self, path):
-            path.write_bytes(b"P6\n2 1\n255\n" + next(frames))
+            frame = self.frames[min(self.captures, len(self.frames)-1)]
+            self.captures += 1
+            path.write_bytes(b"P6\n2 1\n255\n" + frame)
 
     path = QMP_DIR / "delayed.ppm"
     expected = [(0, 0, (255, 0, 0)), (1, 0, (0, 128, 127))]
+    display = Display(stale, partial, complete)
     check("capture waits through stale and partially updated frames",
-          capture_frame(Display(), path, expected, time.monotonic()+1))
+          capture_frame(display, path, expected, time.monotonic()+1) and
+          display.captures == 3)
+    stuck = Display(partial)
+    check("capture times out on a permanently partial frame",
+          not capture_frame(stuck, path, expected, time.monotonic()+0.2) and
+          stuck.captures > 0)
 
 
 def desktop_test(console, qmp, width, height):
@@ -832,20 +846,16 @@ def run(make):
         console.type(b"slopgfx image /etc/slop/test.ppm --hold 2\n")
         check("slopgfx image loads the PPM fixture",
               console.wait_for(b"slopgfx: image", 10))
-        time.sleep(0.5)
-        qmp.screendump(IMAGE_SCREENSHOT)
-        time.sleep(0.3)
+        image_x, image_y = (width - 4) // 2, (height - 2) // 2
+        check("the centered PPM draws red, green and second-row yellow together",
+              capture_frame(qmp, IMAGE_SCREENSHOT, [
+                  (image_x, image_y, (255, 0, 0)),
+                  (image_x + 1, image_y, (0, 255, 0)),
+                  (image_x, image_y + 1, (255, 255, 0))],
+                  min(console.deadline, time.monotonic()+2)))
         screen_ok, screen_width, screen_height, _ = ppm_pixels(IMAGE_SCREENSHOT)
         check("the PPM fixture screenshot has the framebuffer size",
-              screen_ok and screen_width > 0 and screen_height > 0)
-        image_x = (screen_width - 4) // 2 if screen_ok else 0
-        image_y = (screen_height - 2) // 2 if screen_ok else 0
-        check("the PPM fixture draws red at its top-left",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y) == (0xff, 0, 0))
-        check("the PPM fixture draws green next to red",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x + 1, image_y) == (0, 0xff, 0))
-        check("the PPM fixture draws yellow on its second row",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y + 1) == (0xff, 0xff, 0))
+              screen_ok and (screen_width, screen_height) == (width, height))
         check("slopgfx image restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")
@@ -917,28 +927,19 @@ def run(make):
               text_ok and (text_width, text_height) == (94, 14) and
               text_x == (screen_width - text_width) // 2 and
               text_y == (screen_height - text_height) // 2)
-        time.sleep(0.5)
-        qmp.screendump(TEXT_SCREENSHOT)
-        time.sleep(0.3)
-        check("the text screenshot is a valid PPM",
-              ppm_pixels(TEXT_SCREENSHOT)[0])
-        # Scale 2: the S row is .####, so its first lit pixel is at x+2.
-        check("the text glyph's blank first column stays black",
-              ppm_pixel(TEXT_SCREENSHOT, text_x, text_y) == (0, 0, 0))
-        check("slopgfx text draws the S in green",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 2, text_y) == (0, 0xff, 0))
-        # G is the sixth cell: 5 * 6 * 2 = 60 pixels after the text origin.
-        check("slopgfx text places the G one cell later",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 5 * 12 + 2, text_y) ==
-              (0, 0xff, 0))
-        check("slopgfx text places the X in the last cell",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 7 * 12, text_y) ==
-              (0, 0xff, 0))
-        check("the X's right edge is the last column of the text box",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width - 1, text_y) ==
-              (0, 0xff, 0) and
-              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width, text_y) ==
-              (0, 0, 0))
+        # Scale 2: S starts .####; G and X are the sixth and eighth cells.
+        green, black = (0, 255, 0), (0, 0, 0)
+        check("one frame shows the S, G and X in green with black edges",
+              capture_frame(qmp, TEXT_SCREENSHOT, [
+                  (text_x, text_y, black),
+                  (text_x + 2, text_y, green),
+                  (text_x + 5 * 12 + 2, text_y, green),
+                  (text_x + 7 * 12, text_y, green),
+                  (text_x + text_width - 1, text_y, green),
+                  (text_x + text_width, text_y, black)],
+                  min(console.deadline, time.monotonic()+2)))
+        check("the text screenshot has the framebuffer size",
+              ppm_pixels(TEXT_SCREENSHOT)[:3] == (True, width, height))
         check("slopgfx text restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")

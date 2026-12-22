@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#351 screenshot review (2026-12-22).** Centered PPM and text captures
+now wait for all sampled pixels in one frame. Local simulated QMP replays
+failed on the first frame before the change and passed on the third after it.
+The delayed-frame checks reject `any`, unconditional success and success
+on timeout. Guest verification is pending CI.
 
 **BMP screenshot (2026-12-19).** Two #357 QEMU runs captured only console
 colours after the serial image message. The BMP test now waits for all six
