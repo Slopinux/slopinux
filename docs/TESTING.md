@@ -1390,7 +1390,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   selection pixels, cut/paste, replacement and read-only rejection. Host
   tests cover editing at capacity, malformed UTF-8 and field packets.
   Check Counter focus borders and disabled-button skipping using Tab,
-  Space, Shift+Tab and Enter. G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
+  Space, Shift+Tab and Enter. Check that clicking Pause clears the Language
+  outline and a scripted pause/resume clears the dark Increment outline.
+  Host tests check all four edges on both Increment backgrounds.
+  G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
   clicks and read the committed label and value. Verify read-only denial
   for pause and increment. Run `slopui` against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test

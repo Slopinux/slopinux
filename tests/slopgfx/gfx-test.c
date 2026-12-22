@@ -1606,6 +1606,18 @@ static void test_apps(void)
           pixels[(pause.y+2)*CLIENT_W+pause.x+2] == pause.background &&
           pixels[(pause.y+pause.height-1)*CLIENT_W+pause.x+pause.width-1] == 0xffffff,
           "keyboard focus ring stays inside button bounds");
+    for (unsigned count = 0; count < 2; count++) {
+        struct ui_button inc = counter_button(INCREMENT, count, CLIENT_W);
+        ui_draw_button(&s, &inc);
+        ui_focus_ring(&s, &inc);
+        unsigned left = (inc.y+inc.height/2)*CLIENT_W+inc.x;
+        const uint32_t dark = 0x0b162b;
+        check(pixels[left] == dark && pixels[left+1] == dark &&
+              pixels[left+2] == inc.background && pixels[left+inc.width-1] == dark &&
+              pixels[inc.y*CLIENT_W+inc.x+4] == dark &&
+              pixels[(inc.y+inc.height-1)*CLIENT_W+inc.x+4] == dark,
+              count ? "dark Increment focus ring on green" : "dark Increment focus ring on blue");
+    }
     check(!strcmp(pause.id, resume.id) && strcmp(pause.label, resume.label) &&
           ui_hit(&pause, pause.x, pause.y) && !ui_hit(&pause, pause.x+pause.width, pause.y) &&
           !ui_hit(&disabled, disabled.x, disabled.y),

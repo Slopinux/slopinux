@@ -131,10 +131,12 @@ exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
 Left Alt-Tab changes windows. In Counter, **Tab** and **Shift+Tab** move
-the white outline between enabled buttons. **Space** or **Enter** presses
+the outline between enabled buttons. It uses the button's text colour:
+dark on **+ Increment**, white on the other buttons. **Space** or **Enter** presses
 the outlined button, defaulting to **+ Increment** when no outline is
 visible. Clicking in the client clears the outline. **Pause** disables
-increment until **Resume**. **Polski**
+increment until **Resume**. If **+ Increment** was selected, pausing
+clears its selection and resuming leaves it unselected. **Polski**
 and **English** switch the labels without changing the count or pause
 state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
 through six colours; the preview shows the selected RGB hex code.
