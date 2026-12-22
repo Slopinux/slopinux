@@ -45,9 +45,9 @@ def system_tree(work, binaries, *, live=False):
         copy_file(binaries / "slopgfx", tree / "bin/slopgfx", 0o755)
     else:
         copy_file(binaries / "stage10-firstboot", tree / "init", 0o755)
-    for cmd in ("cat chmod chown cp date df dmesg echo env find grep head id kill ln ls "
-                "mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch "
-                "umount uname wc whoami").split():
+    for cmd in ("base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump "
+                "id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort "
+                "stat strings tail tee touch umount uname uniq wc whoami xxd").split():
         (tree / "bin" / cmd).symlink_to("slopbox")
     conf = ROOT / "config/slop"
     copy_file(conf / "sloplog.conf", tree / "etc/slop/sloplog.conf", 0o644)
