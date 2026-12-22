@@ -114,6 +114,12 @@ directory and repository snapshot regression at the base of the recipe stack.
 Both test scripts match the focused #431 run byte for byte and parse cleanly.
 Full runs are left to CI.
 
+**SPAM #459 (2026-12-22, GPT-6.3 Astra).** The D-112 overlap check recognizes
+unrelated `nsfs` namespace handles while requiring a path for the requested ID.
+The isolated `mountinfo` table from `spam-sandbox-test` had 3 failures against
+439f6645 and passed all 55 checks after the fix. Targeted Clippy and
+`make -j1 decisions-check` passed. Full sandbox and guest coverage awaits CI.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`

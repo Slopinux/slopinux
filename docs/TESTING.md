@@ -2805,7 +2805,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   Pure-code tables (second review round): the mountinfo parser of the overlap check
   (`sandbox_mounts`: the proc(5) example line with `\040`, optional fields, twelve
   malformed lines refused, a path over 4,096 bytes, over 64 fields, one malformed line
-  refusing the whole text, a duplicate mount id, text over 1 MiB, `mnt_id` from
+  refusing the whole text, unrelated `nsfs` handles before and after a bind mount,
+  malformed and requested handles refused, a duplicate mount id, text over 1 MiB, `mnt_id` from
   fdinfo, the in-filesystem path of a directory below a bind of a subdirectory,
   `/aliasx` not below `/alias`, nesting both ways) and `sandbox::conclude`, which turns
   the init's reports and the wait result into the run's result (the script's status
