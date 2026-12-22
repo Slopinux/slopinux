@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include "slop_syscall.h"
 
@@ -36,6 +37,11 @@ int fstatat(int dirfd, const char *path, struct stat *buf, int flags)
 {
     return (int)at_result(slop_syscall4(SLOP_SYS_newfstatat, dirfd, (long)path,
                                        (long)buf, flags));
+}
+ssize_t fgetxattr(int fd, const char *name, void *value, size_t size)
+{
+    return (ssize_t)at_result(slop_syscall4(SLOP_SYS_fgetxattr, fd, (long)name,
+                                           (long)value, (long)size));
 }
 int unlinkat(int dirfd, const char *path, int flags)
 {

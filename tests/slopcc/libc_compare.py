@@ -160,13 +160,15 @@ DROPPED_REFS = {
 }
 # File-scope statics only in slopcc's object, with their (section kind, size) there:
 # `static const char *program` of the account tools (never written; GCC folds the pointer
-# into its uses) and passwd's `static int standard_fd_guard[3]` (written, never read; GCC
-# removes it), both builds; the RFC 5903 test keys of slopcrypto's EC test (`static const`
-# structures GCC reads at compile time and does not keep).
+# into its uses), passwd's `static int standard_fd_guard[3]` and slopbox's `stderr_guard`
+# (written, never read; GCC removes them), both builds; the RFC 5903 test keys of
+# slopcrypto's EC test (`static const` structures GCC reads at compile time and does
+# not keep).
 FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
                  ("slopuser/login.o", "program"): ("data", 8),
                  ("slopuser/passwd.o", "program"): ("data", 8),
                  ("slopuser/passwd.o", "standard_fd_guard"): ("data", 12),
+                 ("slopbox/main.o", "stderr_guard"): ("data", 4),
                  ("slopuser-test/main.o", "program"): ("data", 8),
                  ("passwd-test/passwd.o", "program"): ("data", 8),
                  ("passwd-test/passwd.o", "standard_fd_guard"): ("data", 12),
@@ -189,8 +191,10 @@ GCC_CALLS = {"sloplibc/src/netdb.o": {"memset"},
              "slopsh/main.o": {"memset"},
              "slopsh/parse.o": {"memset"},
              "slopsh/script.o": {"memset"},
+             "slopgfx/channel.o": {"memset"},
              "slopgfx/desktop.o": {"memset"},
              "slopgfx/peer.o": {"memset"},
+             "slopgfx/pty.o": {"memset"},
              "slopgfx/seat.o": {"memset"},
              "tests/slopgfx/lifecycle.o": {"memset"},
              "tests/slopinit/service-test.o": {"memcpy"}}

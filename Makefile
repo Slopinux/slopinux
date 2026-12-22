@@ -235,7 +235,7 @@ GETTY := $(BIN)/getty
 GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
 GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
-LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_OBJS := $(OBJ)/slopuser/login.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ)
 LOGIN_AUDIT := $(BUILD)/.audit-login
 LOGIN_SURVIVOR := $(BIN)/login-tty-survivor
 LOGIN_SURVIVOR_OBJ := $(OBJ)/tests/login/tty-survivor.o
@@ -357,7 +357,11 @@ SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
                 $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
                 $(OBJ)/slopbox/find.o $(OBJ)/slopbox/grep.o $(OBJ)/slopbox/sort.o \
                 $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o \
-                $(OBJ)/slopbox/module.o
+                $(OBJ)/slopbox/module.o $(OBJ)/slopbox/strings.o \
+                $(OBJ)/slopbox/xxd.o $(OBJ)/slopbox/hexdump.o \
+                $(OBJ)/slopbox/base64.o $(OBJ)/slopbox/tee.o \
+                $(OBJ)/slopbox/cut.o $(OBJ)/slopbox/seq.o \
+                $(OBJ)/slopbox/uniq.o
 SLOPBOX       := $(BIN)/slopbox
 SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
 SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test
@@ -374,24 +378,30 @@ SLOPBOX_FIND_RACE_INITRAMFS := $(BUILD)/slopbox-find-race-initramfs.cpio
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o \
                 $(OBJ)/slopgfx/surface.o $(OBJ)/slopgfx/demo.o $(OBJ)/slopgfx/terminal.o \
-                $(OBJ)/slopgfx/keys.o $(OBJ)/slopgfx/pty.o
+                $(OBJ)/slopgfx/keys.o $(OBJ)/slopgfx/pty.o $(OBJ)/slopgfx/panel.o \
+                $(OBJ)/slopgfx/terminal-font.o $(OBJ)/slopgfx/viewer.o \
+                $(OBJ)/slopgfx/png.o $(OBJ)/slopgfx/inflate.o $(OBJ)/slopgfx/widgets.o \
+                $(OBJ)/slopgfx/fields.o $(OBJ)/slopgfx/files.o $(OBJ)/slopgfx/pad.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/greeter.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ) \
                 $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
                 $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \
                 $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/client.o $(SLOPGFX_APPS) \
                 $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
-                $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
+                $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o \
+                $(OBJ)/slopgfx/bmp.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
+SLOPGFX_TEST_APPS := $(filter-out $(OBJ)/slopgfx/files.o,$(SLOPGFX_APPS)) $(OBJ)/tests/slopgfx/files-test.o
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
                     $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o $(OBJ)/slopgfx/kms.o \
                     $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
-                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(SLOPGFX_APPS)
+                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/bmp.o $(SLOPGFX_TEST_APPS)
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/automation.o $(OBJ)/ubsan/slopgfx/slopui.o $(OBJ)/ubsan/slopgfx/kms.o \
-                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_APPS)) \
+                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_TEST_APPS)) \
                            $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/desktop.o \
@@ -399,7 +409,7 @@ SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
-                           $(OBJ)/ubsan/slopgfx/image.o
+                           $(OBJ)/ubsan/slopgfx/image.o $(OBJ)/ubsan/slopgfx/bmp.o
 SLOPGFX_TEST_UBSAN := $(BIN)/slopgfx-test-ubsan
 SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
 SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
@@ -774,8 +784,9 @@ SLOPB_LINK_slopbox_guard_test = $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.
 SLOPB_LINK_slopbox_ps_race_test = $(SLOPBOX_PS_RACE_TEST_OBJ) $(OBJ)/slopbox/proc.o \
                                   $(OBJ)/slopbox/common.o $(SLOPB_SL)
 SLOPB_LINK_slopbox_find_race_test = $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPB_SL)
-SLOPB_LINK_slopgfx = $(SLOPGFX_OBJS) $(SLOPB_SL)
-SLOPB_LINK_slopgfx_test = $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
+SLOPB_LINK_slopgfx = $(SLOPGFX_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_slopgfx_test = $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) \
+                          $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
                           $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPB_SL)
 SLOPB_LINK_slopnet = $(SLOPNET_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopnet_parser_test = $(SLOPNET_PARSER_TEST_OBJS) $(SLOPB_USL)
@@ -814,8 +825,8 @@ SLOPB_LINK_ubsan_trap = $(UBSAN_TRAP_OBJ) $(SLOPB_USL)
 SLOPB_LINK_slopcrypto_test_ubsan = $(SLOPCRYPTO_TEST_UBSAN_OBJ) $(SLOPB_UCSL)
 SLOPB_LINK_ratelimit_test_ubsan = $(RATELIMIT_TEST_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_journal_fuzz_ubsan = $(JOURNAL_FUZZ_UBSAN_OBJ) $(JOURNAL_FUZZ_UBSAN_IMPL) $(SLOPB_USL)
-SLOPB_LINK_slopgfx_ubsan = $(SLOPGFX_UBSAN_OBJS) $(SLOPB_USL)
-SLOPB_LINK_slopgfx_test_ubsan = $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopgfx_ubsan = $(SLOPGFX_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_slopgfx_test_ubsan = $(SLOPGFX_TEST_UBSAN_OBJS) $(OBJ)/ubsan/slopuser/auth.o $(SLOPB_UCSL)
 SLOPB_LINK_slopsh_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopsh_fault_test_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPSH_UBSAN_FAULT_OBJ) $(SLOPB_USL)
 SLOPB_LINK_slopinit_ubsan = $(SLOPINIT_UBSAN_OBJS) $(SLOPB_USL)
@@ -1780,7 +1791,7 @@ slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDI
                         $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                         $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_AUDIT) \
                         $(PASSWD_TEST_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                        $(PASSWD_TEST_UBSAN_AUDIT)
+                        $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
@@ -1892,6 +1903,67 @@ $(STAGE6_CRASH_WRITER_AUDIT): $(STAGE6_CRASH_WRITER)
 	@echo "stage6-crash-writer: audited"
 
 stage6-crash-writer: $(STAGE6_CRASH_WRITER_AUDIT)
+
+# Stage 10: firmware boots both media. Keep the optional host tools out of all.
+STAGE10_TOOLS := firstboot install
+$(OBJ)/stage10/%.o: stage10/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+-include $(STAGE10_TOOLS:%=$(OBJ)/stage10/%.d)
+$(STAGE10_TOOLS:%=$(BIN)/stage10-%): $(BIN)/stage10-%: $(OBJ)/stage10/%.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	$(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+.PHONY: image iso stage10-tools stage10-test
+stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
+	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-firstboot.map $(BIN)/stage10-firstboot
+	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-install.map $(BIN)/stage10-install
+
+stage10-test: stage10-tools slopboot-pin-test
+	$(PYTHON) scripts/tests/stage10-layout.py
+	$(PYTHON) scripts/tests/live-mounts-test.py
+
+.PHONY: slopboot slopboot-pin-test
+slopboot-pin-test:
+	$(PYTHON) scripts/tests/slopboot-pin.py "$(BUILD)"
+
+slopboot:
+	@test -f slopboot/Makefile || { echo 'Run git submodule update --init -- slopboot' >&2; exit 1; }
+ifeq ($(origin ALLOW_UNPINNED_SLOPBOOT):$(ALLOW_UNPINNED_SLOPBOOT),command line:1)
+	@echo 'Warning: building SlopBoot without revision verification' >&2
+else
+	@test -e .git && test -e slopboot/.git && \
+	    pin=$$(git ls-tree --format='%(objectmode) %(objectname)' HEAD -- slopboot) && \
+	    actual=$$(git -C slopboot rev-parse --verify HEAD) && \
+	    test "$$pin" = "160000 $$actual" || { \
+	        echo 'SlopBoot revision mismatched or unverifiable. Run git submodule update --init -- slopboot' >&2; \
+	        exit 1; \
+	    }
+endif
+	$(MAKE) -C slopboot BUILD="$(abspath $(BUILD))/slopboot" check
+
+EFI_BOOT := $(BUILD)/slopboot/BOOTX64.EFI
+OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
+STAGE10_BUILD = $(PYTHON) scripts/stage10.py "$(BUILD)" "$(KERNEL)" "$(EFI_BOOT)"
+STAGE10_BASE := slopboot slopinit slopctl sloplogd sloplog slopbox slopsh getty login \
+                passwd slopuser slopnet slopfetch $(BUILD)/.audit-spam
+image: stage10-tools $(STAGE10_BASE)
+	$(STAGE10_BUILD) image
+
+iso: image
+	$(STAGE10_BUILD) iso
+
+.PHONY: live-iso run-test-live
+live-iso: $(STAGE10_BASE) slopgfx $(GPU_KMODS)/load-order
+	$(STAGE10_BUILD) live
+
+run-test-live: live-iso
+	$(PYTHON) scripts/tests/live-iso-test.py "$(BUILD)" "$(OVMF)"
+
+.PHONY: run-test-stage10
+run-test-stage10: iso
+	$(PYTHON) scripts/tests/stage10-test.py "$(BUILD)" "$(OVMF)"
 
 stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
@@ -2397,11 +2469,14 @@ $(OBJ)/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(OBJ)/slopgfx/greeter.o $(OBJ)/ubsan/slopgfx/greeter.o: CFLAGS += -Islopuser -Islopcrypto/include
+$(OBJ)/slopgfx/pty.o $(OBJ)/ubsan/slopgfx/pty.o: CFLAGS += -Islopuser
+
+$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_AUDIT): $(SLOPGFX)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx.log \
@@ -2413,13 +2488,13 @@ slopgfx: $(SLOPGFX_AUDIT)
 
 slopgfx-ubsan: $(SLOPGFX_UBSAN_AUDIT)
 
-$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
+$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) $(OBJ)/slopgfx/draw.o \
                  $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o \
                  $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
+	    $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
 	    $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
@@ -2432,6 +2507,8 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST)
+	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
 
 .PHONY: gfx-wayland-test gfx-x11-test
@@ -2456,7 +2533,8 @@ $(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(OBJ)/ubsan/slopuser/auth.o \
+                       $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
                        $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test-ubsan.log \
@@ -2464,6 +2542,8 @@ $(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
 
 slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
 	@$(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST_UBSAN)
 
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)
@@ -2687,7 +2767,7 @@ $(OBJ)/ubsan/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
@@ -3308,10 +3388,10 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                   scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
                   $(wildcard $(GFX_CONFIG)/available/*.conf) \
                   $(wildcard $(GFX_CONFIG)/enabled/*.conf) \
-                  $(shell find $(GFX_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+                  $(shell find $(GFX_OVERLAY) $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-gfx.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY=$(GFX_OVERLAY) \
+	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY="$(LOGIN_OVERLAY) $(GFX_OVERLAY)" \
 	    SLOPINIT_KMODS=$(GPU_KMODS) \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(GFX_CONFIG) $@ $(ROOTFS_GFX)
 
@@ -3557,7 +3637,7 @@ run-test-gfx: $(GFX_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(GFX_INITRAMFS)" \
-	    TIMEOUT="$(call qemu_timeout,120)" $(PYTHON) scripts/tests/gfx-test.py \
+	    TIMEOUT="$(call qemu_timeout,300)" $(PYTHON) scripts/tests/gfx-test.py \
 	    "$(MAKE_COMMAND)"
 
 # The make run-vga image: commands typed on tty1 through QMP answer on the serial
@@ -3792,6 +3872,10 @@ hostcaps-test:
 # Decision records: unique numbers and an index that matches the headings (D-122).
 decisions-check:
 	@$(PYTHON) scripts/check-decisions.py docs
+
+.PHONY: attribution-test
+attribution-test:
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/attribution-test.py
 
 decisions-check-test:
 	@$(PYTHON) scripts/tests/decisions-check-test.py
@@ -4853,7 +4937,7 @@ rust-linker-test: $(SLOPHELLO_AUDIT)
 stage6-journal-test:
 	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
 
-check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
+check: stage10-test stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
        libc-test-parallel libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
        run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test \
@@ -4870,7 +4954,7 @@ check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-m
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test httpfixture-test \
+       spam-http-initramfs spam-https-initramfs spam-http-repo-run spam-https-repo-run spam-config-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test decisions-check decisions-check-test attribution-test httpfixture-test \
        spam-sandbox-run spam-sandbox-initramfs spam-archive-run spam-build-run spam-build-initramfs \
        slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse slopcc-parse-fuzz \
        slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \

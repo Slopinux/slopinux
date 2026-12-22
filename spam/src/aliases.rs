@@ -178,7 +178,7 @@ pub fn target(link: &Link, state: &str) -> String {
 /// user scope, 0755 in the system scope); entries below it keep package modes.
 pub fn build(dir: &Fd, layout: &Layout, state: &str, policy: Policy, hook: Hook) -> Result<()> {
     for (alias, tree) in &layout.trees {
-        let root = dir.mkdir_mode(alias, policy.dir_mode())?;
+        let root = dir.mkdir_managed(alias, policy)?;
         store::build_tree(&root, &tree.files, state)?;
         hook("alias-tree-written")?;
     }
@@ -204,15 +204,8 @@ pub fn check_entry(dir: &Fd, alias: &str, link: &str, policy: Policy) -> Result<
 /// Open an exact alias directory: a real directory owned by the scope's owner
 /// with the scope's directory mode (0700 user, 0755 system).
 pub fn open_tree(dir: &Fd, alias: &str, policy: Policy) -> Result<Fd> {
-    let dirty = || Error::Dirty(format!("aliases/{}", alias));
-    let st = fs::lstat(dir, alias).map_err(|_| dirty())?;
-    if st.st_uid != policy.owner()
-        || st.st_mode & ffi::S_IFMT != ffi::S_IFDIR
-        || st.st_mode & 0o7777 != policy.dir_mode()
-    {
-        return Err(dirty());
-    }
-    dir.dir(alias)
+    dir.managed_dir(alias, false, policy)
+        .map_err(|_| Error::Dirty(format!("aliases/{}", alias)))
 }
 
 /// Report a dirty path inside the alias tree `alias` with its full path.

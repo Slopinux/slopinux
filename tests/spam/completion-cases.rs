@@ -29,7 +29,7 @@ fn sample(words: &str) -> Option<Vec<&'static str>> {
     let date_targets = "targets=2030-01-01T00:00:00Z";
     Some(match words {
         "install" => vec!["install", "./a.slpkg", "--key", "/k"],
-        "remove" | "info" | "files" | "verify" | "mark-explicit" | "mark-dependency" | "protect"
+        "remove" | "info" | "fetch-recipe" | "files" | "verify" | "mark-explicit" | "mark-dependency" | "protect"
         | "unprotect" | "deps" | "rdeps" | "graph" | "versions" | "current" | "pin" | "unpin" => {
             vec![static_word(words), "pkg"]
         }
@@ -300,6 +300,9 @@ fn positions(c: &mut Checks) {
     // Options.
     c.check(offered(&[], "--h") == list(&["--help"]), "completion: options before the command");
     c.check(offered(&["install"], "--w") == list(&["--with", "--with-optional"]), "completion: install options");
+    c.check(offered(&["install"], "--b") == list(&["--binary", "--build"]), "completion: install modes");
+    c.check(offered(&["install", "--build"], "--s") == list(&["--sign-key"]), "completion: sign local build");
+    c.check(offered(&["install", "--binary"], "--b").is_empty(), "completion: one install mode");
     c.check(offered(&["list"], "--e") == list(&["--explicit"]), "completion: list options");
     c.check(
         offered(&["repo", "remove"], "--") == list(&["--forget", "--json", "--root", "--system", "--user", "--verbose"]),
@@ -402,7 +405,7 @@ fn building(c: &mut Checks) {
     c.check(
         offered(&["build", "/r"], "--")
             == list(&[
-                "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--time-limit",
+                "--ca", "--install", "--json", "--no-cache", "--option", "--output", "--root", "--sign-key", "--time-limit",
                 "--user", "--verbose",
             ]),
         "completion: build options (no --system or --dry-run; --profile only with --install, which the parser requires)",
@@ -420,10 +423,10 @@ fn building(c: &mut Checks) {
         "completion: --install as --output's value does not offer --profile",
     );
     c.check(
-        offered(&["package", "/r"], "--") == list(&["--json", "--output", "--sign-key", "--verbose"]),
+        offered(&["package", "/r"], "--") == list(&["--json", "--output", "--recipe", "--sign-key", "--verbose"]),
         "completion: package options (no scope, root or profile)",
     );
-    for option in ["--sign-key", "--output", "--option", "--time-limit"] {
+    for option in ["--sign-key", "--ca", "--output", "--option", "--time-limit"] {
         c.check(
             offered(&["build", "/r", option], "") == list(&[]),
             &format!("completion: build {} takes a value", option),

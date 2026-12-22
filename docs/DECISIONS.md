@@ -212,8 +212,27 @@ one and mark the old one `Superseded by D-NNN`.
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
 | D-196 | Protect the passwd database transaction from caller signals | [slopuser](slopuser/DECISIONS.md) |
 | D-197 | `spam remove` and `upgrade` still-needed use install's claimed-name rule | [spam](spam/DECISIONS.md) |
+| D-198 | slopbox adds data and pipeline applets | [slopbox](slopbox/DECISIONS.md) |
+| D-199 | Dynamic desktop windows, taskbar and application menu | [slopgfx](slopgfx/DECISIONS.md) |
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
+| D-201 | Terminal UTF-8 output and bounded line reflow | [slopgfx](slopgfx/DECISIONS.md) |
+| D-202 | Terminal bitmaps and full-cell graphics | [slopgfx](slopgfx/DECISIONS.md) |
+| D-203 | Compose supported Latin accents in terminal output | [slopgfx](slopgfx/DECISIONS.md) |
+| D-204 | PPM image fitting and integer zoom | [slopgfx](slopgfx/DECISIONS.md) |
+| D-205 | Bounded BMP decoding and image alpha | [slopgfx](slopgfx/DECISIONS.md) |
+| D-206 | Supervised keyboard image viewer | [slopgfx](slopgfx/DECISIONS.md) |
+| D-207 | PNG with fixed-workspace DEFLATE | [slopgfx](slopgfx/DECISIONS.md) |
+| D-208 | Shared buttons and scriptable Counter toggles | [slopgfx](slopgfx/DECISIONS.md) |
+| D-209 | Client-local button focus | [slopgfx](slopgfx/DECISIONS.md) |
+| D-210 | Single-line text fields and atomic script snapshots | [slopgfx](slopgfx/DECISIONS.md) |
+| D-211 | Desktop text clipboard on physical shortcuts | [slopgfx](slopgfx/DECISIONS.md) |
+| D-212 | SlopFiles read-only navigation and scoped selectors | [slopgfx](slopgfx/DECISIONS.md) |
+| D-213 | SlopPad multiline notes and exclusive UTF-8 copies | [slopgfx](slopgfx/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
+| D-215 | Retained alpine desktop background | [slopgfx](slopgfx/DECISIONS.md) |
+| D-216 | Share local login verification across front ends | project (this file) |
+| D-217 | One-shot graphical login in the dedicated graphics image | project (this file) |
+| D-218 | Shared launcher and taskbar icons | [slopgfx](slopgfx/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
 | D-220 | Assembly macro separation across empty arguments | [slopcc](slopcc/DECISIONS.md) |
 | D-221 | Preserve aggregate values across operand evaluation | [slopcc](slopcc/DECISIONS.md) |
@@ -221,9 +240,183 @@ one and mark the old one `Superseded by D-NNN`.
 | D-223 | Separate trusted and untrusted journal retention rings | [sloplog](sloplog/DECISIONS.md) |
 | D-224 | Symlink-safe cp targets and descriptor-anchored rm recursion | [slopbox](slopbox/DECISIONS.md) |
 | D-225 | Non-blocking readiness peer processing in PID 1 | [slopinit](slopinit/DECISIONS.md) |
+| D-226 | Check model credits on incoming PR commits | project (this file) |
 | D-227 | Optional Rust process capture, linker limits and package inputs (#286) | project (this file) |
+| D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
+| D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
+| D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
+| D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
+| D-232 | Atomic publication of private SPAM exports | [spam](spam/DECISIONS.md) |
 
 ---
+
+## D-226 — Check model credits on incoming PR commits
+
+- **Date** 2026-12-21 (owner request).
+- **Problem** An audit of #441 found eight DeepSeek credits with an Anthropic
+  address and a merge missing its credit. Rewriting shared history would
+  change commit IDs and disrupt dependent branches.
+- **Choice** Check the Git trailer block on each commit reachable from the
+  PR head but absent from both the base and `origin/main`. This covers side
+  branches and local merges. GitHub’s temporary merge, commits already on the
+  base and main's own commits merged into a stacked PR are outside the range.
+  The check fails if `origin/main` is not available.
+  Run a separate read-only PR job. A push to main can include a GitHub-generated
+  merge without agent metadata, so this check runs at review time.
+- **Merges** (2026-12-22, review of #442) GitHub's merge button leaves an
+  uncredited merge in a stacked PR's parent, which nobody may rewrite. A merge
+  with no co-author trailer passes only if it has two parents and its tree
+  equals the result of a conflict-free `git merge-tree --write-tree P1 P2`, so
+  it contains no work of its own. Git repeats the merge in an empty repository
+  that borrows the objects; local configuration and `.gitattributes` cannot
+  settle a conflict there. Conflicts, octopus merges, unrelated histories and
+  Git errors (`--write-tree` needs Git 2.38) all still require a credit. A
+  trailer that is present is always checked. Author, committer and message are
+  not evidence because anyone can set them.
+- **Remedy** A pushed commit that fails stays as it is. Put the work on a new
+  branch with credited commits and open a replacement PR, or the owner accepts
+  the failure explicitly on the PR.
+- **Alternatives** Checking only the tip misses earlier mistakes. Checking
+  all ancestors would make unrelated changes fail for historic credits.
+- **Limits** Match the model names and addresses in AGENTS.md §6. This checks
+  consistency only. A trailer cannot authenticate an author or prove model use.
+
+## D-217 — One-shot graphical login in the dedicated graphics image
+
+- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image.
+- **Scope:** `slopgfx login` starts from the root serial development shell.
+  The normal demo desktop still runs as 65534. Reuse the Stage 6 login
+  overlay in this image only; its public test passwords and open serial
+  shell make it unsuitable as a machine access boundary.
+- **Threats:** avoid credentials in application messages, clipboard, script
+  selectors, arguments and environment. The VT supervisor retains ownership
+  of tty1. After the keyboard grab, the renderer forks a dedicated root
+  prompt before starting clients. Its only inputs are fixed evdev events
+  and local trusted account files. A separate bounded ASCII buffer holds
+  each field. Paint password markers only. Abort on overflow, dropped
+  events or device loss. Use D-216, journal rejection and delay retries.
+- **Handoff:** require a clean prompt exit and exact UID/GID record on an
+  inherited private pipe. Reject root UID or GID, the demo UID and shells
+  other than `/bin/slopsh`. Clear supplementary groups and drop and verify
+  IDs before any client starts. The prompt's shadow memory dies with it.
+  No new setuid file, login script grant, listener or automatic boot service.
+  The first client opens a terminal in the user's home. This is not a
+  persistent login manager or session-wide process cleanup facility.
+- **Review #376:** the prompt polls the supervisor pipe alongside the
+  keyboard and renderer channel. Before restoring text the supervisor
+  waits for the renderer and for EOF from the login processes. Drain
+  queued mouse and keyboard events before starting clients. Authenticated
+  terminals use the D-093 login PATH and `TERM=slopterm`. Keep
+  `PR_SET_NO_NEW_PRIVS` on clients and descendants: setuid `passwd`
+  cannot gain root in this terminal. Pass `NULL` to `login_verify` so
+  mandatory password changes deny desktop access until completed via
+  console login. The verifier still wipes the entire password buffer.
+
+---
+
+## D-216 — Share local login verification across front ends
+
+- **Date:** 2026-12-19 · **Status:** implemented for console login;
+  graphical input and session launch remain future work.
+- **Problem:** a second local login front end must apply the same trusted
+  database, lock, expiry, failure logging and password lifetime rules.
+- **Choice:** extract the console verifier into `slopuser/login-policy.c`.
+  `login_verify` enables trusted reads, checks the account, wipes the entire
+  supplied password buffer and records failures before returning a boolean.
+  The console also receives the password-change flag from `auth_aging`;
+  when set, it may only drop privileges and execute `/bin/passwd`.
+  Callers without this flow pass `NULL` and verification rejects accounts
+  requiring a change.
+  The caller shows a generic error, then calls `login_failure_delay` before
+  retrying. Keep the existing single-threaded passwd storage lifetime.
+  Input, privilege drop and session launch belong to each front end.
+- **Why:** sharing this code avoids a second password checker and keeps
+  credential handling out of the desktop scripting interface. This change
+  adds no privileged executable and no authentication IPC.
+
+---
+
+## D-231 — Select graphical or text Live sessions in SlopBoot
+
+- **Date:** 2026-12-21 · **Status:** implemented on owner request.
+- **Goal:** one Live ISO offering either a local desktop or the tty1 shell.
+- **Choice:** mode `L` in SlopBoot uses one initramfs for both paths and
+  appends `slop.live=graphical` (G) or `slop.live=text` (T, Enter, V or
+  eight seconds without a key). Text is the default for machines without
+  compatible graphics or input. Modes `0` and `1` keep their existing boot
+  behaviour. Use the existing graphics module selection and desktop.
+- **Access and recovery:** only graphical startup loads GPU/input modules
+  and mounts devpts. The terminal runs as uid 65534. Esc, closing the
+  desktop or a setup error returns to the existing passwordless Live root
+  console. A marker under `/run` prevents restart loops. This is a private
+  Live session, with no login boundary between the desktop and local root.
+- **Review #453 (2026-12-22):** `desktop --live terminal` shares forty
+  100 ms waits across keyboard and mouse discovery for asynchronous USB
+  probes. F2 exits like Esc because Live has no shell on tty2. Ordinary
+  desktop sessions retain their immediate probe and tty2 switch.
+
+## D-230 — Build standalone SlopBoot for all Stage 10 media
+
+- **Date:** 2026-12-21 · **Status:** implemented on owner request. Supersedes
+  the bootloader choice in D-228, including its use in D-229.
+- **Goal:** maintain our own UEFI loader separately and build it with the
+  distribution without relying on a host bootloader binary.
+- **Choice:** pin `Slopinux/slopboot` as a Git submodule. A fresh checkout
+  needs an explicit submodule update for media builds. No network fetches
+  happen in Make. As of the 2026-12-22 review, compare the committed gitlink
+  with the loader's HEAD before invoking its build. A missing or unverifiable
+  revision fails closed, including in archives. Only the explicit Make
+  argument `ALLOW_UNPINNED_SLOPBOOT=1` accepts that compatibility risk;
+  inheriting it from the environment could affect unrelated builds.
+  The loader uses the firmware filesystem, image services,
+  optional GOP logo and Linux EFI stub. All media use the same executable
+  and a bounded three-line configuration on the ESP. The root disk boots
+  without an initramfs. Both ISO variants use a `LoadFile2` provider.
+- **Boundary:** Clang and LLD emit PE32+ for firmware, checked for machine,
+  subsystem, entry point, imports, section permissions and relocations.
+  The existing userspace ELF audit remains unchanged. This unsigned loader
+  assumes trusted media. Real hardware and Secure Boot remain unverified.
+
+## D-229 — One RAM-only Live image for UEFI optical and USB boot
+
+- **Date:** 2026-12-21 · **Status:** proposed for review.
+- **Goal:** try Slopinux from removable media without running the installer.
+- **Choice:** share the D-228 FAT32 ESP between El Torito and GPT using
+  xorriso's `-efi-boot-part --efi-boot-image`. OVMF failed to boot the
+  optical image with an ESP appended outside the ISO volume. The kernel
+  unpacks the full system from gzip cpio into RAM, so no storage driver or
+  root-device discovery is required after firmware loads the files.
+- **Boundary:** the VGA shell service grants local root on tty1 for a
+  private session. No installer, first-boot setup, disk mounts or network
+  services are enabled. Root can manually change physical disks. Never
+  use this image as an unattended login system.
+
+## D-228 — Stage 10 UEFI media and blank-disk installation
+
+- **Date:** 2026-12-21 · **Status:** proposed for review.
+  The bootloader choice is superseded by D-230.
+- **Problem:** boot a persistent installation without QEMU supplying the kernel
+  and without exposing the Stage 6 test credentials.
+- **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI
+  stub. Use the existing systemd-boot EFI executable solely as a bootloader
+  (AGENTS §3); no systemd code enters userspace. This avoids implementing a
+  firmware loader or needing privileged host mounts. Both media use a FAT32
+  ESP. A DOS partition table gives the disk an ESP at 1 MiB and a journaled
+  ext4 root at 65 MiB. The ISO uses El Torito and a gzip initramfs containing
+  the complete disk image, trading RAM for a small installer with no partition
+  editor, optical driver or filesystem formatter in userspace.
+- **Safety:** the installer runs as PID 1 to mount devtmpfs and write the raw
+  device. It holds an exclusive descriptor, accepts only the fixed geometry,
+  checks every byte for zero, requires an exact console confirmation, syncs,
+  invalidates the guest block cache with checked `BLKFLSBUF`, then reads
+  back and compares the written image. This verifies the virtio view;
+  host and device caches can still serve reads. An interrupted write may require a new
+  blank disk. Never attach a host device. Use trusted media and a private
+  console: whoever completes first boot sets the passwords. Root starts
+  locked; the first-boot process uses slopuser and passwd, then replaces
+  `/init` atomically with slopinit before starting services. No installation
+  command or test accounts remain. Secure Boot and physical disks are out
+  of scope for this QEMU milestone.
 
 ## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 
@@ -349,6 +542,11 @@ one and mark the old one `Superseded by D-NNN`.
   plus an immediate compositor snapshot is simpler than retaining two shared
   slots for this fixed-size, event-driven first profile. The extra copy is
   bounded at 259168 bytes per commit. See ARCHITECTURE.md for the state machine.
+- **Input limit (2026-12-22, #455):** keep the first 16 pending events and
+  discard arrivals while the queue is full. A burst during a slow frame
+  can lose keystrokes, but it cannot destroy unsaved client state. This
+  keeps memory bounded without blocking other clients or changing the wire
+  protocol. Transport and protocol errors still disconnect the peer.
 - **Limits:** no public endpoint, client discovery or stable binary ABI. The
   renderer launches trusted in-tree clients after dropping credentials. They
   have no inherited device handles or framebuffer mappings after exec, but share

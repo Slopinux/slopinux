@@ -28,7 +28,7 @@ and documentation.
 users, console login and a persistent journal).** Stage 9 (networking) is implemented and tested. sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
-`long double`. `make` builds sloplibc, slophello, slopfetch, slopinit, `slopctl`, the journal
+`long double`. `make` builds sloplibc, [slophello](https://github.com/Slopinux/slophello), slopfetch, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
 QEMU and opens the slopsh prompt on the serial console; `make run-vga` shows the
 kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
@@ -41,6 +41,9 @@ picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
 framebuffer demo in a resizable window. Run `slopgfx desktop terminal` for
 an [interactive slopsh window](docs/slopgfx/README.md#terminal) or
 `slopgfx desktop terminal terminal` for two independent sessions.
+The [development login](docs/slopgfx/README.md#graphical-login) uses
+public test accounts. Graphical clients use `no_new_privs`; change
+passwords with `passwd` from a console login.
 The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
 tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
 the lower-right corner to resize and use left Alt-F10 to maximise or restore.
@@ -61,8 +64,9 @@ slopbox/slopsh, two users and a per-user service; `make run-test-stage6-system` 
 that a user and a journal record created in boot 1 survive into boot 2.
 `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
-uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep`) in one audited
-multi-call binary. [slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
+uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep
+strings xxd hexdump base64 tee cut seq uniq`) in one audited multi-call binary.
+[slopsh](docs/slopsh/README.md) runs scripts, text pipelines and ordered
 redirections, with job control and an editor with history and completion.
 [slopnet](docs/slopnet/README.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
@@ -148,15 +152,110 @@ starts a root shell on the console without a login, `slopuser check` names each 
 as `FILE:LINE`, and `exit` continues the normal boot after the repair. The procedure and
 its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9.
 
+### Stage 10: SlopBoot
+
+The disk, installer and Live ISO use [SlopBoot](https://github.com/Slopinux/slopboot),
+our freestanding x86-64 UEFI bootloader. Initialize its pinned submodule
+before building media, including after switching to a different revision:
+
+```sh
+git submodule update --init -- slopboot
+make slopboot
+```
+
+`make slopboot`, `image`, `iso` and `live-iso` require the loader's `HEAD`
+to match the gitlink in the parent commit. This does not check uncommitted
+edits. Missing Git metadata (including a source archive) fails the check.
+For a trusted source export with the loader included, or a deliberate local
+experiment, use e.g. `make live-iso ALLOW_UNPINNED_SLOPBOOT=1`. Only a
+command-line assignment enables this exception. Check compatibility with
+`slopboot.conf` yourself in that case.
+
+The media targets build and audit `build/slopboot/BOOTX64.EFI` automatically
+using Clang and `lld-link`. The disk and installer start after two seconds.
+Press Enter for immediate boot, V for verbose kernel output, or Esc to
+return to firmware. Use trusted media with Secure Boot off; the configuration
+and initramfs are unsigned. The `make run` development path boots directly.
+
+### Stage 10: Slopinux Live
+
+`make live-iso KERNEL=/path/to/vmlinuz` builds `build/slopinux-live.iso`.
+The same file boots as an optical disc or as a raw USB image. The build
+needs the selected kernel's matching module tree for graphics and input.
+Choose a session at the SlopBoot menu:
+
+| Key | Session |
+|---|---|
+| **G** | Slopgfx desktop with a slopsh terminal (uid 65534). Esc or F2 closes the desktop and returns to the root console on tty1. |
+| **T**, **Enter**, or wait 8 seconds | Text console on tty1. |
+| **V** | Text console with verbose kernel messages. |
+
+Both modes allow local **root access without a password**. Use a private
+machine. The desktop needs a keyboard, a relative mouse and a 32-bit XRGB
+framebuffer. Live waits up to four seconds for input devices. If setup
+fails, Slopinux continues in text mode. After connecting a missing device,
+run `slopgfx desktop --live terminal` on tty1 to try again. Use
+`slopctl poweroff` at the root console to shut down.
+The session lives in RAM and has no installer or automatic disk mounts.
+Manual writes to devices can still destroy data. Networking is not configured.
+Try `slopfetch` and `ls /bin`.
+
+```sh
+qemu-system-x86_64 -m 1024 -bios /usr/share/edk2/x64/OVMF.4m.fd \
+    -nic none -cdrom build/slopinux-live.iso
+```
+
+For an experimental hardware boot, use x86-64 UEFI with Secure Boot off.
+Write the ISO in **raw/DD mode** to a spare USB stick. This erases the
+selected device; verify its identity first. Extracting the ISO files misses
+the EFI partition. Select the UEFI USB entry in the one-time boot menu.
+Only QEMU/OVMF has been tested. The kernel needs built-in EFI stub, gzip
+initramfs, devtmpfs, VT, framebuffer console and keyboard drivers (including
+xHCI and USB HID for USB keyboards). Legacy BIOS is unsupported.
+
+### Stage 10: install in a disposable UEFI VM
+
+Use a private serial console. The first person at the keyboard sets both
+passwords. This experimental build targets x86-64 QEMU with OVMF, Secure
+Boot off and one 512-byte-sector virtio disk. **Never pass a host device.**
+The kernel must have EFI stub, DOS partitions, virtio PCI/block, ext4,
+serial console, devtmpfs automount and gzip initramfs support built in.
+See [dependencies](docs/DEPENDENCIES.md) for the extra media tools.
+
+```sh
+make iso KERNEL=/path/to/vmlinuz
+# Use a fresh directory; keep the installed disk separate from generated images.
+vm=$(mktemp -d build/vm.XXXXXXXX) || exit 1
+truncate -s 321M "$vm/disk.img"
+boot() {
+    qemu-system-x86_64 -m 1536 -bios /usr/share/edk2/x64/OVMF.4m.fd \
+        -display none -serial stdio -monitor none -nic none \
+        -drive "file=$vm/disk.img,format=raw,if=virtio" "$@"
+}
+boot -cdrom build/slopinux.iso -boot order=d,strict=on
+# After verification and poweroff:
+boot
+```
+
+Type `INSTALL vda` at the installer prompt. Any other answer cancels.
+On the first disk boot choose a lowercase username, then set the user and
+root passwords. If password confirmation fails, boot again to resume.
+Log in and use `slopctl poweroff` as root to shut down. Back up the VM
+before `make clean`, which removes `build/`. `make image` builds just the pristine disk;
+`make iso` regenerates both outputs. To skip the installer, copy
+`build/slopinux.img` to the fresh VM directory as `disk.img` and run `boot`.
+`make run-test-stage10` automates installation and persistence testing.
+
 ## Components
 
 | Component | Role |
 |---|---|
+| slopboot | Standalone UEFI bootloader, pinned submodule for Stage 10 |
 | sloplibc | Original C library and syscall layer |
-| slopfetch | System-information tool with an original slop-bowl logo; installable through SPAM |
+| slopfetch | System-information tool with an original slop-bowl logo; see [package availability](docs/slopfetch/README.md#package-availability) |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
-| slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
+| slopbox | Multi-call core utilities (filesystem, text/data, system, process, disk and kernel-log commands) |
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
 | spam | SPAM (Slop PAckage Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |

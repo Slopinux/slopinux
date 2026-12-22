@@ -620,6 +620,14 @@ decision file; the rules and the index of all decisions are in
      yet"); the next mirror is tried.
   5. Redirects may go to **any host and port**, including loopback and private
      addresses (trust comes from signatures; docs/spam/README.md states it for the integration).
+     **Superseded for repository downloads** (owner, 2026-12-16,
+     [#216](https://github.com/Slopinux/slopinux/issues/216), also amends D-118
+     and D-120): allow only the origin of this repository and its configured
+     mirrors. Check scheme, host and port before resolving each hop; a refusal
+     fails that mirror only. Configure CDNs as mirrors. For cross-scheme
+     redirects (#426), reject an unconfigured HTTPS origin before checking
+     trust anchors. Keep the specific downgrade refusal for HTTPS to HTTP;
+     only another configured HTTPS server may supply the file.
   6. Name lookup is **synchronous** for now (sloplibc has no asynchronous
      resolver); it pauses the other transfers for at most the time it may use.
   7. After a **cut connection**, the next mirror **continues from the bytes already
@@ -1244,7 +1252,19 @@ decision file; the rules and the index of all decisions are in
     `CAP_SYS_CHROOT` in a nested user namespace.
   - A setuid helper (as `newuidmap` does) to map more IDs or drop supplementary groups.
     Rejected: `spam` is never setuid (D-064).
-  - seccomp filters. Not used: they need a BPF program generator; the namespace,
+  - **D-112 follow-up (2026-12-21):** require a classic BPF filter in the
+    script child after no_new_privs and before exec. A short static denylist
+    keeps the shell and toolchain usable. Reject compat and x32 calls before
+    matching native numbers, inspect clone flags and reject opaque clone3
+    with ENOSYS. The supervisor needs no filter. Test with unshare(0), allowed
+    by the kernel without capabilities, to distinguish filter and namespace
+    effects. Review the list when adding architectures or kernel interfaces.
+    Review #437 (2026-12-22): include `open_tree_attr` (467) alongside
+    `open_tree` and `mount_setattr`, since it combines their operations.
+    Deny `fchroot` (472) for the same reason as its path-based counterpart `chroot`.
+    Check the independent namespace limit directly inside the sandbox:
+    seccomp rejects `unshare` before Linux consults that limit.
+  - Original alternative: seccomp filters. Not used initially: the namespace,
     capability and mount barriers below are enough for the stated threats, and a
     nested user namespace is blocked by the per-namespace limit instead.
   - Unprivileged user namespace + `pivot_root` into a fresh tmpfs, the old root
@@ -1872,6 +1892,13 @@ writers: Python's `tarfile` (ustar, GNU, pax; gzip from Python's `gzip`) and
 
 ## D-133 — Recipes, `spam build` and `spam package` (Stage 8 #11 part 3)
 
+**HTTPS sources (2026-12-20, proposed option a below, awaiting owner review).**
+The caller supplies `build --ca FILE` for HTTPS recipes, including cached builds.
+Reuse the trusted PEM reader and TLS client. A recipe cannot supply its own
+trust anchors. Keep repository CA settings separate. With this option restrict
+each source to same-origin redirects, including HTTP sources in mixed recipes.
+The SHA-256 check still precedes extraction. No change to HTTP-only recipes.
+
 - **Date:** 2026-12-12 · **Status:** implemented on `stage8-11c-build` (stacked on
   `stage8-11b-archives`). The owners' answers below are decided; every item marked
   **agent's choice** is the implementing agent's most conservative reading,
@@ -2198,6 +2225,8 @@ awaiting the owners); `--time-limit` still covers the script only. B9 and B10: i
 temporary file a killed build leaves stays, and no command reports it. B10's
 "#12's `clean` should remove both kinds" is listed with its alternatives, not decided,
 so it is not built. Host case `management()` in `spam-build-test.py`.
+**Superseded for cached files by D-138 question 6:** cleanup now includes
+cached packages and interrupted cache writes. Work directories remain.
 
 ## D-114 — SPAM repository commands and install by name from signed local repositories
 
@@ -2644,6 +2673,19 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
 
 ## D-116 — Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate`
 
+- **Private modes amendment (owner, 2026-12-16, [#216](https://github.com/Slopinux/slopinux/issues/216)):**
+  publisher and build signing keys must be exactly 0600 or 0400, managed
+  private directories 0700. Reject special bits and extended access ACLs,
+  even with an empty mask. Query `system.posix_acl_access` via `fgetxattr`
+  on the open fd; only ENODATA and EOPNOTSUPP permit mode-only checks.
+  Review #427 (2026-12-21): apply the same check to exclusive creation
+  and reopening of managed directories. `fchmod` can mask inherited entries
+  without removing them. Remove a rejected empty directory before returning
+  so retries do not encounter a damaged generation, profile or store object.
+  Review #427 (2026-12-22): apply that cleanup to newly created state
+  path components too. Before creating `.lock`, check the directory's
+  default ACL for extended entries. Keep checking the opened lock and
+  never unlink it: another process may already hold that inode.
 - **Date:** 2026-12-07. **Status:** the owner answered the three questions of Stage 8
   #9 part 3 on 2026-12-07 (decisions 1–3 below, relayed by the project member who
   forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on
@@ -2799,13 +2841,19 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
   `archive-written` (per archive), `pending-written` (or `pending-signed` per
   changed pending file), `targets-written`, `snapshot-written`, `timestamp-written`,
   `root-written`, `pending-retired`, `pending-removed`.
-- **Locking:** `DIR/.lock` (0644) with `flock(LOCK_EX|LOCK_NB)` for the whole command;
+- **Locking and ownership amendment (owner, 2026-12-16, [#216](https://github.com/Slopinux/slopinux/issues/216)):**
+  replace the file lock and permissive ownership rules below. A replaceable
+  child cannot serialize publishers. Lock the opened `O_DIRECTORY | O_NOFOLLOW`
+  directory itself with `flock(LOCK_EX|LOCK_NB)` before cleanup. Refuse `/`,
+  a different owner (even for root), and group or other write access. Upgrade
+  all writers together: the old and new locks are independent.
+- **Original locking (superseded):** `DIR/.lock` (0644) with `flock(LOCK_EX|LOCK_NB)` for the whole command;
   a second publisher command fails `busy`. The kernel drops the lock when the process
   ends, also on SIGKILL, so the file is never a stale lock. Clients take no lock.
 - **Modes:** repository directories 0755, files 0644 (readable by a web server and
   other users), set explicitly whatever the umask; key files 0600, public key files
-  0644. The repository directory needs no particular owner (trust is in signatures);
-  it may be writable by others, which can only make commands refuse.
+  0644. The original permission to publish into shared or foreign-owned directories
+  is superseded by #216.
 - **Packages:** `publish` reads each archive (bounded, no-follow final component,
   single link), verifies it with the existing package reader against the given
   `--publisher-key`s (1–8), and derives its targets entry from the verified archive
@@ -3375,10 +3423,9 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
 - **Date:** 2026-12-12 · **Status:** implemented on `stage8-11d-build-deps` (stacked on
   `stage8-11c-build`, with `stage8-10b-http-repos` merged in). The owners' answers
   below are decided; every item marked **agent's choice** is the implementing
-  agent's most conservative reading, **awaiting the owners**. **Unfinished:** `spam
-  install --build NAME` and `spam install NAME --build` / `--binary` are not built:
-  how a repository carries a recipe is the owners' question at the end of this
-  entry. The sandbox's seccomp filter (D-112) stays unfinished.
+  agent's most conservative reading, **awaiting the owners**. The proposal
+  for paired repository recipes is at the end of this entry. The sandbox's
+  seccomp filter (D-112) stays unfinished.
 - **Problem:** D-133 refused every recipe that declares build dependencies and left an
   empty build-dependency field in the cache key, because resolving them needs
   repositories (#9, #10). With repositories in place, a recipe's `[dependencies]
@@ -3615,8 +3662,69 @@ format is D-133's and was not extended in a merge). Owners' question: add
    the reuse error names the object, package and recovery.)**
 4. *Should each `/deps/NAME/bin` be put on `PATH`?* (C4.)
 
-**Owners' question: how does a repository carry a recipe?** (`spam install --build
-NAME`, `install NAME --build` / `--binary`; not built.) Today's clients (D-091)
+**Implementation proposal (2026-12-20, awaiting owner review):** implement
+option (a) below for signed metadata and discovery first. `recipe_format: 1`
+distinguishes strictly checked entries from the old opaque placeholders.
+Use one architecture per recipe, matching the local recipe parser, and
+content-addressed relative paths. No change to the binary target schema,
+trust roles or snapshot format. See README.md, “Recipe references”.
+
+**Archive proposal (2026-12-20, stacked on #429).** `package --recipe`
+creates a deterministic `.slrecipe` using the existing Ed25519 and SHA-256
+implementations with a separate signing domain. Use the checked manifest
+as the sole file list, with length-prefixed raw frames. This avoids
+conflicting paths and a second decompressor; embedded source tarballs
+remain intact. The trade-off is a 128 MiB total limit including local
+sources. The verifier has no filesystem or network access. No change to
+the `.slpkg` reader. Archive creation is independent of repository publication.
+
+**Publisher proposal (2026-12-20, stacked on #431).** Accept paired recipes
+in the existing `repo publish` transaction, including for previously
+published binaries. Require a matching binary until independent recipe
+withdrawal has its own policy. Keep one signer per archive. Recheck new
+recipe bytes against pending targets on resume. Existing references are
+immutable except that removing a binary version also removes its recipes.
+Keep recipe bytes on disk: D-130 removal records cover binary digests only.
+This does not assert that a binary was built from its paired recipe.
+
+**D-130/D-139 cleanup proposal (2026-12-21).** Leave the format and the
+withdrawal transaction unchanged. Only explicit `repo clean` may delete a
+recipe. Require a previous targets version verified under the current
+repository name and targets keys, pairing that recipe with the exact
+binary in a current signed removal record. Recheck live references,
+file type, link count, digest and identity. Missing history or rotated
+keys can leave extra files. Accept the cost of scanning signed history
+to avoid breaking older readers with new removal fields.
+
+**Client proposal (2026-12-20).** `fetch-recipe NAME[@VERSION]` uses
+repository `info` selection on a verified snapshot and archive downloads on
+the configured repository transport. Never search another version or
+repository for a missing recipe. Verify the archive before writing a
+new file exclusively. This gives users a way to obtain the signed bytes
+independently of running any build. The command does not populate the
+binary cache or change repository state.
+
+**#433 review (2026-12-22).** Use one download job for all archive URLs
+with signed length and digest. The primary-down stop (170.b) remains
+specific to metadata. Use `O_TMPFILE` in the output directory and
+`linkat` through `/proc/self/fd` after file sync. This pins the verified
+inode even in shared directories, needs no cleanup after SIGKILL and
+cannot replace a racing destination. Fail closed on unsupported filesystems.
+
+**Named builds (2026-12-20, owner request, proposed CLI details).** A bare
+name always selects repository metadata. Require `./name` for a local
+directory of that name, so a working directory cannot supply an unexpected
+script. Retain the D-112 caller-supplied signing key. Build under the same
+sandbox and cache rules as local recipes. `install --build` uses private
+temporary output by default, checks the built archive digest again at
+installation, and resolves runtime dependencies through the usual repository
+planner. `install --binary` excludes installed copies only from root
+selection, allowing replacement of a local build of the same version.
+Neither explicit mode silently changes to the other. Restrict every
+source in a named build to same-origin redirects, including HTTP.
+
+**Original owners' question: how does a repository carry a recipe?** (`spam install --build
+NAME`, `install NAME --build` / `--binary`.) Earlier clients (D-091)
 read only targets entries of kind `package`, skip entries of any other kind (the
 kind `recipe` is reserved for this), and refuse the whole targets file if a
 `package` entry has a field they do not know; the snapshot has exactly one member,
@@ -4646,8 +4754,8 @@ raised, its exit status and its class are unchanged. Host case
   stack (#124 and the PRs based on it, D-114) adds `STATE/cache/<SHA-256>.slpkg`
   and names `spam cache clean` as #12's; the command belongs after that merges.
   **Since:** built by #12 part 7 (D-138), together with this part on the combined
-  branch `stage8-12-management` (2026-12-12); its build-cache part is unfinished
-  (D-138).
+  branch `stage8-12-management` (2026-12-12); private build caches were added
+  to cleanup in #438 (D-138 question 6).
 - **Limits:**
   - `clean` lists `generations/` with the shared directory reader, which reads at
     most 32,768 entries (`Fd::children`, unchanged). Above that, earlier states and
@@ -6087,8 +6195,8 @@ raised, its exit status and its class are unchanged. Host case
   and build caches only is the owners' (answer 5 of 2026-12-06, relayed by the project
   member who forwards the owners' decisions). Everything else in this entry is **the
   agent's choice, awaiting the owners**, each taken as the most conservative reading
-  (refuse more, remove less, add no new concept). **Removing build caches is
-  unfinished** (below).
+  (refuse more, remove less, add no new concept). **Exception:** the owners
+  accepted the build-cache directory lock in #438 (question 6 below).
 - **Problem:** an install keeps every archive it fetched in `STATE/cache/` (D-114) and
   nothing removes them; the cache only grows.
 - **What a scope caches on this base** (found in the code): only `STATE/cache/`, with
@@ -6179,7 +6287,7 @@ raised, its exit status and its class are unchanged. Host case
   rename before removing it (a state is a tree) while `cache clean` removes single
   files with one `unlinkat` each; `clean` keeps a number of states (3 before the
   current), `cache clean` keeps nothing.
-- **Build caches: unfinished.** When this was written this base had no build cache;
+- **Historical proposal, superseded by question 6 below.** When this was written this base had no build cache;
   Stage 8 #11 part 3 (`stage8-11c-build`, then unmerged, being written by another
   agent) added one, now merged (`stage8-11-12-spam`, see "Combined with item 11"
   below): `STATE/build-cache/KEY.slpkg` and the `STATE/build/` work area exist, and
@@ -6223,10 +6331,8 @@ raised, its exit status and its class are unchanged. Host case
   `.lock`; corrected. (5) The refused preview of the system scope is listed above
   with its alternative, and the 32,768-entry refusal now says which directory, the
   limit, that nothing was removed and what to do (the shared reader is unchanged).
-- **Combined with item 11 (`stage8-11-12-spam`, 2026-12-12):** the build cache
-  (`STATE/build-cache/`) and the build area (`STATE/build/`) now exist; `cache
-  clean` still leaves them (question 6 below, the lock, is open, so removing build
-  caches stays unfinished) and removes the build dependencies' archives in
+- **Combined with item 11 (`stage8-11-12-spam`, 2026-12-12; superseded by #438):**
+  `cache clean` originally left both the build cache and work area and removed the build dependencies' archives in
   `STATE/cache/` like any cached archive. Host case `management()` in
   `spam-build-test.py`.
 - **Questions for the owners:** (1) May an ordinary user preview the system scope's
@@ -6237,8 +6343,16 @@ raised, its exit status and its class are unchanged. Host case
   only lower case? (4) What should happen to a cache above 32,768 entries, which
   neither `cache clean` nor `spam check` can read today? (5) Should `cache clean`
   offer to keep the archives of installed packages, since the cache may hold the
-  only copy of an archive that a repository no longer serves? (6) For build caches:
-  the scope lock for a whole build, or the separate build lock proposed above?
+  only copy of an archive that a repository no longer serves?
+
+- **Question 6 decided by the owner (2026-12-21, #438):** use an exclusive
+  `flock` on `STATE/build-cache/` itself. Builds wait at lookup and publication
+  so contention cannot discard a finished package. Release before running a
+  script or installing. Cleaning takes the scope lock first, then tries the
+  directory lock without waiting (`busy` before any deletion), holding both
+  through deletion and sync. Dry runs take neither. Remove private cached
+  packages and interrupted cache writes; preserve `STATE/build/`. Upgrade
+  older unlocked writers before using cleanup.
 
 ## D-146 — `spam build` and `spam package` accept the `spam key generate` key file
 
@@ -6458,3 +6572,18 @@ raised, its exit status and its class are unchanged. Host case
   `make run-tests`, QEMU suites.
 - **Docs:** `docs/spam/README.md` Dependencies and upgrade sections now state the
   common rule; D-134 (h) and its open question 2 record the supersession.
+
+## D-232 — Atomic publication of private SPAM exports
+
+- **Date:** 2026-12-22 · **Status:** implemented (#457).
+- **Problem:** a signal during exclusive creation could strand a partial D-135
+  export under its final name, blocking retries.
+- **Decision:** reuse #433's `Fd::publish_private` and Rust bindings. Write a
+  mode 0600 unnamed inode in the checked destination directory, sync it, link
+  it via `/proc/self/fd` with `linkat`, then close and sync the directory.
+  Only the source descriptor link is followed. Existing names win atomically.
+  The separate key-pair creation and rollback rules stay unchanged.
+- **Trade-off:** requires `O_TMPFILE`, procfs and hard linking. A named temporary
+  file could leave debris after a kill and expose a second name to substitution.
+  Fail on unsupported filesystems. After publication a close or directory sync
+  error is reported without deleting the complete file; durability is uncertain.

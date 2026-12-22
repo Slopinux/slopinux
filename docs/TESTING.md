@@ -46,6 +46,48 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
+- `make slopboot-pin-test` (in `stage10-test` and `check`) uses local Git
+  repositories to exercise the Make target with the pinned loader, a loader
+  one commit behind, missing metadata and explicit override cases. It needs
+  neither the real submodule nor firmware tools.
+- Stage 10 media require `git submodule update --init -- slopboot`. `make slopboot`
+  builds and audits the EFI image; `make -C slopboot firmware-test` exercises
+  eight failure paths in OVMF. `run-test-live` checks the SlopBoot title,
+  automatic start and USB keyboard selection of verbose mode against
+  `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
+  installer and installed-disk boot.
+
+- `make run-test-live` boots the Live ISO six times through OVMF. Optical
+  boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
+  and PS/2 disabled covers `T`, `V` and `G` with and without a USB mouse.
+  `T` must start loading within four seconds of the countdown. Graphical
+  cases check terminal pixels, run `id -u` inside the PTY, exit with Esc
+  (optical) or F2 (USB) and check the result (65534) from tty1. Without a
+  mouse, tty1 must return automatically with the missing-mouse diagnostic
+  in `/run/live-desktop-started/error`. The test retries manually and
+  hotplugs a USB mouse one second after launching Slopgfx. QMP
+  sends commands to tty1, captures the screen and checks the response
+  via serial redirection. Each boot samples `/proc/mounts` between serial
+  markers, requires one root of type rootfs, ramfs or tmpfs and rejects
+  every `/dev/` source. After poweroff, SHA-256 must match the pre-boot
+  value for the ext4 sentinel and, on USB, the entire writable stick.
+  This snapshot cannot detect earlier transient read-only mounts.
+  Default `TIMEOUT`: 180 s.
+
+- `make stage10-test` (in `check`) audits the installer and first-boot ELF
+  binaries and checks the partition table, staged file modes under different
+  source and builder umasks, and slopbox links against the Stage 6 list.
+  It also replays Live mount tables and tests detection of a USB tail write.
+  `make run-test-stage10` is a
+  separate media gate requiring the optional UEFI tools (D-228). It boots
+  OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels
+  an install, installs to a blank disk and compares every byte with the
+  generated image. QMP measures reads on the target alone from the confirmation
+  prompt to guest poweroff, excluding the initial blank scan. At least 321 MiB
+  must reach virtio. Three disk-only boots check resuming provisioning after
+  mismatched passwords, both logins and a persistent marker. `TIMEOUT`
+  bounds each boot (default 180 s).
+
 - `make check` — audit + unit + error-path tests that are safe on the host. It also runs
   GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
   second time against the debug allocator (`libc-test-debug`), and runs the allocator
@@ -478,8 +520,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
   line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
   check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
-  `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
+  `slopuser`, `slopgfx` and their UBSan builds still calls `slop_wipe` (D-082).
+  It checks `login_verify` in both login paths, `main` on console read failure
+  and both wipes in the graphical `prompt`. The suite also checks
+  `scripts/check-no-test-hooks.sh` on the six regular and UBSan account tools, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
   The shared attempt-policy section (D-194) covers the cooldown
   schedule, failed/parallel pending-lock serialization with fork and poll, success
@@ -539,7 +583,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
 - `make slopbox-test-ubsan` (part of `make check`) — the slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
-  dispatcher uses `argv[0]`. Both builds copy 8 KiB under a 1 KiB file-size limit
+  dispatcher uses `argv[0]`. Since D-198 it also covers the formats, options, binary
+  data and write failures of `strings`, `xxd`, `hexdump`, `base64`, `tee`, `cut`,
+  `seq` and `uniq`. Check that `xxd` preserves stdin through a hard link,
+  offset-only records emit no padding, and `tee` copies all 32 KiB to both
+  files after stdout loses its reader. Both builds copy 8 KiB under a 1 KiB file-size limit
   with SIGXFSZ ignored, checking that `cp -p` reports the write error, leaves
   no new destination and keeps an existing destination's inode (#435).
   `make run-test-slopbox-find-race` (part of `make run-tests`)
@@ -1868,11 +1916,23 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
-  trailing bytes, pixel/file limits, non-P6), RGB blit clipping, the original 5x7 font
+  trailing bytes, pixel/file limits, non-P6), BMP decoding (orientation, padding,
+  alpha, masks, invalid headers and every truncated V4 fixture prefix),
+  PNG filters, split IDAT, transparency, truncations, CRC damage,
+  stored/fixed/dynamic DEFLATE and limits. Both graphics host targets run
+  `scripts/tests/gfx-png.py`: it constructs checksummed chunks, compares
+  decoded RGB bytes over blue, tests chunk ordering and DEFLATE rejection
+  rules, and compares 500 deterministic Python zlib streams byte for byte.
+  A guard page follows each decoder input. Fixtures include a complete
+  over-limit image, Paeth's upper-left choice, a repeat after the end-of-block
+  code length and a stored block missing its entire payload.
+  Each stream must also fail with a destination one byte short, leaving
+  the byte beyond the supplied size intact. Other tests cover RGB blit clipping, fit and integer
+  zoom (sample centres, one-pixel axes, clipping and padding), the original 5x7 font
   (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
   scale, newlines, clipping and no wrap past the unsigned int maximum), the `--hold`
   wait (deadline, a held signal, and a clock that fails at the start or during the
-  hold, #151) and 10,000 mutated seed buffers in normal and UBSan builds (80 checks). The same run
+  hold, #151) and 10,000 mutated seed buffers in normal and UBSan builds. The same run
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
@@ -1886,10 +1946,29 @@ never end up in a runtime image, and the ELF audit enforces that.
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
   G5a adds real Unix socket pairs, short/long and corrupt packets, state ordering,
-  release, stale serials, mutation after release and input queue limits. The
+  release, stale serials and mutation after release. Stall the first frame for
+  32 presses, verify that the first 16 drain in order, then check fresh input
+  and detection of a closed socket on the same connection. The
   libc filesystem suite checks that sealed buffers resist both changes of size.
+  WM1–WM3 exercise hidden resize commits, restoration, taskbar clicks at
+  640 pixels with a script grant, window limits, menu input and slot reuse.
+  Text Fields checks cover ordered keys and discarded clicks during resize,
+  End/Home caret pixels and mouse placement on a scrolled 64-cell line at
+  356 pixels, stale SET rejection before dispatch and stderr from `slopui get`
+  for controls belonging to the other app.
+  Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
+  soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
+  Resize after a coloured `CSI 1 K` or `CSI 1 J` and after replacing an
+  automatic wrap with an explicit newline.
+  Font checks distinguish each visible Latin-1 cell from the fallback and
+  measure box joins, stroke widths, shading density and clipped blocks.
+  Feed decomposed accents across PTY reads and resizes, including when
+  the previous letter has moved into scrollback. Verify colour, delayed
+  wrap, unsupported combinations and interrupted pairs.
+  Check that pre-HELLO presses are discarded and the six benchmark layers
+  preserve both clients and the full-size wallpaper.
   These tests do not exercise a display device or measure frame times.
-- `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
+- `make run-test-gfx` (part of `run-tests`, 300 s limit) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
   the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs
@@ -1897,14 +1976,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
   screendump and requires three sampled pixels to be red; then it loads the centered
   `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
-  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
+  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`.
+  Reject conflicting or invalid scale options, check 3× zoom geometry, then inspect
+  the fitted image's black bars and colour boundaries in a QMP screenshot.
+  Require the third capture in a stale, partial and complete sequence, and
+  reject a permanently partial display. For the centered PPM, fit and text
+  checks, wait up to the two-second hold for all samples in one frame.
+  For the three-pixel V4 BMP at 16× wait up to the two-second hold for
+  all six samples in one QMP frame. Check the margins, opaque red,
+  half-alpha green blended to `(0,128,127)`, transparent white and VT release.
+  Drive `view` with QMP keys and inspect the controls, zoom, pan, recentre,
+  actual size and fit. Check split-IDAT PNG alpha against blue. Verify VT
+  restoration after Esc, Q and SIGTERM;
   it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
   pixels and the X's right edge on the box's last column; a
   background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
-  screenshot, drives PS/2 press/drag/release on both windows, checks stacking
+  exit 130. G4b starts `slopgfx desktop` from the serial shell and reads
+  `/proc/PID/stat` for the shell and both clients. Each client must have a
+  different session ID from the shell and `tty_nr` zero. The test checks title
+  bars and cursor in a QMP screenshot, drives PS/2 press/drag/release on both windows, checks stacking
   and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
   stops one counter, clicks the other, kills the stopped client, checks the
   surviving counter and closes it with X. G5b also closes a running and a
@@ -1915,9 +2007,51 @@ never end up in a runtime image, and the ELF audit enforces that.
   Reject an app path before leaving text mode, then run Counter beside Palette.
   Check keyboard and swatch selection, close Palette and activate the surviving
   counter. A single-app session must report just one client and centre its window.
+  WM1–WM3 open a third counter and check focus on close, relaunch after
+  the last exit, minimise and restore by number, fill the remaining four
+  slots with PTYs and verify shell output survives a refused seventh launch.
+  Read a UTF-8 file in a 29-column PTY and check that `e` + U+0301 fits
+  in column 29, `Ł2` wraps, and maximising rejoins `éŁ2`. Send Shift+right Alt+L and
+  check the shell echoes `Ł` in its output. Check that the top stroke of
+  `┌─┐` is continuous across both character boundaries in the framebuffer.
+  In canonical mode, type `ł`, Backspace, `7`, Enter and Ctrl-D into `cat`
+  and verify via the serial console that the file contains exactly `7\n`.
+  Close a script's target, relaunch in the same slot, then verify the old
+  script cannot inspect or press the new counter.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
-  G6 runs `slopui` from slopsh against the partially covered counter and
+  In the graphics image, check Esc, both field limits, wrong password,
+  root, locked and expired accounts, mandatory password renewal with the
+  correct password (`renew`), prompt death, repeated SIGTERM and VT
+  restoration. Check diagnostics, masked cells and `/dev/vcs1`. Log in as
+  Alice after clicking Apps during login; check the pointer and closed menu,
+  `id -u` glyphs, `id`, supplementary groups and the login environment.
+  Kill the supervisor last and verify both descendants exit without input.
+  Exercise SlopPad split/join, rejected typing and paste, unchanged saves,
+  name exhaustion and cleanup after a one-byte RLIMIT_FSIZE on the host.
+  In QEMU set a Polish line by script, type another, hold Ctrl+S for
+  1.4 seconds, save again, edit and save. Read both UTF-8 copies back
+  from the guest shell and check that the edit used the second name.
+  Drive `/etc/slop/files.sl` to select `alpha.png`, refresh and go up.
+  Check keyboard navigation, disabled Up at root and read-only rejection.
+  Host checks cover invalid paths, wrong target and mismatched commits.
+  Both graphics host suites also run `tests/slopgfx/files.py` in a private
+  scratch directory. Check ordering, symlinks, failed navigation, deleted
+  ancestors and the 64-cell and 512-entry boundaries. Run as a non-root
+  user to exercise traversal through a search-only parent.
+  Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
+  selection pixels, cut/paste, replacement and read-only rejection. Host
+  tests cover editing at capacity, malformed UTF-8 and field packets.
+  Verify the next desktop has no clipboard, cut Polish text, close the
+  source and paste into the remaining window. Host checks include invalid
+  selection ranges and a paste that loses focus before dispatch.
+  Check Counter focus borders and disabled-button skipping using Tab,
+  Space, Shift+Tab and Enter. Check that clicking Pause clears the Language
+  outline and a scripted pause/resume clears the dark Increment outline.
+  Host tests check all four edges on both Increment backgrounds.
+  G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
+  clicks and read the committed label and value. Verify read-only denial
+  for pause and increment. Run `slopui` against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test
   stale generation, read-only denial, wait timeout, translation while paused,
   disabled press, wake on resume and F8 revocation including the panel marker.
@@ -1992,7 +2126,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   root and powers off cleanly (issue #135). The host authentication suite also
   verifies Ctrl-S recovery on a private pty and two successive CRLF reads.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
-  (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
+  (`scripts/tests/login-console-test.py`) through the shared D-216 verifier:
+  unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
   and passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` with cross-user and
   wrong-old-password refusals, a password change, logout back to the login prompt,
@@ -2022,9 +2157,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   to alice the probe must receive EPERM for SIGSTOP at all four protected stages.
   After verification resumes root must be able to reset another password.
   A waiting root group edit must finish
-  after root resumes the holder. The staged kill case forces one missed stop:
-  the probe must undo the completed password change with another real `passwd`
-  before retrying, so readers and the next edit still use the original password.
+  after root resumes the holder. After `waitpid` confirms a stop, the probe
+  checks the lock and, for database updates, the shadow inode and staging
+  state again. If the child advanced past the target, root resumes it and
+  waits for a successful update. The staged kill case forces both an exit
+  before SIGSTOP and a stop after rename (#451). The probe must undo each
+  completed change with another real `passwd` before retrying, so readers
+  and the next edit still use the original password.
   The test also checks:
   at the prompt a concurrent edit succeeds without waiting for the lock;
   at the three lock-holding stages a concurrent edit gives up after the real 10 s
@@ -2775,8 +2914,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   exact environment, writes outside the build area (`/`, `/bin`, an input, `/tmp`,
   `/proc/self/root`, `..`, the host path of the secret), reading the secret, a down
   loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
-  ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
-  double fork. The report lists every SKIP line.
+  EPERM and a separate read of `0` from `/proc/sys/user/max_user_namespaces`
+  inside the sandbox, no leaked descriptor, the time limit, and no sandbox process
+  left after a double fork. The report lists every SKIP line.
+  Both sandbox suites check filter mode, `unshare(0)`, namespace `clone`, x32
+  `getpid` and blocked calls with invalid arguments (including `open_tree_attr`)
+  for EPERM, `clone3` for ENOSYS and filter inheritance across fork and exec.
+  The QEMU suite also requires EPERM for i386 `getpid` via `int 0x80` on the
+  guest kernel with IA32 emulation. `spam-unit` evaluates the generated BPF
+  directly for both ABIs, each namespace flag, blocked numbers and ordinary
+  native calls, without relying on the kernel's own permission checks.
   Whether the real runs are skipped is decided once, before any sandbox runs, by an
   independent probe of the host (`restricted_host`): `unshare(0)` failing with EPERM
   (a system-call filter), `user.max_user_namespaces` or
@@ -2797,7 +2944,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   Pure-code tables (second review round): the mountinfo parser of the overlap check
   (`sandbox_mounts`: the proc(5) example line with `\040`, optional fields, twelve
   malformed lines refused, a path over 4,096 bytes, over 64 fields, one malformed line
-  refusing the whole text, a duplicate mount id, text over 1 MiB, `mnt_id` from
+  refusing the whole text, unrelated `nsfs` handles before and after a bind mount,
+  malformed and requested handles refused, a duplicate mount id, text over 1 MiB, `mnt_id` from
   fdinfo, the in-filesystem path of a directory below a bind of a subdirectory,
   `/aliasx` not below `/alias`, nesting both ways) and `sandbox::conclude`, which turns
   the init's reports and the wait result into the run's result (the script's status
@@ -3139,9 +3287,44 @@ never end up in a runtime image, and the ELF audit enforces that.
   `stage8-11-build`): dependencies from an `https://` repository added with `repo
   add --ca FILE` (a loopback TLS 1.3 server whose CA and certificate for 127.0.0.1
   the suite makes with `openssl`): built, handshakes seen, the dependency and its
-  runtime dependency in the store and in the answer; and the `https://` source
-  refusal names its real reason (no option names CA certificates). 2,278 checks as
-  uid 1000 (2026-12-12; the root branch was not rerun).
+  runtime dependency in the store and in the answer. The source tests now use
+  a separate TLS server: explicit source CA, malformed or missing CA before
+  connection, unrelated CA, downgrade and cross-port refusal, digest mismatch
+  before the runner, same-origin redirect and packaged output. A local-only
+  recipe refuses an unused CA.
+- `make run-test-spam-build` publishes a signed `hello` recipe and binary
+  inside QEMU. `build hello@1.0` must reproduce the local package byte for
+  byte in the real sandbox. `install --build` changes an option visible
+  in the active tree, then `install --binary` restores the published bytes
+  for the same version. Both private build directories must be gone.
+- `spam-build-run` checks named builds with a stand-in runner: source
+  patches, cache reuse, damaged and missing recipes, build and runtime
+  dependencies, locked profiles, binary dry runs, explicit HTTPS source
+  CA and incompatible flags. A signed HTTP-only recipe built by name
+  without `--ca` follows a same-origin redirect and rejects a different
+  port before opening a TCP connection to it.
+- `fetch-recipe`: `spam-build-run` checks HTTP and TLS repositories,
+  exact bytes, one mirror request after primary shutdown or certificate
+  refusal, and no request for an older recipe when the newest package
+  has none. `spam-core-run` checks local tampering, symlinks, exclusive
+  output creation, SIGXFSZ halfway through the write followed by a retry, mode 0600
+  and withdrawal.
+- `make spam-core-run` includes `paired_recipes` in the non-root publisher
+  suite: separate publisher keys, a mixed pending release, tamper detection
+  before cosigning, client discovery, binary installation and withdrawal.
+  `repo clean` preserves recipes with truncated history, an invalid signature
+  or a signature from a key authorized only for snapshots in this repository.
+  With two published versions, withdrawing 1.0.0 removes only its two files
+  and preserves both 2.0.0 archives byte for byte.
+- `make spam-unit-run` covers `.slrecipe` signature, target binding, framing
+  and local source checks. With two required targets signatures, `pending_recipes`
+  checks that the second signer rejects changes to existing recipes on targets
+  renewal, additions or drops on root renewal, and recipe withdrawals that
+  disagree with binary withdrawals. Each corrected release must commit.
+  `make spam-build-run` exercises `package --recipe`
+  as an ordinary user, including reproducibility, declared inputs, an
+  unreachable remote URL, a script symlink, accidental inclusion of the
+  signing key and a changed local source.
 - `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
   `spam package` of a dependency (`greeter`) and of its runtime dependency
   (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo
@@ -3383,21 +3566,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   a root rotation that stays pending with the new key alone, whose half-signed root
   file put in place is refused (`root-rotation`), completed with the old key, and a
   client added with the first fingerprint walking to root 3; the repository lock
-  held at `pending-written` and `timestamp-written` (`busy`, a client reads
-  meanwhile); error and self-SIGKILL at every checkpoint of `publish` (7),
+  held at `pending-written` and `timestamp-written` (`busy` even after replacing
+  `.lock`, a client reads meanwhile); refusal of group/other writable repositories;
+  error and self-SIGKILL at every checkpoint of `publish` (7),
   `sign` of three roles (6), `rotate-key` of the snapshot key (6) and `create` (7),
   each followed by a client update (old or new release accepted), `repo sign`
   (finishes or `usage`), no `pending/` left, the publish visible after a retry, and
   a further command that removes every leftover; and finally a search of every
   publisher command's output for each private key in hex and raw.
   `make run-test-spam-publish` (part of `run-tests`) boots a PID 1 selftest in which
-  root only prepares two homes and three signed archives; uid 1000 generates keys,
+  root prepares two homes and three signed archives and checks that even root
+  cannot publish into another user's repository; uid 1000 generates keys,
   creates a repository in its home, publishes a program and its dependency, rotates
   the targets key and publishes a second version; uid 1001 adds the repository by
   fingerprint, installs, runs the program, updates through the rotation and upgrades;
   then expired metadata, an older `repository.json`, a tampered targets file, a
   tampered archive and unknown keys are each refused, and nothing outside the homes
-  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  and /srv changes (46 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
   run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
   Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
@@ -3416,7 +3601,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   old key must stay pending), edits of a pending release left by an interruption
   just after `pending-written` (plan roles, base, a removed file, a flipped byte;
   `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
-  fresh client after every step. The host suite adds a failed `key generate` under
+  fresh client after every step. The host publisher test `recipe_preservation`
+  verifies that `repo sign` refuses signed unpaired additions, replacements and removals
+  of recipe references without changing the repository. A fresh client reads the
+  recipe and installs the binary after each refusal and after a normal renewal.
+  The host suite adds a failed `key generate` under
   a zero file-size limit (no file left, retry works), a targets key replaced
   without the lost key through the CLI (install afterwards, a fresh client, a
   release signed in a copy with the lost key refused) and `--signing-key` from
@@ -3811,7 +4000,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   no request from a local repository); `repo set-mirrors` (validation, state kept,
   error and SIGKILL at its 5 checkpoints); and the "as built" answers by name
   (`lock`, `redirects-not-remembered`, `dry-run-downloads`, `proxies-ignored`,
-  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). The
+  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). For #216
+  the loopback redirect is refused until configured. The HTTP repository suite
+  checks metadata and archive refusals without a request to the other port,
+  a root probe redirected to a mirror and a second hop refused with fallback.
+  The HTTPS suite checks that a trusted certificate cannot authorize an
+  unconfigured server, then accepts it as a mirror and still refuses downgrades.
+  An HTTP primary redirecting to an unconfigured HTTPS server must fetch the
+  timestamp from a configured mirror with zero connections to the HTTPS server.
+  A multi-hop downgrade still refuses HTTP and permits another attempt over
+  configured HTTPS, including when both attempts refuse a downgrade. The
   existing host-suite cases changed where they encoded answered questions (the
   mirrors are not asked for the next root; a stale first mirror now moves on; at
   most 10 archive requests after a failure); the timestamp misbehaviour cases also
@@ -4170,7 +4368,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   commands (`lock`/`unlock` take no operand, `export`/`import` exactly one FILE,
   `export` no `--dry-run`, none of them install's or the repository commands'
   options). `spam-core` runs `scripts/tests/spam-lock-test.py` (from
-  `spam-repo-test.py`, 668 commands on its own): usage errors and an empty state;
+  `spam-repo-test.py`): usage errors and an empty state;
+  `RLIMIT_FSIZE` interrupts export halfway through the header with `SIGXFSZ`
+  (D-232); the directory stays empty, retry succeeds and another attempt
+  preserves the existing inode and bytes;
   `lock` (dry run, exact bytes and mode, `exists` on a second lock); with a newer
   release, every path that picks a version held to the lock: `outdated`
   (`locked`), `upgrade` of all (held), `upgrade NAME`, `install NAME` (the locked
@@ -4479,9 +4680,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   --install` of a new version (`locked`); with build-dependency store objects,
   cached archives, a build-cache entry, a leftover build directory and a
   `.spam-build-` temporary file, `doctor` (also `--fix --yes`) reports and changes
-  nothing, `clean` leaves them, `cache clean` empties `STATE/cache/` only, and
+  nothing, `clean` leaves them, `cache clean` empties both cache directories, and
   `clean` and `cache clean` during a held build leave its objects and the build
-  finishes. `install_answer()`: `build --install` of a recipe with an optional
+  finishes. `cache_contention()` holds a writer at publication, checks cleanup
+  returns `busy` and a second build waits at lookup or publication, and separately
+  locks the directory after `build-run` to check publication resumes.
+  `cache_replacement()` swaps a file at `checked` and verifies the diagnostic
+  names the retained replacement. `install_answer()`: `build --install` of a recipe with an optional
   dependency gives `install.recommendations` (not installed, then installed),
   `install.tls_warnings == []` and the text recommendation line. Review of the
   joint PR: `dependency_refusals()` checks both damaged-store-object messages in
@@ -4490,6 +4695,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build --profile` only after `--install`.
 
 ## Continuous integration
+
+The **Commit attribution** job runs on pull requests (D-226). To repeat it,
+run `make attribution-test`, then `python3 scripts/check-attribution.py BASE HEAD`
+in a full checkout. Use the actual target and contributor commit IDs. Git
+selects the commits of HEAD that are on neither BASE nor `origin/main`, including
+local merges and side branches; fetch `origin/main` first. An uncredited merge
+passes only if Git's automatic merge of its two parents gives the same tree. The
+job reports each offending commit by ID and reason. See AGENTS.md §6 for accepted credits.
+The regression suite builds disposable Git histories under `BUILD` and also
+runs in `make check`. The job does not edit history or verify signatures.
 
 `.github/workflows/ci.yml` (D-085, D-087, D-149) runs four parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux

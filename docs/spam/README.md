@@ -41,9 +41,9 @@ upgrade [NAME]` and optional dependencies shown as recommendations; #12 part 3
 per-attempt download limits as the only settings; #12 part 5 adds `spam doctor` and
 `spam env shell` (D-136); #12 part 6 adds `spam completion` with a slopsh completion
 hook and supported metapackages (D-137); #12 part 7 adds `spam cache clean`
-(D-138). `spam install --build NAME` and `install NAME --build`/`--binary` are
-unfinished (how a repository carries a recipe is an owners' question in D-139), and
-so are `https://` recipe sources (D-133); named groups are postponed (D-137). The
+(D-138). `spam build NAME`, `spam install --build NAME` and `install NAME
+--binary` use signed repository targets (D-139 proposal).
+HTTPS recipe sources use `build --ca FILE` (D-133); named groups are postponed (D-137). The
 rest remains. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
@@ -150,8 +150,15 @@ selects another independent state directory. Normal commands support `--user`,
 `--system`, `--profile NAME`, `--json`, `--verbose`, and `--yes` (commands are
 noninteractive); scopes and profiles are described in "Scopes and profiles" below.
 `--dry-run` previews mutations without creating state or publishing a generation.
-State paths must be absolute UTF-8 without `.`/`..` components. State/managed
-folders must belong to the caller and have no group/other permission bits.
+State paths must be absolute UTF-8 without `.`/`..` components. In user scope,
+the state root and managed directories must belong to the caller, have mode
+0700 exactly and have no extended access ACL. If a parent default ACL gives
+a new generation an extended access ACL, SPAM refuses the change before
+switching `current`. The previous generation remains readable.
+On first use, SPAM removes a newly created empty private state directory
+if it inherits an extended access ACL. It also checks for an extended
+default ACL before creating `.lock`. Remove the offending default ACL
+from the parent directory or state root and retry.
 Ancestors must belong to root or the caller and not allow group/other writes,
 except root-owned sticky directories. The owner is responsible for same-uid
 concurrent changes. `HOME` is required unless an explicit root is supplied.
@@ -769,7 +776,10 @@ directory's path inside its filesystem (its mount's root from `/proc/self/mounti
 found by the mount id in fdinfo, plus its path below the mount point) is compared on
 the same device, which also catches a bind mount of a subdirectory. A directory on
 overlayfs is refused (`overlap` EOPNOTSUPP); malformed, oversized or ambiguous
-mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL). The output
+mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL).
+An unrelated `nsfs` mount may have a namespace handle such as `net:[4026532861]`
+as its root. A lookup for that mount ID still fails because the handle gives
+no directory path. The output
 descriptor must be a regular file or a pipe open with `O_WRONLY` or `O_RDWR` (not
 access mode 3), not an `O_PATH` descriptor. The
 caller must not ignore SIGCHLD (`Unverifiable`).
@@ -811,13 +821,13 @@ not read-only), `open-device` (all opened without following any symlink), `stage
 `session`, `resource-limits` (core dumps 0 for the init; the specification's limits in
 the script's process before its exec), `close-descriptors`, `no-new-privs`,
 `bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
-`exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
+`seccomp`, `exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
 default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
 (the script's output pipe), `overlap` and, for the owner's base `/bin` rule,
 `base-bin` (the opened `/bin` is the checked one). A `Setup` error is only ever sent before
 the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
 before the fork; the script's own process reports `stdio`, `close-descriptors`,
-`resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
+`resource-limits`, `seccomp` and `exec` before its exec). Before the clone the parent also refuses: an invalid
 specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
 real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
 ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`), a base
@@ -873,9 +883,13 @@ build area, `SOURCE_DATE_EPOCH`, `LANG=C`, `TZ=UTC`, plus `DESTDIR`, `SPAM_TARGE
 `SPAM_OPT_*`, no user variables), the base system's `/bin` as `Spec::base_bin`, a fresh
 private build area per build of which only `$DESTDIR` is copied out, and
 byte-identical builds. Build dependencies resolved from repositories are done (part
-4, D-139). **Still to do:** signed recipes in repositories (`install --build NAME`,
-decision 7; how a repository carries them is an owners' question in D-139) and a
-minimal seccomp filter.
+4, D-139). Linux seccomp filter support is mandatory. Just before exec,
+the sandbox restricts the script and its descendants to native x86_64,
+denying namespace creation and switching, mount operations (including `open_tree_attr`), `chroot`, `fchroot`,
+cross-process memory access, ptrace, pidfd_getfd, kernel keyrings, BPF,
+perf_event_open, userfaultfd and io_uring with EPERM. clone3 returns
+ENOSYS for fallback to ordinary clone. Installation failure stops the
+build at `seccomp`. This denylist supplements namespace and capability limits.
 
 ### Source archives and patches (Stage 8 #11 part 2, D-129)
 
@@ -940,9 +954,40 @@ per file, 256 MiB of results.
 
 `spam/src/{recipe,build,build_tree}.rs` and the two commands. The owners' answers and
 every agent's choice (marked as awaiting the owners) are in D-133; build
-dependencies (part 4) are in D-139 and the section after this one. **Unfinished:**
-`spam install --build NAME` and `spam install NAME --build`/`--binary` (repository
-recipes; the owners' question in D-139) and seccomp (D-112).
+dependencies (part 4) are in D-139 and the section after this one.
+
+**Building by repository name (D-139 proposal).** Use an ordinary user
+account, an existing local signing key and a configured repository that
+publishes paired recipes. For example:
+
+```sh
+spam build hello --sign-key ~/keys/build
+spam install --build hello@1.0.0 --sign-key ~/keys/build
+spam install --binary hello@1.0.0
+```
+
+`build NAME[@VERSION]` selects the same signed recipe as `fetch-recipe`,
+verifies it even on a cache hit and stages the declared files in a private
+directory under `STATE/build`. The usual sandbox, options, source digest
+checks and local signing rules apply. Supply `--ca FILE` for HTTPS sources;
+the repository uses its own stored CA. In named builds, each source may
+redirect only within its own scheme, host and port. A missing or invalid recipe stops
+the command. To build a local directory, include a slash (`./hello`), or
+use `.` or `..`. A bare name always selects a repository, even when the
+working directory contains a directory with that name.
+
+`install NAME --build` also installs the signed result. Its temporary
+package is removed after the transaction unless `--output DIR` is given.
+`build NAME --install` keeps its normal output. Both resolve runtime
+dependencies from the profile and configured repositories. JSON includes
+`recipe_repository`, `recipe`, `recipe_warnings` and, on installation,
+`install`. `--dry-run`, `--system` and local `--with` archives are
+unavailable with `install --build`.
+
+`install NAME --binary` selects the repository binary even when the same
+version is already installed from a local build. It never requests a
+recipe. `--dry-run` and profile locks apply. Ordinary `install NAME`
+retains its installed-version preference. Choose at most one mode.
 
 **Recipe directory.** `package.toml`, the build script, `sources/` (local source
 archives) and `patches/`; nothing else is read. Checksums live only in `package.toml`
@@ -963,7 +1008,7 @@ build = ["cc", "libz@>=1.2"]  # NAME or NAME@CONSTRAINT, from the scope's reposi
 optional = []
 
 [[source]]                # or one [source] table; 1 to 16 sources
-url = "http://example.com/xyz-1.2.3.tar.gz"  # or: file = "xyz-1.2.3.tar.gz" in sources/
+url = "https://example.com/xyz-1.2.3.tar.gz"  # or: file = "xyz-1.2.3.tar.gz" in sources/
 sha256 = "64 lowercase hex digits"
 patches = ["fix-build.patch"]  # file names in patches/, applied in this order
 
@@ -975,15 +1020,28 @@ GREETING = "hello"
 ```
 
 Refused: any other top-level table or key (also `[local-build]`, which SPAM writes);
-unknown keys in a source or in `[build]`; `https://` sources (no option names their CA
-certificates yet; D-133) and other schemes; source file names other than `*.tar` and `*.tar.gz` (letters, digits,
+unknown keys in a source or in `[build]`; schemes other than HTTP and HTTPS;
+source file names other than `*.tar` and `*.tar.gz` (letters, digits,
 `. _ + -`); a source without `sha256`; the same URL, file, checksum or patch twice;
 more than 64 patches; option names other than `[A-Z][A-Z0-9_]*` (at most 64 bytes)
 and values other than printable ASCII (at most 256 bytes); more than 64 options;
 `package.toml` over 64 KiB, a script over 1 MiB, a patch over 4 MiB; symbolic links
 for any file or directory SPAM reads.
 
-**`spam build DIR --sign-key FILE`** `[--option NAME=VALUE]... [--output DIR]
+For recipes with HTTPS sources, supply `--ca FILE` even on a cache hit:
+
+```sh
+spam build ./xyz --sign-key ~/keys/build --ca ~/keys/source-ca.pem
+```
+
+The PEM file follows the `repo add --ca` rules, applies only to source
+downloads for this invocation and is required exactly when a recipe uses
+HTTPS. Dependency repositories retain their own CA settings. With `--ca`,
+each remote source may redirect only within its original scheme, host and
+port. Use the final archive URL for a CDN. SHA-256 remains mandatory.
+Skipped certificates appear in `source_ca_warnings` in successful JSON output.
+
+**`spam build DIR --sign-key FILE`** `[--ca FILE] [--option NAME=VALUE]... [--output DIR]
 [--no-cache] [--time-limit SECONDS] [--install [--profile NAME]] [--json]`, as an
 ordinary user only (user or group ID 0, also as a supplementary group, is refused
 before anything is read). In order:
@@ -1003,7 +1061,7 @@ before anything is read). In order:
 4. The chosen dependency archives are fetched (package cache, local repository or
    HTTP), checked against their signed entries, kept in the package cache and
    unpacked into the store; then the scope lock is released.
-5. A private build directory `STATE/build/build-RANDOM` (0700) is created; `http://`
+5. A private build directory `STATE/build/build-RANDOM` (0700) is created; HTTP and HTTPS
    sources are downloaded into it (at most 4 at once, each at most 320 MiB; each
    attempt has the per-attempt download limits in effect, by default up to an hour
    and configurable with `spam config`, D-132; `--time-limit` does not count this
@@ -1061,7 +1119,8 @@ The output names the file, its SHA-256 and the public key that verifies it
 and, with `--install`, `install`); the text answer adds one line per dependency,
 `build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
 
-**Signing key.** A file of the user's own (single link, no group or other access) with
+**Signing key.** A file of the user's own (single link, exactly 0600 or 0400,
+no extended access ACL) with
 the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
 newline, or the 97-byte private key file `spam key generate` writes (the same file
 that signs repository roles; D-146). A public key is also 32 raw bytes or 64 hex
@@ -1091,8 +1150,7 @@ is accepted and used. Placing it there needs write access to the user's own priv
 state directory, which the build script does not have. An entry that fails a check
 is an error that names it and says why (remove it, or use `--no-cache`); nothing is
 removed. `--no-cache` neither reads nor writes the cache, so it also leaves a bad
-entry in place. Nothing removes build-cache entries: `spam cache clean` (D-138) leaves
-`STATE/build-cache/` while its question 6 (the lock) is open.
+entry in place. `spam cache clean --yes` removes cached builds (D-138).
 
 **`spam package DIR --sign-key FILE [--output DIR] [--json]`** signs a prepared tree
 without running anything: `DIR/package.toml` (package metadata, exactly one
@@ -1158,8 +1216,7 @@ choice awaiting the owners (D-139 lists the alternatives).
 - **What is left behind.** Store objects and cached archives of build dependencies are
   in no profile and are kept, like the objects `remove` leaves. `spam clean` (D-131)
   removes no store object, so a running build's objects stay; `spam cache clean`
-  (D-138) removes the cached archives (fetched again by the next build) but not the
-  build cache. `spam check` audits every store object under `STATE/store/`, including
+  (D-138) removes cached archives and builds. `spam check` audits every store object under `STATE/store/`, including
   those no profile uses, and reports damage with its digest and path (D-192);
   `spam doctor` reports damaged objects no active profile covers once. An install or build
   that reuses a damaged object names its digest, package name/version and recovery:
@@ -1173,9 +1230,6 @@ choice awaiting the owners (D-139 lists the alternatives).
   `download-started`, `download-finished`, `cache-written`, `locked`,
   `store-created`, `store-extracted`, `archive-written`, `store-published`.
 
-**Not built:** `spam install --build NAME` and `spam install NAME --build`/`--binary`
-need a way for repositories to carry recipes; D-139 asks the owners to choose one.
-
 ### Repository metadata (Stage 8 #9 part 1, D-091)
 
 The library (`spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs`); the
@@ -1187,9 +1241,9 @@ one root metadata file obtained from a trusted place, configuration is per scope
 signing keys are caller-chosen files never read by the library, expired metadata or
 an obviously wrong clock always fails (300-second tolerance), no maximum validity
 period, and the first configured repository that lists a package name for the
-architecture wins entirely. Targets entries carry an explicit kind; `recipe` is
-reserved for recipes in repositories (`install --build NAME`, not built: the owners'
-question in D-139) and, like any kind this version does not read, is skipped.
+architecture wins entirely. Signed `recipe` references are separate from binary
+packages (D-139 option a). `info` reports them without downloading or
+executing them.
 
 **Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118,
 or an `https://` one since D-120):
@@ -1265,11 +1319,71 @@ errors. Every document has:
   (below) take no part: they are never installable, so they cannot shadow a
   package entry. The reader and the writer (`Document::document`, used by
   `repo_sign::sign`) apply the same rule, and the check is O(n log n) in the
-  architectures listed. The architecture `any` fits every architecture. Kind `recipe` is
-  reserved for signed build recipes in repositories (`install --build NAME`, not built:
-  the owners' question in D-139). An entry of any other kind than
-  `package` (recipe or unknown; the kind must be a string under the package-name
-  rule) is skipped: it is kept only as `Targets::unread` (its kind, and its `name`
+  architectures listed. The architecture `any` fits every architecture.
+
+  **Recipe references** (D-139 option a): `kind: "recipe"`, `recipe_format: 1`,
+  package `name` and `version`, `architecture` (an array with one target),
+  `url` (exactly `recipes/<sha256>.slrecipe`), positive `length` up to 128 MiB,
+  `sha256` and `keys` (1–8 distinct publisher keys under the package rules).
+  No additional fields. Apply the architecture overlap rule independently
+  within recipes: a binary and its matching recipe can coexist. For an
+  uninstalled binary `spam info NAME` reports a matching recipe path and
+  size; `--json` includes the signed entry as `recipe`. Matching requires
+  the same repository, name, exact version text and compatible architecture.
+  For recipe-only names, `install`, `info`, `fetch-recipe` and building by name
+  report `unsupported`: a recipe is used only together with its binary.
+  The publisher supports paired recipes (see `repo publish` below). When
+  resuming a pending release, `repo sign` preserves existing recipe references
+  unless their matching binaries are withdrawn.
+
+  **Downloading a signed recipe** (D-139 proposal):
+
+  ```sh
+  spam fetch-recipe hello@1.0.0 --output ./downloads --json
+  ```
+
+  `fetch-recipe NAME[@VERSION]` selects the same repository and version
+  as repository `info`, regardless of installed packages. A missing recipe
+  fails without trying older versions or lower-priority repositories.
+  Update the repository state first with `spam update` if necessary.
+  Like package downloads, recipe downloads try mirrors in order even if
+  the primary is unreachable or its certificate is refused. The repository's
+  CA, redirect restrictions and download settings apply. SPAM checks
+  the signed length, SHA-256, publisher signature, local source digests
+  and manifest identity before creating `<sha256>.slrecipe` (0600) in an
+  existing directory (default `.`). SPAM syncs an unnamed temporary file
+  before linking it there. This requires `O_TMPFILE` support on the output
+  filesystem and `/proc/self/fd`. Existing files are never replaced.
+  JSON reports `path`, `repository`, `recipe` and `warnings`. This command
+  does not extract files, contact upstream source servers, run scripts or
+  install a package.
+
+  **Creating a recipe archive** (proposed D-139 format 1):
+
+  ```sh
+  spam package ./hello --recipe --sign-key ~/keys/publisher --output ./out --json
+  ```
+
+  Run as an ordinary user. Keep secrets outside the recipe directory and
+  review all declared inputs before signing. `out` must already exist.
+  The result is `<sha256>.slrecipe` (`recipe` in JSON). The command neither
+  executes the script nor contacts source servers. Local sources must match
+  their declared SHA-256. Ordinary `spam package` still packages `payload/`.
+
+  Wire format, at most 128 MiB including the signature:
+  `SLREC\x01\r\n`, then frames (little-endian u32 length followed by that
+  many raw bytes), then a 64-byte Ed25519 signature. The frames are
+  `package.toml`, the build script, then for each source in declaration order
+  its patches in order (first occurrence only), followed by its archive if
+  local. Local filenames cannot repeat. Script names `package.toml`, `sources`
+  and `patches` are reserved. There is no separate path index. Sign the bytes
+  `Slopinux .slrecipe v1\0` followed by the raw SHA-256 of everything preceding
+  the signature. Verification against a signed reference checks length, hash,
+  allowed publisher, framing, local digests and exact package identity.
+
+  Unversioned recipe placeholders, future recipe formats and unknown kinds
+  (the kind must be a string under the package-name
+  rule) are skipped. Each is kept as `Targets::unread` (its kind, and its `name`
   if that is a valid package name) so that requesting that name is a defined error
   (`TargetKind` / `Selection::Unsupported`), and so the document re-writes whole.
   It is covered by the file's signatures and hash, is never installable and never
@@ -1441,8 +1555,7 @@ library never generates, stores or looks for private keys (decision 5).
 and the persisting of `Update::state` after every update are in the next section
 (D-114); the publisher commands and key files in "Publishing a repository"
 (D-116); HTTP repositories in "HTTP repositories" (D-118); HTTPS repositories in
-"HTTPS repositories" (D-120). Not built: recipes in repositories (`install --build
-NAME`, the owners' question in D-139).
+"HTTPS repositories" (D-120). See D-139 for paired recipes.
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -1702,7 +1815,9 @@ passes (tested at every checkpoint).
 **`spam cache clean [--dry-run] [--yes]`** (Stage 8 #12 part 7, D-138; owners'
 answer 5: downloaded archives and build caches only) removes the scope's cached
 archives (`cache/<SHA-256>.slpkg`) and interrupted writes (`cache/.tmp-` followed
-by 32 hex digits of either case, as `spam check` matches them), and
+by 32 hex digits of either case, as `spam check` matches them), cached user
+builds (`build-cache/KEY.slpkg`) and interrupted writes in that directory
+(`.spam-build-` followed by 32 lowercase hex digits), and
 nothing else: not the repository list or trusted states, the store, profiles,
 generations, pending pointers, the lock or the cache directory itself. The cache is
 the scope's, shared by its profiles: `--profile` is a usage error. With anything to
@@ -1711,7 +1826,7 @@ an absent or empty cache needs none. Nothing is created, except that a real run 
 an existing state directory without a `.lock` creates it (as `check` and `repo
 update` do); an absent state directory stays absent. A real run takes the
 scope lock (`busy` while an install or another change holds it; every writer of
-the cache holds it); a dry run takes none, so it shows a moment that may already
+the download cache holds it); a dry run takes none, so it shows a moment that may already
 have passed: a name that vanishes between its listing and its inspection is left
 out of a dry run, while in a real run it is an error (`io`) and nothing is removed. Every entry is inspected (`lstat`, never
 opened or followed) before anything is removed: another name, a symbolic link, a
@@ -1729,13 +1844,16 @@ command accepts. JSON: `changed`, `dry_run`, `would_change`, `plan` (entries
 "size":N}`), `files`, `bytes`, `path`, `scope`. Only root cleans the system scope;
 an ordinary user is refused (`permission`) even a dry run of it, as other dry runs
 of system-scope changes on this version.
-**Unfinished:** build caches. `cache clean` leaves `STATE/build-cache/` and the build
-area `STATE/build/` alone while question 6 (the lock) is open; build dependencies'
-archives in `STATE/cache/` are removed like any cached archive (D-138).
+For cached builds the action is `remove-cached-build`, plan paths start
+with `build-cache/`, and the summary path is the common state directory.
+The scope lock and a nonblocking build-cache directory lock protect removal.
+Builds wait for that directory lock only for lookup and publication; cleanup
+returns `busy` if it is held. Upgrade older writers before cleaning. A running script
+can populate it again after cleanup. The work area `STATE/build/` stays intact.
 
 ```text
 $ spam cache clean --root STATE
-spam: spam cache clean would remove 2 file(s) (7551 bytes) from STATE/cache; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)
+spam: spam cache clean would remove 2 file(s) (7551 bytes) from STATE/cache; cached builds must be rebuilt; an install fetches a removed archive again from its repository, which may no longer serve it; pass --yes to remove them (spam cache clean --dry-run --yes lists them)
 $ spam cache clean --yes --root STATE
 plan: [{"action":"remove-cached-archive","path":"cache/3a6648e0….slpkg","size":3770},{"action":"remove-cached-archive","path":"cache/f13fd1f8….slpkg","size":3781}]
 cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
@@ -1743,8 +1861,6 @@ cache clean complete: removed 2 file(s) (7551 bytes) from STATE/cache
 
 (a test state with `hello` 1.0.0 and `libgreet` installed; digests shortened.)
 
-**Not built:** removing build caches with `spam cache clean` (D-138, question 6) and
-`install --build NAME` (the owners' question in D-139).
 
 Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
 state and cache files), `spam-fuzz` (lists, codes, repository command lines),
@@ -1825,7 +1941,7 @@ public key their signature must verify with.
   needs `--threshold`; one key may serve only one role (answered 2026-12-07). The whole
   root threshold must sign in this run (the root file's SHA-256 is the
   fingerprint).
-- `repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub …
+- `repo publish DIR FILE.slpkg|FILE.slrecipe … --root-sha256 HEX --publisher-key FILE.pub …
   --expires targets=DATE [--expires snapshot=DATE --expires timestamp=DATE]
   --signing-key FILE …`: new targets with one entry per archive (at most 64), each
   derived from the verified archive: name, version, description, architectures and
@@ -1840,6 +1956,25 @@ public key their signature must verify with.
   one run or several. A name and version that `repo unpublish` removed is never
   published again (`exists`, naming the reason; answer 154.a, D-130). Snapshot and timestamp are signed in the same run when their
   dates and keys are given (answered 2026-12-07); otherwise the release waits.
+  Include a `.slrecipe` operand to publish the recipe alongside its binary:
+
+  ```sh
+  spam repo publish "$repo" "$binary" "$recipe" --root-sha256 "$root" \
+    --publisher-key "$binary_pub" --publisher-key "$recipe_pub" \
+    --expires "targets=$expiry" --expires "snapshot=$expiry" --expires "timestamp=$expiry" \
+    --signing-key "$targets_key" --signing-key "$snapshot_key" --signing-key "$timestamp_key"
+  ```
+
+  Each supplied publisher key is trusted for either archive kind. Only the
+  actual signer is recorded per entry. A recipe requires a binary with the
+  same name and exact version supporting its architecture, already present
+  or in this command (either order). The publisher verifies the signed
+  archive and copies it to `recipes/<SHA-256>.slrecipe`. `repo sign` verifies
+  new recipe files again before resuming the release. Both commands report
+  additions under `recipes` in JSON. `repo unpublish` withdraws the matching
+  recipe references with the binary version; archives stay until explicit
+  `repo clean` (see below). Use upgraded writers for all operations on repositories
+  with recipes. Check the web server and catalog support this kind before use.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
   with a pending release (below), adds the given keys' signatures, creates the
   documents whose dates are given, and puts the release in place once complete
@@ -1889,7 +2024,7 @@ the owners' answer 194.a, relayed by the project member who forwards the owners'
 message names the role, its date and what to do), `incomplete` (the release is kept in
 `DIR/pending`; the report on stdout says which role needs how many more signatures
 or is still to be created), `pending` (another command found a pending release),
-`busy` (another publisher command holds `DIR/.lock`), `repository` (the directory's
+`busy` (another publisher command locks `DIR`), `repository` (unsafe owner or mode, the directory's
 metadata does not verify from `--root-sha256`, a file newer than the entry point
 references, or a pending release that SPAM did not make), `untrusted` (an archive
 not signed by a given publisher key, or invalid), `exists`, `invalid` (unsafe key
@@ -1902,7 +2037,14 @@ seed as 64 lowercase hex digits, LF (97 bytes). Public: 64 lowercase hex digits 
 private key is read only if every directory on its path is owned by root or you and
 not writable by others (a root-owned sticky directory such as /tmp is allowed),
 there is no symbolic link on the path, and the file is a single-link regular file of
-97 bytes owned by you with mode 0600 or 0400. A key on a path that runs through a
+97 bytes owned by you with mode 0600 or 0400, including no special bits.
+Publisher and build signing keys, private state directories (exactly 0700)
+and the scope lock (0600) must have no extended POSIX access ACL, even if
+masked. SPAM checks the open descriptor, including a newly generated private
+key before writing its bytes. If generation fails due to an inherited ACL,
+check the parent directory's default ACL. On filesystems without ACL support
+the mode check suffices; other ACL lookup errors fail closed.
+A key on a path that runs through a
 repository (`repository.json`, `metadata/root/1.json` or `pending/plan.json`), a
 SPAM state directory (`.lock` beside `profiles`, `repositories`, `store` or `cache`)
 or the directory a command writes is refused; keys copied there later, bind mounts
@@ -1932,7 +2074,13 @@ moment sees one signature error). An interrupted command leaves
 `pending/`; `spam repo sign DIR --root-sha256 HEX` finishes it. The fingerprint of
 an interrupted `create` is the SHA-256 of `DIR/pending/root.json`.
 
-**Layout added to a repository:** `.lock`, `packages/<SHA-256>.slpkg`, and while a
+**Publisher directory:** `DIR` must not be `/`. It must belong to the publishing
+user (root when publishing as root) and must not be writable by group or others.
+0755 works. The publisher locks the directory itself; clients can still read it.
+Stop older publishers before upgrading all writers: their `.lock` file does not
+coordinate with the directory lock. A leftover `.lock` can stay in place.
+
+**Layout added to a repository:** `packages/<SHA-256>.slpkg`, and while a
 release is pending `pending/`. Directories 0755, files 0644.
 
 **Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per
@@ -1991,6 +2139,13 @@ spam repo clean /srv/repo --root-sha256 HEX     # later: delete the removed arch
   it. It takes no keys, changes no metadata, and is refused while a release is
   pending; a non-regular file at that path is left alone and reported. Checkpoint
   `archive-removed` after each deletion (unlink and directory sync).
+- For a `.slrecipe` file, `repo clean` also requires an older targets document
+  signed under the current targets policy pairing the recipe digest with
+  that exact removed binary (name, version, architecture list and digest).
+  It excludes current and skipped references and checks the file digest.
+  Unsafe or damaged candidates appear under `left`. Files without evidence
+  of withdrawal remain untouched, including after loss of history or key
+  rotation. Keep the versioned targets files until cleanup is complete.
 - `repo publish` and `repo sign` copy the removal records into every later targets
   file unchanged; a pending targets file that drops or edits a record, drops an
   entry without its record, or both adds and drops entries is refused
@@ -2136,9 +2291,7 @@ the square of the number of states, from sloplibc's old first-fit allocator
 (measurements in D-131); D-121 bounds every allocator call, and they have not been
 re-measured since.
 
-**Unfinished:** removing build caches with `spam cache clean`: `STATE/build-cache/`
-and `STATE/build/` exist (Stage 8 #11 part 3, D-133) and `cache clean` leaves them
-while D-138 question 6 (the lock) is open. Removing store objects no generation
+**Unfinished:** Removing store objects no generation
 uses, abandoned generations and retired profiles is left to the owners' answers on
 D-131's questions.
 
@@ -2234,12 +2387,13 @@ already visited in the chain is `redirect-loop`; the 6th redirect is
 `too-many-redirects`; an `https://` target is followed over TLS, verified for the
 target's host (D-119; without trust anchors `no-trust-anchors`, which fails only that
 mirror); `https://` to `http://` is `https-downgrade`. `Range` is carried to the
-target. **A redirect may lead to any host and
-port, including loopback (`127.0.0.1`, `::1`) and private addresses** (owner):
-a mirror can make SPAM send a plain `GET` with the fixed headers to a service on
-the user's machine or network. Nothing but the request line, `Host` and the fixed
-fields is sent, and what comes back is verified like any download; the
-integration should still keep this in mind (for example when reporting errors).
+target. **Repository downloads** (metadata and archives, #216) check each
+redirect before DNS or connection. The scheme, host and effective port must
+match the repository or one of its configured mirrors, even for loopback or
+private addresses. Paths may change. Configure a CDN as a mirror before
+redirecting to it. An unconfigured origin fails that mirror only. The generic
+HTTP library and HTTP-only recipes have no repository allowlist. With
+`build --ca`, each source is limited to its own origin.
 
 **What success means.** The sink never exceeds the size bound. A `Content-Length`
 body succeeds only when complete; a chunked body only after its last chunk; a 206
@@ -2293,7 +2447,7 @@ total }` (bytes in the sink, total once known; also after a failed attempt),
 | `idle-timeout` / `total-timeout` | idle or total limit | yes, partial kept |
 | `protocol` | malformed response or early close (a `ParseError`) | yes; partial kept only for `Truncated` |
 | `status` | any other status (404, 500, a 416 not handled above, …) | yes |
-| `missing-location` / `too-many-redirects` / `redirect-loop` | redirect errors | yes |
+| `missing-location` / `too-many-redirects` / `redirect-loop` / `redirect-origin` | redirect errors | yes |
 | `too-large` | the file would exceed the size bound | yes |
 | `bad-content-range` / `unexpected-partial` / `length-mismatch` | range errors | yes |
 | `content-coding` | a `Content-Encoding` other than identity | yes |
@@ -2423,10 +2577,11 @@ cached, and the error names the archive that failed.
 **The main URL down** (answered, D-118 170.b: mirrors help only while the main URL
 works). When the main URL's attempt at a metadata file ends in anything that is
 no answer about the file — no connection, a name that does not resolve, a time
-limit, an HTTP status other than 404/410, a broken or redirected answer, a local
+limit, an HTTP status other than 404/410, a broken redirect, a local
 failure — `repo add` and the update fail with its reason, and no mirror is asked
 ("mirrors are not asked while the main address is down"). A 404/410 or a copy
-that is wrong or too large is an answer: the mirrors are asked as before. This
+that is wrong or too large is an answer. A valid redirect to an unconfigured
+origin also allows fallback to the next configured mirror (#216). This
 holds for every metadata file in a pass that asks the main URL; archives at
 install still come from the mirrors when the main URL is down. What "down"
 covers and how far the rule reaches are the agent's choice, awaiting the owners.
@@ -2461,7 +2616,8 @@ a local repository never causes a request. All of them work with the network dow
 **Errors.** A failed update stores `transport:ROLE:CODE` with `CODE` one of
 `net-resolve`, `net-connect`, `net-connection`, `net-timeout`, `net-status-NNN`,
 `net-protocol`, `net-redirect` (no single `Location`, a loop, more than 5),
-`net-https` (a redirect to `https://`), `mismatch`; `missing:ROLE` when a server
+`net-redirect-origin` (unconfigured origin; try the next configured mirror),
+`net-https` (legacy redirect to `https://` without a CA), `mismatch`; `missing:ROLE` when a server
 answered 404 or 410. Messages name every server tried and the reason
 (`10.0.2.2:8000: connection failed (errno 101)`), only for errors a transfer
 caused. An archive that could not be downloaded is `fetch`; one whose last server
@@ -2477,8 +2633,8 @@ archive downloads are shown; metadata has no progress (answered).
 
 **Also answered, as built:** the scope lock is held for the whole command
 (others get `busy`); `install --dry-run` downloads the archives to check them and
-keeps nothing; redirects are followed to any address, a loopback or private one
-too, and never remembered; `spam update` contacts repositories one after another;
+keeps nothing; redirects are limited to configured origins and never
+remembered; `spam update` contacts repositories one after another;
 proxy variables are ignored; numeric addresses are accepted.
 
 **List format** (answered, D-118 175.b; the reading is the agent's choice,
@@ -2722,8 +2878,12 @@ The repository list stays format 2 (owners' answer 175.b): the `ca` member of an
 
 Stored result codes of TLS failures (`repo list`'s `last_update`): `…:net-tls-NAME`
 with NAME `unknown-ca`, `host-name`, `expired`, `not-yet-valid`, `ca-expired`,
-`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`;
-`net-https` is an `http://` repository redirected to `https://` (it has no CA file).
+`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`.
+An HTTPS to HTTP downgrade is always refused. SPAM can then try a configured
+HTTPS mirror.
+Older records may contain `net-https` for an `http://` repository redirected
+to `https://` without a CA file. An unconfigured HTTPS target now gives
+`net-redirect-origin` before the CA check, allowing a configured mirror to answer.
 
 #### Serving a repository over HTTPS
 
@@ -2970,7 +3130,11 @@ only. **`spam export FILE`** creates it exclusively
 with mode 0600 (never replacing anything, never through a symbolic link) in a
 directory reached without symbolic links whose components are owned by root or
 the caller and not writable by group or others (a root-owned sticky directory
-such as /tmp allowed): the `--key` rule. It changes no state (no `--dry-run`; an
+such as /tmp allowed): the `--key` rule. The name appears only after the full
+file is written and synced. An interrupted write can be retried immediately.
+This requires `O_TMPFILE` and hard links on the destination filesystem and
+access to `/proc/self/fd` (D-232). A close or directory sync error after
+publication can leave the complete file in place. It changes no state (no `--dry-run`; an
 ordinary user may export the system scope). JSON: `ok`, `path`, `packages`,
 `profile`, `scope`.
 

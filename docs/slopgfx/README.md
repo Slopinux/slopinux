@@ -12,7 +12,8 @@ QEMU sets the mode and scans the memory out; `fbcon` is put into `KD_GRAPHICS` w
 slopgfx info
 slopgfx mode
 slopgfx clear RRGGBB [--hold SECONDS]
-slopgfx image FILE.ppm [--hold SECONDS]
+slopgfx image FILE [--fit | --scale 1..16] [--background RRGGBB] [--hold SECONDS]
+slopgfx view FILE [--background RRGGBB]
 slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold SECONDS]
 slopgfx demo [--hold SECONDS]
 slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]
@@ -27,10 +28,27 @@ slopgfx bench [--kms]
   A SIGINT or SIGTERM ends the hold early. If the monotonic clock cannot be read when
   the hold starts, it sleeps for the given seconds instead; if the clock fails during
   the hold, the hold ends (#151).
-- `image` reads a binary P6 PPM (comments and `maxval` 1..255 are accepted), centers
-  it on a black screen, clips at the edges and holds it for `--hold` seconds. There is
-  no scaling in this version. The parser is bounded to 16,777,216 pixels / 64 MiB and
-  rejects truncated, trailing or malformed data (D-127).
+- `image` detects PNG, binary P6 PPM (comments and `maxval` 1..255) and Windows
+  BMP by signature. BMP supports top-down and bottom-up 24/32-bit BI_RGB
+  and standard BGR-ordered 32-bit BI_BITFIELDS (INFO, V4 or V5 headers).
+  No palettes, compression, embedded profiles or trailing data.
+  By default one image pixel occupies one screen pixel. Use `--fit` to shrink
+  or enlarge the whole image to fit the screen while keeping its proportions,
+  or `--scale N` for integer zoom. Both use nearest-neighbour sampling.
+  The image is centred along each axis that fits; larger dimensions
+  clip on the right or bottom. Try `slopgfx image /etc/slop/test.ppm --fit --hold 5`.
+  All formats are bounded to 16,777,216 pixels / 64 MiB.
+- PNG accepts non-interlaced 8-bit grayscale, RGB, indexed, grayscale-alpha
+  and RGBA files, including `tRNS` transparency. For grayscale and RGB keys
+  only the low byte of each sample matters. Chunk names with a lowercase
+  third letter follow the PNG 3 unknown-chunk rules: skip ancillary chunks
+  and reject critical chunks. Try
+  `slopgfx view /etc/slop/alpha.png --background 0000ff`.
+- `--background RRGGBB` sets the margins and the colour visible through
+  transparent pixels (default black). For BMP only V4/V5 BI_BITFIELDS with the
+  explicit high-byte alpha mask use opacity. BI_RGB ignores its reserved
+  fourth byte. Try `slopgfx image /etc/slop/alpha.bmp --background 0000ff --fit --hold 5`
+  for opaque red, half-transparent green and transparent white on blue.
 - `text` clears the screen to black, centers a printable-ASCII string and holds it for
   `--hold` seconds. `--color` sets the 24-bit colour (white by default), `--scale`
   multiplies the 5x7 glyphs by 1..16, and literal newlines start a new line. Bytes
@@ -40,6 +58,27 @@ slopgfx bench [--kms]
   wider than the screen is clipped. The font is original Slopinux code, not a font file (D-128).
 - `demo` draws eight vertical colour bars, a white diagonal line and prints the
   resolution.
+
+## Keyboard image viewer
+
+Run `slopgfx view /etc/slop/alpha.bmp --background 0000ff` at the graphics
+guest's serial prompt. Click the QEMU display to send keys. The viewer opens
+one PNG, BMP or P6 PPM fitted to the screen. It needs a free active tty1, keyboard
+and XRGB fb0 (640×480 through 4096×2160), like the desktop but without a mouse.
+
+| Key | Action |
+|---|---|
+| `F` or `0` | Fit the whole image and reset zoom |
+| `1` | Centre the image at one screen pixel per source pixel |
+| `+` / `=` and `-` | Double or halve zoom from 1× to 16× relative to fit or actual size |
+| Arrows | Move the viewport by one eighth of the screen; hold to repeat |
+| Home | Centre without changing zoom |
+| `H` | Hide or show dimensions, zoom and controls |
+| Esc or `Q` | Exit to text mode |
+| F2 | Exit and switch to tty2 |
+
+Use `image` instead for a timed display. `view` accepts no `--hold`, `--fit`
+or `--scale` options.
 
 ## Desktop
 
@@ -51,12 +90,37 @@ slopgfx desktop counter palette  # colour picker in front, counter behind
 slopgfx desktop palette          # one centred colour picker
 slopgfx desktop bars             # windowed slopgfx demo
 slopgfx desktop terminal         # slopsh in a centred PTY window
+slopgfx desktop fields           # two editable text fields
+slopgfx desktop files            # browse directories in SlopFiles
+slopgfx desktop pad              # write a new note
 slopgfx desktop --kms counter terminal
 ```
 
-Choose one or two names from `counter`, `palette`, `bars` and `terminal`. Repeating a name
+Choose one or two names from `counter`, `palette`, `bars`, `terminal`, `fields`, `files` and `pad`. Repeating a name
 starts independent instances. Paths, unknown names and extra arguments
 exit 2 before taking the VT. Use Esc between sessions.
+
+### Managing windows
+
+Click **Apps** at the top or press **F1**. Choose **Counter**, **Palette**,
+**Color Bars**, **slopsh**, **Text Fields**, **SlopFiles** or **SlopPad** with the mouse or Up/Down and Enter. Esc or an
+outside click dismisses the menu. **Switch to tty2** and **Exit desktop**
+end the session like F2 and Esc. Closing the last client leaves Apps available.
+
+| Action | Mouse | Keyboard (left Alt) |
+|---|---|---|
+| Open another terminal | Apps → slopsh | Alt+T |
+| Focus or restore | Click its numbered task | Alt+1 through Alt+6 |
+| Cycle visible windows | Click an exposed window | Alt+Tab |
+| Minimise | Click the title minus or the active task | Alt+F9 |
+| Maximise or restore size | Click the square | Alt+F10 |
+| Close | Click X | Alt+F4 |
+
+The active task has a mint underline. A short grey line means minimised.
+Selecting the active number minimises it too. Hidden clients continue running.
+Six live windows fit in a session, including hidden ones. Close one to free
+its number. Reusing the number starts a new process without the old script
+permission. At narrow widths the taskbar shows only the window numbers.
 
 `desktop` needs root, an active, free tty1 in text mode, an evdev keyboard
 and mouse, and XRGB8888 fb0 from 640x480 to 4096x2160. Drag with the left
@@ -71,19 +135,30 @@ restores tty1 and switches to tty2. Both
 exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
-Left Alt-Tab changes focus. In Counter, click **+ Increment** or press
-Enter to add one. **Pause** disables both until **Resume**. **Polski**
+Left Alt-Tab changes windows. In Counter, **Tab** and **Shift+Tab** move
+the outline between enabled buttons. It uses the button's text colour:
+dark on **+ Increment**, white on the other buttons. **Space** or **Enter** presses
+the outlined button, defaulting to **+ Increment** when no outline is
+visible. Clicking in the client clears the outline. **Pause** disables
+increment until **Resume**. If **+ Increment** was selected, pausing
+clears its selection and resuming leaves it unselected. **Polski**
 and **English** switch the labels without changing the count or pause
 state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
 through six colours; the preview shows the selected RGB hex code.
 SIGTERM closes a client
 without closing its sibling. Click X or press left Alt-F4 to close the
 focused window. A client that fails to exit within one second is terminated.
+While a window is busy drawing, the desktop keeps up to 16 pending inputs
+for it. Further clicks or keystrokes may be lost until space opens up.
+Filling the queue leaves the window open.
 
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the
 image's `/dev/fb0` is root-only; permissions and a `video` group are a later decision.
-No image includes `slopgfx` except the dedicated framebuffer test image.
+The dedicated framebuffer image and Stage 10 Live ISO include `slopgfx`.
+On Live, press G at SlopBoot for a graphical terminal. Esc returns to
+the unauthenticated tty1 root console. The installer and installed disk
+do not include the desktop.
 
 ## Terminal
 
@@ -98,20 +173,42 @@ separate PTYs. Use left Alt-Tab to switch between them.
 - A single window starts at 80×24 cells if space permits. With a sibling
   each starts at 29×10. Drag a corner or use left Alt-F10 to resize.
   The terminal updates the PTY size, keeping the cursor line on shrink.
-  Existing lines do not reflow.
+  Automatic wraps reflow across the screen and scrollback. Explicit newlines
+  stay separate. Rows below the cursor can be lost when shrinking.
 - US keyboard, Shift, Ctrl, arrows, Home/End, Insert/Delete, Tab and
   Backspace. Shift-Page Up and Shift-Page Down browse up to 256 lines.
   Typing returns to live output. Desktop shortcuts remain reserved.
-- Printable ASCII, wrapping, tab stops, line and screen erase, cursor
+- UTF-8 output with printable ASCII, Latin-1 Supplement (U+00A0–00FF),
+  Polish letters and `← ↑ → ↓ ↔ ↕`. A non-breaking space
+  occupies a blank cell; a soft hyphen is visible.
+- An ASCII letter immediately followed by one supported combining accent
+  occupies one cell, just like its precomposed form. For example, `a` +
+  U+0328 displays `ą`, `z` + U+0307 displays `ż`, and `e` + U+0301 displays
+  `é`. Supported accents are grave, acute, circumflex, tilde, dot above,
+  diaeresis, ring above, cedilla and ogonek where the resulting letter
+  exists in the font. A control or escape ends the pair.
+- Single-weight light, heavy and double box lines, corners and junctions
+  (`┌─┐`, `┏━┓`, `╔═╗`) join across cell edges. All 32 Block Elements
+  (U+2580–259F) are available, including `▁▂▃▄▅▆▇█` and `░▒▓`.
+  Unsupported characters, including extra or unattached combining marks,
+  use one `?` cell each. No double-width layout.
+- Hold right Alt (AltGr) with
+  `a c e l n o s x z` for `ą ć ę ł ń ó ś ź ż`. Add Shift for capitals.
+  For example, type `echo Łódź` and press Enter. Left Alt remains reserved
+  for desktop shortcuts. Backspace removes a complete Polish letter in
+  canonical input mode (for example, when typing into `cat`).
+- Wrapping, tab stops, line and screen erase, cursor
   movement, visibility and 16 colours. This is a subset of ANSI terminal
-  behaviour for slopsh, not a full xterm. No Unicode, clipboard or mouse
-  reporting. Unrecognised non-ASCII bytes appear as `?`.
+  behaviour for slopsh, not a full xterm. No clipboard or mouse reporting.
 
 ## Application compatibility
 
 | Client | Pixels and lifecycle | Input | Semantic actions |
 |---|---|---|---|
-| Counter | Native, resize and close | Click, Enter | Inspect, wait, increment |
+| Counter | Native, resize and close | Click, Tab, Shift+Tab, Enter, Space | Inspect, get, wait, click all three buttons |
+| Text Fields | Native, resize and close | Click, type, select, copy, cut and paste | Inspect, get, set either line |
+| SlopFiles | Native, resize and close | Browse folders and select items | Inspect, get/set path and selection, Up, Refresh |
+| SlopPad | Native, resize and close | Multiline editing, clipboard, save copy | Read and replace active line, read line number |
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
 | Terminal | Native slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
@@ -160,7 +257,169 @@ receives a release and frame callback but sends no rectangle or extra
 click. This tests a Linux application in a separate process, not running
 Linux toolkit binaries inside the guest.
 
+## Graphical login
+
+Run `slopgfx login` at the root serial prompt of the dedicated QEMU
+graphics image. In the graphics window type `alice`, Enter, `secret`,
+Enter. The terminal starts as UID/GID 1000 in `/home/alice` with no
+supplementary groups. Try `id`, `pwd` and `echo "$PATH"`. The login
+PATH searches `~/.local/bin` for an owned home, the system SPAM profile
+and `/bin`. Clients inherit `no_new_privs`, so setuid `passwd` cannot
+change passwords here. Accounts requiring a password change receive
+the same generic rejection as other failed logins. Change the password
+at a console login before starting a graphical session.
+
+Enter moves from user to password, then submits. Tab switches fields
+and clears the password. Backspace removes one character. Use the US
+keyboard layout (printable ASCII, 27 username and 128 password bytes).
+An invalid login shows a generic error, delays and exits. Run the command
+again to retry. Esc cancels with status 0. Queued mouse and keyboard
+input is discarded before the desktop opens. The greeter accepts no
+automation or clipboard input. Killing the supervisor with SIGKILL can
+leave tty1 in graphics mode even though the prompt and renderer exit.
+
+This image includes public login test fixtures and a root serial shell.
+The prompt tests account handoff; it does not lock the development VM.
+`slopgfx desktop` continues to run the demo as UID 65534.
+
+## Desktop appearance
+
+The desktop draws a sunset over three mountain ridges at the current
+display resolution. Minimise the windows to see the full landscape.
+
+The **Apps** menu and taskbar use the same coloured symbols. Look for
+the yellow folder for SlopFiles or the lined blue page for SlopPad.
+Narrow task buttons keep the window number and omit the title first,
+then the icon if necessary.
+
+## SlopPad
+
+Open **Apps → SlopPad** or run `slopgfx desktop pad`. Each window starts
+with a blank note. Click to position the caret. Enter splits a line;
+Backspace at the start or Delete at the end joins adjacent lines. Use
+Up/Down to move between lines. Selection and Ctrl+A apply within the
+current line. Ctrl+C/X/V work between SlopPad and Text Fields.
+
+**Ctrl+S** or **Save copy** writes a new `/tmp/pad-PID-N.txt` in the
+guest. The footer shows the filename. Holding Ctrl+S saves once. Saving
+the same text again reports **No changes**. If all 100 names for the PID
+are taken, the footer says **No free save names**. A failed write or close
+triggers cleanup; **Partial copy left** means cleanup also failed.
+Files are UTF-8 with a newline after every line. The note holds 128 lines
+of 64 cells using the Text Fields alphabet. **Line too long** means the
+entire insertion, paste or join was rejected.
+There is no reopen operation or save prompt. Closing discards unsaved
+edits; `/tmp` is temporary and copies do not survive a fresh boot.
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/pad.sl' pad
+```
+
+The script sets `pad/main/line` to `Łódź` and prints `note=1:Łódź` using
+`slopui get pad/main/number` and `slopui get pad/main/line`. The number is
+read-only. Saving requires keyboard or pointer input.
+
+## SlopFiles
+
+Choose **Apps → SlopFiles** or run `slopgfx desktop files`. Each window
+starts at `/`. Click a row to select it; click an already selected folder
+to enter it. The bottom line shows the selection number, listing count
+and size in bytes for a regular file.
+
+| Key | Action |
+|---|---|
+| Up / Down | Select the previous or next row |
+| Page Up / Page Down | Move by a screenful |
+| Home / End | Select the first or last item |
+| Enter | Open the selected folder |
+| Backspace | Go up to the nearest ancestor that can still be listed |
+| F5 | Read the folder again and select the first item |
+
+This version browses metadata only. It never follows symbolic links.
+Intermediate folders require search permission. If the current folder
+and its parent disappear, Up and Backspace keep trying ancestors through `/`.
+Paths must be absolute, with no `.` or `..` components or extra slashes.
+Names and paths use the Text Fields repertoire and limit of 64 cells.
+`partial` means the folder exceeded 512 entries, a name was unsupported
+or metadata could not be read. Resize the window to see more of a long name.
+
+Run the included script from the serial prompt:
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/files.sl' files
+```
+
+Within the script, these commands select a file and return to `/etc`:
+
+```sh
+slopui set files/main/path /etc/slop
+slopui click files/main/refresh
+slopui set files/main/selection alpha.png
+slopui get files/main/selection
+slopui click files/main/up
+slopui get files/main/path
+```
+
+`--observe` permits `inspect` and `get` only. `set` changes the view, not
+the filesystem. A failed directory lookup preserves the previous listing.
+
+## Text Fields
+
+Open **Apps → Text Fields**, or run `slopgfx desktop fields`. Click to
+place the caret. Tab or Enter switches lines. Use Left/Right or Home/End
+with Shift to select. Ctrl+A selects the active line; Ctrl+C, Ctrl+X and
+Ctrl+V copy, cut and paste between Text Fields windows. Backspace and Delete
+remove the selection or an adjacent character. Run `slopgfx desktop fields fields`,
+type in the front window, press Ctrl+A, Ctrl+C, Alt+Tab, then Ctrl+V.
+Copied text survives closing the source window. A queued Ctrl+C waits for
+earlier edits in that window, even after Alt+Tab or Alt+F4. Alt+F4 also
+preserves a queued Ctrl+X if the window keeps focus. Windows process
+input independently: pasting before the source finishes can still insert
+the previous clipboard. When closing the source, wait for it to disappear
+before pasting. If it stalls past the one-second close deadline, the pending
+copy or cut can be lost. Leaving the desktop clears the clipboard. The terminal
+and `slopui` have no direct clipboard commands.
+
+Each line holds up to 64 cells: printable ASCII, Latin-1 U+00A0–00FF and
+Polish letters (Right Alt on the US layout). Long lines scroll horizontally.
+Pasting too much preserves the original selection. Script input outside this
+range or over the limit returns status 2. Use `""` to empty a line.
+
+Run the included script from the serial prompt:
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/fields.sl' fields
+```
+
+It prints `second=Miasto: Łódź`. Inside the grant, use:
+
+```sh
+slopui inspect
+slopui set fields/main/first "Łódź"
+city=$(slopui get fields/main/first)
+slopui set fields/main/second "Miasto: $city"
+slopui get fields/main/second
+```
+
+`set` supports the same optional generation and timeout as `press`.
+It places the caret at the end of the replaced line without changing the
+active field. `--observe` permits reads of both lines and denies writes.
+Using `get` with a Counter ID on Text Fields or a field ID on Counter
+prints `slopui: denied` on stderr and exits with status 1.
+
 ## Script a Counter
+
+Run the included slopsh file at the graphics guest's serial prompt:
+
+```sh
+slopgfx desktop --control 1 'slopsh /etc/slop/counter.sl' counter
+```
+
+It pauses the counter, waits for Increment to become disabled, switches
+language, reads `translated=+ Dodaj`, resumes and clicks three times.
+The final line is `result=3`. The same IDs work after resizing or translating.
+`click` and `press` are equivalent. `get` prints just the button label or
+numeric value, so a script can use `$(slopui get counter/main/value)`.
 
 Run these examples separately at the serial prompt. The quoted argument is
 a slopsh command. The first example increments the rear window without
@@ -171,7 +430,7 @@ slopgfx desktop --control 1 'slopui wait counter/main/increment --enabled && slo
 slopgfx desktop --observe 2 'slopui inspect'
 ```
 
-Choose **1** or **2** by launch order. Only Counter is eligible. The
+Choose **1** or **2** by launch order. Counter, Text Fields, SlopFiles and SlopPad are eligible. The
 amber panel shows the window number and **Read** or **Act**. **F8**
 revokes access. It also ends after 30 seconds, when the script or target
 exits or on desktop teardown. The desktop stays open after the script.
@@ -182,8 +441,12 @@ Within that script use one command at a time:
 
 ```sh
 slopui inspect
-slopui wait counter/main/increment --enabled
+slopui click counter/main/language
+slopui get counter/main/increment
+slopui click counter/main/pause
 slopui wait counter/main/increment --disabled
+slopui click counter/main/pause
+slopui wait counter/main/increment --enabled
 slopui press counter/main/increment
 slopui press counter/main/increment --generation 3
 slopui wait counter/main/value --equals 1 --timeout-ms 2000
@@ -281,26 +544,38 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 - Each client alternates two shared drawing buffers. Default fbdev has no
   vsync. `--kms` uses a separate pair of scanout buffers.
-- Fills, rectangles, lines, P6 PPM images, RGB blits and 5x7 text; no image scaling,
-  alpha, BMP or PNG yet. The standalone `text` command supports only
+- Fills, rectangles, lines, scaled P6 PPM, PNG and BMP images, RGB blits and 5x7 text.
+  The standalone `text` command supports only
   printable ASCII, is centered and does not wrap.
 - A process killed by SIGKILL while `KD_GRAPHICS` is active can leave the VT in
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
-- BMP/PNG and a key-driven viewer are later.
+- PNG ignores colour profiles and rejects streams with more than 65,536 DEFLATE blocks.
 
 ## Tests
 
-- `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
-  lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
+- `make slopgfx-test-run slopgfx-test-ubsan-run` — host tests for colour parsing/packing, fills, rectangles,
+  lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (167 checks, including terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (including wallpaper restoration, all seven launcher icon colours,
+  SlopPad, the SlopFiles
+  temporary-directory fixture, field editing, clipboard,
+  queued cross-window copy, button focus, image alpha, fitting,
+  zoom, panning, margins and viewer input,
+  benchmark layers, pre-HELLO input, the taskbar and menu, terminal, Bars,
+  alternating scanouts, script grants, counter controls, app selection,
+  128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
+- `make slopgfx-test-run` and `make slopgfx-test-ubsan-run` also run
+  `scripts/tests/gfx-png.py` against the corresponding audited binary.
+  Python zlib supplies test streams and checksums on the host only.
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
-  1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
+  1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,
+  the BMP fixture's three opacity levels over blue, a centred
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, slopsh actions,
-  revocation, Bars, PTY interaction, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (139 checks).
+  revocation across slot reuse, Bars, PTY interaction, dynamic launch, minimise and restore,
+  both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff.
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

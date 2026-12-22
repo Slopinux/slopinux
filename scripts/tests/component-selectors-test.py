@@ -30,8 +30,8 @@ BRANCH_LIST = WORK / "branches.txt"
 JOURNAL_BINS = ["journal-fuzz-debug", "journal-fuzz-ubsan", "journal-fuzz"]
 CRYPTO_BINS = ["slopcrypto-test", "slopcrypto-test-ubsan"]
 CRYPTO_ARCHIVES = ["libslopcrypto.a", "libslopcrypto-ubsan.a"]
-AUTH_BINARIES = ["login", "passwd", "slopuser",
-                 "login-ubsan", "passwd-ubsan", "slopuser-ubsan"]
+AUTH_BINARIES = ["login", "slopgfx", "passwd", "slopuser",
+                 "login-ubsan", "slopgfx-ubsan", "passwd-ubsan", "slopuser-ubsan"]
 SELECTORS = ("JOURNAL_FUZZ_BINS", "SLOPCRYPTO_TEST_BINS",
              "SLOPCRYPTO_TEST_ARCHIVES", "SLOPUSER_AUTH_TEST_BUILDS")
 
@@ -76,8 +76,7 @@ if [ "${1:-}" = verify ]; then
 fi
 exit 0
 """)
-    for name in ("login", "passwd", "slopuser",
-                 "login-ubsan", "passwd-ubsan", "slopuser-ubsan"):
+    for name in AUTH_BINARIES:
         write_exec(build / "bin" / name, "#!/bin/sh\nexit 0\n")
     for name in ("slopuser-test", "passwd-test",
                  "slopuser-test-ubsan", "passwd-test-ubsan"):
@@ -101,7 +100,7 @@ if [ "$name" = dummy.o ]; then
     echo '0000000000000000 <dummy>:'
 else
     for func in auth_verify_password auth_waste_time auth_hash_password \
-            auth_read_line auth_read_new_password main; do
+            auth_read_line auth_read_new_password login_verify prompt main; do
         echo "0000000000000000 <$func>:"
         n=0
         while [ "$n" -lt 5 ]; do
@@ -214,11 +213,11 @@ def main():
     check_runs("slopuser-auth explicit slopcc regular subset",
                "slopuser-auth-test.sh",
                {"SLOPUSER_AUTH_TEST_BUILDS": "regular"},
-               objdump=["login", "passwd", "slopuser"])
+               objdump=["login", "slopgfx", "passwd", "slopuser"])
     check_runs("slopuser-auth explicit slopcc UBSan subset",
                "slopuser-auth-test.sh",
                {"SLOPUSER_AUTH_TEST_BUILDS": "ubsan"},
-               objdump=["login-ubsan", "passwd-ubsan", "slopuser-ubsan"])
+               objdump=["login-ubsan", "slopgfx-ubsan", "passwd-ubsan", "slopuser-ubsan"])
 
     shutil.rmtree(WORK, ignore_errors=True)
     if failures:

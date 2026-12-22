@@ -4,7 +4,7 @@
 //!
 //! Recipes: parsing is deterministic, and an accepted recipe keeps every bound and
 //! rule independently of how it was written: 1-16 sources with distinct origins and
-//! checksums, at most 64 patches with distinct names, only `http://` URLs, a
+//! checksums, at most 64 patches with distinct names, only HTTP or HTTPS URLs, a
 //! compression that matches the file name, file names, script and options that the
 //! oracles below accept. Its built metadata parses as package metadata, carries the
 //! target and the options back unchanged, and is itself refused as a recipe; the
@@ -230,7 +230,8 @@ fn check_recipe(text: &str, r: &Recipe) -> Result<(), String> {
             }
             Origin::Url(u) => {
                 let shown = u.to_text();
-                if !shown.starts_with("http://") {
+                let expected = if u.is_https() { "https://" } else { "http://" };
+                if !shown.starts_with(expected) {
                     return Err(format!("url {:?} accepted", shown));
                 }
                 let path = shown.split('?').next().unwrap_or("");

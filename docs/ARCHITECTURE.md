@@ -40,8 +40,16 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   (D-080). The #1 probe image has no journal.
 - **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
   regression suites keep their initramfs images.
-- **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
-  to be decided), root filesystem on disk, initramfs optional.
+- **Stage 10 (D-228, D-229, D-230):** OVMF → SlopBoot on FAT32 → EFI-stub kernel.
+  The `/slopboot.conf` file selects the title, initramfs mode and command
+  line. SlopBoot loads `/vmlinuz` via UEFI and supplies `/initrd.gz` through
+  the Linux initrd media device path and `LoadFile2` for both ISO variants.
+  The Live initramfs runs slopinit with a local session in RAM. SlopBoot
+  passes `slop.live=text` or `slop.live=graphical` to the same kernel.
+  The tty1 session reads `/proc/cmdline` and starts the desktop once if
+  requested, then hands the console to slopsh (D-231).
+  The installer ISO boots a purpose-built initramfs. The disk boots directly
+  into `/dev/vda2` (ext4); one-time account setup hands PID 1 to slopinit.
 
 Sequence: firmware → bootloader or QEMU `-kernel` → kernel → `/init` (PID 1, slopinit) →
 mount `/proc` `/sys` `/dev` `/run` `/tmp` → open `/dev/console` and set the environment →
@@ -103,11 +111,18 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   `KDSETMODE KD_GRAPHICS` so `fbcon` does not repaint, and restores `KD_TEXT` on exit.
   `make run-test-gfx` proves the path with QMP `screendump`. G2a adds a bounded P6 PPM
   decoder (16M pixels/64 MiB, comments, `maxval` scaling), centered RGB blits,
-  Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G3 adds an original
+  Bresenham lines and `slopgfx image FILE.ppm --hold N` (D-127). G2b adds
+  `--fit` and `--scale 1..16` with direct nearest-neighbour sampling into
+  the framebuffer (D-204). G2c decodes 24/32-bit Windows BMP and resolves
+  explicit V4/V5 alpha over a solid background before scaling (D-205).
+  G2d `view` uses the tty1 supervisor with a keyboard-only renderer. It
+  samples a bounded viewport of the decoded bitmap on input (D-206).
+  G3 adds an original
   5x7 bitmap font (95 printable ASCII glyphs, 6x8 advance, `?` fallback, clipped
   rendering and saturating dimensions) and `slopgfx text [--] TEXT [--color RRGGBB]
-  [--scale 1..16] [--hold N]`, centered on black (D-128). Image scaling/alpha,
-  BMP/PNG and Unicode text are later. A PTY-backed terminal is available (D-186).
+  [--scale 1..16] [--hold N]`, centered on black (D-128). G2e adds PNG and
+  fixed-workspace DEFLATE to both image commands (D-207). Standalone
+  Unicode text is later. A PTY-backed terminal is available (D-186).
   `0xB8000` is still text memory, not a graphics framebuffer.
 - [Display session design (D-173)](ROADMAP.md#display-session-design-d-173):
   G4b (`slopgfx desktop`, D-174) renders `scene.c` into RAM and presents dirty
@@ -134,11 +149,12 @@ validation and exit. On CONFIGURE, PRESS or ACTIVATE the app updates its
 own state and redraws the entire free slot. The next frame may use a
 different slot, so clients cannot assume any prior contents.
 
-Packets are exactly six little-endian 32-bit words on x86_64: byte length 24,
+Packets start with six little-endian 32-bit words on x86_64: byte length,
 opcode (upper 16 flag bits zero), object (0 for HELLO, 1 otherwise), nonzero
 serial and two arguments. Truncated, oversized, ancillary or out-of-state
 packets disconnect that client. The internal profile is deliberately narrower
-than the proposed public v1.
+than the proposed public v1. Packets are exactly 24 bytes except the
+fixed-size text operations below (D-210).
 
 1. Client sends HELLO (1, arguments 3/3); server sends CONFIGURE (2, width
    and height, initially 356×182 except a single terminal, up to 968×392),
@@ -164,8 +180,10 @@ than the proposed public v1.
    uses the retained image and requires no round trip. Left Alt-Tab rotates
    the stack outside a drag; the top window owns keyboard focus.
 4. The server uses nonblocking sends, reads at most one packet per peer per
-   poll turn and queues up to 16 inputs per busy peer. Overflow, transport
-   failure or client death removes just that window and cancels its grab.
+   poll turn and queues up to 16 inputs per busy peer. While full, discard
+   new input and keep the peer connected. Deliver queued events in order as
+   frames arrive. A protocol error, transport failure or client death removes
+   just that window and cancels its grab.
    The parent reaps its child and unmaps both slots. There is no global listener.
 5. X or left Alt-F4 starts a one-second close deadline (D-176). Drop queued
    input and ignore new client input. After the outstanding frame, send CLOSE
@@ -173,7 +191,7 @@ than the proposed public v1.
    without a COMMIT. Repeated requests do not extend the deadline. The server
    watches for exit via signalfd and forces termination on timeout.
 
-### Terminal client (D-186)
+### Terminal client (D-186, D-201, D-202, D-203)
 
 The graphics boot service mounts devpts at `/dev/pts`. The unprivileged
 client opens `/dev/pts/ptmx`, unlocks its slave and sets `TIOCSWINSZ`.
@@ -191,8 +209,14 @@ zero, following queued input and pending resizes. Like TERM_KEY and
 TERM_SCROLL, it consumes a display serial and requires a COMMIT. The
 terminal polls the PTY only when no notice is outstanding. With no
 output or input the renderer and client both sleep.
+Right Alt selects Polish letters sent as two UTF-8 bytes. The client decodes
+PTY output across reads and reflows automatically wrapped lines across the live
+grid and its 256-row history on resize. The terminal font extends printable
+ASCII with Polish letters, Latin-1 and arrows. Supported Latin base/mark
+pairs compose in place before automatic wrap. Box strokes and block graphics
+use the full 12×16 cell, including the space between text glyphs.
 
-### G6 private Counter automation
+### G6 private application automation
 
 The graphics image links `/bin/slopui` to `slopgfx`. Only an explicitly
 selected `--observe N SCRIPT` or `--control N SCRIPT` session runs
@@ -211,11 +235,37 @@ timeout. A reply echoes the ID and returns the visible generation and
 snapshot. The renderer checks one pending request against the current
 frame before sleeping and again on events, with the earliest close,
 request or grant deadline limiting `poll`. No polling loop for changes.
-An authorised press uses INVOKE on the selected display channel with the
+An authorised press uses INVOKE, INVOKE_PAUSE or INVOKE_LANGUAGE on the selected display channel with the
 next frame serial, expected front serial and low word of the deadline.
-Only a matching committed increment completes the request successfully.
+Only a matching committed increment or toggle completes the request successfully.
+`slopui get` reads a single label or value from INSPECT (D-208).
 The client treats a revoked or expired invoke as an unchanged frame.
 F8 closes the grant and the script channel; no grant survives session exit.
+
+The `fields` client receives FIELD_KEY (evdev code and modifier mask).
+FIELD_COMMIT replaces COMMIT for this client. FIELD_PASTE, FIELD_COMMIT, FIELD_SET_FIRST,
+FIELD_SET_LAST, UI_SET_FIRST, UI_SET_LAST and the two UI_FIELDS inspection
+replies are exactly 284 bytes: append two lines of 65 little-endian 16-bit
+cells, each terminated and padded with zeros. Reject unsupported characters
+and nonzero padding. Only accepted frames publish text. SET uses the same
+generation, deadline and grant checks as a press. It changes one line without
+switching focus. FIELD_COMMIT's second argument packs the selection start and
+exclusive end in bits 0–6 and 7–13, with row in bit 14. Reject higher bits
+and ranges outside the committed line. Physical Ctrl+C/X copies from that
+snapshot; Ctrl+V sends the desktop clipboard in FIELD_PASTE's first line,
+with zero second line and arguments. Recheck focus on dispatch (D-211).
+
+SlopFiles (D-212) uses the same fixed 284-byte layout for FILES_COMMIT,
+FILES_PATH, FILES_SELECT, UI_PATH, UI_SELECT, UI_FILES and UI_FILES_READ.
+The lines are the absolute path and selected basename. The commit's last
+word is 1 only for an applied script request. Check the requested line
+against the committed result. Up and Refresh use 24-byte action packets.
+The renderer routes navigation; only the client reads directory metadata.
+
+SlopPad reuses FIELD_COMMIT for active text and the decimal line number.
+Selection is restricted to row zero. UI_PAD, UI_PAD_READ and UI_PAD_SET
+use the 284-byte text envelope. Only UI_PAD_SET can request a change, and
+only to the active line. The save operation stays client-local (D-213).
 
 ### G7 presentation
 
@@ -745,7 +795,8 @@ the two allocator variants built with UBSan traps (D-017), also used only by tes
 binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
-multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
+multi-call `slopbox` (filesystem, text/data, system, process, disk and kernel-log
+commands)
 and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
 `slopsh-initramfs.cpio` image; the default interactive boot uses
 `run-initramfs.cpio` with slopnet, virtio modules and static QEMU NAT configuration
@@ -968,7 +1019,10 @@ network drivers are requested (D-100).
   bounded parser and fuzz tests (G2), and text uses an original in-tree bitmap font
   with no font-file parser (G3). A future viewer of untrusted image files still needs
   a security review and more format fuzzing. G4b uses tty1 directly and drops
-  renderer credentials after device setup (D-174); only the supervisor retains root.
+  renderer credentials after device setup (D-174); only the supervisor retains root
+  during the desktop session. The optional `slopgfx login` path first runs
+  a short-lived root prompt and then drops to the verified account instead
+  of the demo UID (D-216, D-217). No SlopUI connection exists during login.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds

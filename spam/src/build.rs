@@ -1,6 +1,6 @@
 //! `spam build` and `spam package` (Stage 8 #11 part 3, D-133; specification §7,
 //! §8). A build checks the recipe, reads the signing key's public half, verifies
-//! every source's SHA-256 (downloading `http://` ones) and unpacks and patches
+//! every source's SHA-256 (downloading HTTP and HTTPS ones) and unpacks and patches
 //! them into a fresh private build area, all before the build script starts; the
 //! script then runs in the isolated sandbox (D-112) with a fixed environment, and
 //! only what it installed into `$DESTDIR` becomes the signed package. Declared build
@@ -21,6 +21,7 @@ use crate::keyfile;
 use crate::package;
 use crate::patch;
 use crate::recipe::{self, CacheInput, Origin, Recipe};
+use crate::recipe_archive;
 use crate::sandbox::{self, Bind, Limits, Outcome, Spec};
 use crate::store::{self, Hook};
 use crate::tar;
@@ -47,7 +48,7 @@ pub const DEPS_INSIDE: &str = build_deps::INSIDE;
 pub const BASE_BIN: &str = "/bin";
 /// The umask the script starts with, so modes do not depend on the caller's.
 pub const UMASK: u32 = 0o022;
-/// Most `http://` sources downloaded at the same time.
+/// Most remote sources downloaded at the same time.
 const CONCURRENCY: usize = 4;
 const SIGNING_KEY_MAX: usize = 128;
 
@@ -109,6 +110,8 @@ pub fn sandbox_runner(job: &Job) -> core::result::Result<Outcome, sandbox::Error
 
 /// What `spam build` was asked for.
 pub struct Request<'a> {
+    /// Explicit `build --ca FILE` trust, only for recipe sources.
+    pub source_anchors: Option<alloc::rc::Rc<sloptls::TrustAnchors>>,
     pub recipe: &'a str,
     /// The scope's state directory (cache and private build directories).
     pub state: &'a str,
@@ -198,6 +201,10 @@ fn signing_key_error(path: &str, e: Error) -> Error {
 /// `.pub` and mode 0600 from being accepted as a seed; that legacy rule is the
 /// owners' open question in D-146.
 fn read_seed(path: &str) -> Result<[u8; 32]> {
+    read_seed_checked(path, None)
+}
+
+fn read_seed_checked(path: &str, inputs: Option<&[[u8; 32]]>) -> Result<[u8; 32]> {
     if path.ends_with(".pub") {
         return Err(Error::Invalid(
             "the signing key file is named like a public key (.pub); a public key cannot sign a package (use the 97-byte private key file from spam key generate)",
@@ -211,6 +218,10 @@ fn read_seed(path: &str) -> Result<[u8; 32]> {
         other => signing_key_error(path, other),
     })?);
     let mut raw = fs::read_secret(path, SIGNING_KEY_MAX).map_err(|e| signing_key_error(path, e))?;
+    if inputs.is_some_and(|files| files.contains(&package::sha256(&raw))) {
+        fs::wipe(&mut raw);
+        return Err(Error::Invalid("the recipe includes the signing key"));
+    }
     if raw == keyfile::PRIVATE_HEADER {
         fs::wipe(&mut raw);
         return Err(Error::Invalid(
@@ -499,9 +510,9 @@ fn local_source(dir: &Fd, n: usize, name: &str, sha256: &[u8; 32]) -> Result<Vec
     Ok(bytes)
 }
 
-/// Fetch every `http://` source into `downloads/N` (before the sandbox starts)
+/// Fetch every remote source into `downloads/N` (before the sandbox starts)
 /// and check its SHA-256.
-fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
+fn fetch(inputs: &Inputs, work: &Fd, request: &Request, named: bool) -> Result<BTreeMap<usize, Vec<u8>>> {
     let mut wanted = Vec::new();
     for (i, s) in inputs.recipe.sources.iter().enumerate() {
         if let Origin::Url(url) = &s.origin {
@@ -526,6 +537,10 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         .iter()
         .zip(&sinks)
         .map(|((_, url, _), sink)| Download {
+            // A recipe declares one origin per source, not a set of mirrors.
+            // In mixed builds never let an HTTP redirect borrow HTTPS trust.
+            redirect_origins: (named || request.source_anchors.is_some())
+                .then(|| alloc::rc::Rc::from(core::slice::from_ref(url))),
             urls: alloc::vec![url.clone()],
             sink: sink.0,
             content: Content::Bounded { max_size: tar::MAX_ARCHIVE as u64 },
@@ -541,8 +556,7 @@ fn fetch(inputs: &Inputs, work: &Fd) -> Result<BTreeMap<usize, Vec<u8>>> {
         hosts: None,
         resolv: None,
         dns_port: 0,
-        // https:// sources are refused (`Recipe::parse`), so no CA certificates.
-        anchors: None,
+        anchors: request.source_anchors.clone(),
         stop_after_failure: false,
     };
     let results = download::run(&jobs, &options, &mut |_| {}).map_err(|e| fail(format!("downloading sources failed: {}", e)))?;
@@ -580,14 +594,68 @@ impl Drop for Work {
     }
 }
 
-/// `spam build DIR`: see the module documentation.
-pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
+pub(crate) fn check_identity() -> Result<()> {
     refuse_root("build")?;
     // The sandbox's own refusal of ID 0, also as a group or a supplementary group
     // (D-112), checked here too so that nothing is read, fetched or unpacked first.
-    sandbox::identity().map_err(sandbox_text)?;
+    sandbox::identity().map(|_| ()).map_err(sandbox_text)
+}
+
+/// `spam build DIR`: see the module documentation.
+pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
+    check_identity()?;
     let dir = open_dir(request.recipe, "recipe directory")?;
+    from_dir(request, dir, runner, hook, false)
+}
+
+pub(crate) struct Staged {
+    pub built: Built,
+    _work: Work,
+}
+
+/// Only manifest-derived names enter this fresh private directory. The
+/// sandbox sees the same inputs as a local build, never the archive itself.
+pub(crate) fn from_repository(
+    request: &Request, verified: recipe_archive::Verified<'_>, runner: Runner, hook: Hook,
+    temporary_output: bool,
+) -> Result<Staged> {
+    let root = store::open_root(request.state, fs::Policy::Private, true, false)?.ok_or(Error::Invalid("state root"))?;
+    let parent = root.private_dir("build", true)?;
+    let name = fs::random_name("recipe-")?;
+    let dir = parent.mkdir_mode(&name, 0o700)?;
+    let work = Work { parent, name };
+    let patches = dir.mkdir_mode("patches", 0o700)?;
+    let sources = dir.mkdir_mode("sources", 0o700)?;
+    for (path, data) in verified.files {
+        let (parent, leaf) = match path.split_once('/') {
+            None => (&dir, path.as_str()),
+            Some(("patches", leaf)) => (&patches, leaf),
+            Some(("sources", leaf)) => (&sources, leaf),
+            _ => return Err(Error::Invalid("unexpected recipe path")),
+        };
+        if !recipe::valid_file_name(leaf) {
+            return Err(Error::Invalid("invalid recipe file name"));
+        }
+        parent.write_new(leaf, data)?;
+    }
+    let output = format!("{}/build/{}", store::normal(request.state), work.name);
+    let request = Request {
+        output: if temporary_output { &output } else { request.output },
+        source_anchors: request.source_anchors.clone(),
+        ..*request
+    };
+    let built = from_dir(&request, dir, runner, hook, true)?;
+    Ok(Staged { built, _work: work })
+}
+
+fn from_dir(request: &Request, dir: Fd, runner: Runner, hook: Hook, named: bool) -> Result<Built> {
     let inputs = read_inputs(&dir, request.options)?;
+    let https = inputs.recipe.sources.iter().any(|s| matches!(&s.origin, Origin::Url(url) if url.is_https()));
+    match (https, request.source_anchors.is_some()) {
+        (true, false) => return Err(fail("https:// sources require --ca FILE (trusted PEM certificates)".to_string())),
+        (false, true) => return Err(fail("--ca FILE requires an https:// source in package.toml".to_string())),
+        _ => {}
+    }
     let public = public_key(request.sign_key)?;
     let mut local = BTreeMap::new();
     for (i, s) in inputs.recipe.sources.iter().enumerate() {
@@ -646,7 +714,10 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     };
     if !request.no_cache {
         let cache = root.private_dir("build-cache", true)?;
-        match cache.read(&cache_name, package::MAX_PACKAGE, false) {
+        crate::cache_clean::lock_build(&cache)?;
+        let hit = cache.read(&cache_name, package::MAX_PACKAGE, false);
+        drop(cache);
+        match hit {
             Ok(bytes) => {
                 let verified = package::verify(&bytes, &public).map_err(|_| {
                     unusable("does not verify with this signing key (it is damaged or was signed with another key)".to_string())
@@ -676,7 +747,7 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     let work_fd = builds.mkdir_mode(&name, 0o700)?;
     let work = Work { parent: builds.dir(".")?, name: name.clone() };
     let base = format!("{}/build/{}", state, name);
-    let remote = fetch(&inputs, &work_fd)?;
+    let remote = fetch(&inputs, &work_fd, request, named)?;
     // The script, alone in a read-only directory.
     let recipe_dir = work_fd.mkdir_mode("recipe", 0o700)?;
     recipe_dir.write_new_mode(&inputs.recipe.script, &inputs.script, 0o500)?;
@@ -732,12 +803,63 @@ pub fn build(request: &Request, runner: Runner, hook: Hook) -> Result<Built> {
     drop(work);
     if !request.no_cache {
         let cache = root.private_dir("build-cache", true)?;
+        crate::cache_clean::lock_build(&cache)?;
         match publish(&cache, &cache_name, &bytes, hook, "build-cache") {
             Ok(()) | Err(Error::Exists(_)) => {}
             Err(e) => return Err(e),
         }
     }
     finish(&bytes, false)
+}
+
+impl From<recipe_archive::Error> for Error {
+    fn from(error: recipe_archive::Error) -> Self {
+        use recipe_archive::Error::*;
+        Self::Invalid(match error {
+            Limit => "recipe archive exceeds its size limit",
+            Format => "invalid recipe archive framing",
+            Manifest => "invalid recipe manifest, reserved script name or repeated local source",
+            Source => "local recipe source SHA-256 differs from package.toml",
+            Signature => "recipe archive signature failed",
+            Target => "recipe archive differs from its signed target",
+        })
+    }
+}
+
+pub fn package_recipe(path: &str, output: &str, sign_key: &str, hook: Hook) -> Result<Built> {
+    refuse_root("package")?;
+    let dir = open_dir(path, "recipe directory")?;
+    let out = open_dir(output, "output directory")?;
+    let manifest = read_in(&dir, "package.toml", recipe::MAX_RECIPE, "package.toml")?;
+    let recipe = Recipe::parse(&manifest).map_err(|e| fail(e.message()))?;
+    build_deps::requirements(&recipe)?;
+    let mut inputs = alloc::vec![package::sha256(&manifest)];
+    let prepared = recipe_archive::prepare(&manifest, |file, limit| -> Result<_> {
+        let parent = file.directory.map(|d| dir.dir(d)).transpose()?;
+        let data = read_in(parent.as_ref().unwrap_or(&dir), file.name, limit, file.name)?;
+        if data.len() <= SIGNING_KEY_MAX {
+            inputs.push(package::sha256(&data));
+        }
+        Ok(data)
+    })?;
+    let mut seed = read_seed_checked(sign_key, Some(&inputs))?;
+    let public = package::public_key(&seed);
+    let bytes = prepared.sign(&seed);
+    wipe_seed(&mut seed);
+    recipe_archive::verify(&bytes, &[public])?;
+    let sha256 = hex(&package::sha256(&bytes));
+    let file = format!("{}.slrecipe", sha256);
+    publish(&out, &file, &bytes, hook, "package-output")?;
+    Ok(Built {
+        path: format!("{}/{}", output.trim_end_matches('/'), file),
+        name: recipe.name,
+        version: recipe.version,
+        architecture: recipe.target,
+        sha256,
+        cached: false,
+        public_key: public,
+        dependencies: Vec::new(),
+    })
 }
 
 /// `spam package DIR`: `DIR/package.toml` (package metadata; no `[local-build]`)

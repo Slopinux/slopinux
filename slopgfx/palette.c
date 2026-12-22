@@ -2,6 +2,7 @@
 
 #include "app.h"
 #include "font.h"
+#include "widgets.h"
 
 int palette_frame(struct gfx_surface *s, struct message m, unsigned *state)
 {
@@ -16,10 +17,11 @@ int palette_frame(struct gfx_surface *s, struct message m, unsigned *state)
     gfx_fill(s, 0x192640);
     for (unsigned i = 0; i < N; i++) {
         unsigned x = PAD + i*step;
-        if (m.op == PRESS && m.x >= x && m.x < x+step-GAP &&
-            m.y >= top && m.y < top+44)
+        struct ui_button swatch = {.x=x, .y=top, .width=step-GAP, .height=44,
+                                   .background=colors[i], .enabled=1};
+        if (m.op == PRESS && ui_hit(&swatch, m.x, m.y))
             *state = i;
-        gfx_fill_rect(s, x, top, step-GAP, 44, colors[i]);
+        ui_draw_button(s, &swatch);
     }
     gfx_fill_rect(s, PAD + *state*step, top+48, step-GAP, 3, 0xffffff);
     gfx_fill_rect(s, PAD, PAD, s->width-2*PAD, top-2*PAD, colors[*state]);

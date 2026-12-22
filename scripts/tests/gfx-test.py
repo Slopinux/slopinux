@@ -37,6 +37,8 @@ QMP_DIR = Path(tempfile.mkdtemp(prefix="slop-gfx-qmp-"))
 QMP_SOCKET = QMP_DIR / "qmp.sock"
 SCREENSHOT = OUT / "logs" / f"gfx-console-{STAMP}.ppm"
 IMAGE_SCREENSHOT = OUT / "logs" / f"gfx-image-{STAMP}.ppm"
+FIT_SCREENSHOT = OUT / "logs" / f"gfx-fit-{STAMP}.ppm"
+BMP_SCREENSHOT = OUT / "logs" / f"gfx-bmp-{STAMP}.ppm"
 TEXT_SCREENSHOT = OUT / "logs" / f"gfx-text-{STAMP}.ppm"
 DESKTOP = OUT / "logs" / f"gfx-desktop-{STAMP}.ppm"
 DRAG = OUT / "logs" / f"gfx-drag-{STAMP}.ppm"
@@ -201,6 +203,32 @@ def ppm_pixel(path, x, y):
     return tuple(pixels[index:index + 3])
 
 
+def check_sessions(console, clients):
+    paths = b"".join(b" /proc/" + pid + b"/stat" for pid in clients)
+    console.type(b"echo gfx-shell=$$; cat /proc/$$/stat" + paths + b"; echo gfx-end\n")
+    if not console.wait_for(b"\ngfx-shell=", 4):
+        raise OSError("missing serial shell pid")
+    offset = console.seen
+    if not console.wait_for(b"\ngfx-end", 4):
+        raise OSError("missing desktop session records")
+    shell, *records, _ = console.output[offset:console.seen].splitlines()
+    if not shell.isdigit() or len(records) != 1 + len(clients):
+        raise OSError("invalid desktop session records")
+
+    def session(pid, record):
+        # proc_pid_stat(5): comm can contain spaces and closing parentheses.
+        match = re.match(pid + rb" \(.*\) \S \d+ \d+ ([1-9]\d*) (-?\d+) ", record)
+        if not match:
+            raise OSError("invalid process stat record")
+        return int(match[1]), int(match[2])  # session and tty_nr
+
+    shell_sid, _ = session(shell, records[0])
+    for pid, record in zip(clients, records[1:]):
+        sid, tty = session(pid, record)
+        check(f"client {int(pid)} outside serial shell session", sid != shell_sid)
+        check(f"client {int(pid)} has no controlling terminal", tty == 0)
+
+
 def ppm_red(path):
     ok, width, height, _ = ppm_pixels(path)
     if not ok:
@@ -213,11 +241,79 @@ def ppm_red(path):
     return True, width, height, red
 
 
+def capture_frame(qmp, path, expected, deadline):
+    while time.monotonic() < deadline:
+        qmp.screendump(path)
+        if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
+            return True
+        time.sleep(0.08)
+    return False
+
+
+def test_delayed_frame():
+    # Serial readiness can precede the QMP scanout by one or more frames.
+    stale = b"\0\0\0"*2
+    partial = b"\xff\0\0\0\0\0"
+    complete = b"\xff\0\0\0\x80\x7f"
+
+    class Display:
+        def __init__(self, *frames):
+            self.frames = frames
+            self.captures = 0
+
+        def screendump(self, path):
+            frame = self.frames[min(self.captures, len(self.frames)-1)]
+            self.captures += 1
+            path.write_bytes(b"P6\n2 1\n255\n" + frame)
+
+    path = QMP_DIR / "delayed.ppm"
+    expected = [(0, 0, (255, 0, 0)), (1, 0, (0, 128, 127))]
+    display = Display(stale, partial, complete)
+    check("capture waits through stale and partially updated frames",
+          capture_frame(display, path, expected, time.monotonic()+1) and
+          display.captures == 3)
+    stuck = Display(partial)
+    check("capture times out on a permanently partial frame",
+          not capture_frame(stuck, path, expected, time.monotonic()+0.2) and
+          stuck.captures > 0)
+
+
+def start_login(console, qmp, x, y):
+    console.type(b"slopgfx login &\n")
+    if not console.wait_for(b"slopgfx: login renderer=", 6):
+        raise OSError("missing login renderer")
+    start = console.seen
+    if not console.wait_for(b"\n", 2):
+        raise OSError("missing prompt pid")
+    pids = re.fullmatch(rb"([0-9]+) prompt=([0-9]+)", console.output[start:console.seen].strip())
+    if not pids or min(map(int, pids.groups())) <= 1:
+        raise OSError("invalid login pids")
+    check("login opens with the user field focused",
+          capture_frame(qmp, COUNTER, [(x-175, y-53, (118,235,206))],
+                        min(console.deadline, time.monotonic()+4)))
+    return pids.groups()
+
+
+def supervisor_death(console, qmp, width, height):
+    # Run last: SIGKILL prevents the supervisor from restoring KD_TEXT.
+    renderer, prompt = start_login(console, qmp, width//2, height//2)
+    console.type(b"slopbox kill -9 $!; wait $!; echo killed=$?\n")
+    check("login supervisor killed", console.wait_for(b"killed=137", 5))
+    for pid in (prompt, renderer):
+        gone = False
+        for attempt in range(10):
+            tag = b"probe-" + pid + b"-" + str(attempt).encode() + b"="
+            console.type(b"slopbox kill -0 " + pid + b"; echo " + tag + b"$?\n")
+            gone = console.wait_for(tag + b"1", 0.4)
+            if gone:
+                break
+        check(f"login process {pid!r} exited without keyboard input", gone)
+
+
 def desktop_test(console, qmp, width, height):
-    def start(apps=b""):
-        console.type(b"slopgfx desktop" + apps + b" &\n")
-        if not console.wait_for(b"slopgfx: desktop ready renderer=", 8):
-            raise OSError("desktop did not start")
+    def renderer_pid(ready):
+        if not console.wait_for(b"slopgfx: " + ready + b" renderer=", 8):
+            raise OSError("missing readiness message: " + ready.decode())
         start = console.seen
         if not console.wait_for(b"\n", 2):
             raise OSError("missing renderer pid")
@@ -226,22 +322,25 @@ def desktop_test(console, qmp, width, height):
             raise OSError("invalid renderer pid")
         return pid
 
+    def start(apps=b""):
+        console.type(b"slopgfx desktop" + apps + b" &\n")
+        return renderer_pid(b"desktop ready")
+
+    def start_viewer():
+        console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
+        return renderer_pid(b"viewer ready 4x2")
+
     def key(*names):
         qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
                                           for name in names], "hold-time": 20})
 
     def snapshot(path, expected):
         deadline = min(console.deadline, time.monotonic() + 4)
-        while time.monotonic() < deadline:
-            qmp.screendump(path)
-            if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
-                return True
-            time.sleep(0.08)
-        return False
+        return capture_frame(qmp, path, expected, deadline)
 
-    def finish(status):
+    def finish(status, session="desktop"):
         console.type(b"wait $!; echo desktop-status=$?; slopgfx mode\n")
-        check(f"desktop exits with {status} and restores text",
+        check(f"{session} exits with {status} and restores text",
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
@@ -258,13 +357,73 @@ def desktop_test(console, qmp, width, height):
             raise OSError("invalid client pids")
         return clients
 
+    def script_barrier(clients):
+        # slopsh history suggestions can echo the literal "barrier=$$".
+        # The prompt can share the line with the output, so accept only digits.
+        end = time.monotonic() + 4
+        while console.wait_for(b"barrier=", max(0.0, end - time.monotonic())):
+            offset = console.seen
+            if not console.wait_for(b"\n", 2):
+                raise OSError("missing script pid")
+            script = console.output[offset:console.seen].strip()
+            if script.isdigit():
+                if int(script) <= 1 or script in clients:
+                    raise OSError("invalid script pid")
+                return script
+            console.seen = offset
+        raise OSError("script barrier not reached")
+
+    console.type(b"slopgfx view /etc/slop/test.ppm --hold 1; echo bad-view=$?\n")
+    check("viewer rejects timed display options", console.wait_for(b"bad-view=2", 5))
+    start_viewer()
+    x, y = width//2, height//2
+    bg, red, lime, sky = (17,34,51), (255,0,0), (0,255,0), (0,0,255)
+    check("viewer opens fitted with controls",
+          snapshot(COUNTER, [(1, 1, bg), (1, y-1, red), (1, height-1, (16,24,39))]))
+    key("h")
+    check("viewer can hide controls", snapshot(COUNTER, [(1, height-1, bg)]))
+    key("equal")
+    check("viewer zooms about the image centre", snapshot(COUNTER, [(1, 1, lime), (x, 1, sky)]))
+    key("right")
+    check("viewer pans right", snapshot(COUNTER, [(x-width//8, 1, sky)]))
+    key("home")
+    check("viewer recentres", snapshot(COUNTER, [(x-width//8, 1, lime)]))
+    key("1")
+    check("viewer actual size preserves the background",
+          snapshot(COUNTER, [(x-3, y-1, bg), (x-2, y-1, red), (x-1, y-1, lime)]))
+    key("f")
+    check("viewer returns to fit", snapshot(COUNTER, [(1, y-1, red)]))
+    key("esc")
+    finish(0, "viewer Esc")
+    console.type(b"slopgfx view /etc/slop/alpha.bmp --background 0000ff &\n")
+    check("viewer presents the blended BMP", console.wait_for(b"slopgfx: viewer ready 3x1", 8)
+          and snapshot(COUNTER, [(x, y, (0,128,127))]))
+    console.type(b"slopbox kill -TERM $!\n")
+    finish(143, "viewer SIGTERM")
+    pid = start_viewer()
+    console.type(b"slopbox kill -KILL " + pid + b"\n")
+    finish(137, "viewer renderer SIGKILL")
+    start_viewer()
+    key("q")
+    finish(0, "viewer Q after renderer death")
+    console.type(b"slopgfx view /etc/slop/alpha.png --background 0000ff &\n")
+    check("viewer decodes split-IDAT RGBA PNG over blue",
+          console.wait_for(b"slopgfx: viewer ready 3x1", 8) and
+          snapshot(COUNTER, [(1, y, red), (x, y, (0,128,127)), (width-2, y, sky)]))
+    key("q")
+    finish(0, "PNG viewer Q")
+
     clients = start_clients()
+    check_sessions(console, clients)
     x, y = width//2, height//2
     purple = (0x96, 0x52, 0xdf)
     blue, green = (147, 197, 253), (65, 224, 176)
     check("desktop shows both title bars and pointer", snapshot(DESKTOP, [
         (x-306, y-166, (8, 127, 133)), (x-46, y-14, purple),
         (x, y, (2, 8, 23)), (x-270, y-24, blue), (x-10, y+128, blue)]))
+    check("desktop sunset and foreground ridge scale to the scanout",
+          snapshot(DESKTOP, [(7*width//8, 13*height//16, (255, 223, 170)),
+                             (width-1, height-1, (16, 33, 62))]))
     def move(dx, dy):
         qmp.command("input-send-event", {"events": [
             {"type": "rel", "data": {"axis": "x", "value": dx}},
@@ -328,6 +487,40 @@ def desktop_test(console, qmp, width, height):
     key("alt", "f4")
     check("Alt-F4 closes the focused survivor",
           snapshot(COUNTER, [(x-270, y-24, (11, 22, 43))]))
+    key("f1")
+    check("launcher opens after the last client exits",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    key("ret")
+    first = ((width-360)//7+40, 36+(height-256)//7+146)
+    check("launcher starts a fresh counter in the retired slot",
+          snapshot(COUNTER, [(*first, blue)]))
+    key("alt", "f9")
+    check("Alt-F9 minimises and leaves a task button",
+          snapshot(COUNTER, [(126, 33, (146, 166, 189))]))
+    key("alt", "1")
+    check("Alt-1 restores the hidden counter",
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    key("ret")
+    check("restored counter still accepts input", snapshot(COUNTER, [(*first, green)]))
+    key("esc")
+    finish(0)
+    start_clients()
+    key("f1")
+    check("launcher highlights the first application",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    check("launcher shows the folder and note icons alongside the active Counter task",
+          snapshot(COUNTER, [(18, 284, (252, 211, 115)), (18, 324, (186, 230, 253)),
+                             (150, 11, (118, 235, 206))]))
+    key("ret")
+    third = (3*(width-360)//7+40, 36+3*(height-256)//7+146)
+    check("a third concurrent client commits its frame",
+          snapshot(COUNTER, [(*third, blue), (3*(width-360)//7+4, third[1]-142, (8, 127, 133))]))
+    key("ret")
+    check("third client has keyboard focus", snapshot(COUNTER, [(*third, green)]))
+    key("alt", "f4")
+    check("closing the third client returns focus to the second",
+          snapshot(COUNTER, [(126+min(176, (width-120)//6), 33, (118, 235, 206)),
+                             (x-10, y+128, blue)]))
     key("esc")
     finish(0)
     clients = start_clients()
@@ -416,9 +609,11 @@ def desktop_test(console, qmp, width, height):
             time.sleep(0.045)
 
     def terminal_output(left, top, digits):
-        shapes = {"4": [2, 6, 10, 18, 31, 2], "2": [14, 17, 1, 2, 4, 31],
+        shapes = {"Ł": [16, 18, 28, 24, 16, 31], "4": [2, 6, 10, 18, 31, 2],
+                  "2": [14, 17, 1, 2, 4, 31], "é": [2, 4, 0, 14, 31, 16, 14],
                   "7": [31, 1, 2, 4, 8, 8], "6": [14, 16, 30, 17, 17, 14],
-                  "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30]}
+                  "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30],
+                  "0": [14, 17, 19, 21, 25, 14], "1": [4, 12, 4, 4, 4, 14]}
         deadline = min(console.deadline, time.monotonic()+4)
         while time.monotonic() < deadline:
             qmp.screendump(COUNTER)
@@ -435,6 +630,120 @@ def desktop_test(console, qmp, width, height):
             time.sleep(0.08)
         return False
 
+    def login_exit(mark, status, message=None):
+        finish(status)
+        output = console.output[mark:]
+        check("no desktop or spurious device error",
+              b"desktop ready" not in output and b"desktop requires" not in output and
+              b"slopgfx: renderer:" not in output and
+              (message in output if message else b"Login incorrect" not in output))
+
+    for _ in range(3):
+        start_login(console, qmp, x, y)
+        console.type(b"slopbox kill -TERM $!\n")
+        finish(143)
+    mark = len(console.output)
+    _, prompt = start_login(console, qmp, x, y)
+    console.type(b"slopbox kill -9 " + prompt + b"\n")
+    login_exit(mark, 1, b"slopgfx: login failed")
+    mark = len(console.output)
+    start_login(console, qmp, x, y)
+    key("esc")
+    login_exit(mark, 0)
+    for chars in (["a"]*28, [*"alice", "ret"] + ["a"]*129):
+        mark = len(console.output)
+        start_login(console, qmp, x, y)
+        type_keys(*chars)
+        login_exit(mark, 1, b"slopgfx: Login incorrect")
+
+    for user, password, allowed in (("alice", "wrong", False), ("root", "rootpw", False),
+                                    ("locked", "secret", False), ("expired", "secret", False),
+                                    # Correct password, but only console login can run passwd.
+                                    ("renew", "secret", False),
+                                    ("alice", "secret", True)):
+        mark = len(console.output)
+        start_login(console, qmp, x, y)
+        if allowed:
+            # Move to Apps in short PS/2 steps and click before authentication.
+            for _ in range(max(x, y)//100+1):
+                move(-100, -100)
+            move(45, 16)
+            button(True)
+            button(False)
+        type_keys(*user, "ret", *password)
+        check("password field shows masked cells",
+              snapshot(COUNTER, [(x-175, y+19, (118,235,206)),
+                                 (x-163, y+34, (255,255,255)),
+                                 (x-155, y+34, (11,22,43))]))
+        vcs = len(console.output)
+        console.type(b"cat /dev/vcs1; echo vcs-result=$?\n")
+        check("tty1 snapshot contains no typed password",
+              console.wait_for(b"vcs-result=0", 5) and
+              password.encode() not in console.output[vcs:console.seen])
+        key("ret")
+        if not allowed:
+            check(f"login rejects {user} with a generic error",
+                  snapshot(COUNTER, [(x-195, y-129, (253,164,175))]))
+            login_exit(mark, 1, b"slopgfx: Login incorrect")
+            if user == "renew":
+                check("mandatory renewal never starts passwd or discloses account state",
+                      b"Current password:" not in console.output[mark:] and
+                      b"Password change required" not in console.output[mark:])
+            check("denied login starts no desktop and never echoes a password",
+                  b"desktop ready" not in console.output[mark:] and
+                  password.encode() not in console.output[mark:])
+            continue
+        check("authenticated session starts its terminal",
+              console.wait_for(b"slopgfx: desktop ready renderer=", 10) and
+              console.wait_for(b"slopgfx: clients=", 3) and
+              password.encode() not in console.output[mark:])
+        key("alt", "f10")
+        check("authenticated terminal is visible",
+              snapshot(COUNTER, [(5, 74, (16,24,39))]))
+        check("login movement and Apps click were discarded",
+              snapshot(COUNTER, [(4, 4, (25,38,64)), (x, y, (2,8,23))]))
+        type_keys(*"id", " ", "minus", "u", "ret")
+        check("authenticated terminal runs under Alice's uid", terminal_output(6, 76, "1000"))
+        # Capture full lines in the disposable guest home, including the kernel's
+        # supplementary group list (id folds a duplicate primary GID).
+        for command, name in (("id", "i"), ("env", "e"), ("cat /proc/self/status", "s")):
+            type_keys(*("slash" if c == "/" else c for c in command))
+            key("shift", "dot")
+            time.sleep(0.045)
+            type_keys(name, "ret")
+        type_keys(*"echo 42", "ret")
+        check("session probes completed", terminal_output(6, 76, "42"))
+        begin = len(console.output)
+        console.type(b"cat /home/alice/i /home/alice/e; grep Groups: /home/alice/s; echo read=$?\n")
+        check("read session probes", console.wait_for(b"read=0", 5))
+        lines = console.output[begin:console.seen].splitlines()
+        check("Alice's primary and supplementary groups",
+              b"uid=1000(alice) gid=1000(alice) groups=1000(alice)" in lines and
+              any(line.rstrip() == b"Groups:" for line in lines))
+        for field in (b"HOME=/home/alice", b"PWD=/home/alice", b"USER=alice",
+                      b"LOGNAME=alice", b"SHELL=/bin/slopsh", b"TERM=slopterm",
+                      b"PATH=/home/alice/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"):
+            check(f"login environment {field!r}", field in lines)
+        key("esc")
+        finish(0)
+    start_clients(b" counter palette")
+    for slot in range(3, 7):
+        key("alt", "t")
+        left = slot*max(0, width-972)//7+6
+        top = 76+slot*max(0, height-466)//7
+        task = 126+(slot-1)*min(176, (width-120)//6)
+        check(f"Alt-T creates a live PTY in slot {slot}",
+              snapshot(COUNTER, [(task, 33, (118, 235, 206)), (left-1, top-2, (16, 24, 39))]))
+    type_keys(*"echo 42", "ret")
+    check("sixth window runs slopsh", terminal_output(left, top, "42"))
+    key("alt", "t")
+    check("capacity opens the menu without replacing the active client",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133)), (task, 33, (118, 235, 206))]))
+    key("esc")
+    check("dismissing the menu restores the last shell",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64))]) and terminal_output(left, top, "42"))
+    key("esc")
+    finish(0)
     start_clients(b" terminal", 1)
     tx = (width-min(width, 972))//2+6
     ty = max(36, (height-min(height-36, 430))//2)+40
@@ -455,11 +764,26 @@ def desktop_test(console, qmp, width, height):
     time.sleep(0.15)
     type_keys(*"echo 77", "ret")
     check("Ctrl-C interrupts cat and returns to slopsh", terminal_output(6, 76, "77"))
+    type_keys(*"cat ")
+    key("shift", "dot")
+    time.sleep(0.06)
+    type_keys("slash", *"tmp", "slash", *"erase", "ret")
+    time.sleep(0.15)
+    key("alt_r", "l")
+    time.sleep(0.06)
+    type_keys("backspace", "7", "ret")
+    key("ctrl", "d")
+    time.sleep(0.15)
     type_keys(*"exit", "ret")
     check("shell exit closes the terminal window",
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
     key("esc")
     finish(0)
+    console.type(b"printf 'erase=['; cat /tmp/erase; echo ']'\n")
+    check("canonical Backspace erases both UTF-8 bytes of ł",
+          console.wait_for(b"erase=[7\r\n]\r\n", 4))
+    console.type(b"echo " + b"4"*28 + "e\u0301Ł2".encode() + b" >/gfxtext; echo " +
+                 "┌─┐".encode() + b" >>/gfxtext; chmod 644 /gfxtext\n")
     start_clients(b" counter terminal")
     check("terminal shares a desktop with a counter",
           snapshot(COUNTER, [(x-45, y+20, (16, 24, 39)), (x-270, y-24, blue)]))
@@ -471,6 +795,25 @@ def desktop_test(console, qmp, width, height):
     type_keys(*"echo 4", "left", "2", "ret")
     check("refocused terminal edits with Left and prints 24",
           terminal_output(x-44, y+22, "24"))
+    type_keys(*"cat ", "slash", *"gfxtext", "ret")
+    check("UTF-8 output wraps after 29 columns", terminal_output(x-44, y+22, "Ł2"))
+    check("decomposed accent fits in column 29", terminal_output(x-44, y+22, "4"*28 + "é"))
+    key("alt", "f10")
+    check("maximise rejoins the wrapped Polish output",
+          terminal_output(6, 76, "4"*28 + "éŁ2"))
+    qmp.screendump(COUNTER)
+    ok, stride, _, pixels = ppm_pixels(COUNTER)
+    def joined(row):
+        start = 3*((76+row*16+8)*stride+6)
+        return (pixels[start+3*5:start+3*31] == bytes((219, 234, 254))*26 and
+                pixels[start+3*4:start+3*5] == bytes((16, 24, 39)) and
+                pixels[start+3*31:start+3*32] == bytes((16, 24, 39)))
+    check("box drawing joins both cell boundaries", ok and any(joined(row) for row in range(12)))
+    type_keys(*"echo ")
+    key("shift", "alt_r", "l")
+    time.sleep(0.06)
+    type_keys("7", "ret")
+    check("Shift-AltGr-L reaches slopsh as Ł", terminal_output(6, 76, "Ł7"))
     key("alt", "f4")
     check("closing a live terminal leaves its sibling",
           snapshot(COUNTER, [(x-270, y-24, green), (x+90, y+50, (11, 22, 43))]))
@@ -494,16 +837,26 @@ def desktop_test(console, qmp, width, height):
     finish(0)
     start_clients(b" counter", 1)
     check("single counter starts enabled", snapshot(COUNTER, [(x-140, y+40, blue)]))
+    tool = (52, 73, 104)
+    key("tab")
+    key("tab")
+    check("Tab outlines Language before a pointer press",
+          snapshot(COUNTER, [(x+6, y-4, (255, 255, 255))]))
     move(-90, -4)
     button(True)
     button(False)
-    check("Pause disables the increment control",
-          snapshot(COUNTER, [(x-140, y+40, (100, 116, 139))]))
+    check("clicking Pause clears Language focus and disables Increment",
+          snapshot(COUNTER, [(x+6, y-4, tool), (x-154, y-4, tool),
+                             (x-140, y+40, (100, 116, 139))]))
     key("ret")
     move(90, 0)
     move(90, 0)
     button(True)
     button(False)
+    # QEMU's PS/2 queue holds four mouse packets. Wait for the new label
+    # ("+ Dodaj" is shorter), or a busy guest can miss the second click.
+    check("Language relabels the disabled increment",
+          snapshot(COUNTER, [(x-91, y+54, (100, 116, 139)), (x-140, y+40, (100, 116, 139))]))
     move(-90, 0)
     move(-90, 0)
     button(True)
@@ -513,6 +866,37 @@ def desktop_test(console, qmp, width, height):
     key("ret")
     check("Enter works again after language change and resume",
           snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("tab")
+    key("spc")
+    check("Tab selects Pause and Space disables increment",
+          snapshot(COUNTER, [(x-154, y-4, (255,255,255)), (x-140, y+40, (100,116,139))]))
+    key("shift", "tab")
+    check("reverse Tab skips disabled increment and outlines language",
+          snapshot(COUNTER, [(x+6, y-4, (255,255,255))]))
+    key("tab")
+    key("ret")
+    check("Tab wraps to Resume and Enter restores the counter",
+          snapshot(COUNTER, [(x-154, y-4, (255,255,255)), (x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    # Keep physical input out of the pause/resume sequence and observe
+    # the disabled frame before releasing the script to resume.
+    clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; slopbox kill -19 $$; "
+                            b"slopui click counter/main/pause && echo barrier=$$; slopbox kill -19 $$; "
+                            b"slopui click counter/main/pause && echo focus-resumed' counter", 1)
+    script = script_barrier(clients)
+    key("shift", "tab")
+    check("Shift+Tab outlines Increment in its dark foreground colour",
+          snapshot(COUNTER, [(x-154, y+40, (11, 22, 43)), (x-140, y+40, blue)]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("scripted pause disables the selected Increment",
+          script_barrier(clients) == script and
+          snapshot(COUNTER, [(x-154, y+40, (100, 116, 139)), (x-140, y+40, (100, 116, 139))]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("scripted resume leaves all buttons unselected",
+          console.wait_for(b"focus-resumed", 5) and
+          snapshot(COUNTER, [(x-154, y+40, blue), (x-140, y+40, blue),
+                             (x+6, y-4, tool), (x-154, y-4, tool)]))
     key("esc")
     finish(0)
     start_clients(b" --control 1 'slopui wait counter/main/increment --enabled && "
@@ -530,12 +914,138 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-270, y-24, green), (x-10, y+128, (11, 22, 43))]))
     key("esc")
     finish(0)
-    start_clients(b" --observe 2 'slopui inspect; slopui press counter/main/increment; "
+    pad = start_clients(b" --control 1 'slopsh /etc/slop/pad.sl' pad", 1)[0]
+    check("SlopPad script writes a Polish line and reads its number",
+          console.wait_for("note=1:Łódź".encode(), 5) and
+          snapshot(COUNTER, [(x-96, y-38, green)]))
+    key("ret")
+    key("a")
+    check("SlopPad moves the caret to the typed second line",
+          snapshot(COUNTER, [(x-132, y-20, green)]))
+    def save_keys(down):
+        names = ("ctrl", "s") if down else ("s", "ctrl")
+        qmp.command("input-send-event", {"events": [
+            {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+            for name in names]})
+
+    save_keys(True)
+    time.sleep(1.4)
+    save_keys(False)
+    check("SlopPad reports a saved copy",
+          snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
+    # Some emulated keyboards do not generate typematic events.
+    key("ctrl", "s")
+    key("b")
+    check("SlopPad accepts an edit after holding Ctrl+S",
+          snapshot(COUNTER, [(x-120, y-20, green)]))
+    key("ctrl", "s")
+    check("SlopPad saves the edit",
+          snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
+    key("esc")
+    finish(0)
+    console.type(b"cat /tmp/pad-" + pad + b"-1.txt\n")
+    check("SlopPad saved both lines as UTF-8",
+          console.wait_for("Łódź\r\na\r\n".encode(), 4))
+    console.type(b"cat /tmp/pad-" + pad + b"-2.txt\n")
+    check("SlopPad reserved the second filename for the edit",
+          console.wait_for("Łódź\r\nab\r\n".encode(), 4))
+    start_clients(b" --control 1 'slopsh /etc/slop/files.sl' files", 1)
+    check("SlopFiles selects the PNG and clicks Up by stable ID",
+          console.wait_for(b"selected=alpha.png", 5) and
+          console.wait_for(b"parent=/etc\r", 4) and console.wait_for(b"files-ready", 4))
+    key("ret")
+    key("home")
+    check("SlopFiles Enter opens the selected folder and highlights the first row",
+          snapshot(COUNTER, [(x-172, y-32, (8,127,133)), (x-172, y-10, (11,22,43))]))
+    key("down")
+    check("SlopFiles Down moves the selection",
+          snapshot(COUNTER, [(x-172, y-10, (8,127,133)), (x-172, y-32, (11,22,43))]))
+    # send-key holds keys for 20 ms. Emit both edges explicitly so the
+    # second press is distinct even when the first frame arrives sooner.
+    def parent_key():
+        qmp.command("input-send-event", {"events": [
+            {"type": "key", "data": {"down": down,
+                                     "key": {"type": "qcode", "data": "backspace"}}}
+            for down in (True, False)]})
+
+    parent_key()
+    check("SlopFiles first Backspace returns to /etc with Up still enabled",
+          snapshot(COUNTER, [(x-172, y-32, (8,127,133)), (x-170, y-67, (52,73,104))]))
+    parent_key()
+    check("SlopFiles disables Up at root",
+          snapshot(OUT / "logs" / f"gfx-files-root-{STAMP}.ppm",
+                   [(x-170, y-67, (100,116,139))]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 1 'slopui inspect; slopui set files/main/path /etc; "
+                  b"echo denied=$?; echo here=$(slopui get files/main/path)' files", 1)
+    check("SlopFiles read-only inspection rejects navigation",
+          console.wait_for(b"files/main/up role=button enabled=0", 5) and
+          console.wait_for(b"denied=1", 3) and console.wait_for(b"here=/", 3))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopsh /etc/slop/fields.sl' fields", 1)
+    check("script writes and reads Polish text in both fields without moving focus",
+          console.wait_for("second=Miasto: Łódź".encode(), 6) and
+          snapshot(COUNTER, [(x-106, y-34, green), (x-162, y-42, green)]))
+    key("ctrl", "a")
+    key("ctrl", "x")
+    check("cut removes the selected first line",
+          snapshot(COUNTER, [(x-154, y-34, green)]))
+    key("tab")
+    key("ctrl", "a")
+    key("ctrl", "v")
+    check("paste replaces the second line with four Polish cells",
+          snapshot(COUNTER, [(x-106, y+28, green), (x-162, y+20, green)]))
+    key("shift", "left")
+    check("Shift+Left selects the last cell",
+          snapshot(COUNTER, [(x-118, y+28, green), (x-108, y+43, (36,84,160))]))
+    key("a")
+    check("typing replaces selection", snapshot(COUNTER, [(x-106, y+28, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" fields fields")
+    key("ctrl", "v")
+    check("new desktop starts with an empty clipboard",
+          snapshot(COUNTER, [(x-24, y+58, green)]))
+    key("a")
+    key("alt_r", "l")
+    key("ctrl", "a")
+    key("ctrl", "x")
+    check("cut clears the focused source window",
+          snapshot(COUNTER, [(x-24, y+58, green)]))
+    key("alt", "f4")
+    check("closing source exposes destination",
+          snapshot(COUNTER, [(x-284, y-94, green), (x-24, y+58, (11,22,43))]))
+    key("ctrl", "v")
+    check("desktop clipboard pastes two cells after source closes",
+          snapshot(COUNTER, [(x-260, y-94, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 1 'slopui inspect; slopui set fields/main/first oops; "
+                  b"echo write=$?' fields", 1)
+    check("read-only Text Fields grant rejects writes",
+          console.wait_for(b"fields/main/second role=text generation=1 actions=none", 5) and
+          console.wait_for(b"slopui: denied", 3) and console.wait_for(b"write=1", 3))
+    key("esc")
+    finish(0)
+    start_clients(b" --control 1 'slopsh /etc/slop/counter.sl' counter", 1)
+    check("file script pauses, changes language and reads translated button",
+          console.wait_for(b"translated=+ Dodaj", 5))
+    check("script resumes, clicks three times and reads the committed value",
+          console.wait_for(b"result=3", 5) and snapshot(COUNTER, [(x-140, y+40, green)]))
+    key("esc")
+    finish(0)
+    start_clients(b" --observe 2 'slopui inspect; slopui click counter/main/pause; "
+                  b"echo pause-denied=$?; slopui press counter/main/increment; "
                   b"echo denied=$?; slopui wait counter/main/value --equals 8 --timeout-ms 50; "
                   b"echo timeout=$?'")
     check("read-only grant exposes roles but denies invocation",
           console.wait_for(b"counter/main/increment role=button enabled=1", 5) and
+          console.wait_for(b"counter/main/pause role=button enabled=1", 3) and
+          console.wait_for(b"counter/main/language role=button enabled=1", 3) and
           console.wait_for(b"counter/main/value role=value value=0", 3) and
+          console.wait_for(b"pause-denied=1", 3) and
           console.wait_for(b"slopui: denied", 3) and console.wait_for(b"denied=1", 3))
     check("unmet wait times out without mutating either counter",
           console.wait_for(b"slopui: timeout", 3) and console.wait_for(b"timeout=1", 3) and
@@ -578,20 +1088,37 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-270, y-24, blue), (x-10, y+128, blue)]))
     key("esc")
     finish(0)
+
+    # Keep the original script alive across a normal close and relaunch.
+    clients = start_clients(
+        b" --control 1 'slopui inspect && echo barrier=$$; slopbox kill -19 $$; "
+        b"slopui inspect; echo readback=$?; slopui press counter/main/increment; "
+        b"echo reused=$?' counter", 1)
+    script = script_barrier(clients)
+    check("script controls slot one before replacement",
+          snapshot(COUNTER, [(4, 4, (125, 64, 23)), (x-140, y+40, blue)]))
+    key("alt", "f4")
+    check("closing the target clears the grant and removes the counter",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-140, y+40, (11, 22, 43))]))
+    key("f1")
+    check("launcher is ready to reuse slot one",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    key("ret")
+    check("new counter opens in the script's former slot",
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("the old script cannot inspect or press the replacement counter",
+          console.wait_for(b"readback=1", 4) and console.wait_for(b"reused=1", 4) and
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    key("esc")
+    finish(0)
     # Stop the script itself at a barrier after the first snapshot. The
     # serial shell can then stall the client before releasing the script.
     clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; "
                             b"slopbox kill -19 $$; slopui press counter/main/increment "
                             b"--timeout-ms 150; echo late=$?; slopui wait counter/main/value "
                             b"--equals 1 && echo recovered' counter", 1)
-    if not console.wait_for(b"barrier=", 4):
-        raise OSError("script barrier not reached")
-    offset = console.seen
-    if not console.wait_for(b"\n", 2):
-        raise OSError("missing script pid")
-    script = console.output[offset:console.seen].strip()
-    if not script.isdigit() or int(script) <= 1 or script in clients:
-        raise OSError("invalid script pid")
+    script = script_barrier(clients)
     console.type(b"slopbox kill -19 " + clients[0] + b" && slopbox kill -18 " + script + b"\n")
     check("press dispatched to stopped client reports unknown outcome",
           console.wait_for(b"slopui: outcome unknown", 4) and console.wait_for(b"late=1", 3))
@@ -650,17 +1177,18 @@ def desktop_test(console, qmp, width, height):
     start()
     console.type(b"slopbox kill -20 $!\n")
     finish(148)
-    start()
-    key("f2")
-    check("F2 releases devices and activates tty2",
-          console.wait_for(b"slopgfx: switched to tty2", 6))
-    qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
-                                       for name in ("alt", "f1")]})
-    time.sleep(0.3)
-    console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
-    check("F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
-    check("back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
-    check("F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
+    for session, launch in (("desktop", start), ("viewer", start_viewer)):
+        launch()
+        key("f2")
+        check(f"{session} F2 releases devices and activates tty2",
+              console.wait_for(b"slopgfx: switched to tty2", 6))
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                           for name in ("alt", "f1")]})
+        time.sleep(0.3)
+        console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
+        check(f"{session} F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
+        check(f"{session} back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
+        check(f"{session} F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
 
 
 def run(make):
@@ -741,25 +1269,56 @@ def run(make):
         console.type(b"slopgfx image /etc/slop/test.ppm --hold 2\n")
         check("slopgfx image loads the PPM fixture",
               console.wait_for(b"slopgfx: image", 10))
-        time.sleep(0.5)
-        qmp.screendump(IMAGE_SCREENSHOT)
-        time.sleep(0.3)
+        image_x, image_y = (width - 4) // 2, (height - 2) // 2
+        check("the centered PPM draws red, green and second-row yellow together",
+              capture_frame(qmp, IMAGE_SCREENSHOT, [
+                  (image_x, image_y, (255, 0, 0)),
+                  (image_x + 1, image_y, (0, 255, 0)),
+                  (image_x, image_y + 1, (255, 255, 0))],
+                  min(console.deadline, time.monotonic()+2)))
         screen_ok, screen_width, screen_height, _ = ppm_pixels(IMAGE_SCREENSHOT)
         check("the PPM fixture screenshot has the framebuffer size",
-              screen_ok and screen_width > 0 and screen_height > 0)
-        image_x = (screen_width - 4) // 2 if screen_ok else 0
-        image_y = (screen_height - 2) // 2 if screen_ok else 0
-        check("the PPM fixture draws red at its top-left",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y) == (0xff, 0, 0))
-        check("the PPM fixture draws green next to red",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x + 1, image_y) == (0, 0xff, 0))
-        check("the PPM fixture draws yellow on its second row",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y + 1) == (0xff, 0xff, 0))
+              screen_ok and (screen_width, screen_height) == (width, height))
         check("slopgfx image restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")
         check("the VT is back in text mode after slopgfx image",
               console.wait_for(b"slopgfx: mode text", 10))
+
+        for options in (b"--fit --scale 2", b"--scale 0", b"--scale 17", b"--scale --hold 0"):
+            console.type(b"slopgfx image /etc/slop/test.ppm " + options + b"; echo invalid=$?\n")
+            check(f"image rejects {options.decode()}", console.wait_for(b"invalid=2", 5))
+        console.type(b"slopgfx image /etc/slop/test.ppm --scale 3\n")
+        check("integer image zoom centres a 12x6 rectangle",
+              console.wait_for(f"slopgfx: image 12x6 at {(screen_width-12)//2},"
+                               f"{(screen_height-6)//2}".encode(), 5))
+        console.type(b"slopgfx image /etc/slop/test.ppm --hold 2 --fit\n")
+        fit_h = screen_width // 2
+        top = (screen_height-fit_h)//2
+        check("fit reports the centred 2:1 image",
+              console.wait_for(f"slopgfx: image {screen_width}x{fit_h} at 0,{top}".encode(), 5))
+        check("fit preserves black bars, colour boundaries and the second row",
+              capture_frame(qmp, FIT_SCREENSHOT, [
+                  (0, top-1, (0, 0, 0)),
+                  (screen_width//4-1, top, (255, 0, 0)),
+                  (screen_width//4, top, (0, 255, 0)),
+                  (0, top+fit_h-1, (255, 255, 0)),
+                  (0, top+fit_h, (0, 0, 0))], min(console.deadline, time.monotonic()+2)))
+        console.type(b"slopgfx mode\n")
+        check("fit releases the VT", console.wait_for(b"slopgfx: mode text", 10))
+        console.type(b"slopgfx image /etc/slop/alpha.bmp --background abc; echo bad-bg=$?\n")
+        check("image rejects a short background colour", console.wait_for(b"bad-bg=2", 5))
+        console.type(b"slopgfx image /etc/slop/alpha.bmp --scale 16 --background 0000ff --hold 2\n")
+        left, top = (screen_width-48)//2, (screen_height-16)//2
+        check("BMP zoom reports the centred 48x16 rectangle",
+              console.wait_for(f"slopgfx: image 48x16 at {left},{top}".encode(), 5))
+        check("BMP alpha blends over blue and matches the surrounding background",
+              capture_frame(qmp, BMP_SCREENSHOT, [(left+dx, top+8, rgb) for dx, rgb in (
+                  (-1, (0, 0, 255)), (15, (255, 0, 0)), (16, (0, 128, 127)),
+                  (31, (0, 128, 127)), (32, (0, 0, 255)), (48, (0, 0, 255)))],
+                  min(console.deadline, time.monotonic()+2)))
+        console.type(b"slopgfx mode\n")
+        check("BMP releases the VT", console.wait_for(b"slopgfx: mode text", 10))
 
         # PR #154 review: an option in TEXT's place was drawn as the text.
         console.type(b"slopgfx text --hold 2\n")
@@ -791,28 +1350,19 @@ def run(make):
               text_ok and (text_width, text_height) == (94, 14) and
               text_x == (screen_width - text_width) // 2 and
               text_y == (screen_height - text_height) // 2)
-        time.sleep(0.5)
-        qmp.screendump(TEXT_SCREENSHOT)
-        time.sleep(0.3)
-        check("the text screenshot is a valid PPM",
-              ppm_pixels(TEXT_SCREENSHOT)[0])
-        # Scale 2: the S row is .####, so its first lit pixel is at x+2.
-        check("the text glyph's blank first column stays black",
-              ppm_pixel(TEXT_SCREENSHOT, text_x, text_y) == (0, 0, 0))
-        check("slopgfx text draws the S in green",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 2, text_y) == (0, 0xff, 0))
-        # G is the sixth cell: 5 * 6 * 2 = 60 pixels after the text origin.
-        check("slopgfx text places the G one cell later",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 5 * 12 + 2, text_y) ==
-              (0, 0xff, 0))
-        check("slopgfx text places the X in the last cell",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 7 * 12, text_y) ==
-              (0, 0xff, 0))
-        check("the X's right edge is the last column of the text box",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width - 1, text_y) ==
-              (0, 0xff, 0) and
-              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width, text_y) ==
-              (0, 0, 0))
+        # Scale 2: S starts .####; G and X are the sixth and eighth cells.
+        green, black = (0, 255, 0), (0, 0, 0)
+        check("one frame shows the S, G and X in green with black edges",
+              capture_frame(qmp, TEXT_SCREENSHOT, [
+                  (text_x, text_y, black),
+                  (text_x + 2, text_y, green),
+                  (text_x + 5 * 12 + 2, text_y, green),
+                  (text_x + 7 * 12, text_y, green),
+                  (text_x + text_width - 1, text_y, green),
+                  (text_x + text_width, text_y, black)],
+                  min(console.deadline, time.monotonic()+2)))
+        check("the text screenshot has the framebuffer size",
+              ppm_pixels(TEXT_SCREENSHOT)[:3] == (True, width, height))
         check("slopgfx text restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")
@@ -860,6 +1410,7 @@ def run(make):
               console.wait_for(b"p95=", 3) and console.wait_for(b"p99=", 3))
         check("KMS benchmark exits successfully and restores text",
               console.wait_for(b"kms-status=0", 40) and console.wait_for(b"slopgfx: mode text", 3))
+        supervisor_death(console, qmp, screen_width, screen_height)
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))
@@ -899,6 +1450,7 @@ def run(make):
 
 
 def main():
+    test_delayed_frame()
     result = run(sys.argv[1] if len(sys.argv) > 1 else "make")
     try:
         kernel_version = subprocess.check_output(
@@ -930,6 +1482,8 @@ def main():
         f"log: {LOG}\n"
         f"screenshot: {SCREENSHOT}\n"
         f"image screenshot: {IMAGE_SCREENSHOT}\n"
+        f"fitted image screenshot: {FIT_SCREENSHOT}\n"
+        f"BMP screenshot: {BMP_SCREENSHOT}\n"
         f"text screenshot: {TEXT_SCREENSHOT}\n")
     print(timing, end="")
     if result == 0:

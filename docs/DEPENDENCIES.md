@@ -6,6 +6,10 @@ Every tool or component Slopinux uses, at build, test or run time.
 The optional publisher upload example in `docs/spam/LIVE-REPO.md` uses host
 Bash, tar, cp and mv. These are publisher tools only.
 
+The optional graphics image reuses the repository's Stage 6 login overlay
+and links `slopgfx` with the in-tree `slopuser` account verifier and
+`libslopcrypto` (D-217). No external authentication library is used.
+
 ## Build host (inspected 2026-12-01)
 
 | Item | Value |
@@ -22,12 +26,14 @@ Bash, tar, cp and mv. These are publisher tools only.
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
+| Linux `O_TMPFILE`, `linkat` and `/proc/self/fd` | kernel and destination filesystem | Atomic `spam export` (D-232) | yes — kernel facilities | host regression 2026-12-22 |
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
 | Linux kernel drivers `virtio_pci`, `virtio_net` and their module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the network test and development images (D-098) | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
 | Linux kernel `vgacon`/VT (`CONFIG_VT`, `VGA_CONSOLE`, `KEYBOARD_ATKBD`) | built into the booting kernel | VGA text console on `tty1` beside the serial console (D-123, D-124) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-vga` 11 checks |
 | Linux kernel `bochs` DRM/fbdev driver and its module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | `/dev/fb0` + `/dev/dri/card0` for `slopgfx` in `gfx-initramfs` (D-126) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-gfx` 12 checks |
 | Linux kernel `i8042`, `atkbd`, `evdev`, `psmouse` | built in or staged like `bochs` | relative PS/2 input for `slopgfx desktop` (D-174) | yes — kernel drivers | yes, QEMU 2026-12-16 (7.3.8-zen1-1-zen) |
 | Linux UNIX98 PTYs and `devpts` | booting kernel | `slopgfx desktop terminal` in the graphics image (D-186) | yes — kernel facility | yes, QEMU 2026-12-17 (7.3.7-zen1-1-zen) |
+| Linux `O_TMPFILE`, `linkat` and `/proc/self/fd` | kernel and output filesystem | atomic `spam fetch-recipe` publication (D-139) | yes — kernel facilities | host regression test `paired_recipes` |
 | Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
@@ -78,13 +84,18 @@ The host compiler below is a separate build dependency.
 | `wayland-scanner`, stable `xdg-shell.xml`, host libwayland-client headers and library | installed Linux host tools | optional `make gfx-wayland-test` external client; generated files under `build/` | host test client only, never linked into Slopinux | yes 2026-12-17 |
 | libxcb headers and library | installed Linux host | optional `make gfx-x11-test` external client | host test client only | yes 2026-12-17 |
 | binutils (`ar`, `as`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables; slopld and sloparc tests (D-141): `as` assembles the `.s` inputs of `slopld-test`, `ar rcsD` is the byte reference of `sloparc-test` and `ar t`/`nm -s` read its archives back, `readelf` checks `slopld-fuzz` outputs | yes | yes 2026-12-01; tests 2026-12-12 |
-| git | 2.56.1 | Version control | yes | yes 2026-12-01 |
+| git | 2.56.1 | Version control, PR commit selection and trailer parsing (D-226), Stage 10 loader revision check (`ls-tree --format`) and offline regression | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly; `mkdir` is the one program of the slopcc build of sloplibc (`make slopcc-libc`, D-145) besides slopcc, slopas, sloparc and slopld: those five are that build's whole `PATH`, and GNU make and the record script's `sh` run it, started by Python 3 (`scripts/slopcc-build.py`), which also checks and replays it outside that `PATH` | yes | yes 2026-12-01 |
 | OpenSSL `openssl` command (`s_server`, `req`, `x509`, `genpkey`, `version`) | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row below; CI installs the Arch `openssl` package explicitly) | Peer of the TLS 1.3 interoperability suite `make sloptls-loopback-run` and of the HTTPS download suite `make spam-https-run` (Stage 8 #13 part 5, D-119: `s_server -HTTP` servers, and every test certificate); since part 6 (D-120) also the test certificates (`genpkey`, `req`, `x509`) of the HTTPS repository suites `make spam-https-repo-run` and `make run-test-spam-https`, and since Stage 8 #11 was merged with it the `https://` build-dependency case of `make spam-build-run` (generated at test time under `build/test/`, never in an image) (part of `make check`, Stage 8 #13 part 4, D-117): `scripts/tests/sloptls-loopback-test.py` makes test certificates and runs `openssl s_server` on 127.0.0.1; required by `check-env`, the suite fails (never skips) without it; never linked into Slopinux | yes, from Stage 8 #13 part 4 | yes 2026-12-07 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
-| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
+| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080), Stage 10 Live test sentinel | yes, from Stage 6 | yes 2026-12-05 |
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
+| `mkfs.fat` (dosfstools), `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | installed |
+| [SlopBoot](https://github.com/Slopinux/slopboot) | Git submodule `slopboot`, c634b51 | Original x86-64 EFI bootloader for `image`, `iso` and `live-iso` (D-230, D-231); Live uses the same kernel modules as `gfx-initramfs` | yes, optional media targets | KVM/OVMF 2026-12-21 |
+| Clang and `lld-link` | LLVM 23.1.7 | Build SlopBoot as freestanding x86-64 PE32+ with no imports, Windows target ABI, no SDK | yes, optional media targets | yes 2026-12-21 |
+| `xorriso` (libisoburn) | 1.5.8.2 | El Torito ISO | yes, `iso` | installed |
+| `OVMF.4m.fd` (edk2-ovmf) | 202611 | QEMU x86-64 UEFI firmware (`OVMF` override) | yes, `run-test-stage10` | installed |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-149) | yes | yes 2026-12-01 |
@@ -132,7 +143,7 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | Python `fcntl`, `resource`, `signal` | standard library, Python 3.14 | SPAM CLI lock and real-write-error tests; test-only process limits/signals | from Stage 8 #5 | yes 2026-12-06 |
-| Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; hashlib/json also fingerprint network module build inputs (D-100); never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
+| Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; slopgfx PNG and zlib host fixtures (D-207); hashlib/json also fingerprint network module build inputs (D-100); never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
 | Python `socketserver`, `socket`, `threading` | standard library, Python 3.14 | Loopback HTTP fixture server for the SPAM HTTP client suite (`tests/spam/httpfixture.py`, `make spam-http-run`); bound to 127.0.0.1 only, never linked into an image | from Stage 8 #10 | yes 2026-12-06 |
 | Python `ssl` (OpenSSL underneath), `resource` | standard library, Python 3.14 (its `ssl` module links the container's OpenSSL 3.5) | TLS 1.3 servers on 127.0.0.1 for the HTTPS download suite (`scripts/tests/spam-https-test.py`, `make spam-https-run`, Stage 8 #13 part 5, D-119) and, since part 6 (D-120), for the HTTPS repository suites (`tests/spam/httpfixture.py`'s `RepoServer(tls=…)`: `make spam-https-repo-run`, the test host's servers of `make run-test-spam-https` and, since Stage 8 #11 was merged with it, the `https://` build-dependency case of `make spam-build-run`; the guest's side of TLS is sloptls): the plain suite's fixture behind `ssl` (ranges, redirects, stalls, endings with and without close_notify) and a raw server on `ssl.MemoryBIO` that controls every TCP write; `resource` measures the client's CPU time (no busy loop). Chosen over `openssl s_server` alone because its HTTP mode cannot do ranges, redirects or controlled endings; no new tool. Never linked into an image | from Stage 8 #13 part 5 | yes 2026-12-07 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network and development images | yes 2026-12-05 |

@@ -549,6 +549,396 @@ full_output printf 'a\n'
 full_output uname --help
 full_output pwd
 
+check_full_write() {
+    name=$1
+    shift
+    "$@" >/dev/full 2>new-write-err
+    status=$?
+    if [ "$status" -eq 1 ] && grep -q 'write error' new-write-err; then
+        pass
+    else
+        fail "$name: /dev/full status $status, stderr: $(cat new-write-err)"
+    fi
+}
+
+# strings.
+printf 'abc\000hello\tworld\nxy\000hi789!\000\377end\000' >strings-bin
+printf 'hello\tworld\nhi789!\n' >strings-expected
+"$BOX" strings strings-bin >strings-out 2>>"$log"
+check_file_equal "strings default" strings-expected strings-out
+printf 'abc\nhello\tworld\nxy\nhi789!\nend\n' >strings-min2-expected
+"$BOX" strings -n 2 strings-bin >strings-min2-out 2>>"$log"
+check_file_equal "strings -n 2" strings-min2-expected strings-min2-out
+"$BOX" strings -n2 strings-bin >strings-attached-out 2>>"$log"
+check_file_equal "strings -n2 attached" strings-min2-expected strings-attached-out
+printf '\001\001\001\001\001\001\001\001\001\001hi\000' >strings-offset
+printf '%7d hi\n' 10 >strings-d-expected
+printf '%7x hi\n' 10 >strings-x-expected
+printf '%7o hi\n' 10 >strings-o-expected
+"$BOX" strings -n 2 -t d strings-offset >strings-d-out 2>>"$log"
+check_file_equal "strings -t d" strings-d-expected strings-d-out
+"$BOX" strings -n 2 -t x strings-offset >strings-x-out 2>>"$log"
+check_file_equal "strings -t x" strings-x-expected strings-x-out
+"$BOX" strings -n 2 -t o strings-offset >strings-o-out 2>>"$log"
+check_file_equal "strings -t o" strings-o-expected strings-o-out
+check_output "strings stdin" "one
+two" sh -c "printf 'one\\000two\\000' | '$BOX' strings -n 2"
+check_output "strings multiple files" "ab
+ab
+cd" sh -c "printf 'ab\\000ab\\000' > strings-s1; printf 'cd\\000' > strings-s2; '$BOX' strings -n 2 strings-s1 strings-s2"
+check_status "strings -n 0" 2 "$BOX" strings -n 0 strings-bin
+check_status "strings -t invalid" 2 "$BOX" strings -t q strings-bin
+check_status "strings missing option value" 2 "$BOX" strings -n
+check_status "strings missing file" 1 "$BOX" strings missing-strings-file
+check_full_write "strings write error" "$BOX" strings -n 1 strings-bin
+
+# xxd.
+printf 'abcdefghijklmnopqrstuvwxyz' >xxd-input
+printf '00000000: 6162 6364 6566 6768 696a 6b6c 6d6e 6f70  abcdefghijklmnop\n00000010: 7172 7374 7576 7778 797a                 qrstuvwxyz\n' >xxd-expected
+"$BOX" xxd xxd-input >xxd-out 2>>"$log"
+check_file_equal "xxd default" xxd-expected xxd-out
+printf '00000000: 6162 6364 65%29sabcde\n' '' >xxd-l5-expected
+"$BOX" xxd -l 5 xxd-input >xxd-l5-out 2>>"$log"
+check_file_equal "xxd -l 5" xxd-l5-expected xxd-l5-out
+printf '0000000a: 6b6c 6d6e 6f%29sklmno\n' '' >xxd-s10-expected
+"$BOX" xxd -s 10 -l 5 xxd-input >xxd-s10-out 2>>"$log"
+check_file_equal "xxd -s 10 -l 5" xxd-s10-expected xxd-s10-out
+check_output "xxd -c 8 -l 8" "00000000: 6162 6364 6566 6768  abcdefgh" "$BOX" xxd -c 8 -l 8 xxd-input
+check_output "xxd -p" "6162636465666768696a6b6c6d6e6f707172737475767778797a" "$BOX" xxd -p xxd-input
+check_output "xxd -p -l 5" "6162636465" "$BOX" xxd -p -l 5 xxd-input
+check_output "xxd -p -c 4" "61626364
+65666768
+696a6b6c" "$BOX" xxd -p -c 4 -l 12 xxd-input
+printf '\377\000\341' >xxd-upper-input
+printf '00000000: FF00 E1%34s...\n' '' >xxd-upper-expected
+"$BOX" xxd -u xxd-upper-input >xxd-upper-out 2>>"$log"
+check_file_equal "xxd -u" xxd-upper-expected xxd-upper-out
+printf 'abcdefg' >xxd-hex-input
+printf '6162 6364\n65 66\n67\n' >xxd-hex
+"$BOX" xxd -rp xxd-hex >xxd-rp-out 2>>"$log"
+check_file_equal "xxd -rp" xxd-hex-input xxd-rp-out
+"$BOX" xxd xxd-input >xxd-dump
+"$BOX" xxd -r xxd-dump >xxd-roundtrip
+check_file_equal "xxd -r roundtrip" xxd-input xxd-roundtrip
+printf '00000005: 6869\n' >xxd-gap-dump
+"$BOX" xxd -r xxd-gap-dump >xxd-gap-out 2>>"$log"
+printf '\000\000\000\000\000hi' >xxd-gap-expected
+check_file_equal "xxd -r zero gap" xxd-gap-expected xxd-gap-out
+printf '00000004:\n' >xxd-empty-record
+check_status "xxd rejects offset without data" 1 sh -c '"$1" xxd -r xxd-empty-record >xxd-no-padding' sh "$BOX"
+check_file_equal "xxd emits no padding for empty record" /dev/null xxd-no-padding
+printf 'old contents longer than the dump%80s' '' >xxd-outfile
+"$BOX" xxd -l 4 xxd-input >xxd-outfile-stdout
+"$BOX" xxd -l 4 xxd-input xxd-outfile >/dev/null 2>>"$log"
+check_file_equal "xxd output file" xxd-outfile-stdout xxd-outfile
+check_output "xxd -p stdin" "616263" sh -c "printf abc | '$BOX' xxd -p"
+check_status "xxd bad length" 2 "$BOX" xxd -l nope xxd-input
+check_status "xxd bad columns" 2 "$BOX" xxd -c 0 xxd-input
+check_status "xxd reverse with limit" 2 "$BOX" xxd -r -l 1 xxd-dump
+check_status "xxd missing file" 1 "$BOX" xxd missing-xxd-file
+check_status "xxd malformed line" 1 sh -c "printf '00000000: 6\\n' | '$BOX' xxd -r"
+check_status "xxd odd plain hex" 1 sh -c "printf '6\\n' | '$BOX' xxd -rp"
+check_status "xxd invalid plain hex" 1 sh -c "printf 'zz\\n' | '$BOX' xxd -rp"
+cp xxd-dump xxd-same
+check_status "xxd refuses the same file" 1 "$BOX" xxd -r xxd-same xxd-same
+check_file_equal "xxd same file is unchanged" xxd-dump xxd-same
+check_status "xxd refuses stdin as output" 1 "$BOX" xxd - xxd-same <xxd-same
+check_file_equal "xxd preserves stdin" xxd-dump xxd-same
+cp xxd-dump xxd-source
+ln xxd-source xxd-alias
+check_status "xxd refuses hard link to stdin" 1 "$BOX" xxd -r - xxd-alias <xxd-source
+check_file_equal "xxd preserves hard-linked stdin" xxd-dump xxd-source
+check_full_write "xxd write error" "$BOX" xxd xxd-input
+
+# hexdump.
+printf 'abcdefghijklmnopqrst' >hexdump-input
+printf '0000000 6261 6463 6665 6867 6a69 6c6b 6e6d 706f\n0000010 7271 7473%30s\n0000014\n' '' >hexdump-default-expected
+"$BOX" hexdump hexdump-input >hexdump-default-out 2>>"$log"
+check_file_equal "hexdump default" hexdump-default-expected hexdump-default-out
+printf '00000000  61 62 63 64 65 66 67 68  69 6a 6b 6c 6d 6e 6f 70  |abcdefghijklmnop|\n00000010  71 72 73 74%39s|qrst|\n00000014\n' '' >hexdump-c-expected
+"$BOX" hexdump -C hexdump-input >hexdump-c-out 2>>"$log"
+check_file_equal "hexdump -C" hexdump-c-expected hexdump-c-out
+printf '0000000    6261    6463    0065%40s\n0000005\n' '' >hexdump-x-expected
+"$BOX" hexdump -x -n 5 hexdump-input >hexdump-x-out 2>>"$log"
+check_file_equal "hexdump -x" hexdump-x-expected hexdump-x-out
+printf '0000000 141 142 143 144 145%44s\n0000005\n' '' >hexdump-b-expected
+"$BOX" hexdump -b -n 5 hexdump-input >hexdump-b-out 2>>"$log"
+check_file_equal "hexdump -b" hexdump-b-expected hexdump-b-out
+printf '0000000 6261 6463 0065%25s\n0000005\n' '' >hexdump-n5-expected
+"$BOX" hexdump -n 5 hexdump-input >hexdump-n5-out 2>>"$log"
+check_file_equal "hexdump -n 5" hexdump-n5-expected hexdump-n5-out
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' >hexdump-forty
+check_contains "hexdump squeezes duplicate rows" "*" "$BOX" hexdump -C hexdump-forty
+check_no_line "hexdump -v disables squeezing" "*" "$BOX" hexdump -C -v hexdump-forty
+check_contains "hexdump -s offset" "00000003  64 65 66 67" "$BOX" hexdump -C -s 3 -n 4 hexdump-input
+check_contains "hexdump -s final offset" "00000007" "$BOX" hexdump -C -s 3 -n 4 hexdump-input
+check_output "hexdump -n 0" "" "$BOX" hexdump -n 0 hexdump-input
+: >hexdump-empty
+check_output "hexdump empty file" "" "$BOX" hexdump -C hexdump-empty
+check_status "hexdump conflicting formats" 2 "$BOX" hexdump -C -x hexdump-input
+check_status "hexdump unknown option" 2 "$BOX" hexdump -z hexdump-input
+check_status "hexdump missing -n value" 2 "$BOX" hexdump -n
+check_status "hexdump invalid offset" 2 "$BOX" hexdump -s -1 hexdump-input
+check_status "hexdump missing file" 1 "$BOX" hexdump missing-hexdump-file
+check_full_write "hexdump write error" "$BOX" hexdump -C hexdump-input
+
+# base64.
+printf 'hello world\n' >base64-text
+check_output "base64 encodes" "aGVsbG8gd29ybGQK" "$BOX" base64 base64-text
+printf 'ab' >base64-two
+check_output "base64 two bytes" "YWI=" "$BOX" base64 base64-two
+printf 'abc' >base64-three
+check_output "base64 three bytes" "YWJj" "$BOX" base64 base64-three
+check_output "base64 stdin" "YWJj" sh -c "printf abc | '$BOX' base64"
+check_output "base64 decodes" "hello world" sh -c "printf 'aGVsbG8gd29ybGQK' | '$BOX' base64 -d"
+check_output "base64 unpadded decode" "hello" sh -c "printf 'aGVsbG8' | '$BOX' base64 -d"
+check_output "base64 whitespace decode" "hello" sh -c "printf ' aGVs\\tbG8K\\n' | '$BOX' base64 -d"
+check_output "base64 empty encode" "" sh -c "'$BOX' base64 </dev/null"
+check_output "base64 empty decode" "" sh -c "'$BOX' base64 -d </dev/null"
+printf '\000\001\002\377hello' >base64-binary
+"$BOX" base64 base64-binary >base64-binary-encoded 2>>"$log"
+"$BOX" base64 -d base64-binary-encoded >base64-binary-decoded 2>>"$log"
+check_file_equal "base64 binary roundtrip" base64-binary base64-binary-decoded
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' >base64-sixty
+"$BOX" base64 base64-sixty >base64-long 2>>"$log"
+check_output "base64 wraps at 76 columns" "2" "$BOX" wc -l base64-long
+"$BOX" base64 -d base64-long >base64-long-decoded 2>>"$log"
+check_file_equal "base64 long roundtrip" base64-sixty base64-long-decoded
+printf '%%%%' >base64-bad
+check_status "base64 invalid character" 1 "$BOX" base64 -d base64-bad
+printf 'YQ=' >base64-bad
+check_status "base64 truncated padding" 1 "$BOX" base64 -d base64-bad
+printf 'YQ===' >base64-bad
+check_status "base64 excess padding" 1 "$BOX" base64 -d base64-bad
+printf 'YQ==A' >base64-bad
+check_status "base64 data after padding" 1 "$BOX" base64 -d base64-bad
+if "$BOX" base64 -d base64-bad >/dev/null 2>base64-err; then
+    fail "base64 invalid input: no error status"
+elif [ "$?" -eq 1 ] && grep -q 'invalid input' base64-err; then
+    pass
+else
+    fail "base64 invalid input: missing diagnostic"
+fi
+check_status "base64 missing file" 1 "$BOX" base64 missing-base64-file
+check_status "base64 unknown option" 2 "$BOX" base64 -x
+check_full_write "base64 write error" "$BOX" base64 base64-three
+
+# tee.
+printf 'one\ntwo\n' >tee-expected
+printf 'one\ntwo\n' | "$BOX" tee tee-file1 tee-file2 >tee-stdout 2>>"$log"
+check_file_equal "tee stdout" tee-expected tee-stdout
+check_file_equal "tee first file" tee-expected tee-file1
+check_file_equal "tee second file" tee-expected tee-file2
+printf 'three\n' | "$BOX" tee -a tee-file1 >/dev/null 2>>"$log"
+printf 'one\ntwo\nthree\n' >tee-append-expected
+check_file_equal "tee -a appends" tee-append-expected tee-file1
+printf 'new\n' | "$BOX" tee tee-file1 >/dev/null 2>>"$log"
+printf 'new\n' >tee-trunc-expected
+check_file_equal "tee truncates by default" tee-trunc-expected tee-file1
+printf '\000\377x\n' >tee-binary-expected
+"$BOX" tee tee-binary-file <tee-binary-expected >tee-binary-stdout 2>>"$log"
+check_file_equal "tee binary file" tee-binary-expected tee-binary-file
+check_file_equal "tee binary stdout" tee-binary-expected tee-binary-stdout
+if printf 'x\n' | "$BOX" tee no-such-dir/out tee-good >/dev/null 2>tee-open-err; then
+    tee_open_status=0
+else
+    tee_open_status=$?
+fi
+if [ "$tee_open_status" -eq 1 ] && grep -q 'no-such-dir/out' tee-open-err; then
+    pass
+else
+    fail "tee open failure: status $tee_open_status or missing diagnostic"
+fi
+check_output "tee continues after an open failure" "x" cat tee-good
+printf 'kept\n' >tee-kept-expected
+if printf 'kept\n' | "$BOX" tee tee-kept >/dev/full 2>tee-full-err; then
+    tee_full_status=0
+else
+    tee_full_status=$?
+fi
+if [ "$tee_full_status" -eq 1 ] && grep -q 'write error' tee-full-err; then
+    pass
+else
+    fail "tee stdout write failure: status $tee_full_status or missing diagnostic"
+fi
+check_file_equal "tee keeps writing files after stdout failure" tee-kept-expected tee-kept
+check_status "tee survives a closed stdout pipe" 0 "$PYTHON" - "$BOX" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+data = bytes(range(256)) * 128
+reader, writer = os.pipe()
+os.close(reader)
+with os.fdopen(writer, "wb") as pipe:
+    result = subprocess.run([sys.argv[1], "tee", "tee-left", "tee-right"],
+                            input=data, stdout=pipe, stderr=subprocess.PIPE)
+if result.returncode != 1 or result.stderr.count(b"standard output: write error") != 1:
+    sys.exit(f"tee returned {result.returncode}: {result.stderr!r}")
+for name in ("tee-left", "tee-right"):
+    if Path(name).read_bytes() != data:
+        sys.exit(f"incomplete output: {name}")
+PY
+for target in "" no-such-dir/out /dev/full; do
+    check_status "tee stops after all outputs fail ($target)" 0 "$PYTHON" - "$BOX" "$target" <<'PY'
+import os
+import subprocess
+import sys
+
+reader, writer = os.pipe()
+os.close(reader)
+args = [sys.argv[1], "tee"]
+if sys.argv[2]:
+    args.append(sys.argv[2])
+with os.fdopen(writer, "wb") as pipe, open("/dev/zero", "rb") as source:
+    result = subprocess.run(args, stdin=source, stdout=pipe, timeout=2)
+if result.returncode != 1:
+    sys.exit(f"tee returned {result.returncode}")
+PY
+done
+tee_closed_status=0
+"$BOX" tee tee-closed <tee-expected >&- 2>tee-closed-err || tee_closed_status=$?
+if [ "$tee_closed_status" -eq 1 ] && grep -q 'standard output' tee-closed-err; then
+    pass
+else
+    fail "tee closed stdout: status $tee_closed_status or missing diagnostic"
+fi
+check_file_equal "tee copies once with stdout closed" tee-expected tee-closed
+if printf 'x\n' | "$BOX" tee /dev/full >/dev/null 2>tee-file-err; then
+    tee_file_status=0
+else
+    tee_file_status=$?
+fi
+if [ "$tee_file_status" -eq 1 ] && grep -q '/dev/full' tee-file-err; then
+    pass
+else
+    fail "tee file write failure: status $tee_file_status or missing diagnostic"
+fi
+check_status "tee unknown option" 2 "$BOX" tee -x
+# With stderr closed, no output file may become descriptor 2 and collect messages.
+check_status "tee fails with stderr closed" 1 \
+    sh -c '"$1" tee tee-noerr no-such-dir/out <tee-expected >/dev/null 2>&-' sh "$BOX"
+check_file_equal "tee keeps messages out of files with stderr closed" tee-expected tee-noerr
+printf '00000000: 6162 6364\nzz bad\n' >xxd-bad-second
+printf 'abcd' >xxd-bad-expected
+check_status "xxd fails with stderr closed" 1 \
+    sh -c '"$1" xxd -r - xxd-noerr <xxd-bad-second 2>&-' sh "$BOX"
+check_file_equal "xxd keeps messages out of its output with stderr closed" xxd-bad-expected xxd-noerr
+
+# cut.
+printf 'a:b:c\nd:e:f\nplain\n' >cut-fields
+check_output "cut fields" "a:c
+d:f
+plain" "$BOX" cut -d : -f 1,3 cut-fields
+check_output "cut attached options" "a:c
+d:f
+plain" "$BOX" cut -d: -f1,3 cut-fields
+check_output "cut open field range" "b:c
+e:f
+plain" "$BOX" cut -d : -f 2- cut-fields
+check_output "cut suppresses delimiterless lines" "c
+f" "$BOX" cut -s -d : -f 3 cut-fields
+check_output "cut keeps delimiterless lines" "c
+f
+plain" "$BOX" cut -d : -f 3 cut-fields
+check_output "cut duplicate positions once" "a
+d
+plain" "$BOX" cut -d : -f 1,1 cut-fields
+printf 'abcdef\n' >cut-bytes
+check_output "cut byte range" "bcd" "$BOX" cut -b 2-4 cut-bytes
+check_output "cut byte list" "ac" "$BOX" cut -b 1,3 cut-bytes
+check_output "cut byte open range" "abef" "$BOX" cut -b -2,5- cut-bytes
+check_output "cut -c attached" "bcd" "$BOX" cut -c2-4 cut-bytes
+printf 'a\000b\001c\n' >cut-binary
+printf 'a\000c\n' >cut-binary-expected
+"$BOX" cut -b 1,2,5 cut-binary >cut-binary-out 2>>"$log"
+check_file_equal "cut binary bytes" cut-binary-expected cut-binary-out
+printf 'x:y\n' >cut-file1
+printf 'p:q\n' >cut-file2
+check_output "cut multiple files" "y
+q" "$BOX" cut -d: -f2 cut-file1 cut-file2
+check_output "cut stdin" "y" sh -c "printf 'x:y\\n' | '$BOX' cut -d : -f 2"
+check_status "cut no mode" 2 "$BOX" cut cut-bytes
+check_status "cut missing list" 2 "$BOX" cut -f
+check_status "cut zero position" 2 "$BOX" cut -f 0 cut-fields
+check_status "cut descending range" 2 "$BOX" cut -f 3-1 cut-fields
+check_status "cut empty list item" 2 "$BOX" cut -f 1,,2 cut-fields
+check_status "cut conflicting modes" 2 "$BOX" cut -b 1 -f 1 cut-bytes
+check_status "cut -s with bytes" 2 "$BOX" cut -s -b 1 cut-bytes
+check_status "cut multi-character delimiter" 2 "$BOX" cut -d ab -f 1 cut-fields
+check_status "cut delimiter with bytes" 2 "$BOX" cut -d : -b 1 cut-bytes
+check_status "cut missing file" 1 "$BOX" cut -b 1 missing-cut-file
+check_full_write "cut write error" "$BOX" cut -b 1 cut-bytes
+
+# seq.
+check_output "seq default" "1
+2
+3" "$BOX" seq 3
+check_output "seq first last" "2
+3
+4" "$BOX" seq 2 4
+check_output "seq increment" "1
+3
+5" "$BOX" seq 1 2 5
+check_output "seq descending" "5
+3
+1" "$BOX" seq 5 -2 1
+check_output "seq negative start" "-2
+-1
+0
+1
+2" "$BOX" seq -2 2
+check_output "seq empty forward" "" "$BOX" seq 5 2
+check_output "seq empty descending" "" "$BOX" seq 1 -1 3
+check_output "seq equal endpoints" "7" "$BOX" seq 7 7
+check_output "seq maximum" "9223372036854775807" "$BOX" seq 9223372036854775807 9223372036854775807
+check_output "seq near maximum" "9223372036854775806
+9223372036854775807" "$BOX" seq 9223372036854775806 1 9223372036854775807
+check_output "seq minimum" "-9223372036854775808
+-9223372036854775807" "$BOX" seq -9223372036854775808 1 -9223372036854775807
+check_output "seq huge step stops" "1" "$BOX" seq 1 9223372036854775807 3
+if "$BOX" seq 1 0 3 2>seq-zero-err >/dev/null; then
+    fail "seq zero increment: no error status"
+elif [ "$?" -eq 1 ] && grep -q 'increment' seq-zero-err; then
+    pass
+else
+    fail "seq zero increment: missing diagnostic"
+fi
+check_status "seq invalid number" 1 "$BOX" seq abc
+check_status "seq out of range" 1 "$BOX" seq 99999999999999999999
+check_status "seq missing operand" 2 "$BOX" seq
+check_status "seq too many operands" 2 "$BOX" seq 1 2 3 4
+check_full_write "seq write error" "$BOX" seq 1 10
+
+# uniq.
+printf 'a\na\nb\nc\nc\n' >uniq-input
+check_output "uniq default" "a
+b
+c" "$BOX" uniq uniq-input
+check_output "uniq -c" "      2 a
+      1 b
+      2 c" "$BOX" uniq -c uniq-input
+check_output "uniq -d" "a
+c" "$BOX" uniq -d uniq-input
+check_output "uniq -u" "b" "$BOX" uniq -u uniq-input
+check_output "uniq -cd" "      2 a
+      2 c" "$BOX" uniq -cd uniq-input
+check_output "uniq stdin" "a
+b" sh -c "printf 'a\\na\\nb\\n' | '$BOX' uniq"
+check_output "uniq empty input" "" sh -c "printf '' | '$BOX' uniq"
+check_output "uniq unterminated last line" "a
+b" sh -c "printf 'a\\na\\nb' | '$BOX' uniq"
+printf 'a\000x\na\000x\nb\n' >uniq-binary
+printf 'a\000x\nb\n' >uniq-binary-expected
+"$BOX" uniq uniq-binary >uniq-binary-out 2>>"$log"
+check_file_equal "uniq binary lines" uniq-binary-expected uniq-binary-out
+check_status "uniq conflicting flags" 2 "$BOX" uniq -d -u uniq-input
+check_status "uniq unknown option" 2 "$BOX" uniq -x uniq-input
+check_status "uniq too many files" 2 "$BOX" uniq uniq-input uniq-binary
+check_status "uniq missing file" 1 "$BOX" uniq missing-uniq-file
+check_full_write "uniq write error" "$BOX" uniq uniq-input
+
 # find.
 mkdir -p find-tree/sub
 printf 'x\n' >find-tree/a.txt

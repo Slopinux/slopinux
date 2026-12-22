@@ -1,6 +1,32 @@
-# Live SPAM test repository
+# Live SPAM test repositories
 
-`https://spam.piwo.ovh` serves a signed SPAM repository named `main`. This is
+The original `main` endpoint and its archives were retired on 2026-12-20.
+`core`, `extra`, `community` and `dev` are independent repositories at
+`https://spam.piwo.ovh/<name>`. For the standalone
+[slophello](https://github.com/Slopinux/slophello) package, use `dev`:
+
+```sh
+cp -L /etc/ssl/certs/GTS_Root_R4.pem ~/gts-root-r4.pem
+chmod 0444 ~/gts-root-r4.pem
+spam repo add dev https://spam.piwo.ovh/dev --root-sha256 c0254defa77f37ade7dad314b0b9c920fba4cd34678e47c3a66a501711fb5fc1 --ca ~/gts-root-r4.pem
+spam update
+spam install slophello
+```
+
+Only the package key is in the tag-restricted GitHub `dev` environment.
+The server checks releases every five minutes and uses the pinned package
+public key to verify the archive. It checks the package name, tag version,
+architecture and dependencies before promoting a staged `dev` snapshot.
+Only `dev` targets, snapshot and timestamp signing keys are on the server.
+The root signing key stays with the owner. Never publish from an older local
+copy of `dev`; the server maintains the current signing state.
+
+## Historical `main` repository (retired)
+
+The following record describes the old test setup. Its commands, fingerprints,
+package inventory and publication plans do not apply to the live channels.
+
+`https://spam.piwo.ovh` served a signed SPAM repository named `main`. This was
 test infrastructure, not a production trust root: the keys were generated for
 this repository and Slopinux crypto has had no independent review (AGENTS.md §8a).
 
@@ -98,8 +124,8 @@ the root metadata SHA-256 printed by `spam repo create` (the client's
 `TREE/package.toml` is the package metadata (`hello`, 1.0.0, x86_64, MIT) and
 `TREE/payload/bin/hello` is `build/bin/slophello`. The upload uses an explicit
 allowlist: only versioned metadata and package archives first, then
-`repository.json` last through a temporary file and a rename. `.lock` is a
-publisher lock, and private keys, build files and symbolic links are not
+`repository.json` last through a temporary file and a rename. Legacy `.lock`
+files, private keys, build files and symbolic links are not
 uploaded. For example, with Bash, set `REPO` to the publisher's staging tree
 and `PUBLIC` to an absolute path on the mounted destination. Use a trusted,
 exclusive destination. For a remote transport replace the receiving `tar`
@@ -195,7 +221,8 @@ and log are under `build/test/spam-install-image` and `build/spam-live-repo`
   Slopinux crypto has had no independent review, and the repository must not be
   used as a production trust root. Back the key directory up offline: losing it
   means clients must add a new root fingerprint instead of renewing in place.
-- The upload excludes the publisher's `.lock`. The key directory is mode 0700
+- Use a publisher-owned `REPO` (0755) and stop all file-lock publishers
+  before switching to directory locks. The key directory is mode 0700
   and no raw seed copy is kept.
 
 ## Key compromise and rotation

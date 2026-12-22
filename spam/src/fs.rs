@@ -145,13 +145,9 @@ impl Policy {
             Self::Shared => 0,
         }
     }
-    /// A managed directory's permission bits: private ones grant nothing to
-    /// group/other; shared ones are exactly 0755.
+    /// A managed directory's exact permissions, including special bits.
     pub fn dir_ok(self, mode: u32) -> bool {
-        match self {
-            Self::Private => mode & 0o077 == 0,
-            Self::Shared => mode & 0o7777 == 0o755,
-        }
+        mode & 0o7777 == self.dir_mode()
     }
 }
 pub fn uid() -> u32 {
@@ -181,6 +177,47 @@ impl Drop for Fd {
     }
 }
 impl Fd {
+    fn acl_size(&self, name: &CStr) -> Result<Option<usize>> {
+        // SAFETY: NUL-terminated name; size zero queries only the length
+        // on the same descriptor that will be read or written.
+        let size = unsafe {
+            ffi::fgetxattr(self.0, name.as_ptr(), core::ptr::null_mut(), 0)
+        };
+        if size >= 0 {
+            return Ok(Some(size as usize));
+        }
+        match ffi::errno() {
+            ffi::ENODATA | ffi::EOPNOTSUPP => Ok(None),
+            n => Err(Error::Io(n)),
+        }
+    }
+
+    /// Linux folds mode-only access ACLs into the mode. Refuse an extended
+    /// ACL even when the current mask disables all named entries (#216).
+    pub fn no_access_acl(&self) -> Result<()> {
+        if self.acl_size(c"system.posix_acl_access")?.is_some() {
+            return Err(Error::Invalid("private file or directory has an extended access ACL"));
+        }
+        Ok(())
+    }
+
+    pub fn check_lock_inheritance(&self) -> Result<()> {
+        // Linux POSIX ACL xattr v2: 4-byte header, 8 bytes per entry.
+        // Only owner/group/other fold into mode bits on the new lock.
+        const MODE_ONLY: usize = 4 + 3 * 8;
+        match self.acl_size(c"system.posix_acl_default")? {
+            None | Some(MODE_ONLY) => Ok(()),
+            Some(_) => Err(Error::Invalid("remove the extended default ACL from the state root before creating .lock")),
+        }
+    }
+
+    pub fn private_file(&self, mode: u32) -> Result<()> {
+        if !matches!(mode & 0o7777, 0o600 | 0o400) {
+            return Err(Error::Invalid("private file must have mode 0600 or 0400 (chmod 600)"));
+        }
+        self.no_access_acl()
+    }
+
     pub fn close(mut self) -> Result<()> {
         let fd = self.0;
         self.0 = -1;
@@ -239,20 +276,58 @@ impl Fd {
     pub fn managed_dir(&self, component: &str, create: bool, policy: Policy) -> Result<Self> {
         let fd = match self.dir(component) {
             Ok(fd) => fd,
-            Err(Error::Io(ffi::ENOENT)) if create => self.mkdir_mode(component, policy.dir_mode())?,
+            Err(Error::Io(ffi::ENOENT)) if create => return self.mkdir_managed(component, policy),
             Err(e) => return Err(e),
         };
-        let st = fd.stat()?;
+        fd.check_managed(policy)?;
+        Ok(fd)
+    }
+    /// Exclusive creation for staging. chmod can mask inherited ACL entries
+    /// without removing them. Reject them while the directory is still empty.
+    pub fn mkdir_managed(&self, component: &str, policy: Policy) -> Result<Self> {
+        let fd = self.mkdir_mode(component, policy.dir_mode())?;
+        if let Err(e) = fd.check_managed(policy) {
+            self.remove_dir(component)?;
+            self.sync()?;
+            return Err(e);
+        }
+        Ok(fd)
+    }
+    fn check_managed(&self, policy: Policy) -> Result<()> {
+        let st = self.stat()?;
         if st.st_uid != policy.owner() || !policy.dir_ok(st.st_mode) {
             return Err(Error::Invalid(match policy {
                 Policy::Private => "state directory must be private and owned by the caller",
                 Policy::Shared => "system state directory must be owned by root with mode 0755",
             }));
         }
-        Ok(fd)
+        if matches!(policy, Policy::Private) {
+            self.no_access_acl()?;
+        }
+        Ok(())
     }
     pub fn write_new(&self, path: &str, bytes: &[u8]) -> Result<()> {
         self.write_new_mode(path, bytes, 0o600)
+    }
+    /// Publish only the complete, synced inode, even if killed during a write.
+    /// No temporary directory entry can be swapped by another writer.
+    pub fn publish_private(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let name = cstr(name)?;
+        // SAFETY: valid directory, terminated path and explicit creation mode.
+        let fd = Fd(cvt(unsafe {
+            ffi::openat(self.0, c".".as_ptr(), ffi::O_TMPFILE | ffi::O_WRONLY | ffi::O_CLOEXEC, 0o600u32)
+        })?);
+        fd.mode(0o600)?;
+        write_all(fd.0, bytes).map_err(|e| Error::Io(e.0))?;
+        fd.sync()?;
+        let source = cstr(&format!("/proc/self/fd/{}", fd.0))?;
+        // SAFETY: fd stays open; both paths are terminated. Only the source
+        // procfs link is followed. Any existing destination gives EEXIST.
+        cvt(unsafe {
+            ffi::linkat(ffi::AT_FDCWD, source.as_ptr(), self.0, name.as_ptr(), ffi::AT_SYMLINK_FOLLOW)
+        })?;
+        let closed = fd.close();
+        self.sync().and(closed)
     }
     /// Create a new file exclusively with exactly `mode`, sync it and its parent.
     pub fn write_new_mode(&self, path: &str, bytes: &[u8], mode: u32) -> Result<()> {
@@ -474,7 +549,7 @@ pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> 
         }
         fd = match fd.dir(component) {
             Ok(fd) => fd,
-            Err(Error::Io(ffi::ENOENT)) if create => match fd.mkdir_mode(component, policy.dir_mode()) {
+            Err(Error::Io(ffi::ENOENT)) if create => match fd.mkdir_managed(component, policy) {
                 Ok(next) => next,
                 Err(Error::Io(ffi::EEXIST)) => fd.dir(component)?,
                 Err(e) => return Err(e),
@@ -541,11 +616,12 @@ pub fn read_secret(path: &str, max: usize) -> Result<Vec<u8>> {
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 {
         return Err(Error::Invalid("the signing key must be a single-link regular file"));
     }
-    if st.st_uid != uid() || st.st_mode & 0o077 != 0 {
+    if st.st_uid != uid() || !matches!(st.st_mode & 0o7777, 0o600 | 0o400) {
         return Err(Error::Invalid(
-            "the signing key file must belong to you and be readable by nobody else (chmod 600)",
+            "the signing key file must belong to you and be readable by nobody else, mode 0600 or 0400 (chmod 600)",
         ));
     }
+    fd.no_access_acl()?;
     if st.st_size < 0 || st.st_size as u64 > max as u64 {
         return Err(Error::Invalid("the signing key file is too large"));
     }

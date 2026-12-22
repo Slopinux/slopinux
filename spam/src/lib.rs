@@ -45,6 +45,7 @@ pub mod sandbox;
 pub mod sandbox_spec;
 pub mod sandbox_mounts;
 mod sandbox_child;
+mod sandbox_filter;
 
 mod install;
 mod plan;
@@ -61,6 +62,7 @@ pub mod http;
 pub mod download;
 
 pub mod recipe;
+pub mod recipe_archive;
 pub mod build_text;
 pub mod build_tree;
 pub mod build;

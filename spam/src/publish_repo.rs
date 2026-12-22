@@ -19,7 +19,7 @@
 //! into place and its directory synced; clients read a repository file by file,
 //! later over HTTP):
 //!
-//! 1. archives (`packages/<SHA-256>.slpkg`, content-addressed, never replaced);
+//! 1. content-addressed archives in `packages/` and `recipes/`, never replaced;
 //! 2. the pending release (`pending/`, written whole as a temporary directory and
 //!    renamed), the write-ahead record that lets any later run finish the commit;
 //! 3. new versioned targets, then snapshot files (`metadata/ROLE/N.json`), which
@@ -38,24 +38,23 @@
 //! every command then refuses until `spam repo sign` finishes it (it repeats the
 //! steps, skipping files already in place with identical content).
 //!
-//! **Locking.** `DIR/.lock` (0644) is held with `flock(LOCK_EX|LOCK_NB)` for the
+//! **Locking.** The directory itself is held with `flock(LOCK_EX|LOCK_NB)` for the
 //! whole command; a second publisher command on the same directory fails `busy`.
-//! The kernel releases the lock when the process ends, also on SIGKILL, so a
-//! leftover `.lock` file is never stale.
+//! The kernel releases the lock when the process ends, also on SIGKILL.
 use crate::{
     fs::{self, Error, Fd, Result},
     keyfile::Seed,
-    package,
+    package, recipe_archive,
     publish::{self, Base, Create, Plan, Release, Status, ORDER},
     repo_config,
-    repo_metadata::{hex, Document, Error as MetaError, Key, Removed, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
+    repo_metadata::{hex, Document, Error as MetaError, Key, RecipeTarget, Removed, Role, Root, Target, Targets, MAX_ROOT, MAX_TIMESTAMP},
     repo_sign::Envelope,
     repo_trust::{self, Verified, MAX_ROOT_STEPS},
     repository::{self, FetchError, LocalDirectory, Transport},
     store::Hook,
 };
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     format,
     string::{String, ToString},
     vec::Vec,
@@ -107,7 +106,6 @@ fn release_file(name: &str) -> bool {
 pub struct Opened {
     pub path: String,
     dir: Fd,
-    _lock: Fd,
     /// Device and inode of the directory (private keys must not be inside).
     pub id: (u64, u64),
     /// Leftovers of interrupted runs removed when it was opened.
@@ -116,7 +114,7 @@ pub struct Opened {
 
 /// Opens (with `create`, creates with mode 0755 if missing; its parent must
 /// exist) the directory at the absolute `path`, every component without following
-/// symbolic links, takes `DIR/.lock` and removes leftovers of interrupted runs.
+/// symbolic links, locks the directory and removes leftovers of interrupted runs.
 pub fn open(path: &str, create: bool) -> Result<Opened> {
     repo_config::directory(path).map_err(|r| refuse("usage", r.message().to_string()))?;
     let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
@@ -129,51 +127,26 @@ pub fn open(path: &str, create: bool) -> Result<Opened> {
             Err(e) => return Err(io(path, e)),
         };
     }
-    let lock = lock(&fd).map_err(|e| match e {
-        Error::Busy => refuse("busy", format!("another publisher command holds {}/.lock", path)),
-        other => io(&format!("{}/.lock", path), other),
-    })?;
-    let st = fd.stat()?;
+    let st = fd.stat().map_err(|e| io(path, e))?;
+    if st.st_uid != fs::uid() || st.st_mode & 0o022 != 0 {
+        return Err(refuse("repository", format!("{}: directory must be owned by the publisher and not writable by group or others", path)));
+    }
+    // SAFETY: Opened owns this directory descriptor until publication finishes.
+    // LOCK_EX|LOCK_NB never blocks; replacing a child cannot change this lock.
+    if unsafe { ffi::flock(fd.0, 6) } != 0 {
+        return Err(match ffi::errno() {
+            ffi::EAGAIN => refuse("busy", format!("another publisher command holds the lock on {}", path)),
+            errno => io(path, Error::Io(errno)),
+        });
+    }
     let mut opened = Opened {
         path: path.to_string(),
         dir: fd,
-        _lock: lock,
         id: (st.st_dev, st.st_ino),
         removed: Vec::new(),
     };
     opened.cleanup()?;
     Ok(opened)
-}
-
-fn lock(dir: &Fd) -> Result<Fd> {
-    let name = fs::cstr(".lock")?;
-    // SAFETY: fixed leaf, exclusive create first so a new lock file gets its mode.
-    let created = unsafe {
-        ffi::openat(
-            dir.0,
-            name.as_ptr(),
-            ffi::O_RDWR | ffi::O_CREAT | ffi::O_EXCL | ffi::O_NOFOLLOW | ffi::O_CLOEXEC | ffi::O_NONBLOCK,
-            FILE_MODE,
-        )
-    };
-    let fd = if created >= 0 {
-        let fd = Fd(created);
-        fd.mode(FILE_MODE)?;
-        fd
-    } else if ffi::errno() == ffi::EEXIST {
-        dir.open(".lock", ffi::O_RDWR).or_else(|_| dir.open(".lock", 0))?
-    } else {
-        return Err(Error::Io(ffi::errno()));
-    };
-    let st = fd.stat()?;
-    if st.st_mode & ffi::S_IFMT != ffi::S_IFREG {
-        return Err(Error::Invalid(".lock is not a regular file"));
-    }
-    // SAFETY: an open regular file; LOCK_EX|LOCK_NB never blocks.
-    if unsafe { ffi::flock(fd.0, 6) } != 0 {
-        return Err(if ffi::errno() == ffi::EAGAIN { Error::Busy } else { Error::Io(ffi::errno()) });
-    }
-    Ok(fd)
 }
 
 /// Removes a release directory `name` below `parent` if it holds only release
@@ -223,7 +196,7 @@ impl Opened {
                 self.removed.push(name);
             }
         }
-        for sub in ["metadata/root", "metadata/snapshot", "metadata/targets", "packages", PENDING] {
+        for sub in ["metadata/root", "metadata/snapshot", "metadata/targets", "packages", "recipes", PENDING] {
             let parts: Vec<&str> = sub.split('/').collect();
             let Ok(Some(d)) = self.sub(&parts, false) else {
                 continue;
@@ -242,7 +215,7 @@ impl Opened {
         Ok(())
     }
 
-    /// Whether the directory holds nothing but `.lock` (`create`).
+    /// Whether the directory is empty apart from a legacy `.lock` (`create`).
     fn empty(&self) -> Result<bool> {
         Ok(self.dir.children(&self.path)?.iter().all(|n| n == ".lock"))
     }
@@ -574,8 +547,13 @@ impl Opened {
             return Ok(Start { base: Some(base), pending: None, newest: Some(newest) });
         };
         let check = |t: &mut LocalDirectory, base: Option<&Base>| {
-            publish::check_pending(&release, base, &mut |entry: &Target| {
-                repository::fetch_package(t, entry).map(|_| ()).map_err(|e| {
+            publish::check_pending(&release, base, &mut |added| match added {
+                publish::Addition::Recipe(entry) => {
+                    let bad = || refuse("untrusted", format!("the pending recipe {} {} does not verify", entry.name, entry.version));
+                    let bytes = t.fetch(&entry.path(), entry.length as usize).map_err(|_| bad())?;
+                    recipe_archive::verify_target(&bytes, entry).map(|_| ()).map_err(|_| bad())
+                }
+                publish::Addition::Package(entry) => repository::fetch_package(t, entry).map(|_| ()).map_err(|e| {
                     refuse(
                         "untrusted",
                         format!("the archive of the pending entry {} {} does not verify: {}", entry.name, entry.version, repo_config::describe(e)),
@@ -657,6 +635,7 @@ pub struct Report {
     pub committed: bool,
     pub status: Vec<Status>,
     pub added: Vec<Target>,
+    pub recipes: Vec<RecipeTarget>,
     /// The removal records this run added (`spam repo unpublish`, D-130).
     pub unpublished: Vec<Removed>,
     /// The fingerprint to hand out: the SHA-256 of the newest root file in
@@ -910,7 +889,7 @@ fn finish(
     start: Start,
     fresh: Option<Release>,
     create: &Create,
-    archives: &[(Target, Vec<u8>)],
+    archives: &[(String, &[u8])],
     anchor: Option<&[u8; 32]>,
     signing: &Signing,
 ) -> Result<Report> {
@@ -972,10 +951,10 @@ fn finish(
             renew = Some(hex(anchor));
         }
     }
-    for (entry, bytes) in archives {
-        let name = publish::archive_path(&entry.sha256);
-        let leaf = name.trim_start_matches("packages/");
-        repo.put(&["packages"], leaf, bytes)?;
+    for (name, bytes) in archives {
+        // Paths are derived locally from digests, never from CLI operands.
+        let (dir, leaf) = name.split_once('/').ok_or(Error::Invalid("archive path"))?;
+        repo.put(&[dir], leaf, bytes)?;
         hook("archive-written")?;
     }
     let base_bytes = base.map(|b| b.timestamp.bytes.clone());
@@ -1002,13 +981,14 @@ fn finish(
     // Every entry the release adds or removes, whichever command made it
     // (review finding P2-1): a holder who signs or completes someone else's
     // pending release sees what it changes.
-    let (added, unpublished) = publish::changes(&release, base);
+    let (added, unpublished, recipes) = publish::changes(&release, base);
     Ok(Report {
         repository: release.plan.repository.clone(),
         directory: repo.path.clone(),
         committed,
         status: release.status(base),
         added,
+        recipes,
         unpublished,
         root_sha256,
         root_version,
@@ -1069,7 +1049,7 @@ pub fn create(repo: &Opened, name: &str, roles: &NewRoles, signing: &Signing) ->
         issued: now,
         expires: expires.clone(),
         root: Some(root),
-        targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new(), removed: Vec::new() }),
+        targets: Some(Targets { header, packages: Vec::new(), recipes: Vec::new(), unread: Vec::new(), removed: Vec::new() }),
     };
     let start = Start { base: None, pending: None, newest: None };
     finish(repo, start, Some(Release::new(plan)), &make, &[], None, signing)
@@ -1102,6 +1082,37 @@ pub fn entry_for(archive: &[u8], keys: &[Key]) -> Result<Target> {
 /// `spam repo publish DIR FILE.slpkg …`: new targets with the archives' entries
 /// (and, when given their dates, snapshot and timestamp).
 pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)>, signing: &Signing) -> Result<Report> {
+    publish_with_recipes(repo, anchor, archives, Vec::new(), signing)
+}
+
+/// Only a verified archive can supply a recipe entry to a fresh release.
+pub(crate) struct RecipeArchive(RecipeTarget, Vec<u8>);
+
+pub(crate) fn recipe_for(bytes: Vec<u8>, keys: &[Key]) -> Result<RecipeArchive> {
+    for key in keys {
+        match recipe_archive::verify(&bytes, core::slice::from_ref(key)) {
+            Ok(verified) => {
+                let recipe = verified.recipe;
+                let target = RecipeTarget {
+                    name: recipe.name,
+                    version: recipe.version,
+                    architecture: recipe.target,
+                    length: bytes.len() as u64,
+                    sha256: package::sha256(&bytes),
+                    keys: alloc::vec![*key],
+                };
+                return Ok(RecipeArchive(target, bytes));
+            }
+            Err(recipe_archive::Error::Signature) => continue,
+            Err(_) => return Err(refuse("untrusted", "invalid recipe archive".to_string())),
+        }
+    }
+    Err(refuse("untrusted", "the recipe is not signed by any --publisher-key given".to_string()))
+}
+
+pub(crate) fn publish_with_recipes(
+    repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)>, recipes: Vec<RecipeArchive>, signing: &Signing,
+) -> Result<Report> {
     let (expires, now) = (signing.expires, signing.now);
     future(expires, now)?;
     let start = repo.start(anchor, now)?;
@@ -1138,6 +1149,18 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
         }
         targets.packages.push(entry.clone());
     }
+    let mut files: Vec<_> = archives.iter().map(|(entry, data)| (publish::archive_path(&entry.sha256), data.as_slice())).collect();
+    for RecipeArchive(entry, data) in &recipes {
+        if !publish::paired(&targets, entry) {
+            return Err(refuse("invalid", format!("recipe {} {} needs a matching binary for {}", entry.name, entry.version, entry.architecture)));
+        }
+        if targets.recipes.iter().any(|r| r.name == entry.name && r.version == entry.version
+            && (r.architecture == entry.architecture || r.architecture == "any" || entry.architecture == "any")) {
+            return Err(refuse("exists", format!("recipe {} {} overlaps an existing recipe", entry.name, entry.version)));
+        }
+        files.push((entry.path(), data.as_slice()));
+        targets.recipes.push(entry.clone());
+    }
     let plan = Plan {
         repository: base.root.doc.header.repository.clone(),
         base: Some(package::sha256(&base.timestamp.bytes)),
@@ -1145,7 +1168,7 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
         roles: publish::closure(&[Role::Targets]),
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
-    finish(repo, start, Some(Release::new(plan)), &make, &archives, Some(anchor), signing)
+    finish(repo, start, Some(Release::new(plan)), &make, &files, Some(anchor), signing)
 }
 
 /// What `spam repo unpublish` removes (D-130): the operands, the reason stored
@@ -1201,12 +1224,68 @@ pub fn deletable(targets: &Targets) -> Vec<[u8; 32]> {
 pub struct Cleaned {
     pub repository: String,
     pub directory: String,
-    /// Archive files deleted (`packages/<SHA-256>.slpkg`).
+    /// Archive files deleted under packages/ and recipes/.
     pub deleted: Vec<String>,
-    /// Entries at a removed archive's name that are not regular files: left alone.
+    /// Unsafe entries or recipes whose bytes could not be confirmed.
     pub left: Vec<String>,
     /// Leftovers of interrupted runs removed when the directory was opened.
     pub removed: Vec<String>,
+}
+
+// Removal records identify binaries only. Recover the exact recipe digest
+// from an older targets document signed under the *current* targets policy.
+// Never infer withdrawal from the absence of a digest in current metadata.
+fn withdrawn_recipes(repo: &Opened, base: &Base, dir: &Fd) -> Result<BTreeSet<[u8; 32]>> {
+    let current = &base.targets.doc;
+    let mut found = BTreeSet::new();
+    if current.removed.is_empty() {
+        return Ok(found);
+    }
+    let mut candidates = BTreeSet::new();
+    for leaf in dir.children("recipes")? {
+        if let Some(hash) = leaf.strip_suffix(".slrecipe").and_then(repo_config::digest) {
+            candidates.insert(hash);
+        }
+    }
+    for r in &current.recipes { candidates.remove(&r.sha256); }
+    for p in &current.packages { candidates.remove(&p.sha256); }
+    if !current.unread.is_empty() {
+        candidates.retain(|d| {
+            let digest = hex(d);
+            !current.unread.iter().any(|u| u.mentions(&digest))
+        });
+    }
+    if candidates.is_empty() { return Ok(found); }
+    let Some(history) = repo.sub(&["metadata", "targets"], false)? else { return Ok(found) };
+    let mut versions: Vec<u64> = history.children("metadata/targets")?.iter()
+        .filter_map(|s| s.strip_suffix(".json")?.parse().ok())
+        .filter(|v| *v > 0 && *v < current.header.version).collect();
+    versions.sort_unstable();
+    versions.dedup();
+    let removed: BTreeSet<_> = current.removed.iter()
+        .map(|r| (&r.name, &r.version, &r.architecture, r.sha256)).collect();
+    for version in versions.into_iter().rev() {
+        let leaf = format!("{}.json", version);
+        let Ok(bytes) = history.read(&leaf, crate::repo_metadata::MAX_TARGETS, false) else { continue };
+        let Ok(old) = repo_trust::verify::<Targets>(bytes, &base.root.doc.targets, &current.header.repository) else { continue };
+        if old.doc.header.version != version { continue; }
+        let mut pairs = BTreeSet::new();
+        for p in &old.doc.packages {
+            if removed.contains(&(&p.name, &p.version, &p.architecture, p.sha256)) {
+                for arch in &p.architecture {
+                    pairs.insert((&p.name, &p.version, arch.as_str()));
+                }
+            }
+        }
+        for r in &old.doc.recipes {
+            if (pairs.contains(&(&r.name, &r.version, r.architecture.as_str()))
+                || pairs.contains(&(&r.name, &r.version, "any"))) && candidates.remove(&r.sha256) {
+                found.insert(r.sha256);
+            }
+        }
+        if candidates.is_empty() { break; }
+    }
+    Ok(found)
 }
 
 /// `spam repo clean DIR --root-sha256 HEX` (D-130, owners' answer 153.c): the
@@ -1214,7 +1293,8 @@ pub struct Cleaned {
 /// repository is verified from the fingerprint as by every publisher command;
 /// only `packages/<SHA-256>.slpkg` files whose SHA-256 a signed removal record
 /// names and no current entry (package or unread) names are deleted, one
-/// `unlink` and a directory sync each (checkpoint `archive-removed`). Nothing
+/// `unlink` and a directory sync each (checkpoint `archive-removed`). Also
+/// clean historical pairs proven by withdrawn_recipes. Nothing
 /// else is touched: no metadata changes and no key is needed. Refused while a
 /// release is pending.
 pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<Cleaned> {
@@ -1231,9 +1311,29 @@ pub fn clean(repo: &Opened, anchor: &[u8; 32], now: u64, hook: Hook) -> Result<C
         left: Vec::new(),
         removed: repo.removed.clone(),
     };
-    let Some(packages) = repo.sub(&["packages"], false)? else {
-        return Ok(cleaned);
-    };
+    if let Some(recipes) = repo.sub(&["recipes"], false)? {
+        for hash in withdrawn_recipes(repo, base, &recipes)? {
+            let leaf = format!("{}.slrecipe", hex(&hash));
+            let shown = format!("recipes/{}", leaf);
+            let st = fs::lstat(&recipes, &leaf)?;
+            if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1
+                || !recipes.read(&leaf, package::MAX_PACKAGE, false).is_ok_and(|b| package::sha256(&b) == hash)
+            {
+                cleaned.left.push(shown);
+                continue;
+            }
+            let again = fs::lstat(&recipes, &leaf)?;
+            if (again.st_dev, again.st_ino, again.st_nlink) != (st.st_dev, st.st_ino, 1) {
+                cleaned.left.push(shown);
+                continue;
+            }
+            recipes.unlink(&leaf).map_err(|e| io(&shown, e))?;
+            recipes.sync()?;
+            cleaned.deleted.push(shown);
+            hook("archive-removed")?;
+        }
+    }
+    let Some(packages) = repo.sub(&["packages"], false)? else { return Ok(cleaned) };
     for sha256 in deletable(targets) {
         let digest = hex(&sha256);
         let leaf = format!("{}.slpkg", digest);

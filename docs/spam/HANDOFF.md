@@ -1,11 +1,14 @@
 # SPAM handoff — Stage 8 #9 parts 2 to 4, #10 part 2, #13 part 6
 
-## Live test repository
+## SPAM test repositories
 
-`https://spam.piwo.ovh` serves the `main` test repository with `hello` 1.0.0
-and `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (targets/snapshot/timestamp version 5).
-Its root fingerprint, client commands, key location (no offline backup), expiry
-and the verified QEMU system install are in [LIVE-REPO.md](LIVE-REPO.md).
+See the [current channel notes](LIVE-REPO.md) for `core`, `extra`, `community`
+and `dev`.
+
+**Historical inventory:** The `main` test repository at `https://spam.piwo.ovh`
+was retired on 2026-12-20. Its version 5 metadata listed `hello` 1.0.0 and
+`slopfetch` 0.1.0, 0.1.1 and 0.1.2. Its root fingerprint and client commands
+do not apply to the current channels.
 
 ## Item 12 combined (`stage8-12-management`, 2026-12-12)
 
@@ -30,9 +33,11 @@ directories).
 of `build`/`package` (D-137), the configured download limits for `build`'s sources
 and build dependencies (D-132, the agent's choice), and the item-12 commands
 against built packages and the build's files (D-139, D-133, D-136, D-138), each
-pinned in `spam-build-test.py`. Still open for the owners: removing build caches
-(D-138 question 6), a killed build's leftovers (D-133 B10), the store cleanup
-(D-139 C5).
+pinned in `spam-build-test.py`. D-138 question 6 is decided (#438): `cache clean`
+removes private cached builds and interrupted cache writes. Builds wait for the
+directory lock at lookup and publication; cleanup returns `busy` on contention.
+Upgrade older writers before using cleanup. Still open: abandoned work directories
+(D-133 B10) and store cleanup (D-139 C5).
 
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 

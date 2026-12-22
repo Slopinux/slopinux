@@ -3,15 +3,18 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "terminal.h"
+#include "auth.h"
 
 static struct terminal screen;
 static int master = -1, child_events = -1, notified;
@@ -21,11 +24,31 @@ static uint32_t notice;
 static void run_shell(int slave)
 {
     char *args[] = {"slopsh", NULL};
-    char *env[] = {"PATH=/bin", "TERM=slopterm", "HOME=/", "USER=nobody", NULL};
+    char *env[8] = {"PATH=/bin", "TERM=slopterm", "HOME=/", "USER=nobody"};
+    char home[4102], user[264], logname[264], pwd[4102], path[4200] = "PATH=";
+    if (getuid() != 65534) {
+        struct passwd *pw = getpwuid(getuid());
+        if (!pw || pw->pw_dir[0] != '/')
+            _exit(126);
+        int h = snprintf(home, sizeof home, "HOME=%s", pw->pw_dir);
+        int u = snprintf(user, sizeof user, "USER=%s", pw->pw_name);
+        int l = snprintf(logname, sizeof logname, "LOGNAME=%s", pw->pw_name);
+        int p = snprintf(pwd, sizeof pwd, "PWD=%s", pw->pw_dir);
+        if (h < 0 || (size_t)h >= sizeof home || u < 0 || (size_t)u >= sizeof user ||
+            l < 0 || (size_t)l >= sizeof logname || p < 0 || (size_t)p >= sizeof pwd ||
+            auth_login_path(pw->pw_dir, getuid(), path+5, sizeof path-5))
+            _exit(126);
+        env[0] = path;
+        env[2] = home;
+        env[3] = user;
+        env[4] = logname;
+        env[5] = "SHELL=/bin/slopsh";
+        env[6] = pwd;
+    }
     sigset_t empty;
     if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || setsid() < 0 ||
         ioctl_int(slave, TIOCSCTTY, 0) || sigemptyset(&empty) ||
-        sigprocmask(SIG_SETMASK, &empty, NULL) || chdir("/"))
+        sigprocmask(SIG_SETMASK, &empty, NULL) || chdir(env[2]+5))
         _exit(126);
     /* The master was opened first so the slave can never be fd 0.
      * Duplicate stdin for stdout/stderr to clear O_CLOEXEC even on fd 1. */
@@ -68,10 +91,20 @@ static int start_shell(struct winsize *size)
     int slave = open(path, O_RDWR|O_NOCTTY|O_CLOEXEC|O_NOFOLLOW);
     if (slave < 0)
         return -1;
+    /* Canonical erase must remove a complete AltGr character. */
+    struct termios modes;
+    if (tcgetattr(slave, &modes))
+        goto fail;
+    modes.c_iflag |= IUTF8;
+    if (tcsetattr(slave, TCSANOW, &modes))
+        goto fail;
     shell = fork();
     if (!shell)
         run_shell(slave);
     return close(slave) || shell < 0 ? -1 : 0;
+fail:
+    (void)close(slave);
+    return -1;
 }
 
 void terminal_stop(void)

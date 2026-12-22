@@ -19,7 +19,7 @@ use crate::{
     repo_trust::{self, TrustedState},
     repos::{self, Loaded, Repos},
     repo_transport::RepoTransport,
-    repository::{self, Selection},
+    repository::{self, Selection, Transport},
     scope::Target,
     store::{self, Hook},
     version::Version,
@@ -1025,11 +1025,9 @@ fn newest<'a>(offers: &[&'a Offer]) -> Option<&'a Offer> {
     versions::newest(&parsed, 0..parsed.len()).map(|i| offers[i])
 }
 
-/// `spam info NAME[@SPEC]` for a package that is not installed: the entry
-/// `install` would choose, from the repository selection would use (the first
-/// that has the name; open question 6 of D-114), with every available version.
-pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
-    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+/// Repository info and recipe fetching must agree on both the winning
+/// repository and version, even if only an older version has a recipe.
+fn offer<'a>(loaded: &'a Loaded, spec: &Spec) -> Result<(usize, Vec<&'a Offer>, usize)> {
     let sources = loaded.sources();
     let not_found = |gone: &[String]| {
         let removed = if gone.is_empty() { String::new() } else { format!("; {}", gone.join("; ")) };
@@ -1045,7 +1043,7 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         Selection::Unavailable(i, reason) => {
             return Err(repos::blocked(&loaded.entries[i], reason, &spec.name))
         }
-        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded.entries[i], &spec.name)),
+        Selection::Unsupported(i) => return Err(repos::unsupported(loaded, i, &spec.name)),
         // D-130 (review finding P2-2): the first repository that has the name
         // removed it entirely; no later repository supplies it.
         Selection::Removed(i, records) => {
@@ -1054,7 +1052,7 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
     };
     // D-130: removed versions of the name, with their reasons, from the
     // repository that holds the name only (review finding P3-9).
-    let gone = removals_in(&loaded, i, &spec.name);
+    let gone = removals_in(loaded, i, &spec.name);
     let parsed: Vec<Version> = offers
         .iter()
         .map(|t| Version::parse(&t.version).map_err(|_| Error::Invalid("entry version")))
@@ -1064,10 +1062,72 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         None => versions::newest(&parsed, 0..parsed.len()),
     }
     .ok_or_else(|| not_found(&gone))?;
+    Ok((i, offers, pick))
+}
+
+/// The verified archive borrows the downloaded bytes only for this call.
+pub(crate) fn with_recipe<T>(
+    target: &Target, spec: &Spec,
+    use_recipe: impl FnOnce(&str, &crate::repo_metadata::RecipeTarget, &[u8], crate::recipe_archive::Verified<'_>, &[String]) -> Result<T>,
+) -> Result<T> {
+    let (repos, loaded) = snapshot(target, fs::now()?)?;
+    let (i, offers, pick) = offer(&loaded, spec)?;
     let t = offers[pick];
     let entry = &loaded.entries[i];
-    let strings = |items: &[String]| Json::Array(items.iter().map(|s| text(s)).collect());
+    let recipe = loaded.verified(i)
+        .and_then(|targets| targets.recipe_for(&t.name, &t.version, repos::ARCHITECTURE))
+        .ok_or_else(|| repos::error("not-found", format!("repository {} has no recipe for {} {}", entry.name, t.name, t.version)))?;
+    let anchors = repos.anchors(entry).map_err(|why| repos::error("invalid", repos.damaged(entry, &why)))?;
+    let mut repo = RepoTransport::open(&entry.url, &entry.mirrors, anchors)
+        .map_err(|e| repos::error("unavailable", format!("cannot open repository {}: {:?}", entry.name, e)))?;
+    let path = recipe.path();
+    let bytes = repo.fetch_listed(&path, recipe.length, &recipe.sha256).map_err(|e| {
+        let why = repo.failure().map(String::from).unwrap_or_else(|| format!("{:?}", e));
+        repos::error("unavailable", format!("repository {}: fetching {} failed: {}", entry.name, path, why))
+    })?;
+    let verified = crate::recipe_archive::verify_target(&bytes, recipe)
+        .map_err(|why| repos::error("untrusted", format!("repository {}: {} failed recipe verification: {:?}", entry.name, path, why)))?;
+    use_recipe(&entry.name, recipe, &bytes, verified, repo.warnings())
+}
+
+/// Read from the repository only. No source requests or script execution.
+pub fn fetch_recipe(target: &Target, spec: &Spec, output: &str) -> Result<Answer> {
+    let dir = Fd(ffi::AT_FDCWD).dir(output)?;
+    with_recipe(target, spec, |repository, recipe, bytes, _, warnings| {
+        save_recipe(&dir, output, repository, recipe, bytes, warnings)
+    })
+}
+
+fn save_recipe(dir: &Fd, output: &str, repository: &str, recipe: &crate::repo_metadata::RecipeTarget,
+               bytes: &[u8], warnings: &[String]) -> Result<Answer> {
+    let file = format!("{}.slrecipe", crate::repo_metadata::hex(&recipe.sha256));
+    let destination = format!("{}/{}", output.trim_end_matches('/'), file);
+    dir.publish_private(&file, bytes).map_err(|e| match e {
+        Error::Io(ffi::EEXIST) => repos::error("exists", format!("{} already exists", destination)),
+        other => other,
+    })?;
+    let mut human = format!("saved verified recipe for {} {} from {}: {}", recipe.name, recipe.version, repository, destination);
+    for warning in warnings {
+        human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));
+    }
     let value = database::object(&[
+        ("repository", text(repository)),
+        ("path", text(&destination)),
+        ("recipe", recipe.to_json()),
+        ("warnings", Json::Array(warnings.iter().map(|w| text(w)).collect())),
+    ]);
+    Ok((value, human))
+}
+
+/// Repository info for a package that is not installed.
+pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
+    let (_repos, loaded) = snapshot(target, fs::now()?)?;
+    let (i, offers, pick) = offer(&loaded, spec)?;
+    let t = offers[pick];
+    let entry = &loaded.entries[i];
+    let recipe = loaded.verified(i).and_then(|targets| targets.recipe_for(&t.name, &t.version, repos::ARCHITECTURE));
+    let strings = |items: &[String]| Json::Array(items.iter().map(|s| text(s)).collect());
+    let mut value = database::object(&[
         ("name", text(&t.name)),
         ("version", text(&t.version)),
         ("installed", Json::Bool(false)),
@@ -1106,6 +1166,9 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
             ),
         ),
     ]);
+    if let (Some(r), Json::Object(fields)) = (recipe, &mut value) {
+        fields.insert("recipe".to_string(), r.to_json());
+    }
     let removed_lines: Vec<String> = loaded
         .verified(i)
         .map(|targets| targets.removed_of(&t.name))
@@ -1130,6 +1193,10 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         crate::display::line(&t.provides.join(", ")),
         crate::display::line(&t.conflicts.join(", "))
     ) + &removed_lines.concat();
+    let human = match recipe {
+        Some(r) => format!("{}\nrecipe: {} ({} bytes)", human, r.path(), r.length),
+        None => human,
+    };
     Ok((value, human))
 }
 

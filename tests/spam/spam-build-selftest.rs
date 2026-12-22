@@ -468,6 +468,24 @@ fn dependencies(c: &mut Checks, key: &str) -> Result<(), String> {
     }
     c.check(!r.err.contains(KEY_HEX) && !r.out.contains(KEY_HEX), "deps: no signing key in the output");
     no_build_left(c, "deps");
+    let signed = spam(Some(USER), &["package", "/fixtures/hello", "--recipe", "--sign-key", key,
+                                     "--output", "/home/guest/dep", "--json"]);
+    expect(c, &signed, 0, ".slrecipe", "named: sign the recipe with its source and patch");
+    let recipe = json_field(&signed.out, "recipe").ok_or("recipe path")?;
+    publish(c, &digest, &["/home/guest/out1/hello-1.0-x86_64.slpkg", &recipe], "named: publish binary and recipe");
+    expect(c, &spam(Some(USER), &["update"]), 0, "", "named: refresh signed metadata");
+    let named = spam(Some(USER), &["build", "hello@1.0", "--sign-key", key, "--no-cache",
+                                   "--output", "/home/guest/dep", "--option", "GREETING=hi"]);
+    expect(c, &named, 0, "recipe repository: main", "named: real sandbox builds the signed recipe");
+    c.check(package("dep", "hello") == package("out1", "hello"), "named: byte-identical to local build");
+    let source = spam(Some(USER), &["install", "--build", "hello", "--sign-key", key, "--no-cache", "--option", "GREETING=source"]);
+    expect(c, &source, 0, "recipe repository: main", "named: install from source");
+    let info = format!("{}/profiles/default/current/tree/share/hello/info", STATE);
+    c.check(installed(&info).starts_with("source "), "named: source option reached the active tree");
+    let binary = spam(Some(USER), &["install", "hello", "--binary"]);
+    expect(c, &binary, 0, "", "named: force repository binary");
+    c.check(installed(&info).starts_with("hi "), "named: binary replaced the same locally built version");
+    no_build_left(c, "named");
     Ok(())
 }
 

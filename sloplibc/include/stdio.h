@@ -30,6 +30,7 @@ extern FILE *stderr;
  * Other modes fail with EINVAL. New files are created with mode 0666 minus the umask.
  */
 FILE *fopen(const char *path, const char *mode);
+int fileno(FILE *stream);
 int fclose(FILE *stream);
 int fflush(FILE *stream);
 

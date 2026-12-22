@@ -1,11 +1,15 @@
 /* Host tests for slopgfx colour packing, drawing, PPM decoding, fonts and clipping. */
 
 #include <stdint.h>
+#include <errno.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -15,17 +19,23 @@
 #include "gfx.h"
 #include "hold.h"
 #include "image.h"
+#include "inflate.h"
 #include "scene.h"
 #include "desktop.h"
 #include "channel.h"
 #include "ui.h"
 #include "surface.h"
 #include "terminal.h"
+#include "viewer.h"
+#include "widgets.h"
+#include "fields.h"
+#include "pad.h"
 
 static int failures;
 static int checks;
 
 int lifecycle_fuzz(void);
+void test_directories(void (*verify)(int, const char *));
 
 static void check(int condition, const char *what)
 {
@@ -185,6 +195,165 @@ static void test_ppm(void)
           "reject a non-P6 PPM");
 }
 
+static const unsigned char bmp_alpha[134] = {
+    'B','M',134, [10]=122, [14]=108, [18]=3, [22]=1, [26]=1, [28]=32,
+    [30]=3, [34]=12, [56]=255, [59]=255, [62]=255, [69]=255,
+    [122]=0,0,255,255, 0,255,0,128, 255,255,255,0
+};
+
+static void test_png(void)
+{
+    /* Independent Python zlib fixtures: stored, fixed and dynamic blocks. */
+    static const unsigned char stored[] = "\x78\x01\x01\x03\x00\xfc\xff\x61\x62\x63\x02\x4d\x01\x27";
+    static const unsigned char fixed[] = "\x78\x9c\x4b\x4c\x4a\x06\x00\x02\x4d\x01\x27";
+    static const unsigned char dynamic[] =
+        "\x78\x9c\xed\xc7\xb7\x01\x00\x20\x0c\xc0\xb0\x5b\x03\x01\x52\x68"
+        "\xff\x4f\x9c\xc1\x62\x6d\x92\x52\xb5\xf5\x61\x1e\x39\xd7\x3e\x57"
+        "\x38\xe7\x9c\x73\xce\x39\xff\xf8\x07\x36\xc3\x56\x8d";
+    unsigned char out[2720];
+    check(!gfx_inflate(stored, sizeof stored-1, out, 3) && !memcmp(out, "abc", 3) &&
+          !gfx_inflate(fixed, sizeof fixed-1, out, 3) && !memcmp(out, "abc", 3),
+          "zlib stored and fixed blocks");
+    int ok = !gfx_inflate(dynamic, sizeof dynamic-1, out, sizeof out);
+    for (unsigned i = 0; ok && i < sizeof out; i++)
+        ok = out[i] == 'a'+i%16;
+    check(ok, "dynamic Huffman and overlapping length/distance copies");
+    check(gfx_inflate(dynamic, sizeof dynamic-1, out, sizeof out-1) &&
+          gfx_inflate(fixed, sizeof fixed-1, out, 4) &&
+          gfx_inflate(fixed, sizeof fixed, out, 3) &&
+          gfx_inflate(stored, sizeof stored-2, out, 3),
+          "require exact inflated size, input consumption and checksum");
+    static const unsigned char grey[] =
+        "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52"
+        "\x00\x00\x00\x02\x00\x00\x00\x05\x08\x00\x00\x00\x00\x4a\xd8\x62"
+        "\x40\x00\x00\x00\x03\x49\x44\x41\x54\x78\x9c\x63\xaa\x67\x82\xbe"
+        "\x00\x00\x00\x14\x49\x44\x41\x54\x60\x65\x67\x64\x63\x62\x62\x64"
+        "\x61\x66\x67\x62\x61\x65\x03\x00\x01\xa1\x00\x38\xc7\x9c\x3d\x79"
+        "\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+    static const unsigned char indexed[] =
+        "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52"
+        "\x00\x00\x00\x02\x00\x00\x00\x01\x08\x03\x00\x00\x00\xc3\xfc\x8f"
+        "\xb8\x00\x00\x00\x06\x50\x4c\x54\x45\xff\x00\x00\x00\xff\x00\xd2"
+        "\x87\xef\x71\x00\x00\x00\x02\x74\x52\x4e\x53\xff\x80\x08\x0f\xb3"
+        "\x6a\x00\x00\x00\x03\x49\x44\x41\x54\x78\x9c\x63\xaa\x67\x82\xbe"
+        "\x00\x00\x00\x08\x49\x44\x41\x54\x60\x60\x04\x00\x00\x04\x00\x02"
+        "\xc7\x83\x3a\x3f\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+    struct gfx_image image;
+    unsigned char data[sizeof indexed];
+    memcpy(data, grey, sizeof grey);
+    ok = !gfx_image_parse_png(data, sizeof grey-1, 0, &image, NULL, 0) && image.length == 30;
+    const unsigned char expected[] = {5,7,6,8,7,12,10,13,15,21};
+    for (unsigned i = 0; ok && i < 30; i++)
+        ok = image.rgb[i] == expected[i/3];
+    check(ok, "PNG reconstructs all five row filters across split IDAT");
+    gfx_image_free(&image);
+    memcpy(data, indexed, sizeof indexed);
+    check(!gfx_image_parse_png(data, sizeof indexed-1, 255, &image, NULL, 0) &&
+          image.length == 6 && !memcmp(image.rgb, "\xff\0\0\0\x80\x7f", 6),
+          "indexed PNG with tRNS over blue");
+    gfx_image_free(&image);
+    ok = 1;
+    for (size_t i = 0; i < sizeof indexed-1; i++) {
+        memcpy(data, indexed, sizeof indexed);
+        data[i] ^= 1;
+        if (!gfx_image_parse_png(data, sizeof indexed-1, 0, &image, NULL, 0))
+            ok = 0;
+        gfx_image_free(&image);
+        memcpy(data, indexed, sizeof indexed);
+        if (!gfx_image_parse_png(data, i, 0, &image, NULL, 0))
+            ok = 0;
+        gfx_image_free(&image);
+    }
+    check(ok, "PNG refuses every truncated prefix and single-byte corruption of fixture");
+}
+
+static void test_bmp(void)
+{
+    unsigned char rows[62] = {
+        'B','M',62, [10]=54, [14]=40, [18]=1, [22]=2, [26]=1, [28]=24,
+        [54]=1,2,3,77, 4,5,6,88
+    };
+    struct gfx_image image;
+    char error[96];
+    check(!gfx_image_parse_bmp(rows, sizeof rows, 0, &image, error, sizeof error) &&
+          image.width == 1 && image.height == 2 && image.length == 6 &&
+          !memcmp(image.rgb, "\6\5\4\3\2\1", 6),
+          "bottom-up BGR24 reverses rows and skips padding");
+    gfx_image_free(&image);
+    memset(rows+22, 255, 4);
+    rows[22] = 254;
+    rows[28] = 32;
+    rows[57] = 0;
+    check(!gfx_image_parse_bmp(rows, sizeof rows, 0, &image, error, sizeof error) &&
+          !memcmp(image.rgb, "\3\2\1\6\5\4", 6),
+          "top-down BGRX ignores reserved bytes including zero");
+    gfx_image_free(&image);
+    const unsigned char expected[] = {255,0,0, 0,128,127, 0,0,255};
+    check(!gfx_image_parse_bmp(bmp_alpha, sizeof bmp_alpha, 0xff, &image, error, sizeof error) &&
+          image.length == 9 && image.background == 0xff &&
+          !memcmp(image.rgb, expected, sizeof expected),
+          "V4 bitfields blend opaque, half-alpha and transparent pixels over blue");
+    gfx_image_free(&image);
+    unsigned char tmp[150];
+    memcpy(tmp, bmp_alpha, 66);
+    tmp[2] = 78;
+    tmp[10] = 66;
+    tmp[14] = 40;
+    memcpy(tmp+66, bmp_alpha+122, 12);
+    check(!gfx_image_parse_bmp(tmp, 78, 0x123456, &image, error, sizeof error) &&
+          image.rgb[4] == 255 && !memcmp(image.rgb+6, "\xff\xff\xff", 3),
+          "INFO bitfields with three masks do not infer alpha from reserved bytes");
+    gfx_image_free(&image);
+    tmp[10] = 54;
+    tmp[2] = 66;
+    check(gfx_image_parse_bmp(tmp, 66, 0, &image, error, sizeof error) < 0,
+          "INFO pixel offset cannot overlap the three colour masks");
+    gfx_image_free(&image);
+    memcpy(tmp, bmp_alpha, 122);
+    memset(tmp+122, 0, 16);
+    memcpy(tmp+138, bmp_alpha+122, 12);
+    tmp[2] = 150;
+    tmp[10] = 138;
+    tmp[14] = 124;
+    check(!gfx_image_parse_bmp(tmp, sizeof tmp, 0x123456, &image, error, sizeof error) &&
+          !memcmp(image.rgb, "\xff\0\0\x09\x9a\x2b\x12\x34\x56", 9),
+          "V5 bitfields use the larger header and all three background channels");
+    gfx_image_free(&image);
+    tmp[126] = 1;
+    check(gfx_image_parse_bmp(tmp, sizeof tmp, 0, &image, error, sizeof error) < 0,
+          "reject BMP profile references");
+    static const struct { unsigned pos, value; } invalid[] = {
+        {0,0}, {2,133}, {6,1}, {10,121}, {10,200}, {14,12}, {18,0}, {21,128},
+        {22,0}, {25,128}, {26,2}, {28,8}, {30,1}, {34,16}, {46,1}, {56,1}, {69,1}
+    };
+    int ok = 1;
+    for (unsigned i = 0; i < sizeof invalid/sizeof invalid[0]; i++) {
+        memcpy(tmp, bmp_alpha, sizeof bmp_alpha);
+        tmp[invalid[i].pos] = invalid[i].value;
+        if (!gfx_image_parse_bmp(tmp, sizeof bmp_alpha, 0, &image, error, sizeof error) ||
+            image.rgb || !error[0])
+            ok = 0;
+        gfx_image_free(&image);
+    }
+    check(ok, "reject malformed BMP dimensions, offsets, masks, compression and sizes");
+    ok = 1;
+    for (size_t n = 0; n < sizeof bmp_alpha; n++) {
+        unsigned char *copy = malloc(n ? n : 1);
+        if (!copy) {
+            ok = 0;
+            break;
+        }
+        memcpy(copy, bmp_alpha, n);
+        if (n > 2)
+            copy[2] = n; /* Match file length even when the DIB or pixels are short. */
+        if (!gfx_image_parse_bmp(copy, n, 0, &image, NULL, 0))
+            ok = 0;
+        gfx_image_free(&image);
+        free(copy);
+    }
+    check(ok, "reject every truncated V4 prefix even with an adjusted file size");
+}
+
 static void test_blit(void)
 {
     static const unsigned char ppm[] = {
@@ -239,6 +408,142 @@ static void make_surface(struct gfx_surface *surface, unsigned int *pixels,
     surface->green.length = 8;
     surface->blue.offset = 0;
     surface->blue.length = 8;
+}
+
+static void test_image_scaling(void)
+{
+    unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
+    struct gfx_image image = {2, 2, rgb, sizeof rgb, 0};
+    unsigned pixels[6][8];
+    struct gfx_surface s = {(unsigned char *)pixels, 7, 6, sizeof pixels[0], 32,
+                            {16,8}, {8,8}, {0,8}};
+    for (unsigned y = 0; y < 6; y++)
+        pixels[y][7] = 0xdeadbeef;
+    struct image_rect r = gfx_draw_image(&s, &image, 0);
+    check(r.width == 6 && r.height == 6 && !r.x && !r.y &&
+          pixels[2][2] == 0xff0000 && pixels[2][3] == 0xff00 &&
+          pixels[3][2] == 0xff && pixels[5][5] == 0xffff00 &&
+          !pixels[5][6] && pixels[5][7] == 0xdeadbeef,
+          "fit keeps a square on a wide surface and respects row padding");
+    r = gfx_draw_image(&s, &image, 2);
+    check(r.x == 1 && r.y == 1 && r.width == 4 && r.height == 4 &&
+          !pixels[0][1] && pixels[2][2] == 0xff0000 && pixels[3][3] == 0xffff00 &&
+          !pixels[5][3], "integer zoom centres replicated pixels on black");
+    r = gfx_draw_image(&s, &image, 16);
+    check(r.width == 32 && r.height == 32 && !r.x && !r.y &&
+          pixels[5][6] == 0xff0000 && pixels[5][7] == 0xdeadbeef,
+          "clipped zoom samples the original rectangle without squeezing it");
+    s.width = 2;
+    image.width = 4;
+    image.height = 1;
+    r = gfx_draw_image(&s, &image, 0);
+    check(r.width == 2 && r.height == 1 && !r.x && r.y == 2 &&
+          pixels[2][0] == 0xff00 && pixels[2][1] == 0xffff00 && !pixels[3][0],
+          "fit samples pixel centres and keeps a thin row visible");
+    image.width = 1;
+    image.height = 4;
+    s.height = 1;
+    r = gfx_draw_image(&s, &image, 0);
+    check(r.width == 1 && r.height == 1 && pixels[0][0] == 0xff && !pixels[0][1],
+          "portrait reduction preserves a minimum one-pixel column");
+    check(!gfx_draw_image(&s, &image, 17).width && pixels[0][0] == 0xff,
+          "out-of-range zoom leaves the destination intact");
+    image.length--;
+    check(!gfx_draw_image(&s, &image, 0).width && pixels[0][0] == 0xff,
+          "a short RGB buffer is rejected before clearing the screen");
+}
+
+static int exact_margins(unsigned w, unsigned h)
+{
+    struct gfx_surface s = {.width = 9, .height = 6};
+    struct image_rect r[4];
+    unsigned n = gfx_image_margins(&s, w, h, r);
+    unsigned left = w < s.width ? (s.width-w)/2 : 0;
+    unsigned top = h < s.height ? (s.height-h)/2 : 0;
+    if (n > 4)
+        return 0;
+    for (unsigned i = 0; i < n; i++)
+        if (!r[i].width || !r[i].height || r[i].x >= s.width || r[i].y >= s.height ||
+            r[i].width > s.width-r[i].x || r[i].height > s.height-r[i].y)
+            return 0;
+    for (unsigned y = 0; y < s.height; y++)
+        for (unsigned x = 0; x < s.width; x++) {
+            unsigned hits = 0;
+            for (unsigned i = 0; i < n; i++)
+                hits += x-r[i].x < r[i].width && y-r[i].y < r[i].height;
+            if (hits != (x < left || y < top || x-left >= w || y-top >= h))
+                return 0;
+        }
+    return 1;
+}
+
+static void test_viewer(void)
+{
+    check(viewer_event(VIEW_IGNORE, 1, 16, 1) == VIEW_EXIT &&
+          viewer_event(VIEW_IGNORE, 1, 1, 1) == VIEW_EXIT &&
+          viewer_event(VIEW_IGNORE, 1, 60, 1) == VIEW_SWITCH,
+          "Q and Esc exit; F2 switches VT");
+    int repeats = 1;
+    for (unsigned code = 0; code < 256; code++) {
+        int arrow = code == 103 || code == 105 || code == 106 || code == 108;
+        if (viewer_event(VIEW_KEY, 1, code, 2) != (arrow ? VIEW_KEY : VIEW_IGNORE))
+            repeats = 0;
+    }
+    check(repeats && viewer_event(VIEW_KEY, 1, 16, 0) == VIEW_IGNORE &&
+          viewer_event(VIEW_KEY, 2, 60, 1) == VIEW_IGNORE,
+          "only arrows repeat; releases and non-key events are ignored");
+    enum viewer_action a = viewer_event(VIEW_KEY, 0, 3, 0);
+    check(a == VIEW_DROPPED && viewer_event(a, 1, 16, 1) == VIEW_DROPPED &&
+          viewer_event(a, 0, 2, 0) == VIEW_DROPPED &&
+          viewer_event(a, 1, 103, 2) == VIEW_DROPPED &&
+          viewer_event(a, 1, 60, 1) == VIEW_DROPPED,
+          "SYN_DROPPED suppresses exits, switches and repeats across batches");
+    a = viewer_event(a, 0, 0, 0);
+    check(a == VIEW_IGNORE && viewer_event(a, 1, 35, 1) == VIEW_KEY,
+          "SYN_REPORT consumes the sync event and resumes key input");
+    check(exact_margins(9, 6) && exact_margins(~0u, ~0u),
+          "full and zoomed frames have no background rectangles");
+    check(exact_margins(4, 3) && exact_margins(8, 5) &&
+          exact_margins(11, 2) && exact_margins(3, 10),
+          "odd and clipped margins cover each background pixel exactly once");
+    unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
+    struct gfx_image image = {2, 2, rgb, sizeof rgb, 0x112233};
+    unsigned pixels[8][9];
+    struct gfx_surface s = {(unsigned char *)pixels, 8, 8, sizeof pixels[0], 32,
+                            {16,8}, {8,8}, {0,8}};
+    struct viewer v;
+    pixels[7][8] = 0xabcdef;
+    check(!viewer_init(&v, &s, &image) && !viewer_draw(&v) &&
+          pixels[0][0] == 0xff0000 && pixels[7][7] == 0xffff00 &&
+          pixels[7][8] == 0xabcdef, "viewer starts fitted and respects stride padding");
+    check(!viewer_key(&v, 105) && !viewer_key(&v, 108) && !viewer_key(&v, 12),
+          "fitted image cannot pan or shrink below its base");
+    check(viewer_key(&v, 13) && v.x == 4 && v.y == 4 && v.zoom == 2 &&
+          viewer_key(&v, 106) && viewer_key(&v, 108) && !viewer_draw(&v) &&
+          pixels[2][2] == 0xff0000 && pixels[3][3] == 0xffff00,
+          "zoom and diagonal pan move the colour boundary in both axes");
+    check(viewer_key(&v, 78) && v.x == 14 && v.y == 14 &&
+          viewer_key(&v, 74) && v.x == 5 && v.y == 5,
+          "keypad zoom preserves the centre of a panned crop");
+    for (unsigned i = 0; i < 10; i++) {
+        viewer_key(&v, 106);
+        viewer_key(&v, 108);
+    }
+    check(v.x == 8 && v.y == 8 && !viewer_key(&v, 106) && !viewer_draw(&v) &&
+          pixels[0][0] == 0xffff00, "viewer clamps at the bottom right source edge");
+    check(viewer_key(&v, 102) && v.x == 4 && v.y == 4 && v.zoom == 2,
+          "Home centres without changing magnification");
+    check(viewer_key(&v, 2) && v.native && v.width == 2 && !viewer_draw(&v) &&
+          pixels[3][3] == 0xff0000 && pixels[3][2] == 0x112233,
+          "actual size centres native pixels on the chosen background");
+    for (unsigned i = 0; i < 10; i++)
+        viewer_key(&v, 13);
+    check(v.zoom == 16 && !viewer_key(&v, 13) && viewer_key(&v, 33) &&
+          !v.native && v.zoom == 1 && !v.x && !v.y, "zoom is bounded and F resets fit");
+    check(gfx_image_crop(&s, &image, 16, 16, 9, 0) < 0 &&
+          gfx_image_crop(&s, &image, 8, 8, 0, ~0u) < 0 &&
+          gfx_image_crop(&s, &image, 0, 1, 0, 0) < 0,
+          "reject invalid viewport offsets and empty extents");
 }
 
 static void test_font(void)
@@ -710,6 +1015,8 @@ static void test_channel(void)
     check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "protocol without control snapshots is refused");
+    check(!peer_press(&p, 500, 100) && !peer_press(&p, 5, 6) && !p.queued,
+          "ignore clicks before HELLO establishes the window size");
     check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
@@ -736,7 +1043,8 @@ static void test_channel(void)
           "pointer coordinates bounded by client area");
     for (unsigned i = 0; i < 16; i++)
         ok &= !peer_press(&p, i, 0);
-    check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    check(ok && !peer_press(&p, 1, 1) && p.queued == 16,
+          "stalled client input queue stays bounded without disconnecting");
     other[0] = 0x654321;
     check(!peer_close(&p, 25) && !peer_closing(&p) && !p.queued &&
           !peer_activate(&p) && !peer_close(&p, 500) && p.close_by == 1025 &&
@@ -767,6 +1075,47 @@ static void test_channel(void)
     desktop_cycle(&d);
     desktop_present(&d);
     check(screen[287*640+367] == 0x123456, "raise reveals retained damage");
+    struct field_text text = {.line = {{'N','E','W'}}};
+    const struct peer waiting = {.fd=pair[0], .pixels={slot,other}, .fields=1,
+                                 .owner=&d, .serial=1, .waiting=1,
+                                 .width=CLIENT_W, .wanted_w=CLIENT_W,
+                                 .height=CLIENT_H, .wanted_h=CLIENT_H};
+    for (int closing = 0; closing <= 1; closing++) {
+        struct peer src = waiting;
+        src.window = desktop_focus(&d);
+        field_decode(d.clipboard, "OLD");
+        int queued = !peer_key(&src, 46, LEFT_CTRL) && src.queued == 1;
+        if (closing)
+            queued &= !peer_key(&src, 47, LEFT_CTRL) && !peer_close(&src, 25);
+        desktop_cycle(&d);
+        check(queued && desktop_focus(&d) != src.window && d.clipboard[0] == 'O' &&
+              !channel_write(pair[1], (struct message){FIELD_COMMIT,1,0,3<<7}, &text) &&
+              !peer_dispatch(&src, &d, src.window) &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+              (closing ? m.op == CLOSE && peer_closing(&src) :
+                         m.op == FIELD_KEY && m.x == 46) &&
+              !memcmp(d.clipboard, text.line[0], sizeof d.clipboard),
+              closing ? "queued copy uses the new frame before close and drops later paste" :
+                        "queued copy uses the new frame after focus changes");
+    }
+    for (unsigned key = 46; key >= 45; key--) {
+        struct peer src = waiting;
+        src.window = desktop_focus(&d);
+        field_decode(d.clipboard, "OLD");
+        check(!peer_key(&src, 30, LEFT_CTRL) && !peer_key(&src, key, RIGHT_CTRL) &&
+              !peer_close(&src, 25) &&
+              !channel_write(pair[1], (struct message){FIELD_COMMIT,1,0,0}, &text) &&
+              !peer_dispatch(&src, &d, src.window) && !peer_closing(&src) && src.waiting &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY && m.x == 30 &&
+              d.clipboard[0] == 'O' &&
+              !channel_write(pair[1], (struct message){FIELD_COMMIT,2,1,3<<7}, &text) &&
+              !peer_dispatch(&src, &d, src.window) && peer_closing(&src) && src.close_by == 1025 &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CLOSE && m.serial == 3 &&
+              !memcmp(d.clipboard, text.line[0], sizeof d.clipboard),
+              key == 45 ? "close waits for queued Ctrl+A before cutting within the deadline" :
+                          "close waits for queued Ctrl+A before copying within the deadline");
+    }
     desktop_destroy(&d);
     {
         const struct application *pal = app_find("palette");
@@ -791,6 +1140,51 @@ static void test_channel(void)
     }
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
+}
+
+static void test_input_recovery(void)
+{
+    static uint32_t screen[640*480], pixels[2][CLIENT_W*CLIENT_H];
+    struct desktop d;
+    int pair[2];
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session)) {
+        check(0, "input queue setup");
+        return;
+    }
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "input queue socket pair");
+        desktop_destroy(&d);
+        return;
+    }
+    /* Stall on the initial CONFIGURE, before the first COMMIT. */
+    struct peer p = {.fd = pair[0], .pixels = {pixels[0], pixels[1]}};
+    struct message m;
+    int ok = !channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
+             !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+             m.op == CONFIGURE && m.serial == 1;
+    for (unsigned i = 0; i < 32; i++)
+        ok &= !peer_press(&p, i, 0);
+    check(ok && p.queued == 16 && p.serial == 1 && p.waiting,
+          "repeated overflow leaves the outstanding request alone");
+    ok = 1;
+    for (unsigned i = 0; i <= 16; i++) {
+        ok &= !channel_send(pair[1], (struct message){COMMIT,i+1,i%2,0}) &&
+              !peer_dispatch(&p, &d, 1);
+        if (i)
+            ok &= !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+                  m.op == RELEASE && m.serial == i;
+        if (i < 16)
+            ok &= !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+                  m.op == PRESS && m.serial == i+2 && m.x == i && !m.y;
+    }
+    check(ok && !p.queued && !p.waiting, "first 16 presses drain in order");
+    check(!peer_press(&p, 42, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == PRESS && m.serial == 18 && m.x == 42 && m.y == 1,
+          "same client receives fresh input after catching up");
+    check(!close(pair[1]) && peer_dispatch(&p, &d, 1) < 0,
+          "lost input client still reports a transport error");
+    check(!close(pair[0]), "close input queue endpoint");
+    desktop_destroy(&d);
 }
 
 static void test_resize(void)
@@ -839,16 +1233,134 @@ static void test_resize(void)
           desktop_commit(&d, 1, pixels, 400, 407) < 0,
           "slot and work area bounds checked independently");
     check(!peer_resize(&p, CLIENT_W, CLIENT_H) && !peer_press(&p, 400, 200) &&
-          !p.queued, "press on old image during shrink cannot disconnect or retarget");
+          !p.queued && !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE,
+          "press on old image during shrink cannot disconnect or retarget");
+    /* A field client shrinking from the same size receives keyboard input
+     * in order, even though pointer coordinates belong to the old frame. */
+    struct peer field = {.fd = pair[0], .pixels = {initial,pixels}, .fields = 1,
+                         .owner = &d, .window = 1,
+                         .serial = 1, .front_serial = 1, .writable = 1,
+                         .width = 420, .height = 220};
+    struct field_text empty = {0}, paste;
+    desktop_cycle(&d);
+    field_decode(d.clipboard, "paste");
+    check(desktop_focus(&d) == 1 && !peer_resize(&field, CLIENT_W, CLIENT_H) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+          !peer_key(&field, 30, 0) && !peer_press(&field, 32, 44) &&
+          !peer_activate(&field) && !peer_key(&field, 48, 0) &&
+          !peer_key(&field, 47, LEFT_CTRL) && field.queued == 4 &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,2,1,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
+          m.serial == 3 && m.x == 30 && !m.y &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,3,0,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == ACTIVATE && m.serial == 4 &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,4,1,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
+          m.serial == 5 && m.x == 48 && !m.y &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,5,0,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_receive(pair[1], &m, MSG_DONTWAIT, &paste) && m.op == FIELD_PASTE &&
+          m.serial == 6 && !m.x && !m.y && !field.queued &&
+          !memcmp(paste.line[0], d.clipboard, sizeof d.clipboard) && !paste.line[1][0],
+          "resize preserves a, Enter, b and Ctrl+V in order but drops PRESS");
     desktop_destroy(&d);
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
+}
+
+static void test_terminal_font(void)
+{
+    uint32_t pixels[2*CELL_H][3*CELL_W];
+    struct gfx_surface s = {(unsigned char *)pixels, 3*CELL_W, 2*CELL_H,
+                            sizeof pixels[0], 32, {16,8}, {8,8}, {0,8}};
+    uint32_t fallback[2*CELL_H][3*CELL_W];
+    gfx_fill(&s, 0);
+    term_glyph(&s, '?', 0, 0, 1);
+    memcpy(fallback, pixels, sizeof pixels);
+    int ok = 1;
+    for (unsigned ch = 0xa1; ch <= 0xff; ch++) {
+        gfx_fill(&s, 0);
+        term_glyph(&s, ch, 0, 0, 1);
+        unsigned ink = 0;
+        for (unsigned y = 0; y < CELL_H; y++)
+            for (unsigned x = 0; x < CELL_W; x++)
+                ink += pixels[y][x];
+        if (!ink || !memcmp(fallback, pixels, sizeof pixels))
+            ok = 0;
+    }
+    check(ok, "all 95 visible Latin-1 supplement cells have ink distinct from fallback");
+    gfx_fill(&s, 0);
+    term_glyph(&s, 0x100, 0, 0, 1);
+    term_glyph(&s, 0xa0, CELL_W, 0, 1);
+    check(!memcmp(fallback, pixels, sizeof pixels), "unassigned font slots use ? and NBSP stays blank");
+    gfx_fill(&s, 0);
+    term_glyph(&s, u'←', 0, 0, 1);
+    term_glyph(&s, u'→', CELL_W, 0, 1);
+    term_glyph(&s, u'é', 2*CELL_W, 0, 1);
+    check(pixels[4][2] && !pixels[4][6] && !pixels[4][14] && pixels[4][18] &&
+          pixels[0][30] && pixels[2][28] && !pixels[4][28] && pixels[8][24],
+          "arrows point in opposite directions and acute accent clears the letter");
+    gfx_fill(&s, 0);
+    term_glyph(&s, u'┌', 0, 0, 1);
+    term_glyph(&s, u'─', CELL_W, 0, 1);
+    term_glyph(&s, u'┐', 2*CELL_W, 0, 1);
+    term_glyph(&s, u'│', 0, CELL_H, 1);
+    ok = 1;
+    for (unsigned x = 5; x < 31; x++)
+        ok &= pixels[7][x] && pixels[8][x] && !pixels[6][x];
+    for (unsigned y = 7; y < s.height; y++)
+        ok &= pixels[y][5] && pixels[y][6] && !pixels[y][4];
+    check(ok, "box strokes cross both cell seams without gaps");
+    gfx_fill(&s, 0);
+    term_glyph(&s, u'╔', 0, 0, 1);
+    term_glyph(&s, u'═', CELL_W, 0, 1);
+    term_glyph(&s, u'╋', 2*CELL_W, 0, 1);
+    check(pixels[5][3] && pixels[9][7] && !pixels[8][6] && pixels[5][12] &&
+          pixels[9][11] && pixels[6][24] && pixels[9][35] && !pixels[10][35],
+          "double corner rails remain separate and heavy strokes are four pixels wide");
+    gfx_fill(&s, 0);
+    for (unsigned i = 0; i < 3; i++)
+        term_glyph(&s, 0x2591+i, i*CELL_W, 0, 1);
+    unsigned ink[3] = {0};
+    for (unsigned y = 0; y < CELL_H; y++)
+        for (unsigned x = 0; x < s.width; x++)
+            ink[x/CELL_W] += pixels[y][x];
+    check(ink[0] == 48 && ink[1] == 96 && ink[2] == 144, "quarter, half and three-quarter shading");
+    term_glyph(&s, u'▂', 0, CELL_H, 1);
+    term_glyph(&s, u'▚', CELL_W, CELL_H, 1);
+    term_glyph(&s, u'█', s.width-1, s.height-1, 1);
+    check(!pixels[27][0] && pixels[28][0] && pixels[16][12] && !pixels[16][18] &&
+          !pixels[31][12] && pixels[31][18] && pixels[31][35] && !pixels[31][34],
+          "fractional blocks, diagonal quadrants and clipped full block");
 }
 
 static void test_terminal(void)
 {
     static struct terminal t;
-    term_resize(&t, 56, 40);
 #define FEED(text) term_feed(&t, (const unsigned char *)(text), sizeof(text)-1)
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    FEED("\033[44m\033[1;10H\033[1K\033[0m");
+    term_resize(&t, CLIENT_W-CELL_W, CLIENT_H);
+    check(t.grid[0][0].bg == 4 && t.grid[0][9].bg == 4 && !t.grid[0][10].bg,
+          "resize keeps the coloured erase up to and including the cursor");
+    FEED("\033[42m\033[2;12H\033[1J\033[0m");
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    check(t.grid[1][11].bg == 2 && !t.grid[1][12].bg,
+          "resize keeps the partially erased last row of a coloured display erase");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
+    FEED("abcde\033[H1234\r\nX");
+    term_resize(&t, 80, 40);
+    check(t.grid[0][3].ch == '4' && t.grid[1][0].ch == 'X' && t.y == 1,
+          "explicit newline replaces a previous automatic wrap on the same row");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
     FEED("abcd");
     check(t.x == 4 && t.y == 0 && t.grid[0][3].ch == 'd', "terminal delays right-edge wrap");
     FEED("e\r\nf");
@@ -885,13 +1397,107 @@ static void test_terminal(void)
     term_scroll(&t, 0);
     term_scroll(&t, 0);
     check(!t.offset, "terminal Page Down stops at live output");
+    FEED("\033[2J\033[H\xc5");
+    check(!t.x, "terminal waits for a split UTF-8 character");
+    FEED("\x81" "ódź🙂");
+    check(t.x == 5 && t.grid[0][0].ch == 0x141 && t.grid[0][1].ch == 0xf3 &&
+          t.grid[0][3].ch == 0x17a && t.grid[0][4].ch == '?',
+          "terminal decodes Polish text and counts a four-byte fallback once");
+    uint32_t pixels[24][20];
+    struct gfx_surface screen = {(unsigned char *)pixels, 20, 24, 80, 32,
+                                 {16,8}, {8,8}, {0,8}};
+    term_draw(&t, &screen);
+    check(pixels[4][4] == 0xdbeafe && pixels[4][6] == 0x101827 &&
+          pixels[8][8] == 0xdbeafe, "terminal draws stroked L");
+    FEED("\r\xe0\x80\xaf\xed\xa0\x80\xf4\x90\x80\x80\x80\xc4\033[31mA");
+    check(t.x == 6 && t.grid[0][0].ch == '?' && t.grid[0][1].ch == '?' &&
+          t.grid[0][2].ch == '?' && t.grid[0][3].ch == '?' && t.grid[0][4].ch == '?' &&
+          t.grid[0][5].ch == 'A' && t.grid[0][5].fg == 1,
+          "invalid UTF-8 cannot swallow the following style escape");
+    FEED("\033[2J\033[H\033[0mZaz\u0307o\u0301łc\u0301 ge\u0328s\u0301la\u0328");
+    check(t.x == 12 && t.grid[0][2].ch == u'ż' && t.grid[0][3].ch == u'ó' &&
+          t.grid[0][5].ch == u'ć' && t.grid[0][8].ch == u'ę' &&
+          t.grid[0][9].ch == u'ś' && t.grid[0][11].ch == u'ą',
+          "decomposed Polish accents occupy the same twelve cells as Zażółć gęślą");
+    FEED("\rA\u0300E\u0302n\u0303u\u0308A\u030ac\u0327Z\u0301");
+    check(t.x == 7 && t.grid[0][0].ch == u'À' && t.grid[0][1].ch == u'Ê' &&
+          t.grid[0][2].ch == u'ñ' && t.grid[0][3].ch == u'ü' &&
+          t.grid[0][4].ch == u'Å' && t.grid[0][5].ch == u'ç' && t.grid[0][6].ch == u'Ź',
+          "grave, circumflex, tilde, diaeresis, ring, cedilla and acute compose");
+    FEED("\r\u0301x\u0301a\u0328\u0301");
+    check(t.x == 5 && t.grid[0][0].ch == '?' && t.grid[0][1].ch == 'x' &&
+          t.grid[0][2].ch == '?' && t.grid[0][3].ch == u'ą' && t.grid[0][4].ch == '?',
+          "unattached, unsupported and stacked accents use a visible fallback");
+    FEED("\rAe\b\u0301");
+    check(t.grid[0][0].ch == 'A' && t.grid[0][1].ch == '?',
+          "backspace prevents a stray mark from changing an earlier letter");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 80, 40);
+    FEED("abc\033[1;32;44me\xcc");
+    term_resize(&t, 56, 40);
+    FEED("\x81");
+    check(t.x == 4 && !t.y && !t.live[0].wrapped && t.grid[0][3].ch == u'é' &&
+          t.grid[0][3].fg == 10 && t.grid[0][3].bg == 4,
+          "split accent across resize preserves colour and pending wrap");
+    FEED("f\r\nX");
+    term_resize(&t, 80, 40);
+    check(t.grid[0][3].ch == u'é' && t.grid[0][4].ch == 'f' && t.grid[1][0].ch == 'X',
+          "composed margin character survives scrollback and reflow");
+    FEED("\033[HabcZ");
+    term_resize(&t, 56, 24);
+    FEED("\u0301");
+    check(!t.x && !t.y && t.retained && t.history[t.retained-1][3].ch == u'Ź' &&
+          t.grid[0][0].ch == 'f', "resize can leave the accent base in the last history row");
+    term_resize(&t, 80, 40);
+    FEED("\rabcZ");
+    term_resize(&t, 56, 40);
+    FEED("\u0307");
+    check(!t.x && t.y == 1 && t.grid[0][3].ch == u'Ż' && t.grid[1][0].ch == 'f',
+          "resize can leave the accent base on the preceding live row");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
+    FEED("a \033[32młbcdef\r\nXY");
+    term_resize(&t, 104, 56);
+    check(t.grid[0][2].ch == 0x142 && t.grid[0][2].fg == 2 &&
+          t.grid[0][7].ch == 'f' && t.grid[1][0].ch == 'X' && t.y == 1 && t.x == 2,
+          "widen joins soft wraps across history but preserves CRLF and colour");
+    term_resize(&t, 32, 40);
+    check(t.retained == 3 && t.grid[0][0].ch == 'e' && t.grid[1][1].ch == 'Y' &&
+          t.x == 2 && t.y == 1, "narrow reflow preserves pending wrap");
+    FEED("Z");
+    term_resize(&t, 80, 56);
+    check(t.grid[0][2].ch == 'Z' && t.x == 3 && !t.y,
+          "writing past a resized margin appends without overwriting");
+    FEED("\033[H\033[2J123456\r\n\r\nabcdef\033[3;3H");
+    term_resize(&t, 44, 104);
+    FEED("!");
+    check(t.grid[2][0].ch == ' ' && t.grid[3][2].ch == '!' && t.grid[4][0].ch == 'd',
+          "reflow preserves empty lines and an interior editing cursor");
+    FEED("\033[2J\033[Habcdefg\r\nZ\033[3;1H\033[K");
+    term_resize(&t, 80, 104);
+    FEED("!");
+    check(t.grid[1][0].ch == '!' && t.grid[2][0].ch == 'Z',
+          "an erased continuation at the margin cannot overwrite the next hard line");
+    term_resize(&t, MAX_W, MAX_H);
+    for (unsigned i = 0; i < HISTORY+ROWS; i++)
+        FEED("\r\n0123456789");
+    term_scroll(&t, 1);
+    term_resize(&t, 1, 1);
+    check(t.cols == 1 && t.rows == 1 && t.retained == HISTORY && t.offset == HISTORY &&
+          t.grid[0][0].ch == '9' && t.history[HISTORY-1][0].ch == '8',
+          "one-cell resize bounds history and clamps an evicted scroll anchor");
 #undef FEED
     uint32_t b;
-    check(term_key(46, 0, 1, &b) == 1 && b == 3 && term_key(2, 1, 0, &b) == 1 &&
-          b == '!' && term_key(57, 0, 0, &b) == 1 && b == ' ' &&
-          term_key(105, 0, 0, &b) == 3 && b == 0x445b1b &&
-          term_key(111, 0, 0, &b) == 4 && b == 0x7e335b1b && !term_key(60,0,0,&b),
+    check(term_key(46, LEFT_CTRL, &b) == 1 && b == 3 && term_key(2, LEFT_SHIFT, &b) == 1 &&
+          b == '!' && term_key(57, 0, &b) == 1 && b == ' ' &&
+          term_key(105, 0, &b) == 3 && b == 0x445b1b &&
+          term_key(111, 0, &b) == 4 && b == 0x7e335b1b && !term_key(60,0,&b),
           "terminal keyboard maps Ctrl-C, Shift, Space, Left and Delete but not F2");
+    check(term_key(45, ALTGR, &b) == 2 && b == 0xbac5 &&
+          term_key(44, ALTGR, &b) == 2 && b == 0xbcc5 &&
+          term_key(38, ALTGR | RIGHT_SHIFT, &b) == 2 && b == 0x81c5 &&
+          term_key(46, ALTGR | RIGHT_CTRL, &b) == 1 && b == 3,
+          "AltGr distinguishes ź and ż, supports Shift and preserves Ctrl-C");
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
         check(0, "terminal fixture");
@@ -902,7 +1508,7 @@ static void test_terminal(void)
     check(!channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
           peer_dispatch(&p, NULL, 1) < 0, "ordinary client cannot request PTY reads");
     p.terminal = 1;
-    check(!peer_key(&p, 30, 0, 0) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+    check(!peer_key(&p, 30, 0) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == TERM_KEY && m.y == 'a' && m.x == 1 &&
           !channel_send(pair[1], (struct message){TERM_READY,1,0,0}) &&
           !peer_dispatch(&p, NULL, 1) && p.readable && p.waiting &&
@@ -998,6 +1604,281 @@ static void test_scanout(void)
     check(!close(fds[0]) && !close(fds[1]), "close flip fixtures");
 }
 
+static void edit(struct fields *f, unsigned code, unsigned mods)
+{
+    fields_event(f, (struct message){FIELD_KEY,1,code,mods});
+}
+
+static void test_fields(void)
+{
+    struct fields f = {0};
+    uint16_t line[TEXT_LIMIT+1];
+    check(!field_decode(line, "Łódź") && field_valid(line) && line[0] == 0x141 &&
+          line[3] == 0x17a && !line[4], "field decodes Polish text as four cells");
+    fields_set(&f, 0, line);
+    edit(&f, 105, LEFT_SHIFT);
+    edit(&f, 45, LEFT_CTRL);
+    check(f.cursor[0] == 3 && !f.text.line[0][3] && f.clip[0] == 0x17a,
+          "cut one selected cell without splitting UTF-8");
+    edit(&f, 15, 0);
+    edit(&f, 47, RIGHT_CTRL);
+    edit(&f, 38, ALTGR);
+    check(f.text.line[1][0] == 0x17a && f.text.line[1][1] == 0x142 &&
+          f.cursor[1] == 2, "paste between fields and type AltGr+L");
+    edit(&f, 102, LEFT_SHIFT);
+    edit(&f, 46, LEFT_CTRL);
+    edit(&f, 30, 0);
+    check(f.text.line[1][0] == 'a' && !f.text.line[1][1] && f.clip[1] == 0x142,
+          "Shift+Home selects both cells and typing replaces them");
+    for (unsigned i = 1; i < TEXT_LIMIT; i++)
+        edit(&f, 48, 0);
+    static uint32_t pixels[CLIENT_H][CLIENT_W];
+    struct gfx_surface surface = {(unsigned char *)pixels, CLIENT_W, CLIENT_H,
+                                  sizeof pixels[0], 32, {16,8},{8,8},{0,8}};
+    /* 356 px leaves 25 cells including the caret, starting at x=24. */
+    edit(&f, 102, 0);
+    edit(&f, 107, 0);
+    fields_draw(&f, &surface);
+    check(f.cursor[1] == 64 && f.start[1] == 40 && pixels[102][312] == 0x41e0b0,
+          "End scrolls the full line to expose the caret in the last cell");
+    fields_event(&f, (struct message){PRESS,1,60,106});
+    check(f.cursor[1] == 43 && f.anchor[1] == 43,
+          "click three cells into the scrolled line includes the hidden prefix");
+    edit(&f, 102, 0);
+    fields_draw(&f, &surface);
+    check(!f.cursor[1] && !f.start[1] && pixels[102][24] == 0x41e0b0,
+          "Home restores the first cell and caret");
+    edit(&f, 107, 0);
+    edit(&f, 105, LEFT_SHIFT);
+    edit(&f, 47, LEFT_CTRL);
+    check(f.cursor[1] == TEXT_LIMIT-1 && f.anchor[1] == TEXT_LIMIT &&
+          f.text.line[1][TEXT_LIMIT-1] == 'b' && field_valid(f.text.line[1]),
+          "oversize paste preserves text and selection");
+    edit(&f, 111, 0);
+    edit(&f, 14, 0);
+    check(!f.text.line[1][TEXT_LIMIT-2] && field_valid(f.text.line[1]),
+          "Delete and Backspace clear removed cells");
+    check(field_decode(line, "a\nb") && field_decode(line, "\xc0\xaf") &&
+          field_decode(line, "\xc5") && field_decode(line, "😀") &&
+          field_decode(line, "01234567890123456789012345678901234567890123456789012345678901234"),
+          "reject controls, malformed UTF-8, unsupported scalars and overlong text");
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "field channel");
+        return;
+    }
+    struct message m = {FIELD_COMMIT,1,0,0};
+    struct field_text result;
+    check(!channel_write(pair[0], m, &f.text) &&
+          !channel_receive(pair[1], &m, MSG_DONTWAIT, &result) &&
+          !memcmp(&result, &f.text, sizeof result), "field commit carries both lines atomically");
+    f.text.line[0][TEXT_LIMIT] = 'x';
+    check(!channel_write(pair[0], m, &f.text) &&
+          channel_receive(pair[1], &m, MSG_DONTWAIT, &result) < 0 &&
+          channel_send(pair[0], m) < 0, "reject nonzero tail and missing field payload");
+    struct desktop d = {0};
+    d.scene.count = 2;
+    d.scene.stack[1].id = 2;
+    struct peer p = {.serial=1, .fields=1, .fd=pair[0], .owner=&d, .window=2};
+    field_decode(p.text.line[1], "AŁódźZ");
+    f.active = 1;
+    f.anchor[1] = 5;
+    f.cursor[1] = 1;
+    p.selection = fields_selection(&f);
+    check(!peer_key(&p, 46, LEFT_CTRL) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == FIELD_KEY && m.x == 46 && d.clipboard[0] == 0x141 &&
+          d.clipboard[3] == 0x17a && !d.clipboard[4],
+          "Ctrl+C publishes just the reverse selection in the focused window");
+    check(fields_copy(&p.text, 2<<14, d.clipboard) < 0 &&
+          fields_copy(&p.text, 10<<7, d.clipboard) < 0 &&
+          fields_copy(&p.text, 1, d.clipboard) < 0 &&
+          !fields_copy(&p.text, 0, d.clipboard) && d.clipboard[0] == 0x141,
+          "bad offsets, unknown rows and empty selections cannot replace clipboard");
+    p.waiting = 0;
+    d.scene.stack[1].id = 1;
+    check(!peer_key(&p, 47, LEFT_CTRL) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == FIELD_KEY && !m.x && !m.y,
+          "a paste dispatched after focus loss carries neither text nor shortcut");
+    p.waiting = 0;
+    p.selection = (1<<14) | (1<<7);
+    check(!peer_key(&p, 45, LEFT_CTRL) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == FIELD_KEY && !m.x && !m.y && d.clipboard[0] == 0x141,
+          "a cut dispatched after focus loss leaves the clipboard and selection alone");
+    p.waiting = 0;
+    p.window = 1;
+    check(!peer_key(&p, 47, RIGHT_CTRL) && !channel_receive(pair[1], &m, MSG_DONTWAIT, &result) &&
+          m.op == FIELD_PASTE && !memcmp(result.line[0], d.clipboard, sizeof d.clipboard) &&
+          !result.line[1][0], "focused paste receives only the desktop clipboard");
+    check(!close(pair[0]) && !close(pair[1]), "close field sockets");
+}
+
+static void test_pad(void)
+{
+    struct fields f = {0};
+    struct pad p = {0};
+    uint16_t text[TEXT_LIMIT+1];
+    field_decode(text, "Łódź");
+    fields_set(&f, 0, text);
+    pad_event(&p, &f, (struct message){FIELD_KEY,1,105,0});
+    pad_event(&p, &f, (struct message){ACTIVATE,2,0,0});
+    check(p.count == 2 && p.row == 1 && p.dirty && p.lines[0][2] == 'd' &&
+          !p.lines[0][3] && f.text.line[0][0] == 0x17a && f.text.line[1][0] == '2',
+          "SlopPad splits Polish cells and publishes the new line number");
+    pad_event(&p, &f, (struct message){FIELD_KEY,3,14,0});
+    check(p.count == 1 && f.cursor[0] == 3 && !memcmp(f.text.line[0], text, sizeof text),
+          "Backspace joins lines at the old boundary");
+    pad_event(&p, &f, (struct message){FIELD_KEY,4,105,LEFT_SHIFT});
+    pad_event(&p, &f, (struct message){ACTIVATE,5,0,0});
+    check(!p.lines[0][2] && p.lines[1][0] == 0x17a,
+          "Enter replaces selection with a newline");
+    pad_event(&p, &f, (struct message){FIELD_KEY,6,103,0});
+    pad_event(&p, &f, (struct message){FIELD_KEY,7,107,0});
+    pad_event(&p, &f, (struct message){FIELD_KEY,8,111,0});
+    check(p.count == 1 && p.lines[0][2] == 0x17a && !p.lines[0][3],
+          "Delete at line end joins the following line");
+    for (unsigned i = 0; i < PAD_LINES; i++)
+        pad_event(&p, &f, (struct message){ACTIVATE,9,0,0});
+    check(p.count == PAD_LINES && p.row == PAD_LINES-1 && p.status[0] &&
+          p.lines[PAD_LINES-1][0] == 0x17a, "line limit preserves the note");
+    for (unsigned i = 0; i < TEXT_LIMIT; i++)
+        p.lines[p.row-1][i] = 'a';
+    pad_event(&p, &f, (struct message){FIELD_KEY,10,14,0});
+    check(p.count == PAD_LINES && f.text.line[0][0] == 0x17a &&
+          !strcmp(p.status, "Line too long"), "oversize join preserves both lines");
+    pad_event(&p, &f, (struct message){FIELD_KEY,11,103,0});
+    p.status[0] = 0;
+    p.dirty = 0;
+    pad_event(&p, &f, (struct message){FIELD_KEY,12,48,0});
+    check(!strcmp(p.status, "Line too long") && !p.dirty && !f.cursor[0],
+          "SlopPad reports a rejected 65th cell");
+    pad_event(&p, &f, (struct message){FIELD_KEY,13,106,LEFT_SHIFT});
+    field_decode(f.clip, "ab");
+    p.status[0] = 0;
+    pad_event(&p, &f, (struct message){FIELD_KEY,14,47,LEFT_CTRL});
+    check(!strcmp(p.status, "Line too long") && !p.dirty && f.cursor[0] == 1 &&
+          !f.anchor[0], "SlopPad reports oversize paste and keeps selection");
+}
+
+static void test_pad_save(void)
+{
+    struct pad p = {0};
+    struct fields f = {0};
+    char dir[32], name[64];
+    int pid = (int)getpid();
+    if ((mkdir("build", 0700) && errno != EEXIST) ||
+        snprintf(dir, sizeof dir, "build/pad-%d", pid) < 0 || mkdir(dir, 0700)) {
+        check(0, "create private SlopPad test directory");
+        return;
+    }
+    pad_event(&p, &f, (struct message){FIELD_KEY,1,30,0});
+    struct sigaction ignore = {.sa_handler = SIG_IGN}, old;
+    struct rlimit saved;
+    struct stat st;
+    int limited = !getrlimit(RLIMIT_FSIZE, &saved) && !sigaction(SIGXFSZ, &ignore, &old);
+    if (limited) {
+        struct rlimit small = saved;
+        small.rlim_cur = 1;
+        limited = !setrlimit(RLIMIT_FSIZE, &small);
+        if (limited)
+            pad_save(&p, dir);
+        if (setrlimit(RLIMIT_FSIZE, &saved) || sigaction(SIGXFSZ, &old, NULL))
+            limited = 0;
+    }
+    check(snprintf(name, sizeof name, "%s/pad-%d-1.txt", dir, pid) > 0 &&
+          limited && p.dirty && !strcmp(p.status, "Save failed") &&
+          stat(name, &st) < 0 && errno == ENOENT, "failed SlopPad write removes partial copy");
+    for (unsigned i = 0; i < 110; i++)
+        pad_save(&p, dir);
+    check(!p.dirty && !strcmp(p.status, "No changes") && !stat(name, &st) && st.st_size == 2 &&
+          snprintf(name, sizeof name, "%s/pad-%d-2.txt", dir, pid) > 0 &&
+          stat(name, &st) < 0 && errno == ENOENT, "110 unchanged saves produce one copy");
+    pad_event(&p, &f, (struct message){FIELD_KEY,2,48,0});
+    pad_event(&p, &f, (struct message){FIELD_KEY,3,14,0});
+    pad_save(&p, dir);
+    check(!p.dirty && !strcmp(p.status, "No changes") && stat(name, &st) < 0 &&
+          errno == ENOENT, "reverting an edit preserves the next save name");
+    for (unsigned i = 1; i <= 100; i++) {
+        pad_event(&p, &f, (struct message){ACTIVATE,2,0,0});
+        pad_save(&p, dir);
+    }
+    check(p.dirty && !strcmp(p.status, "No free save names"), "SlopPad reports exhausted names");
+    int ok = 1;
+    for (unsigned i = 1; i <= 100; i++)
+        if (snprintf(name, sizeof name, "%s/pad-%d-%u.txt", dir, pid, i) < 0 || unlink(name))
+            ok = 0;
+    check(ok && !rmdir(dir), "remove all 100 SlopPad copies");
+}
+
+static void test_files(void)
+{
+    struct session session;
+    char *args[] = {"--control","1","slopui inspect","files"};
+    check(!session_parse(&session, 4, args) && session.apps[0]->frame == files_frame,
+          "SlopFiles is an eligible script target");
+    uint16_t name[TEXT_LIMIT+1];
+    check(!field_decode(name, "relative") && files_set(0, name) < 0 &&
+          !field_decode(name, "/../") && files_set(0, name) < 0 &&
+          !field_decode(name, "//") && files_set(0, name) < 0 &&
+          !files_snapshot()->line[0][0], "invalid paths leave the initial view empty");
+    int user[2], client[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, user) ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET, 0, client)) {
+        check(0, "SlopFiles channels");
+        return;
+    }
+    struct peer p = {.fd=client[0], .serial=1, .front_serial=1, .files=1};
+    struct automation ui = {.fd=user[0], .writer=client[0], .target=&p, .expires=1000};
+    field_decode(p.text.line[0], "/");
+    struct field_text text = {0};
+    struct message m;
+    check(!channel_send(user[1], (struct message){UI_UP,1,1,100}) &&
+          ui_step(&ui, POLLIN, 10) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_DISABLED, "Up at root cannot dispatch to client");
+    field_decode(text.line[0], "/etc");
+    check(!channel_write(user[1], (struct message){UI_PATH,2,1,100}, &text) &&
+          ui_step(&ui, POLLIN, 20) == 100 &&
+          !channel_receive(client[1], &m, MSG_DONTWAIT, &text) &&
+          m.op == FILES_PATH && m.x == 1 && m.y == 120 && text.line[0][1] == 'e',
+          "directory request carries exact generation, path and deadline");
+    p.front_serial = 2;
+    p.waiting = 0;
+    p.snapshot = 1;
+    check(ui_step(&ui, 0, 30) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_UNKNOWN, "wrong committed path cannot acknowledge navigation");
+    check(!channel_write(user[1], (struct message){UI_SET_FIRST,3,2,100}, &text) &&
+          ui_step(&ui, POLLIN, 40) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_DENIED, "Text Fields selector cannot write into SlopFiles");
+    check(!close(user[0]) && !close(user[1]) && !close(client[0]) && !close(client[1]),
+          "close SlopFiles test sockets");
+}
+
+static int denied_get(struct automation *ui, int fd, char *id)
+{
+    int errors[2];
+    if (pipe(errors))
+        return 0;
+    pid_t child = fork();
+    if (!child) {
+        char *args[] = {"slopui", "get", id, NULL};
+        int error = dup2(errors[1], 2), control = dup2(fd, UI_FD);
+        int status = error == 2 && control == UI_FD ? slopui_main(3, args) : 2;
+        (void)close(error);
+        (void)close(control);
+        _exit(status);
+    }
+    struct pollfd request = {ui->fd, POLLIN, 0};
+    int status;
+    int ok = !close(errors[1]) && child > 0 && poll(&request, 1, 1500) == 1 &&
+             ui_step(ui, POLLIN, 300) > 0;
+    static const char expected[] = "slopui: denied\n";
+    char output[sizeof expected];
+    ok = child > 0 && waitpid(child, &status, 0) == child && ok &&
+         WIFEXITED(status) && WEXITSTATUS(status) == 1 &&
+         read(errors[0], output, sizeof output) == sizeof expected-1 &&
+         !memcmp(output, expected, sizeof expected-1);
+    return !close(errors[0]) && ok;
+}
+
 static void test_grants(void)
 {
     struct session session;
@@ -1070,6 +1951,35 @@ static void test_grants(void)
     }
     check(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
           !WEXITSTATUS(status) && ok, "inspect and press recover after abandoned wait");
+    check(!channel_send(user[1], (struct message){UI_PRESS_PAUSE,22,6,100}) &&
+          ui_step(&ui, POLLIN, 270) == 100 && !channel_read(client[1], &m, MSG_DONTWAIT) &&
+          m.op == INVOKE_PAUSE && m.x == 6 && m.y == 370,
+          "scripted pause carries its own operation, generation and deadline");
+    p.front_serial = 7;
+    p.waiting = 0;
+    p.snapshot = 3;
+    check(ui_step(&ui, 0, 275) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_UNKNOWN, "an increment cannot acknowledge a scripted pause");
+    p.snapshot |= COUNTER_PAUSED;
+    check(!channel_send(user[1], (struct message){UI_PRESS_LANGUAGE,23,7,100}) &&
+          ui_step(&ui, POLLIN, 280) == 100 && !channel_read(client[1], &m, MSG_DONTWAIT) &&
+          m.op == INVOKE_LANGUAGE, "language remains scriptable while increment is disabled");
+    p.front_serial = 8;
+    p.waiting = 0;
+    p.snapshot |= COUNTER_PL;
+    check(ui_step(&ui, 0, 290) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
+          m.op == UI_DONE && m.y == (COUNTER_PL|COUNTER_PAUSED|3),
+          "only the expected toggle snapshot acknowledges the click");
+    check(denied_get(&ui, user[1], "fields/main/first"), "Counter denies field get on stderr");
+    p = (struct peer){.fd = client[0], .fields = 1, .front_serial = 8, .serial = 8};
+    check(denied_get(&ui, user[1], "counter/main/value"), "Fields denies counter get on stderr");
+    struct field_text desired = {.line = {{'x'}}};
+    struct pollfd pending = {client[1], POLLIN, 0};
+    check(!channel_write(user[1], (struct message){UI_SET_FIRST,24,7,100}, &desired) &&
+          ui_step(&ui, POLLIN, 310) > 0 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_STALE &&
+          m.serial == 24 && m.x == 8 && !p.waiting && !poll(&pending, 1, 0),
+          "stale field SET reports current generation without dispatch");
     struct pollfd read_end = {grant[0], POLLIN, 0};
     check(!poll(&read_end, 1, 0) && ui_step(&ui, 0, 900) < 0 &&
           poll(&read_end, 1, 0) == 1 && (read_end.revents & POLLHUP) &&
@@ -1084,7 +1994,11 @@ static void test_apps(void)
 {
     struct session session;
     char *names[] = {"palette", "counter", "palette"};
-    check(!session_parse(&session, 0, NULL) && session.apps[0] == app_find("counter") &&
+    char *live[] = {"--live", "terminal"};
+    check(!session_parse(&session, 2, live) && session.apps[0] == app_find("terminal") &&
+          !session.apps[1] && session.live, "Live desktop selects a single terminal");
+    check(session_parse(&session, 1, live) < 0, "Live requires the terminal");
+    check(!session_parse(&session, 0, NULL) && !session.live && session.apps[0] == app_find("counter") &&
           session.apps[1] == session.apps[0], "no app names starts two counters");
     check(!session_parse(&session, 1, names) && session.apps[0] == app_find("palette") &&
           !session.apps[1], "one explicit name starts only one app");
@@ -1104,6 +2018,39 @@ static void test_apps(void)
           !palette_frame(&s, (struct message){PRESS,2,64,151}, &state) && state == 5,
           "last swatch works and the gap between swatches is inert");
     unsigned value = 0;
+    struct ui_button pause = counter_button(PAUSE, 0, CLIENT_W);
+    struct ui_button resume = counter_button(PAUSE, COUNTER_PL|COUNTER_PAUSED, 500);
+    struct ui_button disabled = counter_button(INCREMENT, COUNTER_PAUSED, CLIENT_W);
+    check(counter_focus(COUNTER_ACTIONS, 0, 0) == PAUSE &&
+          counter_focus(COUNTER_ACTIONS, 0, 1) == INCREMENT &&
+          counter_focus(INCREMENT, 0, 0) == PAUSE &&
+          counter_focus(PAUSE, 0, 1) == INCREMENT,
+          "Tab and reverse Tab enter and wrap in visual order");
+    check(counter_focus(LANGUAGE, COUNTER_PAUSED, 0) == PAUSE &&
+          counter_focus(PAUSE, COUNTER_PAUSED, 1) == LANGUAGE,
+          "keyboard navigation skips disabled buttons in both directions");
+    ui_draw_button(&s, &pause);
+    ui_focus_ring(&s, &pause);
+    check(pixels[pause.y*CLIENT_W+pause.x] == 0xffffff &&
+          pixels[(pause.y+2)*CLIENT_W+pause.x+2] == pause.background &&
+          pixels[(pause.y+pause.height-1)*CLIENT_W+pause.x+pause.width-1] == 0xffffff,
+          "keyboard focus ring stays inside button bounds");
+    for (unsigned count = 0; count < 2; count++) {
+        struct ui_button inc = counter_button(INCREMENT, count, CLIENT_W);
+        ui_draw_button(&s, &inc);
+        ui_focus_ring(&s, &inc);
+        unsigned left = (inc.y+inc.height/2)*CLIENT_W+inc.x;
+        const uint32_t dark = 0x0b162b;
+        check(pixels[left] == dark && pixels[left+1] == dark &&
+              pixels[left+2] == inc.background && pixels[left+inc.width-1] == dark &&
+              pixels[inc.y*CLIENT_W+inc.x+4] == dark &&
+              pixels[(inc.y+inc.height-1)*CLIENT_W+inc.x+4] == dark,
+              count ? "dark Increment focus ring on green" : "dark Increment focus ring on blue");
+    }
+    check(!strcmp(pause.id, resume.id) && strcmp(pause.label, resume.label) &&
+          ui_hit(&pause, pause.x, pause.y) && !ui_hit(&pause, pause.x+pause.width, pause.y) &&
+          !ui_hit(&disabled, disabled.x, disabled.y),
+          "button identity survives resize and translation; hit tests exclude disabled controls");
     check(!counter_frame(&s, (struct message){PRESS,1,200,70}, &value) &&
           !strcmp(counter_label(value), "+ Dodaj") &&
           !counter_frame(&s, (struct message){PRESS,2,40,120}, &value) &&
@@ -1124,6 +2071,118 @@ static void test_apps(void)
           !palette_frame(&s, (struct message){ACTIVATE,4,0,0}, &state) &&
           !state && pixels[24*500+24] == 0xff8066,
           "palette selection survives resize and wraps on Enter");
+}
+
+static void click_at(struct desktop *d, int x, int y)
+{
+    desktop_mouse(d, 2, 0, x-d->x);
+    desktop_mouse(d, 2, 1, y-d->y);
+    desktop_mouse(d, 1, 272, 1);
+    desktop_mouse(d, 0, 0, 0);
+    desktop_mouse(d, 1, 272, 0);
+    desktop_mouse(d, 0, 0, 0);
+}
+
+static void test_manager(void)
+{
+    static uint32_t pixels[640*480], frame[636*406];
+    struct desktop d;
+    if (desktop_init(&d, (struct plane){pixels,640*480,640,480,640}, &default_session)) {
+        check(0, "window manager desktop");
+        return;
+    }
+    struct scene initial = d.scene;
+    void *layers = desktop_bench_layers(&d);
+    struct window *stack = d.scene.stack;
+    check(layers && d.scene.count == 9 && stack[0].id == WINDOWS+1 &&
+          stack[0].image.pixels == initial.stack[0].image.pixels &&
+          stack[0].image.width == 640 && stack[0].image.height == 480 &&
+          stack[1].id == 1 && stack[8].id == 2, "benchmark preserves wallpaper and clients");
+    int separate = d.scene.count == 9;
+    for (unsigned i = 2; i+1 < d.scene.count; i++)
+        separate &= stack[i].id > WINDOWS+1;
+    check(separate, "benchmark layers use no desktop-owned IDs");
+    d.scene = initial;
+    free(layers);
+    click_at(&d, 540, 232);
+    check(desktop_focus(&d) == 1 && d.hidden[1].id == 2, "title minus minimises front client");
+    click_at(&d, 220, 16);
+    check(desktop_focus(&d) == 2 && !d.hidden[1].id, "task restores minimised window");
+    desktop_toggle(&d);
+    desktop_minimise(&d);
+    desktop_present(&d);
+    frame[0] = 0xff3344;
+    check(!desktop_commit(&d, 2, frame, 636, 406) && !d.scene.pending &&
+          desktop_focus(&d) == 1, "late resize commits offscreen without stealing focus");
+    click_at(&d, 220, 16);
+    desktop_present(&d);
+    check(pixels[72*640+2] == 0xff3344 && d.restore[1].right,
+          "restored maximised window shows retained client frame");
+    click_at(&d, 220, 16);
+    desktop_disconnect(&d, 2);
+    check(!desktop_window(&d, 2) && !d.restore[1].right &&
+          desktop_commit(&d, 2, frame, CLIENT_W, CLIENT_H) < 0,
+          "hidden disconnect retires geometry and rejects stale commits");
+    click_at(&d, 12, 12);
+    desktop_present(&d);
+    check(d.menu && pixels[80*640+8] == 0x087f85, "Apps opens above the scene");
+    /* Sample one filled cell per 8x8 mask, in catalogue order. */
+    static const struct {
+        unsigned col, row;
+        uint32_t colour;
+    } samples[] = {
+        {3, 1, 0x76ebce}, /* Counter */
+        {2, 0, 0xf9a8d4}, /* Palette */
+        {6, 0, 0xc4b5fd}, /* Color Bars */
+        {1, 1, 0x93c5fd}, /* slopsh */
+        {0, 0, 0xfda4af}, /* Text Fields */
+        {1, 0, 0xfcd373}, /* SlopFiles */
+        {1, 0, 0xbae6fd}, /* SlopPad */
+    };
+    _Static_assert(sizeof samples / sizeof samples[0] == APP_COUNT, "missing launcher sample");
+    for (unsigned i = 0; i < APP_COUNT; i++) {
+        unsigned x = 16 + 2*samples[i].col;
+        unsigned y = 84 + 40*i + 2*samples[i].row;
+        char label[64];
+        int n = snprintf(label, sizeof label, "launcher icon colour: %s", catalogue[i].title);
+        check(pixels[y*640+x] == samples[i].colour, n > 0 ? label : catalogue[i].title);
+    }
+    check(pixels[11*640+150] == 0x76ebce && pixels[86*640+22] == 0x76ebce,
+          "compact task and launcher share the Counter plus");
+    check(pixels[284*640+18] == 0xfcd373 && pixels[324*640+18] == 0xbae6fd &&
+          pixels[290*640+18] == 0x14233b && pixels[328*640+20] == 0x14233b,
+          "folder and note silhouettes preserve their negative space");
+    click_at(&d, 48, 120);
+    check(!d.menu && d.action == 2 && !d.pressed && !d.grab,
+          "launcher chooses Palette without click-through");
+    d.action = 0;
+    for (unsigned id = 2; id <= WINDOWS; id++)
+        check(!desktop_open(&d, id, app_find("palette"), CASCADE) &&
+              desktop_focus(&d) == id, "fresh instance joins the stack");
+    check(desktop_open(&d, WINDOWS+1, app_find("palette"), CASCADE) < 0 &&
+          desktop_open(&d, 2, app_find("counter"), CASCADE) < 0 &&
+          d.scene.count == WINDOWS+1, "capacity and live slots are protected");
+    panel_key(&d, 59);
+    panel_key(&d, 28);
+    check(d.menu && !d.action, "launcher refuses extra windows at capacity");
+    panel_key(&d, 1);
+    desktop_grant(&d, 1, 1);
+    click_at(&d, 610, 12);
+    check(d.hidden[WINDOWS-1].id == WINDOWS, "last task fits beside grant at 640 pixels");
+    desktop_cycle(&d);
+    check(desktop_focus(&d) == 1, "cycle skips minimised clients");
+    for (unsigned id = 1; id <= WINDOWS; id++)
+        desktop_disconnect(&d, id);
+    check(!desktop_focus(&d) && d.scene.count == 1, "wallpaper survives all client exits");
+    desktop_present(&d);
+    check(pixels[390*640+560] == 0xffdfaa && pixels[415*640+560] == 0x47568e &&
+          pixels[430*640+560] == 0x243b66 && pixels[479*640+560] == 0x10213e,
+          "retained sunset and three ridges reappear after all windows close");
+    panel_key(&d, 59);
+    panel_key(&d, 103);
+    panel_key(&d, 28);
+    check(d.action == MENU_EXIT && !d.menu, "system menu wraps to exit");
+    desktop_destroy(&d);
 }
 
 static void test_desktop(void)
@@ -1254,23 +2313,75 @@ done:
     return result;
 }
 
+/* Host-only bridge for gfx-png.py. Return 1 only for a decoder rejection. */
+static int decoder_fixture(int png)
+{
+    /* Each fixture runs in a fresh process. End the input at a guard page
+     * so a truncated stored block cannot read into spare buffer space. */
+    enum { PAGE = 4096, CAP = 98 * PAGE };
+    static _Alignas(PAGE) unsigned char storage[CAP + PAGE];
+    static unsigned char output[65537];
+    uint32_t header[2];
+    if (transfer(0, header, sizeof header) || header[0] > 400000 ||
+        header[1] >= sizeof output || mprotect(storage + CAP, PAGE, PROT_NONE))
+        return 2;
+    unsigned char *input = storage + CAP - header[0];
+    if (transfer(0, input, header[0]))
+        return 2;
+    if (png) {
+        struct gfx_image image;
+        if (gfx_image_parse_png(input, header[0], 255, &image, NULL, 0))
+            return 1;
+        int failed = transfer(1, image.rgb, image.length);
+        gfx_image_free(&image);
+        return failed ? 2 : 0;
+    }
+    size_t size = header[1];
+    output[size] = 0xa5;
+    int rejected = gfx_inflate(input, header[0], output, size);
+    if (output[size] != 0xa5)
+        return 2;
+    if (rejected)
+        return 1;
+    return transfer(1, output, size) ? 2 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--png"))
+        return decoder_fixture(1);
+    if (argc == 2 && !strcmp(argv[1], "--inflate"))
+        return decoder_fixture(0);
     if (argc == 2 && !strcmp(argv[1], "--window"))
         return window_fixture();
+    if (argc == 2 && !strcmp(argv[1], "--files")) {
+        test_directories(check);
+        return failures != 0;
+    }
     test_channel();
+    test_input_recovery();
     test_apps();
     test_grants();
+    test_fields();
+    test_files();
+    test_pad();
+    test_pad_save();
     test_scanout();
     test_surface();
+    test_terminal_font();
     test_terminal();
     test_resize();
     check(lifecycle_fuzz(), "128 display lifetimes: resize, focus, invalid commits and exit");
     test_desktop();
+    test_manager();
     test_scene();
     test_colors_and_fill();
     test_ppm();
+    test_bmp();
+    test_png();
     test_blit();
+    test_image_scaling();
+    test_viewer();
     test_font();
     test_hold();
     test_fuzz();

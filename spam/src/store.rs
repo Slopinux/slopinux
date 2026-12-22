@@ -88,6 +88,9 @@ pub fn open_root(path: &str, policy: Policy, create: bool, public: bool) -> Resu
             Policy::Shared => "system state root must be owned by root with mode 0755",
         }));
     }
+    if matches!(policy, Policy::Private) {
+        root.no_access_acl()?;
+    }
     for old in OLD_LAYOUT {
         match lstat(&root, old) {
             Ok(_) => return Err(Error::OldLayout(format!("{}/{}", normal(path), old))),
@@ -100,24 +103,28 @@ pub fn open_root(path: &str, policy: Policy, create: bool, public: bool) -> Resu
 /// Take the scope-wide state lock (one lock for every profile and the shared
 /// store). Nonblocking: a held lock is `Busy`, never a wait.
 pub fn lock(root: &Fd, create: bool) -> Result<Fd> {
-    let lockname = fs::cstr(".lock")?;
-    let flags = ffi::O_RDWR
-        | ffi::O_NOFOLLOW
-        | ffi::O_CLOEXEC
-        | ffi::O_NONBLOCK
-        | if create { ffi::O_CREAT } else { 0 };
-    // SAFETY: one fixed leaf, no-follow; a mode is supplied for O_CREAT.
-    let lock = Fd(fs::cvt(unsafe {
-        ffi::openat(root.0, lockname.as_ptr(), flags, 0o600u32)
-    })?);
+    let lock = match root.open(".lock", ffi::O_RDWR) {
+        Ok(fd) => fd,
+        Err(Error::Io(ffi::ENOENT)) if create => {
+            // Never unlink a rejected lock: another process may have opened it.
+            root.check_lock_inheritance()?;
+            let flags = ffi::O_RDWR | ffi::O_NOFOLLOW | ffi::O_CLOEXEC | ffi::O_NONBLOCK | ffi::O_CREAT;
+            // SAFETY: one fixed leaf, no-follow; a mode is supplied for O_CREAT.
+            Fd(fs::cvt(unsafe {
+                ffi::openat(root.0, c".lock".as_ptr(), flags, 0o600u32)
+            })?)
+        }
+        Err(e) => return Err(e),
+    };
     let st = lock.stat()?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG
         || st.st_nlink != 1
         || st.st_uid != fs::uid()
-        || st.st_mode & 0o077 != 0
+        || st.st_mode & 0o7777 != 0o600
     {
         return Err(Error::Invalid("unsafe state lock"));
     }
+    lock.no_access_acl()?;
     // SAFETY: lock is an open regular file; LOCK_EX|LOCK_NB never hangs.
     if unsafe { ffi::flock(lock.0, 6) } != 0 {
         return Err(if ffi::errno() == ffi::EAGAIN {
@@ -584,7 +591,7 @@ impl Store {
         // Refuse a foreign ~/.local/bin entry before anything is written.
         let links = self.link_plan(&db)?;
         let policy = self.policy();
-        let generation = self.generations.mkdir_mode(&db.id, policy.dir_mode())?;
+        let generation = self.generations.mkdir_managed(&db.id, policy)?;
         hook("generation-created")?;
         generation.write_new_mode("database.json", &encoded, policy.file_mode())?;
         generation.write_new_mode(
@@ -593,11 +600,11 @@ impl Store {
             policy.file_mode(),
         )?;
         hook("database-written")?;
-        let tree = generation.mkdir_mode("tree", policy.dir_mode())?;
+        let tree = generation.mkdir_managed("tree", policy)?;
         build_tree(&tree, &owners, &self.path)?;
         hook("tree-written")?;
         tree.sync()?;
-        let aliases = generation.mkdir_mode("aliases", policy.dir_mode())?;
+        let aliases = generation.mkdir_managed("aliases", policy)?;
         aliases::build(&aliases, &layout, &self.path, policy, hook)?;
         hook("aliases-written")?;
         generation.sync()?;
@@ -883,7 +890,7 @@ pub fn stage_object(
         Err(e) => return Err(reuse_error(state, record, &e)),
     }
     let name = fs::random_name("stage-")?;
-    let dir = objects.mkdir_mode(&name, policy.dir_mode())?;
+    let dir = objects.mkdir_managed(&name, policy)?;
     hook("store-created")?;
     p.extract_at(dir.0, "root")
         .map_err(|e| Error::Dirty(format!("extraction: {:?}", e)))?;

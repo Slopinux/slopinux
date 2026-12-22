@@ -268,7 +268,7 @@ fn check(o: &Options) -> core::result::Result<(), String> {
     let usage = match o.command {
         Command::KeyGenerate => "key generate FILE",
         Command::Create => "repo create DIR --name NAME --role-key ROLE=FILE.pub … --expires root=DATE --expires targets=DATE --signing-key FILE …",
-        Command::Publish => "repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub --expires targets=DATE --signing-key FILE …",
+        Command::Publish => "repo publish DIR FILE.slpkg|FILE.slrecipe … --root-sha256 HEX --publisher-key FILE.pub --expires targets=DATE --signing-key FILE …",
         Command::Sign => "repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]",
         Command::Rotate => "repo rotate-key DIR --root-sha256 HEX --role ROLE --old FILE.pub --new FILE.pub --expires root=DATE --signing-key FILE …",
         Command::Unpublish => "repo unpublish DIR NAME[@VERSION] … --root-sha256 HEX --reason TEXT [--all-versions] [--ignore-dependents] --expires targets=DATE --signing-key FILE …",
@@ -484,6 +484,7 @@ fn report_output(r: &Report) -> (Json, String) {
         ("root_version", Json::from_u64(r.root_version)),
         ("add_command", text(&add_command(r))),
         ("roles", Json::Array(r.status.iter().map(status_json).collect())),
+        ("recipes", Json::Array(r.recipes.iter().map(|t| t.to_json()).collect())),
         (
             "added",
             Json::Array(
@@ -533,6 +534,9 @@ fn report_output(r: &Report) -> (Json, String) {
     lines.extend(r.status.iter().map(status_line));
     for t in &r.added {
         lines.push(format!("added {} {} ({}) as {}", t.name, t.version, t.architecture.join(", "), t.url));
+    }
+    for t in &r.recipes {
+        lines.push(format!("added recipe {} {} ({}) as {}", t.name, t.version, t.architecture, t.path()));
     }
     for g in &r.unpublished {
         lines.push(format!(
@@ -655,12 +659,20 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             let seeds = seeds(&o.signing, repo.id)?;
             let refs: Vec<&Seed> = seeds.refs();
             let mut archives = Vec::new();
+            let mut recipes = Vec::new();
             for path in o.operands.iter().skip(1) {
                 let bytes = fs::read_external(path, package::MAX_PACKAGE, false).map_err(|e| match e {
                     Error::Io(n) => Error::Repo("io", format!("{}: {} (errno {})", path, fs::errno_text(n), n)),
                     Error::Invalid(m) => Error::Repo("invalid", format!("{}: {}", path, m)),
                     other => other,
                 })?;
+                if path.ends_with(".slrecipe") {
+                    recipes.push(publish_repo::recipe_for(bytes, &publishers).map_err(|e| match e {
+                        Error::Repo(code, m) => Error::Repo(code, format!("{}: {}", path, m)),
+                        other => other,
+                    })?);
+                    continue;
+                }
                 let entry = publish_repo::entry_for(&bytes, &publishers).map_err(|e| match e {
                     Error::Repo(code, m) => Error::Repo(code, format!("{}: {}", path, m)),
                     other => other,
@@ -679,7 +691,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
                 }
                 archives.push((entry, bytes));
             }
-            publish_repo::publish(&repo, &anchor, archives, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
+            publish_repo::publish_with_recipes(&repo, &anchor, archives, recipes, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
         }
         Command::Sign => {
             let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
@@ -729,7 +741,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
                 done.deleted.len()
             )];
             lines.extend(done.deleted.iter().map(|d| format!("deleted {}", d)));
-            lines.extend(done.left.iter().map(|d| format!("left alone (not a regular file): {}", d)));
+            lines.extend(done.left.iter().map(|d| format!("left alone (unsafe file or digest mismatch): {}", d)));
             if !done.removed.is_empty() {
                 lines.push(format!("removed leftovers of an interrupted run: {}", done.removed.join(", ")));
             }

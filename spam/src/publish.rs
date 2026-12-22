@@ -31,7 +31,7 @@ use crate::{
     fs::{Error, Result},
     json::{self, Json},
     package,
-    repo_metadata::{disjoint_architectures, hex, unhex, valid_description, valid_name, Document, Header, Key, MetaRef, Removed, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
+    repo_metadata::{disjoint_architectures, hex, unhex, valid_description, valid_name, Document, Header, Key, MetaRef, RecipeTarget, Removed, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
     repo_sign::{self, Envelope},
     repo_trust::Verified,
     version::Version,
@@ -621,7 +621,7 @@ pub fn rotated(base: &Root, role: Role, old: &Key, new: &Key) -> Result<Root> {
 /// not clash; a snapshot or timestamp references exactly the release's complete
 /// file or the base's; and every file already carries a valid signature of one
 /// of its thresholds (it was made by a key holder).
-pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut dyn FnMut(&Target) -> Result<()>) -> Result<()> {
+pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut dyn FnMut(Addition<'_>) -> Result<()>) -> Result<()> {
     let bad = |what: String| refuse("repository", format!("the pending release in pending/ is not one SPAM made from this repository: {}", what));
     release.exhausted(base)?;
     let plan = &release.plan;
@@ -683,6 +683,7 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
             }
             Role::Targets => {
                 let doc = Targets::parse(&envelope.document).map_err(|_| bad("its targets metadata is malformed".to_string()))?;
+                let recipes = base.map_or(&[][..], |b| b.targets.doc.recipes.as_slice());
                 let (current, unread, gone): (&[Target], &[crate::repo_metadata::Unread], &[Removed]) =
                     base.map_or((&[], &[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.unread, &b.targets.doc.removed));
                 if doc.unread != unread || doc.removed.get(..gone.len()) != Some(gone) {
@@ -693,7 +694,7 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
                 // plan with root is `rotate-key`, a renewal that includes root,
                 // or `create`, and keeps the targets content as it is (empty for
                 // `create`). A targets-only plan cannot be told apart this way.
-                if plan.roles.contains(&Role::Root) && (doc.packages != current || doc.removed != gone) {
+                if plan.roles.contains(&Role::Root) && (doc.packages != current || doc.removed != gone || doc.recipes != recipes) {
                     return Err(bad(
                         "its plan lists root (a key rotation or a renewal), but its targets metadata adds or removes entries, which only spam repo publish and unpublish do".to_string(),
                     ));
@@ -714,6 +715,18 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
                 if !recorded {
                     return Err(bad("its targets metadata removes entries without exactly one removal record each".to_string()));
                 }
+                if records.is_empty() {
+                    let new = doc.recipes.strip_prefix(recipes)
+                        .ok_or_else(|| bad("it changes existing recipe entries".to_string()))?;
+                    for recipe in new {
+                        if !paired(&doc, recipe) || recipe.keys.len() != 1 {
+                            return Err(bad("a new recipe lacks a matching binary or a unique publisher".to_string()));
+                        }
+                        check_added(Addition::Recipe(recipe))?;
+                    }
+                } else if !doc.recipes.iter().eq(recipes.iter().filter(|r| !removed_recipe(r, records))) {
+                    return Err(bad("its recipe removals do not match its binary removals".to_string()));
+                }
                 let earlier_kept: Vec<&Target> = doc.packages.iter().take(kept).collect();
                 for (i, entry) in added.iter().enumerate() {
                     let earlier = earlier_kept.iter().copied().chain(dropped.iter().copied()).chain(added.iter().take(i));
@@ -723,7 +736,7 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
                     if doc.removal(&entry.name, &entry.version).is_some() {
                         return Err(bad(format!("its new entry {} {} was removed from the repository", entry.name, entry.version)));
                     }
-                    check_added(entry)?;
+                    check_added(Addition::Package(entry))?;
                 }
             }
             Role::Snapshot | Role::Timestamp => {
@@ -747,20 +760,35 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
 /// read from the file itself, so a holder who signs or completes a pending
 /// release is shown them whichever command made it. Empty without a targets
 /// file in the release (or one that does not parse: `check_pending` refuses it).
-pub fn changes(release: &Release, base: Option<&Base>) -> (Vec<Target>, Vec<Removed>) {
+pub fn changes(release: &Release, base: Option<&Base>) -> (Vec<Target>, Vec<Removed>, Vec<RecipeTarget>) {
     let Some(doc) = release
         .files
         .get(&Role::Targets)
         .and_then(|bytes| Envelope::parse(bytes, Role::Targets).ok())
         .and_then(|e| Targets::parse(&e.document).ok())
     else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let (current, gone): (&[Target], &[Removed]) = base.map_or((&[], &[]), |b| (&b.targets.doc.packages, &b.targets.doc.removed));
     let (kept, _) = split_kept(current, &doc.packages);
     let added = doc.packages.get(kept..).unwrap_or_default().to_vec();
     let records = doc.removed.get(gone.len()..).unwrap_or_default().to_vec();
-    (added, records)
+    let old = base.map_or(0, |b| b.targets.doc.recipes.len());
+    let recipes = doc.recipes.get(old..).unwrap_or_default().to_vec();
+    (added, records, recipes)
+}
+
+pub enum Addition<'a> {
+    Package(&'a Target),
+    Recipe(&'a RecipeTarget),
+}
+
+pub fn paired(doc: &Targets, recipe: &RecipeTarget) -> bool {
+    doc.packages.iter().any(|p| p.name == recipe.name && p.version == recipe.version && p.usable_on(&recipe.architecture))
+}
+
+fn removed_recipe(recipe: &RecipeTarget, records: &[Removed]) -> bool {
+    records.iter().any(|record| record.covers(&recipe.name, &recipe.version))
 }
 
 /// How many leading entries of `new` are current entries kept in their order
@@ -930,5 +958,6 @@ pub fn unpublished(current: &Targets, operands: &[Unpublish], reason: &str, depe
     let mut doc = current.clone();
     doc.packages = current.packages.iter().zip(&gone).filter(|(_, g)| !**g).map(|(t, _)| t.clone()).collect();
     doc.removed.extend(records.iter().cloned());
+    doc.recipes.retain(|r| !removed_recipe(r, &records));
     Ok((doc, records))
 }

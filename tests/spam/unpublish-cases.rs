@@ -28,6 +28,7 @@ pub(super) fn run(c: &mut Checks) {
     pending_checks(c);
     clean(c);
     cosigning(c);
+    pending_recipes(c);
     root_plans(c);
     selection(c);
     clean_choice(c);
@@ -57,6 +58,7 @@ fn doc(packages: Vec<Target>, removed: Vec<Removed>) -> Targets {
     Targets {
         header: Header { repository: NAME.to_string(), version: 1, issued: T, expires: FAR },
         packages,
+        recipes: Vec::new(),
         unread: Vec::new(),
         removed,
     }
@@ -592,6 +594,72 @@ fn forge_pending(top: &spam::fs::Fd, edit: impl FnOnce(&mut Targets)) -> bool {
     pending.unlink("targets.json").is_ok() && pending.write_new_mode("targets.json", &forged, 0o644).is_ok()
 }
 
+/// #432: one targets key must not silently change existing recipe references.
+fn pending_recipes(c: &mut Checks) {
+    use super::repo_fixture::{seed, PUBLISHER};
+    use spam::repo_metadata::RecipeTarget;
+
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6];
+    keys.thresholds[3] = 2;
+    let now = T + 60;
+    let (top, path) = pf::scratch("pending-recipes").unwrap();
+    let dir = format!("{}/repo", path);
+    let anchor = populated(&dir, &keys, &[5, 6, 4, 3], now).unwrap();
+    let archives = top.dir("repo").unwrap().mkdir_mode("recipes", 0o755).unwrap();
+    let store = |name: &str, version: &str| {
+        let bytes = super::recipe_cases::signed_recipe(name, version, &seed(PUBLISHER));
+        let target = RecipeTarget {
+            name: name.to_string(), version: version.to_string(), architecture: "x86_64".to_string(),
+            length: bytes.len() as u64, sha256: package::sha256(&bytes), keys: vec![pf::key(PUBLISHER)],
+        };
+        archives.write_new_mode(target.path().trim_start_matches("recipes/"), &bytes, 0o644).unwrap();
+        target
+    };
+    let paired = vec![store("app", "1.0.0"), store("app", "2.0.0")];
+    let extra = store("libgreet", "1.0.0");
+    let finish = || pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now);
+    // A targets-only plan permits verified additions. Commit both before testing edits.
+    let start = || pf::sign(&dir, &anchor, &[Role::Targets], &[5], now);
+    let seeded = start().is_ok_and(|r| !r.committed)
+        && forge_pending(&top, |t| t.recipes = paired.clone())
+        && finish().is_ok_and(|r| r.committed)
+        && pf::targets(&dir, &anchor, now).is_some_and(|t| t.recipes == paired);
+    c.check(seeded, "pending recipes: two paired recipes committed with both targets keys");
+    if !seeded {
+        return;
+    }
+
+    let refuse = |c: &mut Checks, recipes: Vec<RecipeTarget>, reason: &str, what: &str| {
+        let replaced = forge_pending(&top, |t| t.recipes = recipes);
+        c.check(replaced && matches!(finish(), Err(Error::Repo("repository", m)) if m.contains(reason)), what);
+    };
+    c.check(start().is_ok_and(|r| !r.committed), "pending recipes: targets renewal awaits cosigning");
+    let mut altered = paired.clone();
+    altered[0].length += 1;
+    refuse(c, altered, "changes existing recipe entries", "pending recipes: refuse altered length on renewal");
+    refuse(c, paired[..1].to_vec(), "changes existing recipe entries", "pending recipes: refuse dropped recipe on renewal");
+    c.check(forge_pending(&top, |t| t.recipes = paired.clone()) && finish().is_ok_and(|r| r.committed),
+        "pending recipes: unchanged renewal commits");
+
+    let pending = pf::sign(&dir, &anchor, &[Role::Root, Role::Targets], &[0, 5], now);
+    c.check(pending.is_ok_and(|r| !r.committed), "pending recipes: root renewal awaits cosigning");
+    let mut added = paired.clone();
+    added.push(extra);
+    refuse(c, added, "plan lists root", "pending recipes: refuse paired addition on root renewal");
+    refuse(c, paired[..1].to_vec(), "plan lists root", "pending recipes: refuse dropped recipe on root renewal");
+    c.check(forge_pending(&top, |t| t.recipes = paired.clone()) && finish().is_ok_and(|r| r.committed),
+        "pending recipes: unchanged root renewal commits");
+
+    let pending = pf::unpublish(&dir, &anchor, &["app@1.0.0"], ("old", false), &[Role::Targets], &[5], now);
+    c.check(pending.is_ok_and(|r| !r.committed), "pending recipes: unpublish awaits cosigning");
+    refuse(c, paired.clone(), "recipe removals do not match", "pending recipes: refuse retaining withdrawn recipe");
+    refuse(c, Vec::new(), "recipe removals do not match", "pending recipes: refuse dropping unrelated version");
+    c.check(forge_pending(&top, |t| t.recipes = paired[1..].to_vec()) && finish().is_ok_and(|r| r.committed),
+        "pending recipes: removing only the withdrawn recipe commits");
+    pf::remove_tree(&top, "repo");
+}
+
 /// Review finding P2-1 (a): a holder who completes or co-signs a pending
 /// release is shown every entry it adds or removes, whichever command made it.
 fn cosigning(c: &mut Checks) {
@@ -654,6 +722,26 @@ fn cosigning(c: &mut Checks) {
     c.check(forged, "cosigning: an entry added to the renewal's targets file");
     let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
     c.check(done.as_ref().is_ok_and(|r| r.added.len() == 1 && r.added[0].name == "smuggled" && r.unpublished.is_empty()), "cosigning: holder B's repo sign names an entry added to a renewal");
+    pf::remove_tree(&top, "repo");
+    // A valid first signature cannot turn a renewal into a recipe-only release.
+    let Some((top, dir, anchor)) = setup("cosign-unpaired-recipe") else {
+        c.check(false, "cosigning: populated repository");
+        return;
+    };
+    let _ = pf::sign(&dir, &anchor, &[Role::Targets], &[5], now + 1);
+    let forged = forge_pending(&top, |t| {
+        t.recipes.push(spam::repo_metadata::RecipeTarget {
+            name: "unpaired".to_string(),
+            version: "1.0.0".to_string(),
+            architecture: "x86_64".to_string(),
+            length: 123,
+            sha256: [7; 32],
+            keys: vec![pf::key(5)],
+        });
+    });
+    let done = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 2);
+    c.check(forged && matches!(done, Err(Error::Repo("repository", ref msg)) if msg.contains("matching binary")),
+        "cosigning: reject unpaired recipe in pending targets before fetching it");
     pf::remove_tree(&top, "repo");
 }
 

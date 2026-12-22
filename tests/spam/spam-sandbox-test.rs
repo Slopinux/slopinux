@@ -199,6 +199,35 @@ fn mountinfo(c: &mut Checks) {
     let text = "1 0 0:1 / / rw - rootfs rootfs rw\n22 1 0:20 /home/u/b /alias rw - tmpfs t rw\n";
     c.check(mounts::find(text, 22).map(|m| m.root) == Some(String::from("/home/u/b")), "find a mount by id");
     c.check(mounts::find(text, 23).is_none(), "an absent id is not found");
+    let ns = "391 31 0:7 net:[4026532861] /run/docker/netns/57813cf6f8e2 rw shared:349 - nsfs nsfs rw";
+    let table = format!("{ns}\n{text}");
+    c.check(mounts::find(&table, 22).and_then(|m| mounts::filesystem_path(&m, "/alias/src"))
+        .as_deref() == Some("/home/u/b/src"), "an unrelated network namespace preserves bind resolution");
+    c.check(mounts::find(&format!("{text}{ns}\n"), 22) == mounts::find(text, 22),
+        "a trailing namespace mount preserves the requested mount");
+    c.check(mounts::find(&table, 391).is_none(), "a namespace handle is not a directory root");
+    c.check(mounts::parse_line(ns).is_none(), "a namespace handle cannot yield a path-backed Mount");
+    c.check(mounts::find(&format!("{text}392 31 0:7 mnt:[42] /x rw - nsfs nsfs rw"), 22).is_some(),
+        "an unrelated mount namespace is also accepted");
+    c.check(mounts::find(&table, 23).is_none(), "a namespace cannot supply a missing mount");
+    c.check(mounts::find(&format!("{table}391 1 0:21 / /x rw - tmpfs t rw\n"), 391).is_none(),
+        "a namespace sharing the requested id still refuses lookup");
+    c.check(mounts::find(&format!("{ns}\n22 1 0:20 relative /alias rw - tmpfs t rw"), 22).is_none(),
+        "a malformed requested root is refused alongside nsfs");
+    for bad in [
+        "net:[4026532861] /x rw - tmpfs t rw",
+        "net:[bad] /x rw - nsfs nsfs rw",
+        "net:[0] /x rw - nsfs nsfs rw",
+        "net:[+42] /x rw - nsfs nsfs rw",
+        "net:[4294967296] /x rw - nsfs nsfs rw",
+        "unknown:[42] /x rw - nsfs nsfs rw",
+        "net:[42] /x rw - nsfs  rw",
+        "net:[42] relative rw - nsfs nsfs rw",
+        "net:[42] /x rw - nsfs nsfs",
+    ] {
+        c.check(mounts::find(&format!("{text}391 31 0:7 {bad}\n"), 22).is_none(),
+            &format!("malformed unrelated mount refused: {bad}"));
+    }
     c.check(mounts::find(&format!("{}garbage\n", text), 22).is_none(), "one malformed line refuses the whole text");
     c.check(mounts::find(&format!("{}22 1 0:21 / /x rw - tmpfs t rw\n", text), 22).is_none(),
         "a duplicate mount id is refused");
@@ -739,7 +768,9 @@ fn real(c: &mut Checks, e: &Env) {
         "a connection fails with ENETUNREACH");
     c.check(run(e, "/bin/sandbox-probe", &["caps"], 60, false) == Ok(Outcome::Exited(0)), "no capabilities, no_new_privs");
     c.check(run(e, "/bin/sandbox-probe", &["mount"], 60, false) == Ok(Outcome::Exited(1)), "mount fails with EPERM");
-    c.check(run(e, "/bin/sandbox-probe", &["userns"], 60, false) == Ok(Outcome::Exited(28)), "no nested user namespace (ENOSPC)");
+    c.check(run(e, "/bin/sandbox-probe", &["seccomp"], 60, false) == Ok(Outcome::Exited(0)), "seccomp restrictions and fork/exec inheritance");
+    c.check(run(e, "/bin/sandbox-probe", &["namespace-limit"], 60, false) == Ok(Outcome::Exited(0)), "max_user_namespaces is zero inside");
+    c.check(run(e, "/bin/sandbox-probe", &["userns"], 60, false) == Ok(Outcome::Exited(1)), "no nested user namespace (EPERM)");
     c.check(run(e, "/bin/sandbox-probe", &["fds"], 60, true) == Ok(Outcome::Exited(0)), "no descriptor leaks in");
     c.check(run(e, "/bin/sandbox-probe", &["spin"], 2, false) == Ok(Outcome::TimedOut), "the time limit ends a spinning script");
     c.check(run(e, "/bin/slopsh", &["-c", "/bin/sandbox-probe daemon; exit 0"], 60, false) == Ok(Outcome::Exited(0)),

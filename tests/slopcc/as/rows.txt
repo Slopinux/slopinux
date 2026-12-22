@@ -2473,6 +2473,12 @@ ud2                                      | 0f 0b
 #= "int3" "" "" "cc" | x86
 int3                                     | cc
 
+#= "int" "" "3" "cc" | x86
+int $3                                   | cc
+
+#= "int" "" "u8" "cd" | x86
+int $0xff                                | cd ff
+
 #= "syscall" "" "" "0f 05" | x86
 syscall                                  | 0f 05
 

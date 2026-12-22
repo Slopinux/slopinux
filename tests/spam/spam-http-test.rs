@@ -348,7 +348,7 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
         for _ in 0..spec.copies.max(1) {
             let urls = spec.urls.clone();
             let limit_ms = spec.limit.unwrap_or(job_limit);
-            jobs.push(Job { urls, sink: fd, content: spec.content, resume: spec.resume, limit_ms });
+            jobs.push(Job { urls, redirect_origins: None, sink: fd, content: spec.content, resume: spec.resume, limit_ms });
         }
     }
     let outcome = download::run(&jobs, &options, &mut observer);

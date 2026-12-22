@@ -84,6 +84,7 @@ pub const COMMANDS: &[Command] = &[
     command("autoremove", STATE, PD, Nothing),
     command("list", STATE, &["--profile", "--explicit", "--dependencies"], Installed),
     command("info", STATE, P, Installed),
+    command("fetch-recipe", STATE, &["--output"], Nothing),
     command("files", STATE, P, Installed),
     command("owns", STATE, P, Nothing),
     command("verify", STATE, P, Installed),
@@ -131,10 +132,10 @@ pub const COMMANDS: &[Command] = &[
     command(
         "build",
         BUILD_STATE,
-        &["--sign-key", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
+        &["--sign-key", "--ca", "--output", "--option", "--no-cache", "--time-limit", "--install", "--profile"],
         Nothing,
     ),
-    command("package", PUBLISHER, &["--sign-key", "--output"], Nothing),
+    command("package", PUBLISHER, &["--sign-key", "--output", "--recipe"], Nothing),
     command("key generate", PUBLISHER, &[], Nothing),
     command("repo create", PUBLISHER, &["--name", "--role-key", "--threshold", "--expires", "--signing-key"], Nothing),
     command("repo publish", PUBLISHER, &["--root-sha256", "--publisher-key", "--expires", "--signing-key"], Nothing),
@@ -163,6 +164,9 @@ struct Line<'a> {
     /// `--install` (not as another option's value): `build` takes `--profile`
     /// only with it.
     install: bool,
+    source: bool,
+    binary: bool,
+    local: bool,
     root: Option<&'a str>,
     profile: Option<&'a str>,
 }
@@ -182,6 +186,11 @@ fn walk<'a>(words: &[&'a str]) -> Line<'a> {
             line.dashdash = true;
         } else if VALUE_OPTIONS.contains(&word) {
             line.value_of = Some(word);
+            line.local |= matches!(word, "--key" | "--with");
+        } else if word == "--build" {
+            line.source = true;
+        } else if word == "--binary" {
+            line.binary = true;
         } else if word == "--user" {
             line.user = true;
         } else if word == "--system" {
@@ -237,12 +246,20 @@ pub fn candidates(before: &[&str], current: &str, names: &dyn Fn(Names, &Scope) 
         Some(_) => Vec::new(),
         None if current.starts_with('-') && !line.dashdash => match (found, line.positional.is_empty()) {
             (_, true) => FIRST.iter().map(|s| s.to_string()).collect(),
+            (Some((c, _)), false) if c.words == "install" && line.source => {
+                ["--root", "--user", "--profile", "--json", "--verbose", "--sign-key", "--output",
+                 "--ca", "--option", "--time-limit", "--no-cache", "--with-optional"]
+                    .iter().map(|s| s.to_string()).collect()
+            }
             (Some((c, _)), false) => c
                 .common
                 .iter()
                 .chain(c.options)
                 // The parser refuses `build --profile` without `--install`.
                 .filter(|o| !(c.words == "build" && **o == "--profile" && !line.install))
+                .filter(|o| !(c.words == "install" && line.binary && matches!(**o, "--with" | "--key")))
+                .chain(["--binary", "--build"].iter().filter(|_| c.words == "install" && !line.binary && !line.local
+                    && !line.positional.get(1).is_some_and(|p| p.contains('/') || p.ends_with(".slpkg"))))
                 .map(|s| s.to_string())
                 .collect(),
             (None, false) => Vec::new(),

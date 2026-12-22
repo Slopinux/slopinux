@@ -187,6 +187,16 @@ int box_parse_owner(const char *text, uid_t *uid, gid_t *gid)
     return 0;
 }
 
+FILE *box_open_input(const char *path, int *close_it)
+{
+    if (strcmp(path, "-") == 0) {
+        *close_it = 0;
+        return stdin;
+    }
+    *close_it = 1;
+    return fopen(path, "rb");
+}
+
 char *box_path_join(const char *directory, const char *name)
 {
     size_t dir_len = strlen(directory);

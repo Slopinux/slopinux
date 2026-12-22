@@ -67,7 +67,7 @@ and honest about what works.
 | sloplibc | Syscall layer, memory, strings, stdio, malloc, env, errno, time, ctype, maths (exact basics; transcendental functions in three types, D-018) | Clearly marks implemented / partial / unsupported functions. No claim of POSIX/ISO C compliance without tests. |
 | slopinit | PID 1 | Mounts, env, service supervision, control socket, orphan reaping, signals, shutdown/reboot |
 | sloplog | Journal | `sloplogd` persistent checksummed files under `/var/log/slop/`, rotating with `keep_files`, plus the `sloplog` query client and credential-checked `/dev/log` (D-048) |
-| slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg. Narrow command subsets are recorded in D-022. |
+| slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg strings xxd hexdump base64 tee cut seq uniq. Narrow command subsets are recorded in D-022 and D-198. |
 | [slopsh](slopsh/README.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
 | [SPAM](spam/README.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
