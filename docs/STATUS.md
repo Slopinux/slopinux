@@ -1,6 +1,28 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Desktop icon review (#369, D-218).** `test_manager` samples the launcher
+colour for every catalogue entry. Breaking the four previously unchecked
+titles passed all 289 original checks and now fails four. Breaking all seven
+trips every new check. With the mappings restored, normal and UBSan host
+graphics suites passed 296 checks each, along with `decisions-check`.
+Full host and QEMU runs are left to CI.
+
+**SlopPad integration (#368, 2026-12-22).** Merged #360 at `588c0920`.
+SlopUI checks the app type before printing a requested line or number.
+Normal and UBSan host graphics passed 300 checks each, along with the
+directory fixtures, gfx-lab and `decisions-check`. Full suites left to CI.
+
+**SlopPad review (#368, D-213).** Ctrl+S repeats and unchanged saves
+preserve filenames. Failed writes and closes trigger cleanup. The footer
+reports exhausted names and oversized typing or paste. Five regression
+checks failed before the fixes. Normal and UBSan host graphics suites
+passed 287 checks each. QEMU graphics passed 225 checks including a
+1.4-second Ctrl+S hold, a subsequent edit and both UTF-8 copies.
+Full `make run-tests` passed. The first `make check` missed Slopsh's
+SIGTTIN notification in `test_interactive_job_control`; the unchanged
+standalone Slopsh suite passed all 183 tests on retry.
 
 **Alpine wallpaper (2026-12-19, D-215).** Render the sunset and three
 mountain ridges once into the retained desktop background. Graphics
@@ -19,6 +41,13 @@ file in the guest's temporary `/tmp`. No reopening or shutdown prompt.
 Normal and UBSan host graphics suites passed 280 checks each; ELF audits,
 analysis (36 C sources), decision and dependency checks passed.
 
+**SlopFiles review #360 (2026-12-22).** Up finds a surviving ancestor,
+search-only parents permit traversal and 65-cell paths report “Path too long”.
+All three failed before the fix. Both graphics host variants passed 274
+checks plus 10 directory checks each as a non-root user, including sorting,
+symlinks, preservation and truncation. `decisions-check` passed. Full host
+and guest suites left to CI by owner request.
+
 **SlopFiles (2026-12-19, D-212).** `slopgfx desktop files` browses
 directories and displays file types and regular-file sizes. The unprivileged
 client supports keyboard and pointer navigation, plus SlopUI path, selection,
@@ -27,12 +56,37 @@ traversal, 64-cell paths, up to 512 entries. Both graphics host variants
 passed 274 checks each, ELF audits and analysis (35 C sources) passed,
 as did decision and dependency checks.
 
+**Clipboard review #359 (2026-12-22).** Queued Ctrl+C survives focus
+changes and drains earlier edits before close within the existing deadline.
+Cut and paste still require focus. A paste in another window can precede
+the source commit (see the slopgfx README). Both regressions failed before
+the fix. After merging #357 at `3af16875`, its resize test failed because
+it expected raw Ctrl+V. It now checks the focused window's FIELD_PASTE
+payload and serial. `make -j1 slopgfx-test-run decisions-check` passed
+(280 checks, test ELF audit and three gfx-lab groups). Full suites and
+QEMU were not run locally for this revision.
+
 **Desktop clipboard (2026-12-19, D-211).** Copy, cut and paste a line
 between Text Fields windows with Ctrl+C/X/V. Copies survive source closure
 but not desktop teardown. Both host variants passed 267 checks each,
 ELF audits and analysis of 34 C sources passed. `run-tests` passed with
 208 graphics checks on KVM (81.45 s), including a fresh clipboard and
 pasting into another process after the source exits.
+
+**#357 Text Fields review (2026-12-22, D-210).** Resize preserves queued
+field keys and still drops pointer presses. Cross-app `get` reports denial.
+The resize and both diagnostic regressions failed before the fixes.
+`make -j1 slopgfx-test-run` passed 272 checks, the ELF audit and all three
+gfx-lab groups, including the #356 focus checks in the host suite.
+UBSan was interrupted by a server restart. Full suites and QEMU await CI.
+
+**#356 focus review (2026-12-21, D-209).** The focus outline uses the
+button text colour. Both Increment backgrounds failed the new host checks
+with the old white outline. Normal and UBSan graphics suites now pass
+255 checks each. QEMU verifies that a click on Pause clears Language
+focus and a scripted pause/resume clears Increment focus. Removing each
+clearing condition separately broke its corresponding test. `make run-tests`
+passed; the graphics suite passed 201 checks on both KVM and TCG.
 
 **SlopUI Text Fields (2026-12-19, D-210).** `slopgfx desktop fields`
 opens two editable lines with Polish input, selection, horizontal scrolling

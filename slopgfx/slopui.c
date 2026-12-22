@@ -172,6 +172,11 @@ int slopui_main(int argc, char **argv)
     }
     if (status == UI_DONE)
         status = exchange(op, arg, timeout, &m);
+    int browser = status == UI_DONE && (m.op == UI_FILES || m.op == UI_FILES_READ);
+    int note = status == UI_DONE && (m.op == UI_PAD || m.op == UI_PAD_READ);
+    int text = browser || note || (status == UI_DONE && (m.op == UI_FIELDS || m.op == UI_FIELDS_READ));
+    if (status == UI_DONE && get && (browser != files || note != pad || (row < 2) != text))
+        status = UI_DENIED;
     if (status != UI_DONE) {
         const char *why = status == UI_DISABLED ? "disabled" :
                           status == UI_STALE ? "stale" :
@@ -180,11 +185,9 @@ int slopui_main(int argc, char **argv)
         (void)fprintf(stderr, "slopui: %s\n", why);
         return 1;
     }
-    int browser = m.op == UI_FILES || m.op == UI_FILES_READ;
-    int note = m.op == UI_PAD || m.op == UI_PAD_READ;
-    if (note || browser || m.op == UI_FIELDS || m.op == UI_FIELDS_READ) {
+    if (text) {
         if (get) {
-            if (row == 2 || browser != files || note != pad || print_line(visible.line[row]))
+            if (print_line(visible.line[row]))
                 return 1;
         } else if (note) {
             if (printf("pad/main/line role=text generation=%u actions=%s\n"
@@ -205,8 +208,6 @@ int slopui_main(int argc, char **argv)
                     return 1;
         }
     } else if (get) {
-        if (row < 2)
-            return 1;
         if (button == COUNTER_ACTIONS) {
             if (printf("%u\n", m.y & COUNTER_VALUE) < 0)
                 return 1;
