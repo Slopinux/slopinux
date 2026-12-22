@@ -1,0 +1,23 @@
+section .text PROGBITS AX align=1 entsize=0 size=0
+section .data PROGBITS AW align=16 entsize=0 size=237
+  0000: 00 01 ff ff 80 ff ff ff ff 34 12 02 00 ff ff ff
+  0010: ff ff ff ff ff 00 00 00 80 07 00 00 00 ff ff ff
+  0020: ff ff ff ff ff ff ff ff ff ff ff ff 7f 00 00 00
+  0030: 00 00 00 00 80 06 00 00 00 00 00 00 00 00 00 00
+  0040: 00 00 01 00 00 ff ff ff ff ff ff ff ff 05 00 00
+  0050: 00 00 00 00 00 11 00 00 00 00 00 00 00 02 00 00
+  0060: 00 00 00 00 00 05 00 00 00 00 00 00 00 0f 00 00
+  0070: 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00
+  0080: 00 00 41 41 44 33 22 11 44 33 22 11 55 00 00 00
+  0090: 00 00 00 00 00 00 00 74 61 62 09 68 65 72 65 0a
+  00a0: 0d 08 0c 5c 22 41 00 00 7a 00 6e 6f 20 6e 75 6c
+  00b0: 74 77 6f 41 4a 7f 01 0a 48 65 6c 6c 6f 00 7f 80
+  00c0: 01 e5 8e 26 ff ff ff ff ff ff ff ff ff 01 00 3f
+  00d0: c0 00 7f 40 bf 7f c0 bb 78 00 00 00 00 00 00 00
+  00e0: 09 aa aa aa aa aa aa aa 09 55 55 55 0a
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 00 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+first global: 0

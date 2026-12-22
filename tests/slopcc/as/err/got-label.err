@@ -1,0 +1,5 @@
+FILE:4: error: _GLOBAL_OFFSET_TABLE_ cannot be defined (not supported)
+FILE:6: error: _GLOBAL_OFFSET_TABLE_ cannot be defined (not supported)
+FILE:7: error: _GLOBAL_OFFSET_TABLE_ cannot be defined (not supported)
+FILE:8: error: _GLOBAL_OFFSET_TABLE_ cannot be defined (not supported)
+FILE:9: error: _GLOBAL_OFFSET_TABLE_ cannot be .local (not supported)

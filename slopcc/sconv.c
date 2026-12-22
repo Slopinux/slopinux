@@ -37,10 +37,24 @@ struct node *new_conv(struct sema *s, struct node *e, struct type *to, int reaso
     return c;
 }
 
+static const struct node *selected_expr(const struct node *e)
+{
+    while (e->kind == N_GENERIC && e->c != NULL)
+        e = e->c;
+    return e;
+}
+
+const struct decl *selected_bitfield(const struct node *e)
+{
+    e = selected_expr(e);
+    return e->kind == N_MEMBER && e->decl != NULL && e->decl->bitfield ? e->decl : NULL;
+}
+
 /* The declaration an lvalue's storage comes from through '.' and '[]' of an array. */
 static const struct decl *base_object(const struct node *e)
 {
     for (;;) {
+        e = selected_expr(e);
         if (e->kind == N_IDENT)
             return e->decl;
         if (e->kind == N_MEMBER && e->op == P_DOT)
@@ -107,12 +121,10 @@ struct node *convert(struct sema *s, struct node *e, struct type *to, int reason
 /* The integer-promoted type of e, a bit-field's width considered (6.3.1.1p2). */
 struct type *ptype(struct sema *s, const struct node *e)
 {
-    const struct node *m = e;
+    const struct decl *field = selected_bitfield(e);
 
-    while (m->kind == N_GENERIC && m->c != NULL)
-        m = m->c;
-    if (m->kind == N_MEMBER && m->decl != NULL && m->decl->bitfield && is_integer(e->ety)) {
-        unsigned w = m->decl->bwidth;
+    if (field != NULL && is_integer(e->ety)) {
+        unsigned w = field->bwidth;
 
         if (w < 32 || int_kind(e->ety) == TY_INT || int_kind(e->ety) == TY_BOOL)
             return basic_type(s, TY_INT);

@@ -1,0 +1,15 @@
+# The starting package of slopcc (D-219): stage 2 of the ordinary build, the four tools
+# slopcc compiled itself. Nothing builds it inside SPAM's sandbox: `make slopcc-packages`
+# puts it together and `spam package` signs it.
+[package]
+name = "slopcc-bootstrap"
+version = "0.1.0"
+description = "The compiler that builds the slopcc package: slopcc, slopas, slopld and sloparc, compiled by slopcc"
+license = "MIT"
+maintainer = "The Slopinux contributors"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []

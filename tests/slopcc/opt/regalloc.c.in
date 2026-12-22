@@ -1,0 +1,39 @@
+/* Register allocation: the loop's values live in registers (no frame access in the
+ * loop), and the values that live across the call to clobber() (a, b) are in
+ * callee-saved registers, saved in the prologue and restored before leave; clobber()
+ * sets every caller-saved register the allocator uses (r8-r11) to -1. */
+//! golden: -O0
+//! golden: -O1
+//! asm sum -O1 lacks \(%rbp\)
+//! asm sum -O1 has ^\taddl\t%r[0-9]+d, %r[0-9]+d$
+//! asm across -O1 has ^\tmovq\t%rbx, -[0-9]+\(%rbp\)$
+//! asm across -O1 has ^\tmovq\t-[0-9]+\(%rbp\), %rbx$
+//! ir clobber -O1 lacks locations
+int sum(int n)
+{
+    int s = 0;
+    for (int i = 0; i < n; i++)
+        s += i;
+    return s;
+}
+
+int clobber(int x)
+{
+    __asm__ volatile("movq $-1, %%r8\n\tmovq $-1, %%r9\n\tmovq $-1, %%r10\n\tmovq $-1, %%r11"
+                     ::: "r8", "r9", "r10", "r11", "memory");
+    return x;
+}
+
+int across(int a)
+{
+    int b = a * 3;
+    int c = clobber(a);
+    return b + c + a;
+}
+
+int main(void)
+{
+    if (sum(10) != 45)
+        return 1;
+    return across(5) == 25 ? 0 : 2;
+}
