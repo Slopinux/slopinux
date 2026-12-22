@@ -233,10 +233,25 @@ one and mark the old one `Superseded by D-NNN`.
   address and a merge missing its credit. Rewriting shared history would
   change commit IDs and disrupt dependent branches.
 - **Choice** Check the Git trailer block on each commit reachable from the
-  PR head but absent from the base. This covers side branches and local merges.
-  GitHub’s temporary merge and commits already on the base are outside the range.
+  PR head but absent from both the base and `origin/main`. This covers side
+  branches and local merges. GitHub’s temporary merge, commits already on the
+  base and main's own commits merged into a stacked PR are outside the range.
+  The check fails if `origin/main` is not available.
   Run a separate read-only PR job. A push to main can include a GitHub-generated
   merge without agent metadata, so this check runs at review time.
+- **Merges** (2026-12-22, review of #442) GitHub's merge button leaves an
+  uncredited merge in a stacked PR's parent, which nobody may rewrite. A merge
+  with no co-author trailer passes only if it has two parents and its tree
+  equals the result of a conflict-free `git merge-tree --write-tree P1 P2`, so
+  it contains no work of its own. Git repeats the merge in an empty repository
+  that borrows the objects; local configuration and `.gitattributes` cannot
+  settle a conflict there. Conflicts, octopus merges, unrelated histories and
+  Git errors (`--write-tree` needs Git 2.38) all still require a credit. A
+  trailer that is present is always checked. Author, committer and message are
+  not evidence because anyone can set them.
+- **Remedy** A pushed commit that fails stays as it is. Put the work on a new
+  branch with credited commits and open a replacement PR, or the owner accepts
+  the failure explicitly on the PR.
 - **Alternatives** Checking only the tip misses earlier mistakes. Checking
   all ancestors would make unrelated changes fail for historic credits.
 - **Limits** Match the model names and addresses in AGENTS.md §6. This checks

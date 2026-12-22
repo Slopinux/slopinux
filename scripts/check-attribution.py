@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check the model credit on every commit introduced by a pull request."""
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 # Keep in sync with AGENTS.md. OpenCode has also been used to run DeepSeek.
 FAMILIES = {
@@ -13,6 +16,8 @@ FAMILIES = {
 }
 KEY = re.compile(r"^co-authored-by\s*:", re.I)
 CREDIT = re.compile(r"([^<>]+?)\s+<([^<>@\s]+)@([^<>@\s]+\.[^<>@\s]+)>")
+MAIN = "refs/remotes/origin/main"
+NO_TRAILER = "missing model trailer, see AGENTS.md section 6"
 
 
 def check(message):
@@ -27,6 +32,8 @@ def check(message):
     parsed = sum(bool(KEY.match(line)) for line in trailers.splitlines())
     if declared > parsed:
         return "malformed Co-Authored-By in final block"
+    if not parsed:
+        return NO_TRAILER
     models = set()
     for line in trailers.splitlines():
         if not KEY.match(line):
@@ -50,10 +57,40 @@ def check(message):
                 " or ".join(sorted(FAMILIES[family][1])))
         models.add((" ".join(name.lower().split()), domain.lower()))
     if not models:
-        return "missing model trailer, see AGENTS.md section 6"
+        return "missing model trailer, only other co-authors are credited"
     if len(models) > 1:
         return "conflicting model credits"
     return None
+
+
+def is_automatic_merge(sha, parents):
+    """Say whether a merge is exactly what Git makes of its two parents.
+
+    Such a commit holds no work of its own. Git repeats the merge in an empty
+    repository that borrows the objects, so that no local configuration, merge
+    driver or .gitattributes file can settle a conflict. Any error means no.
+    """
+    if len(parents) != 2:
+        return False
+    objects = subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", "--git-path", "objects"],
+        text=True).rstrip("\n")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
+    with tempfile.TemporaryDirectory() as scratch:
+        def git(*args):
+            return subprocess.run(
+                ["git", "--git-dir", scratch, "-c", "core.attributesFile=" + os.devnull, *args],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+        if git("init", "-q", "--bare", "--template=").returncode:
+            return False
+        Path(scratch, "objects/info/alternates").write_text(objects + "\n")
+        tree = git("rev-parse", "--verify", sha + "^{tree}")
+        # Exit status 1 is a conflict; a Git without --write-tree also fails.
+        merged = git("merge-tree", "--write-tree", "--no-messages", *parents)
+        return (tree.returncode == 0 and merged.returncode == 0
+                and merged.stdout == tree.stdout)
 
 
 def main(base, head):
@@ -66,14 +103,25 @@ def main(base, head):
             ["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
             text=True).strip()
 
-    span = commit(base) + ".." + commit(head)
-    commits = subprocess.check_output(["git", "rev-list", "--reverse", span],
-                                      text=True).splitlines()
+    base, head = commit(base), commit(head)
+    try:
+        merged = commit(MAIN)
+    except subprocess.CalledProcessError:
+        sys.exit("attribution: origin/main is not available, fetch it first")
+    # A stacked PR can bring in newer commits of main that its base lacks.
+    commits = subprocess.check_output(
+        ["git", "rev-list", "--reverse", "--parents", head, "--not", base, merged],
+        text=True).splitlines()
     failures = 0
-    for sha in commits:
+    for line in commits:
+        sha, *parents = line.split()
         message = subprocess.check_output(["git", "show", "-s", "--format=%B", sha],
                                           encoding="utf-8", errors="replace")
         problem = check(message)
+        if problem == NO_TRAILER and len(parents) > 1:
+            if is_automatic_merge(sha, parents):
+                continue
+            problem = "missing model trailer on a merge that is not Git's automatic result"
         if problem:
             # Keep untrusted commit text out of Actions workflow commands.
             print(f"attribution: {sha[:12]}: {problem}")

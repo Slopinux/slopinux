@@ -134,6 +134,11 @@ an ignored directory).
   or `google.com` for Gemini. For a new family, extend the table and tests in
   the same PR. Check locally with `python3 scripts/check-attribution.py origin/main HEAD`
   in a full checkout (D-226).
+  The one exception is a two-parent merge without any co-author trailer whose tree is
+  exactly Git's automatic merge of its parents, as GitHub's merge button makes; a merge
+  with a resolved conflict or any other change needs a credit. If a pushed commit fails
+  the check, do not rewrite it: put the work on a new branch with credited commits and
+  open a replacement PR, or ask the owner to accept the failure explicitly on the PR.
 - Do not work on a component another agent has claimed in STATUS.md. A claim with no related
   commits for 7 days may be taken over; note that in STATUS.md.
 - Never rewrite shared history: no force-push, no rebasing or amending commits already pushed.
