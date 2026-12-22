@@ -312,10 +312,12 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Tests
 
-- `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
+- `make slopgfx-test-run slopgfx-test-ubsan-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (188 checks, including the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (191 checks, including benchmark layers, pre-HELLO input, the taskbar
+  and menu, terminal, Bars, alternating scanouts, script grants, app selection,
+  128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centered PPM fixture's red/green/yellow pixels, a centered
@@ -323,7 +325,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, Bars, PTY interaction, dynamic launch, minimise and restore,
+  revocation across slot reuse, Bars, PTY interaction, dynamic launch, minimise and restore,
   both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff.
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.
