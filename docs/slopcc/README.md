@@ -7260,8 +7260,8 @@ The guest has QEMU's default 256 MiB of memory.
 
 ### Not done in 14n
 
-- Publishing: a key holder does it (326.b). `slopcc` 0.1.0, without `cc`, is in the live
-  `dev` repository ([LIVE-REPO.md](../spam/LIVE-REPO.md)); 0.1.1 is not published yet.
+- Publishing: a key holder does it (326.b). `slopcc` 0.1.0 and 0.1.1 are in the live
+  `dev` repository ([LIVE-REPO.md](../spam/LIVE-REPO.md)); `slopcc-bootstrap` is not.
 - `slopcc` does not link (`cc` does, §21), and recipes cannot find it by name (D-219, 322.a).
 
 ## 21. The command `cc`

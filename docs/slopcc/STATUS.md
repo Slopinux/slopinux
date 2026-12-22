@@ -56,5 +56,3 @@ Stage 8 #14a to #14n are merged ([README.md](README.md) §2, §7).
 1. Owner acceptance of 14k, 14l, 14m and 14n (D-150, D-151, D-152, D-219).
 2. Choices marked "awaiting the owners" in D-095, D-111, D-113, D-140, D-142 to D-145,
    D-149, D-150 and D-151.
-3. A key holder publishes `slopcc` 0.1.1, the first with `cc`; 0.1.0 is in the live `dev`
-   repository ([LIVE-REPO.md](../spam/LIVE-REPO.md)).

@@ -13,13 +13,63 @@ spam update
 spam install slophello
 ```
 
-Only the package key is in the tag-restricted GitHub `dev` environment.
-The server checks releases every five minutes and uses the pinned package
-public key to verify the archive. It checks the package name, tag version,
-architecture and dependencies before promoting a staged `dev` snapshot.
-Only `dev` targets, snapshot and timestamp signing keys are on the server.
-The root signing key stays with the owner. Never publish from an older local
-copy of `dev`; the server maintains the current signing state.
+## Contents of `dev`
+
+Checked with a `spam` client on 2026-12-22 (targets version 6). `core`, `extra` and
+`community` are empty.
+
+| Package | Archive SHA-256 | Publisher key |
+|---|---|---|
+| `slophello` 1.0.0 | `31d934339ef2741e2e44397450e35ff000fa3283cefdb6e09d9e287d31d0c5eb` | `090553d0…` |
+| `slophello` 1.0.1, also as a recipe | `caf0c837d362ab5a834ea546c57096a6815fc8c766df03972b6059c67aea6d56` | `090553d0…` |
+| `slopcc` 0.1.0, without `cc` | `b8a192107775677b9c24dca4f5f0a0ba7d5591b9d20b155c8b4e0272b4dbc7df` | `10938817…` |
+| `slopcc` 0.1.1, the first with `cc` | `2bcd47c6bdab241df30f297fa2e6825feceddeee3c5eafe61a1b857a41899e5d` | `3a9dc2f8…` |
+
+`slopcc` has no recipe there, and `slopcc-bootstrap`, which its recipe needs, is not
+published. A program built with `cc`:
+
+```sh
+spam install slopcc
+cc hello.c -o hello
+```
+
+## Keys and signatures
+
+All four channels work the same way:
+
+- `root` and `targets` each list two keys, one per owner, and need one signature. The
+  private keys stay with the owners. Agents hold no keys and publish nothing.
+- `snapshot` and `timestamp` have one key each, on the server. It signs them for a release
+  it has checked, and renews them by itself: 30 days for `snapshot`, 7 for `timestamp`.
+- Renewal does not extend `targets`. In `dev` it expires on 2027-12-22 unless an owner
+  signs again before then.
+- The fingerprint a client gives to `repo add` is that of root version 1 and stays valid:
+  clients follow the signed chain to the current root.
+
+## Publishing
+
+The tools are in [spam-tools](https://github.com/Slopinux/spam-tools), whose README has the
+commands. An owner:
+
+1. fetches and verifies the channel's current metadata into a new directory;
+2. signs the package with a package key (`spam package`), or checks one already signed;
+3. signs the new `targets` metadata with `admin.py publish`, which writes one JSON file and
+   uploads nothing;
+4. sends that file with `publisher.py send`.
+
+The server refuses a release that is not based on the channel's current metadata, so an old
+copy has to be fetched and signed again. Never reuse a published version number, including
+one that was withdrawn.
+
+`slophello` releases are built and signed with their package key by GitHub Actions in
+[their own repository](https://github.com/Slopinux/slophello). They reach `dev` only when
+an owner signs the `targets` metadata; the server no longer imports them by itself.
+
+For `slopcc`, `make slopcc-packages` writes the prepared trees to
+`build/slopcc-packages/packages/`. Run it on the commit to publish, with
+`make run-test-slopcc-package` passing, and give `slopcc` there to `spam package`. A package
+signed this way has the same files as one made by `spam build`, but is not marked as built
+locally (`[local-build]`, D-133).
 
 ## Historical `main` repository (retired)
 
@@ -143,37 +193,6 @@ tar -cf - "${files[@]}" | tar -C "$PUBLIC" -xf -
 cp repository.json "$PUBLIC/.repository.json.new"
 mv "$PUBLIC/.repository.json.new" "$PUBLIC/repository.json"
 ```
-
-## Publishing the slopcc packages (prepared, not done)
-
-The owners decided on 2026-12-19 that the packages of Stage 8 #14n go into this repository
-once their QEMU test passes (D-219, 326.b). Nothing has been signed or uploaded. A key
-holder does it; agents hold no keys.
-
-1. On the build host, from the commit to publish, with `make run-test-slopcc-package`
-   passing: `make slopcc-packages`. It writes three prepared trees to
-   `build/slopcc-packages/packages/`: `slopcc-bootstrap`, `slopcc` and `slophello`, each
-   0.1.0 for `x86_64`.
-2. Check them: `(cd build/slopcc-packages && sha256sum -c SHA256SUMS)`.
-3. Sign them (`OUT` is an empty directory):
-
-   ```sh
-   for name in slopcc-bootstrap slopcc slophello; do
-       spam package build/slopcc-packages/packages/$name \
-           --sign-key KEYS/packages --output OUT
-   done
-   ```
-
-   The same tree and key always give the same archive.
-4. Publish the three `OUT/*.slpkg` in the staging `REPO` with `spam repo publish` and
-   upload it, both as under "How this repository was made".
-5. Add the packages and their SHA-256 to the table under "Contents".
-
-These files are the ones the test requires `spam build` to make from source, byte for
-byte, but a package signed this way is not marked as built locally (`[local-build]`,
-D-133). `slophello` is the program already published as `hello`, built by slopcc instead
-of GCC. Whether to publish it too, and whether the packages should come from `spam build`
-instead, are open choices in D-219 (10 and 11).
 
 ## Updating and renewing
 
