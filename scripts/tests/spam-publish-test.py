@@ -374,7 +374,10 @@ def thresholds(p):
 def recipe_preservation(p):
     """Only an unchanged set of signed recipe references may pass repo sign."""
     suite = run_path(str(p.c["root"] / "scripts/tests/spam-repo-test.py"))["Suite"]
-    s = suite(dict(p.c, scratch=p.base))
+    # Suite resets scratch/repo; basics() keeps p.base/repo for later clients.
+    scratch = p.base / "recipe-preservation"
+    scratch.mkdir(mode=0o700)
+    s = suite(dict(p.c, scratch=scratch))
     directory = s.base / "recipes"
     archive = s.archive("paired")
     packages = [(archive, f"packages/{hashlib.sha256(archive.read_bytes()).hexdigest()}.slpkg")]
@@ -885,7 +888,9 @@ def test(c):
     keys(p)
     directory, digest, _ = basics(p)
     thresholds(p)
+    before = snapshot(directory)
     recipe_preservation(p)
+    assert snapshot(directory) == before, "recipe fixtures changed the publisher repository"
     criterion9(p)
     concurrency(p, directory, digest)
     lost_key(p)

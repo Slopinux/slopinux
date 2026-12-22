@@ -1,6 +1,11 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#429 publisher fixtures (2026-12-22).** Applied the #431 isolated scratch
+directory and repository snapshot regression at the base of the recipe stack.
+Both test scripts match the focused #431 run byte for byte and parse cleanly.
+Full runs are left to CI.
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
