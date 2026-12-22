@@ -503,6 +503,65 @@ def needed_by_name(s):
     assert s.value(state, "check")["ok"]
 
 
+def published_providers(s, upgrade):
+    """#330: backtrack on alpha's virtual dependency, not beta's real one."""
+    label = "cycleup" if upgrade else "cyclerm"
+    state = s.state(label)
+    old = archive(s, "alpha", "2.0.0", path="bin/alpha2")
+    one = archive(s, "alpha", dependency="virt", path="bin/alpha1")
+    if upgrade:
+        directory, digest = repository(s, label, [old])
+        add(s, state, label, directory, digest)
+        s.value(state, "install", "alpha")
+    else:
+        s.value(state, "install", old, "--key", s.c["key"])
+    for pkg in (archive(s, "charlie", provides="virt@1.0.0"),
+                archive(s, "beta", dependency="alpha@<3.0.0", provides="virt@1.0.0"),
+                one, archive(s, "delta", provides="alpha@1.0.0")):
+        s.value(state, "install", pkg, "--key", s.c["key"])
+    if upgrade:
+        release(s, directory, label, [one, old, archive(s, "alpha", "3.0.0")], 2)
+        s.value(state, "update")
+        command = ["upgrade", "alpha"]
+    else:
+        add(s, state, label, *repository(s, label, [one]))
+        command = ["remove", "alpha@2.0.0"]
+    assert s.value(state, "graph", "beta")["nodes"] == ["alpha@2.0.0", "beta@1.0.0"]
+    before = s.snapshot(state)
+    assert s.value(state, *command, "--dry-run")["would_change"]
+    assert s.snapshot(state) == before
+    assert s.value(state, *command)["changed"]
+    assert ("alpha", "2.0.0") not in s.names(state)
+    graph = s.value(state, "graph", "beta")
+    assert graph["nodes"] == ["alpha@1.0.0", "beta@1.0.0", "charlie@1.0.0"], graph
+    for alias in ("beta", "beta@1.0.0"):
+        files = state / "profiles/default/current/aliases" / alias / "bin"
+        assert sorted(p.name for p in files.iterdir()) == ["alpha1", "beta", "charlie"]
+    assert s.value(state, "check")["ok"]
+
+
+def needed_capability(s):
+    # The replacement has no dependencies, so its discovery does not visit
+    # vcap. A repository now claims that name. Just like explicit removal,
+    # upgrade must not drop a provider and silently switch to another one.
+    old = archive(s, "capone", provides="vcap@1.0.0")
+    other = archive(s, "captwo", provides="vcap@1.0.0")
+    user = archive(s, "capuser", dependency="vcap")
+    directory, digest = repository(s, "upcap", [old, other, user])
+    state = s.state("up-capability")
+    add(s, state, "upcap", directory, digest)
+    for name in ("capone", "captwo", "capuser"):
+        s.value(state, "install", name)
+    new = archive(s, "capone", "2.0.0")
+    release(s, directory, "upcap", [old, other, user, new, archive(s, "vcap")], 2)
+    s.value(state, "update")
+    assert s.error(state, "remove", "capone")["code"] == "dependency"
+    done = s.value(state, "upgrade", "capone")
+    assert [(k["name"], k["reason"]) for k in done["kept"]] == [("capone", "needed")], done
+    assert {("capone", "1.0.0"), ("capone", "2.0.0")} <= s.names(state)
+    assert s.value(state, "check")["ok"]
+
+
 def stuck_prerelease(s):
     """Review of D-134, P3-1: with a pre-release installed and an older release
     listed, no version is taken (choice (c)), and `outdated` never shows an
@@ -732,6 +791,9 @@ def test(s):
     hint(s)
     limits(s)
     needed_by_name(s)
+    needed_capability(s)
+    published_providers(s, False)
+    published_providers(s, True)
     stuck_prerelease(s)
     version_order(s)
     first_repository(s)

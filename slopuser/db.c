@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "aging.h"
 #include "db.h"
 #include "slopcrypto.h"
 
@@ -1483,7 +1484,7 @@ int db_set_shadow(const char *root, const char *name, const char *hash)
     const char *start;
     size_t field_length;
 
-    time_t now = time(NULL);
+    time_t now = aging_time();
     if (now < 0)
         return -1;
     long today = now / 86400;

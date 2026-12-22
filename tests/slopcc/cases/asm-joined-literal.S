@@ -1,6 +1,6 @@
 /* A literal with a prefix that macro replacement puts directly after a '$' is refused like
-   $L"x" written directly (D-214). White space around an empty argument or macro inside
-   another macro is not seen, so the last three are refused too; GCC writes "a $56". */
+   $L"x" written directly (D-214). For the cases with an intervening empty argument
+   or macro that separates the two, see asm-apart.S. */
 #define G(x) x
 #define N 56
 #define LS L"x"
@@ -18,6 +18,3 @@ $G(U"x")
 $G(U'a')
 $G(u8"x")
 $EMPTY(1)LS
-PAIR(a,)$N
-G(a EMPTY(1))$N
-G(a)LAST()

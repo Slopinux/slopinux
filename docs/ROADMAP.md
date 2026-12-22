@@ -865,7 +865,8 @@ are separate milestones.
 6. **Native compiler (R6 opt-in gate passed 2026-12-15, D-169):** built the
    static-Cranelift native `rustc` 1.100.1 with the built-in
    `x86_64-unknown-slopinux` target and the original `rust-port/rust-slopld.rs`
-   static linker from the checked source archive under `build/r6/`; packaged
+    static linker from the checked source archive (outputs under
+    `build/rust-native-toolchain/` since D-227); packaged
    it as the opt-in `rust` SPAM package with compressed target metadata,
    native self-contained objects and a distinct package audit. The clean QEMU
    guest installs and verifies the signed package as an ordinary user, compiles,

@@ -25,6 +25,8 @@ impl Pipe {
         Self { fd }
     }
 
+    pub(crate) fn raw_fd(&self) -> c_int { self.fd }
+
     pub(crate) fn into_raw(self) -> c_int {
         let fd = self.fd;
         core::mem::forget(self);

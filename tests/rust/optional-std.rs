@@ -1,4 +1,5 @@
 #![feature(restricted_std)]
+#![feature(io_error_input_output_error, io_error_too_many_open_files)]
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -19,6 +20,10 @@ unsafe extern "C" {
     fn slop_test_signal_storm_start() -> i32;
     fn slop_test_signal_storm_stop() -> i32;
     fn slop_test_std_fds_open() -> i32;
+    fn slop_test_fail_read();
+    fn slop_test_no_children() -> i32;
+    fn slop_test_spawns() -> i32;
+    fn close(fd: i32) -> i32;
 }
 
 static DROPS: AtomicUsize = AtomicUsize::new(0);
@@ -63,6 +68,8 @@ fn test_env_and_args() {
 }
 
 fn test_fs() {
+    fn portable<T: Send + Sync>() {}
+    portable::<fs::ReadDir>();
     let base = "/std-r5-fs";
     fs::create_dir_all(format!("{base}/sub")).unwrap();
     let path = format!("{base}/sub/file.txt");
@@ -138,7 +145,64 @@ fn test_fs() {
     assert!(!std::path::Path::new(base).exists());
 }
 
+fn test_port_regressions() {
+    let mut failures = Vec::new();
+    for (code, expected) in [(5, io::ErrorKind::InputOutputError),
+                             (7, io::ErrorKind::ArgumentListTooLong),
+                             (23, io::ErrorKind::TooManyOpenFiles),
+                             (24, io::ErrorKind::TooManyOpenFiles)] {
+        if io::Error::from_raw_os_error(code).kind() != expected {
+            failures.push(format!("errno {code}"));
+        }
+    }
+    let path = "/vectors";
+    let mut file = fs::File::create(path).unwrap();
+    let parts = vec![io::IoSlice::new(b"x"); 1025];
+    if file.write_vectored(&parts).ok() != Some(1024) || fs::read(path).unwrap() != vec![b'x'; 1024] {
+        failures.push("write_vectored".into());
+    }
+    drop(file);
+    fs::write(path, [b'y'; 1025]).unwrap();
+    let mut data = [0; 1025];
+    let mut parts: Vec<_> = data.chunks_mut(1).map(io::IoSliceMut::new).collect();
+    if fs::File::open(path).unwrap().read_vectored(&mut parts).ok() != Some(1024)
+        || data[..1024] != [b'y'; 1024] || data[1024] != 0 {
+        failures.push("read_vectored".into());
+    }
+    fs::remove_file(path).unwrap();
+
+    let before = unsafe { slop_test_spawns() };
+    let both = Command::new("/init").arg("bulk").output().unwrap();
+    assert!(both.status.success());
+    assert_eq!(both.stdout, vec![b'o'; 262144]);
+    assert_eq!(both.stderr, vec![b'e'; 262144]);
+    if unsafe { slop_test_spawns() } != before {
+        failures.push("output reader thread".into());
+    }
+    for mode in ["stdout", "stderr", "both"] {
+        let mut cmd = Command::new("/init");
+        cmd.arg("streams");
+        if mode == "stdout" { cmd.stderr(Stdio::null()); }
+        if mode == "stderr" { cmd.stdout(Stdio::null()); }
+        unsafe { slop_test_fail_read() };
+        assert_eq!(cmd.output().unwrap_err().raw_os_error(), Some(5));
+        if unsafe { slop_test_no_children() } != 1 {
+            failures.push(format!("unreaped {mode}"));
+        }
+    }
+    if !Command::new("/init").arg("close-after-start").status().unwrap().success()
+        || !fs::read("/redirect").unwrap().is_empty() {
+        failures.push("exec error pipe".into());
+    }
+    fs::remove_file("/redirect").unwrap();
+    if !failures.is_empty() {
+        eprintln!("Rust port failures: {failures:?}");
+        std::process::exit(1);
+    }
+}
+
 fn test_process() {
+    test_port_regressions();
     for len in [4095, 4200, 5000] {
         assert_eq!(Command::new("x".repeat(len)).spawn().unwrap_err().raw_os_error(), Some(36));
     }
@@ -257,6 +321,22 @@ fn test_network() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("bulk") {
+        for _ in 0..32 {
+            io::stderr().write_all(&[b'e'; 8192]).unwrap();
+            io::stdout().write_all(&[b'o'; 8192]).unwrap();
+        }
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("close-after-start") {
+        let file = fs::File::create("/redirect").unwrap();
+        // This helper owns its standard streams. Force pipe2 to return [0, 1].
+        for fd in 0..3 {
+            assert_eq!(unsafe { close(fd) }, 0);
+        }
+        assert_eq!(Command::new("/missing").stdout(file).spawn().unwrap_err().raw_os_error(), Some(2));
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("closed-fds") {
         assert_eq!(unsafe { slop_test_std_fds_open() }, 3,
                    "descriptors 0 to 2 must be reserved at startup");
