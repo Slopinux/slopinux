@@ -1844,6 +1844,27 @@ static void test_manager(void)
     click_at(&d, 12, 12);
     desktop_present(&d);
     check(d.menu && pixels[80*640+8] == 0x087f85, "Apps opens above the scene");
+    /* Sample one filled cell per 8x8 mask, in catalogue order. */
+    static const struct {
+        unsigned col, row;
+        uint32_t colour;
+    } samples[] = {
+        {3, 1, 0x76ebce}, /* Counter */
+        {2, 0, 0xf9a8d4}, /* Palette */
+        {6, 0, 0xc4b5fd}, /* Color Bars */
+        {1, 1, 0x93c5fd}, /* Slopsh */
+        {0, 0, 0xfda4af}, /* Text Fields */
+        {1, 0, 0xfcd373}, /* SlopFiles */
+        {1, 0, 0xbae6fd}, /* SlopPad */
+    };
+    _Static_assert(sizeof samples / sizeof samples[0] == APP_COUNT, "missing launcher sample");
+    for (unsigned i = 0; i < APP_COUNT; i++) {
+        unsigned x = 16 + 2*samples[i].col;
+        unsigned y = 84 + 40*i + 2*samples[i].row;
+        char label[64];
+        int n = snprintf(label, sizeof label, "launcher icon colour: %s", catalogue[i].title);
+        check(pixels[y*640+x] == samples[i].colour, n > 0 ? label : catalogue[i].title);
+    }
     check(pixels[11*640+150] == 0x76ebce && pixels[86*640+22] == 0x76ebce,
           "compact task and launcher share the Counter plus");
     check(pixels[284*640+18] == 0xfcd373 && pixels[324*640+18] == 0xbae6fd &&

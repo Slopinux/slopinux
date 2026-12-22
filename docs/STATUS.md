@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**Desktop icon review (#369, D-218).** `test_manager` samples the launcher
+colour for every catalogue entry. Breaking the four previously unchecked
+titles passed all 289 original checks and now fails four. Breaking all seven
+trips every new check. With the mappings restored, normal and UBSan host
+graphics suites passed 296 checks each, along with `decisions-check`.
+Full host and QEMU runs are left to CI.
+
 **SlopPad review (#368, D-213).** Ctrl+S repeats and unchanged saves
 preserve filenames. Failed writes and closes trigger cleanup. The footer
 reports exhausted names and oversized typing or paste. Five regression
@@ -5574,7 +5581,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #369 review: cover all launcher icons |
 
 
 ## Components
