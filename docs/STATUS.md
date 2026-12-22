@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#354 decoder coverage (2026-12-22).** Added a guard page after the
+fixture input and four cases for the stored block, dynamic code lengths,
+pixel cap and Paeth predictor. Both audited builds passed 88 fixtures,
+500 zlib comparisons and 500 short-buffer checks. Full suites left to CI.
+
 **Display G2e review #354 (2026-12-22, D-207).** PNG now ignores the
 unused high bytes of grayscale and RGB transparency keys and handles the
 reserved chunk-name bit under the unknown-chunk rules. Both acceptance
