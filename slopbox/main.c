@@ -149,6 +149,8 @@ static int run_command(const struct command *command, int argc, char **argv)
  * and collect its messages. Hold the number with a descriptor that refuses
  * writes, as a closed one does; "/" exists even before /dev is mounted.
  */
+static int stderr_guard = -1; /* held for the life of the process */
+
 static void reserve_stderr(void)
 {
     int fd;
@@ -158,9 +160,11 @@ static void reserve_stderr(void)
     fd = open("/", O_RDONLY | O_DIRECTORY);
     if (fd >= 0 && fd != 2) {
         /* Descriptors 0 and 1 stay closed if they were. */
-        (void)dup2(fd, 2);
+        stderr_guard = dup2(fd, 2);
         (void)close(fd);
+        return;
     }
+    stderr_guard = fd;
 }
 
 int main(int argc, char **argv)

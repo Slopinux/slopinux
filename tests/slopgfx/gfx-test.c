@@ -1860,9 +1860,11 @@ static int denied_get(struct automation *ui, int fd, char *id)
     pid_t child = fork();
     if (!child) {
         char *args[] = {"slopui", "get", id, NULL};
-        if (dup2(errors[1], 2) < 0 || dup2(fd, UI_FD) < 0)
-            _exit(2);
-        _exit(slopui_main(3, args));
+        int error = dup2(errors[1], 2), control = dup2(fd, UI_FD);
+        int status = error == 2 && control == UI_FD ? slopui_main(3, args) : 2;
+        (void)close(error);
+        (void)close(control);
+        _exit(status);
     }
     struct pollfd request = {ui->fd, POLLIN, 0};
     int status;
