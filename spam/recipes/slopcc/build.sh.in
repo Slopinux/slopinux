@@ -9,7 +9,7 @@ set -eu
 
 start=/deps/slopcc-bootstrap/bin
 obj=/build/obj
-cd /build/src/slopcc-0.1.0
+cd /build/src/slopcc-0.1.1
 mkdir -p "$obj/sloplibc/src" "$obj/sloplibc/arch/x86_64" "$obj/slopcc" \
     "$DESTDIR/bin" "$DESTDIR/lib" "$DESTDIR/include"
 

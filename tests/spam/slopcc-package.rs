@@ -114,7 +114,7 @@ fn copied_tools(c: &mut Checks) -> Result<(), String> {
     write_file(&format!("{}/build.sh", recipe), COPIED.as_bytes(), 0o644, USER)?;
     let r = build(c, "copied", &[]);
     expect(c, &r, 0, "build dependency: slopcc-bootstrap@0.1.0", "a recipe that copies the starting package's tools builds");
-    let archive = read_file("/home/guest/out/copied-0.1.0-x86_64.slpkg").unwrap_or_default();
+    let archive = read_file("/home/guest/out/copied-0.1.1-x86_64.slpkg").unwrap_or_default();
     let package = spam::package::inspect(&archive).map_err(|e| e.text())?;
     for tool in TOOLS {
         let path = format!("bin/{}", tool);
@@ -181,14 +181,14 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     // The three prepared trees are what `spam package` takes; the starting package, its
     // tools marked, and, for the comparison below, the content the two builds must have.
     let mut public = String::new();
-    for name in ["slopcc-bootstrap", "slopcc", "slophello"] {
+    for (name, version) in [("slopcc-bootstrap", "0.1.0"), ("slopcc", "0.1.1"), ("slophello", "0.1.0")] {
         let own = format!("{}/{}", HOME, name);
         copy_tree(&format!("{}/{}", PACKAGES, name), &own)?;
         if name == "slopcc-bootstrap" {
             mark_tools(&own)?;
         }
         let r = spam(Some(USER), &["package", &own, "--sign-key", KEY, "--output", "/home/guest/signed", "--json"]);
-        expect(c, &r, 0, &format!("{}-0.1.0-x86_64.slpkg", name), &format!("spam package signs the prepared tree of {}", name));
+        expect(c, &r, 0, &format!("{}-{}-x86_64.slpkg", name, version), &format!("spam package signs the prepared tree of {}", name));
         public = json_field(&r.out, "public_key").ok_or("public key")?;
     }
     write_file("/home/guest/packages.pub", format!("{}\n", public).as_bytes(), 0o644, USER)?;
@@ -208,14 +208,14 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     for what in ["libsloplibc.a", "slopcc", "slopas", "slopld", "sloparc", "cc"] {
         c.check(r.err.contains(&format!("built {}\n", what)), &format!("the sandbox built {}", what));
     }
-    publish(c, &digest, &["/home/guest/out/slopcc-0.1.0-x86_64.slpkg"], "the built slopcc is published in the same repository");
+    publish(c, &digest, &["/home/guest/out/slopcc-0.1.1-x86_64.slpkg"], "the built slopcc is published in the same repository");
     expect(c, &spam(Some(USER), &["update"]), 0, "", "the repository's new metadata is fetched");
 
     // A C program of Slopinux with that package, installed and run.
     let r = build(c, "slophello", &["--install"]);
-    expect(c, &r, 0, "build dependency: slopcc@0.1.0 from repository main at /deps/slopcc", "slophello builds with the slopcc package");
+    expect(c, &r, 0, "build dependency: slopcc@0.1.1 from repository main at /deps/slopcc", "slophello builds with the slopcc package");
     c.check(!r.out.contains("slopcc-bootstrap"), "the second build does not see the starting package");
-    let slopcc = stored("/home/guest/out/slopcc-0.1.0-x86_64.slpkg");
+    let slopcc = stored("/home/guest/out/slopcc-0.1.1-x86_64.slpkg");
     let prepared = format!("{}/slopcc/payload", PACKAGES);
     same(c, &slopcc, &prepared, &REQUIRED, "slopcc");
     same(c, &stored("/home/guest/out/slophello-0.1.0-x86_64.slpkg"), &format!("{}/slophello/payload", PACKAGES), &["bin/slophello"], "slophello");

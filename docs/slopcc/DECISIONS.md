@@ -3928,7 +3928,8 @@ request had taken that number.
   4. **It refuses to write over an input**, and with `-c` to write two objects to one name.
      `slopld` cannot see that the output is a `.c` file of the same command.
   5. **`slopcc-bootstrap` does not get it** (D-219 choice 4: the four tools only). The
-     `slopcc` package does, and keeps version 0.1.0, which is not published yet.
+     `slopcc` package does, as version 0.1.1: 0.1.0 is in the live `dev` repository without
+     `cc`, and one version must not name two packages.
   6. **Stages 2 and 3 build it**, because the package test compares the package with
      stage 2. The tools that make a stage are still four.
 - **Limits:** no `-l`, `-L`, shared libraries or other compilers' options: a build script
