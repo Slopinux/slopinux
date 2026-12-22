@@ -12,6 +12,8 @@
 //! ir twice -O1 has store\.4 relaxed (.*\n)*.*store\.4 relaxed (.*\n)*.*load\.4s relaxed (.*\n)*.*load\.4s relaxed
 //! asm assign -O1 has xchgl\t%eax, shared\(%rip\)\n(.*\n)*.*xchgl\t%eax, shared\(%rip\)
 //! asm assign -O1 lacks movl\t[^\n]*, shared
+//! asm store_wide -O1 has movabsq\t\$20015998343868, %r\w+\n\tmovq\t%r\w+, \(%r\w+\)
+//! asm store_wide -O1 lacks movl\t
 int plain;
 _Atomic int shared;
 int wide[2] = { 10, 20 };
@@ -64,6 +66,13 @@ void assign(int v)
     shared = 7;
 }
 
+/* A 64-bit store of a constant that does not fit in 32 bits is one 8-byte store: the
+ * constant is loaded with movabsq and stored with movq, never as two movl. */
+void store_wide(long *p)
+{
+    __atomic_store_n(p, 0x123456789abcL, __ATOMIC_RELEASE);
+}
+
 /* more values live across a compare-exchange than registers: some are in frame homes */
 long pressure(long *p, long a, long b, long c, long d, long e)
 {
@@ -98,5 +107,8 @@ int main(void)
     l = 12;
     if (pressure(&l, 2, 3, 4, 5, 6) != 0 || l != 38)
         return 7;
+    store_wide(&l);
+    if (l != 0x123456789abcL)
+        return 8;
     return 0;
 }

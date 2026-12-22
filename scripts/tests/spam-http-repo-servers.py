@@ -249,7 +249,10 @@ def messages(v):
     # An expired root after the walk's 404 for the next root version.
     sample = "repository update failed: exp (127.0.0.1:40469: root metadata has expired)"
     assert not v["httpfixture"].answered_status(sample, 404)
+    assert v["httpfixture"].answered_status(sample + " HTTP 404", 404)
     assert v["httpfixture"].answered_status(sample + " server answered HTTP status 404", 404)
+    expired_path = "repository update failed: exp (http://127.0.0.1:8080/404/repo: root metadata has expired)"
+    assert not v["httpfixture"].answered_status(expired_path, 404)
     d = v["fresh_dir"]("expiring")
     expires = s.now() + 8
     anchor = s.publish(d, "exp", roots=[s.root(expires=expires)], packages=tool())["1"]

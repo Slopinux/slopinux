@@ -123,6 +123,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-099 | Rust 1.96.0 is a minimum, with matching Clippy (amends D-065) | project (this file) |
 | D-100 | Bind network images to the selected kernel and support built-in drivers | project (this file) |
 | D-101 | Slopsh prompt configuration: data, not a startup script | [slopsh](slopsh/DECISIONS.md) |
+| D-102 | Apply and review the owner-supplied Stage 7 security patch | project (this file) |
+| D-103 | Restrict the runtime tmpfs from the owner's second security patch | project (this file) |
 | D-110 | Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification | [slopcrypto](slopcrypto/DECISIONS.md) |
 | D-111 | slopcc's parser and syntax tree (Stage 8 #14b) | [slopcc](slopcc/DECISIONS.md) |
 | D-112 | SPAM's isolated build sandbox (Stage 8 #11 part 1) | [spam](spam/DECISIONS.md) |
@@ -201,14 +203,24 @@ one and mark the old one `Superseded by D-NNN`.
 | D-185 | Local application compatibility lab | [slopgfx](slopgfx/DECISIONS.md) |
 | D-186 | Windowed Slopsh over a private PTY | [slopgfx](slopgfx/DECISIONS.md) |
 | D-187 | slopnet DHCP removes lease state and restores the configured resolver | [slopnet](slopnet/DECISIONS.md) |
+| D-188 | Narrow the Stage 7 stale-console claim to defense in depth | project (this file) |
 | D-189 | CI runs the suites in parallel with make -j (amends D-085) | project (this file) |
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-194 | Per-account policy for non-root passwd reauthentication | [slopuser](slopuser/DECISIONS.md) |
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
+| D-196 | Protect the passwd database transaction from caller signals | [slopuser](slopuser/DECISIONS.md) |
+| D-197 | `spam remove` and `upgrade` still-needed use install's claimed-name rule | [spam](spam/DECISIONS.md) |
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
+| D-220 | Assembly macro separation across empty arguments | [slopcc](slopcc/DECISIONS.md) |
+| D-222 | Password renewal before shell access | [slopuser](slopuser/DECISIONS.md) |
+| D-223 | Separate trusted and untrusted journal retention rings | [sloplog](sloplog/DECISIONS.md) |
+| D-224 | Symlink-safe cp targets and descriptor-anchored rm recursion | [slopbox](slopbox/DECISIONS.md) |
+| D-225 | Non-blocking readiness peer processing in PID 1 | [slopinit](slopinit/DECISIONS.md) |
+| D-227 | Optional Rust process capture, linker limits and package inputs (#286) | project (this file) |
 
 ---
 
@@ -1570,6 +1582,77 @@ one and mark the old one `Superseded by D-NNN`.
   fingerprinting; no hashing library or cache data enters the guest. Tests replace
   direct/transitive modules and both metadata files at their old timestamps.
 
+## D-102 — Apply and review the owner-supplied Stage 7 security patch
+
+- **Date:** 2026-12-07
+- **Scope:** the owner requested application and review of
+  `slopinux-stage7-security.patch`. This is a bounded hardening change, not the
+  start or acceptance of the entire deferred Stage 7 milestone.
+- **Choice:** login checks the account expiry day and the configured password
+  inactivity deadline after password verification. A clock error refuses login.
+  The existing parser bounds each shadow day field at 2147483647, so the sum of
+  three fields fits the supported x86_64 `long`. This does not implement a forced
+  password-change conversation or a complete password-aging policy.
+- **Choice:** sloplog renders message controls and non-ASCII bytes as `\xHH`,
+  doubles literal backslashes and indents embedded newlines. Tabs remain literal.
+  The journal retains the original bytes. Human-readable output therefore changes
+  for Unicode, backslashes and multiline messages; the stored/query-protocol
+  payload does not change.
+- **Choice:** interactive service children explicitly call the original Slopinux
+  `vhangup` syscall wrapper before reopening the console, while ignoring SIGHUP
+  for that operation, then restore its disposition before exec. Any reported
+  setup failure ends the child before a user shell starts.
+- **Review qualification:** a guest-only probe forks an unprivileged descendant
+  which ignores SIGHUP, calls setsid and retains its console descriptors across
+  logout. On this host's kernel, both the original and patched supervisor revoke
+  them: write returns EIO and read returns EOF. Thus this review does not reproduce
+  the pre-patch console leak asserted in the patch comment, and cannot attribute
+  its prevention in that scenario to the new vhangup call. The console change is
+  retained as explicit hardening, with no demonstrated regression in the tested
+  path. A different reproducer is needed to substantiate that vulnerability claim.
+- **Evidence:** the isolated before/after images do reproduce expired-account
+  admission and raw terminal controls/unindented forged journal lines before the
+  patch, and their refusal/escaping afterwards (`build/stage7-review.log`, images
+  and serial captures under `build/stage7-review/`). The new permanent journal
+  regression fails two assertions with the original client and passes all 59
+  checks with the patched client, with both ordinary and UBSan daemons. Full
+  host/QEMU results are recorded in STATUS.md. No dependency was added.
+- **Update (D-188):** the console review was extended to the session/tty
+  lifecycle, surviving background/detached descendants and open/reopen failure
+  paths; the vulnerability assertion in the comment was narrowed to explicit
+  defense in depth. See D-188.
+
+## D-103 — Restrict the runtime tmpfs from the owner's second security patch
+
+- **Integration (2026-12-18):** main already sets and tests mode 0755. This PR adds
+  the 10% capacity limit and the guest capacity and unprivileged-create checks.
+  The before/after comparison below is against the original patch base.
+
+- **Date:** 2026-12-07
+- **Problem:** the earlier guest penetration probe observed `/run` mounted mode
+  1777, allowing uid 1000 to create an 8 MiB file and reserve names there. Creating
+  the underlying mount-point directory as 0755 does not set the tmpfs root mode.
+- **Choice:** apply the additional change in the cumulative
+  `slopinux-stage7-security-2.patch`: pass mount data through `mount_one` and mount
+  `/run` with `mode=0755,size=10%`. Other mounts continue to receive NULL data.
+  The first patch's changes were verified already present and were not applied
+  twice. `/tmp` retains its existing shared writable behavior.
+- **Consequences:** ordinary users cannot create entries directly in `/run`.
+  Services needing writable runtime directories must receive suitable separately
+  owned subdirectories. The size limit bounds tmpfs file capacity; it is not a
+  complete per-user memory quota or protection against filling `/tmp`. Existing
+  mount-failure handling still logs failures and continues; this change adds no
+  fail-closed boot policy. Journal retention and its flooding finding are unchanged.
+- **Regression evidence:** three permanent checks fail against the previous
+  supervisor, then pass after application: root:root mode 0755, actual tmpfs
+  capacity at 10% of guest RAM (statfs against MemTotal, one-page rounding
+  tolerance), and EACCES on an exclusive create attempted by the existing
+  unprivileged service. The capacity test reads statistics instead of filling the
+  filesystem. These tests run only in QEMU. Logs:
+  `build/stage7-patch2-before.log`, `build/stage7-patch2-after.log`; full suite and
+  follow-up penetration-probe results are recorded in STATUS.md. No dependency
+  was added.
+
 ## D-122 — Decisions split into project-wide and per-component files
 
 - **Date:** 2026-12-08 · **Status:** accepted (owner), implemented. Amends D-004.
@@ -1769,6 +1852,11 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-169 — Static Cranelift native Rust compiler, original rust-slopld linker and opt-in package (R6)
 
+- **Update (2026-12-21):** D-227 records the new build directory, bootstrap
+  key, archive member inventory and linker limits. The package audit detects
+  accidental foreign inputs. It cannot authenticate an object deliberately
+  made to match a permitted member's name, metadata and symbols.
+
 - **Owner review (2026-12-16):** D-141 reserves `bin/slopld` for the
   C toolchain. Install the distinct Rust linker as `bin/rust-slopld` and
   select it in the native target so SPAM can install both. The historical
@@ -1797,7 +1885,7 @@ one and mark the old one `Superseded by D-NNN`.
   (Rust Project dual licence MIT OR Apache-2.0; individual vendored crates
   keep the licence files recorded in the archive, notably Cranelift 0.135.0
   under Apache-2.0 WITH LLVM-exception). The archive is extracted only under
-  `build/r6/src` by `rust-port/compiler.py`, never placed in the repository;
+  `build/rust-native-toolchain/src` by `rust-port/compiler.py`, never placed in the repository;
   no crates.io dependency was added. The original `rust-port/rust-slopld.rs`,
   `rust-port/platform.c`, sloplibc startup objects and `libsloplibc.a` are
   Slopinux source. The acceptance package is signed with a deterministic
@@ -1866,6 +1954,35 @@ one and mark the old one `Superseded by D-NNN`.
   memory size. Base build, audit and `make check`/`run-tests` do not
   reference this package.
 
+## D-227 — Optional Rust process capture, linker limits and package inputs (#286)
+
+- **Date:** 2026-12-21 · **Status:** implemented. Amends D-168 and D-169.
+- **Problem:** a reader thread could fail to start or leave a child unreaped on
+  a read error. The linker silently accepted inputs it could not represent.
+  The bootstrap cache survived host compiler changes, and the base audit
+  reserved the common directory name `r6` while the package audit accepted
+  foreign ELF objects in valid `.rlib` files.
+- **Processes:** `Command::output` uses `poll` when capturing two streams.
+  A single read per ready descriptor avoids starving the other pipe. Close
+  readers before waiting and report the capture error after the wait. Keep
+  the close-on-exec error writer above fd 2 before `fork`.
+- **Linker:** refuse W+X, REL/CREL relocation sections and common/weak
+  conflicts until their semantics are supported. Honor verbatim archive names
+  and both rustc strip modes. Refuse non-regular destinations, including
+  symlinks, immediately before rename. As with other build outputs, the
+  caller must control the destination directory: another writer could race
+  the metadata check.
+- **Build:** reserve `rust-native-toolchain` below `BUILD`, keeping the old
+  source archive location as the default. Keep rejecting old R6 toolchain
+  inputs (ARCHITECTURE §4.1). Include `rustc -vV` in both the source cache
+  and the copied host sysroot so that they change together.
+- **Package:** verify GNU archive names including long names, Rust metadata,
+  the crate-specific codegen unit names in `lib.rmeta-link`, the Rust compiler
+  marker and matching assembly units. Only `compiler_builtins` may also carry
+  the recorded 31 native helpers. Require each once with its expected global
+  definition. These checks complement the pinned source digest and link maps;
+  they do not prove the provenance of individual object bytes.
+
 ## D-189 — CI runs the suites in parallel with make -j (amends D-085)
 
 - **Date:** 2026-12-17 · **Status:** implemented (owner request). Amends D-085; the
@@ -1904,3 +2021,86 @@ one and mark the old one `Superseded by D-NNN`.
   options PASS in 105 s, no guest above 25 % of its deadline. `console-image-test`
   fails its three new cases with the old harnesses and passes all 9 with the new ones.
   Not run locally: the root job (D-087); the pull request's CI run covers it.
+## D-188 — Narrow the Stage 7 stale-console claim to defense in depth
+
+- **Date:** 2026-12-17 · **Status:** implemented (#117); amends D-102's console
+  review qualification.
+- **Problem:** the D-102 source comment claimed that a process left by an earlier
+  login (a background job ignoring SIGHUP or one that called `setsid`) keeps a
+  usable console descriptor across logout, so without the added `vhangup` it
+  could read the next user's credentials or draw a fake login prompt. The only
+  review evidence was one guest probe on kernel 7.3.7-zen1-1-zen, where both the
+  original and the patched supervisor returned EIO on write and EOF on read. #117
+  asked for the exact session/tty lifecycle, normal logout, abnormal termination,
+  surviving background/detached processes and terminal open/reopen failure
+  behaviour before keeping or narrowing that claim.
+- **Demonstrated in QEMU (kernel 7.3.7-zen1-1-zen):** the capture and login path
+  is one session leader PID (`getty` execs `login`, which execs the shell) with no
+  process change. On the login image, `/dev/ttyS0` and `/dev/console` are 0600
+  root:root (`/dev/tty` is 0666). A uid 1000 login session (`alice`) started an
+  ignored-SIGHUP/TTIN/TTOU background job in the same session and a forked
+  descendant that called `setsid`; both kept inherited descriptors 0–2 plus an
+  extra `/dev/tty` descriptor opened while the session was live. After a normal
+  `logout` (session leader exit 0) **and** after `SIGKILL` to the session leader,
+  on the patched supervisor **and** on a temporary pre-D-102 supervisor built
+  from `d932249e^`:
+  - every old descriptor was no longer a tty, nonblocking read returned EOF (0),
+    and write returned EIO (-1, errno 5); the detached descendant had its own
+    session, while the background job stayed in the old session;
+  - unprivileged reopen attempts on `/dev/ttyS0` and `/dev/console` returned
+    EACCES (13), and `/dev/tty` returned ENXIO (6);
+  - a new login session acquired a controlling terminal (`isatty(0)=1`,
+    `tcgetattr` succeeds, `tcgetpgrp(0)` equals its process group) and `/dev/tty`
+    opens; PID 1's console logging continued after the new getty's `vhangup`
+    (for example the reaped-orphan record from the probe).
+  Thus the tested ordinary logout and fatal-signal paths already hang up the tty
+  in the kernel before the next session's `vhangup`; the patch did not change
+  their outcome. The failed reproduction is not proof that no other path exists.
+- **Integration with D-124 (2026-12-18):** both opens use the same selector.
+  A named tty is always reopened by that name, never redirected to the active
+  console. Unnamed units retain the active-console fallback. D-170 already
+  implements the account checks; keep the shared rule. Further aging policy
+  remains tracked in #116.
+- **Terminal open/reopen failure behaviour (source review and temporary
+  instrumented QEMU images under `build/`, not committed):** in
+  `child_exec_interactive`, a failed initial open, `sigaction`, `vhangup`, reopen
+  or SIGHUP restore calls `child_fail` and exits the child 127 before `dup2`/exec
+  (fail closed). Injecting an initial-open EACCES and a post-`vhangup` reopen EIO
+  each produced `slopinit: getty: open/reopen the console failed: errno N` on the
+  inherited console descriptor, parent status 32512 and `restarting in 0 ms`;
+  getty retried rapidly (~392 and ~335 attempts in 2 s) with no prompt and no
+  kernel panic, while PID 1's `/dev/console` log descriptor still worked after
+  the successful `vhangup`. With the helper forced to `/dev/console` for both
+  opens (the sysfs-active fallback), `setsid` + open `/dev/console` leaves no
+  controlling terminal (`tty_nr=0`, `/dev/tty` ENXIO), `vhangup()` returned 0 as
+  a no-op on this kernel, and the login prompt still appeared, without a
+  controlling terminal, under both supervisors. Failure of `vhangup` itself
+  (for example missing capability or kernel support) follows the same source
+  fail-closed path; it was not separately injected.
+- **Choice:** keep the explicit `vhangup`/reopen as **defense in depth**, not as
+  a demonstrated fix for a pre-patch leak. The source comment now states that
+  Linux's session-leader exit already hangs up the tty in the tested logout and
+  SIGKILL paths, that the call keeps the hangup local to the supervisor for other
+  configurations or lifetime paths, and that setup failures fail closed. Retain
+  a permanent compatibility test in `run-test-login`/`run-test-login-ubsan`: it
+  starts the same-session and detached descendants before alice's first logout,
+  triggers them after the next alice login and after killing that replacement
+  session leader with SIGKILL, and checks revoked descriptors, refused reopens,
+  the new session's controlling terminal and PID 1's post-vhangup log. The test
+  passes all 89 checks with both the patched and pre-D-102 supervisor on kernel
+  7.3.7-zen1-1-zen, so it is compatibility evidence, not a failed-before/passed-
+  after exploit regression.
+- **Assumptions and limits:** results cover QEMU's serial console `ttyS0` on
+  kernel 7.3.7-zen1-1-zen, normal exit and SIGKILL of a single-threaded session
+  leader, and an unprivileged login user whose device nodes are 0600 root:root.
+  Other fatal signals use the same kernel exit path but were not run separately.
+  A privileged (root) descendant can reopen `/dev/ttyS0` by path; root is outside
+  the credential boundary, and this review did not establish a root-reopen leak.
+  Other console drivers/VT configurations, kernels with different hangup
+  behaviour, multithreaded session leaders and future interactive-unit
+  configurations remain assumptions outside the demonstrated set.
+- **Evidence:** permanent test `login-console-test.py` PASS 89 checks with
+  KVM/kernel 7.3.7-zen1-1-zen (pre-D-102 image also 89); `make run-tests` PASS
+  all 22 QEMU suites with no kernel panic; targeted logs and temporary
+  failure-injection images remain under ignored `build/`; full check results are
+  recorded in STATUS.md. No dependency was added.

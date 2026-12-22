@@ -9,6 +9,3 @@ tests/slopcc/cases/asm-joined-literal.S:17: error: '$' in an identifier is not s
 tests/slopcc/cases/asm-joined-literal.S:18: error: '$' in an identifier is not supported
 tests/slopcc/cases/asm-joined-literal.S:19: error: '$' in an identifier is not supported
 tests/slopcc/cases/asm-joined-literal.S:20: error: '$' in an identifier is not supported
-tests/slopcc/cases/asm-joined-literal.S:21: error: '$' in an identifier is not supported
-tests/slopcc/cases/asm-joined-literal.S:22: error: '$' in an identifier is not supported
-tests/slopcc/cases/asm-joined-literal.S:23: error: '$' in an identifier is not supported

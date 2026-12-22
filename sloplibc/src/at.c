@@ -20,7 +20,7 @@ static long at_result(long ret)
 int openat(int dirfd, const char *path, int flags, ...)
 {
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list ap;
         va_start(ap, flags);
         mode = va_arg(ap, mode_t);
@@ -46,6 +46,11 @@ ssize_t fgetxattr(int fd, const char *name, void *value, size_t size)
 int unlinkat(int dirfd, const char *path, int flags)
 {
     return (int)at_result(slop_syscall3(SLOP_SYS_unlinkat, dirfd, (long)path, flags));
+}
+int linkat(int oldfd, const char *oldpath, int newfd, const char *newpath, int flags)
+{
+    return (int)at_result(slop_syscall5(SLOP_SYS_linkat, oldfd, (long)oldpath,
+                                       newfd, (long)newpath, flags));
 }
 int renameat(int oldfd, const char *oldpath, int newfd, const char *newpath)
 {

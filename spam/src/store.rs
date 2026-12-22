@@ -488,7 +488,7 @@ impl Store {
         db.packages.iter().map(|p| self.metadata(p)).collect()
     }
     pub fn graph(&self, db: &Database) -> Result<resolver::Graph> {
-        resolver::graph(&self.packages(db)?)
+        resolver::graph_strict(&self.packages(db)?, &db.strict)
     }
     pub fn audit_record(&self, record: &Record) -> Result<()> {
         audit_object(&self.objects, &self.path, self.policy(), record)

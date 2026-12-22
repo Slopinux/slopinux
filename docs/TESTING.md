@@ -5,6 +5,27 @@ when the tests for that state have actually been run and passed, and the result 
 in `docs/STATUS.md`. Test results are never invented, edited or summarised more favourably
 than the real output.
 
+The D-102 security regressions include an expired account with a correct password
+in both console-login suites. `sloplog-test` also verifies that hostile controls,
+literal backslashes, UTF-8 bytes and embedded newlines remain intact in the stored
+record but are escaped/indented in the client output. Its two rendering assertions
+fail against the original client. D-188 adds the permanent console-session
+compatibility test to `login-console-test.py`: in alice's session it starts a
+same-session background job and a detached `setsid` descendant that ignore SIGHUP
+and keep their inherited descriptors plus an extra `/dev/tty` descriptor; after
+normal logout and after SIGKILL of a replacement session leader it checks from the
+new session that the old descriptors are revoked (EOF/EIO), unprivileged console
+reopens are refused, the new session has a working controlling terminal and PID 1
+still logs on the console after the new getty's `vhangup`. The test passes with
+both the patched and pre-D-102 supervisor on kernel 7.3.7-zen1-1-zen, so it is
+compatibility/defense-in-depth evidence, not a failed-before/passed-after exploit
+regression. `slopinit/supervise.c` documents the same qualification in the
+`vhangup` comment; D-188 reviews initial-open, reopen and fallback failure paths.
+
+The D-103 QEMU regressions check `/run` ownership/mode, statfs capacity against
+10% of the guest's MemTotal, and an EACCES result from an unprivileged service's
+exclusive file creation attempt. The mode test is already on main; the new cap is checked separately. Capacity is checked without allocating enough data to fill the guest.
+
 ## Test categories
 
 | Category | What | Where it runs | Required from |
@@ -133,6 +154,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   the table: with a stand-in for `timeout` that only records its limit, every run of every
   tag must get the tag's limit, with `RUN_TIMEOUT=77` 77 s, the log must name it, and
   `RUN_TIMEOUT` values that are not positive integers must be refused.
+  `make libc-test-parallel` runs two real suites in the same build directory.
+  FIFOs hold the second between the two writes of its expected output while
+  the first compares its own file. The stdin paths must differ too. The first
+  suite uses a repository-relative binary path to cover relative `BUILD`
+  overrides when the runner enters a scratch directory.
   `libc-test.sh` also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
@@ -385,6 +411,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   tools end with one zero byte more than stage 2's, so a recipe that copies them fails;
   one that does is built too and must be told apart. 49 checks. It has no
   default-build twin (`NO_TWIN` in `run-test-images-test.py`).
+- `make slopcc-packages-test` (part of `make check`; issue #402,
+  `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
+  `scripts/make-slopcc-packages.py`, requires `--verify` to accept it, plants 12 defects
+  (missing and changed payloads/headers/recipes, an unexpected path, wrong
+  executable/data/directory modes, missing or tampered `SHA256SUMS` entries and a
+  missing `SHA256SUMS`), requires verification to fail naming the path and to pass after
+  restoration, and runs `make slopcc-packages` on synthetic trees with the stamp rule
+  suppressed for missing and changed payloads, an unexpected path and a wrong mode. 34
+  checks.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
@@ -430,7 +465,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   really applies (before the fix the staged files were discarded and `repair` reported
   a change that was never applied); one that fails after staging
   (`SLOPUSER_TEST_FAIL_SYNC=staged`) changes nothing and leaves nothing; and the usage
-  text explains exit status 143. Report in `build/reports/slopuser-*.txt` (#3).
+  text explains exit status 143. It also checks that a successful `slopuser passwd`
+  resets the target's `/etc/.slopuser.attempts` record and that malformed attempt
+  state refuses the change untouched (D-194). A refused shadow edit and
+  SIGKILL at `staged:shadow` must preserve both shadow and the attempt file.
+  Report in
+  `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
   fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
@@ -439,6 +479,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  The shared attempt-policy section (D-194) covers the cooldown
+  schedule, failed/parallel pending-lock serialization with fork and poll, success
+  reset, the 15-minute expiry boundary, future-timestamp liveness, stale temporary
+  cleanup and malformed/mode/symlink/hard-link/oversize/lock tampering.
   The check itself is tested on small crafted files: clean (status 0), with hooks (1),
   missing or unreadable (2), names that start with `-` and contain a space, and a file
   named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
@@ -456,23 +500,42 @@ never end up in a runtime image, and the ELF audit enforces that.
   change with stdout, stderr or both closed that must not write into the lock file
   (D-059), and a missing user or uid reported as "does not exist", not as an `errno`
   text (D-075); that no prompt holds the lock, the lock wait limit, the stored hash
-  re-checked under the lock, the two-second delay after a wrong old password (measured
-  against a right one), stale-temporary-file removal and SIGTERM deferral, and a
-  `passwd` stopped while it holds the lock (`SLOPUSER_TEST_STOP_AT=staged:shadow`):
-  another change gives up after the lock wait and writes nothing, the caller kills it
-  and the next change removes its staged file, or continues it and the change
-  completes (D-083). The shadow-ownership check needs a group other than the test
-  user's primary one: a supplementary group, or root; without one the suite fails and
-  says so, and `make check-env` (the first step of `make check`) already fails for such
-  a user and says how to add a group. CI's test user has the supplementary group
-  `slopextra` for this (D-083).
+  re-checked under the lock, another edit commits while a changed-hash or attempt-reset
+  diagnostic is blocked on a full stderr pipe, the two-second delay after a wrong old password (measured
+  against a right one), stale-temporary-file removal and SIGTERM deferral, and the
+  test-only stops of scratch `passwd` at each transaction stage (issue #119, D-083): at
+  the first prompt (no lock, another edit succeeds, SIGCONT completes, SIGKILL leaves
+  the hash and no temp), at `SLOPUSER_TEST_STOP_AT=staged:shadow` (lock held, another
+  change times out and writes nothing, the staged file is 0600 and holds no plaintext
+  password, SIGKILL leaves the old hash and staged file for the next edit to remove,
+  SIGCONT completes), and at `SLOPUSER_TEST_STOP_AT=renamed:shadow` (new hash active,
+  no temp, another change times out, SIGKILL keeps the new hash, SIGCONT completes).
+  D-194 checks ignored terminal signals while stopped just after charging,
+  a root reset of another account after resume, and charge retention after
+  SIGKILL following verification. Killing root `passwd` at `staged:shadow`
+  must preserve both the old hash and the account's cooldown.
+  Six parallel wrong attempts are bounded to
+  one recorded failure after a seeded count of four. Only this burst freezes
+  policy time (`SLOPUSER_TEST_ATTEMPT_TIME` in the passwd test build) and
+  allows one `PASSWD_TEST_STEP_LIMIT` for the pending lock: a slopcc hash can
+  outlast the 30 s cooldown. Real-time cases cover cooldown refusal of a correct
+  password with unchanged state, the 30 s/60 s expiry boundaries, success reset,
+  15-minute reset, root reset, and symlink/malformed/mode/hard-link/oversize/lock
+  tampering with unchanged shadow and state. The shadow-ownership check needs a group
+  other than the test user's primary one: a supplementary group, or root; without one
+  the suite fails and says so, and `make check-env` (the first step of `make check`)
+  already fails for such a user and says how to add a group. CI's test user has the
+  supplementary group `slopextra` for this (D-083).
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
-- `make slopbox-test-ubsan` (part of `make check`) — the 248-check Slopbox host suite
+- `make slopbox-test-ubsan` (part of `make check`) — the Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
-  dispatcher uses `argv[0]`. `make run-test-slopbox-find-race` (part of `make run-tests`)
+  dispatcher uses `argv[0]`. Both builds copy 8 KiB under a 1 KiB file-size limit
+  with SIGXFSZ ignored, checking that `cp -p` reports the write error, leaves
+  no new destination and keeps an existing destination's inode (#435).
+  `make run-test-slopbox-find-race` (part of `make run-tests`)
   boots `scripts/tests/slopbox-find-race-test.sh`'s initramfs with
   `slopbox-find-race-test` as PID 1 and `slopbox` at `/bin/slopbox`; it also runs the
   issue #134 swapped-directory race in the guest.
@@ -782,7 +845,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   with slopcc in every line and every differing program is in the fuzzer's table of
   known GCC `-O2` disagreements (empty since 2026-12-19), the unit passes and they are
   printed; any other disagreement fails it (D-143 choice 12). A self-test (`tests/slopcc/codegen_fuzz_selftest.py`, run first)
-  checks that rule with scripted results.
+  checks that rule with scripted results, and that a timed-out generated program fails
+  its unit with the three-value result and a `FAIL` line naming the programs and seed
+  (issue #383).
 - `make slopcc-float-consts` (part of `make check`; Stage 8 #14e, D-143,
   docs/slopcc/README.md §13) — slopcc's exact floating constant expressions against
   GCC's. `tests/slopcc/float_consts.py` generates 100 translation units (`FLOAT_UNITS`,
@@ -913,6 +978,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `.S`): the honest ones must pass, every
   attempt to beat the check (among them each of PR #212's review) must fail with the
   message meant for it, and each test checks the attempt really ran.
+  `slopcc_libc_target_test.py` (in the same target's recipe, issue #389) runs the real
+  `make slopcc-libc` target against a stand-in build with current stamps: a missing
+  `libsloplibc.a` and a changed `bin/libc-test` must fail, and restoring them must let
+  the target succeed and leave a tree `slopcc-build.py verify` accepts.
   `slopcc-libc-test` runs `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming
   the two slopcc-built programs (every run the GCC builds get).
   `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
@@ -965,6 +1034,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   copied to the UBSan twin of their object: listed passes, another section kind or size
   fails); `slopcc-libc-repro` requires
   the programs of `build/slop/bin` to be exactly the Makefile's `SLOPB_ALL_PROGRAMS`.
+  It also checks `slopcc-packages` across default → `SLOPB_OPT=-O1` → default
+  without cleaning. Each `slophello` must match one built with the packaged
+  tools, headers, start object and library using the recipe's options.
+  The package-order test runs with `-B` appended to `PYTHON` to exercise the
+  ELF audit with a multi-word interpreter command.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
@@ -993,7 +1067,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   for a suite the table does not name). 14k's four UBSan suites, whose deadlines are in the
   same table, are compared the same way with
   the GCC UBSan suites (`run-test-login-ubsan-slopcc`: like `run-test-login-ubsan`), and
-  the test needs all eleven slopcc suites.
+  the test needs all eleven slopcc suites. Since #403 it also requires each of the two
+  suites of `spam-build-selftest` (`run-test-spam-build` and `run-test-slopcc-package`)
+  to boot its own image variable and require its own final banner, and fails if either
+  is swapped between the two targets.
 - `make slopcc-components-test` (a CI job of its own, not part of `make check`: about 16
   minutes one at a time in the emulated dev container; Stage 8 #14j, owners' decision of
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
@@ -1010,6 +1087,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
   `test_eval_and_dot_nesting_with_a_small_stack` and
   `test_nesting_limits_with_a_small_stack` (a 1 MiB stack, D-149 open question A).
+  The suite refuses `SLOPSH_LEFT_OUT` for any other test, on any other build (the GCC
+  build, its UBSan suites and the `-O1` slopcc build) or when it would leave no test to
+  run; `make slopsh-left-out-test` (in `make check`) checks this (#393).
   **On the `-O1` build** (Stage 8 #14l, owners' decision of 2026-12-19, D-151 choice 28) the
   job's last step, `make slopcc-slopsh-opt-test`, runs `slopsh-test-slopcc` and
   `slopsh-test-ubsan-slopcc` with no test left out (`build/slop-O1`, `build/slop-O1-run`,
@@ -1050,6 +1130,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   stand-in for `python3` starts late on purpose and the one for `sleep` waits for it: the
   first version counted the polls of a loop that waits for a stand-in to start when there
   were more than 50, which happened only on CI's loaded runners.
+- `make component-selectors-test` (part of `make check`; issue #392) — checks the
+  build/archive selectors of `journal-fuzz-test.sh`, `slopcrypto-test.sh` and
+  `slopuser-auth-test.sh` in an isolated fake build tree, with stand-ins for the test
+  programs, `objdump` and `nm`: whitespace-only `JOURNAL_FUZZ_BINS`,
+  `SLOPCRYPTO_TEST_BINS`, `SLOPCRYPTO_TEST_ARCHIVES` and `SLOPUSER_AUTH_TEST_BUILDS`
+  values each fail with the variable's "at least one" diagnostic and run no entries for
+  that selector; unset selectors run their defaults and the explicit slopcc subsets run
+  exactly the named entries. All eight whitespace cases passed before the fix (each
+  skipped its selected loop); 17 checks now pass.
 - `make slopcc-components-ubsan-test` (not part of `make check`; part of the CI job
   `make slopcc-components-test` since 2026-12-20; about 21 minutes one at a time in the
   emulated dev container; Stage 8 #14k, D-150 choice 16) — the UBSan host suites run
@@ -1116,9 +1205,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   by the case), `ir`/`asm` directives on the IR dump and assembly of single functions, golden
   IR dumps before and after each transformation, the negative cases (volatile,
   address-taken, live across calls, `__asm__`, variadic, x87, `__int128`, bit-fields,
-  14k's traps), atomic and thread-local objects, traps and file-scope `__asm__`, 1,800
+  14k's traps), atomic and thread-local objects, traps and file-scope `__asm__`, 1,820
   generated atomic accesses of every width, order and kind of object, what `-O1` may not
-  touch in every case program (`tests/slopcc/optkeep.py`), the options, a table of 6,535 integer expressions folded at `-O1` and
+  touch in every case program (`tests/slopcc/optkeep.py`, whose assembly comparison has
+  its own 21-case self-test), the options, a table of 6,535 integer expressions folded at `-O1` and
   compared with `-O0`, and floating expressions that must and must not fold
   (`RUNNER=qemu-x86_64` runs the case programs on hosts that cannot run them).
   `slopcc-codegen-fuzz-opt`: 10,000 generated programs built at `-O0` and `-O1`, which
@@ -1129,7 +1219,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`scripts/count-insns.sh` with the plugin `scripts/qemu-insn-count.c`) on a probe of
   known count, status passthrough, errors and determinism, and a bound on the work of
   liveness (a 2,000-block backward jump chain: `-O1` under 4 times `-O0`'s
-  instructions). `slopcc-opt-gain`
+  instructions); a wrapper emulator (`QEMU_USER`) runs every counted phase of the test
+  and of `opt_gain.py`'s compile and assemble runs, and is not passed to the guest.
+  `slopcc-opt-gain`
   (`tests/slopcc/opt_gain.py`): criterion 12.6 on the two stage-2 builds of
   `make slopcc-stage2`; fails if the `-O1` build does not execute at least 2 times
   fewer instructions on the workload or its slopcc `.text` is not at least 25% smaller,
@@ -1151,9 +1243,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/slopcc-build.py compare` on each level: every file byte for byte (link maps
   after each tree's own path), the same recorded commands, stage 3's tools the links
   to stage 2's. `slopcc-selfhost-compare-test` (`tests/slopcc/selfhost_compare_test.py`)
-  plants 20 differences in copies of the `-O0` trees (each tool, archive, `start.o`,
+  plants 25 differences in copies of the `-O0` trees (each tool, archive, `start.o`,
   object and assembly of slopcc and of sloplibc, map, extra and missing files, changed,
-  dropped and swapped commands, the wrong tools, a tree changed after its build) and requires each to fail and to pass
+  dropped and swapped commands, paired empty and truncated records, whitespace-only
+  commands alone or after another command in both records, a missing record,
+  the wrong tools, a tree changed after its build) and requires each to fail and to pass
   once removed. `slopcc-libc-stage2` remakes the build of `build/slop` with stage
   2's tools (`SLOPB_TOOLS`) in `build/slop-by-stage2` and requires it to equal stage
   1's (with `SLOPB_OPT=-O1`, both at `-O1`). `slopcc-stage-ir`, a part of it, compares
@@ -1201,7 +1295,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   with a diagnostic (the permissions case requires a non-root runner).
 - `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
   Rust cases, check 7 and rejection of inputs under `build/rust-port/` and
-  `build/r6/` (ARCHITECTURE.md §4.1).
+  `build/rust-native-toolchain/`, including the distinction between old R6
+  inputs and ordinary `build/r6/obj` files (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
   case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
@@ -1661,12 +1756,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make httpfixture-test` (part of `make check`) — unit tests of
   `answered_status()` in `tests/spam/httpfixture.py`, which the SPAM HTTP suites use to
   tell whether an error message reports an HTTP status ("server answered 404", "the
-  server answered HTTP status 404"). Messages also carry addresses, so a port or
-  another number that contains the code (`127.0.0.1:40487`, `.../404/...`) must not
-  count, nor must a longer code (4040). It also scans every Python test under
-  `scripts/tests/` and `tests/` and fails on a bare substring test of a registered
-  HTTP status code (`"404" in message`, `"404" not in message`); counts such as `"256"`
-  are not status codes and pass.
+  server answered HTTP status 404", stale short "HTTP 404"). Messages also carry
+  addresses, so a port or another number that contains the code (`127.0.0.1:40487`,
+  `.../404/...`) must not count, nor must a longer code (4040). It also scans every
+  Python test under `scripts/tests/` and `tests/` and fails on a bare substring test of
+  a registered HTTP status code (`"404" in message`, `"404" not in message`); counts
+  such as `"256"` are not status codes and pass.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
@@ -1894,12 +1989,46 @@ never end up in a runtime image, and the ELF audit enforces that.
   wrong-old-password refusals, a password change, logout back to the login prompt,
   old/new password verification, root login, `/etc/shadow` read as root (every hash,
   the fixtures and the one `passwd` just wrote, carries `$pbkdf2-sha256$600000$`; the
-  shipped count, D-045), a wrong old password refused only after at least 1.8 s and,
+  shipped count, D-045), a wrong old password refused only after at least 1.8 s and
+  not echoed, the new password not echoed, and,
   after alice's `passwd`, `/etc/shadow` root:root, mode 0600, one link, with no
   temporary file or intent record left in `/etc` (D-083), the `login` failure records
-  in `sloplog`, and a clean poweroff (D-048). The report records the accelerator, the
-  deadlines and the time of each PBKDF2 step (D-081), and the requested and booted
-  image; the first check is that they are the same file (46 checks).
+  in `sloplog`, and a clean poweroff (D-048). D-194 adds checks through the real
+  `login`/`passwd` binaries: `/etc/.slopuser.attempts` root:root 0600 single-link with
+  no temporary file and no leftover records, six parallel login failures with no state,
+  successful login despite expired, malformed, symlinked and non-root-owned state,
+  and no mutation by login. The report records the
+  accelerator, the deadlines and the time of each PBKDF2 step (D-081), and the
+  requested and booted image; the first check is that they are the same file. Since D-188 it also
+  checks surviving same-session and detached `setsid` descendants after normal
+  logout and SIGKILL, refused unprivileged console reopens, the new session's
+  controlling terminal and PID 1 console logs after `vhangup`.
+- `make run-test-passwd-lock` (part of `run-tests`) — boots the test-only
+  `passwd-lock-initramfs.cpio` (the console-login image plus `slopuser` and the audited
+  `passwd-lock-probe` test helper, two QEMU CPUs) and drives
+  `scripts/tests/passwd-lock-console-test.py`. The probe runs the unmodified
+  production `/bin/passwd` (asserted mode 4755, root:root) as alice, uses the
+  caller's permission to SIGSTOP it at the prompt, then root to freeze it while
+  holding the pending verification lock, locked, staged and renamed. After dropping
+  to alice the probe must receive EPERM for SIGSTOP at all four protected stages.
+  After verification resumes root must be able to reset another password.
+  A waiting root group edit must finish
+  after root resumes the holder. The staged kill case forces one missed stop:
+  the probe must undo the completed password change with another real `passwd`
+  before retrying, so readers and the next edit still use the original password.
+  The test also checks:
+  at the prompt a concurrent edit succeeds without waiting for the lock;
+  at the three lock-holding stages a concurrent edit gives up after the real 10 s
+  timeout with the exact message and writes nothing; readers (`id`, `whoami`,
+  `/etc/passwd`), a stopped-holder root inspection (the staged file is root:root
+  0600, readable by root only, and contains no plaintext password) and the real
+  `/bin/login` work while the lock is held; alice cannot read `/etc/shadow` or
+  `/proc/PID/mem` or the staged file, and cannot change root's password; SIGCONT and
+  SIGKILL recover to the documented state and cleanup at every stage; the new hash is
+  active at the rename and the old password is rejected afterwards; final
+  `/etc/shadow` metadata is root:root 0600 one link with no temp files; clean poweroff
+  (issue #119, D-196). The report and log are
+  `build/reports/passwd-lock-*.txt` and `build/logs/passwd-lock-*.log`.
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
@@ -1907,8 +2036,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 46 login/passwd checks must pass, including that QEMU got the
-  UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
+  (`RUN_TARGET`); all 114 login/passwd/console-session checks must pass, including
+  that QEMU got the UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).
@@ -1928,6 +2057,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `stage6-crash-writer` programs. It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
+- `make stage6-journal-test` (part of `check`) replays a delayed logger and
+  a failed write with stale console echo. Both Stage 6 suites retry missing
+  or refused connections for up to 30 seconds within the boot deadline.
+  The crash suite requires a successful send and a fresh `sloplog` response.
 - `make run-test-stage6-system` (part of `run-tests`) — copies the root image, boots it
   twice on virtio (`root=/dev/vda`) and drives the serial console
   (`scripts/tests/stage6-system-test.py`). Boot 1 logs in as root, creates bob with
@@ -1952,7 +2085,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   remount or root-mount failure line; `/` must be writable, `stage6-crash-writer verify`
   must accept every earlier cycle's log and state file and find at least the number of
   records the writer had acknowledged before the kill, and `sloplogd` must accept a
-  record that `sloplog` returns. Boots 1-3 then start `stage6-crash-writer write`
+  record that `sloplog` returns. Login can precede the journal socket: retry
+  only `ENOENT`/`ECONNREFUSED` at connect, before any write. Read back the
+  service, PID and message. `make stage6-journal-test` replays startup,
+  write failure and a shell history echo containing the marker.
+  Boots 1-3 then start `stage6-crash-writer write`
   (64-byte records, fsync every 16, a temporary state file renamed into place and the
   directory fsynced, then a `durable N` line) and SIGKILL QEMU at a fixed pattern:
   after 1, 4 and 12 `durable` lines plus 0, 0.5 and 1.5 s. The writer must still be
@@ -1973,9 +2110,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   official source under `build/rust-port/`, injects the `rust-port` adapters,
   builds the 13 target archives, compiles `tests/rust/optional-std.rs` with
   `rust-port/platform.c`, `tests/rust/optional-init.c`, sloplibc `start.o` and
-  `libsloplibc.a`, and checks the exact 24-input link map plus the normal ELF
+  `libsloplibc.a`, and checks the link map against the expected inputs plus the normal ELF
   audit (7/7) with `--rust-std-guest`. The base audit rejects any input under
-  `build/rust-port/` and `build/r6/`; `--rust-std-guest` lifts that rejection
+  `build/rust-port/` and `build/rust-native-toolchain/`; `--rust-std-guest` lifts that rejection
   only for a binary resolving to `rust-port/guest`. `make run-test-rust-std`
   then boots a dedicated initramfs where
   the wrapper creates `/dev/null`, brings up loopback, runs the Rust `std`
@@ -1989,7 +2126,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   deadline; signals during `Command::output()` must not lose the pipe read
   (EINTR is retried); and a failed `ReadDir` must close once and return `None`
   on later calls (the guest link wraps `slop_std_next_dirent` and
-  `slop_std_closedir` in the test fixture for the fault injection). Expected:
+  `slop_std_closedir` in the test fixture for the fault injection). #286 checks
+  `ReadDir: Send + Sync`, four Linux error kinds, 1025-element reads and writes,
+  failed exec after closing standard descriptors and large simultaneous stdout
+  and stderr. The guest wraps `read` and `slop_std_spawn` to inject EIO and
+  count threads. `waitpid` must report ECHILD after capture errors. Expected:
   `rust-std: PASS`. The base build and images never invoke or link this test.
   `tests/rust/optional-init.c` has a local `-Wanalyzer-fd-leak` suppression for
   the intentional redirected child standard descriptors; both C files pass
@@ -2003,19 +2144,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   TLS symbol offsets and TPOFF32/64 data values, and the 16-byte TLSGD here-relaxed
   value. The synthetic package policy suite has one bad fixture per rule
   (PT_INTERP, PT_DYNAMIC, symlink, undefined symbol, host string and a missing
-  required file), each checked for its exact error code. No guest needed.
+  required file), each checked for its exact error code. #286 adds W+X,
+  REL/CREL, common/weak conflicts, non-regular outputs, verbatim `-l:`,
+  both strip modes and native objects added to or substituted in an `.rlib`.
+  A simulated `rustc -vV` change must invalidate both bootstrap caches.
+  No guest needed.
 - `make rust-native-package` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-167/D-169) — requires the local
   `R6_SRC_ARCHIVE=.../rustc-1.100.1-src.tar.xz` (SHA-256 in DEPENDENCIES.md) and
   host Rust 1.100.1. `rust-port/compiler.py` extracts and patches the official
-  source under `build/r6/src`, builds the static-Cranelift native `rustc`,
+  source under `build/rust-native-toolchain/src`, builds the static-Cranelift native `rustc`,
   populates the public target `std` sysroot, builds the original
   `rust-port/rust-slopld.rs`, audits both link maps and unstripped
   executables, strips the two executables, gzip-compresses the
   standalone `.rmeta` files, runs `scripts/rust-package-audit.py` on the exact
   payload (static ELF checks, native objects, rlib archives, compressed
   metadata and the 256 MiB unpacked limit) and signs
-  `build/r6/rust-1.100.1-x86_64.slpkg` with the deterministic test-only key.
+  `build/rust-native-toolchain/rust-1.100.1-x86_64.slpkg` with the deterministic test-only key.
   Nothing is vendored or placed in a default image.
 - `make run-test-rust-native` (opt-in only; **not** part of `make check` or
   `make run-tests`, D-169) — builds the package and initramfs, then boots
@@ -2032,11 +2177,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   writable home/tmp directory, which the fixture sets up. Limits: no proc
   macros, Cargo, self-hosting, unwinding or guest inline assembly (no assembler
   in the package).
-- `make run-tests` — runs every QEMU suite (forty-five: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-six: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
-  `run-test-login-termios`, the two
+  `run-test-login-termios`, `run-test-passwd-lock`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
@@ -3083,7 +3228,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   an unknown key, a key rotation, a revoked key, a root rotation without the old
   threshold), each with nothing installed or changed when it must fail; selection
   across repositories (first wins, architecture, `any`, an unavailable repository
-  blocking only its names, unknown names blocking every name, recipes); error and
+  blocking only its names, unknown names blocking every name, recipes); removal
+  with local providers, later claims and damaged state or list, and upgrade of a
+  still-needed capability provider (D-197); error and
   self-SIGKILL at every checkpoint of `repo add` (6), `repo remove` (5), `repo
   update` (6) and install from a repository (24, with two `cache-written`), each
   followed by `check` (no `.tmp-` left) and a retry; and the scope lock held at a
@@ -3944,8 +4091,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `--yes`: an accepted `outdated` has no operand and no `--dry-run`, an accepted
   `upgrade` at most one NAME without `@` and none of `--with`, `--key`,
   `--with-optional`, `--forget`. `spam-core` runs
-  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`, 510 commands on
-  its own): usage errors and an empty state (nothing created); `update` refreshing
+  `scripts/tests/spam-upgrade-test.py` (from `spam-repo-test.py`): dry-run and
+  committed `remove` and `upgrade` with a provider cycle (D-197), checking the
+  published graph, both beta aliases and `check`; usage errors and an empty
+  state (nothing created); `update` refreshing
   what `outdated` compares while `outdated`/`upgrade` never fetch metadata (they
   report each repository's last update); a dry run's complete plan with nothing
   changed; an upgrade of an application and its library with both old versions
