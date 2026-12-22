@@ -1,9 +1,13 @@
 """Verify the disk contract shared by firmware, Linux and the installer."""
+import os
 from pathlib import Path
+import re
+import stat
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import stage10
@@ -25,6 +29,45 @@ class Layout(unittest.TestCase):
             self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
             self.assertFalse((tree / "disk.img").exists())
             self.assertFalse(list(tree.rglob("stage10-*")))
+
+    def test_root_tree(self):
+        build = stage10.ROOT / "build"
+        build.mkdir(exist_ok=True)
+        script = (stage10.ROOT / "scripts/make-stage6-root-image.sh").read_text()
+        commands = re.search(r'for command in ([^;]+); do\s+ln -s slopbox ',
+                             script.replace("\\\n", " ")).group(1).split()
+        for mask, builder in ((0o077, 0o022), (0o002, 0o022), (0o022, 0o077), (0o022, 0o002)):
+            with self.subTest(source=oct(mask), builder=oct(builder)), tempfile.TemporaryDirectory(dir=build) as tmp:
+                work = Path(tmp)
+                previous = os.umask(mask)
+                try:
+                    binaries = work / "bin"
+                    binaries.mkdir()
+                    for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
+                                 "passwd slopuser slopnet slopfetch spam stage10-firstboot").split():
+                        (binaries / name).touch(mode=0o777)
+                    conf = work / "config/slop"
+                    units = conf / "services-stage6/available"
+                    units.mkdir(parents=True)
+                    for path in (conf / "sloplog.conf", units / "logger.conf", units / "getty.conf"):
+                        path.touch()
+                    os.umask(builder)
+                    with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"):
+                        stage10.rootfs(work, binaries)
+                finally:
+                    os.umask(previous)
+                tree = work / "root"
+                links = {p.name: os.readlink(p) for p in (tree / "bin").iterdir() if p.is_symlink()}
+                self.assertEqual(links, dict.fromkeys(commands, "slopbox"))
+                for path in [tree, *tree.rglob("*")]:
+                    if path.is_symlink():
+                        continue
+                    name = path.relative_to(tree).as_posix()
+                    program = name == "init" or name.startswith("bin/")
+                    default = 0o755 if path.is_dir() or program else 0o644
+                    mode = {"root": 0o700, "var/log/slop": 0o700, "var/lib/slop": 0o700,
+                            "tmp": 0o1777, "etc/shadow": 0o600}.get(name, default)
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, name)
 
     def test_partitions(self):
         sector = stage10.mbr()
