@@ -249,14 +249,20 @@ Linux toolkit binaries inside the guest.
 
 Run `slopgfx login` at the root serial prompt of the dedicated QEMU
 graphics image. In the graphics window type `alice`, Enter, `secret`,
-Enter. The terminal starts as UID 1000 in `/home/alice`. Try `id -u`
-and `pwd`. Esc exits to the original development session.
+Enter. The terminal starts as UID/GID 1000 in `/home/alice` with no
+supplementary groups. Try `id`, `pwd` and `echo "$PATH"`. The login
+PATH searches `~/.local/bin` for an owned home, the system SPAM profile
+and `/bin`. Clients inherit `no_new_privs`, so setuid `passwd` cannot
+change passwords here. Use a console login for password changes.
 
 Enter moves from user to password, then submits. Tab switches fields
 and clears the password. Backspace removes one character. Use the US
 keyboard layout (printable ASCII, 27 username and 128 password bytes).
 An invalid login shows a generic error, delays and exits. Run the command
-again to retry. The greeter accepts no automation or clipboard input.
+again to retry. Esc cancels with status 0. Queued mouse and keyboard
+input is discarded before the desktop opens. The greeter accepts no
+automation or clipboard input. Killing the supervisor with SIGKILL can
+leave tty1 in graphics mode even though the prompt and renderer exit.
 
 This image includes public login test fixtures and a root serial shell.
 The prompt tests account handoff; it does not lock the development VM.

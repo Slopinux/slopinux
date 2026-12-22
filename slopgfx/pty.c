@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "terminal.h"
+#include "auth.h"
 
 static struct terminal screen;
 static int master = -1, child_events = -1, notified;
@@ -22,18 +23,26 @@ static uint32_t notice;
 static void run_shell(int slave)
 {
     char *args[] = {"slopsh", NULL};
-    char *env[] = {"PATH=/bin", "TERM=slopterm", "HOME=/", "USER=nobody", NULL};
-    char home[4102], user[264];
+    char *env[8] = {"PATH=/bin", "TERM=slopterm", "HOME=/", "USER=nobody"};
+    char home[4102], user[264], logname[264], pwd[4102], path[4200] = "PATH=";
     if (getuid() != 65534) {
         struct passwd *pw = getpwuid(getuid());
         if (!pw || pw->pw_dir[0] != '/')
             _exit(126);
         int h = snprintf(home, sizeof home, "HOME=%s", pw->pw_dir);
         int u = snprintf(user, sizeof user, "USER=%s", pw->pw_name);
-        if (h < 0 || (size_t)h >= sizeof home || u < 0 || (size_t)u >= sizeof user)
+        int l = snprintf(logname, sizeof logname, "LOGNAME=%s", pw->pw_name);
+        int p = snprintf(pwd, sizeof pwd, "PWD=%s", pw->pw_dir);
+        if (h < 0 || (size_t)h >= sizeof home || u < 0 || (size_t)u >= sizeof user ||
+            l < 0 || (size_t)l >= sizeof logname || p < 0 || (size_t)p >= sizeof pwd ||
+            auth_login_path(pw->pw_dir, getuid(), path+5, sizeof path-5))
             _exit(126);
+        env[0] = path;
         env[2] = home;
         env[3] = user;
+        env[4] = logname;
+        env[5] = "SHELL=/bin/slopsh";
+        env[6] = pwd;
     }
     sigset_t empty;
     if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || setsid() < 0 ||

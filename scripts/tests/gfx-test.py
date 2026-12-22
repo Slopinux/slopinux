@@ -238,6 +238,38 @@ def test_delayed_frame():
           capture_frame(Display(), path, expected, time.monotonic()+1))
 
 
+def start_login(console, qmp, x, y):
+    console.type(b"slopgfx login &\n")
+    if not console.wait_for(b"slopgfx: login renderer=", 6):
+        raise OSError("missing login renderer")
+    start = console.seen
+    if not console.wait_for(b"\n", 2):
+        raise OSError("missing prompt pid")
+    pids = re.fullmatch(rb"([0-9]+) prompt=([0-9]+)", console.output[start:console.seen].strip())
+    if not pids or min(map(int, pids.groups())) <= 1:
+        raise OSError("invalid login pids")
+    check("login opens with the user field focused",
+          capture_frame(qmp, COUNTER, [(x-175, y-53, (118,235,206))],
+                        min(console.deadline, time.monotonic()+4)))
+    return pids.groups()
+
+
+def supervisor_death(console, qmp, width, height):
+    # Run last: SIGKILL prevents the supervisor from restoring KD_TEXT.
+    renderer, prompt = start_login(console, qmp, width//2, height//2)
+    console.type(b"slopbox kill -9 $!; wait $!; echo killed=$?\n")
+    check("login supervisor killed", console.wait_for(b"killed=137", 5))
+    for pid in (prompt, renderer):
+        gone = False
+        for attempt in range(10):
+            tag = b"probe-" + pid + b"-" + str(attempt).encode() + b"="
+            console.type(b"slopbox kill -0 " + pid + b"; echo " + tag + b"$?\n")
+            gone = console.wait_for(tag + b"1", 0.4)
+            if gone:
+                break
+        check(f"login process {pid!r} exited without keyboard input", gone)
+
+
 def desktop_test(console, qmp, width, height):
     def start(apps=b""):
         console.type(b"slopgfx desktop" + apps + b" &\n")
@@ -530,22 +562,59 @@ def desktop_test(console, qmp, width, height):
             time.sleep(0.08)
         return False
 
+    def login_exit(mark, status, message=None):
+        finish(status)
+        output = console.output[mark:]
+        check("no desktop or spurious device error",
+              b"desktop ready" not in output and b"desktop requires" not in output and
+              b"slopgfx: renderer:" not in output and
+              (message in output if message else b"Login incorrect" not in output))
+
+    for _ in range(3):
+        start_login(console, qmp, x, y)
+        console.type(b"slopbox kill -TERM $!\n")
+        finish(143)
+    mark = len(console.output)
+    _, prompt = start_login(console, qmp, x, y)
+    console.type(b"slopbox kill -9 " + prompt + b"\n")
+    login_exit(mark, 1, b"slopgfx: login failed")
+    mark = len(console.output)
+    start_login(console, qmp, x, y)
+    key("esc")
+    login_exit(mark, 0)
+    for chars in (["a"]*28, [*"alice", "ret"] + ["a"]*129):
+        mark = len(console.output)
+        start_login(console, qmp, x, y)
+        type_keys(*chars)
+        login_exit(mark, 1, b"slopgfx: Login incorrect")
+
     for user, password, allowed in (("alice", "wrong", False), ("root", "rootpw", False),
+                                    ("locked", "secret", False), ("expired", "secret", False),
                                     ("alice", "secret", True)):
         mark = len(console.output)
-        console.type(b"slopgfx login &\n")
-        check("login opens with the user field focused",
-              snapshot(COUNTER, [(x-175, y-53, (118,235,206))]))
+        start_login(console, qmp, x, y)
+        if allowed:
+            # Move to Apps in short PS/2 steps and click before authentication.
+            for _ in range(max(x, y)//100+1):
+                move(-100, -100)
+            move(45, 16)
+            button(True)
+            button(False)
         type_keys(*user, "ret", *password)
         check("password field shows masked cells",
               snapshot(COUNTER, [(x-175, y+19, (118,235,206)),
                                  (x-163, y+34, (255,255,255)),
                                  (x-155, y+34, (11,22,43))]))
+        vcs = len(console.output)
+        console.type(b"cat /dev/vcs1; echo vcs-result=$?\n")
+        check("tty1 snapshot contains no typed password",
+              console.wait_for(b"vcs-result=0", 5) and
+              password.encode() not in console.output[vcs:console.seen])
         key("ret")
         if not allowed:
             check(f"login rejects {user} with a generic error",
                   snapshot(COUNTER, [(x-195, y-129, (253,164,175))]))
-            finish(1)
+            login_exit(mark, 1, b"slopgfx: Login incorrect")
             check("denied login starts no desktop and never echoes a password",
                   b"desktop ready" not in console.output[mark:] and
                   password.encode() not in console.output[mark:])
@@ -557,8 +626,30 @@ def desktop_test(console, qmp, width, height):
         key("alt", "f10")
         check("authenticated terminal is visible",
               snapshot(COUNTER, [(5, 74, (16,24,39))]))
+        check("login movement and Apps click were discarded",
+              snapshot(COUNTER, [(4, 4, (25,38,64)), (x, y, (2,8,23))]))
         type_keys(*"id", " ", "minus", "u", "ret")
         check("authenticated terminal runs under Alice's uid", terminal_output(6, 76, "1000"))
+        # Capture full lines in the disposable guest home, including the kernel's
+        # supplementary group list (id folds a duplicate primary GID).
+        for command, name in (("id", "i"), ("env", "e"), ("cat /proc/self/status", "s")):
+            type_keys(*("slash" if c == "/" else c for c in command))
+            key("shift", "dot")
+            time.sleep(0.045)
+            type_keys(name, "ret")
+        type_keys(*"echo 42", "ret")
+        check("session probes completed", terminal_output(6, 76, "42"))
+        begin = len(console.output)
+        console.type(b"cat /home/alice/i /home/alice/e; grep Groups: /home/alice/s; echo read=$?\n")
+        check("read session probes", console.wait_for(b"read=0", 5))
+        lines = console.output[begin:console.seen].splitlines()
+        check("Alice's primary and supplementary groups",
+              b"uid=1000(alice) gid=1000(alice) groups=1000(alice)" in lines and
+              any(line.rstrip() == b"Groups:" for line in lines))
+        for field in (b"HOME=/home/alice", b"PWD=/home/alice", b"USER=alice",
+                      b"LOGNAME=alice", b"SHELL=/bin/slopsh", b"TERM=slopterm",
+                      b"PATH=/home/alice/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"):
+            check(f"login environment {field!r}", field in lines)
         key("esc")
         finish(0)
     start_clients(b" counter palette")
@@ -1178,6 +1269,7 @@ def run(make):
               console.wait_for(b"p95=", 3) and console.wait_for(b"p99=", 3))
         check("KMS benchmark exits successfully and restores text",
               console.wait_for(b"kms-status=0", 40) and console.wait_for(b"slopgfx: mode text", 3))
+        supervisor_death(console, qmp, screen_width, screen_height)
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))

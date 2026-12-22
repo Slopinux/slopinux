@@ -242,6 +242,13 @@ one and mark the old one `Superseded by D-NNN`.
   No new setuid file, login script grant, listener or automatic boot service.
   The first client opens a terminal in the user's home. This is not a
   persistent login manager or session-wide process cleanup facility.
+- **Review #376:** the prompt polls the supervisor pipe alongside the
+  keyboard and renderer channel. Before restoring text the supervisor
+  waits for the renderer and for EOF from the login processes. Drain
+  queued mouse and keyboard events before starting clients. Authenticated
+  terminals use the D-093 login PATH and `TERM=slopterm`. Keep
+  `PR_SET_NO_NEW_PRIVS` on clients and descendants: setuid `passwd`
+  cannot gain root in this terminal. Use a console login to change passwords.
 
 ---
 

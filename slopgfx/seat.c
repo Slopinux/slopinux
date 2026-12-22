@@ -1,5 +1,5 @@
 /* G4b, dedicated QEMU graphics image. The parent owns the VT, never the
- * evdev grabs. A dead renderer releases those before waitpid returns. */
+ * evdev grabs. During login the prompt shares the renderer's grabs. */
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -381,7 +381,21 @@ static int view_image(int parent, int keyboard, struct gfx_surface *s,
     }
 }
 
-static int renderer(int parent, const struct session *session)
+/* Nonblocking evdev. Fail closed if continuous input prevents a clean boundary. */
+static int drain_input(int fd)
+{
+    struct event batch[64];
+    for (unsigned i = 0; i < 128; i++) {
+        ssize_t n = read(fd, batch, sizeof batch);
+        if (n < 0 && errno == EAGAIN)
+            return 0;
+        if (n <= 0 || (size_t)n % sizeof batch[0])
+            return -1;
+    }
+    return -1;
+}
+
+static int renderer(int parent, int lifetime, const struct session *session)
 {
     struct fbdev fb;
     struct desktop d;
@@ -406,8 +420,11 @@ static int renderer(int parent, const struct session *session)
         (void)printf("slopgfx: KMS unavailable errno=%d; fallback fbdev (unsynchronised)\n", error);
     }
     if (session->login) {
-        if (greeter_login(&s, keyboard))
-            return 1;
+        int result = greeter_login(&s, keyboard, parent);
+        if (result)
+            return result;
+        if (close(lifetime) || drain_input(mouse) || drain_input(keyboard))
+            return LOGIN_FAILED;
     } else if (setgroups(0, NULL) || setgid(65534) || setuid(65534))
         return 1;
     if (session->viewer)
@@ -444,21 +461,37 @@ static int supervise(int tty, int signals, int *release, const struct session *s
     int pipefd[2], status;
     if (pipe2(pipefd, O_CLOEXEC) < 0)
         return 1;
+    /* Only the renderer and prompt inherit this writer. Even if the renderer
+     * dies between fork and PR_SET_PDEATHSIG, wait for the prompt's EOF. */
+    int lifetime[2] = {-1, -1};
+    const int login = session->login;
+    if (login && pipe2(lifetime, O_CLOEXEC)) {
+        (void)close(pipefd[0]);
+        (void)close(pipefd[1]);
+        return 1;
+    }
     pid_t pid = fork();
     if (pid < 0) {
+        if (login) {
+            (void)close(lifetime[0]);
+            (void)close(lifetime[1]);
+        }
         (void)close(pipefd[0]);
         (void)close(pipefd[1]);
         return 1;
     }
     if (!pid) {
-        if (close(tty) || close(signals) || close(pipefd[1]))
+        if (close(tty) || close(signals) || close(pipefd[1]) ||
+            (login && close(lifetime[0])))
             _exit(1);
-        int result = renderer(pipefd[0], session);
+        int result = renderer(pipefd[0], lifetime[1], session);
         if (result == 1 && !session->benchmark)
             (void)fprintf(stderr, "slopgfx: renderer: %s\n", strerror(errno));
         _exit(result);
     }
     (void)close(pipefd[0]);
+    if (login)
+        (void)close(lifetime[1]);
     struct signalfd_siginfo info;
     ssize_t n;
     do {
@@ -467,13 +500,22 @@ static int supervise(int tty, int signals, int *release, const struct session *s
     (void)close(pipefd[1]);
     int sig = n == sizeof info ? (int)info.ssi_signo : 0;
     *release = sig == SIGUSR1;
-    if (sig != SIGCHLD || info.ssi_code == 5 /* CLD_STOPPED */) {
-        if (kill(pid, SIGKILL) < 0 && errno != ESRCH)
+    int failed = 0;
+    if ((sig != SIGCHLD || info.ssi_code == 5 /* CLD_STOPPED */) &&
+        kill(pid, SIGKILL) < 0 && errno != ESRCH)
+        failed = 1;
+    while (!failed && waitpid(pid, &status, 0) < 0)
+        failed = errno != EINTR;
+    if (login) {
+        char unused;
+        do {
+            n = read(lifetime[0], &unused, 1);
+        } while (n < 0 && errno == EINTR);
+        if (close(lifetime[0]) || n != 0)
             return 1;
     }
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR)
-            return 1;
+    if (failed)
+        return 1;
     if (sig != SIGCHLD)
         return *release ? session->benchmark : sig ? 128 + sig : 1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
@@ -508,6 +550,13 @@ int desktop_session(const struct session *session)
         result = 1;
     if (ioctl(tty, VT_SETMODE, &saved))
         result = 1;
+    if (session->login && result == LOGIN_CANCELLED)
+        return 0;
+    if (session->login && (result == LOGIN_DENIED || result == LOGIN_FAILED)) {
+        (void)fputs(result == LOGIN_DENIED ? "slopgfx: Login incorrect\n" :
+                    "slopgfx: login failed\n", stderr);
+        return 1;
+    }
     if (result == SWITCH) {
         if (ioctl_int(tty, VT_ACTIVATE, 2) || ioctl_int(tty, VT_WAITACTIVE, 2))
             goto failed;

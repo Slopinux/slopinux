@@ -9,6 +9,7 @@ struct event {
     int value;
 };
 
-int greeter_login(struct gfx_surface *s, int keyboard);
+enum { LOGIN_DENIED = 3, LOGIN_CANCELLED, LOGIN_FAILED };
+int greeter_login(struct gfx_surface *s, int keyboard, int parent);
 
 #endif

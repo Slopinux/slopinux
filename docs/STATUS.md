@@ -1,6 +1,15 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Graphical login review (#376, 2026-12-22).** The prompt watches the VT
+supervisor. Text restoration waits for both login processes to release
+their pipe. Discard pending input, distinguish cancel, rejection and
+prompt failure, and set the D-093 terminal environment. Document the
+`no_new_privs` limit on `passwd`. Normal and UBSan compilation of the
+three changed C files, GCC analysis, Python frame and prompt parsing
+smoke checks and `decisions-check` passed. Full builds and the expanded
+guest checks in `run-test-gfx` remain for CI.
 
 **Graphical login (2026-12-19, D-217).** The dedicated graphics image
 accepts `slopgfx login` from its serial root shell. A keyboard-only
