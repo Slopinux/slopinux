@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**slopbox #346 closed stderr (2026-12-22, Claude Opus 5.6).** With stderr closed,
+`tee` and `xxd` could write their messages into an output file. The dispatcher
+now reserves descriptor 2 before an applet opens files. Both new content checks
+failed before the fix; normal and UBSan slopbox suites pass 433 checks each.
+Full suites are left to CI.
+
 **Slopbox #346 follow-up (2026-12-22).** `tee` checks stdout before opening
 files and stops reading when the last output fails. All five new checks
 failed on `5306b6ba` (three timeouts, wrong status and duplicate data).

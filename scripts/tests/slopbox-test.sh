@@ -816,6 +816,15 @@ else
     fail "tee file write failure: status $tee_file_status or missing diagnostic"
 fi
 check_status "tee unknown option" 2 "$BOX" tee -x
+# With stderr closed, no output file may become descriptor 2 and collect messages.
+check_status "tee fails with stderr closed" 1 \
+    sh -c '"$1" tee tee-noerr no-such-dir/out <tee-expected >/dev/null 2>&-' sh "$BOX"
+check_file_equal "tee keeps messages out of files with stderr closed" tee-expected tee-noerr
+printf '00000000: 6162 6364\nzz bad\n' >xxd-bad-second
+printf 'abcd' >xxd-bad-expected
+check_status "xxd fails with stderr closed" 1 \
+    sh -c '"$1" xxd -r - xxd-noerr <xxd-bad-second 2>&-' sh "$BOX"
+check_file_equal "xxd keeps messages out of its output with stderr closed" xxd-bad-expected xxd-noerr
 
 # cut.
 printf 'a:b:c\nd:e:f\nplain\n' >cut-fields

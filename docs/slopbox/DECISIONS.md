@@ -153,7 +153,8 @@ decision file; the rules and the index of all decisions are in
   - `tee [-a] [FILE...]`: copies raw bytes from stdin to stdout and each file; `-a`
     appends; a failed open or write is named, the other outputs keep receiving data
     and the status is 1. The applet ignores SIGPIPE so a closed pipe takes
-    the same write-error path.
+    the same write-error path. With stderr closed, the dispatcher reserves descriptor 2
+    so that no output file collects messages.
   - `cut [-s] [-d DELIM] (-b LIST | -c LIST | -f LIST) [FILE...]`: lists accept
     `N`, `N-M`, `N-`, `-M` separated by commas or blanks, 1-based and ascending;
     `-b`/`-c` select bytes, `-f` fields with a one-byte delimiter (tab default),

@@ -3,8 +3,10 @@
  * Invoke as `slopbox CMD ...` or through a symlink named after CMD.
  */
 
+#include <fcntl.h>
 #include <stddef.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "common.h"
 
@@ -142,12 +144,32 @@ static int run_command(const struct command *command, int argc, char **argv)
     return finish_output(command->run(argc, argv));
 }
 
+/*
+ * With stderr closed, the first file an applet opens could become descriptor 2
+ * and collect its messages. Hold the number with a descriptor that refuses
+ * writes, as a closed one does; "/" exists even before /dev is mounted.
+ */
+static void reserve_stderr(void)
+{
+    int fd;
+
+    if (fcntl(2, F_GETFD) >= 0)
+        return;
+    fd = open("/", O_RDONLY | O_DIRECTORY);
+    if (fd >= 0 && fd != 2) {
+        /* Descriptors 0 and 1 stay closed if they were. */
+        (void)dup2(fd, 2);
+        (void)close(fd);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *name;
     size_t i;
     int shift = 0;
 
+    reserve_stderr();
     if (argc == 0 || argv == NULL) {
         box_error("missing argv");
         return 2;
