@@ -2551,7 +2551,7 @@ now accepted (D-142 choices 26-34; the feature is the owners' D-200):
 What slopcc itself needs is a subset: local-exec access and the atomics above (see
 "Handoff" for the spellings).
 
-The instruction table (`slopcc/astab.c`, 427 rows: mnemonic, sizes, operand classes,
+The instruction table (`slopcc/astab.c`, 429 rows: mnemonic, sizes, operand classes,
 encoding) was written from the Intel SDM Vol. 2 and the AMD APM Vol. 3 for exactly the
 mnemonics of the survey, with every operand size and addressing form those
 instructions have; it was not taken from any other assembler. Two rows came later from

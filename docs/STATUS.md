@@ -9,7 +9,11 @@ encodes `int $N` as GNU as does, including the one-byte `int $3`; both suites an
 PS/2 queue on a busy guest, and the script barrier required its own line. The test now
 waits for the first click and accepts a barrier after a prompt. Its limit is 300 s
 (owner decision): the full run took 112 s and 141 s on a loaded KVM host. TCG was
-not measured.
+not measured. `analyze` reported the descriptors that slopbox (#346) and the
+denied-control test (#357) keep open on purpose; both now hold them where the
+analyzer sees it. `slopcc-libc-compare` lists `slopgfx/channel.o`, `slopgfx/pty.o`
+and slopbox's guard. `analyze`, `slopcc-libc-compare`, both slopbox suites (433
+checks) and both graphics suites (330) pass.
 
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-346-463`
 combines all 38 open PRs on e6804ed0: #346, the desktop stack (#348 to #376), #424,
