@@ -245,6 +245,7 @@ def keys(p):
     assert failed.returncode == 1, failed
     assert not (p.keys / "full").exists() and not (p.keys / "full.pub").exists(), sorted(os.listdir(p.keys))
     p.value("key", "generate", p.keys / "full")
+    interrupted_keys(p)
     for args in [["key"], ["key", "generate"], ["key", "generate", "a", "b"], ["key", "generate", "k", "--root", "/x"],
                  ["key", "list"], ["key", "generate", "k", "--signing-key", "x"]]:
         assert p.error(*args, status=2)["code"] == "usage", args
@@ -264,6 +265,64 @@ def keys(p):
     link = p.base / "keylink"
     link.symlink_to(p.keys)
     assert p.error("key", "generate", link / "k")["code"] == "invalid" and not (p.keys / "k").exists()
+
+
+def interrupted_keys(p):
+    """#464 (D-233): no interruption leaves a partial file or a private key
+    without its public key, and the retry works or says what to remove."""
+    directory = p.base / "interrupted"
+    directory.mkdir(mode=0o700)
+    key, public = directory / "k", directory / "k.pub"
+
+    # Allow half the private file, then terminate the real CLI in its write.
+    def stop_in_write():
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (48, 48))
+    killed = subprocess.run([str(p.c["cli"]), "key", "generate", str(key)], cwd=p.base, env=p.c["env"],
+                            capture_output=True, timeout=60, preexec_fn=stop_in_write)
+    outputs.append(killed.stdout + killed.stderr)
+    assert killed.returncode == -signal.SIGXFSZ, killed
+    assert not list(directory.iterdir()), sorted(os.listdir(directory))
+    # An error or a kill at every checkpoint.
+    run = p.spam("key", "generate", key, executable=p.c["fault"])
+    steps = [line.split()[2] for line in run.stderr.decode().splitlines() if line.startswith("fault-step: ")]
+    assert steps == ["key-written", "key-public-named"], steps
+    for number, label in enumerate(steps, 1):
+        for stop in (False, True):
+            key.unlink(missing_ok=True)
+            public.unlink(missing_ok=True)
+            env = dict(p.c["env"], SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if stop else "0")
+            p.spam("key", "generate", key, executable=p.c["fault"], status=-9 if stop else 1, environment=env)
+            left = sorted(os.listdir(directory))
+            if stop and label == "key-public-named":
+                assert left == ["k.pub"] and len(public.read_text()) == 65, left
+                before = public.read_bytes()
+                error = p.error("key", "generate", key)
+                assert error["code"] == "exists" and "k.pub already exists without k;" in error["message"], error
+                assert "remove it and run the command again" in error["message"], error
+                assert public.read_bytes() == before and not key.exists()
+                public.unlink()
+            else:
+                assert not left, (label, stop, left)
+            made = p.value("key", "generate", key)
+            assert public.read_text() == made["public_key"] + "\n" and key.stat().st_size == 97
+            assert (key.stat().st_mode & 0o7777, public.stat().st_mode & 0o7777) == (0o600, 0o644)
+    # A name taken after the early check: nothing is replaced, nothing is left.
+    for taken, other in ((key, public), (public, key)):
+        key.unlink()
+        public.unlink()
+        env = dict(p.c["env"], SPAM_TEST_HOLD="key-written")
+        held = subprocess.Popen([str(p.c["fault"]), "key", "generate", str(key), "--json"], cwd=p.base, env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        while b"fault-hold: " not in (line := held.stderr.readline()):
+            assert line, "no hold"
+        taken.write_bytes(b"user data")
+        out, err = held.communicate(b"x", timeout=60)
+        outputs.append(out + err)
+        assert held.returncode == 1 and b'"exists"' in err, err
+        assert taken.read_bytes() == b"user data" and not other.exists()
+        other.write_bytes(b"")
 
 
 def usage(p, directory, digest):

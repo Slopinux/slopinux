@@ -612,7 +612,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
     let now = fs::now()?;
     let report = match o.command {
         Command::KeyGenerate => {
-            let (key, public_file) = keyfile::generate(dir)?;
+            let (key, public_file) = keyfile::generate(dir, hook)?;
             let value = object(&[
                 ("private_key", text(dir)),
                 ("public_key_file", text(&public_file)),

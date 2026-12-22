@@ -21,9 +21,9 @@
 use crate::{
     fs::{self, Error, Fd, Result},
     repo_metadata::{hex, unhex, Key},
+    store::Hook,
 };
 use alloc::{
-    ffi::CString,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -341,73 +341,75 @@ pub fn read_public(path: &str) -> Result<Key> {
     })
 }
 
-/// Creates `name` in `dir` exclusively (no-follow, never replacing anything) with
-/// exactly `mode`, writes `bytes` and syncs the file.
-pub(crate) fn create(dir: &Fd, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
-    let c = CString::new(name).map_err(|_| Error::Invalid("NUL in path"))?;
-    // SAFETY: terminated leaf name; exclusive create of a new regular file whose
-    // initial mode already grants nothing beyond `mode & 0600`.
-    let fd = Fd(fs::cvt(unsafe {
-        ffi::openat(
-            dir.0,
-            c.as_ptr(),
-            ffi::O_WRONLY | ffi::O_CREAT | ffi::O_EXCL | ffi::O_NOFOLLOW | ffi::O_CLOEXEC | ffi::O_NONBLOCK,
-            0o600u32 & mode,
-        )
-    })?);
-    // From here on the file is this call's own: any failure (no space, a short
-    // write, a failed sync) removes it, by name in the same directory, so no empty
-    // or partial key file is left to block a retry (review round 2, R2).
-    let written = fd
-        .mode(mode)
-        .and_then(|()| if mode == 0o600 { fd.no_access_acl() } else { Ok(()) })
-        .and_then(|()| sloplibc::io::write_all(fd.0, bytes).map_err(|e| Error::Io(e.0)))
-        .and_then(|()| fd.sync());
-    let closed = fd.close();
-    if let Err(e) = written.and(closed) {
-        let _ = dir.unlink(name);
-        let _ = dir.sync();
-        return Err(e);
-    }
-    Ok(())
-}
-
-/// `spam key generate FILE`: a new key pair from the kernel's randomness. The
-/// private key is created at `path` exclusively with mode 0600 from creation
-/// (never widened), the public key at `path.pub` (0644). Both must not exist.
-/// The directory passes `key_directory`. Returns the public key and the public
-/// key file's path. A failure after the private file was created removes it.
-pub fn generate(path: &str) -> Result<(Key, String)> {
+/// `spam key generate FILE`: a new key pair from the kernel's randomness, the
+/// private key at `path` (0600) and the public key at `path.pub` (0644). Both must
+/// not exist; nothing is ever replaced. The directory passes `key_directory`.
+///
+/// Both files are complete and synced before either has a name (D-233). The
+/// public one is named first, so a kill leaves nothing, or `path.pub` alone, or
+/// the pair: never a private key without its public key. An error removes what
+/// this call named. Returns the public key and the public key file's path.
+pub fn generate(path: &str, hook: Hook) -> Result<(Key, String)> {
     let (parts, leaf) = split(path)?;
     let public_leaf = format!("{}.pub", leaf);
     if public_leaf.len() > 255 {
         return Err(Error::Invalid("a key file name is longer than 251 bytes"));
     }
     let dir = key_directory(&parts, None)?;
-    // The public file is checked first so that no private key is written for
-    // nothing; the private file itself is protected by O_EXCL alone.
+    // Early answers only; `link_new` is what never replaces a file.
+    if fs::lstat(&dir, &leaf).is_ok() {
+        return Err(exists(&leaf));
+    }
     if fs::lstat(&dir, &public_leaf).is_ok() {
-        return Err(Error::Repo("exists", format!("{} already exists; spam key generate never replaces a file", public_leaf)));
+        return Err(Error::Repo(
+            "exists",
+            format!(
+                "{} already exists without {}; spam key generate never replaces a file. An interrupted spam key generate can leave it: if you have no private key for it, remove it and run the command again",
+                public_leaf, leaf
+            ),
+        ));
     }
     let seed = Seed::random()?;
     let public = seed.public();
     let mut bytes = [0u8; PRIVATE_LENGTH];
     format_private(&seed, &mut bytes);
-    let written = create(&dir, &leaf, &bytes, 0o600);
+    let private_file = dir.unnamed(&bytes, 0o600);
     wipe(&mut bytes);
     drop(seed);
-    written.map_err(|e| match e {
-        Error::Io(ffi::EEXIST) => Error::Repo("exists", format!("{} already exists; spam key generate never replaces a file", leaf)),
-        other => other,
-    })?;
-    if let Err(e) = create(&dir, &public_leaf, format_public(&public).as_bytes(), 0o644).and_then(|()| dir.sync()) {
-        // Only the file this call created is removed.
-        let _ = dir.unlink(&leaf);
-        let _ = dir.sync();
-        return Err(match e {
-            Error::Io(ffi::EEXIST) => Error::Repo("exists", format!("{} already exists; spam key generate never replaces a file", public_leaf)),
-            other => other,
+    let private_file = private_file?;
+    private_file.no_access_acl()?;
+    let public_file = dir.unnamed(format_public(&public).as_bytes(), 0o644)?;
+    hook("key-written")?;
+    dir.link_new(&public_file, &public_leaf).map_err(|e| taken(e, &public_leaf))?;
+    let mut private_named = false;
+    // The sync in between keeps this order across a power loss too.
+    let named = dir
+        .sync()
+        .and_then(|()| hook("key-public-named"))
+        .and_then(|()| dir.link_new(&private_file, &leaf).map_err(|e| taken(e, &leaf)))
+        .and_then(|()| {
+            private_named = true;
+            dir.sync()
         });
+    if let Err(e) = named {
+        // Only the names this call made are removed, the private one first.
+        if private_named {
+            let _ = dir.unlink(&leaf);
+        }
+        let _ = dir.unlink(&public_leaf);
+        let _ = dir.sync();
+        return Err(e);
     }
     Ok((public, format!("{}.pub", path)))
+}
+
+fn exists(leaf: &str) -> Error {
+    Error::Repo("exists", format!("{} already exists; spam key generate never replaces a file", leaf))
+}
+
+fn taken(e: Error, leaf: &str) -> Error {
+    match e {
+        Error::Io(ffi::EEXIST) => exists(leaf),
+        other => other,
+    }
 }
