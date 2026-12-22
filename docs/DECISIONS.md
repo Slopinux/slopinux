@@ -242,6 +242,10 @@ one and mark the old one `Superseded by D-NNN`.
 | D-225 | Non-blocking readiness peer processing in PID 1 | [slopinit](slopinit/DECISIONS.md) |
 | D-226 | Check model credits on incoming PR commits | project (this file) |
 | D-227 | Optional Rust process capture, linker limits and package inputs (#286) | project (this file) |
+| D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
+| D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
+| D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
+| D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
 | D-232 | Atomic publication of private SPAM exports | [spam](spam/DECISIONS.md) |
 
 ---
@@ -329,10 +333,6 @@ one and mark the old one `Superseded by D-NNN`.
 - **Why:** sharing this code avoids a second password checker and keeps
   credential handling out of the desktop scripting interface. This change
   adds no privileged executable and no authentication IPC.
-| D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
-| D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
-| D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
-| D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
 
 ---
 
