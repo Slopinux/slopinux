@@ -92,6 +92,7 @@ pub(super) fn run(c: &mut Checks) {
 
     // compare without repositories: every name is not offered.
     let db = Database {
+        strict: Default::default(),
         id: String::new(),
         packages: vec![
             record("app", "1.0.0", Some("main")),

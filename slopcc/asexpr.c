@@ -67,6 +67,12 @@ static int add_values(struct as *as, struct as_value *a, const struct as_value *
                  as_op_name(a->op ? a->op : b->op));
         return -1;
     }
+    /* Check before cancellation: GNU as rejects -label+other even when
+     * other-label would fold to a constant in this section. */
+    if (a->sub != NULL && a->add == NULL && sign > 0 && b->add != NULL) {
+        as_error(as, "cannot subtract a symbol before adding one");
+        return -1;
+    }
     a->op |= b->op; /* one of them is OP_NONE */
     if (a->add)
         adds[na++] = a->add;
@@ -198,12 +204,17 @@ int as_numeric_label_ref(struct as *as, const char *p, size_t len, struct as_sym
     unsigned n = 0;
     size_t i;
 
-    for (i = 0; i + 1 < len; i++)
-        n = n * 10u + (unsigned)(p[i] - '0');
-    if (len > 3 || n > 99) {
+    if (len > 2 && p[0] == '0') {
+        as_error(as, "numeric local label %.*s: leading zeros are not supported",
+                 (int)len - 1, p);
+        return -1;
+    }
+    if (len > 3) {
         as_error(as, "numeric local label %.*s: only 0 to 99 are supported", (int)len - 1, p);
         return -1;
     }
+    for (i = 0; i + 1 < len; i++)
+        n = n * 10u + (unsigned)(p[i] - '0');
     if (p[len - 1] == 'b') {
         if (as->fb_last[n] == NULL) {
             as_error(as, "numeric local label %ub refers to no earlier label %u:", n, n);

@@ -56,11 +56,12 @@ def chunked(data: bytes) -> bytes:
 def answered_status(message: str, code: int) -> bool:
     """Whether a SPAM error message reports that a server answered HTTP status code.
 
-    SPAM writes "server answered 404" (spam/src/http.rs) or "the server answered HTTP
-    status 404" (spam/src/repo_config.rs). Messages also carry addresses such as
+    SPAM writes "server answered 404" (spam/src/http.rs), "the server answered HTTP
+    status 404" (spam/src/repo_config.rs) or the stale short detail "HTTP 404".
+    Messages also carry addresses, paths such as .../404/... and ports such as
     127.0.0.1:40487, so the code alone must never be looked for as a substring.
     """
-    return re.search(r"\banswered (?:HTTP status )?%d(?!\d)" % code, message) is not None
+    return re.search(r"\b(?:answered (?:HTTP status )?|HTTP )%d(?!\d)" % code, message) is not None
 
 
 class _Server(socketserver.ThreadingTCPServer):

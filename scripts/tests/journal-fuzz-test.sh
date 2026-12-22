@@ -45,6 +45,10 @@ fi
 # JOURNAL_FUZZ_BINS names the builds under $BUILD/bin to run (the slopcc build runs each
 # separately: Stage 8 #14j, D-149; its UBSan build since 14k, D-150).
 bins=${JOURNAL_FUZZ_BINS:-journal-fuzz-debug journal-fuzz-ubsan journal-fuzz}
+case "$bins" in
+    *[![:space:]]*) ;;
+    *) fail "JOURNAL_FUZZ_BINS must name at least one binary" ;;
+esac
 for name in $bins; do
     bin=$BUILD/bin/$name
     tag=$(basename "$bin")
