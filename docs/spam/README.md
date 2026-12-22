@@ -856,7 +856,7 @@ private build area per build of which only `$DESTDIR` is copied out, and
 byte-identical builds. Build dependencies resolved from repositories are done (part
 4, D-139). Linux seccomp filter support is mandatory. Just before exec,
 the sandbox restricts the script and its descendants to native x86_64,
-denying namespace creation and switching, mount operations (including `open_tree_attr`), chroot,
+denying namespace creation and switching, mount operations (including `open_tree_attr`), `chroot`, `fchroot`,
 cross-process memory access, ptrace, pidfd_getfd, kernel keyrings, BPF,
 perf_event_open, userfaultfd and io_uring with EPERM. clone3 returns
 ENOSYS for fallback to ordinary clone. Installation failure stops the

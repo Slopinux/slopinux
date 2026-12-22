@@ -11,6 +11,7 @@ const ALLOW: Insn = op(6, 0, 0, 0x7fff0000);
 const BLOCK: &[u32] = &[
     101, 310, 311, 438, // ptrace, process_vm_readv/writev, pidfd_getfd
     155, 161, 165, 166, 272, 308, // pivot_root, chroot, mount, umount2, unshare, setns
+    472, // fchroot
     428, 429, 430, 431, 432, 433, 442, 467, // new mount API including open_tree_attr
     298, 321, 323, 425, 426, 427, // perf_event_open, bpf, userfaultfd, io_uring
     248, 249, 250, // add_key, request_key, keyctl

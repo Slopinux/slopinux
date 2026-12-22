@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#437 follow-up (2026-12-22).** Added `fchroot` (472) to the filter and
+sandbox probe. Its isolated regression failed before the fix; all 42 BPF
+checks passed afterwards. The probe compiled and `decisions-check` passed.
+Full sandbox and guest runs are left to CI.
+
 **SPAM build filter (#437, 2026-12-22, D-112, stacked on #434).** The script
 and descendants inherit a mandatory x86_64 seccomp filter. Added `open_tree_attr`
 after its unit case failed. All 41 isolated BPF checks passed after the fix.
