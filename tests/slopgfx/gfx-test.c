@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -2010,10 +2011,17 @@ done:
 /* Host-only bridge for gfx-png.py. Return 1 only for a decoder rejection. */
 static int decoder_fixture(int png)
 {
-    static unsigned char input[400000], output[65537];
+    /* Each fixture runs in a fresh process. End the input at a guard page
+     * so a truncated stored block cannot read into spare buffer space. */
+    enum { PAGE = 4096, CAP = 98 * PAGE };
+    static _Alignas(PAGE) unsigned char storage[CAP + PAGE];
+    static unsigned char output[65537];
     uint32_t header[2];
-    if (transfer(0, header, sizeof header) || header[0] > sizeof input ||
-        header[1] >= sizeof output || transfer(0, input, header[0]))
+    if (transfer(0, header, sizeof header) || header[0] > 400000 ||
+        header[1] >= sizeof output || mprotect(storage + CAP, PAGE, PROT_NONE))
+        return 2;
+    unsigned char *input = storage + CAP - header[0];
+    if (transfer(0, input, header[0]))
         return 2;
     if (png) {
         struct gfx_image image;

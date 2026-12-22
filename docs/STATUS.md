@@ -15,6 +15,11 @@ Before merging #356 at `08d3ccc9`, `make -j1 slopgfx-test-run` passed
 gfx-lab groups, including the #356 focus checks in the host suite.
 UBSan was interrupted by a server restart. Full suites and QEMU await CI.
 
+**#354 decoder coverage (2026-12-22).** Added a guard page after the
+fixture input and four cases for the stored block, dynamic code lengths,
+pixel cap and Paeth predictor. Both audited builds passed 88 fixtures,
+500 zlib comparisons and 500 short-buffer checks. Full suites left to CI.
+
 **Display G2e review #354 (2026-12-22, D-207).** PNG now ignores the
 unused high bytes of grayscale and RGB transparency keys and handles the
 reserved chunk-name bit under the unknown-chunk rules. Both acceptance
@@ -102,6 +107,13 @@ truncated prefix of the V4 fixture. `run-tests` passed with 176 graphics
 checks on KVM (69.48 s), including the scaled BMP's three opacity levels,
 margin colour and VT release. ELF audits, analysis (29 C sources), decision
 and dependency checks passed. No compressed or paletted BMP, profiles or PNG.
+
+**Benchmark CI fix #349 (2026-12-22).** GCC emitted `memcpy` for the scene
+copies in `desktop_bench` while slopcc copied inline. Both copies now call
+`memcpy` explicitly. Targeted `nm -u` comparisons with GCC 16.2.1 and the
+existing local slopcc reproduced the GCC-only symbol in normal and UBSan
+`bench.o` before the fix; all 21 undefined symbols matched in each pair
+afterwards. Full `slopcc-libc-compare` and image checks remain with CI.
 
 **Terminal integration #349 (2026-12-22).** Merged #348 through `105f7483`.
 Both graphics host builds passed 220 checks each and `decisions-check` passed.
