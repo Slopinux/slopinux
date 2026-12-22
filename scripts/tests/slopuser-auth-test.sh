@@ -112,7 +112,7 @@ mkdir -p "$BUILD/test/slopuser-auth" || exit 1
 AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_read_line:2 auth_read_new_password:3"
 for suffix in "" -ubsan; do
     # shellcheck disable=SC2086
-    check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "main:1"
+    check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "login_verify:1" "main:1"
     # shellcheck disable=SC2086
     check_wipes "$BUILD/bin/passwd$suffix" $AUTH_WIPES "verify_old_password|main:1" \
         "main:1"

@@ -388,7 +388,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
   line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
   check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
+  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082), checking
+  `login_verify` after password input and `main` on read failure separately; and
   `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
   The check itself is tested on small crafted files: clean (status 0), with hooks (1),
