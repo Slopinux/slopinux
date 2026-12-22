@@ -338,11 +338,12 @@ Ctrl+V copy, cut and paste between Text Fields windows. Backspace and Delete
 remove the selection or an adjacent character. Run `slopgfx desktop fields fields`,
 type in the front window, press Ctrl+A, Ctrl+C, Alt+Tab, then Ctrl+V.
 Copied text survives closing the source window. A queued Ctrl+C waits for
-earlier edits in that window, even after Alt+Tab or Alt+F4. Windows process
+earlier edits in that window, even after Alt+Tab or Alt+F4. Alt+F4 also
+preserves a queued Ctrl+X if the window keeps focus. Windows process
 input independently: pasting before the source finishes can still insert
 the previous clipboard. When closing the source, wait for it to disappear
 before pasting. If it stalls past the one-second close deadline, the pending
-copy can be lost. Leaving the desktop clears the clipboard. The terminal
+copy or cut can be lost. Leaving the desktop clears the clipboard. The terminal
 and `slopui` have no direct clipboard commands.
 
 Each line holds up to 64 cells: printable ASCII, Latin-1 U+00A0–00FF and
