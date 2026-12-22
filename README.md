@@ -77,7 +77,7 @@ queries and verification, dependency resolution with autoremove, and several
 installed versions per package with automatic aliases, `use` and `pin`, in user
 and system scopes with named profiles; programs are linked into `~/.local/bin` or,
 for the system scope, on every login `PATH`. Repositories remain later work items. See
-[`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
+[`docs/STATUS.md`](docs/STATUS.md) for the index of the real, per-component state.
 
 ## Building and running
 

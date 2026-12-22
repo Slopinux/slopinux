@@ -392,12 +392,12 @@ contains). Item #8 is implemented; its local targeted validation is in STATUS.md
 and the full `make check`/`make run-tests` evidence comes from the PR's CI.
 PR #100's CI is green and it is ready for review; that CI predates items #6–#8.
 This is the next-session entry point, not a second specification. The repository,
-[STATUS.md](../STATUS.md), [docs/spam/README.md](README.md) and [DECISIONS.md](../DECISIONS.md) (index; SPAM decisions in [spam/DECISIONS.md](DECISIONS.md)) remain the
+[STATUS.md](STATUS.md), [docs/spam/README.md](README.md) and [DECISIONS.md](../DECISIONS.md) (index; SPAM decisions in [spam/DECISIONS.md](DECISIONS.md)) remain the
 sources of truth. Refresh this handoff when the next milestone changes its facts.
 
 ## Start here
 
-1. Read `AGENTS.md`, STATUS.md (top, claims, known issues and next tasks), and
+1. Read `AGENTS.md`, [STATUS.md](STATUS.md) (claims, known issues and next tasks), and
    [ROADMAP.md](../ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
 2. Read docs/spam/README.md's implementation notes and unchanged owner specification, especially
    installation reasons (§3), dependency resolution (§9) and transactions (§10).

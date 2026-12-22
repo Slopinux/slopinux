@@ -13,12 +13,14 @@ scripts, tests, docs. Never ask the human to edit a file or implement something.
 
 ## 1. Start of every session
 
-1. Read this file, then `docs/STATUS.md`.
+1. Read this file, then `docs/STATUS.md` (index and shared matters) and
+   `docs/<component>/STATUS.md` for each component you will touch.
 2. Run `git status` and `git log --oneline -20` to see what other agents did since.
-3. Check that what STATUS.md claims matches the actual tree. If not, fix STATUS.md first.
+3. Check that what those status files claim matches the actual tree. If not, fix them first.
 4. Read the docs relevant to your task (`docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, …).
-5. Claim a task in the *In progress* table of `docs/STATUS.md` (agent/model, date, task).
-   Pick the highest-priority unclaimed task from *Next tasks* unless the owner said otherwise.
+5. Claim a task in the *In progress* table of the component's STATUS.md (agent/model,
+   date, task); use `docs/STATUS.md` only for work on several components or on shared
+   files. Pick the highest-priority unclaimed task from *Next tasks* unless the owner said otherwise.
 
 Never rely on memory of earlier sessions or other agents. The repository is the truth.
 
@@ -26,12 +28,17 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
 
 1. Build and run the tests touched by your change (`make check`, and `make run-tests`
    for anything that affects the image or the QEMU path).
-2. Update `docs/STATUS.md`: component states, what changed, known issues, next tasks.
+2. Update the component's `docs/<component>/STATUS.md`: state, test results, known issues,
+   next tasks. Replace what is out of date; do not add a log of changes. What you changed
+   and the evidence for it go into the commit message and the PR description. Edit
+   `docs/STATUS.md` only for shared matters or when a component's state changes, and
+   `docs/ROADMAP.md` only when scope or an item's completion changes.
    Remove your claim from *In progress*.
 3. Record any non-trivial technical decision: in `docs/DECISIONS.md` if it affects the whole
    project or more than one component, otherwise in `docs/<component>/DECISIONS.md`.
-   Numbers are global; take the next free one from the index in `docs/DECISIONS.md` and any
-   open PR, and add the entry's row to that index (`make decisions-check` verifies it).
+   Project-wide entries take the next free `D-NNN` (check the index in `docs/DECISIONS.md`
+   and any open PR) and a row in that index. Component entries take that file's next
+   `<component>-NNN`, starting at 001, and no row (D-234; `make decisions-check`).
 4. Update `docs/DEPENDENCIES.md` if any tool or dependency was added or removed.
 5. Commit (see §6). Leave the tree buildable. Another agent with no context must be able
    to continue from the docs alone.
@@ -139,8 +146,9 @@ an ignored directory).
   with a resolved conflict or any other change needs a credit. If a pushed commit fails
   the check, do not rewrite it: put the work on a new branch with credited commits and
   open a replacement PR, or ask the owner to accept the failure explicitly on the PR.
-- Do not work on a component another agent has claimed in STATUS.md. A claim with no related
-  commits for 7 days may be taken over; note that in STATUS.md.
+- Do not work on a component another agent has claimed in its STATUS.md or in
+  `docs/STATUS.md`. A claim with no related commits for 7 days may be taken over; note
+  that where the claim is.
 - Never rewrite shared history: no force-push, no rebasing or amending commits already pushed.
 - If you disagree with an earlier decision, add a new DECISIONS.md entry that supersedes it
   and explain why. Do not silently undo another agent's work.
@@ -194,7 +202,8 @@ Full model in `docs/ARCHITECTURE.md` §9. The rules every agent applies:
 Keep the doc set small. Update the right file instead of creating new ones; add a new doc
 only when a topic outgrows its section, and link it from here. Project-wide docs live in
 `docs/`; a component's own docs live in `docs/<component>/` (reference in `README.md`,
-decisions in `DECISIONS.md`), named after its top-level source directory.
+status in `STATUS.md`, tests in `TESTING.md`, decisions in `DECISIONS.md`), named after
+its top-level source directory.
 
 | File | Contents |
 |---|---|
@@ -203,9 +212,12 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/VISION.md` | Goals, non-goals, the intended finished system, component overview |
 | `docs/ROADMAP.md` | Stages with objectives and acceptance criteria |
 | `docs/ARCHITECTURE.md` | Boot flow, toolchain, ELF audit, syscall layer, SSI conventions, filesystem layout, build system, security model |
-| `docs/TESTING.md` | Test categories, how tests are run, quality gates |
-| `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
-| `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every decision number |
+| `docs/TESTING.md` | Test categories, shared and whole-image tests, QEMU deadlines, CI, quality gates |
+| `docs/<component>/TESTING.md` | The tests of one component |
+| `docs/STATUS.md` | Index of component states; claims, known issues and next tasks that belong to no single component |
+| `docs/<component>/STATUS.md` | Real state of one component, claims, known issues, next tasks |
+| `docs/STATUS-ARCHIVE.md` | Frozen evidence log up to 2026-12-22; read it only to look something up |
+| `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every `D-NNN` |
 | `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam, slopfetch, slopcc) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |

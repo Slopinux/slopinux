@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/check-decisions.py (D-122).
+"""Tests for scripts/check-decisions.py (D-122, D-234).
 
 Builds small decision trees in a temporary directory under build/ and checks
 that a consistent tree passes and that each kind of inconsistency is reported.
@@ -80,6 +80,26 @@ def main():
         expect("mismatched link",
                tree(base, [good_rows[0], "| D-002 | Shell thing | [slopsh](spam/DECISIONS.md) |"],
                     p_body, {"slopsh": s_body}), "bad file cell")
+
+        def local(name, text, fragment):
+            expect(name, tree(base, good_rows, p_body, {"slopsh": s_body + text}), fragment)
+
+        local("component numbers in any order need no index row",
+              "\n## slopsh-002 — Two\n\n## slopsh-001 — One\n", None)
+        local("repeated component number",
+              "\n## slopsh-001 — One\n\n## slopsh-001 — Again\n", "repeated or skips")
+        local("skipped component number", "\n## slopsh-002 — Two\n", "repeated or skips")
+        local("another component's number", "\n## spam-001 — One\n", "does not belong")
+        local("short component number", "\n## slopsh-1 — One\n", "malformed heading")
+        local("component heading without a title", "\n## slopsh-001\n", "malformed heading")
+        expect("component number in the main file",
+               tree(base, good_rows, p_body + "\n## slopsh-001 — One\n", {"slopsh": s_body}),
+               "does not belong")
+        shared = [good_rows[0], "| D-{} | Shell thing | [slopsh](slopsh/DECISIONS.md) |"]
+        for num, fragment in ((233, None), (234, "number new entries")):
+            expect(f"D-{num} in a component file",
+                   tree(base, [shared[0], shared[1].format(num)], p_body,
+                        {"slopsh": f"## D-{num} — Shell thing\n"}), fragment)
     finally:
         shutil.rmtree(base)
 

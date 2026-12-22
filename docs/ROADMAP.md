@@ -2,7 +2,9 @@
 
 Rule: before a stage starts, its acceptance criteria must be written here in measurable form.
 A stage is complete only when every criterion has been checked by an actual test run, with
-the result recorded in `docs/STATUS.md`.
+the result recorded in the STATUS.md of the component (D-234). "STATUS.md" below means
+that file, or `docs/STATUS.md` for shared matters. Evidence from before 2026-12-22 is in
+[STATUS-ARCHIVE.md](STATUS-ARCHIVE.md).
 
 ## Stage 0 — Project foundation  *(complete 2026-12-01, evidence in STATUS.md)*
 
@@ -57,7 +59,7 @@ functions, each with unit and error-path tests run on the host and inside QEMU:
 - **Other:** `errno`, character classification (`ctype.h`), basic maths, time interfaces,
   file operations (`open`/`read`/`write`/`close`/`lseek`/`stat` family wrappers)
 
-More functions are added as later components need them. `docs/STATUS.md` keeps a per-function
+More functions are added as later components need them. `docs/sloplibc/STATUS.md` keeps a per-function
 list of implemented / partial / unsupported. No claim of POSIX or ISO C compliance without a
 test suite demonstrating it.
 
@@ -76,7 +78,7 @@ Work items. `docs/STATUS.md` (*Next tasks*, *In progress*) and PR titles refer t
 | 8 | Transcendental maths, added to the Stage 2 scope by the owner on 2026-12-03 (D-016); scope: core functions in `double`/`float`/`long double`, under 1 ulp (D-018) | done (D-018) |
 
 Acceptance criteria:
-1. Every function and interface listed above is `implemented` in the STATUS.md per-function
+1. Every function and interface listed above is `implemented` in the `docs/sloplibc/STATUS.md` per-function
    table, each row naming its tests. Anything left `partial` or `unsupported` has a
    DECISIONS.md entry saying why, and the stage is not complete until the owner accepts it.
 2. Every function has unit tests and an error-path test for each failure it can report

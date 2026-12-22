@@ -11,12 +11,16 @@ one and mark the old one `Superseded by D-NNN`.
 - **`docs/<component>/DECISIONS.md`:** decisions that change nothing outside one
   component. A decision that affects several components belongs here, and the affected
   components link to it.
-- **One number sequence for all files.** Take the next free number: the highest in the
-  index below *and in any open pull request* plus one. Never reuse or renumber.
-- **Every decision has one row in the index below** (number, title exactly as in its
-  heading, file). `make decisions-check` (part of `make check`) fails if a heading is
-  duplicated or the index does not match the headings.
+- **Numbers (D-234).** An entry in this file takes the next free `D-NNN`: the highest in the
+  index below *and in any open pull request* plus one. An entry in a component's file takes
+  that file's next `<component>-NNN`, for example `slopcc-001`. Never reuse or renumber.
+  Component entries up to D-233 keep their numbers.
+- **Every `D-NNN` has one row in the index below** (number, title exactly as in its
+  heading, file). `<component>-NNN` entries have none: their name says which file they are
+  in. `make decisions-check` (part of `make check`) fails if a number is duplicated or
+  skipped, is in the wrong file, or if the index does not match the headings.
 - To find a decision by number, look it up in the index or `grep -rn '^## D-073' docs`.
+- "STATUS.md" in entries up to D-233 means [STATUS-ARCHIVE.md](STATUS-ARCHIVE.md).
 
 ## Index
 
@@ -248,8 +252,32 @@ one and mark the old one `Superseded by D-NNN`.
 | D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
 | D-232 | Atomic publication of private SPAM exports | [spam](spam/DECISIONS.md) |
 | D-233 | Atomic creation of SPAM signing key pairs | [spam](spam/DECISIONS.md) |
+| D-234 | Status, tests and new decisions in one file per component | project (this file) |
 
 ---
+
+## D-234 — Status, tests and new decisions in one file per component
+
+- **Date:** 2026-12-22 · **Status:** the owner approved splitting the shared documents;
+  the details are proposed for review. Amends D-122 (one number sequence).
+- **Problem:** every PR had to edit `docs/STATUS.md`, usually at the top. Repeating the 681
+  merges made from 2026-12-08 to 2026-12-22 with `git merge-tree` gives 483 with
+  conflicts: 432 touched STATUS.md, 130 this file and 71 TESTING.md, and 267 had conflicts
+  in shared documents only. STATUS.md had grown to 9,485 lines, 8,453 of them a log, and
+  every agent has to read it first.
+- **Choice:**
+  1. `docs/<component>/STATUS.md` holds a component's state, claims, known issues and next
+     tasks; `docs/STATUS.md` is an index plus shared matters. Status files hold current
+     facts only. The evidence for a change goes into its commits and PR.
+  2. The old file is kept unchanged as `docs/STATUS-ARCHIVE.md` and is frozen.
+  3. Tests of one component are described in `docs/<component>/TESTING.md`.
+  4. New component decisions are numbered per file (`slopcc-001`) and need no index row, so
+     parallel PRs on different components no longer compete for a number.
+- **Alternatives:** Git's `union` merge driver for STATUS.md would hide conflicts, keep
+  outdated text and does not apply to merges made on GitHub. Generated indexes would add a
+  tool for little gain. Moving the log into the component files would keep its size.
+- **Limits:** two PRs on the same component can still conflict, as can those that add a
+  project-wide decision or edit the Makefile.
 
 ## D-226 — Check model credits on incoming PR commits
 
