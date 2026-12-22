@@ -201,6 +201,32 @@ def ppm_pixel(path, x, y):
     return tuple(pixels[index:index + 3])
 
 
+def check_sessions(console, clients):
+    paths = b"".join(b" /proc/" + pid + b"/stat" for pid in clients)
+    console.type(b"echo gfx-shell=$$; cat /proc/$$/stat" + paths + b"; echo gfx-end\n")
+    if not console.wait_for(b"\ngfx-shell=", 4):
+        raise OSError("missing serial shell pid")
+    offset = console.seen
+    if not console.wait_for(b"\ngfx-end", 4):
+        raise OSError("missing desktop session records")
+    shell, *records, _ = console.output[offset:console.seen].splitlines()
+    if not shell.isdigit() or len(records) != 1 + len(clients):
+        raise OSError("invalid desktop session records")
+
+    def session(pid, record):
+        # proc_pid_stat(5): comm can contain spaces and closing parentheses.
+        match = re.match(pid + rb" \(.*\) \S \d+ \d+ ([1-9]\d*) (-?\d+) ", record)
+        if not match:
+            raise OSError("invalid process stat record")
+        return int(match[1]), int(match[2])  # session and tty_nr
+
+    shell_sid, _ = session(shell, records[0])
+    for pid, record in zip(clients, records[1:]):
+        sid, tty = session(pid, record)
+        check(f"client {int(pid)} outside serial shell session", sid != shell_sid)
+        check(f"client {int(pid)} has no controlling terminal", tty == 0)
+
+
 def ppm_red(path):
     ok, width, height, _ = ppm_pixels(path)
     if not ok:
@@ -259,6 +285,7 @@ def desktop_test(console, qmp, width, height):
         return clients
 
     clients = start_clients()
+    check_sessions(console, clients)
     x, y = width//2, height//2
     purple = (0x96, 0x52, 0xdf)
     blue, green = (147, 197, 253), (65, 224, 176)

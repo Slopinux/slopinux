@@ -338,7 +338,11 @@ can keep running as uid 65534 with the serial console open. Avoid background job
   Poll devices and a parent-lifetime pipe; no idle redraw timer.
 - **Privilege and lifecycle:** a root command in the serial-only graphics
   image, no setuid installation. The parent takes active text tty1 in VT_PROCESS
-  mode. The child opens the devices, maps fb0, clears supplementary groups and
+  mode. The forked renderer must start a new session with `setsid()` before
+  opening devices (#456, 2026-12-22). Closing client descriptors alone would
+  leave the shell's controlling terminal attached. Failure exits through
+  the usual renderer error path; the parent still owns VT recovery.
+  The child opens the devices, maps fb0, clears supplementary groups and
   becomes gid/uid 65534 before processing events. It handles no client traffic.
   Parent handles release, termination and child notifications via signalfd,
   reaps the renderer before restoring text and handing off the VT. F2 exits and

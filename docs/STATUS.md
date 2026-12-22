@@ -2628,6 +2628,13 @@ in `nm -g --defined-only` of `libsloplibc.a`, 76 absent) and 9 weak ones
 (1 name present). This measures names only, not a native target's requirements
 or ABI compatibility. Neither `std` nor `rustc` runs in the image yet.
 
+**Desktop session isolation (#456, 2026-12-22, D-174).** The renderer now
+requires `setsid()` before opening devices or starting clients. The supervisor
+retains the VT and signal handling. `slopgfx` and its host test passed ELF
+audit; all 170 checks and the graphics lab passed. The new serial test checks
+both clients' session IDs and controlling terminals. Guest execution and
+VT recovery verification are pending CI.
+
 **Display terminal (2026-12-17, D-186):** `slopgfx desktop terminal`
 opens interactive Slopsh as uid 65534. The graphics boot service mounts
 devpts. Focused US keyboard input, asynchronous PTY output, 16 colours,

@@ -1903,8 +1903,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
   pixels and the X's right edge on the box's last column; a
   background `clear --hold 30` interrupted by SIGINT must restore text and report
-  exit 130. G4b starts `slopgfx desktop`, checks title bars and cursor in a QMP
-  screenshot, drives PS/2 press/drag/release on both windows, checks stacking
+  exit 130. G4b starts `slopgfx desktop` from the serial shell and reads
+  `/proc/PID/stat` for the shell and both clients. Each client must have a
+  different session ID from the shell and `tty_nr` zero. The test checks title
+  bars and cursor in a QMP screenshot, drives PS/2 press/drag/release on both windows, checks stacking
   and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
   stops one counter, clicks the other, kills the stopped client, checks the
   surviving counter and closes it with X. G5b also closes a running and a
