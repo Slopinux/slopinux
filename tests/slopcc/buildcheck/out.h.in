@@ -1,0 +1,3 @@
+/* The header of the "read-outside" cases of the slopcc build check's test, placed by
+ * the test outside the build's source directories (tests/slopcc/bcout/out.h). */
+#define BC_OUT 5

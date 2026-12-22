@@ -1,0 +1,44 @@
+/* IR of the rest of the ABI (14f, README §14): a variadic definition (the register
+ * save area, vastart, va_arg from registers and from the overflow area), a structure
+ * returned in registers and one in memory (the hidden pointer parameter), structure
+ * parameters and arguments of both kinds, a variadic call, __int128 addition (pair,
+ * hi and the carry), a builtin (clz) and an __asm__ statement. */
+struct r { long a; double b; };
+struct m { long v[3]; };
+
+struct m take(struct r x, struct m y, ...);
+
+long sum(int n, ...)
+{
+    __builtin_va_list ap;
+    long s;
+
+    __builtin_va_start(ap, n);
+    s = __builtin_va_arg(ap, long);
+    __builtin_va_end(ap);
+    return s;
+}
+
+struct r give(struct r x)
+{
+    x.a += __builtin_clzl((unsigned long)x.a);
+    return x;
+}
+
+struct m pass(struct r x, struct m y)
+{
+    return take(x, y, 1, 2.0);
+}
+
+unsigned __int128 add(unsigned __int128 a, unsigned __int128 b)
+{
+    return a + b;
+}
+
+double root(double x)
+{
+    double r;
+
+    __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+    return r;
+}

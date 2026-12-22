@@ -1,0 +1,7 @@
+/* a floating value stored to a bit-field: tested against the field's width only (two
+ * compares: -5.0 < d and d < 4.0 for int s3:3, -1.0 < d and d < 8.0 for unsigned u3:3),
+ * in an assignment, a compound assignment and an initializer */
+struct bf { int s3 : 3; unsigned u3 : 3; };
+int assign(double d) { struct bf s; s.s3 = d; return s.s3; }
+int compound(double d) { struct bf s; s.u3 = 1; s.u3 += d; return s.u3; }
+int init(float f) { struct bf s = { .u3 = f }; return s.u3; }

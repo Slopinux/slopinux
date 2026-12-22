@@ -4,6 +4,22 @@
 #include "font.h"
 #include "viewer.h"
 
+enum viewer_action viewer_event(enum viewer_action previous, unsigned type,
+                                unsigned code, int value)
+{
+    if (!type && !code) /* SYN_REPORT */
+        return VIEW_IGNORE;
+    if (previous == VIEW_DROPPED || (!type && code == 3)) /* SYN_DROPPED */
+        return VIEW_DROPPED;
+    if (type != 1 || (value != 1 && value != 2))
+        return VIEW_IGNORE;
+    if (value == 2 && code != 103 && code != 105 && code != 106 && code != 108)
+        return VIEW_IGNORE;
+    if (code == 1 || code == 16) /* Escape or Q */
+        return VIEW_EXIT;
+    return code == 60 ? VIEW_SWITCH : VIEW_KEY;
+}
+
 static unsigned limit(unsigned size, unsigned screen)
 {
     return size > screen ? size-screen : 0;

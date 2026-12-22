@@ -1,0 +1,4 @@
+FILE:3: error: unknown or unsupported register %RAX
+FILE:4: error: unknown or unsupported register %Rax
+FILE:5: error: unknown or unsupported register %r_x
+FILE:6: error: unknown or unsupported register %rax9

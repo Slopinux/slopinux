@@ -18,6 +18,7 @@
 
 struct sw_case_ir {
     uint64_t value;          /* in the promoted type (zero- or sign-extended to 64 bits) */
+    uint64_t hi;             /* the high 64 bits of an __int128 value (0 otherwise) */
     struct ir_block *block;
 };
 
@@ -31,9 +32,16 @@ struct sw_lower {
     struct ir_block *dflt;
 };
 
-static int case_less(const struct sw_lower *sw, uint64_t a, uint64_t b)
+/* a < b in the controlling type: on all 128 bits for __int128 (the high halves compared
+ * signed or not, then the low halves unsigned) */
+static int case_less(const struct sw_lower *sw, const struct sw_case_ir *a,
+                     const struct sw_case_ir *b)
 {
-    return sw->is_signed ? (int64_t)a < (int64_t)b : a < b;
+    if (sw->type == IT_I128 && a->hi != b->hi)
+        return sw->is_signed ? (int64_t)a->hi < (int64_t)b->hi : a->hi < b->hi;
+    if (sw->type == IT_I128)
+        return a->value < b->value;
+    return sw->is_signed ? (int64_t)a->value < (int64_t)b->value : a->value < b->value;
 }
 
 static void sort_cases(struct cg *g, struct sw_lower *sw)
@@ -52,7 +60,7 @@ static void sort_cases(struct cg *g, struct sw_lower *sw)
             size_t hi = i + 2 * width < n ? i + 2 * width : n, l = lo, r = mid, k = lo;
 
             while (l < mid && r < hi)
-                tmp[k++] = case_less(sw, a[r].value, a[l].value) ? a[r++] : a[l++];
+                tmp[k++] = case_less(sw, &a[r], &a[l]) ? a[r++] : a[l++];
             while (l < mid)
                 tmp[k++] = a[l++];
             while (r < hi)
@@ -62,7 +70,8 @@ static void sort_cases(struct cg *g, struct sw_lower *sw)
     }
 }
 
-static void add_case(struct cg *g, struct sw_lower *sw, uint64_t value, struct ir_block *b)
+static void add_case(struct cg *g, struct sw_lower *sw, uint64_t value, uint64_t hi,
+                     struct ir_block *b)
 {
     if (sw->n == sw->cap) {
         size_t cap = sw->cap == 0 ? 16 : sw->cap * 2;
@@ -76,13 +85,17 @@ static void add_case(struct cg *g, struct sw_lower *sw, uint64_t value, struct i
         sw->cap = cap;
     }
     sw->cases[sw->n].value = value;
+    sw->cases[sw->n].hi = hi;
     sw->cases[sw->n].block = b;
     sw->n++;
 }
 
-static unsigned case_const(struct cg *g, const struct sw_lower *sw, uint64_t value)
+static unsigned case_const(struct cg *g, const struct sw_lower *sw,
+                           const struct sw_case_ir *c)
 {
-    return ir_const(g, sw->type, (int64_t)value);
+    if (sw->type == IT_I128)
+        return l128_const(g, c->value, c->hi);
+    return ir_const(g, sw->type, (int64_t)c->value);
 }
 
 /* Dispatch for the sorted cases [lo, hi), the rest going to `other`. The depth of the
@@ -98,7 +111,7 @@ static void dispatch(struct cg *g, struct sw_lower *sw, size_t lo, size_t hi,
         for (k = lo; k < hi; k++) {
             struct ir_block *next = k + 1 < hi ? ir_block(g) : other;
 
-            ir_brcmp(g, CC_EQ, sw->v, case_const(g, sw, sw->cases[k].value),
+            ir_brcmp(g, CC_EQ, sw->v, case_const(g, sw, &sw->cases[k]),
                      sw->cases[k].block, next);
             if (k + 1 < hi)
                 ir_place(g, next);
@@ -112,7 +125,7 @@ static void dispatch(struct cg *g, struct sw_lower *sw, size_t lo, size_t hi,
         struct ir_block *left = ir_block(g), *right = ir_block(g);
 
         ir_brcmp(g, sw->is_signed ? CC_LT : CC_ULT, sw->v,
-                 case_const(g, sw, sw->cases[mid].value), left, right);
+                 case_const(g, sw, &sw->cases[mid]), left, right);
         ir_place(g, left);
         dispatch(g, sw, lo, mid, other);
         ir_place(g, right);
@@ -177,12 +190,16 @@ static void labels(struct cg *g, struct node *n)
                 return;
             }
             if (l->kind == N_CASE) {
-                uint64_t v = (uint64_t)const_i64(l->a);
+                /* the label's value, already converted to the promoted controlling
+                 * type by the analysis (sstmt.c), on all 128 bits for __int128 */
+                uint64_t v = node_value(l->a).lo, hi = node_value(l->a).hi;
 
                 if (g->sw->type == IT_I32)
                     v = g->sw->is_signed ? (uint64_t)(int64_t)(int32_t)(uint32_t)v
                                          : (uint64_t)(uint32_t)v;
-                add_case(g, g->sw, v, b);
+                if (g->sw->type != IT_I128)
+                    hi = 0;
+                add_case(g, g->sw, v, hi, b);
             } else {
                 g->sw->dflt = b;
             }
@@ -244,11 +261,58 @@ static void for_stmt(struct cg *g, struct node *n)
     ir_place(g, end);
 }
 
+/*
+ * `return` of a structure or union (System V ABI 3.2.3): in memory, it is copied to the
+ * address the caller passed (kept in g->sret_slot), which is returned in %rax; in
+ * registers or %st0, it is copied to a frame slot padded to whole eightbytes, from
+ * which the back end loads the registers.
+ */
+static void ret_aggregate(struct cg *g, struct node *e)
+{
+    const struct ir_agg *a = &g->ret_agg;
+    unsigned src = lower_struct_value(g, e);
+    struct ir_mem m;
+    struct ir_ins *i;
+
+    if (src == 0 || g->failed)
+        return;
+    m.sym = NULL;
+    m.off = 0;
+    if (a->ret_memory) {
+        unsigned dst;
+
+        m.base = MB_FRAME;
+        m.v = g->sret_slot;
+        dst = ir_load(g, IT_I64, &m, 8, 0, 0);
+        mem_of_vreg(&m, dst);
+        lower_copy_vol(g, &m, src, a->size, lower_is_volatile(e->ety));
+        ir_located(g, e->file, e->line);
+        i = ir_ins(g, IR_RET, IT_I64);
+        if (i != NULL)
+            i->a = dst;
+        return;
+    }
+    m.base = MB_FRAME;
+    m.v = ir_slot(g, abi_padded(a), 16, NULL);
+    if (m.v == 0)
+        return;
+    lower_copy_vol(g, &m, src, a->size, lower_is_volatile(e->ety));
+    i = ir_ins(g, IR_RET, IT_NONE);
+    if (i != NULL) {
+        i->agg = a;
+        i->mem = m;
+    }
+}
+
 static void ret_stmt(struct cg *g, struct node *n)
 {
     unsigned v = 0;
     struct ir_ins *i;
 
+    if (n->a != NULL && is_struct_union(g->ret)) {
+        ret_aggregate(g, n->a);
+        return;
+    }
     if (n->a != NULL) {
         if (is_void(g->ret)) {
             lower_effect(g, n->a);
@@ -339,7 +403,7 @@ void lower_stmt(struct cg *g, struct node *n)
         ret_stmt(g, n);
         return;
     case N_ASM:
-        cg_unsupported(g, n->file, n->line, "__asm__ statements (sub-item 14f)");
+        lower_asm(g, n);
         return;
     default:
         cg_error(g, n->file, n->line, "internal error: unknown statement");
@@ -385,7 +449,7 @@ void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
         ir_located(g, x->file, x->line);
         if (e->width != 0) {
             int sign = e->type->kind != TY_BOOL && is_signed_kind(int_kind(e->type));
-            unsigned v = lower_rvalue(g, x);
+            unsigned v = chk_field_value(g, x, e->type, e->width); /* 14k: the width test */
 
             (void)bitfield_store(g, &m, e->bit, e->width, sign, v,
                                  (e->type->quals & Q_VOLATILE) != 0);
@@ -403,12 +467,13 @@ void lower_auto_init(struct cg *g, const struct ir_mem *obj, struct decl *d,
                 sm.sym = s;
                 sm.v = 0;
                 sm.off = 0;
-                lower_copy(g, &m, ir_addr(g, &sm), len);
+                lower_copy_vol(g, &m, ir_addr(g, &sm), len, lower_is_volatile(e->type));
             }
         } else if (is_struct_union(e->type)) {
             unsigned src = lower_struct_value(g, x);
 
-            lower_copy(g, &m, src, cg_size(e->type));
+            lower_copy_vol(g, &m, src, cg_size(e->type),
+                           lower_is_volatile(e->type) || lower_is_volatile(x->ety));
         } else {
             unsigned v = lower_rvalue(g, x);
             struct type plain = *e->type;

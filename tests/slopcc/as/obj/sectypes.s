@@ -1,0 +1,30 @@
+# Section names GNU as gives a type or flags of its own, with the attributes it keeps as
+# written (the forms slopas accepts for them).
+	.section .text.x,"ax",@progbits
+	.byte 1
+	.section .text.y,"axMS",@progbits,1
+	.byte 2
+	.section .init,"ax"
+	.byte 3
+	.section .data.x,"aw"
+	.byte 4
+	.section .data.rel.ro.local,"awM",@progbits,8
+	.quad 5
+	.section .got,"aw",@progbits
+	.byte 6
+	.section .rodata.str1.1,"aMS",@progbits,1
+	.string "x"
+	.section .rodata1,"a",@progbits
+	.byte 7
+	.section .bss.x,"aw",@nobits
+	.zero 8
+	.section .noinit,"aw",@nobits
+	.zero 9
+	.section .note.foo,"a",@note
+	.long 0
+	.section .note.GNU-stack,"",@progbits
+	.section .note.bar,"x",@progbits
+	.section .comment,"MS",@progbits,1
+	.string "c"
+	.section .interp,"a"
+	.byte 10

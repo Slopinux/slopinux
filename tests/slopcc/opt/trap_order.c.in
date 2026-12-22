@@ -1,0 +1,38 @@
+/* __builtin_trap with -O1 (README §14, D-144 choice 26): an operation inside a block, not
+ * its end. The trap stays, also where its result could not matter, and so does the code
+ * before and after it; the store before it has happened when the program stops. */
+//! status: -4
+//! ir stop -O1 has store\.4 volatile (.*\n)*    trap\n(.*\n)*.*store\.4 volatile (.*\n)*    ret
+//! ir only -O1 has ^    trap\n    ret$
+//! ir branch -O1 has ^    trap\n    jmp B
+//! asm stop -O1 has ud2
+#include <stdio.h>
+
+volatile int seen;
+
+void stop(int v)
+{
+    seen = v;
+    __builtin_trap();
+    seen = 0;
+}
+
+void only(void)
+{
+    __builtin_trap();
+}
+
+int branch(int x)
+{
+    if (x > 100)
+        __builtin_trap();
+    return x + 1;
+}
+
+int main(void)
+{
+    printf("%d\n", branch(100));
+    fflush(stdout);
+    stop(1);
+    return seen;
+}

@@ -32,6 +32,7 @@ struct arg {
     struct tok *raw;      /* the argument as written */
     struct tok *expanded; /* fully macro-replaced, computed on first use */
     int have_expanded;
+    unsigned char empty_gap; /* internal separation even if every token vanished */
 };
 
 /* ---------------------------------------------------------------- hide sets */
@@ -604,10 +605,12 @@ static struct tok *placemarker(struct pp *pp, const struct tok *where)
     return t;
 }
 
+static struct tok *expand_tokens(struct pp *pp, struct tok *list, struct arg *arg);
+
 static struct tok *expanded_arg(struct pp *pp, struct arg *a)
 {
     if (!a->have_expanded) {
-        a->expanded = expand_list(pp, a->raw);
+        a->expanded = expand_tokens(pp, a->raw, a);
         a->have_expanded = 1;
     }
     return a->expanded;
@@ -619,9 +622,11 @@ static struct tok *expanded_arg(struct pp *pp, struct arg *a)
  * Returns the list (NULL if empty); check pp->fatal.
  */
 static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *args,
-                              const struct tok *name, struct hideset *hs)
+                              const struct tok *name, struct hideset *hs, unsigned char *carry)
 {
     struct tok *head = NULL, *tail = NULL, *t, **link;
+    unsigned leading_gap = 0;
+    int empty_first = 0;
     unsigned i;
 
     for (i = 0; i < m->nbody && !pp->fatal; i++) {
@@ -669,9 +674,20 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
                 list = copy_list(pp, expanded_arg(pp, &args[b->param - 1]));
             }
             if (list != NULL) {
+                unsigned gap = pp->assembly && !left_of_paste &&
+                               (list->flags & (TF_SPACE | TF_APART)) ? TF_APART : 0u;
                 list->flags = (unsigned char)((list->flags & ~(TF_SPACE | TF_APART)) |
-                                              (b->flags & TF_SPACE));
+                                              gap | (b->flags & TF_SPACE));
                 append(&head, &tail, list);
+            } else if (pp->assembly) {
+                if (tail == NULL)
+                    empty_first = 1;
+                if (args[b->param - 1].empty_gap || (i != 0 && (b->flags & TF_SPACE))) {
+                    if (tail == NULL)
+                        leading_gap = TF_APART;
+                    else
+                        tail->flags |= TF_AFTER;
+                }
             }
         } else {
             append(&head, &tail, pp_new_tok(pp, b));
@@ -693,9 +709,16 @@ static struct tok *substitute(struct pp *pp, const struct macro *m, struct arg *
         t->flags &= (unsigned char)~(TF_BOL | TF_DIRECTIVE);
         link = &t->next;
     }
-    if (head != NULL)
+    if (head != NULL) {
+        /* An empty leading argument exposes the next token's own spacing. */
+        if (pp->assembly && ((head->flags & TF_APART) ||
+                             (empty_first && (head->flags & TF_SPACE))))
+            leading_gap = TF_APART;
         head->flags = (unsigned char)((head->flags & ~(TF_SPACE | TF_BOL | TF_APART)) |
+                                      leading_gap |
                                       (name->flags & (TF_SPACE | TF_BOL | TF_APART)));
+    } else
+        *carry |= (unsigned char)leading_gap;
     return head;
 }
 
@@ -807,6 +830,7 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
 {
     for (;;) {
         struct tok *t = next_raw(pp, ts, RAW_NORMAL);
+        struct tok *last = t;
         struct macro *m;
         struct hideset *hs;
         struct tok *list;
@@ -824,7 +848,7 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
         }
         if (!m->funclike) {
             hs = hs_add(pp, t->hs, t->id);
-            list = pp->fatal ? NULL : substitute(pp, m, NULL, t, hs);
+            list = pp->fatal ? NULL : substitute(pp, m, NULL, t, hs, &ts->carry);
         } else {
             struct tok *lparen = next_raw(pp, ts, RAW_PEEK);
             struct tok *rparen = NULL;
@@ -840,20 +864,28 @@ struct tok *expand_next(struct pp *pp, struct tstream *ts)
                 continue;
             }
             hs = hs_intersect(pp, t->hs, rparen->hs);
+            last = rparen;
             hs = pp->fatal ? NULL : hs_add(pp, hs, t->id);
-            list = pp->fatal ? NULL : substitute(pp, m, args, t, hs);
+            list = pp->fatal ? NULL : substitute(pp, m, args, t, hs, &ts->carry);
         }
         if (pp->fatal)
             return &pp->eof;
-        if (list == NULL)
+        if (list == NULL) {
             ts->carry |= (unsigned char)((t->flags & (TF_BOL | TF_APART)) |
-                                         ((t->flags & TF_SPACE) != 0 ? TF_APART : 0u));
+                                         ((t->flags & TF_SPACE) || (last->flags & TF_AFTER)
+                                              ? TF_APART : 0u));
+        } else if (last->flags & TF_AFTER) {
+            struct tok *end = list;
+            while (end->next != NULL)
+                end = end->next;
+            end->flags |= TF_AFTER;
+        }
         push_front(ts, list);
     }
 }
 
 /* `list` fully macro-replaced on its own (an argument, a #include or #line line). */
-struct tok *expand_list(struct pp *pp, struct tok *list)
+static struct tok *expand_tokens(struct pp *pp, struct tok *list, struct arg *arg)
 {
     struct tok *head = NULL, *tail = NULL;
     struct tstream ts;
@@ -868,6 +900,15 @@ struct tok *expand_list(struct pp *pp, struct tok *list)
         return NULL;
     }
     ts.pending = copy_list(pp, list);
+    if (pp->assembly && arg != NULL && ts.pending != NULL) {
+        /* Discard padding at the argument delimiters, not internal gaps
+         * exposed when one or more leading or trailing tokens disappear. */
+        struct tok *end = ts.pending;
+        ts.pending->flags &= (unsigned char)~(TF_SPACE | TF_APART);
+        while (end->next != NULL)
+            end = end->next;
+        end->flags &= (unsigned char)~TF_AFTER;
+    }
     ts.source = 0;
     ts.carry = 0;
     pp->expand_depth++;
@@ -879,7 +920,18 @@ struct tok *expand_list(struct pp *pp, struct tok *list)
         append(&head, &tail, t);
     }
     pp->expand_depth--;
+    if (pp->assembly && arg != NULL && (ts.carry & TF_APART)) {
+        if (tail != NULL)
+            tail->flags |= TF_AFTER;
+        else
+            arg->empty_gap = 1;
+    }
     return pp->fatal ? NULL : head;
+}
+
+struct tok *expand_list(struct pp *pp, struct tok *list)
+{
+    return expand_tokens(pp, list, NULL);
 }
 
 /*

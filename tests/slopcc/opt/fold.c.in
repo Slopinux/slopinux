@@ -1,0 +1,24 @@
+/* Constant folding and propagation: a, b and c are promoted to vregs (register
+ * allocation), so the folder sees their constants, computes c, decides the branch
+ * and the subtraction; with regalloc alone the multiplication and the compare stay. */
+//! golden: -O0
+//! golden: -O1 --opt-passes=regalloc
+//! golden: -O1 --opt-passes=fold,regalloc
+//! golden: -O1
+//! asm answer -O0 has \timull\t
+//! asm answer -O1 --opt-passes=regalloc has \timull\t
+//! asm answer -O1 has ^\tmovl\t\$40, %eax$
+//! asm answer -O1 lacks imul|\tcmp|\tj[a-z]+\t
+int answer(void)
+{
+    int a = 6, b = 7;
+    int c = a * b;
+    if (c > 40)
+        return c - 2;
+    return 0;
+}
+
+int main(void)
+{
+    return answer() == 40 ? 0 : 1;
+}
