@@ -32,10 +32,16 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
 
-BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+
+def root_path(path):
+    """An absolute path; a relative path is taken from the repository root."""
+    return os.path.abspath(os.path.join(ROOT, path))
+
+
+BUILD = root_path(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 # The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
 # SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
-TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+TOOLS_DIR = root_path(os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin"))
 SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
 # The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
 # runs the suites again with SLOPCC_OPT=-O1.
@@ -47,10 +53,11 @@ AS = os.environ.get("AS", "as")
 PYTHON = sys.executable or "python3"
 LDFLAGS = shlex.split(os.environ.get("LDFLAGS", "-static -no-pie -nostdlib -nostartfiles "
                                      "-nodefaultlibs"))
-START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj", "sloplibc", "arch",
-                                                      "x86_64", "start.o"))
-LIBC = os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib", "libsloplibc.a"))
-TEST_OBJS = shlex.split(os.environ.get("LIBC_TEST_OBJS", ""))
+START = root_path(os.environ.get("SLOPLIBC_START", os.path.join(
+    BUILD, "obj", "sloplibc", "arch", "x86_64", "start.o")))
+LIBC = root_path(os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib",
+                                                              "libsloplibc.a")))
+TEST_OBJS = [root_path(p) for p in shlex.split(os.environ.get("LIBC_TEST_OBJS", ""))]
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-math")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "slopinit",
             "-I", "sloplog"]

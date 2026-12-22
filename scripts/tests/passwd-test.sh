@@ -26,6 +26,7 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/passwd-$stamp.txt"
 log="$LOGS/passwd-$stamp.log"
 failures=0
+unset SLOPUSER_TEST_AGING_DAY
 
 # Limits in seconds (D-081): STEP_LIMIT for a step that computes one password hash or
 # waits for the lock, STOP_LIMIT for the two hashes before the test build stops itself
@@ -371,21 +372,38 @@ if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
     fail "an inactive account's refused change left a temporary shadow file"
 fi
 expect_password inactive secret
+# Pin only shadow aging, including the write, across slow password hashes.
+# Day 20000 is Alice's last eligible day. At midnight the same entry must
+# be refused, as happened when CI crossed UTC midnight (#440).
+export SLOPUSER_TEST_AGING_DAY=20000
 if ! printf 'rootset\nrootset\n' | run_root inactive; then
     fail "root could not reset an inactive account's password"
 fi
 expect_password inactive rootset
-today=$(($(date +%s) / 86400))
-if [ "$(awk -F: '$1=="inactive"{print $3}' "$ETC/shadow")" != "$today" ] ||
-        ! printf 'rootset\nfresh\nfresh\n' | "$BIN" --root "$ETC" --uid 1003 --euid 0 inactive >>"$log" 2>&1; then
+today=$SLOPUSER_TEST_AGING_DAY
+actual=$(awk -F: '$1=="inactive"{print $3}' "$ETC/shadow")
+if [ "$actual" != "$today" ]; then
+    fail "inactive reset: expected day $today, got $actual"
+fi
+if ! printf 'rootset\nfresh\nfresh\n' | "$BIN" --root "$ETC" --uid 1003 --euid 0 inactive >>"$log" 2>&1; then
     fail "reset did not reactivate inactive"
 fi
 awk -F: -v day="$today" 'BEGIN { OFS=":" } $1=="alice" { $3=day-1; $5=1; $7=1 } {print}' \
     "$ETC/shadow" >"$ETC/shadow.new" && cat "$ETC/shadow.new" >"$ETC/shadow"
-if ! printf 'secret\nrenewed\nrenewed\n' | run_user alice ||
-        ! grep -q "^alice:[^:]*:$today:0:1:7:1::" "$ETC/shadow"; then
-    fail "an in-time change did not move the inactivity deadline"
+cp "$ETC/shadow" "$SCRATCH/before-deadline" || exit 1
+if printf 'secret\nrenewed\nrenewed\n' | SLOPUSER_TEST_AGING_DAY=20001 \
+        "$BIN" --root "$ETC" --uid 1000 --euid 0 alice >"$SCRATCH/deadline.out" 2>&1 ||
+        ! grep -qF 'the account alice may not change its password: password inactive' "$SCRATCH/deadline.out" ||
+        ! cmp -s "$ETC/shadow" "$SCRATCH/before-deadline"; then
+    fail "alice must be refused without a shadow change at the day 20001 deadline"
 fi
+if ! printf 'secret\nrenewed\nrenewed\n' | run_user alice; then
+    fail "alice renewal failed on day $today before the day 20001 deadline"
+elif ! grep -q "^alice:[^:]*:$today:0:1:7:1::" "$ETC/shadow"; then
+    actual=$(awk -F: '$1=="alice"{print $3}' "$ETC/shadow")
+    fail "alice renewal: expected day $today and aging 0:1:7:1::, got day $actual"
+fi
+unset SLOPUSER_TEST_AGING_DAY
 if [ "$(stat -c %a "$ETC/shadow")" != 600 ] ||
         find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
     fail "root's reset of an inactive account left the wrong shadow mode or temporary file"

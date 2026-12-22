@@ -126,6 +126,11 @@ typedef int (*journal_visit)(const struct journal_record *record, void *context)
 int journal_walk(const struct journal_store *store, unsigned long long after,
                  const char *service, const char *ident, journal_visit visit,
                  void *context);
+int journal_merge(const struct journal_store *first, const struct journal_store *second,
+                  unsigned long long after, const char *service, const char *ident,
+                  journal_visit visit, void *context);
+/* Remove rotations outside a reduced budget, including pre-split history. */
+int journal_trim(const struct journal_store *store);
 
 /*
  * Host-test fault injection. The definitions exist only in the SLOPLOG_TEST build;

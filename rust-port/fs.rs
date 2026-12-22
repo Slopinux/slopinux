@@ -276,9 +276,6 @@ impl File {
         for buf in bufs.iter_mut().take(1024) {
             iov.push(Iovec { base: buf.as_mut_ptr().cast(), len: buf.len() });
         }
-        if bufs.len() > 1024 {
-            return Err(io::const_error!(io::ErrorKind::InvalidInput, "too many vectors"));
-        }
         // SAFETY: iov describes live writable slices for this call.
         let n = unsafe { readv(self.fd, iov.as_ptr(), iov.len() as c_int) };
         if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
@@ -299,9 +296,6 @@ impl File {
         let mut iov = Vec::with_capacity(bufs.len().min(1024));
         for buf in bufs.iter().take(1024) {
             iov.push(Iovec { base: buf.as_ptr().cast_mut().cast(), len: buf.len() });
-        }
-        if bufs.len() > 1024 {
-            return Err(io::const_error!(io::ErrorKind::InvalidInput, "too many vectors"));
         }
         // SAFETY: iov describes live readable slices for this call.
         let n = unsafe { writev(self.fd, iov.as_ptr(), iov.len() as c_int) };
@@ -398,6 +392,12 @@ pub struct ReadDir {
     handle: *mut c_void,
     path: PathBuf,
 }
+
+// SAFETY: the stream is exclusively owned, has no thread affinity, and
+// next and drop both require exclusive access. Shared references only
+// expose the path for Debug. Entries own copies of their names.
+unsafe impl Send for ReadDir {}
+unsafe impl Sync for ReadDir {}
 
 impl fmt::Debug for ReadDir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

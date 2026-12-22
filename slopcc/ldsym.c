@@ -70,6 +70,7 @@ struct ld_sym *ld_lookup(struct ld *ld, const char *name, int create)
 const char *ld_wrapped(struct ld *ld, const char *name)
 {
     size_t i;
+    const char *fallback = name;
 
     for (i = 0; i < ld->opt->nwrap; i++) {
         const char *w = ld->opt->wrap[i];
@@ -77,9 +78,9 @@ const char *ld_wrapped(struct ld *ld, const char *name)
         if (strcmp(name, w) == 0)
             return ld->wrap_name[i];
         if (strncmp(name, "__real_", 7) == 0 && strcmp(name + 7, w) == 0)
-            return w;
+            fallback = w; /* A later exact --wrap=__real_NAME takes precedence. */
     }
-    return name;
+    return fallback;
 }
 
 static void set_def(struct ld_sym *g, struct ld_obj *o, size_t i, unsigned char state,

@@ -157,6 +157,7 @@ struct tag {
 struct member_ref {
     struct ident *name;
     struct decl *member;
+    unsigned char quals;      /* qualifiers from enclosing anonymous members */
     uint64_t offset;          /* byte offset of the member in the outer struct or union */
     struct decl *via;         /* the anonymous member of this tag that contains it, or
                                  NULL for a direct member */
@@ -232,6 +233,7 @@ struct decl {
     unsigned char has_def;    /* entity: a definition has been seen */
     unsigned char had_tentative; /* entity: a tentative definition has been seen */
     struct decl *entity;      /* the first declaration of the same object or function */
+    uint64_t requested_align; /* entity: first nonzero _Alignas, excluding attributes */
     struct decl *latest;      /* entity: its latest file-scope declaration (or first) */
     struct type *etype;       /* entity: the composite type of all its declarations,
                                  visible or not (6.2.7p2); the type of the object or
@@ -533,9 +535,10 @@ struct specs {
     struct attr **attrs_tail;
     struct tag *deftag;
     const struct tok *at;     /* first token */
-    /* type specifier counts (type.c) */
-    unsigned char n_void, n_char, n_short, n_int, n_long, n_float, n_double, n_signed,
-        n_unsigned, n_bool, n_int128, n_other;
+    /* type specifier counts (type.c): at most CC_MAX_TOKENS in a translation unit, so
+     * `unsigned` cannot wrap and lose duplicate-specifier evidence */
+    unsigned n_void, n_char, n_short, n_int, n_long, n_float, n_double, n_signed,
+             n_unsigned, n_bool, n_int128, n_other;
     struct type *other;       /* struct/union/enum or typedef type */
     unsigned quals;
     unsigned char seen_type;  /* any type specifier seen */
