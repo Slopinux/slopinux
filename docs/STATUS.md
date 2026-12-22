@@ -1,6 +1,14 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#451 Live test review (2026-12-22).** The old check accepted a mounted
+USB partition, mounted optical disc and `/dev/sda2` root. All three are
+now rejected. `make -j1 stage10-test` passed both ELF audits, layout and
+Live host regressions including a USB tail write. Sentinel creation and
+ext4 signature/label checked separately. Next: run `run-test-live` with
+the new serial markers, ext4 disk and full USB hash; the boot results
+below predate these checks. CI omits both Stage 10 firmware targets.
 
 **Stage 10 Live (D-229, `stage10/live-iso`, 2026-12-21).** `make live-iso`
 builds `slopinux-live.iso` separately from the installer. Two builds with

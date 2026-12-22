@@ -28,11 +28,16 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-live` boots the Live ISO twice through OVMF: optical
   media and a 1 GiB USB stick with xHCI keyboard and PS/2 disabled. QMP
   sends commands to tty1, captures the screen and checks the response
-  via serial redirection. Each boot checks mounts, requests poweroff
-  and verifies the attached test disk's hash. Default `TIMEOUT`: 180 s.
+  via serial redirection. Each boot samples `/proc/mounts` between serial
+  markers, requires one root of type rootfs, ramfs or tmpfs and rejects
+  every `/dev/` source. After poweroff, SHA-256 must match the pre-boot
+  value for the ext4 sentinel and, on USB, the entire writable stick.
+  This snapshot cannot detect earlier transient read-only mounts.
+  Default `TIMEOUT`: 180 s.
 
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
-  binaries and checks the partition table. `make run-test-stage10` is a
+  binaries, checks the partition table, replays Live mount tables and
+  tests detection of a USB tail write. `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots
   OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels
   an install, installs to a blank disk and compares every byte with the

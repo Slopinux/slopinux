@@ -1908,6 +1908,7 @@ stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
 
 stage10-test: stage10-tools
 	$(PYTHON) scripts/tests/stage10-layout.py
+	$(PYTHON) scripts/tests/live-mounts-test.py
 
 EFI_BOOT ?= /usr/lib/systemd/boot/efi/systemd-bootx64.efi
 OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
