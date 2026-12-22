@@ -1,8 +1,10 @@
 """Boot firmware only: reject unsafe installs, install, provision, reboot."""
 import filecmp
+import json
 import os
 from pathlib import Path
 import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,15 +17,37 @@ TIMEOUT = float(os.getenv("TIMEOUT") or 180)
 SIZE = 321 * 1024 * 1024
 
 
-def boot(disk, label, dialogue, cd=False):
+def qmp(stream, command):
+    stream.write(json.dumps({"execute": command}).encode() + b"\n")
+    stream.flush()
+    while True:
+        message = json.loads(stream.readline())
+        if "event" not in message:
+            if "error" in message:
+                raise RuntimeError(message)
+            return message["return"]
+
+
+def reads(stream):
+    for drive in qmp(stream, "query-blockstats"):
+        if drive.get("device") == "target":
+            return drive["stats"]["rd_bytes"]
+    raise RuntimeError("missing target disk statistics")
+
+
+def boot(disk, label, dialogue, cd=False, verify_reads=False):
     args = ["qemu-system-x86_64", "-accel", ACCEL, "-m", "1536", "-bios", sys.argv[2],
             "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
-            "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio"]
+            "-no-reboot", "-drive", f"file={disk},format=raw,if=virtio,id=target"]
+    if verify_reads:
+        monitor = os.path.relpath(disk.parent / "qmp.sock")
+        args += ["-no-shutdown", "-qmp", f"unix:{monitor},server=on,wait=off"]
     if cd:
         args += ["-cdrom", str(BUILD / "slopinux.iso"), "-boot", "order=d,strict=on"]
     start = time.monotonic()
     pending = b""
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with socket.socket(socket.AF_UNIX) as sock, sock.makefile("rwb") as stream, \
+         subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
             title = b"Slopinux Installer" if cd else b"Slopinux"
@@ -38,9 +62,27 @@ def boot(disk, label, dialogue, cd=False):
                         raise RuntimeError(f"boot ended before {prompt!r}")
                     pending = (pending + chunk)[-65536:]
                 pending = pending.split(prompt, 1)[1]
+                if verify_reads and reply == b"INSTALL vda":
+                    sock.settimeout(max(0, TIMEOUT - (time.monotonic() - start)))
+                    sock.connect(monitor)
+                    if "QMP" not in json.loads(stream.readline()):
+                        raise RuntimeError("missing QMP greeting")
+                    qmp(stream, "qmp_capabilities")
+                    before = reads(stream)
                 if reply is not None:
                     proc.stdin.write(reply + b"\n")
                     proc.stdin.flush()
+            if verify_reads:
+                # -no-shutdown keeps the counters available after guest poweroff.
+                while True:
+                    sock.settimeout(max(0, TIMEOUT - (time.monotonic() - start)))
+                    if json.loads(stream.readline()).get("event") == "SHUTDOWN":
+                        break
+                volume = reads(stream) - before
+                print(f"virtio target read after confirmation: {volume} bytes")
+                if volume < SIZE:
+                    raise RuntimeError("less than one full virtio read-back")
+                qmp(stream, "quit")
             proc.communicate(timeout=max(0, TIMEOUT - (time.monotonic() - start)))
             if proc.returncode:
                 raise RuntimeError(proc.returncode)
@@ -68,7 +110,8 @@ def test(disk):
         f.write(b"\0")
     confirm = b"Type INSTALL vda to confirm: "
     boot(disk, "cancel", [(confirm, b"no"), (b"Installation aborted", None)], True)
-    boot(disk, "install", [(confirm, b"INSTALL vda"), (b"Installation verified", None)], True)
+    boot(disk, "install", [(confirm, b"INSTALL vda"), (b"Installation verified", None)],
+         cd=True, verify_reads=True)
     if not filecmp.cmp(disk, BUILD / "slopinux.img", shallow=False):
         raise RuntimeError("installed disk differs from image")
     login = b"login (ttyS0): "

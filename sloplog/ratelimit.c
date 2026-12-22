@@ -112,15 +112,21 @@ static struct rate_slot *find_slot(struct rate_table *table, uid_t uid,
     return slot;
 }
 
-int rate_allow(struct rate_table *table, uid_t uid, unsigned long long now)
+int rate_charge(struct rate_table *table, uid_t uid, unsigned long long now,
+                unsigned int cost)
 {
     struct rate_slot *slot = find_slot(table, uid, now);
 
     table->tick++;
     slot->seen = table->tick;
     refill(table, slot, now);
-    if (slot->tokens == 0)
+    if (slot->tokens < cost)
         return 0;
-    slot->tokens--;
+    slot->tokens -= cost;
     return 1;
+}
+
+int rate_allow(struct rate_table *table, uid_t uid, unsigned long long now)
+{
+    return rate_charge(table, uid, now, 1);
 }

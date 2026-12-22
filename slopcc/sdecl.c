@@ -276,7 +276,7 @@ static void function_decl(struct sema *s, struct decl *d, int file_scope)
 
 static void object_decl(struct sema *s, struct decl *d, int file_scope)
 {
-    uint64_t align;
+    uint64_t align = 0;
     int ok = 1;
 
     if (check_storage_specs(s, d) < 0)
@@ -338,8 +338,9 @@ static void object_decl(struct sema *s, struct decl *d, int file_scope)
         return;
     if (merge(s, d, file_scope) < 0)
         return;
-    if (d->entity != d && d->align != NULL && d->entity->align != NULL &&
-        d->oalign != d->entity->oalign)
+    if (d->entity->requested_align == 0)
+        d->entity->requested_align = align;
+    else if (align != 0 && align != d->entity->requested_align)
         serr_decl(s, d, "'%s' redeclared with a different alignment (C17 6.7.5p7)",
                   name_of(d));
     if (d->init != NULL) {

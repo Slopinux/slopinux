@@ -327,10 +327,8 @@ def check_model(binary, lmap, objects, wraps, gnu, stats):
             if y.bind != elfread.STB_LOCAL or y.name not in out_syms:
                 out_syms[y.name] = binary.address(y)
     TP = thread_pointer(binary)
-    wrapped = {}
-    for w in wraps:
-        wrapped[w] = "__wrap_" + w
-        wrapped["__real_" + w] = w
+    wrapped = {"__real_" + w: w for w in wraps}
+    wrapped.update({w: "__wrap_" + w for w in wraps})
     for (where, name, n), (addr, size) in layout.items():
         obj = objects.get(where)
         secs = [s for s in obj.sections if s.name == name]

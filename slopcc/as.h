@@ -99,7 +99,7 @@ struct as_sym {
     unsigned char own_type; /* .type named it */
     unsigned char own_size; /* .size named it */
     unsigned char vis;  /* STV_* */
-    unsigned char temp; /* .L name, numeric label or `.`: not written unless kept */
+    unsigned char temp; /* .L or .. name, numeric label or `.`: not written unless kept */
     unsigned char kept; /* a relocation refers to it by name */
     unsigned char is_section;
     unsigned char has_size;

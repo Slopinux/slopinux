@@ -20,52 +20,64 @@ def run(*args):
     subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH="0"))
 
 
+def copy_file(source, destination, mode):
+    shutil.copyfile(source, destination)
+    destination.chmod(mode)
+
+
 def system_tree(work, binaries, *, live=False):
     tree = work / "root"
     for path in ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root",
                  "etc/slop/services/available", "etc/slop/services/enabled",
                  "var/log/slop", "var/lib/slop"):
         (tree / path).mkdir(parents=True, exist_ok=True)
+    # Only directories exist at this point, including implicit parents.
+    for directory in [tree, *tree.rglob("*")]:
+        directory.chmod(0o755)
     for path in ("root", "var/log/slop", "var/lib/slop"):
         (tree / path).chmod(0o700)
     (tree / "tmp").chmod(0o1777)
     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
                  "passwd slopuser slopnet slopfetch spam").split():
-        shutil.copy(binaries / name, tree / "bin" / name)
+        copy_file(binaries / name, tree / "bin" / name, 0o755)
     if live:
         (tree / "bin/slopinit").rename(tree / "init")
-        shutil.copy(binaries / "slopgfx", tree / "bin")
+        copy_file(binaries / "slopgfx", tree / "bin/slopgfx", 0o755)
     else:
-        shutil.copy(binaries / "stage10-firstboot", tree / "init")
+        copy_file(binaries / "stage10-firstboot", tree / "init", 0o755)
     for cmd in ("cat chmod chown cp date df dmesg echo env find grep head id kill ln ls "
                 "mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch "
                 "umount uname wc whoami").split():
         (tree / "bin" / cmd).symlink_to("slopbox")
     conf = ROOT / "config/slop"
-    shutil.copy(conf / "sloplog.conf", tree / "etc/slop")
+    copy_file(conf / "sloplog.conf", tree / "etc/slop/sloplog.conf", 0o644)
     services = tree / "etc/slop/services"
     units = conf / ("services-vga" if live else "services-stage6")
     for unit in ("logger.conf", "shell.conf" if live else "getty.conf"):
-        shutil.copy(units / "available" / unit, services / "available")
+        copy_file(units / "available" / unit, services / "available" / unit, 0o644)
         (services / "enabled" / unit).symlink_to("../available/" + unit)
     if live:
-        shutil.copy(conf / "live/welcome.conf", services / "available")
+        copy_file(conf / "live/welcome.conf", services / "available/welcome.conf", 0o644)
         (services / "enabled/welcome.conf").symlink_to("../available/welcome.conf")
         with (services / "available/shell.conf").open("a") as f:
             f.write("\nafter = welcome\narg = /bin/live-session\n")
-        shutil.copy(conf / "live/motd", tree / "etc")
-        shutil.copy(conf / "live/live-session", tree / "bin")
-        shutil.copy(conf / "gfx/bin/load-gpu-modules", tree / "bin")
+        copy_file(conf / "live/motd", tree / "etc/motd", 0o644)
+        copy_file(conf / "live/live-session", tree / "bin/live-session", 0o644)
+        copy_file(conf / "gfx/bin/load-gpu-modules", tree / "bin/load-gpu-modules", 0o755)
         modules = binaries.parent / "kmods-gpu"
         target = tree / "lib/modules"
         target.mkdir(parents=True)
-        shutil.copy(modules / "load-order", target)
+        target.parent.chmod(0o755)
+        target.chmod(0o755)
+        copy_file(modules / "load-order", target / "load-order", 0o644)
         for name in (target / "load-order").read_text().splitlines():
             if not name.endswith(".ko") or name.startswith(".") or "/" in name:
                 raise ValueError(f"invalid kernel module: {name!r}")
-            shutil.copy(modules / name, target)
+            copy_file(modules / name, target / name, 0o644)
     (tree / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/slopsh\n")
     (tree / "etc/group").write_text("root:x:0:\n")
+    (tree / "etc/passwd").chmod(0o644)
+    (tree / "etc/group").chmod(0o644)
     (tree / "etc/shadow").write_text("root:!:19000:0:99999:7:::\n")
     (tree / "etc/shadow").chmod(0o600)
     return tree
@@ -128,7 +140,8 @@ def disk(work, build, kernel, loader):
 def iso(work, build, kernel, loader):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
-    shutil.copy(build / "bin/stage10-install", tree / "init")
+    (tree / "dev").chmod(0o755)
+    copy_file(build / "bin/stage10-install", tree / "init", 0o755)
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
@@ -160,7 +173,7 @@ def live_iso(work, build, kernel, loader):
     cd = work / "cd"
     cd.mkdir()
     fat.rename(cd / "esp.img")
-    shutil.copy(ROOT / "config/slop/live/motd", cd / "README.TXT")
+    copy_file(ROOT / "config/slop/live/motd", cd / "README.TXT", 0o644)
     image = work / "slopinux-live.iso"
     # One ESP, addressed by the optical boot catalog and by GPT on USB.
     run("xorriso", "-as", "mkisofs", "-V", "SLOPLIVE", "-efi-boot-part",

@@ -463,9 +463,9 @@ Two things differ from C:
 | `$ ## x` | error: not a valid token | error: not a valid token |
 | `$` in `#if`, or as a macro name | error | error |
 
-White space between the two keeps them apart (`G(a) $N`), except around an empty argument or
-macro inside another macro, which slopcc does not see: with `#define PAIR(x, y) x y`,
-`PAIR(a,)$N` is an error too. GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
+White space between the two keeps them apart (`G(a) $N`), including across an empty
+argument: with `#define PAIR(x, y) x y`, `PAIR(a,)$N` gives `a $56`.
+GCC accepts the rows "`a$b` …", "the same …" and "`$ ## x`"
 in a `.S` file. It also accepts lines like
 `# comment`, a lone `'`, and `#y` where `y` is not a parameter; slopcc refuses those as in
 C, because no Slopinux source uses them. The `-E` output of a `.S` file reads back as the
@@ -2575,10 +2575,10 @@ and `xadd` (`0f c0`, `0f c1`), in every operand size.
   location counter) is not supported" (D-142 choice 41, `err/dot-assign.s`), and so is
   `.org`. Padding is written with `.zero`, `.skip` or an alignment directive.
 - Names: letters, digits, `_` and `.` (not `$`, which GNU `as` allows; D-142 choice
-  16); mnemonics, registers and directives in lower case only. `.L` names are local
-  labels that go into the
-  symbol table only when a relocation needs them (in a mergeable section with a
-  non-zero addend, as GNU `as` does).
+  16); mnemonics, registers and directives in lower case only. `.L` names and names that
+  begin with two dots (`..`, `..foo`, `...`) are local labels that go into the symbol
+  table only when a relocation needs them or a directive makes them global or weak (in a
+  mergeable section with a non-zero addend, as GNU `as` does).
 - A section's name is not a symbol (D-142 choice 25, the fix the maintainer requested in
   the review of 2026-12-13): `jmp .text`, `.quad .data`, `leaq .rodata(%rip)`, `.globl
   .data.a`, `.set x, .bss` and a label `.text:` are refused ("section name .text used as
@@ -2710,7 +2710,7 @@ Refused although the field has 32 bits: `x@tpoff` in `leal`/`leaw` and in `movl 
 
 A label in a section with the flag `T` is written as `STT_TLS`, whatever its `.type`
 says, and so is an undefined symbol used with one of the operators, as GNU `as` does. The
-relocation always names the symbol, never the section symbol, so a `.L` label in
+relocation always names the symbol, never the section symbol, so a `.L` or `..` label in
 `.tdata` that is used stays in the symbol table; through a `.set` alias it names the
 alias (`obj/tls-alias.s`). Symbol and operator must agree (D-142
 choice 30): a thread-local label without an operator, and an operator on a constant, a
@@ -2781,7 +2781,7 @@ change (`obj/merge-pad.s`).
 Section order, symbol order, local commons, `.comment`, `.note.gnu.property` and the
 omitted symbol table follow GNU `as` (D-142, "Objects"); so does leaving out an undefined
 `.weak` symbol that nothing refers to, also with `.type` or a visibility (`obj/weak-unused.s`;
-review of 2026-12-13). A `.L` symbol or numeric label that a relocation names gets its
+review of 2026-12-13). A `.L` or `..` symbol or numeric label that a relocation names gets its
 place in the table at the first directive that names it, at the first `.set` or `=` with it
 on either side (the new symbol, then its target), or else at that relocation; every other
 symbol when it is first mentioned. In `.size f, .-g` the symbols of the expression count as
@@ -2796,7 +2796,7 @@ slopas's additions are in `slopcc/aself.h` (`R_X86_64_16`, `R_X86_64_8`,
 
 **Against what `slopld` accepts (14h: §12, the linker and archiver, and its part of §7).** OS/ABI 0, ABI
 version 0, flags 0, no program headers, no `SHT_REL`, groups or `.eh_frame`:
-slopas meets these. slopld links thread-local objects since `079f02a5` ("Handoff"). Locals are never undefined or common (an undefined `.L` symbol is an
+slopas meets these. slopld links thread-local objects since `079f02a5` ("Handoff"). Locals are never undefined or common (an undefined `.L` or `..` symbol is an
 error; `.local` commons are allocated in `.bss`). Differences, recorded for the owners
 (D-142 choices 7-9) and not changed on either side: `R_X86_64_8` and `R_X86_64_16`
 (`.byte sym`, `.value sym`) are written, slopld accepts only `64`, `PC32`, `PLT32`,
@@ -2868,7 +2868,7 @@ diagnostics are cut at 1,024 bytes.
 
 | Target | What |
 |---|---|
-| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,482 instances of all 427 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code, undefined `.weak` symbols with and without references, section-like names that name no section, thread-local sections, symbols and relocations, `.pushsection`, numeric labels, `.` and aliases in mergeable and thread-local sections, the place of `.L` symbols in the symbol table, aliases of undefined symbols, type and size of aliases, `_GLOBAL_OFFSET_TABLE_` by name, calls to labels made global before and after them, jumps through aliases of weak labels, the fill at the end of mergeable sections, comments after every kind of operand; every case with a `.set` also runs with `=` in its place, against the same dump); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
+| `slopas-test` | `tests/slopcc/test_slopas.py`, on `slopas` and `slopas-ubsan`: `tests/slopcc/as/encode.txt` (instructions with their exact bytes, written by hand from the manuals: every instruction class, operand size, register class including REX-only and high-byte registers, every addressing form and ModRM/SIB special case, immediate selection, x87, SSE); `as/rows.txt` (2,482 instances of all 427 table rows, in table order, with the bytes and `.note.gnu.property` bits GNU `as` 2.47 gave once: written by `tests/slopcc/slopas_rows_gen.py`, which builds a copy of slopas that reports the row it used, tries operand forms for every row, size and condition spelling and keeps those on which slopas and GNU agree; rerun it after a table change); `as/obj/*.s` (whole objects against dumps checked by hand or written once from GNU `as`: sections and flags, special section names, data and strings, alignment and NOP fill including long padding, symbols, `.set` aliases and visibility, every relocation kind, relaxation, its order and the jump range edges, numeric labels, operators at 64-bit edges, the property note, every instruction form of slopcc's floating-point code, undefined `.weak` symbols with and without references, section-like names that name no section, thread-local sections, symbols and relocations, `.pushsection`, numeric labels, `.` and aliases in mergeable and thread-local sections, the place of `.L` and `..` symbols in the symbol table, labels beginning with two dots, aliases of undefined symbols, type and size of aliases, `_GLOBAL_OFFSET_TABLE_` by name, calls to labels made global before and after them, jumps through aliases of weak labels, the fill at the end of mergeable sections, comments after every kind of operand; every case with a `.set` also runs with `=` in its place, against the same dump); `as/err/*.s` (every diagnostic with its exact text and line); generated limit cases; bounds (time ratios: a 100,000-jump chain against a 21,000-jump one; 20,000 jumps each spanning the next two; 200,000 section switches among 3,990 sections against one); inputs inside the limits that must not reach the memory limit (20,000 strings, 20,000 `.section` lines with flags, 3,990 sections, a 256 MiB section); operands with a 60,000-byte symbol name; lines of any length (`long_line`: the `longnames` shape with names of 65,527, 65,529, 70,000 bytes and 1 MiB, compared with GNU's object; lines at the edges of the old 65,536-byte limit; 1 MiB lines of a string, `.string`, `.byte` and `.quad` lists, a comment, `;`-separated statements and a long sum; one 64 MiB line that is the whole input; an input over 64 MiB still refused); the option parser; the output rules (`-o` naming the input by name, hard and symbolic link; a stale object kept; a FIFO and a directory refused; modes under umask 022, 000 and 077; a write failure through `RLIMIT_FSIZE` with a new and an existing file). With `SLOPAS_TEST_GAS=1` the encodings and objects are also checked against GNU `as` |
 | `slopas-diff` | `tests/slopcc/slopas_diff.py`: `gcc -S` of every compile command of the build (as `slopcc-diff` finds them) and sloplibc's four `.S` files through `slopcc -E -P` (a fifth one fails the test until it is listed), each assembled by GNU `as` and `slopas`, objects compared with `tests/slopcc/as_elf.py`; also the code generator's run-test programs when `tests/slopcc/run/` exists. Reports files, instructions and bytes; exceptions only for deliberately refused constructs (none) |
 | `slopas-fuzz` | `tests/slopcc/slopas_fuzz_gas.py`: 10,000 grammar-directed programs from the instruction table (every row with operands of its classes in every size it allows, every addressing form, immediates at the edges of their classes and symbolic ones, labels, jumps over random distances, calls, alignment with fill and maximum skip, data with symbols and differences, several sections, `.set` and `=` (with and without an offset, of labels in ordinary, mergeable and thread-local sections and of undefined symbols), mergeable sections that end inside an entry, comments after statements, `.comm`, `.local`, `.weak` (also undefined names nothing refers to, with and without `.type`), visibility, `%fs:`, `lock`, the relocation operators, `.tdata` and `.tbss`, `.pushsection`) assembled by both and compared; it reports and requires every table row and every addressing form used. Then `build/bin/slopas-fuzz` (`tests/slopcc/as-fuzz.c`, UBSan traps, slopas in-process with a 64 MiB arena): the object cases unchanged without error, then 12,000 generated inputs (near-valid programs, token soup with deep nesting, control bytes, NUL bytes and long lines, mutated cases); checked: success exactly when no error was reported, a well-formed ELF object, every diagnostic located and their number equal to the error count, under 20 s per input, every 97th input the same again, every 40th through the real binary with the same status, diagnostics and object |
 
@@ -4059,6 +4059,8 @@ structure aligned to more than 16 bytes is refused (no source has one).
   2026-12-19, D-144 choice 7). A call's result needs no such copy: it is a temporary
   already. GCC 16.2.1 copies late: with the arguments the other way round,
   `h(g(), x = mk(2))`, it passes what `g` stored (`run/argvalue` states both).
+  D-221 also protects the value in `arr[g()] = (x = mk(5))` and the array
+  member in `(x = mk(6)).a[g() - 1]` when `g` overwrites `x`.
 - **Parameters.** A register aggregate is stored from its registers into its parameter
   slot; one that the caller put on the stack is copied from there; a MEMORY parameter
   is used where the caller put it (`incoming parameter N` in the IR dump) and never
@@ -5080,11 +5082,19 @@ and the run-test corpus compiled with and without them, all forms compared):
 
 No directive, relocation or operand form is new.
 
+For a floating store to a bit-field, check the original floating value even
+when conversion to the backing type folded. An explicit cast to an integer
+instead leaves an integer store. `_Generic` preserves the selected field's
+width and passes address-only context through nested selections: `&*p` may
+cancel and `&a[n]` may be one past, but a load still needs the access checks.
+An address constant from a null pointer (the `offsetof` idiom) is recognized through
+`_Generic` as well.
+
 ### Tests
 
 | Suite | What it checks |
 |---|---|
-| `slopcc-ubsan-test` | `tests/slopcc/test_ubsan.py`: the options (accepted, the items as separate options, `-fsyntax-only`, `-fsanitize-trap=all` alone, 15 refused option lists with their messages, status 2 and no output file); five IR dump cases (`ir-arith`, `ir-memory`, `ir-bitfield`, `ir-object`, `ir-atomic`, checked by hand); 14 case programs, one per check plus `constant`, `notchecked` and `thread` (the thread features, above), and `float-bounds`, generated by the script: every float-to-integer bound (bit-fields of 1 to 31 bits, signed and unsigned, `int`, `unsigned`, `long`, `unsigned long` and, slopcc only, the 128-bit types, from `float`, `double` and `long double`) on both sides of both bounds, the bound itself where the format holds it, 815 cases. 1,378 cases in all, each built three ways (slopcc with the flags, slopcc without them, GCC with `CFLAGS` and `UBSAN_FLAGS`) and every case run in its own process: slopcc's outcome with the checks, without them, and GCC's must be the expected ones (730 traps, 647 runs to completion, 1 SIGSEGV that the check rightly lets through; GCC differs on 30 cases with the reason beside each, 36 cases are not built by GCC because they need libgcc); slopcc and slopcc-ubsan give the same assembly; 4,238 checks |
+| `slopcc-ubsan-test` | `tests/slopcc/test_ubsan.py`: the options (accepted, the items as separate options, `-fsyntax-only`, `-fsanitize-trap=all` alone, 15 refused option lists with their messages, status 2 and no output file); five IR dump cases (`ir-arith`, `ir-memory`, `ir-bitfield`, `ir-object`, `ir-atomic`, checked by hand); 14 case programs, one per check plus `constant`, `notchecked` and `thread` (the thread features, above), and `float-bounds`, generated by the script: every float-to-integer bound (bit-fields of 1 to 31 bits, signed and unsigned, `int`, `unsigned`, `long`, `unsigned long` and, slopcc only, the 128-bit types, from `float`, `double` and `long double`) on both sides of both bounds, the bound itself where the format holds it, 815 cases. 1,395 cases in all, each built three ways (slopcc with the flags, slopcc without them, GCC with `CFLAGS` and `UBSAN_FLAGS`) and every case run in its own process: slopcc's outcome with the checks, without them, and GCC's must be the expected ones (739 traps, 655 runs to completion, 1 SIGSEGV that the check rightly lets through; GCC differs on 30 cases with the reason beside each, 36 cases are not built by GCC because they need libgcc); slopcc and slopcc-ubsan give the same assembly; 4,289 checks |
 | `slopcc-ubsan-fuzz` | `tests/slopcc/ubsan_fuzz.py`: below |
 | `slopcc-ubsan-sources` | `tests/slopcc/ubsan_sources.py`: every real source with and without the flags, and the size cost (below) |
 | `slopcc-ubsan-libc` | `tests/slopcc/ubsan_libc.py`: libc-test's UBSan build compiled by slopcc (below) |
@@ -6616,12 +6626,12 @@ for a source is above). `slopcc-codegen-fuzz` with
 measured. `slopcc-opt-gain`, `scripts/count-insns.sh` and `scripts/slopcc-build.py` have no
 limit.
 
-**Four limits do not hold 4 times over, all for GCC compiling a test program**, with or
+**Four original limits fell short of 4 times, all for GCC compiling a test program**, with or
 without `-O1`: `slopcc-codegen-fuzz` (300 s; 381.4 s there), `slopcc-abi-matrix` (600 s; 382.9)
 and `slopcc-run-test` (120 s; 31.0), measured on 2026-12-20 by 14m's agent and reported, and
 `slopcc-ubsan-test` (120 s; the generated file of float-to-integer bounds needed 49.9, 38.3
 and 36.3 s in three runs here, the first with a cold cache). They are limits of lower layers
-for GCC's work and were not changed.
+for GCC's work, raised since in #395 (docs/TESTING.md).
 
 ### Mutation check
 
@@ -6764,9 +6774,10 @@ recorded commands, and the 16 tool binaries pass the ELF audit. `slopcc-libc-sta
 - `slopcc-stage-ir` covers all 22 places whose order changes the IR (6 were missing) and
   the atomic builtins: each place taken back alone makes it fail (the 23rd hunk of the
   fix, `lmem.c`, changes no dump); 1,539 lines;
-- `slopcc-selfhost-compare-test` plants 20 differences (14 before): one in each tool, in
-  an object and an assembly file of sloplibc, and two commands in the other order; three
-  mutants of `compare` that survived before are caught;
+- `slopcc-selfhost-compare-test` plants 25 differences (20 before): one in each tool, in
+  an object and an assembly file of sloplibc, two commands in the other order, paired
+  empty, blank-command and truncated records and a missing record; three mutants of `compare` that
+  survived before are caught;
 - `slopcc-codegen-sources` and `slopcc-codegen-test` ran stage 1's slopas and `slopcc -c`
   also with `SLOPCC_TOOLS`; they run stage 2's now;
 - `make SLOPB_OPT=-O1 slopcc-libc-stage2` compared the `-O1` build with an unoptimised
@@ -6844,10 +6855,14 @@ then plants one difference at a time and requires it to fail with its message an
 again once the difference is removed: a changed byte in each tool binary, a binary one
 byte longer, the archive, `start.o`, an object and an assembly file of slopcc and of
 sloplibc, a map, an extra file, a missing file, a changed recorded command, a dropped
-one, two recorded commands in the other order, stage
+one, two recorded commands in the other order, both records empty, both records
+truncated before their final NUL byte, a missing record, stage
 3's tools leading to stage 1's, one tool of stage 2's replaced, and a tree whose
-`.built` no longer matches. PASS: the control and 20 cases (2026-12-20; 14
-cases until then, 14 s with the trees built).
+`.built` no longer matches. A record that is missing or malformed must fail cleanly
+with its message, not a traceback. PASS with the built trees: the control and 20 cases
+(2026-12-20; 14 cases until then, 14 s with the trees built). #400 added the last three
+record cases (23 in all), verified on synthetic tiny trees before the real stage-2 and
+stage-3 trees are rebuilt and tested.
 
 Mutation check of `compare`: seven hand-made mutants of the driver (no record check,
 no tools check, files missing from B ignored, extra files in B ignored, maps skipped,
@@ -6896,7 +6911,7 @@ The first complete run of the suites on CI (run 50571674080, 2026-12-20) failed 
 fixed limits, 120 s for a `slopas` command and 900 s for a run of `libc-test.sh`; on a
 faster runner (run 50576567369) every suite passed. The limits that depend on the build
 are in `tests/slopcc/limits.py`, one column per build: with `SLOPCC_LIMITS` unset the
-lower layers' limits, unchanged, with `SLOPCC_LIMITS=stage2`, which the stage-2 recipes
+GCC build's limits, with `SLOPCC_LIMITS=stage2`, which the stage-2 recipes
 set, stage 2's. Those follow D-081's rule: 4 times the slowest time of what the limit
 bounds on the slowest supported host, rounded up to 30 s, at least 60 s. The host is the
 test VM of D-070 (`qemu-system-x86_64`, TCG, 2 CPUs, 1 GB, 1.5 or 2.5 GB where 1 GB is
@@ -6904,7 +6919,7 @@ too little) on the development Mac, 2026-12-20, one run per step. No other measu
 ran beside the first three, at most one beside each of the others; other agents' containers
 were running all the time.
 
-| Limit | Bounds | GCC-built tools | Slowest, measured | 4 times | Stage 2 |
+| Limit | Bounds | GCC-built tools before #395 | Slowest, measured | 4 times | Stage 2 |
 |---|---|---|---|---|---|
 | `slopas-test` | one `slopas` command; slowest `memory-largest` (256 MiB filled byte by byte) | 120 s | 345.4 s | 1,381.5 | 1,410 s |
 | `slopcc-codegen-test` | one command; slowest `memlimit.c` at `-O1` | 300 s | 225.9 s | 903.5 | 930 s |
@@ -6945,7 +6960,8 @@ Two things the measurements show besides:
   `slopld-diff` runs are the same whichever build of the tools is under test, so the limits
   of `make check`'s own runs of `slopcc-codegen-fuzz` (381.4 s of 300 s), `slopcc-abi-matrix`
   (382.9 of 600), `slopcc-run-test` (31.0 of 120) and `slopld-diff` (37.0 of 120) break the
-  rule as well; they were not changed. (`slopcc-ubsan-libc`, the fifth, was: 14k.)
+  rule as well. #395 applied the stage-2 limits to these four and set the
+  `slopcc-ubsan-test` build limit to 210 s on both (4 × 49.9 s, rounded up).
 - **The VM's speed varies.** GCC's UBSan debug build took 94 s in its memory-limited run
   where D-191 recorded 213 to 216 s on the same kind of host. At that speed a limit in
   this table would leave a factor of about 1.8, not 4; by D-081's rule a slower run recorded later
@@ -7151,9 +7167,6 @@ One, above: the evaluation-order dependence in `l128.c` and `lbuiltin.c` (14f) a
 - CI must confirm the branch after the merge of 14l at `d1a9a8b1`: on `65354e8f` both
   stage-2 jobs passed, and `make check` and `make run-tests` failed only on limits of 14i
   and 14j that this merge brings in raised.
-- Four limits of the same suites on the GCC-built tools, in `make check`, are unchanged and
-  break D-081's rule ("Time limits on stage 2"), and so does `slopcc-ubsan-test`'s for
-  GCC's compile of the float-to-integer bounds, on both stages (§18).
 - The owners' answers to D-152's numbered choices (among them whether the fixed
   point is the whole toolchain, both `-O` levels, and what "every slopcc test" means).
 - The UBSan builds of the tools, the debug-allocator library and the fuzzers are not
@@ -7201,7 +7214,9 @@ entries refused nonzero and named. `make slopcc-packages-test` (in `make check`;
 `tests/slopcc/slopcc_packages_test.py`) builds a synthetic tree with the real script,
 plants 12 defects and checks four of them through the make target itself (34 checks).
 
-It signs nothing and reads no key. The output depends on the tree only. The recipes'
+It signs nothing and reads no key. The output depends on the tree only. Even with
+`SLOPB_OPT=-O1`, the package uses the ordinary unoptimized `slophello` to match
+its recipe. The recipes'
 fixed parts are in `spam/recipes/`; the checksum of the source archive and the lists of
 objects, in link order, are filled in. How a key holder publishes the packages is in
 [LIVE-REPO.md](../spam/LIVE-REPO.md).
