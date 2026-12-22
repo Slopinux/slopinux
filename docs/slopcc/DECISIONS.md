@@ -2323,7 +2323,7 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
      host suite of the slopcc build (README §17 lists them), and the job `make
      slopcc-components-test` of `.github/workflows/ci.yml` runs it on every pull request,
      set up like the other jobs (same runner, container, packages and time-out). It leaves
-     out three Slopsh tests, named with the reason in one list, `SLOPSH_SLOPCC_LEFT_OUT`
+     out three slopsh tests, named with the reason in one list, `SLOPSH_SLOPCC_LEFT_OUT`
      in the Makefile (open question A); the suite prints each one as `LEFT OUT`, and a
      name in the list that is no test of the suite fails it. `make check` is as it was.
      The first run passed in 8 min 24 s (2026-12-19, README §17); the second failed in
@@ -2597,7 +2597,7 @@ above); this entry is D-142, given by the managing agent, and is not renumbered.
       itself is 14m.
 - **Open questions (A and B are resolved, C is open):**
   - **A. slopsh's nesting limits with a small stack (owners' decision of 2026-12-19,
-    question 329.b): Slopsh's tests run on the `-O1` build.** 14l runs them there, all of
+    question 329.b): slopsh's tests run on the `-O1` build.** 14l runs them there, all of
     them (D-151 choices 28 and 29). On the unoptimised build `test_deep_recursion_through_nested_bodies`,
     `test_eval_and_dot_nesting_with_a_small_stack` and
     `test_nesting_limits_with_a_small_stack` are left out of `slopsh-test-slopcc`
@@ -3229,7 +3229,7 @@ D-149 14j's).*
   11. **`SLOPB_OPT=-O1`** builds 14i's and 14j's slopcc build with `-O1` in its own
       trees (`build/slop-O1`, `build/slop-O1-run`, its own audit stamps and image
       names), so that every component suite can run on optimised code. It is not part
-      of `make check` (since 2026-12-20 CI runs Slopsh's suites on it, choice 28); empty, the default, keeps 14i's and 14j's commands exactly.
+      of `make check` (since 2026-12-20 CI runs slopsh's suites on it, choice 28); empty, the default, keeps 14i's and 14j's commands exactly.
       Alternatives: (a) as now; (b) the slopcc build optimised by default; (c) both
       builds in `make check` (doubles the slopcc build's time).
   12. **`imul` never takes an immediate.** The two-operand `imul` has no immediate form;
@@ -3365,17 +3365,17 @@ D-149 14j's).*
       the case programs, on every C source and on the fuzzer's units. An optimisation that
       is allowed to change one of these later must change this check too. Alternatives:
       (a) as now; (b) single cases only.
-  28. **Slopsh's tests run on the `-O1` build (the owners' decision of 2026-12-19,
-      question 329.b: "For the slopcc build, the Slopsh tests are run on the `-O1` build
-      (no change to the compiler).")** `slopcc-slopsh-opt-test` runs both Slopsh suites,
+  28. **slopsh's tests run on the `-O1` build (the owners' decision of 2026-12-19,
+      question 329.b: "For the slopcc build, the slopsh tests are run on the `-O1` build
+      (no change to the compiler).")** `slopcc-slopsh-opt-test` runs both slopsh suites,
       plain and UBSan, on `build/slop-O1` with no test left out.
   29. **Where and beside what they run.** In 14j's CI job, as the last step of
       `slopcc-components-test`, after the build of `build/slop-O1` (`slopcc-libc-opt`),
-      which runs beside the other suites. The unoptimised build keeps its two Slopsh runs
+      which runs beside the other suites. The unoptimised build keeps its two slopsh runs
       without the three small-stack tests, because it is the build the components' other
       suites and the QEMU suites use. slopcrypto's branch audit is not run on the `-O1`
       build: it was not before, and it would need a list reviewed from the `-O1` code.
-      Alternatives: (a) as now; (b) only the `-O1` runs (shorter; the unoptimised Slopsh
+      Alternatives: (a) as now; (b) only the `-O1` runs (shorter; the unoptimised slopsh
       then runs in QEMU only); (c) every component suite on the `-O1` build too.
   30. **The `-O1` build keeps the time limits of the unoptimised slopcc build.** Its suites
       run through the same targets, whose limits follow D-081's rule for slower code, so
@@ -3884,7 +3884,7 @@ request had taken that number.
   - The starting package is trusted as any binary is: the test shows that it reproduces
     itself from source, not that the GCC-built stage 1 it descends from is honest.
   - slopcc does not link, so recipes call `slopld` with `start.o` and `libsloplibc.a`.
-  - Slopinux has no `make`: the recipe compiles the files one after another in a Slopsh
+  - Slopinux has no `make`: the recipe compiles the files one after another in a slopsh
     script.
 - **Evidence (2026-12-20, dev container under Rosetta, QEMU with TCG):** 49 checks PASS
   in 96 s, of which `spam build slopcc` took 74 s and the copying recipe 2.4 s; 63 entries

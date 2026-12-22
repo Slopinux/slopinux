@@ -1,11 +1,18 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#347 naming review (2026-12-22).** Merged main at `c3479024` and
+lowercased component names in the newer documentation and test comments.
+The slopsh script-version test passed with mixed-case and lowercase
+version 2 markers (exit 2, empty stdout, lowercase diagnostic).
+Both slopsh and slopbox passed ELF audits; `decisions-check` passed.
+Full suites left to CI.
 
 **Combined review branch (2026-12-21, Codex GPT-6).** `integration/approved-120-449`
 combines #120, #408, #409, #435, #443 and #449 on cb625b87. Only the status
 history and decision index conflicted. Local integration checks passed for
-Slopbox (275 each) and Sloplog (91 each) in normal and UBSan builds,
+slopbox (275 each) and sloplog (91 each) in normal and UBSan builds,
 authentication and the VGA console (11). Both normal and UBSan guests
 passed slopinit and console login (121 checks each for login).
 GNU as comparisons were enabled for slopas (7,184 checks). Codegen passed
@@ -143,9 +150,9 @@ on both ddb98053 and the combined branch.
 **Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-2026-12-21` combines #330, #336 (including #338),
 #404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423
-and #436 on main at 9a9de1cb. Both Slopsh regression targets remain in
+and #436 on main at 9a9de1cb. Both slopsh regression targets remain in
 `.PHONY` and `check`. The decision index retains D-194, D-196 and D-197.
-Local targeted checks passed, including HTTP fixtures (182), Slopsh paths
+Local targeted checks passed, including HTTP fixtures (182), slopsh paths
 and exclusions (7 and 16), SPAM units (7,471), slopcc optimisation (1,404)
 and libc comparison fixtures (50). KVM passed the password lock suite (226),
 Stage 6 crash and system suites (93 and 54), and both package banner boots.
@@ -212,7 +219,7 @@ slopcc-libc-repro`, `make analyze` and the QEMU suites.
 `--unoptimised-slopcc` argument. Both misleading GCC directory names failed
 the new tests before the fix. Selection (16) and component limits (92) passed.
 
-**Slopsh `SLOPSH_LEFT_OUT` is scoped and cannot empty the suite (#393, branch
+**slopsh `SLOPSH_LEFT_OUT` is scoped and cannot empty the suite (#393, branch
 `fix/393-slopsh-left-out`, 2026-12-20, OpenCode / DeepSeek V4.1 Flash 1214).**
 `tests/slopsh/test_slopsh.py` refuses a `SLOPSH_LEFT_OUT` that leaves no test to run,
 names a test outside D-149's three 1 MiB-stack tests
@@ -228,7 +235,7 @@ selection on both unoptimised slopcc builds and the Makefile's `SLOPSH_SLOPCC_LE
 (0 tests)` for all tests left out, accepted on the GCC plain/UBSan and -O1 builds and for
 one other valid test); after it `make slopsh-left-out-test` PASSED (14 checks) and
 `make component-limits-test` PASSED (92 checks). Not run: the full `make check`,
-`make run-tests`, any Slopsh suite against real binaries, and `slopsh-test-slopcc`
+`make run-tests`, any slopsh suite against real binaries, and `slopsh-test-slopcc`
 (`make slopsh-left-out-test` uses a stand-in runner; no decision added).
 
 **Review #419:** split the verifier's Python command into arguments. All 81
@@ -495,9 +502,9 @@ Not run: `make check`, `make run-tests`, QEMU suites.
 partial destination in both GCC builds before the fix. For new names `cp`
 now publishes an anonymous file via `linkat` after copying (D-224). This
 requires `O_TMPFILE` and permission to link the open inode. Existing files
-still use in-place writes. PASS: Slopbox normal and UBSan with both GCC
+still use in-place writes. PASS: slopbox normal and UBSan with both GCC
 and slopcc (275 checks each), KVM libc normal and UBSan including linkat,
-Slopsh console (52), decisions-check. Full suites left to CI.
+slopsh console (52), decisions-check. Full suites left to CI.
 
 **Stage 7 security fixes (#131, #132, #133, #116, #115).** `cp` creates targets
 exclusively and never grants set-ID bits (D-224); `rm -r` anchors recursive
@@ -663,7 +670,7 @@ did not change (same `SHA256SUMS`). PASS after the merge: `slopcc-stage2-suites-
 `clippy-spam-build-selftest`, `decisions-check`. The QEMU suite was not booted again; its
 390 s hold D-081's rule (4 x 96 s on the D-070 host).
 
-**14l up to date with the thread features, and Slopsh's tests on the `-O1` build (branch
+**14l up to date with the thread features, and slopsh's tests on the `-O1` build (branch
 `stage8-14l-slopcc-opt`, PR #221, D-151, 2026-12-20, owner request, Claude Opus 5.5).**
 Merged 14k four times (`e0b03289`, `14874503`, `db703960`, `8f954a76`). *The optimiser and
 the new IR operations (docs/slopcc/README.md §18 "Atomic and thread-local objects"):* five faults, all wrong code
@@ -680,7 +687,7 @@ change, on every case program, every C source and the fuzzer's units; five new c
 files replayed); its comparison with GCC's passes with no allowance of its own (572
 objects, 60 programs).
 *Owners' decision 329.b:* the CI job `make slopcc-components-test` ends with
-`slopcc-slopsh-opt-test`, both Slopsh suites on the `-O1` build with no test left out; the
+`slopcc-slopsh-opt-test`, both slopsh suites on the `-O1` build with no test left out; the
 three tests with a 1 MiB stack pass there, plain and UBSan. slopcrypto's branch audit does
 not run on the `-O1` build (its list is a review of unoptimised output) and was not added.
 *Time limits (2026-12-20):* the `-O1` build's suites keep the limits 14i, 14j and 14k
@@ -699,7 +706,7 @@ runs), `slopcc-codegen-fuzz` (600 programs), `slopcc-float-consts`, `slopcc-abi-
 `slopcc-sema-test` (852), `run-test-images-test`, `run-tests-order-test`,
 `object-deps-test`, `decisions-check`. FAIL there, as GCC's own build does:
 `slopcc-libc-math` and `slopcc-ubsan-libc` (libc-test crashes under Rosetta) and 6 of
-Slopsh's 183 tests.
+slopsh's 183 tests.
 CI on `d5082573` (run 50566540771): `make slopcc-components-test` passed, in it `slopsh-test`
 and `slopsh-test-ubsan` of the `-O1` build with 183 tests each, none left out; `make
 run-tests` passed; the two `make check` jobs had not finished when the next push replaced
@@ -709,11 +716,11 @@ CI on `5ff749aa` (run 50568205153): `make run-tests` passed; both `make check` j
 since.
 After the last merge, PASS: `component-limits-test` (92 checks), `libc-test-limits` (20),
 `run-test-images-test` (54 images), `run-tests-order-test` (44), `decisions-check`; in the
-test VM `slopcc-opt-test` (1,395), `slopcc-codegen-test` with `-O1` (683), and both Slopsh
+test VM `slopcc-opt-test` (1,395), `slopcc-codegen-test` with `-O1` (683), and both slopsh
 suites on the `-O1` build, 182 of 183 tests each: `test_completion_hook_with_the_real_spam`
 fails there with GCC's build too (spam refuses the VM's work directory as unsafe).
 Not run locally: the full `make check` and `make run-tests`, `slopcc-opt-suites` as a whole,
-`slopcc-libc-repro`, any Slopinux image in QEMU, the component suites other than Slopsh's
+`slopcc-libc-repro`, any Slopinux image in QEMU, the component suites other than slopsh's
 on the `-O1` build.
 
 **14k with the thread library, and two owners' decisions (branch
@@ -827,7 +834,7 @@ new named entries, five calls GCC makes by itself and one folded static (D-149 c
 they await the owners). The decisions:
 (1) *A CI job for the components' suites* (328.d): the job `make slopcc-components-test`
 runs every host suite of the slopcc build on every pull request (choice 1).
-(2) *Slopsh's tests run on the `-O1` build* (329.b): that build comes with 14l. Until then
+(2) *slopsh's tests run on the `-O1` build* (329.b): that build comes with 14l. Until then
 three tests with a 1 MiB stack are left out of `slopsh-test-slopcc`, by name and with the
 note "moves to the `-O1` build in 14l", in `SLOPSH_SLOPCC_LEFT_OUT` (open question A).
 (3) *A reviewed list of slopcc's jumps for slopcrypto's branch audit* (330.b): 61
@@ -7645,7 +7652,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #347 naming review and mixed-case marker coverage |
 
 
 ## Components
@@ -8106,7 +8112,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - **Intermittent `getcwd` failures under `qemu-x86_64` in the dev container (D-145
   O3):** three `getcwd` checks of libc-test failed in 2 of 9 local debug-allocator runs
   (one slopcc, one GCC `-O0`) and passed on rerun.
-- **Three Slopsh tests fail on the slopcc build and are left out of its suites (14j,
+- **Three slopsh tests fail on the slopcc build and are left out of its suites (14j,
   D-149 open question A):** `test_deep_recursion_through_nested_bodies`,
   `test_eval_and_dot_nesting_with_a_small_stack` and
   `test_nesting_limits_with_a_small_stack` overflow a 1 MiB stack, because slopcc gives

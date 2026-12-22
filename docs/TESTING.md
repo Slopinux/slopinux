@@ -1225,7 +1225,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`tests/slopcc/opt_gain.py`): criterion 12.6 on the two stage-2 builds of
   `make slopcc-stage2`; fails if the `-O1` build does not execute at least 2 times
   fewer instructions on the workload or its slopcc `.text` is not at least 25% smaller,
-  or if any output of the four builds differs. `SLOPB_OPT=-O1` (not in `make check`; CI runs Slopsh's suites on it)
+  or if any output of the four builds differs. `SLOPB_OPT=-O1` (not in `make check`; CI runs slopsh's suites on it)
   builds the slopcc build of 14i and 14j at `-O1` in `build/slop-O1`, so that
   `slopcc-components-test` and every `*-slopcc` suite can run on optimised code. The fixed
   time limits that runs with `-O1` meet were checked against D-081's rule on the D-070 host
@@ -4494,7 +4494,7 @@ A manual TCG run keeps
 |---|---|---|---|
 | `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and Slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
+| `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The

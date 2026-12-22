@@ -6,7 +6,7 @@ only on the unoptimised slopcc build's run trees (build/slop-run and build/slop-
 and must refuse unknown names, other tests, other builds (the GCC build, its UBSan
 builds and the -O1 slopcc build) and a selection that leaves no test to run. Run the
 suite script with a stand-in unittest runner that records the selected test names, so
-nothing is built and no Slopsh test runs.
+nothing is built and no slopsh test runs.
 
 Usage: slopsh-left-out-test.py MAKE
 """

@@ -3447,7 +3447,7 @@ revisions to a version.
 
 ## Specification
 
-**SPAM — Slop PAckage Manager**  
+**SPAM — Slop PAckage Manager**\
 **Project Specification & Development Guidelines**
 
 - Project name: SPAM (Slop PAckage Manager)

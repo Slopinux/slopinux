@@ -204,7 +204,7 @@ and the components' C test programs in the same build, their suites and QEMU boo
 run-tests` with the seven slopcc QEMU suites (14i's two and 14j's five); the
 maintainer approved PR #217 at that head ("merge after its base, #212"). Since the
 owners' decisions of 2026-12-19 the component suites run on the slopcc build in a CI job
-of their own, `make slopcc-components-test` (D-149 choice 1); three Slopsh tests with a
+of their own, `make slopcc-components-test` (D-149 choice 1); three slopsh tests with a
 1 MiB stack are left out of it, by name, and run on the `-O1` build since 14l (open question A),
 and slopcrypto's branch audit has a second, reviewed list for slopcc's objects (choice
 4). The thread features of `main`'s thread library (D-200, D-214) were added to
@@ -1079,7 +1079,7 @@ build already exists (`scripts/slopcc-stage2.mk` through 14i's driver, one tree 
 comparison of stage 2 and stage 3 a byte comparison of the two trees. Whether the
 fixed point is taken at `-O0` or `-O1` is for the owners (D-151 choice 1 keeps `-O0`
 the default). `SLOPB_OPT=-O1` builds every component at `-O1` in `build/slop-O1`; CI runs
-Slopsh's suites on it (`slopcc-slopsh-opt-test`). A new IR operation must be listed in
+slopsh's suites on it (`slopcc-slopsh-opt-test`). A new IR operation must be listed in
 `ir_for_uses` (`opt.c`; the compiler refuses it otherwise) and, if `-O1` may not touch it,
 in `tests/slopcc/optkeep.py`; §18 "Atomic and thread-local objects" says what each pass
 relies on.
@@ -1096,7 +1096,7 @@ suite. A new component suite needs a `*-slopcc` target in `SLOPCC_HOST_SUITES`, 
 program an entry in `SLOPB_COMPONENT_PROGRAMS` with its `SLOPB_LINK_<name>`. When
 slopcrypto or slopcc's code generation changes, `slopcrypto-test-slopcc` may fail on
 `scripts/tests/slopcrypto-branches-slopcc.txt`: review the named function again before
-changing its entry (choice 4). **Left out** of the unoptimised build's suites: three Slopsh
+changing its entry (choice 4). **Left out** of the unoptimised build's suites: three slopsh
 tests with a 1 MiB stack (open question A; `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile), which
 14l runs on the `-O1` build. What CI has shown: run 49096622584 on `96bae894` passed `make
 check` (`slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare`,
@@ -1110,7 +1110,7 @@ for the 9 `FOLDED_GLOBAL` statics); 14i's driver hashes only the source director
 replays from a copy in `build/slop.src` (`bcda9582`), so `SLOPB_SOURCE_DIRS` names every
 directory the components' build reads (choice 10). 14k (below) adds the UBSan
 builds to the same build, and makes `slopnet-parser-test` and `resolv-test` the GCC
-build's UBSan programs there too. 14l runs Slopsh's tests whole on the `-O1` build (§18);
+build's UBSan programs there too. 14l runs slopsh's tests whole on the `-O1` build (§18);
 slopcrypto's branch list is for the unoptimised output, so optimised code needs its own
 review (choice 4), which nobody has made.
 
@@ -6216,7 +6216,7 @@ scripts, 1,808 slopcrypto API iterations) found no output difference.
 
 ### Not done in 14j
 
-- The three left-out Slopsh tests (D-149 open question A): 14l runs them on its `-O1`
+- The three left-out slopsh tests (D-149 open question A): 14l runs them on its `-O1`
   build (§18).
 - `slopcc-libc-repro` with the components and the QEMU suites do not run locally
   (`fakeroot` for the stage 6 image is absent from the dev container); CI runs both.
@@ -6548,7 +6548,7 @@ thread library's sources came in by themselves. `slopcc-libc-compare` on it pass
 names were shared by the two builds and are now apart: the UBSan suites' run tree
 (`build/slop-O1-ubsan`) and the audit logs.
 
-**Slopsh's tests run whole on this build** (the owners' decision of 2026-12-19, question
+**slopsh's tests run whole on this build** (the owners' decision of 2026-12-19, question
 329.b: no change to the compiler). `make slopcc-slopsh-opt-test` makes the `-O1` build and
 runs `slopsh-test-slopcc` and `slopsh-test-ubsan-slopcc` on it with nothing left out; it is
 the last step of the CI job `make slopcc-components-test`. The three tests with a 1 MiB
@@ -6729,7 +6729,7 @@ error instead of naming the program.
   instruction selector's share of the gain, which is not measured (choice 15).
 - Optimisation is off by default (choice 1): every build, suite and golden file stays
   `-O0`, and the slopcc build is optimised only with `SLOPB_OPT=-O1`, which is not in
-  `make check`. Of the components' suites only Slopsh's run on it in CI (choice 29); the
+  `make check`. Of the components' suites only slopsh's run on it in CI (choice 29); the
   others, slopcrypto's branch audit among them, are run by hand only (choice 11).
 - The exact instruction counts are QEMU 11.1.4's; CI installs a rolling `qemu-user`,
   and `slopcc-opt-gain` checks the thresholds only (choice 22).
@@ -7216,7 +7216,7 @@ objects, in link order, are filled in. How a key holder publishes the packages i
 ### The test
 
 `make run-test-slopcc-package` (in `make run-tests`) boots an image whose `/bin` holds
-`spam`, Slopsh and Slopbox and no compiler. As an ordinary user it:
+`spam`, slopsh and slopbox and no compiler. As an ordinary user it:
 
 1. signs the three prepared trees with a test key, makes a repository and publishes only
    `slopcc-bootstrap` in it; `slophello` cannot be built yet. Each tool of the starting
