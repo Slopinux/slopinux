@@ -9,6 +9,20 @@ version 2 markers (exit 2, empty stdout, lowercase diagnostic).
 Both slopsh and slopbox passed ELF audits; `decisions-check` passed.
 Full suites left to CI.
 
+**#424 README review (2026-12-22).** The component list now links to
+slopfetch's package availability section. Verified the link and heading locally.
+
+**#424 guide review (2026-12-22).** The SPAM handoff and slopfetch guide
+mark `main` as retired. Checked snapshot and targets lengths and SHA-256
+hashes against their parent metadata for `core`, `extra`, `community` and
+`dev`. None listed `slopfetch`; `dev` listed `slophello` 1.0.0 and 1.0.1.
+Recheck the listings before adding new slopfetch install commands.
+
+**slophello upstream (2026-12-20).** The standalone package now lives in
+`Slopinux/slophello`. The Stage 1 source matches its `v1.0.0` tag byte for byte;
+`make audit-slophello slophello-test` passed. The [tag release](https://github.com/Slopinux/slophello/actions/runs/50659366304)
+succeeded. Check the [live channel notes](spam/LIVE-REPO.md) before installing.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`

@@ -1,11 +1,14 @@
 # SPAM handoff — Stage 8 #9 parts 2 to 4, #10 part 2, #13 part 6
 
-## Live test repository
+## SPAM test repositories
 
-`https://spam.piwo.ovh` serves the `main` test repository with `hello` 1.0.0
-and `slopfetch` 0.1.0, 0.1.1 and 0.1.2 (targets/snapshot/timestamp version 5).
-Its root fingerprint, client commands, key location (no offline backup), expiry
-and the verified QEMU system install are in [LIVE-REPO.md](LIVE-REPO.md).
+See the [current channel notes](LIVE-REPO.md) for `core`, `extra`, `community`
+and `dev`.
+
+**Historical inventory:** The `main` test repository at `https://spam.piwo.ovh`
+was retired on 2026-12-20. Its version 5 metadata listed `hello` 1.0.0 and
+`slopfetch` 0.1.0, 0.1.1 and 0.1.2. Its root fingerprint and client commands
+do not apply to the current channels.
 
 ## Item 12 combined (`stage8-12-management`, 2026-12-12)
 
