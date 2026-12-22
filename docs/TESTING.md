@@ -1389,6 +1389,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   Drive `/etc/slop/files.sl` to select `alpha.png`, refresh and go up.
   Check keyboard navigation, disabled Up at root and read-only rejection.
   Host checks cover invalid paths, wrong target and mismatched commits.
+  Both graphics host suites also run `tests/slopgfx/files.py` in a private
+  scratch directory. Check ordering, symlinks, failed navigation, deleted
+  ancestors and the 64-cell and 512-entry boundaries. Run as a non-root
+  user to exercise traversal through a search-only parent.
   Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
   selection pixels, cut/paste, replacement and read-only rejection. Host
   tests cover editing at capacity, malformed UTF-8 and field packets.

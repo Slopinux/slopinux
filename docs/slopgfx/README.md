@@ -256,10 +256,12 @@ and size in bytes for a regular file.
 | Page Up / Page Down | Move by a screenful |
 | Home / End | Select the first or last item |
 | Enter | Open the selected folder |
-| Backspace | Go to the parent folder |
+| Backspace | Go up to the nearest ancestor that can still be listed |
 | F5 | Read the folder again and select the first item |
 
 This version browses metadata only. It never follows symbolic links.
+Intermediate folders require search permission. If the current folder
+and its parent disappear, Up and Backspace keep trying ancestors through `/`.
 Paths must be absolute, with no `.` or `..` components or extra slashes.
 Names and paths use the Text Fields repertoire and limit of 64 cells.
 `partial` means the folder exceeded 512 entries, a name was unsupported
@@ -470,7 +472,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (274 checks, including SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (including the SlopFiles temporary-directory fixture, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

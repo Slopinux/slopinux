@@ -30,6 +30,7 @@ static int failures;
 static int checks;
 
 int lifecycle_fuzz(void);
+void test_directories(void (*verify)(int, const char *));
 
 static void check(int condition, const char *what)
 {
@@ -1502,7 +1503,7 @@ static void test_files(void)
     check(!field_decode(name, "relative") && files_set(0, name) < 0 &&
           !field_decode(name, "/../") && files_set(0, name) < 0 &&
           !field_decode(name, "//") && files_set(0, name) < 0 &&
-          !files_snapshot()->line[0][0], "invalid paths cannot replace the last listing");
+          !files_snapshot()->line[0][0], "invalid paths leave the initial view empty");
     int user[2], client[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, user) ||
         socketpair(AF_UNIX, SOCK_SEQPACKET, 0, client)) {
@@ -1904,6 +1905,10 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--window"))
         return window_fixture();
+    if (argc == 2 && !strcmp(argv[1], "--files")) {
+        test_directories(check);
+        return failures != 0;
+    }
     test_channel();
     test_apps();
     test_grants();

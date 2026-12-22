@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**SlopFiles review #360 (2026-12-22).** Up finds a surviving ancestor,
+search-only parents permit traversal and 65-cell paths report “Path too long”.
+All three failed before the fix. Both graphics host variants passed 274
+checks plus 10 directory checks each as a non-root user, including sorting,
+symlinks, preservation and truncation. `decisions-check` passed. Full host
+and guest suites left to CI by owner request.
 
 **SlopFiles (2026-12-19, D-212).** `slopgfx desktop files` browses
 directories and displays file types and regular-file sizes. The unprivileged

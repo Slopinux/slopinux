@@ -11,7 +11,9 @@ file; the rules and the index of all decisions are in
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-210.
 - **Choice:** run the browser in the existing unprivileged client, with
   independent listings per process. Walk absolute paths one component at
-  a time using `openat` with `O_DIRECTORY | O_NOFOLLOW`. Reject dot
+  a time using `openat` with `O_DIRECTORY | O_NOFOLLOW`. Use `O_PATH`
+  on intermediate directories so traversal needs only search permission,
+  and request read access for the directory being listed. Reject dot
   components and repeated or trailing separators except the root itself.
   Classify entries with `fstatat` without following links. Never open
   non-directories, execute names or write to the filesystem.
