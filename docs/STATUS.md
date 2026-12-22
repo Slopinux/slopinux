@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
@@ -7016,6 +7016,12 @@ failed on 30739b28 and passed after the fix, including the future-format case.
 the repository unchanged and installable; the unchanged renewal committed.
 Focused host checks only (Rust opt-level 0 for SPAM); full CI pending.
 Keep recipe entries out of the live catalog until the website supports them.
+
+**#431 publish test (2026-12-22).** Job 157250610652 failed before the
+concurrent publishers started: the recipe suite reset `publish/repo`, deleting
+the pinned root. The new repository snapshot assertion failed before giving
+the recipe suite its own scratch directory. The focused host run then passed
+through both concurrency checkpoints (55 client commands). Full suites left to CI.
 
 ## In progress
 
