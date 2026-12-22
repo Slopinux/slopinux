@@ -9,6 +9,8 @@ Live host regressions including a USB tail write. Sentinel creation and
 ext4 signature/label checked separately. Next: run `run-test-live` with
 the new serial markers, ext4 disk and full USB hash; the boot results
 below predate these checks. CI omits both Stage 10 firmware targets.
+Merged #450 at 1357cb29. The Live-only welcome files now use its explicit
+0644 copy rule; the regression reproduced a 0600 motd before the fix.
 
 **Stage 10 Live (D-229, `stage10/live-iso`, 2026-12-21).** `make live-iso`
 builds `slopinux-live.iso` separately from the installer. Two builds with

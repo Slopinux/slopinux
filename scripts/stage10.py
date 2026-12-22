@@ -56,11 +56,11 @@ def system_tree(work, binaries, *, live=False):
         copy_file(units / "available" / unit, services / "available" / unit, 0o644)
         (services / "enabled" / unit).symlink_to("../available/" + unit)
     if live:
-        shutil.copy(conf / "live/welcome.conf", services / "available")
+        copy_file(conf / "live/welcome.conf", services / "available/welcome.conf", 0o644)
         (services / "enabled/welcome.conf").symlink_to("../available/welcome.conf")
         with (services / "available/shell.conf").open("a") as f:
             f.write("\nafter = welcome\n")
-        shutil.copy(conf / "live/motd", tree / "etc")
+        copy_file(conf / "live/motd", tree / "etc/motd", 0o644)
     (tree / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/slopsh\n")
     (tree / "etc/group").write_text("root:x:0:\n")
     (tree / "etc/passwd").chmod(0o644)
@@ -163,7 +163,7 @@ def live_iso(work, build, kernel, loader):
     cd = work / "cd"
     cd.mkdir()
     fat.rename(cd / "esp.img")
-    shutil.copy(ROOT / "config/slop/live/motd", cd / "README.TXT")
+    copy_file(ROOT / "config/slop/live/motd", cd / "README.TXT", 0o644)
     image = work / "slopinux-live.iso"
     # One ESP, addressed by the optical boot catalog and by GPT on USB.
     run("xorriso", "-as", "mkisofs", "-V", "SLOPLIVE", "-efi-boot-part",

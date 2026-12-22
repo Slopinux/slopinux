@@ -21,12 +21,24 @@ class Layout(unittest.TestCase):
             for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
                          "passwd slopuser slopnet slopfetch spam").split():
                 (work / name).write_text(name)
-            tree = stage10.system_tree(work, work, live=True)
+            conf = work / "config/slop"
+            units = conf / "services-vga/available"
+            units.mkdir(parents=True)
+            (conf / "live").mkdir()
+            for name in ("sloplog.conf", "services-vga/available/logger.conf",
+                         "services-vga/available/shell.conf", "live/welcome.conf", "live/motd"):
+                path = conf / name
+                path.write_bytes((stage10.ROOT / "config/slop" / name).read_bytes())
+                path.chmod(0o600)
+            with patch.object(stage10, "ROOT", work):
+                tree = stage10.system_tree(work, work, live=True)
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
                              {"logger.conf", "shell.conf", "welcome.conf"})
             self.assertIn("tty = tty1", (enabled / "shell.conf").read_text())
+            for path in [tree / "etc/motd", *enabled.iterdir()]:
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644, path)
             self.assertFalse((tree / "disk.img").exists())
             self.assertFalse(list(tree.rglob("stage10-*")))
 
