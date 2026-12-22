@@ -93,7 +93,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   oneshot exceeds its share of PID 1's 64 KiB journal queue. `sloplog-test`
   sends a uid-1000 flood before and after 80 quiet root records through the
   forwarder, requiring all 80 in the journal and a loss note naming the noisy
-  service in either order; it also sends a single service's >16 KiB burst
+  service in either order. The flood fixture limits each pressure flush to
+  one byte during enqueue, then restores normal sends. `logfwd-test` checks
+  both orders with a fast reader too. `sloplog-test` also sends a single service's >16 KiB burst
   through `supervise_read` (200 lines) and `supervise_close_output` (400 lines)
   with a live daemon, requiring every line and no loss note. `logfwd-test` also
   checks one bounded connection attempt for an offline burst and one retry on an
@@ -493,6 +495,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   modes such as the Docker Desktop bind mount).
   Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
+  shadow aging boundary (#440) uses `SLOPUSER_TEST_AGING_DAY` in `passwd-test`
+  only. The same entry must be refused unchanged on its inactivity deadline
+  (day 20001) and renew successfully on day 20000, moving the deadline by one
+  day. Checks and writes use this clock; attempt policy and delays do not.
+  The suite also covers the
   production binary's setuid refusal, wrong and correct old passwords, old-password
   revocation after a change, cross-user refusal, root changing another account, a
   locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
@@ -1267,19 +1274,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   they replace, 59 min and 1 h 42 min).
   The suites' time limits on stage 2 follow D-081's rule (4 times the slowest measured,
   rounded up to 30 s) from one run of each step in the D-070 test VM on 2026-12-20; with
-  the GCC-built tools they are as before. `tests/slopcc/limits.py` has both, chosen by
+  the GCC-built tools the shared GCC and program runs use the same limits (#395).
+  `tests/slopcc/limits.py` has both, chosen by
   `SLOPCC_LIMITS` (unset or `stage2`), and `slopcc-limits-test` pins them:
 
   | Limit | GCC-built tools | Slowest measured | Stage 2 |
   |---|---|---|---|
   | `slopas-test`, one command | 120 s | 345.4 s | 1,410 s |
   | `slopcc-codegen-test`, one command | 300 s | 225.9 s | 930 s |
-  | `slopcc-codegen-fuzz` and `-opt`, one command | 300 s | 381.4 s | 1,530 s |
-  | `slopcc-abi-matrix`, one command | 600 s | 382.9 s | 1,560 s |
-  | `slopcc-run-test`, one command | 120 s | 31.0 s | 150 s |
+  | `slopcc-codegen-fuzz` and `-opt`, one command | 1,530 s | 381.4 s | 1,530 s |
+  | `slopcc-abi-matrix`, one command | 1,560 s | 382.9 s | 1,560 s |
+  | `slopcc-run-test`, one command | 150 s | 31.0 s | 150 s |
+  | `slopcc-ubsan-test`, one build command | 210 s | 49.9 s | 210 s |
   | `slopcc-opt-test`, one command | 120 s | 30.5 s | 150 s |
   | `slopld-test`, the rescan link | 60 s | 15.9 s | 90 s |
-  | `slopld-diff`, one program's run | 120 s | 37.0 s | 150 s |
+  | `slopld-diff`, one program's run | 150 s | 37.0 s | 150 s |
   | `slopcc-fuzz`, the whole fuzzer | 600 s | 164.2 s | 660 s |
   | `slopas-fuzz`, the comparison with GNU as | 1,200 s | 635.7 s | 2,550 s |
 
@@ -2087,8 +2096,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   records the writer had acknowledged before the kill, and `sloplogd` must accept a
   record that `sloplog` returns. Login can precede the journal socket: retry
   only `ENOENT`/`ECONNREFUSED` at connect, before any write. Read back the
-  service, PID and message. `make stage6-journal-test` replays startup,
-  write failure and a shell history echo containing the marker.
+  service, PID and message. A socket write can precede ingestion: repeat
+  only an empty query within the same 30 seconds. The root write probe uses
+  `WRITE_TIMEOUT` like the durable acknowledgements. `make stage6-journal-test`
+  replays a slow root write, startup, empty and failed queries, write failure,
+  a wrong service and a shell history echo containing the marker.
   Boots 1-3 then start `stage6-crash-writer write`
   (64-byte records, fsync every 16, a temporary state file renamed into place and the
   directory fsynced, then a `durable N` line) and SIGKILL QEMU at a fixed pattern:
