@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "aging.h"
 #include "auth.h"
 #include "slopcrypto.h"
 
@@ -78,23 +79,43 @@ int auth_locked(const char *hash)
     return hash == NULL || hash[0] == '\0' || hash[0] == '!' || hash[0] == '*';
 }
 
-const char *auth_account_disabled(const struct spwd *sp)
+const char *auth_aging_at(const struct spwd *sp, long today, int *change)
 {
-    time_t now;
-    long today;
-
+    *change = 0;
     if (sp == NULL)
         return "missing shadow entry";
-    now = time(NULL);
-    if (now == (time_t)-1)
+    if (today < 0)
         return "cannot read the clock";
-    today = (long)(now / 86400);
     if (sp->sp_expire > 0 && today >= sp->sp_expire)
         return "account expired";
-    if (sp->sp_lstchg > 0 && sp->sp_max >= 0 && sp->sp_inact >= 0 &&
-        today >= sp->sp_lstchg + sp->sp_max + sp->sp_inact)
-        return "password inactive";
+    if (sp->sp_lstchg == 0) {
+        *change = 1;
+    } else if (sp->sp_lstchg > 0 && today >= sp->sp_lstchg && sp->sp_max >= 0) {
+        long age = today - sp->sp_lstchg;
+
+        if (age >= sp->sp_max) {
+            if (sp->sp_inact >= 0 && age - sp->sp_max >= sp->sp_inact)
+                return "password inactive";
+            /* With max=0, allow re-login on the day of a successful
+             * change instead of requiring an endless series of changes. */
+            *change = age != 0;
+        }
+    }
     return NULL;
+}
+
+const char *auth_aging(const struct spwd *sp, int *change)
+{
+    time_t now = aging_time();
+
+    return auth_aging_at(sp, now < 0 ? -1 : (long)(now / 86400), change);
+}
+
+const char *auth_account_disabled(const struct spwd *sp)
+{
+    int change;
+
+    return auth_aging(sp, &change);
 }
 
 static int parse_iterations(const char *text, size_t length, unsigned long *value)

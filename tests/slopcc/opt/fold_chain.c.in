@@ -1,0 +1,17 @@
+/* Folded results that are folded again: an int result is kept as its 32-bit value
+ * sign-extended (as the front end writes int constants), so a negative difference
+ * compares below 0, equals -7 and widens to -7L. */
+//! ir chain -O1 lacks = (sub|add|setcc)
+int chain(void)
+{
+    int x = 3, y = 10;
+    int d = x - y;
+    long w = d;
+    int e = d + 2147483647;
+    return (d < 0) + 2 * (d == -7) + 4 * (w == -7L) + 8 * (e == 2147483640) + 16 * (d > -8);
+}
+
+int main(void)
+{
+    return chain() == 31 ? 0 : 1;
+}

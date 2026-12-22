@@ -1,0 +1,45 @@
+/* -fsanitize=bool: a load of a _Bool object whose byte is neither 0 nor 1. C17 6.2.6.1p5
+ * makes such a byte a trap representation for slopcc's _Bool (only 0 and 1 are values,
+ * 6.2.5p6 and the SysV ABI), and reading it as a _Bool lvalue is undefined. Reading
+ * the byte as a character type is defined. A _Bool bit-field holds one bit only, so
+ * every pattern is valid. -fsanitize=enum is not implemented: see notchecked.c.in. */
+#include "ubcase.h"
+
+static _Bool gb;
+static volatile _Bool vb;
+static unsigned char *bytep(void *p) { return vp(p); }
+
+CASE(load_two, trap, same, ok) { *bytep(&gb) = 2; return gb; }
+CASE(load_255, trap, same, ok) { *bytep(&gb) = 255; return gb; }
+CASE(load_one_ok, ok, same, ok) { *bytep(&gb) = 1; return gb; }
+CASE(load_zero_ok, ok, same, ok) { *bytep(&gb) = 0; return gb; }
+CASE(load_volatile, trap, same, ok) { *bytep((void *)&vb) = 2; return vb; }
+CASE(copy, trap, same, ok) { _Bool c; *bytep(&gb) = 2; c = gb; return c ? 5 : 6; }
+CASE(condition, trap, same, ok) { *bytep(&gb) = 2; if (gb) return 1; return 0; }
+CASE(conditional, trap, same, ok) { *bytep(&gb) = 2; return gb ? 7 : 8; }
+CASE(not, trap, same, ok) { *bytep(&gb) = 2; return !gb; }
+CASE(pointer, trap, same, ok) { _Bool *p = vp(&gb); *bytep(&gb) = 2; return *p; }
+CASE(member_after_copy, trap, same, ok)
+{
+    struct { _Bool b; } s, t;
+    *bytep(&s) = 2;
+    t = s;
+    return t.b;
+}
+CASE(array_elem, trap, same, ok)
+{
+    static _Bool a[4];
+    *bytep(&a[2]) = 3;
+    return a[vi(2)];
+}
+CASE(discarded_ok, ok, same, ok) { *bytep(&gb) = 2; (void)gb; return 0; }
+CASE(char_read_ok, ok, same, ok) { *bytep(&gb) = 2; return *(volatile unsigned char *)&gb; }
+CASE(store_ok, ok, same, ok) { *bytep(&gb) = 2; gb = 1; return gb; }
+CASE(convert_ok, ok, same, ok) { _Bool b = vi(5); return b; }
+CASE(bitfield_ok, ok, same, ok)
+{
+    struct { _Bool b : 1; } s;
+    *bytep(&s) = 0xff;
+    return s.b;
+}
+CASE(sizeof_ok, ok, same, ok) { *bytep(&gb) = 2; return sizeof gb; }
