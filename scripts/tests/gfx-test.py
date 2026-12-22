@@ -239,10 +239,9 @@ def test_delayed_frame():
 
 
 def desktop_test(console, qmp, width, height):
-    def start(apps=b""):
-        console.type(b"slopgfx desktop" + apps + b" &\n")
-        if not console.wait_for(b"slopgfx: desktop ready renderer=", 8):
-            raise OSError("desktop did not start")
+    def renderer_pid(ready):
+        if not console.wait_for(b"slopgfx: " + ready + b" renderer=", 8):
+            raise OSError("missing readiness message: " + ready.decode())
         start = console.seen
         if not console.wait_for(b"\n", 2):
             raise OSError("missing renderer pid")
@@ -250,6 +249,14 @@ def desktop_test(console, qmp, width, height):
         if not pid.isdigit() or int(pid) <= 1:
             raise OSError("invalid renderer pid")
         return pid
+
+    def start(apps=b""):
+        console.type(b"slopgfx desktop" + apps + b" &\n")
+        return renderer_pid(b"desktop ready")
+
+    def start_viewer():
+        console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
+        return renderer_pid(b"viewer ready 4x2")
 
     def key(*names):
         qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
@@ -259,9 +266,9 @@ def desktop_test(console, qmp, width, height):
         deadline = min(console.deadline, time.monotonic() + 4)
         return capture_frame(qmp, path, expected, deadline)
 
-    def finish(status):
+    def finish(status, session="desktop"):
         console.type(b"wait $!; echo desktop-status=$?; slopgfx mode\n")
-        check(f"desktop exits with {status} and restores text",
+        check(f"{session} exits with {status} and restores text",
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
@@ -280,9 +287,7 @@ def desktop_test(console, qmp, width, height):
 
     console.type(b"slopgfx view /etc/slop/test.ppm --hold 1; echo bad-view=$?\n")
     check("viewer rejects timed display options", console.wait_for(b"bad-view=2", 5))
-    console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
-    if not console.wait_for(b"slopgfx: viewer ready 4x2", 8):
-        raise OSError("viewer did not start")
+    start_viewer()
     x, y = width//2, height//2
     bg, red, lime, sky = (17,34,51), (255,0,0), (0,255,0), (0,0,255)
     check("viewer opens fitted with controls",
@@ -301,12 +306,18 @@ def desktop_test(console, qmp, width, height):
     key("f")
     check("viewer returns to fit", snapshot(COUNTER, [(1, y-1, red)]))
     key("esc")
-    finish(0)
+    finish(0, "viewer Esc")
     console.type(b"slopgfx view /etc/slop/alpha.bmp --background 0000ff &\n")
     check("viewer presents the blended BMP", console.wait_for(b"slopgfx: viewer ready 3x1", 8)
           and snapshot(COUNTER, [(x, y, (0,128,127))]))
     console.type(b"slopbox kill -TERM $!\n")
-    finish(143)
+    finish(143, "viewer SIGTERM")
+    pid = start_viewer()
+    console.type(b"slopbox kill -KILL " + pid + b"\n")
+    finish(137, "viewer renderer SIGKILL")
+    start_viewer()
+    key("q")
+    finish(0, "viewer Q after renderer death")
 
     clients = start_clients()
     x, y = width//2, height//2
@@ -771,17 +782,18 @@ def desktop_test(console, qmp, width, height):
     start()
     console.type(b"slopbox kill -20 $!\n")
     finish(148)
-    start()
-    key("f2")
-    check("F2 releases devices and activates tty2",
-          console.wait_for(b"slopgfx: switched to tty2", 6))
-    qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
-                                       for name in ("alt", "f1")]})
-    time.sleep(0.3)
-    console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
-    check("F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
-    check("back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
-    check("F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
+    for session, launch in (("desktop", start), ("viewer", start_viewer)):
+        launch()
+        key("f2")
+        check(f"{session} F2 releases devices and activates tty2",
+              console.wait_for(b"slopgfx: switched to tty2", 6))
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                           for name in ("alt", "f1")]})
+        time.sleep(0.3)
+        console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
+        check(f"{session} F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
+        check(f"{session} back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
+        check(f"{session} F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
 
 
 def run(make):

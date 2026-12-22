@@ -378,8 +378,59 @@ static void test_image_scaling(void)
           "a short RGB buffer is rejected before clearing the screen");
 }
 
+static int exact_margins(unsigned w, unsigned h)
+{
+    struct gfx_surface s = {.width = 9, .height = 6};
+    struct image_rect r[4];
+    unsigned n = gfx_image_margins(&s, w, h, r);
+    unsigned left = w < s.width ? (s.width-w)/2 : 0;
+    unsigned top = h < s.height ? (s.height-h)/2 : 0;
+    if (n > 4)
+        return 0;
+    for (unsigned i = 0; i < n; i++)
+        if (!r[i].width || !r[i].height || r[i].x >= s.width || r[i].y >= s.height ||
+            r[i].width > s.width-r[i].x || r[i].height > s.height-r[i].y)
+            return 0;
+    for (unsigned y = 0; y < s.height; y++)
+        for (unsigned x = 0; x < s.width; x++) {
+            unsigned hits = 0;
+            for (unsigned i = 0; i < n; i++)
+                hits += x-r[i].x < r[i].width && y-r[i].y < r[i].height;
+            if (hits != (x < left || y < top || x-left >= w || y-top >= h))
+                return 0;
+        }
+    return 1;
+}
+
 static void test_viewer(void)
 {
+    check(viewer_event(VIEW_IGNORE, 1, 16, 1) == VIEW_EXIT &&
+          viewer_event(VIEW_IGNORE, 1, 1, 1) == VIEW_EXIT &&
+          viewer_event(VIEW_IGNORE, 1, 60, 1) == VIEW_SWITCH,
+          "Q and Esc exit; F2 switches VT");
+    int repeats = 1;
+    for (unsigned code = 0; code < 256; code++) {
+        int arrow = code == 103 || code == 105 || code == 106 || code == 108;
+        if (viewer_event(VIEW_KEY, 1, code, 2) != (arrow ? VIEW_KEY : VIEW_IGNORE))
+            repeats = 0;
+    }
+    check(repeats && viewer_event(VIEW_KEY, 1, 16, 0) == VIEW_IGNORE &&
+          viewer_event(VIEW_KEY, 2, 60, 1) == VIEW_IGNORE,
+          "only arrows repeat; releases and non-key events are ignored");
+    enum viewer_action a = viewer_event(VIEW_KEY, 0, 3, 0);
+    check(a == VIEW_DROPPED && viewer_event(a, 1, 16, 1) == VIEW_DROPPED &&
+          viewer_event(a, 0, 2, 0) == VIEW_DROPPED &&
+          viewer_event(a, 1, 103, 2) == VIEW_DROPPED &&
+          viewer_event(a, 1, 60, 1) == VIEW_DROPPED,
+          "SYN_DROPPED suppresses exits, switches and repeats across batches");
+    a = viewer_event(a, 0, 0, 0);
+    check(a == VIEW_IGNORE && viewer_event(a, 1, 35, 1) == VIEW_KEY,
+          "SYN_REPORT consumes the sync event and resumes key input");
+    check(exact_margins(9, 6) && exact_margins(~0u, ~0u),
+          "full and zoomed frames have no background rectangles");
+    check(exact_margins(4, 3) && exact_margins(8, 5) &&
+          exact_margins(11, 2) && exact_margins(3, 10),
+          "odd and clipped margins cover each background pixel exactly once");
     unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
     struct gfx_image image = {2, 2, rgb, sizeof rgb, 0x112233};
     unsigned pixels[8][9];
