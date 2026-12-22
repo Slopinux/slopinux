@@ -61,6 +61,30 @@ static int device(int mouse)
     return -1;
 }
 
+/* USB enumeration and module probes can finish after the Live shell starts.
+ * Both devices share one wait budget. Stop if the supervisor goes away. */
+static int input_device(int mouse, int parent, int *retries)
+{
+    struct pollfd supervisor = {parent, POLLIN, 0};
+    for (;;) {
+        int fd = device(mouse);
+        if (fd >= 0 || errno != ENODEV)
+            return fd;
+        if (!*retries) {
+            (void)fprintf(stderr, "slopgfx: no compatible %s found\n",
+                          mouse ? "relative mouse" : "keyboard");
+            errno = ENODEV;
+            return -1;
+        }
+        (*retries)--;
+        int ready = poll(&supervisor, 1, 100);
+        if (ready > 0)
+            errno = EPIPE;
+        if (ready != 0)
+            return -1;
+    }
+}
+
 static void disconnect(struct desktop *d, struct peer *peers, unsigned id)
 {
     desktop_disconnect(d, id);
@@ -266,7 +290,7 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     mods = e.value ? mods | bit : mods & ~bit;
                 } else if (!dropped && e.type == 1 && (e.value == 1 || e.value == 2)) {
                     if (e.value == 1 && e.code == 60)
-                        return SWITCH;
+                        return session->live ? 0 : SWITCH;
                     if (e.value == 1 && e.code == 66)
                         ui_revoke(ui);
                     if (e.value == 2 && d->menu)
@@ -401,10 +425,11 @@ static int renderer(int parent, int lifetime, const struct session *session)
     /* Only the supervisor stays in the launching shell's terminal session. */
     if (setsid() < 0)
         return 1;
-    int keyboard = device(0);
+    int retries = session->live ? 40 : 0;
+    int keyboard = input_device(0, parent, &retries);
     if (keyboard < 0)
         return 1;
-    int mouse = session->viewer ? -1 : device(1);
+    int mouse = session->viewer ? -1 : input_device(1, parent, &retries);
     if ((!session->viewer && mouse < 0) || fbdev_open(&fb, "/dev/fb0") < 0)
         return 1;
     struct gfx_surface s = fb.surface;

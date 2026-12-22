@@ -21,6 +21,7 @@ struct session {
     int login;
     int kms;
     const struct gfx_image *viewer;
+    int live;
 };
 
 extern const struct session default_session;

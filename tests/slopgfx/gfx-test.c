@@ -1992,7 +1992,11 @@ static void test_apps(void)
 {
     struct session session;
     char *names[] = {"palette", "counter", "palette"};
-    check(!session_parse(&session, 0, NULL) && session.apps[0] == app_find("counter") &&
+    char *live[] = {"--live", "terminal"};
+    check(!session_parse(&session, 2, live) && session.apps[0] == app_find("terminal") &&
+          !session.apps[1] && session.live, "Live desktop selects a single terminal");
+    check(session_parse(&session, 1, live) < 0, "Live requires the terminal");
+    check(!session_parse(&session, 0, NULL) && !session.live && session.apps[0] == app_find("counter") &&
           session.apps[1] == session.apps[0], "no app names starts two counters");
     check(!session_parse(&session, 1, names) && session.apps[0] == app_find("palette") &&
           !session.apps[1], "one explicit name starts only one app");

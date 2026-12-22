@@ -329,8 +329,94 @@ one and mark the old one `Superseded by D-NNN`.
 - **Why:** sharing this code avoids a second password checker and keeps
   credential handling out of the desktop scripting interface. This change
   adds no privileged executable and no authentication IPC.
+| D-228 | Stage 10 UEFI media and blank-disk installation | project (this file) |
+| D-229 | One RAM-only Live image for UEFI optical and USB boot | project (this file) |
+| D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
+| D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
 
 ---
+
+## D-231 — Select graphical or text Live sessions in SlopBoot
+
+- **Date:** 2026-12-21 · **Status:** implemented on owner request.
+- **Goal:** one Live ISO offering either a local desktop or the tty1 shell.
+- **Choice:** mode `L` in SlopBoot uses one initramfs for both paths and
+  appends `slop.live=graphical` (G) or `slop.live=text` (T, Enter, V or
+  eight seconds without a key). Text is the default for machines without
+  compatible graphics or input. Modes `0` and `1` keep their existing boot
+  behaviour. Use the existing graphics module selection and desktop.
+- **Access and recovery:** only graphical startup loads GPU/input modules
+  and mounts devpts. The terminal runs as uid 65534. Esc, closing the
+  desktop or a setup error returns to the existing passwordless Live root
+  console. A marker under `/run` prevents restart loops. This is a private
+  Live session, with no login boundary between the desktop and local root.
+- **Review #453 (2026-12-22):** `desktop --live terminal` shares forty
+  100 ms waits across keyboard and mouse discovery for asynchronous USB
+  probes. F2 exits like Esc because Live has no shell on tty2. Ordinary
+  desktop sessions retain their immediate probe and tty2 switch.
+
+## D-230 — Build standalone SlopBoot for all Stage 10 media
+
+- **Date:** 2026-12-21 · **Status:** implemented on owner request. Supersedes
+  the bootloader choice in D-228, including its use in D-229.
+- **Goal:** maintain our own UEFI loader separately and build it with the
+  distribution without relying on a host bootloader binary.
+- **Choice:** pin `Slopinux/slopboot` as a Git submodule. A fresh checkout
+  needs an explicit submodule update for media builds. No network fetches
+  happen in Make. As of the 2026-12-22 review, compare the committed gitlink
+  with the loader's HEAD before invoking its build. A missing or unverifiable
+  revision fails closed, including in archives. Only the explicit Make
+  argument `ALLOW_UNPINNED_SLOPBOOT=1` accepts that compatibility risk;
+  inheriting it from the environment could affect unrelated builds.
+  The loader uses the firmware filesystem, image services,
+  optional GOP logo and Linux EFI stub. All media use the same executable
+  and a bounded three-line configuration on the ESP. The root disk boots
+  without an initramfs. Both ISO variants use a `LoadFile2` provider.
+- **Boundary:** Clang and LLD emit PE32+ for firmware, checked for machine,
+  subsystem, entry point, imports, section permissions and relocations.
+  The existing userspace ELF audit remains unchanged. This unsigned loader
+  assumes trusted media. Real hardware and Secure Boot remain unverified.
+
+## D-229 — One RAM-only Live image for UEFI optical and USB boot
+
+- **Date:** 2026-12-21 · **Status:** proposed for review.
+- **Goal:** try Slopinux from removable media without running the installer.
+- **Choice:** share the D-228 FAT32 ESP between El Torito and GPT using
+  xorriso's `-efi-boot-part --efi-boot-image`. OVMF failed to boot the
+  optical image with an ESP appended outside the ISO volume. The kernel
+  unpacks the full system from gzip cpio into RAM, so no storage driver or
+  root-device discovery is required after firmware loads the files.
+- **Boundary:** the VGA shell service grants local root on tty1 for a
+  private session. No installer, first-boot setup, disk mounts or network
+  services are enabled. Root can manually change physical disks. Never
+  use this image as an unattended login system.
+
+## D-228 — Stage 10 UEFI media and blank-disk installation
+
+- **Date:** 2026-12-21 · **Status:** proposed for review.
+  The bootloader choice is superseded by D-230.
+- **Problem:** boot a persistent installation without QEMU supplying the kernel
+  and without exposing the Stage 6 test credentials.
+- **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI
+  stub. Use the existing systemd-boot EFI executable solely as a bootloader
+  (AGENTS §3); no systemd code enters userspace. This avoids implementing a
+  firmware loader or needing privileged host mounts. Both media use a FAT32
+  ESP. A DOS partition table gives the disk an ESP at 1 MiB and a journaled
+  ext4 root at 65 MiB. The ISO uses El Torito and a gzip initramfs containing
+  the complete disk image, trading RAM for a small installer with no partition
+  editor, optical driver or filesystem formatter in userspace.
+- **Safety:** the installer runs as PID 1 to mount devtmpfs and write the raw
+  device. It holds an exclusive descriptor, accepts only the fixed geometry,
+  checks every byte for zero, requires an exact console confirmation, syncs,
+  invalidates the guest block cache with checked `BLKFLSBUF`, then reads
+  back and compares the written image. This verifies the virtio view;
+  host and device caches can still serve reads. An interrupted write may require a new
+  blank disk. Never attach a host device. Use trusted media and a private
+  console: whoever completes first boot sets the passwords. Root starts
+  locked; the first-boot process uses slopuser and passwd, then replaces
+  `/init` atomically with slopinit before starting services. No installation
+  command or test accounts remain. Secure Boot and physical disks are out
+  of scope for this QEMU milestone.
 
 ## D-191 — `libc-test` per-run limits follow D-081 and can be overridden
 

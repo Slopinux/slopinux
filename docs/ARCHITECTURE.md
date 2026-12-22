@@ -40,8 +40,16 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   (D-080). The #1 probe image has no journal.
 - **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
   regression suites keep their initramfs images.
-- **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
-  to be decided), root filesystem on disk, initramfs optional.
+- **Stage 10 (D-228, D-229, D-230):** OVMF → SlopBoot on FAT32 → EFI-stub kernel.
+  The `/slopboot.conf` file selects the title, initramfs mode and command
+  line. SlopBoot loads `/vmlinuz` via UEFI and supplies `/initrd.gz` through
+  the Linux initrd media device path and `LoadFile2` for both ISO variants.
+  The Live initramfs runs slopinit with a local session in RAM. SlopBoot
+  passes `slop.live=text` or `slop.live=graphical` to the same kernel.
+  The tty1 session reads `/proc/cmdline` and starts the desktop once if
+  requested, then hands the console to Slopsh (D-231).
+  The installer ISO boots a purpose-built initramfs. The disk boots directly
+  into `/dev/vda2` (ext4); one-time account setup hands PID 1 to slopinit.
 
 Sequence: firmware → bootloader or QEMU `-kernel` → kernel → `/init` (PID 1, slopinit) →
 mount `/proc` `/sys` `/dev` `/run` `/tmp` → open `/dev/console` and set the environment →

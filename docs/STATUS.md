@@ -451,6 +451,104 @@ both benchmarks and denial of inspect and press after relaunch in slot one.
 `run-tests` stopped at two staged-stop assertions in `passwd-lock`; the
 unchanged suite passed all 226 checks on the full rerun.
 
+**#453 integration (2026-12-22).** Merged #452 at `7e58f237`, including
+the #451 mount and ext4 sentinel checks for all six Live cases and the
+full stick hash for USB boots. The loader check uses #453's gitlink
+`c634b51`. Both Stage 10 ELF audits, 10 pin checks, three layout tests
+(also under umask 077), three Live host tests, decisions-check, Slopgfx
+build/audit, 172 graphics checks and gfx-lab passed. No ISO or QEMU run.
+
+**Live review #453 (D-231, 2026-12-22).** Live input discovery now shares
+four seconds of retries. Esc and F2 exit to tty1. The session reports the
+failure and prints the manual desktop command after a failed launch.
+Slopgfx build/audit, 172 host checks, gfx-lab, Stage 10 tool audits and
+two layout tests, and decisions-check passed. Simulated console responses
+confirmed the harness now rejects ignored T and a wrong fallback reason.
+No ISO, QEMU or full suites run for this revision. Next: run all six
+`run-test-live` boots including USB graphics, F2 and delayed mouse attach;
+CI runs `stage10-test` but neither Stage 10 media gate. Preserve c634b51
+when merging Slopinux/slopboot#1 before this PR.
+
+**Slopinux Live modes (D-231, 2026-12-21).** SlopBoot c634b51 offers
+G for Slopgfx with a PTY terminal and T for text; the eight-second default
+is text. Esc or unavailable graphics leads to the tty1 root console.
+`run-test-live` passed five KVM/OVMF boots (G, T, default, V and G without
+a mouse), including uid 65534 in the graphical terminal. The seven Stage 10
+installer/disk boots, two layout tests and eight SlopBoot firmware tests
+passed. Two Live builds with kernel 7.3.9-zen1-1-zen matched by SHA-256.
+Full host and guest regressions launched separately. Physical hardware and
+integration with the pending graphical application PRs remain untested.
+
+**#452 SlopBoot revision review (2026-12-22).** The media targets previously
+built a loader one commit behind in the offline regression. They now require
+the committed gitlink by default (D-230). All 10 pin checks, two layout
+tests, `decisions-check` and the real 5632-byte EFI audit including six
+negative cases passed. Uncommitted loader edits remain possible. Full suites
+and media boots were not rerun for this fix; verify the separate OVMF gates
+before release.
+
+**SlopBoot (D-230, `stage10/slopboot`, 2026-12-21).** The `slopboot`
+submodule pins `Slopinux/slopboot` at 4ddb418. Initialize it with
+`git submodule update --init -- slopboot` before building media.
+`make slopboot` passed the PE checks and six negative cases; the separate
+firmware suite passed seven OVMF failure cases. Extracted `BOOTX64.EFI`
+from disk, installer ISO and Live ISO matched the standalone 5632-byte
+build by SHA-256. KVM/OVMF passed `run-test-stage10` (seven boots) and
+`run-test-live` (optical default, USB verbose, checked `/proc/cmdline`)
+with Linux 7.3.9-zen1-1-zen. Layout and decision checks passed. The full
+host and guest suites were launched separately. Hardware remains untested.
+
+**#451 Live test review (2026-12-22).** The old check accepted a mounted
+USB partition, mounted optical disc and `/dev/sda2` root. All three are
+now rejected. `make -j1 stage10-test` passed both ELF audits, layout and
+Live host regressions including a USB tail write. Sentinel creation and
+ext4 signature/label checked separately. Next: run `run-test-live` with
+the new serial markers, ext4 disk and full USB hash; the boot results
+below predate these checks. CI omits both Stage 10 firmware targets.
+Merged #450 through a3089b43. The Live-only welcome files now use its explicit
+0644 copy rule; the regression reproduced a 0600 motd before the fix.
+
+**Stage 10 Live (D-229, `stage10/live-iso`, 2026-12-21).** `make live-iso`
+builds `slopinux-live.iso` separately from the installer. Two builds with
+7.3.9-zen1-1-zen matched byte for byte. KVM/OVMF passed optical and USB
+boots, including a writable 1 GiB USB image with PS/2 disabled, keyboard
+input, mount checks, poweroff and unchanged secondary disk. All seven
+installer boots passed after sharing the system tree. Physical hardware
+remains untested. See the README for raw USB writing and root access risks.
+
+**PR #451 CI (2026-12-21).** The passwd lock probe now rechecks the
+transaction stage after `waitpid` confirms SIGSTOP. CI had stopped a
+staged writer after rename, invalidating the password for later checks.
+The KVM regression forced that late stop and passed all 227 checks
+in 73.09 s with unchanged deadlines. Full host and guest suites started
+separately. Production `passwd` is unchanged.
+
+**Stage 10 review #450 (2026-12-22).** Merged `main` through 439f6645. D-228
+now checks guest block-cache invalidation before read-back. The firmware
+test measures virtio reads after confirmation via QMP. A simulated QMP
+exchange rejected zero and one-byte-short reads and accepted 321 MiB.
+The layout regression reproduced 0700 and 0775 `/init` modes before
+the fix. All four source/builder mask pairs and Stage 6 link parity passed
+afterwards, as did both ELF audits (7/7) and `decisions-check`. #346 is
+open; whichever PR merges second must keep the command sets in sync.
+Next: rerun `run-test-stage10` on the revised installer; no media builds,
+firmware boots or full suites in this review. Earlier boot results below
+apply to the original revision.
+
+**Stage 10 UEFI installation (D-228, `stage10/boot-install`, 2026-12-21).**
+`make image` produces a 321 MiB disk with a FAT32 ESP and a 256 MiB ext4
+root. `make iso` adds an El Torito installer. See the README for VM usage.
+The installed system uses serial login and a persistent journal. Test accounts,
+test services and fixed passwords are absent. First boot provisions the
+requested user and root, then permanently replaces setup with slopinit.
+`stage10-test` passed (two 7/7 ELF audits and layout), as did `decisions-check`.
+KVM `run-test-stage10` passed seven firmware boots on Linux 7.3.9-zen1-1-zen:
+wrong size, nonempty last byte, cancellation, verified installation, password
+mismatch, resumed setup and persistence. Two build directories reproduced
+both outputs byte for byte. The first full `run-tests` hit the 60 s boot-line
+wait in `run-test-login-ubsan-slopcc` during a rebuild; the correct boot line
+appeared later. Media testing is separate from the default regression suites.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`
@@ -8320,6 +8418,9 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
+| SlopBoot | SYSTEM-TESTED | UEFI x86-64 kernel loader, LoadFile2 initramfs and menu | physical hardware validation | `make slopboot` | PE audit, firmware error cases, installer, disk and Live boots PASS | unsigned; trusted ESP required | review before release |
+| Slopinux Live | SYSTEM-TESTED | RAM-only tty1 shell and graphical terminal (D-229, D-231) | hardware validation | `live-iso` | `run-test-live`: five KVM boots PASS | unauthenticated local root, UEFI only | physical console compatibility |
+| Stage 10 media | SYSTEM-TESTED | UEFI disk, installer ISO and first-boot accounts (D-228) | stable release | `image`, `iso` | `stage10-test`, `run-test-stage10` PASS 2026-12-21 | QEMU only, fixed empty virtio disk, private ttyS0 required; no Secure Boot or hardware validation | release input and redistribution review |
 | build system | UNIT-TESTED | `Makefile` (`all`, `object-deps-test`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `ubsan-components`, `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan`, `slopuser-ubsan`, `slopuser-test-ubsan`, `login-ubsan`, `passwd-ubsan`, `passwd-test-ubsan`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `initramfs-deps-test`, `hostcaps-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-run`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test`, `logfwd-test-run`, `slopbox`, `slopbox-test`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopbox-find-race-test`, `run-test-slopbox-find-race`, `slopcc`, `slopcc-test`, `slopcc-diff`, `slopcc-fuzz`, `slopcc-parse-test`, `slopcc-parse`, `slopcc-parse-fuzz`, `slopgfx`, `slopgfx-ubsan`, `slopgfx-test-run`, `slopgfx-test-ubsan-run`, `slopsh`, `slopsh-test`, `slopsh-bench`, `userdb-fuzz`, `config-fuzz`, `slopcrypto-test`, `slopcrypto-test-ubsan`, `slopcrypto-test-run`, `slopuser`, `slopuser-test`, `slopuser-test-run`, `getty`, `login`, `passwd`, `passwd-test`, `slopuser-auth-test`, `slopuser-auth-test-run`, `passwd-test-run`, `login-initramfs[-test]`, `login-survivor-initramfs`, `login-tty-survivor`, `vga-initramfs`, `vga-login-initramfs[-test]`, `gfx-initramfs`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-nolog-initramfs`, `slopsh-initramfs`, `slopinit-test-run`, `sloplog-test`, `sloplog-test-ubsan`, `slopbox-test-ubsan`, `slopuser-test-ubsan-run`, `passwd-test-ubsan-run`, `stage6-disk-test`, `stage6-disk-image`, `run-test-stage6-disk`, `stage6-journal-record`, `stage6-crash-writer`, `run-test-stage6-crash`, `stage6-root-image`, `stage6-root-image-ubsan`, `slopinit-ubsan-initramfs`, `login-ubsan-initramfs`, `run-test-stage6-system`, `run-test-slopinit-ubsan`, `run-test-login-ubsan`, `run-test-stage6-system-ubsan`, `initramfs`, `libc-test-initramfs`, `run`, `run-vga`, `run-vga-login`, `run-gfx`, `run-login`, `run-login-ubsan`, `run-login-survivor`, `console-image-test`, `run-slophello`, `run-slopsh`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot\|-sigterm\|-sigint\|-nolog]`, `run-test-slopsh`, `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`, `run-test-login-termios`, `run-tests`, `repro-check`, `clean`; Stage 9: `slopnet`, `slopnet-test`, `slopnet-parser-test`, `slopnet-unit`, `slopnet-fuzz`, `slopnet-initramfs`, `slopnet-dhcp-initramfs`, `run-test-slopnet`, `run-test-slopnet-dhcp`), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 10) | n/a | ok 2026-12-05 (`make check`; both Stage 6 disk images, ten initramfs archives, every UBSan component binary and every test binary compared and reproduced; the journal fuzz corpus passes in three builds; three UBSan QEMU suites PASS; missing-tool paths exit 1); 2026-12-10: `slopinit-test-run` 162 checks, `slopgfx-test-run` 71 checks (normal and UBSan), `run-qemu-test` 29 cases, `console-image-test` 6 cases, `vga-login-initramfs-test` 57 checks, `run-test-vga` 11 checks, `run-test-vga-shell` 8 checks and `run-test-gfx` 38 checks PASS; 2026-12-16: `run-qemu-test` 30 cases PASS (unexpected-pattern check), `slopinit-test-run` PASS; D-191 per-build limits verified on main | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
 | Stage 6 root image | SYSTEM-TESTED | `scripts/make-stage6-root-image.sh`, `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, `tests/stage6/journal-record.c`, `tests/stage6/crash-writer.c`; 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, slopbox/slopsh, alice/root fixtures and a per-user service | larger root, independent review, a Slopinux `fsck` (none: the kernel's journal replay is the only repair, D-080) | ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible); journaled image and `stage6-crash-writer` ok 2026-12-06 in the dev container (ELF audit 7/7, two image builds identical) | `run-test-stage6-system` 33 checks PASS 2026-12-05 across two boots, and the same suite PASS with the UBSan image; `repro-check` compares the normal image byte for byte; `run-test-stage6-crash` (D-080) 93 checks PASS 2026-12-06 in the dev container under TCG: three SIGKILLs mid-write, every next boot replayed the journal and kept every acknowledged record (96, 1,792 and 5,680); on x86_64 with KVM (CI runs 47644461746 and 47646208347, 2026-12-06) the crash suite (93), the 36-check two-boot suite and its UBSan build PASS | fixture passwords/salts are public test data; the image is a test system, not a deployment recipe | Stage 7; an independent review of the setuid tools |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (seven checks of ARCHITECTURE.md §4.1; check 7 and `--rust-sysroot` added by Stage 8 #1, D-065), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopgfx, slopgfx-ubsan, slopgfx-test, slopgfx-test-ubsan, slopsh, slopsh-fault-test, slopuser, slopuser-test, getty, login, login-tty-survivor, passwd, passwd-test, slopuser-auth-test, slopcrypto-test, slopcrypto-test-ubsan, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service, slopnet, slopnet-parser-test, resolv-test, stage6-disk-test, stage6-journal-record, stage6-crash-writer, journal-fuzz, journal-fuzz-debug, journal-fuzz-ubsan, slopinit-ubsan, slopctl-ubsan, sloplogd-ubsan, slopbox-ubsan, slopuser-ubsan, slopuser-test-ubsan, login-ubsan, passwd-ubsan, passwd-test-ubsan, rust-test, spam, spam-unit, spam-fuzz, spam-codec, spam-package, spam-core-fixture, spam-fault, spam-core-selftest, the C probe and the Rust probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-05 (51 audit runs plus parser unit tests, including the Rust cases (std linked dynamically and statically, runtime rlib placement, look-alike/symlink/fake-sysroot paths) and check 7 (foreign, unlisted and file-local helpers, two-line map entries, a probe without `memcpy` must not link); including the two Stage 6 test binaries; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |

@@ -199,6 +199,9 @@ def stop_scenario(console, stage, old_password, new_password, *, miss_first=Fals
     started = time.monotonic()
     if stage != "prompt":
         permission = wait_probe(console, "permission", STOP_TIMEOUT)
+        if miss_first:
+            check("staged retry recovered from a stopped child after rename",
+                  permission is not None and permission.get("late_retry") == "1")
         check(f"alice cannot SIGSTOP the {stage} holder",
               permission is not None and permission.get("denied") == "1")
     fields = wait_probe(console, "stopped", STOP_TIMEOUT)
@@ -433,7 +436,7 @@ def run():
                   done.get("temp") == "0")
 
         # ---- staged stage: waiter timeout, root inspect + login, kill, cleanup ------
-        # Force the first change to finish before the probe can stop it (#336).
+        # Force both a completed change (#336) and a late SIGSTOP (#451).
         stopped = stop_scenario(console, "staged", "lockedpass", "stagedpass",
                                 miss_first=True)
         expect_fields(

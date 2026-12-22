@@ -1,0 +1,3 @@
+[submodule "slopboot"]
+	path = slopboot
+	url = https://github.com/Slopinux/slopboot.git
