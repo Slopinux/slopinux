@@ -1,0 +1,33 @@
+/* x87 values: long double variables are not promoted (16 bytes), long double values
+ * never get a register, and only exact folds apply (the negation folds, the sum not). */
+//! ir ld -O1 has ^  slot 1 a: size 16, align 16$
+//! ir ld -O1 has ^  slot 2 x: size 16, align 16$
+//! ir ld -O1 lacks v[0-9]+=%
+//! ir negc -O1 lacks = neg
+//! ir sumc -O1 has = add v
+long double ld(long double a)
+{
+    long double x = a * 3;
+    return x + a;
+}
+
+long double negc(void)
+{
+    double x = 2.5;
+    return -(long double)x;
+}
+
+long double sumc(void)
+{
+    double x = 0.1;
+    return (long double)x + 1;
+}
+
+int main(void)
+{
+    if (ld(2.5L) != 10.0L)
+        return 1;
+    if (negc() != -2.5L)
+        return 2;
+    return sumc() == (long double)0.1 + 1 ? 0 : 3;
+}

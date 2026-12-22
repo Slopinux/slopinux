@@ -85,6 +85,7 @@ int main(int argc, char **argv)
     struct passwd account;
     char name[AUTH_NAME_MAX + 1];
     int authenticated = 0;
+    int change_required;
     char home[4096];
     char shell[4096];
     char home_env[4200];
@@ -125,12 +126,26 @@ int main(int argc, char **argv)
             (void)fputs("Login incorrect\n", stderr);
             return 1;
         }
-        authenticated = login_verify(user, password, &account);
+        authenticated = login_verify(user, password, &account, &change_required);
     }
 
     if (authenticated != 1) {
         (void)fputs("Login incorrect\n", stderr);
         login_failure_delay();
+        return 1;
+    }
+
+    if (change_required) {
+        char *args[] = { (char *)"/bin/passwd", NULL };
+        char *clean[] = { NULL };
+
+        /* Replace login entirely: even an interrupted or failed passwd
+         * goes back to getty. Never pass a password or a privileged flag. */
+        if (auth_drop_privileges(account.pw_uid, account.pw_gid) != 0)
+            return 1;
+        (void)fputs("Password change required. Log in again afterwards.\n", stderr);
+        execve(args[0], args, clean);
+        (void)fputs("login: cannot start passwd\n", stderr);
         return 1;
     }
 

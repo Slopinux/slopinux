@@ -40,7 +40,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+BINARIES = [os.path.join(TOOLS_DIR, "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
 CASES = os.path.join("tests", "slopcc", "sema")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "sema-cases")
 TIMEOUT = 300
@@ -49,7 +52,12 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
-         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
+         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
+         "-S, -c and --dump-ir add the checks\n"
+         "       -O1 (or -O): -S, -c and --dump-ir optimise; -O0 (the default) does not; "
+         "--opt-passes=fold,dce,regalloc selects the transformations of -O1\n")
 DEPTH = 1024
 
 checks = 0
@@ -211,8 +219,8 @@ def generated(binary):
     ok_types = "var 2 v: int [external, static, definition]\n  init @0: int\n    int 7: int = 7\n"
     expect("no mode", [ok_c], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("-fsyntax-only", ["-fsyntax-only", ok_c], 0, out="", err="")

@@ -42,7 +42,7 @@ The optional `rust` SPAM package contains upstream `std`, `rustc`, the
 target sysroot and necessary toolchain components under D-167 (R6, D-169).
 Rust 1.96.0 is the documented minimum, while the verified R5/R6 opt-in builds
 use the installed host Rust 1.100.1 and matching source archives. The R6
-acceptance package is built only under `build/r6/` with a deterministic test
+acceptance package is built only under `build/rust-native-toolchain/` with a deterministic test
 signing key and is not a distributed release or a default-image input.
 
 The pinned R5 archive supplies `hashbrown`, `cfg_if`, `rustc_demangle`,
@@ -63,7 +63,7 @@ The opt-in R6 build additionally uses, only when `make rust-native-package` or
 
 | Name | Version / digest | Purpose | Permitted | Verified |
 |---|---|---|---|---|
-| `rustc` source archive | `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad` | Full upstream Rust compiler/std/vendor source tree including Cranelift 0.135.0; extracted only under `build/r6/src` by `rust-port/compiler.py`, never vendored. Licences: Rust project MIT OR Apache-2.0, Cranelift Apache-2.0 WITH LLVM-exception; vendored crate licence files are in the archive (D-169) | yes for D-167/D-169 opt-in package development; production licence review still required before publication | yes 2026-12-15 (`rust-port/compiler.py` hash-checked extraction; `run-test-rust-native` PASS) |
+| `rustc` source archive | `rustc-1.100.1-src.tar.xz` from `https://static.rust-lang.org/dist/`; SHA-256 `0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad` | Full upstream Rust compiler/std/vendor source tree including Cranelift 0.135.0; extracted only under `build/rust-native-toolchain/src` by `rust-port/compiler.py`, never vendored. Licences: Rust project MIT OR Apache-2.0, Cranelift Apache-2.0 WITH LLVM-exception; vendored crate licence files are in the archive (D-169) | yes for D-167/D-169 opt-in package development; production licence review still required before publication | yes 2026-12-15 (`rust-port/compiler.py` hash-checked extraction; `run-test-rust-native` PASS) |
 | host `rustc`, `cargo` and `rustdoc` | 1.100.1 (Arch Rust package) | Bootstrap the R6 compiler and build the target sysroot/package; not placed in an image | yes, build-time only | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
 | GNU `strip` (binutils) | 2.47 | Strip symbol tables from the packaged `rustc`/`rust-slopld` ELF executables after audit | yes, build-time only; binutils already required | yes 2026-12-15 (`rust-port/compiler.py`, `run-test-rust-native` PASS) |
 
@@ -74,15 +74,16 @@ The host compiler below is a separate build dependency.
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
 | GCC | 16.2.1 20260810 | C compiler | yes | yes 2026-12-01 |
-| GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
+| GNU ld | 2.47 (binutils) | Linker; the reference `slopld-diff` and `slopld-test` compare slopld with (D-141) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
+| GNU as | 2.47 (binutils) | Assembler of the GCC build (GCC's driver calls it); the reference `slopas-test` (`SLOPAS_TEST_GAS=1`), `slopas-diff` and `slopas-fuzz` compare slopas with (D-142) | yes | yes 2026-12-01; as reference 2026-12-12 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | Python 3.10+ `socket`, `fcntl`, `os.memfd_create`, `concurrent.futures` | Linux host standard library | G8 socketpair lab in `make check` | host tests only | yes 2026-12-17 |
 | `wayland-scanner`, stable `xdg-shell.xml`, host libwayland-client headers and library | installed Linux host tools | optional `make gfx-wayland-test` external client; generated files under `build/` | host test client only, never linked into Slopinux | yes 2026-12-17 |
 | libxcb headers and library | installed Linux host | optional `make gfx-x11-test` external client | host test client only | yes 2026-12-17 |
-| binutils (`as`, `ar`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables | yes | yes 2026-12-01 |
+| binutils (`ar`, `as`, `readelf`, `objdump`, `nm`, `strip`) | 2.47 | Host linker fixtures, static archives, ELF audit and stripping the opt-in package executables; slopld and sloparc tests (D-141): `as` assembles the `.s` inputs of `slopld-test`, `ar rcsD` is the byte reference of `sloparc-test` and `ar t`/`nm -s` read its archives back, `readelf` checks `slopld-fuzz` outputs | yes | yes 2026-12-01; tests 2026-12-12 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
-| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
+| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly; `mkdir` is the one program of the slopcc build of sloplibc (`make slopcc-libc`, D-145) besides slopcc, slopas, sloparc and slopld: those five are that build's whole `PATH`, and GNU make and the record script's `sh` run it, started by Python 3 (`scripts/slopcc-build.py`), which also checks and replays it outside that `PATH` | yes | yes 2026-12-01 |
 | OpenSSL `openssl` command (`s_server`, `req`, `x509`, `genpkey`, `version`) | OpenSSL 4.1.1 (the `slopinux-dev` image, see the Stage 9 build host row below; CI installs the Arch `openssl` package explicitly) | Peer of the TLS 1.3 interoperability suite `make sloptls-loopback-run` and of the HTTPS download suite `make spam-https-run` (Stage 8 #13 part 5, D-119: `s_server -HTTP` servers, and every test certificate); since part 6 (D-120) also the test certificates (`genpkey`, `req`, `x509`) of the HTTPS repository suites `make spam-https-repo-run` and `make run-test-spam-https`, and since Stage 8 #11 was merged with it the `https://` build-dependency case of `make spam-build-run` (generated at test time under `build/test/`, never in an image) (part of `make check`, Stage 8 #13 part 4, D-117): `scripts/tests/sloptls-loopback-test.py` makes test certificates and runs `openssl s_server` on 127.0.0.1; required by `check-env`, the suite fails (never skips) without it; never linked into Slopinux | yes, from Stage 8 #13 part 4 | yes 2026-12-07 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
@@ -90,11 +91,12 @@ The host compiler below is a separate build dependency.
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
-| GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
+| GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-149) | yes | yes 2026-12-01 |
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081); QMP (`-qmp unix:`) for VGA keys and framebuffer screenshots; optional GTK/SDL display for `make run-vga`/`run-gfx` (D-123, D-126) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347); QMP/`-display none` VGA and framebuffer tests 2026-12-10 |
+| `qemu-x86_64` (QEMU user mode, Arch package `qemu-user`) and its TCG plugin interface | 11.1.4 | Counts the user-space instructions a program executes (Stage 8 #14l, D-151): `scripts/count-insns.sh` runs a command under `qemu-x86_64 -plugin build/tools/qemu-insn-count.so`, the plugin being original Slopinux code (`scripts/qemu-insn-count.c`, a build-time tool compiled by GCC with `-shared -nostdlib`, never in an image); used by `make qemu-insn-count-test` and `make slopcc-opt-gain` (part of `make check`; criterion 12.6). `make qemu-insn-count-check` also compiles the plugin against QEMU's own `qemu-plugin.h` (package `qemu-common`, which includes glib's headers: `glib2`, both installed with qemu-system-x86) to check its declarations. CI installs `qemu-user`; the dev container image `slopinux-dev:qemu-user` has it | yes, from Stage 8 #14l | yes 2026-12-13 (dev container `slopinux-dev:qemu-user`: counts deterministic over repeated runs and fresh containers, docs/slopcc/README.md §18) |
 | rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-099). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-099) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
@@ -107,6 +109,7 @@ Stage 9 was built and tested on an arm64 Mac, not on the host above.
 |---|---|---|---|
 | Docker Desktop | 29.10.1 (Rosetta x86_64 emulation) | Runs the x86_64 `slopinux-dev` container | yes 2026-12-05 |
 | `slopinux-dev` image (Arch Linux x86_64) | GCC 16.2.1 20260810, GNU make 4.4.1, Python 3.14.10, QEMU 11.1.4, kernel package 7.3.6-zen1-2-zen | Compiling, build-side checks and `make run-tests`; a QEMU guest booted from it runs the host suites | yes 2026-12-05 |
+| `slopinux-dev:qemu-user` image | the image above plus `qemu-x86_64` (QEMU user mode) 11.1.4 | Running x86-64 test programs such as libc-test where Rosetta crashes them (Stage 8 #14f, #14i; its known artefacts, seven libc-test checks, are listed in docs/slopcc/README.md §15), and since Stage 8 #14l the instruction counts of `make qemu-insn-count-test` and `make slopcc-opt-gain` (D-151) | yes 2026-12-13 |
 
 The image is defined by `scripts/dev-container/` on the `rust-rewrite` branch (D-047),
 not on `main`.
@@ -133,7 +136,7 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | Python `fcntl`, `resource`, `signal` | standard library, Python 3.14 | SPAM CLI lock and real-write-error tests; test-only process limits/signals | from Stage 8 #5 | yes 2026-12-06 |
-| Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; hashlib/json also fingerprint network module build inputs (D-100); never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
+| Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; slopgfx PNG and zlib host fixtures (D-207); hashlib/json also fingerprint network module build inputs (D-100); never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
 | Python `socketserver`, `socket`, `threading` | standard library, Python 3.14 | Loopback HTTP fixture server for the SPAM HTTP client suite (`tests/spam/httpfixture.py`, `make spam-http-run`); bound to 127.0.0.1 only, never linked into an image | from Stage 8 #10 | yes 2026-12-06 |
 | Python `ssl` (OpenSSL underneath), `resource` | standard library, Python 3.14 (its `ssl` module links the container's OpenSSL 3.5) | TLS 1.3 servers on 127.0.0.1 for the HTTPS download suite (`scripts/tests/spam-https-test.py`, `make spam-https-run`, Stage 8 #13 part 5, D-119) and, since part 6 (D-120), for the HTTPS repository suites (`tests/spam/httpfixture.py`'s `RepoServer(tls=…)`: `make spam-https-repo-run`, the test host's servers of `make run-test-spam-https` and, since Stage 8 #11 was merged with it, the `https://` build-dependency case of `make spam-build-run`; the guest's side of TLS is sloptls): the plain suite's fixture behind `ssl` (ranges, redirects, stalls, endings with and without close_notify) and a raw server on `ssl.MemoryBIO` that controls every TCP write; `resource` measures the client's CPU time (no busy loop). Chosen over `openssl s_server` alone because its HTTP mode cannot do ranges, redirects or controlled endings; no new tool. Never linked into an image | from Stage 8 #13 part 5 | yes 2026-12-07 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network and development images | yes 2026-12-05 |
@@ -144,6 +147,10 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | host devpts and procfs | Linux provided | Slopsh and Slopbox `cat` (#160) PTY tests and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for the PTY tests | yes 2026-12-03 |
 
 ## Optional development utilities
+
+GitHub CLI (`gh`) 2.106.1 is an optional publishing tool for creating and inspecting
+project PRs, issues and labels (verified 2026-12-07). It is not required to build or
+run Slopinux and is never included in an image.
 
 | Name | Version | Purpose | Verified |
 |---|---|---|---|

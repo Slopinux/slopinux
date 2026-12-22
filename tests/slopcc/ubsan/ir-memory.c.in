@@ -1,0 +1,9 @@
+/* an index of a known array, a load through a pointer (null, alignment), a _Bool load,
+ * pointer arithmetic, a float to int conversion and __builtin_unreachable */
+int arr[4];
+int idx(int i) { return arr[i]; }
+long deref(long *p) { return *p; }
+_Bool lb(_Bool *p) { return *p; }
+char *step(char *p, long n) { return p + n; }
+int conv(double d) { return (int)d; }
+void unr(void) { __builtin_unreachable(); }

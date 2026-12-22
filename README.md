@@ -142,8 +142,8 @@ module tree (as the network test images do). No root privileges or host network
 changes are needed. Internet ping also depends on the host's ping socket permissions
 and the destination accepting ICMP; see [docs/slopnet/README.md](docs/slopnet/README.md#development-boot).
 
-Every pull request and every push to `main` runs `make check` and `make run-tests` on
-GitHub Actions (`.github/workflows/ci.yml`, D-085).
+Every pull request and every push to `main` runs `make check`, `make run-tests` and
+`make slopcc-components-test` on GitHub Actions (`.github/workflows/ci.yml`, D-085).
 
 If `/etc/passwd`, `/etc/group` or `/etc/shadow` is damaged or has unsafe permissions,
 nobody can log in. Boot once with `slop.rescue` added to the kernel command line: slopinit
@@ -164,7 +164,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
-| slopcc | Original C compiler (Stage 8 #14, in progress, 14d next: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, and semantic analysis, `slopcc -fsyntax-only` and `--dump-types`; no code generation yet); see docs/slopcc/README.md |
+| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for integer, pointer and floating-point code, variadic functions, structures by value, builtins and `__asm__`, `slopcc -S` and `slopcc -c`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`, which together build sloplibc, libc-test and every other C component; `slopcc` does not call the linker); see docs/slopcc/README.md |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

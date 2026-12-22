@@ -25,6 +25,7 @@ import re
 import runpy
 import stat
 import struct
+import subprocess
 import sys
 
 MAX_TREE_BYTES = 256 * 1024 * 1024
@@ -45,6 +46,14 @@ STD_CRATES = (
 )
 EXPECTED_NATIVE = {"start.o", "platform.o", "libsloplibc.a"}
 HOST_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
+# Rust 1.100.1's target compiler_builtins bundles these compiler-rt
+# objects in addition to the codegen units listed by lib.rmeta-link.
+BUILTINS_NATIVE = frozenset("""
+    absvdi2 absvsi2 absvti2 addvdi3 addvsi3 addvti3 cmpdi2 cmpti2 ffsti2 int_util
+    mulvdi3 mulvsi3 mulvti3 negdf2 negdi2 negsf2 negti2 negvdi2 negvsi2 negvti2
+    paritydi2 paritysi2 parityti2 popcountdi2 popcountsi2 popcountti2
+    subvdi3 subvsi3 subvti3 ucmpdi2 ucmpti2
+""".split())
 
 
 def audit_link(work, tool, binary):
@@ -116,7 +125,6 @@ class Audit:
             self.findings.append((code, message))
 
     def readelf(self, *args):
-        import subprocess
         proc = subprocess.run(["readelf", *args], capture_output=True, text=True)
         if proc.returncode != 0:
             raise RuntimeError(f"readelf {' '.join(args)}: {proc.stderr.strip()}")
@@ -167,6 +175,9 @@ class Audit:
             return
         off = 8
         count = 0
+        rlib = path.suffix == ".rlib"
+        long_names = {}
+        members = {}
         while off + 60 <= len(data):
             hdr = data[off:off + 60]
             if hdr[58:60] != b"`\n":
@@ -184,6 +195,24 @@ class Audit:
                 return
             body = data[start:end]
             off = end + (end & 1)
+            name = hdr[:16].rstrip()
+            if name in (b"/", b"/SYM64/"):
+                continue
+            if name == b"//":
+                index = 0
+                for line in body.splitlines(keepends=True):
+                    if line.endswith(b"/\n"):
+                        long_names[str(index).encode()] = line[:-2]
+                    index += len(line)
+                continue
+            if rlib:
+                if name.startswith(b"/"):
+                    name = long_names.get(name[1:], b"")
+                else:
+                    name = name.removesuffix(b"/")
+                self.check(name and name not in members and body.startswith(b"\x7fELF"),
+                           "E_RLIB_MEMBER", f"{rel}: invalid or duplicate member {name!r}")
+                members[name] = body
             if body.startswith(b"\x7fELF"):
                 count += 1
                 self.check(len(body) >= 64 and body[4] == 2 and body[5] == 1 and
@@ -192,6 +221,49 @@ class Audit:
                            "E_MEMBER", f"{rel}: ELF member is not ELF64 REL x86_64")
         self.check(off == len(data), "E_ARCHIVE", f"{rel}: malformed archive tail")
         self.check(count > 0, "E_ARCHIVE", f"{rel}: archive has no ELF objects")
+        if rlib:
+            self.audit_rlib_members(rel, path, members)
+
+    def audit_rlib_members(self, rel, path, members):
+        stem = path.stem[3:]
+        crate = stem.rsplit("-", 1)[0]
+        meta = members.pop(b"lib.rmeta", b"")
+        links = members.pop(b"lib.rmeta-link", b"")
+        self.check(b"rust\0\0\0" in meta and b".rmeta-link\0" in links, "E_RLIB_MEMBER",
+                   f"{rel}: missing Rust archive metadata")
+        unit = re.compile(rf"{re.escape(stem)}\.{re.escape(crate)}\.[0-9a-f]+-cgu\.\d+\.rcgu(\.asm)?\.o")
+        expected = set(BUILTINS_NATIVE) if crate == "compiler_builtins" else set()
+        definitions = {}
+        if expected:
+            # GNU nm -A -P prints "archive[member]: symbol type value size".
+            # A renamed native object must still define the expected helper.
+            proc = subprocess.run(["nm", "-A", "-P", "-g", "--defined-only", path],
+                                  capture_output=True, text=True, errors="replace")
+            self.check(proc.returncode == 0, "E_RLIB_MEMBER", f"{rel}: cannot read native symbols")
+            for line in proc.stdout.splitlines():
+                match = re.fullmatch(r"\[([^]]+)\]: (\S+) (\S) .*", line.removeprefix(str(path)))
+                if match:
+                    definitions.setdefault(match[1], []).append((match[2], match[3]))
+        units = 0
+        for raw, body in members.items():
+            name = raw.decode("ascii", "replace")
+            code = unit.fullmatch(name)
+            native = re.fullmatch(r"[0-9a-f]{16}-(\w+)\.o", name)
+            if code and raw in links:
+                if code[1]:
+                    ok = raw.removesuffix(b".asm.o") + b".o" in members
+                else:
+                    ok = b"rustc version 1.100.1" in body
+                    units += 1
+            elif native and native[1] in expected:
+                expected.remove(native[1])
+                symbol = "__compilerrt_abort_impl" if native[1] == "int_util" else f"__{native[1]}"
+                ok = definitions.get(name) in ([(symbol, "T")], [(symbol, "W")])
+            else:
+                ok = False
+            self.check(ok, "E_RLIB_MEMBER", f"{rel}: unexpected member {name!r}")
+        self.check(units > 0 and not expected, "E_RLIB_MEMBER",
+                   f"{rel}: {units} Rust units, missing native objects {sorted(expected)}")
 
     def run(self):
         self.check(self.tree.is_dir() and not self.tree.is_symlink(), "E_TREE", "tree is not a directory")

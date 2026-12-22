@@ -110,7 +110,24 @@ check_wipes() {
 
 mkdir -p "$BUILD/test/slopuser-auth" || exit 1
 AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_read_line:2 auth_read_new_password:3"
-for suffix in "" -ubsan; do
+# SLOPUSER_AUTH_TEST_BUILDS names the builds under $BUILD/bin to check: "regular" (no
+# suffix) and "ubsan" (-ubsan); the slopcc build checks each separately (Stage 8 #14j,
+# D-149; its UBSan builds since 14k, D-150).
+builds=${SLOPUSER_AUTH_TEST_BUILDS:-regular ubsan}
+case "$builds" in
+    *[![:space:]]*) ;;
+    *) fail "SLOPUSER_AUTH_TEST_BUILDS must name at least one build" ;;
+esac
+suffixes=
+for b in $builds; do
+    case "$b" in
+        regular) suffixes="$suffixes regular" ;;
+        ubsan) suffixes="$suffixes -ubsan" ;;
+        *) fail "SLOPUSER_AUTH_TEST_BUILDS: unknown build '$b'" ;;
+    esac
+done
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
     # shellcheck disable=SC2086
     check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "login_verify:1" "main:1"
     # shellcheck disable=SC2086
@@ -122,17 +139,23 @@ done
 
 # D-083: the installed account tools carry no test-only hook; the check the build runs
 # on them must also find the hooks in the test builds, or it proves nothing.
-for name in login passwd slopuser login-ubsan passwd-ubsan slopuser-ubsan; do
-    if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
-        fail "$name contains a test-only hook (or is missing)"
-    fi
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
+    for name in login$suffix passwd$suffix slopuser$suffix; do
+        if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
+            fail "$name contains a test-only hook (or is missing)"
+        fi
+    done
 done
-for name in slopuser-test passwd-test slopuser-test-ubsan passwd-test-ubsan; do
-    scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1
-    status=$?
-    if [ "$status" -ne 1 ]; then
-        fail "the test-hook check did not find the hooks in $name (status $status)"
-    fi
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
+    for name in slopuser-test$suffix passwd-test$suffix; do
+        scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            fail "the test-hook check did not find the hooks in $name (status $status)"
+        fi
+    done
 done
 
 # The check itself fails closed: a search tool that is missing or fails must not
@@ -236,7 +259,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/passwd/slopuser (builds: $builds), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"
