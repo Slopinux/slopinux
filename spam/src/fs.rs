@@ -333,6 +333,13 @@ impl Fd {
     /// syncs this directory.
     pub fn link_new(&self, fd: &Fd, name: &str) -> Result<()> {
         let name = cstr(name)?;
+        // SAFETY: fd stays open; both paths are terminated and the empty one
+        // names fd itself. Any existing destination gives EEXIST.
+        let direct = cvt(unsafe { ffi::linkat(fd.0, c"".as_ptr(), self.0, name.as_ptr(), ffi::AT_EMPTY_PATH) });
+        if !matches!(direct, Err(Error::Io(ffi::ENOENT))) {
+            return direct.map(|_| ());
+        }
+        // Before Linux 6.10 that needs CAP_DAC_READ_SEARCH and gives ENOENT.
         let source = cstr(&format!("/proc/self/fd/{}", fd.0))?;
         // SAFETY: fd stays open; both paths are terminated. Only the source
         // procfs link is followed. Any existing destination gives EEXIST.
