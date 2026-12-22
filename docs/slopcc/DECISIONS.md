@@ -3933,3 +3933,8 @@ request had taken that number.
      stage 2. The tools that make a stage are still four.
 - **Limits:** no `-l`, `-L`, shared libraries or other compilers' options: a build script
   that passes `-O2`, `-g` or `-Wall` to `cc` gets a usage error.
+- **Evidence (2026-12-22, dev container under Rosetta, QEMU with TCG):** `slopcc-cc-test`
+  702 checks, and 700 on stage 2's tools; `slopcc-selfhost` with `cc`: 321 files and 477
+  commands the same at `-O0` and `-O1`; `slopcc-selfhost-compare-test` 26 planted
+  differences; `run-test-slopcc-package` 57 checks in 98 s, so its deadline is now 420 s
+  (D-081).

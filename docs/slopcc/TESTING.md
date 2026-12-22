@@ -29,7 +29,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   tools end with one zero byte more than stage 2's, so a recipe that copies them fails;
   one that does is built too and must be told apart. Last, `slopcc` is installed and its
   `cc` builds a C program (slopcc-001): it runs, nothing else is left behind, and it is
-  byte for byte what the installed `slopcc` and `slopld` make. It has no
+  byte for byte what the installed `slopcc` and `slopld` make. 57 checks. It has no
   default-build twin (`NO_TWIN` in `run-test-images-test.py`).
 - `make slopcc-packages-test` (part of `make check`; issue #402,
   `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
