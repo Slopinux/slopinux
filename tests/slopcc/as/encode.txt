@@ -209,6 +209,9 @@ nop                          | 90
 hlt                          | f4
 ud2                          | 0f 0b
 int3                         | cc
+int $0x80                    | cd 80
+int $3                       | cc
+int $4                       | cd 04
 syscall                      | 0f 05
 cld                          | fc
 
