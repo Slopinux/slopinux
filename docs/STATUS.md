@@ -1,6 +1,15 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Display G2e review #354 (2026-12-22, D-207).** PNG now ignores the
+unused high bytes of grayscale and RGB transparency keys and handles the
+reserved chunk-name bit under the unknown-chunk rules. Both acceptance
+cases failed before the fix. Normal and UBSan each passed 245 checks,
+84 decoder fixtures and 500 Python zlib comparisons with matching short
+buffer rejections. `decisions-check` and `make run-tests` passed (190
+framebuffer checks including the split-IDAT viewer screenshot). The first
+`make check` timed out in `userdb-fuzz` (debug allocator, 510 seconds).
 
 **Display G2e (2026-12-19, D-207).** Both image commands decode 8-bit,
 non-interlaced PNG with a fixed-workspace RFC 1950/1951 decoder. Supports

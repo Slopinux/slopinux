@@ -39,7 +39,10 @@ slopgfx bench [--kms]
   clip on the right or bottom. Try `slopgfx image /etc/slop/test.ppm --fit --hold 5`.
   All formats are bounded to 16,777,216 pixels / 64 MiB.
 - PNG accepts non-interlaced 8-bit grayscale, RGB, indexed, grayscale-alpha
-  and RGBA files, including `tRNS` transparency. Try
+  and RGBA files, including `tRNS` transparency. For grayscale and RGB keys
+  only the low byte of each sample matters. Chunk names with a lowercase
+  third letter follow the PNG 3 unknown-chunk rules: skip ancillary chunks
+  and reject critical chunks. Try
   `slopgfx view /etc/slop/alpha.png --background 0000ff`.
 - `--background RRGGBB` sets the margins and the colour visible through
   transparent pixels (default black). For BMP only V4/V5 BI_BITFIELDS with the
@@ -371,6 +374,9 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
   builds (245 checks, including image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
+- `make slopgfx-test-run` and `make slopgfx-test-ubsan-run` also run
+  `scripts/tests/gfx-png.py` against the corresponding audited binary.
+  Python zlib supplies test streams and checksums on the host only.
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,
   the BMP fixture's three opacity levels over blue, a centred

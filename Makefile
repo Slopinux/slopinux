@@ -2113,6 +2113,7 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
 
 .PHONY: gfx-wayland-test gfx-x11-test
@@ -2145,6 +2146,7 @@ $(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
 
 slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
 	@$(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST_UBSAN)
 
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)

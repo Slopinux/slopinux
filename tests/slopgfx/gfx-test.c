@@ -1729,8 +1729,38 @@ done:
     return result;
 }
 
+/* Host-only bridge for gfx-png.py. Return 1 only for a decoder rejection. */
+static int decoder_fixture(int png)
+{
+    static unsigned char input[400000], output[65537];
+    uint32_t header[2];
+    if (transfer(0, header, sizeof header) || header[0] > sizeof input ||
+        header[1] >= sizeof output || transfer(0, input, header[0]))
+        return 2;
+    if (png) {
+        struct gfx_image image;
+        if (gfx_image_parse_png(input, header[0], 255, &image, NULL, 0))
+            return 1;
+        int failed = transfer(1, image.rgb, image.length);
+        gfx_image_free(&image);
+        return failed ? 2 : 0;
+    }
+    size_t size = header[1];
+    output[size] = 0xa5;
+    int rejected = gfx_inflate(input, header[0], output, size);
+    if (output[size] != 0xa5)
+        return 2;
+    if (rejected)
+        return 1;
+    return transfer(1, output, size) ? 2 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--png"))
+        return decoder_fixture(1);
+    if (argc == 2 && !strcmp(argv[1], "--inflate"))
+        return decoder_fixture(0);
     if (argc == 2 && !strcmp(argv[1], "--window"))
         return window_fixture();
     test_channel();
