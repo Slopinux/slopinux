@@ -7499,6 +7499,7 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-22 | #450 installer verification, image modes and command parity |
 
 
 ## Components
