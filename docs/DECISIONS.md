@@ -222,6 +222,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-224 | Symlink-safe cp targets and descriptor-anchored rm recursion | [slopbox](slopbox/DECISIONS.md) |
 | D-225 | Non-blocking readiness peer processing in PID 1 | [slopinit](slopinit/DECISIONS.md) |
 | D-227 | Optional Rust process capture, linker limits and package inputs (#286) | project (this file) |
+| D-232 | Atomic publication of private SPAM exports | [spam](spam/DECISIONS.md) |
 
 ---
 

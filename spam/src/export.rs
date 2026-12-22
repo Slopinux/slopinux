@@ -183,7 +183,7 @@ fn locate(path: &str) -> Result<(Fd, String)> {
 pub fn write(path: &str, bytes: &[u8]) -> Result<()> {
     parse(bytes).map_err(|_| Error::Invalid("the export file would not read back"))?;
     let (dir, leaf) = locate(path)?;
-    keyfile::create(&dir, &leaf, bytes, MODE).map_err(|e| match e {
+    dir.publish_private(&leaf, bytes).map_err(|e| match e {
         Error::Io(ffi::EEXIST) => repos::error(
             "exists",
             format!("export file {}: it already exists; spam export never replaces a file", path),

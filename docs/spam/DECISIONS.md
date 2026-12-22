@@ -6458,3 +6458,18 @@ raised, its exit status and its class are unchanged. Host case
   `make run-tests`, QEMU suites.
 - **Docs:** `docs/spam/README.md` Dependencies and upgrade sections now state the
   common rule; D-134 (h) and its open question 2 record the supersession.
+
+## D-232 — Atomic publication of private SPAM exports
+
+- **Date:** 2026-12-22 · **Status:** implemented (#457).
+- **Problem:** a signal during exclusive creation could strand a partial D-135
+  export under its final name, blocking retries.
+- **Decision:** reuse #433's `Fd::publish_private` and Rust bindings. Write a
+  mode 0600 unnamed inode in the checked destination directory, sync it, link
+  it via `/proc/self/fd` with `linkat`, then close and sync the directory.
+  Only the source descriptor link is followed. Existing names win atomically.
+  The separate key-pair creation and rollback rules stay unchanged.
+- **Trade-off:** requires `O_TMPFILE`, procfs and hard linking. A named temporary
+  file could leave debris after a kill and expose a second name to substitution.
+  Fail on unsupported filesystems. After publication a close or directory sync
+  error is reported without deleting the complete file; durability is uncertain.

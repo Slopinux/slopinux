@@ -11,7 +11,9 @@ import's trust path, and errors and self-SIGKILL at every checkpoint of `lock`,
 import hashlib
 import json
 import os
+import resource
 import shutil
+import signal
 import subprocess
 
 
@@ -118,12 +120,27 @@ def usage(s):
     assert code(s, state, "unlock") == "not-found"
     assert not state.exists()
     # An empty profile exports the header alone; importing it changes nothing.
-    out = s.base / "lk-empty.txt"
-    if out.exists():
-        out.unlink()
+    directory = s.base / "lk-empty-export"
+    directory.mkdir(mode=0o700)
+    out = directory / "empty.txt"
+    header = b"# spam export 1\n"
+
+    # Allow half a header, then terminate the real CLI on the next write.
+    def interrupt_export():
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        limit = len(header) // 2
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    s.c["invoke"](["export", out, "--root", state], status=-signal.SIGXFSZ,
+                  add_root=False, setup=interrupt_export)
+    assert not list(directory.iterdir()), list(directory.iterdir())
     value = s.value(state, "export", out)
-    assert value["packages"] == [] and out.read_bytes() == b"# spam export 1\n", value
+    assert value["packages"] == [] and out.read_bytes() == header, value
     assert out.stat().st_mode & 0o7777 == 0o600
+    original = out.stat()
+    assert code(s, state, "export", out) == "exists"
+    assert out.stat().st_ino == original.st_ino and out.read_bytes() == header
     value = s.value(state, "import", out)
     assert not value["changed"] and value["imported"] == [] and not state.exists(), value
     assert code(s, state, "import", s.base / "lk-missing.txt") == "not-found"

@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM export #457 (2026-12-22, GPT-6.3 Astra).** D-232 uses #433's
+`publish_private` for atomic no-replace export. Requires `O_TMPFILE`, hard
+links and `/proc/self/fd`. Before the fix `SIGXFSZ` left 8 bytes; now the
+directory stays empty and retry succeeds. Focused `spam-lock-test.py` usage
+(21 commands), two writers, dangling symlink, SPAM ELF audit (opt-level 0),
+library Clippy and decisions-check passed. Full suites and QEMU await CI.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`
