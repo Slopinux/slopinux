@@ -21,6 +21,7 @@
 #define O_NOFOLLOW  0400000
 #define O_CLOEXEC   02000000
 #define O_PATH      010000000
+#define O_TMPFILE   (020000000 | O_DIRECTORY)
 
 /* fcntl(2) commands used by the build. */
 #define F_DUPFD 0
@@ -41,6 +42,7 @@
 #define AT_FDCWD (-100)
 #define AT_SYMLINK_NOFOLLOW 0x100
 #define AT_REMOVEDIR 0x200
+#define AT_EMPTY_PATH 0x1000
 
 /* Record-lock types and the kernel's x86_64 struct flock layout (fcntl(2)). */
 #define F_RDLCK 0
@@ -55,7 +57,7 @@ struct flock {
 };
 
 /*
- * Open `path`. A third argument (mode_t) is read only when `flags` contains O_CREAT.
+ * Open `path`. A third argument (mode_t) is read for O_CREAT or O_TMPFILE.
  * Returns a file descriptor, or -1 with errno set.
  */
 int open(const char *path, int flags, ...);

@@ -226,7 +226,12 @@ def check_map(ctx):
             continue
         try:
             parts = resolved.relative_to(BUILD_DIR).parts
-            if not ctx.get("rust_std_guest") and ("rust-port" in parts or "r6" in parts):
+            # Old R6 builds may still contain upstream objects. Reserve their
+            # toolchain subtrees, while allowing ordinary BUILD=build/r6.
+            legacy = any(a == "r6" and (b in {"src", "host-sysroot", "pkg", "test-sysroot"}
+                                         or b.endswith(".rlib")) for a, b in zip(parts, parts[1:]))
+            if not ctx.get("rust_std_guest") and (
+                    "rust-port" in parts or "rust-native-toolchain" in parts or legacy):
                 findings.append(("E_MAP_FOREIGN", f"optional Rust input in base: {entry}"))
         except ValueError:
             name = rust_runtime_name(resolved, runtime_dir)
