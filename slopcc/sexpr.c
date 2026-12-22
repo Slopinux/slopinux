@@ -267,7 +267,7 @@ static struct node *member(struct sema *s, struct node *n)
         serr(s, n, "'%s' has no member named '%s'", type_str(s, t), n->name->name);
         return efail(s, n);
     }
-    quals = t->quals;
+    quals = t->quals | m->quals;
     n->decl = m->member;
     n->off = m->offset;
     n->ety = with_quals(s, m->member->type, m->member->type->quals | quals);
@@ -343,9 +343,10 @@ static struct node *address(struct sema *s, struct node *n)
     n->a = a;
     if (is_error(a->ety))
         return efail(s, n);
-    if (a->kind == N_MEMBER && a->decl != NULL && a->decl->bitfield) {
+    const struct decl *field = selected_bitfield(a);
+    if (field != NULL) {
         serr(s, n, "cannot take the address of bit-field '%s' (C17 6.5.3.2p1)",
-             a->name->name);
+             field->name->name);
         return efail(s, n);
     }
     if (!(a->lv || a->ety->kind == TY_FUNC || (a->kind == N_UNARY && a->op == P_STAR))) {
@@ -440,7 +441,7 @@ static struct node *size_of(struct sema *s, struct node *n)
         a = expr(s, n->a);
         s->unevaluated--;
         n->a = a;
-        if (a->kind == N_MEMBER && a->decl != NULL && a->decl->bitfield) {
+        if (selected_bitfield(a) != NULL) {
             serr(s, n, "'sizeof' applied to a bit-field (C17 6.5.3.4p1)");
             return efail(s, n);
         }

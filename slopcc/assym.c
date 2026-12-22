@@ -4,9 +4,9 @@
  *
  * Symbols are created on first mention -- a reference, a definition or a directive --
  * and get their place in the symbol table from that order, as GNU as orders them. A .L
- * symbol or numeric label gets its place later (as_sym_place): from the first directive
- * that names it, the first .set with it on either side, or else the first relocation
- * that names it.
+ * or .. symbol, a numeric label or `.` gets its place later (as_sym_place): from the
+ * first directive that names it, the first .set with it on either side, or else the
+ * first relocation that names it.
  * Every section has a section symbol, created with the section; it is written only if
  * a relocation refers to it.
  */
@@ -119,7 +119,7 @@ struct as_sym *as_sym_get(struct as *as, const char *name, size_t len)
     s = new_sym(as, name, len);
     if (s == NULL)
         return NULL;
-    s->temp = len >= 2 && name[0] == '.' && name[1] == 'L';
+    s->temp = len >= 2 && name[0] == '.' && (name[1] == 'L' || name[1] == '.');
     if (!s->temp && as_sym_place(as, s) < 0)
         return NULL;
     h = hash(name, len) & (as->hsize - 1u);

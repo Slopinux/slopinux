@@ -188,6 +188,7 @@ static int build_index(struct sema *s, struct tag *tag)
         if (m->name != NULL) {
             refs[k].name = m->name;
             refs[k].member = m;
+            refs[k].quals = 0;
             refs[k].offset = m->offset;
             refs[k].via = NULL;
             k++;
@@ -196,6 +197,7 @@ static int build_index(struct sema *s, struct tag *tag)
 
             for (i = 0; i < in->nindex; i++) {
                 refs[k] = in->index[i];
+                refs[k].quals |= m->type->quals;
                 refs[k].offset += m->offset;
                 refs[k].via = m;
                 k++;

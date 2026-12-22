@@ -29,9 +29,25 @@ for name in policy["LICENSES"]:
 subprocess.run(["as", "-o", native / "start.o"], input=b".text\nret\n", check=True)
 shutil.copyfile(native / "start.o", native / "platform.o")
 subprocess.run(["ar", "rcs", native / "libsloplibc.a", native / "start.o"], check=True)
+meta = work / "lib.rmeta"
+link = work / "lib.rmeta-link"
+subprocess.run(["as", "-o", meta], input=b'.section .rmeta\n.ascii "rust\\0\\0\\0"\n', check=True)
 for crate in policy["STD_CRATES"]:
     stem = lib / f"lib{crate}-0123456789abcdef"
-    shutil.copyfile(native / "libsloplibc.a", stem.with_suffix(".rlib"))
+    unit = work / f"{stem.name[3:]}.{crate}.abc-cgu.0.rcgu.o"
+    subprocess.run(["as", "-o", unit], input=b'.text\nret\n.ident "rustc version 1.100.1"\n',
+                   check=True)
+    subprocess.run(["as", "-o", link],
+                   input=f'.section .rmeta-link\n.asciz "{unit.name}"\n'.encode(), check=True)
+    members = [meta, link, unit]
+    if crate == "compiler_builtins":
+        for name in sorted(policy["BUILTINS_NATIVE"]):
+            obj = work / f"0123456789abcdef-{name}.o"
+            symbol = "__compilerrt_abort_impl" if name == "int_util" else f"__{name}"
+            subprocess.run(["as", "-o", obj], check=True,
+                           input=f".globl {symbol}\n{symbol}: ret\n".encode())
+            members.append(obj)
+    subprocess.run(["ar", "rcs", stem.with_suffix(".rlib"), *members], check=True)
     stem.with_suffix(".rmeta").write_bytes(gzip.compress(b"rust\0\0\0fixture"))
 for d in (lib, native, licenses):
     for path in d.iterdir():
@@ -46,6 +62,24 @@ def check(expected=None):
 
 
 check()
+
+archive = lib / "libstd-0123456789abcdef.rlib"
+saved_archive = archive.read_bytes()
+for name in ("libc-start.o", "0123456789abcdef-negdi2.o", "std-0123456789abcdef.std.abc-cgu.0.rcgu.o"):
+    # Include a native object under a codegen unit's actual long name too.
+    obj = work / name
+    shutil.copyfile(native / "start.o", obj)
+    subprocess.run(["ar", "rs", archive, obj], check=True)
+    check("E_RLIB_MEMBER")
+    archive.write_bytes(saved_archive)
+
+archive = lib / "libcompiler_builtins-0123456789abcdef.rlib"
+saved_archive = archive.read_bytes()
+obj = work / "0123456789abcdef-negdi2.o"
+subprocess.run(["as", "-o", obj], check=True, input=b".globl unrelated\nunrelated: ret\n")
+subprocess.run(["ar", "rs", archive, obj], check=True)
+check("E_RLIB_MEMBER")
+archive.write_bytes(saved_archive)
 
 def clone_of(path):
     return bytes(path.read_bytes())
