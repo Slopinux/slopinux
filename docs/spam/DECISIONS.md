@@ -1256,6 +1256,10 @@ decision file; the rules and the index of all decisions are in
     with ENOSYS. The supervisor needs no filter. Test with unshare(0), allowed
     by the kernel without capabilities, to distinguish filter and namespace
     effects. Review the list when adding architectures or kernel interfaces.
+    Review #437 (2026-12-22): include `open_tree_attr` (467) alongside
+    `open_tree` and `mount_setattr`, since it combines their operations.
+    Check the independent namespace limit directly inside the sandbox:
+    seccomp rejects `unshare` before Linux consults that limit.
   - Original alternative: seccomp filters. Not used initially: the namespace,
     capability and mount barriers below are enough for the stated threats, and a
     nested user namespace is blocked by the per-namespace limit instead.
@@ -3667,12 +3671,19 @@ Keep recipe bytes on disk: D-130 removal records cover binary digests only.
 This does not assert that a binary was built from its paired recipe.
 
 **Client proposal (2026-12-20).** `fetch-recipe NAME[@VERSION]` uses
-repository `info` selection on a verified snapshot and `fetch_listed` on
+repository `info` selection on a verified snapshot and archive downloads on
 the configured repository transport. Never search another version or
 repository for a missing recipe. Verify the archive before writing a
 new file exclusively. This gives users a way to obtain the signed bytes
 independently of running any build. The command does not populate the
 binary cache or change repository state.
+
+**#433 review (2026-12-22).** Use one download job for all archive URLs
+with signed length and digest. The primary-down stop (170.b) remains
+specific to metadata. Use `O_TMPFILE` in the output directory and
+`linkat` through `/proc/self/fd` after file sync. This pins the verified
+inode even in shared directories, needs no cleanup after SIGKILL and
+cannot replace a racing destination. Fail closed on unsupported filesystems.
 
 **Named builds (2026-12-20, owner request, proposed CLI details).** A bare
 name always selects repository metadata. Require `./name` for a local

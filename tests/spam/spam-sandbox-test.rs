@@ -739,7 +739,8 @@ fn real(c: &mut Checks, e: &Env) {
         "a connection fails with ENETUNREACH");
     c.check(run(e, "/bin/sandbox-probe", &["caps"], 60, false) == Ok(Outcome::Exited(0)), "no capabilities, no_new_privs");
     c.check(run(e, "/bin/sandbox-probe", &["mount"], 60, false) == Ok(Outcome::Exited(1)), "mount fails with EPERM");
-    c.check(run(e, "/bin/sandbox-probe", &["seccomp"], 60, false) == Ok(Outcome::Exited(0)), "seccomp denies unshare(0)");
+    c.check(run(e, "/bin/sandbox-probe", &["seccomp"], 60, false) == Ok(Outcome::Exited(0)), "seccomp restrictions and fork/exec inheritance");
+    c.check(run(e, "/bin/sandbox-probe", &["namespace-limit"], 60, false) == Ok(Outcome::Exited(0)), "max_user_namespaces is zero inside");
     c.check(run(e, "/bin/sandbox-probe", &["userns"], 60, false) == Ok(Outcome::Exited(1)), "no nested user namespace (EPERM)");
     c.check(run(e, "/bin/sandbox-probe", &["fds"], 60, true) == Ok(Outcome::Exited(0)), "no descriptor leaks in");
     c.check(run(e, "/bin/sandbox-probe", &["spin"], 2, false) == Ok(Outcome::TimedOut), "the time limit ends a spinning script");

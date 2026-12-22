@@ -129,6 +129,7 @@
 #define SLOP_SYS_newfstatat   262L
 #define SLOP_SYS_unlinkat     263L
 #define SLOP_SYS_renameat     264L
+#define SLOP_SYS_linkat       265L
 #define SLOP_SYS_symlinkat    266L
 #define SLOP_SYS_readlinkat   267L
 #define SLOP_SYS_unshare    272L

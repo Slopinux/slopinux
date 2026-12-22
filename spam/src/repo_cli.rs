@@ -1094,12 +1094,10 @@ fn save_recipe(dir: &Fd, output: &str, repository: &str, recipe: &crate::repo_me
                bytes: &[u8], warnings: &[String]) -> Result<Answer> {
     let file = format!("{}.slrecipe", crate::repo_metadata::hex(&recipe.sha256));
     let destination = format!("{}/{}", output.trim_end_matches('/'), file);
-    // Same exclusive creation and cleanup on write failure as `spam export`.
-    crate::keyfile::create(dir, &file, bytes, 0o600).map_err(|e| match e {
+    dir.publish_private(&file, bytes).map_err(|e| match e {
         Error::Io(ffi::EEXIST) => repos::error("exists", format!("{} already exists", destination)),
         other => other,
     })?;
-    dir.sync()?;
     let mut human = format!("saved verified recipe for {} {} from {}: {}", recipe.name, recipe.version, repository, destination);
     for warning in warnings {
         human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));

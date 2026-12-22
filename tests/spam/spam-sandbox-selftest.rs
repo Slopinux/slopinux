@@ -1359,7 +1359,9 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     refused(c, &["chroot"], &[ffi::EPERM], "chroot fails");
     refused(c, &["setuid"], &[ffi::EPERM, ffi::EINVAL], "setuid(0) fails (uid 0 does not exist inside)");
     refused(c, &["setgid"], &[ffi::EPERM, ffi::EINVAL], "setgid(0) fails (gid 0 does not exist inside)");
-    expect(c, &probe(&["seccomp"]), &exited(0), "seccomp denies even unshare(0)");
+    expect(c, &probe(&["seccomp"]), &exited(0), "seccomp restrictions and fork/exec inheritance");
+    expect(c, &probe(&["seccomp-compat"]), &exited(0), "seccomp denies i386 getpid");
+    expect(c, &probe(&["namespace-limit"]), &exited(0), "max_user_namespaces is zero inside");
     refused(c, &["userns"], &[ffi::EPERM], "no nested user namespace can be created");
     refused(c, &["sethostname"], &[ffi::EPERM], "the host name cannot be changed");
 

@@ -45,6 +45,7 @@ pub mod sandbox;
 pub mod sandbox_spec;
 pub mod sandbox_mounts;
 mod sandbox_child;
+mod sandbox_filter;
 
 mod install;
 mod plan;

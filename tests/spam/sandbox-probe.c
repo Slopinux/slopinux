@@ -31,6 +31,7 @@
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
+#include "slop_syscall.h"
 
 /* A decimal number with an optional '-' (sloplibc has no atoi); 0 if malformed. */
 static long number(const char *s)
@@ -680,6 +681,56 @@ static int init_descriptors(void)
     return property("the init's descriptors cannot be listed or opened", 1);
 }
 
+static int namespace_limit(void)
+{
+    char buf[8];
+    int fd = open("/proc/sys/user/max_user_namespaces", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return report("open namespace limit", 0);
+    ssize_t n = read(fd, buf, sizeof buf);
+    if (close(fd) != 0)
+        return report("close namespace limit", 0);
+    return property("namespace limit zero", n == 2 && memcmp(buf, "0\n", 2) == 0);
+}
+
+static int seccomp_probe(void)
+{
+    static const long blocked[] = {
+        101, 155, 161, 165, 166, 248, 249, 250, 272, 298, 308, 310, 311, 321, 323,
+        425, 426, 427, 428, 429, 430, 431, 432, 433, 438, 442, 467
+    };
+    if (prctl(21, 0, 0, 0, 0) != 2 || unshare(0) != -1 || errno != EPERM)
+        return property("seccomp filter", 0);
+    if (slop_syscall2(435, 0, 0) != -ENOSYS)
+        return property("clone3 fallback", 0);
+    long result = slop_syscall6(56, CLONE_NEWUSER | SIGCHLD, 0, 0, 0, 0, 0);
+    if (result == 0)
+        _exit(1);
+    if (result != -EPERM)
+        return property("namespace clone denied", 0);
+    if (slop_syscall0(0x40000000L | 39) != -EPERM)
+        return property("x32 getpid denied", 0);
+    for (size_t i = 0; i < sizeof blocked / sizeof blocked[0]; i++) {
+        long r = slop_syscall6(blocked[i], -1, -1, -1, -1, -1, -1);
+        if (r != -EPERM) {
+            printf("sandbox-probe: syscall %ld returned %ld\n", blocked[i], r);
+            return 1;
+        }
+    }
+    pid_t child = fork();
+    if (child < 0)
+        return report("fork", 0);
+    if (child == 0) {
+        char *args[] = {"/bin/sandbox-probe", "seccomp-child", NULL};
+        char *env[] = {NULL};
+        execve(args[0], args, env);
+        _exit(127);
+    }
+    int status;
+    return property("seccomp after exec", waitpid(child, &status, 0) == child &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
@@ -707,8 +758,18 @@ int main(int argc, char **argv)
     if (strcmp(cmd, "caps") == 0)
         return caps();
     if (strcmp(cmd, "seccomp") == 0)
-        return property("seccomp filter", prctl(21, 0, 0, 0, 0) == 2 &&
+        return seccomp_probe();
+    if (strcmp(cmd, "seccomp-child") == 0)
+        return property("inherited filter", prctl(21, 0, 0, 0, 0) == 2 &&
                         unshare(0) == -1 && errno == EPERM);
+    if (strcmp(cmd, "seccomp-compat") == 0) {
+        /* QEMU guest with i386 syscall support: getpid is number 20. */
+        int result;
+        __asm__ volatile ("int $0x80" : "=a"(result) : "0"(20) : "memory", "cc");
+        return property("i386 getpid denied", result == -EPERM);
+    }
+    if (strcmp(cmd, "namespace-limit") == 0)
+        return namespace_limit();
     if (strcmp(cmd, "mount") == 0)
         return report("mount tmpfs", mount("tmpfs", "/", "tmpfs", 0, NULL) == 0);
     if (strcmp(cmd, "remount") == 0 && argc == 3)

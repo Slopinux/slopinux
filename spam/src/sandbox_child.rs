@@ -825,44 +825,10 @@ fn lost(fd: i32, errno: i32) -> ! {
 
 // Linux x86_64 seccomp_data and classic BPF (D-112). No allocation after fork.
 fn filter_script(fd: i32) {
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Insn { code: u16, yes: u8, no: u8, k: u32 }
+    use crate::sandbox_filter::{Insn, script_filter};
     #[repr(C)]
     struct Program { len: u16, filter: *const Insn }
-    const fn op(code: u16, yes: u8, no: u8, k: u32) -> Insn {
-        Insn { code, yes, no, k }
-    }
-    const DENY: Insn = op(6, 0, 0, 0x50000 | ffi::EPERM as u32);
-    const ALLOW: Insn = op(6, 0, 0, 0x7fff0000);
-    const BLOCK: &[u32] = &[
-        101, 310, 311, 438, // ptrace, process_vm_readv/writev, pidfd_getfd
-        155, 161, 165, 166, 272, 308, // pivot_root, chroot, mount, umount2, unshare, setns
-        428, 429, 430, 431, 432, 433, 442, // new mount API through mount_setattr
-        298, 321, 323, 425, 426, 427, // perf_event_open, bpf, userfaultfd, io_uring
-        248, 249, 250, // add_key, request_key, keyctl
-    ];
-    const HEAD: &[Insn] = &[
-        op(0x20, 0, 0, 4), // LD W ABS arch
-        op(0x15, 1, 0, 0xc000003e), // JEQ AUDIT_ARCH_X86_64
-        DENY,
-        op(0x20, 0, 0, 0), // nr
-        op(0x35, 0, 1, 0x40000000), // JGE x32 bit
-        DENY,
-        op(0x15, 0, 1, 435), // clone3: flags behind pointer; let libc retry clone
-        op(6, 0, 0, 0x50000 | 38), // ENOSYS
-        op(0x15, 0, 4, 56), // clone
-        op(0x20, 0, 0, 16), // low word of args[0]
-        op(0x45, 0, 1, 0x7e020000), // JSET CLONE_NEW{CGROUP,UTS,IPC,USER,PID,NET,NS}
-        DENY,
-        ALLOW,
-    ];
-    let mut code = [ALLOW; HEAD.len() + 2 * BLOCK.len() + 1];
-    code[..HEAD.len()].copy_from_slice(HEAD);
-    for (pair, nr) in code[HEAD.len()..].as_chunks_mut::<2>().0.iter_mut().zip(BLOCK) {
-        pair[0] = op(0x15, 0, 1, *nr);
-        pair[1] = DENY;
-    }
+    let code = script_filter();
     let program = Program { len: code.len() as u16, filter: code.as_ptr() };
     // SAFETY: PR_SET_SECCOMP, SECCOMP_MODE_FILTER; both arrays live until return.
     ok(fd, Step::Seccomp, unsafe { ffi::prctl(22, 2, &program as *const Program as u64, 0, 0) });
