@@ -89,7 +89,44 @@ difference, and the only static address constants are `&object` without an offse
 The integer functions have at most nine parameters (so up to three on the stack), the
 floating ones up to twelve.
 
+The ABI section (14f, README §14): after each program, a program text of its own
+(class AbiSection, its own random stream, its own entry pN_arun and output line aN, so
+the programs above are unchanged) with structures of 1 to 4 members (integers of every
+type, the three floating types, __int128 and unsigned __int128, arrays, earlier
+structures as members), each with a hash function that takes it by value; functions
+of up to ten parameters of every type and structure taking and returning structures
+and scalars by value, called directly, through function pointers, with structure
+results used as arguments of other calls and their members read; variadic functions
+reading up to 14 arguments of int, unsigned, long, long long (both signs), double,
+long double, both __int128 types and the structures with __builtin_va_arg; and
+__int128 arithmetic (+ - * & | ^, shifts by constants of 0 to 127 bits, arithmetic
+shifts of signed values, comparisons signed and unsigned, conversions to and from
+every integer type). Integer arithmetic is done in unsigned types and converted
+(modulo 2^N); floating values reach integers through the f2i helpers. Not generated,
+because GCC compiles them into libgcc calls that no Slopinux program may link: __int128
+division and remainder, and conversions between __int128 and floating types (the run
+test tests/slopcc/run/int128.c.in checks those against reference code).
+
+The atomic section (D-200, README §14): a third text per program (class AtomicSection,
+its own random stream, entry pN_xrun, output line xN): objects of every integer type but
+_Bool, arrays, structure members and an object pointer, a third of them thread-local,
+and 10 to 40 calls of the six __atomic_* builtins with every memory order the analysis
+accepts, through names, pointers, subscripts and members; results, expected values
+(equal to the object's half the time) and the objects themselves are hashed. One thread
+runs it: what the orders and the lock prefix are for is checked by
+tests/slopcc/run/atomics.c.in and by test_codegen.py.
+
 Usage: codegen_fuzz.py [PROGRAMS [SEED]]; environment FUZZ_PROGRAMS, FUZZ_SEED.
+
+With FUZZ_OPT_DIFF=1 (make slopcc-codegen-fuzz-opt, 14l, README §18) the oracle is
+slopcc itself: each unit is built by slopcc without optimisation and by slopcc -O1 (and
+slopcc-ubsan -O1, which must give the same text), and the two programs must print the
+same lines and exit with the same status; GCC is not involved, so a program on which
+GCC -O2 is known to differ (KNOWN_GCC_O2) is compared like every other. The programs have
+the same three sections, so also thread-local and _Atomic objects and the __atomic_*
+builtins; besides their results, optkeep.py compares the two assembly texts (the locked
+instructions and what stands outside functions) and the two IR dumps (every access with an
+order, volatile access, store, call and trap).
 """
 
 import concurrent.futures
@@ -105,10 +142,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import childrun  # noqa: E402
+import limits  # noqa: E402
+import optkeep  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-SLOPCC = os.path.join(BUILD, "bin", "slopcc")
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+SLOPCC = os.path.join(TOOLS_DIR, "slopcc")
+# The optimisation options of every slopcc compile (14l, README §18): `make slopcc-opt-suites`
+# runs the suites again with SLOPCC_OPT=-O1.
+S_OPT = ["-S"] + shlex.split(os.environ.get("SLOPCC_OPT", ""))
 SLOPCC_UBSAN = os.path.join(BUILD, "bin", "slopcc-ubsan")
+OPT_DIFF = os.environ.get("FUZZ_OPT_DIFF", "") == "1"
 CC = os.environ.get("CC", "gcc")
 # -frounding-math: without it GCC folds a constant zero and a negated +0 to -0 (D-143
 # choice 13)
@@ -130,9 +176,9 @@ CHECK_CFLAGS = [f for f in CFLAGS if not f.startswith("-O")] + [
 # is known. Only these may pass on the check build; any other disagreement fails its
 # unit. Empty since GCC runs with -frounding-math (D-143 choice 12, README §13).
 KNOWN_GCC_O2 = {}
-SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz")
+SCRATCH = os.path.join(BUILD, "test", "slopcc", "codegen-fuzz-opt" if OPT_DIFF else "codegen-fuzz")
 PER_UNIT = 100
-TIMEOUT = 300
+TIMEOUT = limits.limit("slopcc-codegen-fuzz")
 
 # name, rank, signed, bits
 TYPES = [
@@ -1044,6 +1090,419 @@ class Prog:
         o.append("}")
 
 
+# ---------------------------------------------------------------------------
+# The ABI section (14f, README §14): structures by value, __int128 and variadic calls.
+# Generated from a random stream of its own and emitted as a separate program text
+# after each program (its own entry pN_arun, its own output line aN), so the programs
+# above are exactly what they were before it was added.
+
+AITY = VAR_TYPES
+AQTY = ["__int128", "unsigned __int128"]
+AF2I = {"char": "c", "signed char": "sc", "unsigned char": "uc", "short": "s",
+        "unsigned short": "us", "int": "i", "unsigned": "u", "long": "l",
+        "unsigned long": "ul", "long long": "ll", "unsigned long long": "ull"}
+AVARIADIC = ["int", "unsigned", "long", "unsigned long", "long long", "unsigned long long",
+             "double", "long double"] + AQTY
+
+
+class AbiSection:
+    def __init__(self, rng, n):
+        self.rng = rng
+        self.p = "p%d_a" % n
+        self.structs = []   # (name, [(member, type, count)]) type: scalar or struct name
+        self.funcs = []     # (name, return type, [param types])
+        self.vfuncs = []    # (name, [variadic types])
+        self.out = []
+
+    def kind(self, t):
+        if t in AQTY:
+            return "q"
+        if t in FRANK:
+            return "f"
+        if t in T:
+            return "i"
+        return "s"
+
+    def stype(self, name):
+        return "struct %s" % name
+
+    def spell(self, t):
+        return self.stype(t) if self.kind(t) == "s" else t
+
+    def members(self, name):
+        return next(m for n, m in self.structs if n == name)
+
+    def flatten(self, t, path):
+        """(path, scalar type) of every scalar in an object of type t at path."""
+        if self.kind(t) != "s":
+            return [(path, t)]
+        out = []
+        for m, mt, count in self.members(t):
+            if count:
+                for k in range(count):
+                    out += self.flatten(mt, "%s.%s[%d]" % (path, m, k))
+            else:
+                out += self.flatten(mt, "%s.%s" % (path, m))
+        return out
+
+    # ------------------------------------------------------------- constants
+    def qconst(self, t):
+        rng = self.rng
+        v = rng.choice([0, 1, (1 << 64) - 1, 1 << 64, (1 << 127), (1 << 128) - 1,
+                        rng.getrandbits(128), rng.getrandbits(70), rng.getrandbits(20)])
+        return "((%s)(((unsigned __int128)0x%xull << 64) | 0x%xull))" % (
+            t, v >> 64, v & ((1 << 64) - 1))
+
+    def aconst(self, t):
+        k = self.kind(t)
+        if k == "q":
+            return self.qconst(t)
+        if k == "f":
+            return fconst(self.rng, t)
+        if k == "i":
+            return const(self.rng, t)
+        parts = []
+        for m, mt, count in self.members(t):
+            if count:
+                parts.append("{ %s }" % ", ".join(self.aconst(mt) for _ in range(count)))
+            else:
+                parts.append(self.aconst(mt))
+        return "{ %s }" % ", ".join(parts)
+
+    # ----------------------------------------------------------- expressions
+    def as_u64(self, path, t):
+        k = self.kind(t)
+        if k == "f":
+            return "f2i_ull_%s(%s)" % (FLETTER[t], path)
+        return "(unsigned long long)%s" % path
+
+    def as_u128(self, path, t):
+        if self.kind(t) == "f":
+            return "(unsigned __int128)f2i_ull_%s(%s)" % (FLETTER[t], path)
+        return "(unsigned __int128)%s" % path
+
+    def as_float(self, path, t, ft):
+        k = self.kind(t)
+        if k == "f":
+            return path
+        if k == "q":
+            return "(%s)(long long)%s" % (ft, path)
+        return "(%s)%s" % (ft, path)
+
+    def gen(self, t, srcs):
+        """An expression of scalar type t from the scalar objects srcs, defined in C."""
+        rng = self.rng
+        (p1, t1), (p2, t2) = rng.choice(srcs), rng.choice(srcs)
+        k = self.kind(t)
+        if k == "f":
+            return "(%s)(%s %s %s)" % (t, self.as_float(p1, t1, t), rng.choice("+-*"),
+                                       self.as_float(p2, t2, t))
+        if k == "i":
+            if rng.random() < 0.2:
+                return "(%s)((__int128)%s %s (__int128)%s)" % (
+                    t, self.as_u128(p1, t1), rng.choice(["<", "<=", ">", ">=", "==", "!="]),
+                    self.as_u128(p2, t2))
+            return "(%s)(%s %s %s)" % (t, self.as_u64(p1, t1), rng.choice("+-*^|&"),
+                                       self.as_u64(p2, t2))
+        r = rng.random()
+        if r < 0.15:
+            return "(%s)(%s << %d)" % (t, self.as_u128(p1, t1), rng.randint(0, 127))
+        if r < 0.3:
+            return "(%s)((__int128)%s >> %d)" % (t, self.as_u128(p1, t1), rng.randint(0, 127))
+        if r < 0.4:
+            return "(%s)(%s >> %d)" % (t, self.as_u128(p1, t1), rng.randint(0, 127))
+        if r < 0.5:
+            return "(%s)(%s %s %s)" % (t, self.as_u128(p1, t1),
+                                       rng.choice(["<", ">=", "==", "!="]),
+                                       self.as_u128(p2, t2))
+        return "(%s)(%s %s %s)" % (t, self.as_u128(p1, t1), rng.choice("+-*^|&"),
+                                   self.as_u128(p2, t2))
+
+    def fold(self, e, t):
+        """e (of scalar type t) combined with the parameter hash hh."""
+        k = self.kind(t)
+        if k == "f":
+            return "(%s)(%s + (%s)(hh & 0xffff))" % (t, e, t)
+        if k == "q":
+            return "(%s)((unsigned __int128)%s ^ ((unsigned __int128)hh << 32))" % (t, e)
+        return "(%s)((unsigned long long)%s ^ hh)" % (t, e)
+
+    def hash_of(self, path, t):
+        k = self.kind(t)
+        if k == "s":
+            return "%sh_%s(%s)" % (self.p, t, path)
+        if k == "f":
+            return "%s(%s)" % (FHASH[t], path)
+        if k == "q":
+            return "%shq(%s)" % (self.p, path)
+        return "(unsigned long long)%s" % path
+
+    # ----------------------------------------------------------- definitions
+    def make_structs(self):
+        rng = self.rng
+        o = self.out
+        for i in range(rng.randint(1, 4)):
+            name = "%ss%d" % (self.p, i)
+            ms = []
+            for j in range(rng.randint(1, 4)):
+                r = rng.random()
+                if r < 0.35:
+                    t = rng.choice(AITY)
+                elif r < 0.7:
+                    t = rng.choice(FLOAT_TYPES)
+                elif r < 0.82:
+                    t = rng.choice(AQTY)
+                elif self.structs:
+                    t = rng.choice(self.structs)[0]
+                else:
+                    t = "int"
+                ms.append(("m%d" % j, t, rng.choice([0, 0, 0, 2, 3])))
+            self.structs.append((name, ms))
+            o.append("struct %s {" % name)
+            for m, t, count in ms:
+                o.append("    %s %s%s;" % (self.spell(t), m, "[%d]" % count if count else ""))
+            o.append("};")
+            # the hash of a structure, which takes it by value
+            o.append("static unsigned long long %sh_%s(struct %s v)" % (self.p, name, name))
+            o.append("{")
+            o.append("    unsigned long long h = %d;" % i)
+            for path, t in self.flatten(name, "v"):
+                o.append("    h = hmix(h, %s);" % self.hash_of(path, t))
+            o.append("    return h;")
+            o.append("}")
+
+    def all_types(self):
+        return AITY + FLOAT_TYPES + AQTY + [n for n, _ in self.structs] * 3
+
+    def make_func(self, i):
+        rng = self.rng
+        o = self.out
+        name = "%sf%d" % (self.p, i)
+        params = [rng.choice(self.all_types()) for _ in range(rng.randint(1, 10))]
+        ret = rng.choice(self.all_types())
+        o.append("static %s %s(%s)" % (self.spell(ret), name, ", ".join(
+            "%s x%d" % (self.spell(t), k) for k, t in enumerate(params))))
+        o.append("{")
+        srcs = []
+        for k, t in enumerate(params):
+            srcs += self.flatten(t, "x%d" % k)
+        # every argument reaches the result: a hash of all of them is folded into it
+        o.append("    unsigned long long hh = %d;" % i)
+        for k, t in enumerate(params):
+            o.append("    hh = hmix(hh, %s);" % self.hash_of("x%d" % k, t))
+        if self.kind(ret) == "s":
+            same = [k for k, t in enumerate(params) if t == ret]
+            if same and rng.random() < 0.7:
+                o.append("    struct %s r = x%d;" % (ret, rng.choice(same)))
+            else:
+                o.append("    struct %s r = %s;" % (ret, self.aconst(ret)))
+            for path, t in self.flatten(ret, "r"):
+                if rng.random() < 0.6:
+                    o.append("    %s = %s;" % (path, self.gen(t, srcs)))
+            path, t = rng.choice(self.flatten(ret, "r"))
+            o.append("    %s = %s;" % (path, self.fold(path, t)))
+            o.append("    return r;")
+        else:
+            o.append("    return %s;" % self.fold(self.gen(ret, srcs), ret))
+        o.append("}")
+        self.funcs.append((name, ret, params))
+
+    def make_vfunc(self, i):
+        rng = self.rng
+        o = self.out
+        name = "%sv%d" % (self.p, i)
+        vt = [rng.choice(AVARIADIC + [n for n, _ in self.structs] * 2)
+              for _ in range(rng.randint(1, 14))]
+        o.append("static unsigned long long %s(int n, ...)" % name)
+        o.append("{")
+        o.append("    __builtin_va_list ap;")
+        o.append("    unsigned long long h = (unsigned long long)n;")
+        o.append("    __builtin_va_start(ap, n);")
+        for t in vt:
+            o.append("    h = hmix(h, %s);" % self.hash_of("__builtin_va_arg(ap, %s)" %
+                                                         self.spell(t), t))
+        o.append("    __builtin_va_end(ap);")
+        o.append("    return h;")
+        o.append("}")
+        self.vfuncs.append((name, vt))
+
+    # ----------------------------------------------------------------- entry
+    def arg(self, t, locs):
+        rng = self.rng
+        same = [n for n, lt in locs if lt == t]
+        if self.kind(t) == "s":
+            r = rng.random()
+            if same and r < 0.6:
+                return rng.choice(same)
+            calls = [f for f in self.funcs if f[1] == t]
+            if calls and r < 0.8:
+                f = rng.choice(calls)
+                return "%s(%s)" % (f[0], ", ".join(self.arg(pt, locs) for pt in f[2]))
+            return "(struct %s)%s" % (t, self.aconst(t))
+        if same and rng.random() < 0.5:
+            return rng.choice(same)
+        return self.aconst(t)
+
+    def entry(self):
+        rng = self.rng
+        o = self.out
+        o.append("unsigned long long %srun(void)" % self.p)
+        o.append("{")
+        o.append("    unsigned long long h = 0x9e3779b97f4a7c15ull;")
+        locs = []
+        for k, t in enumerate([n for n, _ in self.structs] + AQTY + ["double", "int"]):
+            o.append("    %s l%d = %s;" % (self.spell(t), k, self.aconst(t)))
+            locs.append(("l%d" % k, t))
+        srcs = []
+        for n, t in locs:
+            srcs += self.flatten(t, n)
+        for _ in range(rng.randint(4, 14)):
+            r = rng.random()
+            if r < 0.4 and self.funcs:
+                name, ret, params = rng.choice(self.funcs)
+                args = ", ".join(self.arg(t, locs) for t in params)
+                dst = [n for n, t in locs if t == ret]
+                if rng.random() < 0.25:
+                    o.append("    {")
+                    o.append("        %s (*fp)(%s) = %s;" % (self.spell(ret), ", ".join(
+                        self.spell(t) for t in params), name))
+                    call = "fp(%s)" % args
+                    pad = "        "
+                else:
+                    call = "%s(%s)" % (name, args)
+                    pad = "    "
+                if dst and rng.random() < 0.7:
+                    d = rng.choice(dst)
+                    o.append("%s%s = %s;" % (pad, d, call))
+                    o.append("%sh = hmix(h, %s);" % (pad, self.hash_of(d, ret)))
+                elif self.kind(ret) == "s" and rng.random() < 0.5:
+                    path, t = rng.choice(self.flatten(ret, ""))
+                    o.append("%sh = hmix(h, %s);" % (pad, self.hash_of(call + path, t)))
+                else:
+                    o.append("%sh = hmix(h, %s);" % (pad, self.hash_of(call, ret)))
+                if pad != "    ":
+                    o.append("    }")
+            elif r < 0.65 and self.vfuncs:
+                name, vt = rng.choice(self.vfuncs)
+                o.append("    h = hmix(h, %s(%d%s));" % (name, len(vt), "".join(
+                    ", " + self.arg(t, locs) for t in vt)))
+            else:
+                path, t = rng.choice(srcs)
+                o.append("    %s = %s;" % (path, self.gen(t, srcs)))
+        for n, t in locs:
+            o.append("    h = hmix(h, %s);" % self.hash_of(n, t))
+        o.append("    return h;")
+        o.append("}")
+
+    def generate(self):
+        self.out.append("static unsigned long long %shq(unsigned __int128 x)" % self.p)
+        self.out.append("{")
+        self.out.append("    return (unsigned long long)x ^ (unsigned long long)(x >> 64) * 3;")
+        self.out.append("}")
+        self.make_structs()
+        for i in range(self.rng.randint(1, 5)):
+            self.make_func(i)
+        for i in range(self.rng.randint(0, 3)):
+            self.make_vfunc(i)
+        self.entry()
+        return "\n".join(self.out) + "\n"
+
+
+class AtomicSection:
+    CAS_ORDERS = [("RELAXED", "RELAXED"), ("ACQUIRE", "RELAXED"), ("ACQUIRE", "ACQUIRE"),
+                  ("RELEASE", "RELAXED"), ("ACQ_REL", "RELAXED"), ("ACQ_REL", "ACQUIRE")]
+
+    def __init__(self, rng, n):
+        self.rng = rng
+        self.p = "p%d_x" % n
+        self.objects = []       # (lvalue, type)
+        self.out = []
+
+    def value(self, fetch=False):
+        """An operand: unsigned arithmetic, so no overflow is undefined; the builtin
+        converts it to the object's type (modulo 2^N). For add_fetch and sub_fetch an
+        object is read as volatile: GCC 16.2.1 -O2 reads the operand of
+        `__atomic_add_fetch(&c, c, ...)` again after the lock xadd and adds the new value,
+        for c of 1, 2, 4 and 8 bytes; sub_fetch did not show it (README §14)."""
+        rng = self.rng
+        k = rng.random()
+        if k < 0.4:
+            return const(rng, rng.choice(VAR_TYPES))
+        if k < 0.6:
+            return "r"
+        if k < 0.8:
+            return "(r ^ %s)" % const(rng, "unsigned long")
+        lv, t = rng.choice(self.objects)
+        return "(r * 3 + %s)" % ("*(volatile %s *)&%s" % (t, lv) if fetch else lv)
+
+    def operation(self):
+        rng = self.rng
+        lv, t = rng.choice(self.objects)
+        p = "&" + lv if rng.random() < 0.6 else "(%sid(&%s) ? &%s : 0)" % (self.p, lv, lv)
+        rmw = rng.choice(["RELAXED", "ACQUIRE", "RELEASE", "ACQ_REL"])
+        k = rng.random()
+        o = self.out
+        if k < 0.15:
+            o.append("    r = __atomic_load_n(%s, __ATOMIC_%s);" %
+                     (p, rng.choice(["RELAXED", "ACQUIRE"])))
+        elif k < 0.3:
+            o.append("    __atomic_store_n(%s, %s, __ATOMIC_%s);" %
+                     (p, self.value(), rng.choice(["RELAXED", "RELEASE"])))
+        elif k < 0.45:
+            o.append("    r = __atomic_exchange_n(%s, %s, __ATOMIC_%s);" % (p, self.value(), rmw))
+        elif k < 0.75:
+            call = "__atomic_%s_fetch(%s, %s, __ATOMIC_%s)" % (rng.choice(["add", "sub"]), p,
+                                                               self.value(True), rmw)
+            o.append("    %s%s;" % ("r = " if rng.random() < 0.8 else "(void)", call))
+        else:
+            new = self.value()
+            o.append("    { %s e = %s;" % (t, lv if rng.random() < 0.5 else self.value()))
+            o.append("      if (__atomic_compare_exchange_n(%s, &e, %s, 0, __ATOMIC_%s, "
+                     "__ATOMIC_%s))" % ((p, new) + rng.choice(self.CAS_ORDERS)))
+            o.append("          h = hmix(h, 1);")
+            o.append("      r = e; }")
+        o.append("    h = hmix(h, r);")
+
+    def generate(self):
+        rng = self.rng
+        o = self.out
+
+        def storage():
+            return "static _Thread_local" if rng.random() < 0.33 else "static"
+
+        for i in range(rng.randint(2, 5)):
+            t = rng.choice(VAR_TYPES)
+            o.append("%s %s %sg%d = %s;" % (storage(), t, self.p, i, const(rng, t)))
+            self.objects.append(("%sg%d" % (self.p, i), t))
+        t, n = rng.choice(VAR_TYPES), rng.randint(2, 5)
+        o.append("%s %s %sa[%d];" % (storage(), t, self.p, n))
+        self.objects += [("%sa[%d]" % (self.p, i), t) for i in range(n)]
+        members = [(rng.choice(VAR_TYPES), "m%d" % i) for i in range(rng.randint(2, 5))]
+        o.append("%s struct { %s } %ss;" % (storage(), " ".join("%s %s;" % m for m in members),
+                                           self.p))
+        self.objects += [("%ss.%s" % (self.p, m), t) for t, m in members]
+        o.append("%s int *%sq;" % (storage(), self.p))
+        o.append("static int %sid(const void *p) { return p != 0; }" % self.p)
+        o.append("static unsigned long long %srun(void)" % self.p)
+        o.append("{")
+        o.append("    static int two[2];")
+        o.append("    unsigned long long h = 0, r = %s;" % const(rng, "unsigned long"))
+        o.append("    int *was = 0;")
+        for i in range(rng.randint(10, 40)):
+            self.operation()
+        o.append("    __atomic_store_n(&%sq, &two[r & 1], __ATOMIC_RELEASE);" % self.p)
+        o.append("    h = hmix(h, __atomic_compare_exchange_n(&%sq, &was, &two[1], 0, "
+                 "__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));" % self.p)
+        o.append("    h = hmix(h, (unsigned long long)(was - two));")
+        o.append("    h = hmix(h, (unsigned long long)(__atomic_exchange_n(&%sq, 0, "
+                 "__ATOMIC_RELAXED) - two));" % self.p)
+        for lv, t in self.objects:
+            o.append("    h = hmix(h, (unsigned long long)%s);" % lv)
+        o.append("    return h;")
+        o.append("}")
+        return "\n".join(o) + "\n"
+
+
 def run(argv, cwd=ROOT, timeout=TIMEOUT):
     """(status, stdout, stderr) of a child; childrun.TIMED_OUT, which is no status, on a
     time-out. main() limits core dumps for every child at once: the units run in
@@ -1063,9 +1522,13 @@ def unit(seed, first, count):
         frng = random.Random(seed * 1000003 + n + 0xf10a7)
         trng = random.Random(seed * 1000003 + n + 0x715)
         parts.append(Prog(rng, n, frng, trng).generate())
+        parts.append(AbiSection(random.Random(seed * 1000003 + n + 0xab114f), n).generate())
+        parts.append(AtomicSection(random.Random(seed * 1000003 + n + 0xa70311c), n).generate())
     parts.append("int main(void)\n{")
     for n in range(first, first + count):
         parts.append("    p_x(\"p%d\", p%d_run());" % (n, n))
+        parts.append("    p_x(\"a%d\", p%d_arun());" % (n, n))
+        parts.append("    p_x(\"x%d\", p%d_xrun());" % (n, n))
     parts.append("    return 0;\n}\n")
     return "\n".join(parts)
 
@@ -1078,17 +1541,17 @@ def known_gcc_o2(seed, name):
 
 
 def build_unit(seed, first, count):
-    """Builds and runs one translation unit; (error text or None, lines)."""
+    """Builds and runs one translation unit; (error text or None, lines, notes)."""
     src = os.path.join(SCRATCH, "u%d.c" % first)
     with open(src, "w") as f:
         f.write(unit(seed, first, count))
     lines = sum(1 for _ in open(src))
     base = os.path.join(SCRATCH, "u%d" % first)
     inc = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "tests/slopcc/run"]
-    rc, so, se = run([SLOPCC, "-S"] + inc + ["-o", base + ".s", src])
+    rc, so, se = run([SLOPCC, *S_OPT] + inc + ["-o", base + ".s", src])
     if rc != 0:
         return "slopcc -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
-    rc, so, se = run([SLOPCC_UBSAN, "-S"] + inc + ["-o", base + ".u.s", src])
+    rc, so, se = run([SLOPCC_UBSAN, *S_OPT] + inc + ["-o", base + ".u.s", src])
     if rc != 0:
         return "slopcc-ubsan -S: status %d\n%s" % (rc, se.decode("utf-8", "replace")), lines, []
     if open(base + ".s", "rb").read() != open(base + ".u.s", "rb").read():
@@ -1107,7 +1570,8 @@ def build_unit(seed, first, count):
                     [])
         rc, so, se = run([exe], timeout=60)
         if rc == childrun.TIMED_OUT:
-            return "%s: %s" % (os.path.basename(exe), se.decode("utf-8")), lines
+            return ("%s: %s" % (os.path.basename(exe), se.decode("utf-8", "replace")),
+                    lines, [])
         outs.append((rc, so))
     if outs[1][0] != 0:
         return "the GCC build exits with status %d" % outs[1][0], lines, []
@@ -1127,6 +1591,9 @@ def build_unit(seed, first, count):
         if rc != 0:
             return report + "link of the check build: status %d" % rc, lines, []
         rc, so, se = run([base + "-check"], timeout=60)
+        if rc == childrun.TIMED_OUT:
+            return report + ("%s: %s" % (os.path.basename(base + "-check"),
+                                         se.decode("utf-8", "replace"))), lines, []
         if rc != 0:
             return report + ("GCC -O0 -fsanitize=undefined exits with status %d: undefined "
                              "behaviour in the generated program\n" % rc), lines, []
@@ -1147,6 +1614,64 @@ def build_unit(seed, first, count):
     return None, lines, notes
 
 
+def build_unit_opt_diff(seed, first, count):
+    """FUZZ_OPT_DIFF: slopcc -O1 against slopcc unoptimised; (error text or None, lines,
+    notes)."""
+    src = os.path.join(SCRATCH, "u%d.c" % first)
+    with open(src, "w") as f:
+        f.write(unit(seed, first, count))
+    lines = sum(1 for _ in open(src))
+    base = os.path.join(SCRATCH, "u%d" % first)
+    inc = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "tests/slopcc/run"]
+    builds = (("O0", SLOPCC, ["-S"]), ("O1", SLOPCC, ["-S", "-O1"]),
+              ("O1u", SLOPCC_UBSAN, ["-S", "-O1"]))
+    for tag, binary, opts in builds:
+        rc, so, se = run([binary] + opts + inc + ["-o", "%s.%s.s" % (base, tag), src])
+        if rc != 0:
+            return "%s %s: status %d\n%s" % (binary, " ".join(opts), rc,
+                                             se.decode("utf-8", "replace")), lines, []
+    if open(base + ".O1.s", "rb").read() != open(base + ".O1u.s", "rb").read():
+        return "slopcc -O1 and slopcc-ubsan -O1 give different assembly", lines, []
+    texts = [open("%s.%s.s" % (base, tag)).read() for tag in ("O0", "O1")]
+    touched = optkeep.asm(*texts)
+    if not touched:
+        dumps = [run([SLOPCC, "--dump-ir"] + opts + inc + [src])[1].decode()
+                 for opts in ([], ["-O1"])]
+        touched = optkeep.ir(*dumps)
+    if touched:
+        return "-O1 changes what it may not:\n" + "\n".join(touched[:5]), lines, []
+    outs = []
+    for tag in ("O0", "O1"):
+        rc, so, se = run([AS, "--64", "-o", "%s.%s.o" % (base, tag), "%s.%s.s" % (base, tag)])
+        if rc != 0:
+            return "as (%s): status %d\n%s" % (tag, rc, se.decode("utf-8", "replace")), lines, []
+        exe = "%s-%s" % (base, tag)
+        rc, so, se = run([CC] + LDFLAGS + ["-o", exe, START, "%s.%s.o" % (base, tag), LIBC])
+        if rc != 0:
+            return "link %s: status %d\n%s" % (exe, rc, se.decode("utf-8", "replace")), lines, []
+        rc, so, se = run([exe], timeout=60)
+        if rc == childrun.TIMED_OUT:
+            return ("%s: %s" % (os.path.basename(exe), se.decode("utf-8", "replace")),
+                    lines, [])
+        outs.append((rc, so))
+    if outs[0][0] != 0:
+        return "the unoptimised slopcc build exits with status %d" % outs[0][0], lines, []
+    if outs[0] != outs[1]:
+        a = outs[0][1].decode().splitlines()
+        o = outs[1][1].decode().splitlines()
+        return ("unoptimised: status %d, -O1: status %d, %d and %d lines\n" %
+                (outs[0][0], outs[1][0], len(a), len(o)) +
+                "".join("  -O0 %s / -O1 %s\n" % (x, y) for x, y in zip(a, o) if x != y),
+                lines, [])
+    for tag in ("O0", "O1", "O1u"):
+        os.unlink("%s.%s.s" % (base, tag))
+    for tag in ("O0", "O1"):
+        os.unlink("%s.%s.o" % (base, tag))
+        os.unlink("%s-%s" % (base, tag))
+    os.unlink(src)
+    return None, lines, []
+
+
 def main():
     total = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("FUZZ_PROGRAMS", "10000"))
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else int(os.environ.get("FUZZ_SEED", "14"))
@@ -1163,7 +1688,8 @@ def main():
     lines = 0
     disagreements = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        results = pool.map(lambda u: build_unit(seed, u[0], u[1]), units)
+        builder = build_unit_opt_diff if OPT_DIFF else build_unit
+        results = pool.map(lambda u: builder(seed, u[0], u[1]), units)
         for (first, count), (err, n, notes) in zip(units, results):
             lines += n
             disagreements += notes
@@ -1179,6 +1705,12 @@ def main():
         print("slopcc-codegen-fuzz: FAIL (%d of %d translation units; seed %d)" %
               (failures, len(units), seed))
         return 1
+    if OPT_DIFF:
+        print("slopcc-codegen-fuzz: PASS (FUZZ_OPT_DIFF: %d programs, seed %d, in %d "
+              "translation units of %d lines in all; slopcc -O1 and slopcc unoptimised agree, "
+              "slopcc-ubsan -O1 gives the same text; %d jobs, %.0f s)" %
+              (total, seed, len(units), lines, jobs, took))
+        return 0
     print("slopcc-codegen-fuzz: PASS (%d programs, seed %d, in %d translation units of %d lines "
           "in all; slopcc, slopcc-ubsan and GCC agree%s; %d jobs, %.0f s)" %
           (total, seed, len(units), lines,

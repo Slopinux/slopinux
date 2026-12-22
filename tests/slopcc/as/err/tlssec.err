@@ -1,0 +1,18 @@
+FILE:2: error: section .tdata needs its flags and type (not supported: a section name without defaults)
+FILE:3: error: section .tbss needs its flags and type (not supported: a section name without defaults)
+FILE:4: error: section .tdata: these attributes are not supported for this name (GNU as changes or warns about them; use "awT" with @progbits or no type)
+FILE:5: error: section .tdata: these attributes are not supported for this name (GNU as changes or warns about them; use "awT" with @progbits or no type)
+FILE:6: error: section .tdata: these attributes are not supported for this name (GNU as changes or warns about them; use "awT" with @progbits or no type)
+FILE:7: error: section .tdata.x: these attributes are not supported for this name (GNU as changes or warns about them; use "awT" with @progbits or no type)
+FILE:8: error: section .tbss: these attributes are not supported for this name (GNU as changes or warns about them; use "awT",@nobits)
+FILE:9: error: section .tbss: these attributes are not supported for this name (GNU as changes or warns about them; use "awT",@nobits)
+FILE:10: error: section .tbss.x: these attributes are not supported for this name (GNU as changes or warns about them; use "awT",@nobits)
+FILE:11: error: section .tbssx: the T flag is only supported for .tdata and .tbss
+FILE:12: error: section .foo: the T flag is only supported for .tdata and .tbss
+FILE:13: error: section .data.x: the T flag is only supported for .tdata and .tbss
+FILE:14: error: section .gnu.linkonce.td.x: the T flag is only supported for .tdata and .tbss
+FILE:15: error: directive .tls_common is not supported
+FILE:16: error: symbol type tls_object is not supported
+FILE:18: error: non-zero data in section .tbss.y, which has no contents
+FILE:19: error: instruction in section .tbss.y, which has no contents
+FILE:20: error: section .tbss.y: these attributes are not supported for this name (GNU as changes or warns about them; use "awT",@nobits)

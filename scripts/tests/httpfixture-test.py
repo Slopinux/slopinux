@@ -4,16 +4,19 @@
 `answered_status(message, code)` tells whether a SPAM error message reports that a
 server answered with an HTTP status. SPAM words that in two ways: the download
 library's "server answered 404" (spam/src/http.rs) and the repository layer's "the
-server answered HTTP status 404" (spam/src/repo_config.rs). The messages also carry
-addresses ("127.0.0.1:40487: ...", "http://127.0.0.1:40404/..."), so a bare "404"
-substring test can be tripped by a port: the HTTP repository suite once failed on
+server answered HTTP status 404" (spam/src/repo_config.rs); the stale short "HTTP 404"
+detail is matched too. The messages also carry addresses ("127.0.0.1:40487: ...",
+"http://127.0.0.1:40404/..."), so a bare "404" substring test can be tripped by a port
+or a path: the HTTP repository suite once failed on
 "repository update failed: exp (127.0.0.1:40487: root metadata has expired)".
 It also scans every Python test under scripts/tests/ and tests/ for such a bare
 substring test of a registered HTTP status code (`"404" in ...`, `"404" not in ...`).
 """
 
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "spam"))
@@ -31,6 +34,16 @@ BARE = re.compile(r"""["']([1-5][0-9][0-9])["']\s+(?:not\s+)?in\b""")
 def bare_status_tests(text):
     """Tests such as `"404" in message`: a status code as a bare substring."""
     return [m.group(0) for m in BARE.finditer(text) if int(m.group(1)) in STATUS]
+
+
+def scan_python_tests(roots, skip=None):
+    """Each Python file under the roots with its bare status substring hits."""
+    found = []
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            if skip is None or path.resolve() != skip:
+                found.append((path, bare_status_tests(path.read_text(errors="replace"))))
+    return found
 
 
 failures = 0
@@ -56,17 +69,21 @@ def main():
         "127.0.0.1:14040: root metadata has expired",
         "source 1: downloading http://127.0.0.1:40404/web-2.0.tar.gz failed: connection failed (errno 111)",
         "source 1: downloading http://127.0.0.1:8080/404/web-2.0.tar.gz failed: no data received in time",
+        "repository update failed: exp (http://127.0.0.1:8080/404/repo: root metadata has expired)",
         "I/O error 404",
         "none of root metadata versions 1 to 404 has the given SHA-256",
     ]:
         check(f"not a 404: {message}", not answered(message, 404), message)
-    # Both wordings SPAM uses, with and without an address in front or around.
+    # Both wordings SPAM uses and the stale short "HTTP 404" detail, with and
+    # without an address in front or around.
     for message in [
         "server answered 404",
         "127.0.0.1:40487: server answered 404",
         "source 1: downloading http://127.0.0.1:40404/web-2.0.tar.gz failed: server answered 404",
         "the server answered HTTP status 404",
         "repository update failed: exp (127.0.0.1:40487: the server answered HTTP status 404)",
+        "HTTP 404",
+        "repository update failed: exp (127.0.0.1:40469: root metadata has expired) HTTP 404",
     ]:
         check(f"a 404: {message}", answered(message, 404), message)
         check(f"not a 500: {message}", not answered(message, 500), message)
@@ -82,10 +99,22 @@ def main():
         check(f"the scan sees {line!r}" if found else f"the scan passes {line!r}",
               bool(bare_status_tests(line)) == found)
     me = Path(__file__).resolve()
-    for path in sorted((ROOT / "scripts" / "tests").glob("*.py")) + sorted((ROOT / "tests").rglob("*.py")):
-        if path.resolve() != me:
-            hits = bare_status_tests(path.read_text(errors="replace"))
-            check(f"no bare status code tested as a substring in {path.relative_to(ROOT)}", not hits, str(hits))
+    trees = [ROOT / "scripts" / "tests", ROOT / "tests"]
+    for path, hits in scan_python_tests(trees, skip=me):
+        check(f"no bare status code tested as a substring in {path.relative_to(ROOT)}", not hits, str(hits))
+    # A test nested in a subdirectory of either tree is scanned too (issue #375).
+    work = Path(__file__).resolve().parents[2] / os.environ.get("BUILD", "build") / "test"
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        base = Path(tmp)
+        for tree in trees:
+            relative = tree.relative_to(ROOT)
+            nested = base / relative / "nested" / "test_status.py"
+            nested.parent.mkdir(parents=True)
+            nested.write_text('assert "404" not in msg\n')
+            caught = any(path.resolve() == nested.resolve() and hits
+                         for path, hits in scan_python_tests([base / relative]))
+            check(f"the scan catches a nested bare status test in {relative}", caught)
     if failures:
         print(f"{NAME}: FAIL ({failures} of {checks} checks)", file=sys.stderr)
         return 1

@@ -120,11 +120,17 @@ fi
 
 # 1. The clean probe must pass.
 expect_audit good 0 "$GOOD.map" "$GOOD"
-for optional in rust-port r6; do
+cp "$GOOD.map" "$TMP/r6.map"
+printf 'LOAD %s/r6/obj/toolchain-probe/probe.o\n' "$TMP" >>"$TMP/r6.map"
+expect_audit ordinary-r6 0 "$TMP/r6.map" "$GOOD"
+for optional in rust-port r6 rust-native-toolchain; do
     cp "$GOOD.map" "$TMP/optional.map"
     printf 'LOAD %s/%s/libstd-123.rlib\n' "$BUILD" "$optional" >>"$TMP/optional.map"
     expect_audit "optional-$optional" 1 "$TMP/optional.map" "$GOOD"
 done
+cp "$GOOD.map" "$TMP/legacy.map"
+printf 'LOAD %s/r6/src/build/compiler.o\n' "$TMP" >>"$TMP/legacy.map"
+expect_audit legacy-r6 1 "$TMP/legacy.map" "$GOOD"
 need_text good "RESULT: PASS"
 need_text good "checks: 7/7 passed"
 need_text good "inputs: 2 linker input(s)"

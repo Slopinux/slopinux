@@ -2,3 +2,4 @@ root:x:0:
 alice:x:1000:
 locked:x:1001:
 expired:x:1002:
+renew:x:1003:

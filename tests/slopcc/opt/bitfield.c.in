@@ -1,0 +1,23 @@
+/* Bit-fields of a local structure: every access is a load or store of the whole
+ * 4-byte unit, so the structure is promoted and the reads and writes of the fields are
+ * shifts and masks of a vreg; the results are the unoptimised ones. */
+//! ir bits -O1 has promoted to v
+struct bf {
+    unsigned a : 3, b : 5;
+    int c : 7;
+};
+
+int bits(int k)
+{
+    struct bf s;
+    s.a = k;
+    s.b = k * 3;
+    s.c = -k;
+    s.a += 1;
+    return s.a * 1000 + s.b * 10 + s.c;
+}
+
+int main(void)
+{
+    return bits(5) == 6 * 1000 + 15 * 10 - 5 ? 0 : 1;
+}
