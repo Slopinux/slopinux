@@ -17,7 +17,8 @@ rest of the ABI, `__int128`, the builtins and `__asm__` (§14) —, 14g — the 
 `slopas`, the thread features added on 2026-12-19 included (D-200: `_Thread_local`,
 `_Atomic` integers, the `__atomic_*` builtins, `__builtin_thread_pointer`,
 `__builtin_trap`, `__asm__` outside a function; §10, §13, §14); `slopcc -c` runs
-`slopas` (§15), and slopcc does not call `slopld` yet. The owner
+`slopas` (§15), and slopcc does not call `slopld`: the command `cc` runs both to turn C
+files into a program (§21). The owner
 answered the compiler questions on 2026-12-06 and 2026-12-07 (§1). ROADMAP.md Stage 8
 criterion 12 and the plan below follow those answers; the wording the agents added to
 make the criteria testable was approved as proposed on 2026-12-07 (§1 items 24-29).
@@ -285,6 +286,7 @@ CFLAGS, static, ELF-audited, `-fanalyzer` clean, part of `repro-check`).
 |---|---|
 | `slopcc/main.c` | command line, output |
 | `slopcc/driver.c`, `driver.h` | `-c`: running the `slopas` of slopcc's own directory (§15) |
+| `slopcc/ccmain.c` | the command `cc`, which runs slopcc, slopas and slopld (§21); uses `tool.c` |
 | `slopcc/arena.c`, `arena.h` | the capped arena every allocation comes from |
 | `slopcc/pp.h` | preprocessor data structures and interfaces |
 | `slopcc/source.c` | phases 1-2: reading files, trigraphs, line splices, line numbers |
@@ -6825,7 +6827,8 @@ stage 2 `-O1` with `-O1` (D-152 choice 3).
 ### The comparison
 
 `make slopcc-selfhost` verifies the four trees (`slopcc-build.py verify`), runs the
-ELF audit (`scripts/elf-audit.py --map`) on their 16 tool binaries and then, for each
+ELF audit (`scripts/elf-audit.py --map`) on their 20 program binaries (the four tools
+and, since slopcc-001, `cc`) and then, for each
 level, `scripts/slopcc-build.py compare STAGE2 STAGE3 --b-tools STAGE2/bin`:
 
 1. both trees verified (their files are still those their builds checked);
@@ -6874,18 +6877,19 @@ test; the driver restored and checked with `cmp` (pre-merge head).
 `SLOPCC_TOOLS=DIR` points the slopcc suites at another `slopcc`, `slopas`, `slopld` and
 `sloparc` (default `build/bin`; the 28 suite scripts and the `slopcc-fuzz` and
 `slopas-fuzz` recipes read it); their UBSan builds (`slopcc-ubsan`, ...) stay
-`build/bin`'s. 30 suites run with `SLOPCC_TOOLS=build/slop-stage2-O0/bin`, and the
+`build/bin`'s. 31 suites (30 before `slopcc-cc-test`) run with
+`SLOPCC_TOOLS=build/slop-stage2-O0/bin`, and the
 eleven of `slopcc-opt-suites` again with `SLOPCC_OPT=-O1` on stage 2. Since 2026-12-20
 they are in CI jobs of their own, beside 14j's, and no longer part of `make check`,
 which did not finish within the job's two hours with them (run 50022955417, 2026-12-17:
 17 of the 30 suites done when it was cancelled). One job took 59 minutes on one runner
 and 1 h 42 min on another ("Time"), so two share them: `make slopcc-stage2-suites` has
-29 plain runs, `make slopcc-stage2-opt-suites` the eleven at `-O1` and the plain
+30 plain runs, `make slopcc-stage2-opt-suites` the eleven at `-O1` and the plain
 `slopcc-codegen-fuzz`. Each suite is a target, `stage2-NAME` or `stage2-opt-NAME`: they
 run side by side, a failure hides no other suite (`-k`), and each prints a `suite-time:`
 line. Order in the first job: `slopcc-selfhost`, so that the stage 2 under test is the
-one that equals stage 3; then `stage2-no-tools-NAME` for each of the 30, which requires
-the suite to fail when `SLOPCC_TOOLS` names no directory; then the 29. The second job
+one that equals stage 3; then `stage2-no-tools-NAME` for each of the 31, which requires
+the suite to fail when `SLOPCC_TOOLS` names no directory; then the 30. The second job
 runs `slopcc-codegen-fuzz` first and the eleven after it, because the two runs of a
 suite use one scratch directory; with both targets as goals of one make, the first job's
 runs come first. `make check` keeps the stage-1 runs, `slopcc-selfhost`,
@@ -7181,7 +7185,7 @@ choices of D-219 await the owners.
 | Package | Content | Made by |
 |---|---|---|
 | `slopcc-bootstrap` 0.1.0 | `bin/`: stage 2's slopcc, slopas, slopld and sloparc | the ordinary build; `spam package` signs it |
-| `slopcc` 0.1.0 | `bin/`: the four tools; `lib/`: `libsloplibc.a`, `start.o`; `include/`: sloplibc's headers | `spam build` from source, with `slopcc-bootstrap` |
+| `slopcc` 0.1.0 | `bin/`: the four tools and `cc` (§21); `lib/`: `libsloplibc.a`, `start.o`; `include/`: sloplibc's headers | `spam build` from source, with `slopcc-bootstrap` |
 | `slophello` 0.1.0 | `bin/slophello` | `spam build` from source, with `slopcc` |
 
 ### Using the compiler in a recipe
@@ -7197,7 +7201,7 @@ paths in the script, as `spam/recipes/slophello/build.sh` does:
 
 ### `make slopcc-packages`
 
-Audits stage 2's four tools, then writes `build/slopcc-packages/`
+Audits stage 2's four tools and `cc`, then writes `build/slopcc-packages/`
 (`scripts/make-slopcc-packages.py`):
 
 - `packages/NAME/` — `package.toml` and `payload/` of each of the three packages, as
@@ -7237,7 +7241,8 @@ objects, in link order, are filled in. How a key holder publishes the packages i
 3. publishes the result in the same repository and runs `spam build --install` on the
    `slophello` recipe, which sees `slopcc` and not the starting package;
 4. compares every entry of both built packages with the prepared trees, byte for byte;
-5. runs the installed `slophello`, and checks that no compiler is in the profile;
+5. runs the installed `slophello`, and checks that no compiler is in the profile; then
+   installs `slopcc` and builds and runs a C program with its `cc` (§21);
 6. changes one byte in each of the six files the owners named and requires the
    comparison to find it.
 
@@ -7256,4 +7261,57 @@ The guest has QEMU's default 256 MiB of memory.
 ### Not done in 14n
 
 - Nothing is published: a key holder does it (326.b).
-- `slopcc` does not link, and recipes cannot find it by name (D-219, 322.a).
+- `slopcc` does not link (`cc` does, §21), and recipes cannot find it by name (D-219, 322.a).
+
+## 21. The command `cc`
+
+`cc` turns C files into a program (issue #469, slopcc-001):
+
+```sh
+cc -o hello hello.c
+```
+
+```text
+cc [-c] [-o output] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] file.c|file.S|file.o|file.a...
+```
+
+| Option | Meaning |
+|---|---|
+| `-o output` | the program, or with `-c` the object; without it `a.out`, or with `-c` each file's base name with `.o` in the current directory |
+| `-c` | stop after compiling; takes `.c` and `.S` files, and with `-o` only one |
+| `-I`, `-D`, `-U`, `-O0`, `-O1` | given to `slopcc` unchanged, in order |
+
+Every other option (`-l`, `-L`, `-O2`, `-g`, `-shared`, ...) and every other kind of file is
+a usage error. `cc` compiles and links nothing itself (`slopcc/ccmain.c`); it runs the
+tools of its own directory, where ROOT is the directory above that one:
+
+```sh
+slopcc -c OPTIONS -I ROOT/include -o OBJECT file.c
+slopcc -E -P OPTIONS -I ROOT/include -o TEXT file.S    # then: slopas -o OBJECT TEXT
+slopld -static -o OUTPUT OBJECT... ROOT/lib/start.o ROOT/lib/libsloplibc.a
+```
+
+- **Where ROOT is:** the kernel's `/proc/self/exe` says, so links to `cc`, such as those of
+  a SPAM profile, do not matter. The `slopcc` package has this layout. In the build tree
+  `build/bin/cc` finds `build/include` (a link to `sloplibc/include`) and
+  `build/lib/start.o`, which `make slopcc` puts there for it.
+- **Order:** the caller's `-I` directories are searched before the library's; the linker
+  gets the files in the order of the command line, sloplibc last.
+- **Intermediate files** are files in memory, as in `slopcc -c` (§15): nothing is left
+  behind, even when `cc` is killed. The tools name them `/proc/self/fd/N`; after a failed
+  link or assembly `cc` adds which file each one belongs to:
+
+  ```text
+  slopld: error: /proc/self/fd/3: undefined symbol nowhere
+  cc: note: /proc/self/fd/3 is the object of calls.c
+  ```
+- **Exit status:** 0; the status of the first tool that fails, after which nothing more
+  runs; 1 when `cc` itself fails (a tool is missing or killed, the output is an input
+  file, two `-c` objects have one name); 2 for a usage error. A failed link leaves an
+  earlier output as it was. With `-c`, objects made before the failure stay.
+- **Not for** Slopinux's own builds and recipes, which keep their explicit paths (§1 item
+  16). `slopcc` is unchanged and still has no default include directories.
+
+`cc` is built with the four tools, by slopcc too: stages 2 and 3 hold it (§19). The package
+`slopcc-bootstrap` does not. Tests: `make slopcc-cc-test` and `make
+run-test-slopcc-package` ([TESTING.md](TESTING.md)).

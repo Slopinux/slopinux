@@ -3905,3 +3905,31 @@ request had taken that number.
   first version passed and the present one fails, naming the four tools. Two clean
   `slopcc-packages` builds gave the same `SHA256SUMS` (64 s each, side by side, after the
   slopcc build).
+
+## slopcc-001 — The command `cc` compiles and links in one step
+
+- **Date:** 2026-12-22 · **Status:** the owner decided where it lives and its name (issue
+  #469); the choices below are the agent's, within the issue's proposal.
+- **Problem:** building a program took a `slopcc` and a `slopld` command with four
+  explicit paths. `slopcc -o hello hello.c`, what most people try first, is refused.
+- **Owner decisions (2026-12-22, issue #469):**
+  1. A separate small command; `slopcc` stays unchanged, and item 16 of D-095 (no default
+     include directories) still applies to it.
+  2. Its name is `cc`.
+- **Choice:** README §21. `cc` runs the tools beside it and finds the headers, `start.o`
+  and the library in the directory above.
+  1. **Without `-o`** a program is `a.out` and an object the source's base name with `.o`,
+     as POSIX has it for its C compiler command.
+  2. **Intermediate files are in memory** (D-145's way for `slopcc -c`). Alternative: a
+     temporary directory, which needs a place to write and signal handlers and is still
+     left behind by SIGKILL. The cost is `/proc/self/fd/N` in the tools' messages, which
+     `cc` explains.
+  3. **It stops at the first failure** and returns that tool's status, so there is one.
+  4. **It refuses to write over an input**, and with `-c` to write two objects to one name.
+     `slopld` cannot see that the output is a `.c` file of the same command.
+  5. **`slopcc-bootstrap` does not get it** (D-219 choice 4: the four tools only). The
+     `slopcc` package does, and keeps version 0.1.0, which is not published yet.
+  6. **Stages 2 and 3 build it**, because the package test compares the package with
+     stage 2. The tools that make a stage are still four.
+- **Limits:** no `-l`, `-L`, shared libraries or other compilers' options: a build script
+  that passes `-O2`, `-g` or `-Wall` to `cc` gets a usage error.

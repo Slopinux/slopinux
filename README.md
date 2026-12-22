@@ -260,7 +260,7 @@ before `make clean`, which removes `build/`. `make image` builds just the pristi
 | spam | SPAM (Slop PAckage Manager): packages, repositories, profiles; see docs/spam/README.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
-| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for integer, pointer and floating-point code, variadic functions, structures by value, builtins and `__asm__`, `slopcc -S` and `slopcc -c`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`, which together build sloplibc, libc-test and every other C component; `slopcc` does not call the linker); see docs/slopcc/README.md |
+| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`, the parser, `slopcc --dump-tree`, semantic analysis, `slopcc -fsyntax-only` and `--dump-types`, code generation for integer, pointer and floating-point code, variadic functions, structures by value, builtins and `__asm__`, `slopcc -S` and `slopcc -c`, the assembler `slopas`, the static linker `slopld` and the archiver `sloparc`, which together build sloplibc, libc-test and every other C component; the command `cc` runs them to turn C files into a program); see docs/slopcc/README.md |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

@@ -27,7 +27,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   and run. Every entry of both packages must be the ordinary build's, byte for byte, and
   a changed byte in each of the six required files must be found. The published starting
   tools end with one zero byte more than stage 2's, so a recipe that copies them fails;
-  one that does is built too and must be told apart. 49 checks. It has no
+  one that does is built too and must be told apart. Last, `slopcc` is installed and its
+  `cc` builds a C program (slopcc-001): it runs, nothing else is left behind, and it is
+  byte for byte what the installed `slopcc` and `slopld` make. It has no
   default-build twin (`NO_TWIN` in `run-test-images-test.py`).
 - `make slopcc-packages-test` (part of `make check`; issue #402,
   `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
@@ -309,6 +311,14 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   exactly when no error was reported, a well-formed ELF object, every diagnostic
   located, their number equal to the error count, 20 s per input, a repeat every 97th
   input and every 40th through the real binary; a hang fails by `timeout`.
+- `make slopcc-cc-test` (part of `make check`; slopcc-001, docs/slopcc/README.md §21,
+  `tests/slopcc/test_cc.py`) — `cc` and its UBSan trap build in a tree laid out like the
+  `slopcc` package, started through a link elsewhere with an empty environment. Programs
+  from one and several files (C, `.S`, object, archive, two files of one name) are byte
+  for byte those of the separate commands, pass the ELF audit and run. `-c`, compile,
+  assembly and link errors, missing and broken tools, unknown options, usage errors and
+  outputs that are inputs: exact status, messages, and the files there afterwards, so a
+  leftover file fails. Then the build tree's own `cc`.
 - `make slopld-test`, `make slopld-diff`, `make sloparc-test`, `make slopld-fuzz` (all
   part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §12) — the static
   linker `slopld` and the archiver `sloparc`. `slopld-test` runs the hand-written cases
@@ -595,7 +605,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   docs/slopcc/README.md §19) — self-hosting. `slopcc-stage3` builds stage
   3 (`build/slop-stage3-O0`, `-O1`) with stage 2's slopcc, slopas, slopld and sloparc
   through 14i's driver and the stage-2 makefile. `slopcc-selfhost` verifies the stage-2
-  and stage-3 trees, runs the ELF audit on their 16 tool binaries and runs
+  and stage-3 trees, runs the ELF audit on their 20 program binaries and runs
   `scripts/slopcc-build.py compare` on each level: every file byte for byte (link maps
   after each tree's own path), the same recorded commands, stage 3's tools the links
   to stage 2's. `slopcc-selfhost-compare-test` (`tests/slopcc/selfhost_compare_test.py`)
@@ -609,9 +619,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   1's (with `SLOPB_OPT=-O1`, both at `-O1`). `slopcc-stage-ir`, a part of it, compares
   the UBSan IR dumps of stage 1 and stage 2 for `tests/slopcc/stage-ir.c.in`, which has
   a function for each place in slopcc where the order of evaluation changes the IR.
-  `slopcc-stage2-suites` runs 29 slopcc suites with stage 2's tools
+  `slopcc-stage2-suites` runs 30 slopcc suites with stage 2's tools
   (`SLOPCC_TOOLS=build/slop-stage2-O0/bin`; their UBSan builds stay `build/bin`'s), and
-  `slopcc-stage2-opt-suites` the 30th, `slopcc-codegen-fuzz`, then the eleven of
+  `slopcc-stage2-opt-suites` the 31st, `slopcc-codegen-fuzz`, then the eleven of
   `slopcc-opt-suites` with `SLOPCC_OPT=-O1` on stage 2 too, each as a
   target (`stage2-NAME`, `stage2-opt-NAME`) with a `suite-time:` line; before the first,
   `stage2-no-tools-NAME` requires each suite to fail without the tools `SLOPCC_TOOLS`
