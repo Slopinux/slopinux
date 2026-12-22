@@ -202,6 +202,7 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `AGENTS.md` | These rules |
 | `docs/VISION.md` | Goals, non-goals, the intended finished system, component overview |
 | `docs/ROADMAP.md` | Stages with objectives and acceptance criteria |
+| `docs/DECENTRALIZATION.md` | Approved phases for building images from packages and splitting repositories |
 | `docs/ARCHITECTURE.md` | Boot flow, toolchain, ELF audit, syscall layer, SSI conventions, filesystem layout, build system, security model |
 | `docs/TESTING.md` | Test categories, how tests are run, quality gates |
 | `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |

@@ -907,6 +907,9 @@ are separate milestones.
    checksums and release notes with owner approval. Real x86_64 hardware
    remains a long-term goal.
 
+Building the images from SPAM packages is planned in
+[DECENTRALIZATION.md](DECENTRALIZATION.md).
+
 ## Stage 11 — Structured slopsh
 
 Moved out of Stage 5 by the owner on 2026-12-03 (D-026, where it is called Stage 10;
