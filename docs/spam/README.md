@@ -1257,7 +1257,8 @@ errors. Every document has:
   uninstalled binary `spam info NAME` reports a matching recipe path and
   size; `--json` includes the signed entry as `recipe`. Matching requires
   the same repository, name, exact version text and compatible architecture.
-  Recipe-only names remain unsupported for binary installation. The existing
+  For recipe-only names, `install` and `info` report `unsupported`: no matching
+  binary is available and installation from source is not implemented yet. The existing
   publisher preserves recipe entries and refuses changes to them in pending
   releases. Publication and source installation are separate work.
 

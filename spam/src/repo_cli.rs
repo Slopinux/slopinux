@@ -1037,7 +1037,7 @@ pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
         Selection::Unavailable(i, reason) => {
             return Err(repos::blocked(&loaded.entries[i], reason, &spec.name))
         }
-        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded.entries[i], &spec.name)),
+        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded, i, &spec.name)),
         // D-130 (review finding P2-2): the first repository that has the name
         // removed it entirely; no later repository supplies it.
         Selection::Removed(i, records) => {
