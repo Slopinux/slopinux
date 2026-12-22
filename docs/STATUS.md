@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
@@ -7025,6 +7025,13 @@ withdraws paired references. Local PASS: 7,502 unit checks, QEMU
 commands including SIGKILL after each archive write), `clippy-spam-library`,
 `clippy-spam-unit`, `decisions-check`. No production changes. Client
 fetch/build by name, recipe archive cleanup and catalog support remain open.
+
+**SPAM review #432 (2026-12-22).** Two targets signers exercise six
+refusals for changed recipe references on targets renewal, root renewal
+and unpublish. Corrected releases commit. Local PASS: focused runner
+(`recipe_cases` and `pending_recipes`, 129 checks twice), ELF audit,
+`clippy-spam-unit`, `decisions-check`. The standard `spam-unit-run` hit
+the local 12-second cap (exit 124); full verification remains with CI.
 
 ## In progress
 

@@ -244,6 +244,17 @@ fn cache(c: &mut Checks) {
     c.check(with(&[one, near]) != with(&pair), "cache key: one bit of a dependency digest changes the key");
 }
 
+pub(super) fn signed_recipe(name: &str, version: &str, seed: &[u8; 32]) -> Vec<u8> {
+    use spam::{package, recipe_archive::{prepare, Error as ArchiveError}, repo_metadata::hex};
+    let data = b"example source";
+    let manifest = recipe(&format!("{}{}", SOURCE, BUILD))
+        .replace("hello", name).replace("1.2.3", version)
+        .replace(SHA, &hex(&package::sha256(data)));
+    prepare::<ArchiveError>(manifest.as_bytes(), |file, _| {
+        Ok(if file.directory.is_some() { data.to_vec() } else { b"echo hi".to_vec() })
+    }).unwrap().sign(seed)
+}
+
 fn archives(c: &mut Checks) {
     use spam::{package, recipe_archive::{prepare, verify, verify_target, Error as ArchiveError}, repo_metadata::{hex, RecipeTarget}};
     let data = b"example source";
@@ -251,9 +262,7 @@ fn archives(c: &mut Checks) {
     let seed = [12; 32];
     let key = package::public_key(&seed);
     let wrong = package::public_key(&[13; 32]);
-    let make = || prepare::<ArchiveError>(manifest.as_bytes(), |file, _| {
-        Ok(if file.directory.is_some() { data.to_vec() } else { b"echo hi".to_vec() })
-    }).unwrap().sign(&seed);
+    let make = || signed_recipe("hello", "1.2.3", &seed);
     let bytes = make();
     c.check(bytes == make(), "slrecipe: deterministic signing");
     let mut target = RecipeTarget {
