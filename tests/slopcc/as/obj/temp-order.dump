@@ -1,0 +1,43 @@
+section .text PROGBITS AX align=1 entsize=0 size=63
+  0000: 64 8b 04 25 00 00 00 00 64 8b 04 25 00 00 00 00
+  0010: 64 8b 04 25 00 00 00 00 64 8b 04 25 00 00 00 00
+  0020: 64 8b 04 25 00 00 00 00 64 8b 04 25 00 00 00 00
+  0030: 64 8b 04 25 00 00 00 00 48 8d 05 00 00 00 00
+section .data PROGBITS AW align=1 entsize=0 size=8
+  0000: 00 00 00 00 00 00 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .tdata PROGBITS AWT align=1 entsize=0 size=24
+  0000: 01 00 00 00 01 00 00 00 01 00 00 00 01 00 00 00
+  0010: 01 00 00 00 01 00 00 00
+section .rodata.cst8 PROGBITS AM align=1 entsize=8 size=32
+  0000: 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0010: 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: x LOCAL TLS .tdata value=0xc size=0
+symbol 2: .Ltyped LOCAL TLS .tdata value=0x14 size=0
+symbol 3: .Ltarget LOCAL TLS .tdata value=0xc size=0
+symbol 4: plain LOCAL TLS .tdata value=0x8 size=0
+symbol 5: .Lalias LOCAL TLS .tdata value=0x10 size=0
+symbol 6: .Ltarget2 LOCAL TLS .tdata value=0x10 size=0
+symbol 7: L0 LOCAL NOTYPE .rodata.cst8 value=0x0 size=0
+symbol 8: last LOCAL NOTYPE .rodata.cst8 value=0x10 size=0
+symbol 9: .Lused1 LOCAL TLS .tdata value=0x4 size=0
+symbol 10: .Lused2 LOCAL TLS .tdata value=0x0 size=0
+symbol 11: .L11 LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+symbol 12: .Lm LOCAL NOTYPE .rodata.cst8 value=0x18 size=0
+symbol 13: _GLOBAL_OFFSET_TABLE_ GLOBAL NOTYPE UNDEF value=0x0 size=0
+first global: 13
+.rela.data 0x0 R_X86_64_DTPOFF64 .Lused1+0
+.rela.rodata.cst8 0x0 R_X86_64_64 L0+1
+.rela.rodata.cst8 0x10 R_X86_64_64 .Lm+1
+.rela.text 0x4 R_X86_64_TPOFF32 .Lused1+0
+.rela.text 0xc R_X86_64_TPOFF32 .Lused2+0
+.rela.text 0x14 R_X86_64_TPOFF32 .Ltyped+0
+.rela.text 0x1c R_X86_64_TPOFF32 x+0
+.rela.text 0x24 R_X86_64_TPOFF32 .Ltarget+0
+.rela.text 0x2c R_X86_64_TPOFF32 .Lalias+0
+.rela.text 0x34 R_X86_64_TPOFF32 .Ltarget2+0
+.rela.text 0x3b R_X86_64_PC32 .L11-4

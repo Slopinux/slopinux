@@ -1,0 +1,16 @@
+/* A shift by 40 is always undefined: with the checks, -O1 folds the function to its
+ * trap, and every build stops on ud2 (SIGILL). */
+//! flags: -fsanitize=undefined -fsanitize-trap=all
+//! status: -4
+//! ir shift40 -O1 has ^    trap$
+//! ir shift40 -O1 lacks shl
+int shift40(int a)
+{
+    int n = 40;
+    return a << n;
+}
+
+int main(void)
+{
+    return shift40(1) == 0;
+}

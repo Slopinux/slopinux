@@ -41,13 +41,16 @@ void gfx_blit_rgb(struct gfx_surface *surface, const struct gfx_image *image,
 
 struct image_rect { unsigned x, y, width, height; };
 
+/* Nonempty background strips around a centred, possibly oversized image. */
+unsigned gfx_image_margins(const struct gfx_surface *s, unsigned width, unsigned height,
+                           struct image_rect out[4]);
 struct image_rect gfx_image_rect(const struct gfx_surface *s,
                                  const struct gfx_image *image, unsigned scale);
 /* Pan offsets are measured in scaled pixels. Centre axes that fit. */
 int gfx_image_crop(struct gfx_surface *s, const struct gfx_image *image,
                    unsigned width, unsigned height, unsigned pan_x, unsigned pan_y);
 
-/* Clear to the image background and draw. Zero means fit, 1..16 integer
+/* Draw with background margins. Zero means fit, 1..16 integer
  * zoom. Return the destination before clipping, or an empty rect on error. */
 struct image_rect gfx_draw_image(struct gfx_surface *surface,
                                  const struct gfx_image *image, unsigned scale);

@@ -273,6 +273,7 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
             edges.push(out);
         }
         let db = Database {
+            strict: Default::default(),
             id: String::new(),
             packages: set.iter().map(record).collect(),
             selections: {

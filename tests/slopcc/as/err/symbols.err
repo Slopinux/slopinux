@@ -1,0 +1,9 @@
+FILE:3: error: symbol f is already defined
+FILE:4: error: symbol a is defined in terms of itself
+FILE:7: error: symbol b is defined in terms of itself or through more than 64 .set symbols
+FILE:8: error: symbol d: a difference of symbols cannot be equated (not supported)
+FILE:10: error: symbol g: conflicting binding directives
+FILE:12: error: symbol f: second .size (not supported)
+FILE:16: error: symbol h is already defined
+FILE:18: error: symbol k: conflicting binding directives
+FILE:19: error: numeric local label 1f refers to no later label 1:

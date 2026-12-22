@@ -1,7 +1,8 @@
 //! Resolver tests use specification examples and a small exhaustive oracle.
 use super::Checks;
-use alloc::{format, string::ToString, vec, vec::Vec};
+use alloc::{collections::BTreeSet, format, string::ToString, vec, vec::Vec};
 use spam::{
+    fs::Error,
     resolver::{self, Package, Requirement},
     version::Version,
 };
@@ -182,6 +183,45 @@ pub(super) fn run(c: &mut Checks) {
     c.check(
         resolver::solve(&p, 0, &[]).is_err(),
         "resolver: conflicts include provided capabilities",
+    );
+    // Issue #180: graph_claimed applies install's claimed-name rule to affected requirements.
+    let mut p = vec![
+        pkg("xuser", "1.0.0", &["foo@<2.0.0"]),
+        pkg("foo", "2.0.0", &[]),
+        pkg("fooprov", "1.0.0", &[]),
+    ];
+    p[2].provides.push(resolver::Capability {
+        name: "foo".to_string(),
+        version: Version::parse("1.5.0").unwrap(),
+    });
+    let claimed = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    let removed = pkg("foo", "1.0.0", &[]);
+    let claims = |names: &[&str]| spam::repos::Claims { names: claimed(names), all: false };
+    c.check(
+        resolver::graph_claimed(&p, &p[1], &claims(&["foo"])).is_ok(),
+        "resolver: removing an out-of-range version leaves the provider eligible",
+    );
+    c.check(
+        resolver::graph(&p).is_ok(),
+        "resolver: plain graph accepts a provider for a package name",
+    );
+    c.check(
+        matches!(
+            resolver::graph_claimed(&p, &removed, &claims(&["foo"])),
+            Err(Error::Dependency(ref m)) if m.as_str() == "xuser@1.0.0 requires foo@<2.0.0"
+        ),
+        "resolver: graph_claimed refuses a provider for a claimed name",
+    );
+    c.check(
+        resolver::graph_claimed(&p, &removed, &claims(&["other"])).is_ok(),
+        "resolver: graph_claimed keeps the plain rule for an unclaimed capability",
+    );
+    let mut with_foo = p.clone();
+    with_foo[1].version = Version::parse("1.0.0").unwrap();
+    let graph = resolver::graph_claimed(&with_foo, &removed, &claims(&["foo"])).unwrap();
+    c.check(
+        graph.edges.len() == 1 && graph.edges[0].from == 0 && graph.edges[0].to == 1,
+        "resolver: graph_claimed chooses the package of the claimed name, not a provider",
     );
     let mut p = vec![pkg("app", "1.0.0", &[]), pkg("optional", "1.0.0", &[])];
     p[0].optional.push(Requirement::parse("optional").unwrap());

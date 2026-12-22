@@ -1,0 +1,6 @@
+FILE:3: error: fill value 300 does not fit in 1 byte
+FILE:4: error: fill value -32769 does not fit in 2 bytes
+FILE:5: error: fill value 4294967296 does not fit in 4 bytes
+FILE:6: error: fill value 1234605616436508552 does not fit in 4 bytes (.fill writes at most 4 bytes of the value)
+FILE:7: error: fill value 1 does not fit in 0 bytes
+FILE:8: error: fill value -129 does not fit in 1 byte

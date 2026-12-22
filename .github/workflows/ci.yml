@@ -1,16 +1,23 @@
-# Continuous integration (D-085, D-087): `make check` and `make run-tests` on every pull
-# request and every push to main, on GitHub's x86_64 Linux runners.
+# Continuous integration (D-085, D-087, D-149, D-152): `make check`, `make run-tests`,
+# `make slopcc-components-test`, `make slopcc-stage2-suites` and `make
+# slopcc-stage2-opt-suites` on every pull request and every push to main, on GitHub's
+# x86_64 Linux runners.
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. Three jobs run in parallel:
+# exact tool versions and does not change when Arch updates. Six jobs run in parallel:
 # `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
 # where suites that need root or extra capabilities report SKIP exactly as they do
 # locally; and `make check` again as root (D-087), with Docker's default capability
 # set, so the root-only branches of the host suites run too. That root job is safe only
 # because the container is thrown away after the run (AGENTS.md section 7): never run
 # `make check` as root on a developer host. `make run-tests` is not repeated as root,
-# because the QEMU suites already run their checks as root inside the guest.
+# because the QEMU suites already run their checks as root inside the guest. `make
+# slopcc-components-test` runs the components' host suites once more, on the programs
+# built by slopcc's tools (D-149 choice 1). `make slopcc-stage2-suites` and
+# `make slopcc-stage2-opt-suites` run slopcc's own suites once more, on the slopcc, slopas,
+# slopld and sloparc that slopcc's tools built (D-152 choices 7 and 12): two jobs, because
+# one would come close to the time limit on a slow runner.
 #
 # Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in the
 # Makefile, which this workflow reads), then updating docs/DEPENDENCIES.md with the
@@ -47,7 +54,9 @@ env:
 
 jobs:
   test:
-    # The ordinary-user jobs keep their names ("make check", "make run-tests").
+    # The ordinary-user jobs are named after their target ("make check", "make run-tests",
+    # "make slopcc-components-test", "make slopcc-stage2-suites",
+    # "make slopcc-stage2-opt-suites").
     name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -62,6 +71,15 @@ jobs:
             user: slop
             dir: /home/slop/slopinux
           - target: run-tests
+            user: slop
+            dir: /home/slop/slopinux
+          - target: slopcc-components-test
+            user: slop
+            dir: /home/slop/slopinux
+          - target: slopcc-stage2-suites
+            user: slop
+            dir: /home/slop/slopinux
+          - target: slopcc-stage2-opt-suites
             user: slop
             dir: /home/slop/slopinux
           - target: check
@@ -99,10 +117,11 @@ jobs:
           pacman -Suu --noconfirm --needed \
               gcc binutils make python git cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              linux-zen rustup openssl
+              qemu-user linux-zen rustup openssl
           # linux-zen's mkinitcpio hook installs D-010's default kernel path.
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup openssl
+          pacman -Q gcc binutils python qemu-system-x86 qemu-user linux-zen fakeroot rustup \
+              openssl
 
       - uses: actions/checkout@v7
         with:
@@ -228,10 +247,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          # check-reports, run-tests-reports and check-root-reports.
+          # check-reports, run-tests-reports, slopcc-components-test-reports,
+          # slopcc-stage2-suites-reports, slopcc-stage2-opt-suites-reports and
+          # check-root-reports.
           name: ${{ matrix.target }}${{ matrix.user == 'root' && '-root' || '' }}-reports
           path: |
             ${{ matrix.dir }}/build/reports/
             ${{ matrix.dir }}/build/logs/
+            ${{ matrix.dir }}/build/slop-run/reports/
+            ${{ matrix.dir }}/build/slop-run/logs/
+            ${{ matrix.dir }}/build/slop-ubsan/reports/
+            ${{ matrix.dir }}/build/slop-ubsan/logs/
+            ${{ matrix.dir }}/build/slop-O1-run/reports/
+            ${{ matrix.dir }}/build/slop-O1-run/logs/
+            ${{ matrix.dir }}/build/slop-O1-ubsan/reports/
+            ${{ matrix.dir }}/build/slop-O1-ubsan/logs/
           if-no-files-found: ignore
           retention-days: 14

@@ -1,0 +1,47 @@
+/* Subtractions on constants under the 14k checks: INT_MIN - 1 and INT_MAX - (-1)
+ * overflow, so their trapv subtractions are not folded and the first one traps; the
+ * subtractions that reach exactly INT_MIN or INT_MAX fit and are folded, as are the
+ * 64-bit ones that fit. */
+//! flags: -fsanitize=undefined -fsanitize-trap=all
+//! status: -4
+//! ir under -O1 has sub\.trapv
+//! ir over -O1 has sub\.trapv
+//! ir lunder -O1 has sub\.trapv
+//! ir fits -O1 lacks sub|trap
+//! ir lfits -O1 lacks sub|trap
+int under(void)
+{
+    int a = -2147483647 - 1, b = 1;
+    return a - b;
+}
+
+int over(void)
+{
+    int a = 2147483647, b = -1;
+    return a - b;
+}
+
+long lunder(void)
+{
+    long a = -9223372036854775807L - 1, b = 1;
+    return a - b;
+}
+
+int fits(void)
+{
+    int a = -2147483647, b = 1, c = 2147483646, d = -1;
+    return (a - b == -2147483647 - 1) + (c - d == 2147483647);
+}
+
+long lfits(void)
+{
+    long a = -9223372036854775807L, b = 1;
+    return a - b;
+}
+
+int main(void)
+{
+    if (fits() != 2 || lfits() != -9223372036854775807L - 1)
+        return 1;
+    return under();
+}

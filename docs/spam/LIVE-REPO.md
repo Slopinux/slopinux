@@ -118,6 +118,37 @@ cp repository.json "$PUBLIC/.repository.json.new"
 mv "$PUBLIC/.repository.json.new" "$PUBLIC/repository.json"
 ```
 
+## Publishing the slopcc packages (prepared, not done)
+
+The owners decided on 2026-12-19 that the packages of Stage 8 #14n go into this repository
+once their QEMU test passes (D-219, 326.b). Nothing has been signed or uploaded. A key
+holder does it; agents hold no keys.
+
+1. On the build host, from the commit to publish, with `make run-test-slopcc-package`
+   passing: `make slopcc-packages`. It writes three prepared trees to
+   `build/slopcc-packages/packages/`: `slopcc-bootstrap`, `slopcc` and `slophello`, each
+   0.1.0 for `x86_64`.
+2. Check them: `(cd build/slopcc-packages && sha256sum -c SHA256SUMS)`.
+3. Sign them (`OUT` is an empty directory):
+
+   ```sh
+   for name in slopcc-bootstrap slopcc slophello; do
+       spam package build/slopcc-packages/packages/$name \
+           --sign-key KEYS/packages --output OUT
+   done
+   ```
+
+   The same tree and key always give the same archive.
+4. Publish the three `OUT/*.slpkg` in the staging `REPO` with `spam repo publish` and
+   upload it, both as under "How this repository was made".
+5. Add the packages and their SHA-256 to the table under "Contents".
+
+These files are the ones the test requires `spam build` to make from source, byte for
+byte, but a package signed this way is not marked as built locally (`[local-build]`,
+D-133). `slophello` is the program already published as `hello`, built by slopcc instead
+of GCC. Whether to publish it too, and whether the packages should come from `spam build`
+instead, are open choices in D-219 (10 and 11).
+
 ## Updating and renewing
 
 Keep using the same role keys and the same root; hand out the one
