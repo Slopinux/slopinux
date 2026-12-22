@@ -4,7 +4,7 @@
 The image starts without the toolchain. /init is an original Slopinux C fixture
 that installs the signed package as an ordinary user with SPAM, verifies it,
 compiles and runs a std Rust program with the packaged rustc/rust-slopld, removes the
-package and checks the base system. All inputs are under BUILD/r6.
+package and checks the base system. The package is under BUILD/rust-native-toolchain.
 """
 from pathlib import Path
 import os
@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[1]
 build = Path(os.environ.get("BUILD", root / "build")).resolve()
 if not build.is_relative_to(root / "build"):
     raise SystemExit("BUILD must be inside the repository's build directory")
-r6 = build / "r6"
+r6 = build / "rust-native-toolchain"
 work = r6 / "rootfs-native"
 if work.exists():
     shutil.rmtree(work)
