@@ -42,6 +42,7 @@ import shutil
 import sys
 
 import childrun
+import limits
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -68,7 +69,7 @@ AS = os.environ.get("AS", "as")
 CASES = os.path.join("tests", "slopcc", "ubsan")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "ubsan")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", CASES]
-TIMEOUT = 120
+TIMEOUT = limits.limit("slopcc-ubsan-test")
 CASE_RE = re.compile(r"^CASE\((\w+), (trap|ok|sigsegv|sigfpe), (same|trap|ok|sigsegv|sigfpe|skip), "
                      r"(ok|sigsegv|sigfpe|trap)\)", re.M)
 CASE_TIMEOUT = 30
