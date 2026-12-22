@@ -1,7 +1,7 @@
 #!/bin/slopsh
 # slopsh-version: 1
 #
-# Builds slopcc, slopas, slopld and sloparc, and the C library they are linked with, from
+# Builds slopcc, slopas, slopld, sloparc and cc, and the C library they are linked with, from
 # source, with the tools of the starting package and nothing else (D-219). No optimisation:
 # the result must be byte for byte stage 2 of the ordinary build. The file lists, in link
 # order, are the ordinary build's: `make slopcc-packages` fills them in.
@@ -58,6 +58,7 @@ program slopcc @SLOPCC@
 program slopas @SLOPAS@
 program slopld @SLOPLD@
 program sloparc @SLOPARC@
+program cc @CC@
 
 cd sloplibc/include
 for header in *.h; do

@@ -169,6 +169,8 @@ compare_pair "slopld" "$B1/bin/slopld" "$B2/bin/slopld"
 compare_pair "slopld-ubsan" "$B1/bin/slopld-ubsan" "$B2/bin/slopld-ubsan"
 compare_pair "sloparc" "$B1/bin/sloparc" "$B2/bin/sloparc"
 compare_pair "sloparc-ubsan" "$B1/bin/sloparc-ubsan" "$B2/bin/sloparc-ubsan"
+compare_pair "cc" "$B1/bin/cc" "$B2/bin/cc"
+compare_pair "cc-ubsan" "$B1/bin/cc-ubsan" "$B2/bin/cc-ubsan"
 compare_pair "slopld-fuzz" "$B1/bin/slopld-fuzz" "$B2/bin/slopld-fuzz"
 # The slopcc build of sloplibc (Stage 8 #14i) is compared by slopcc-repro-test.sh
 # (make slopcc-libc-repro), last in make check (D-145 choice 13).

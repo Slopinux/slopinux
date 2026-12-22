@@ -16,7 +16,7 @@ failure. From make's database (`make -pq`, which runs no recipe) this requires:
    scratch directory, have a .WAIT between them;
 3. whatever a suite is built from is built before a job's first suite starts, so that
    two suites never build one file at once;
-4. no suite of the jobs names the GCC build's slopcc, slopas, slopld or sloparc, in its
+4. no suite of the jobs names the GCC build's slopcc, slopas, slopld, sloparc or cc, in its
    recipe or its script: they are found through SLOPCC_TOOLS alone. (That a suite fails
    without the tools is checked by the first job's stage2-no-tools-NAME targets.)
 5. .github/workflows/ci.yml has a job for each of the two targets;
@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 JOBS = ("slopcc-stage2-suites", "slopcc-stage2-opt-suites")
 JOB = " and ".join(JOBS)
-TOOLS = ("slopcc", "slopas", "slopld", "sloparc")
+TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 FORBIDDEN = tuple("bin/" + t for t in TOOLS)
 NAME_RE = re.compile(r"^(slopcc|slopas|slopld|sloparc|qemu-insn)-")
 IN_PROCESS = "an in-process fuzzer: GCC-compiled code of the tools, none of the programs"
@@ -93,7 +93,7 @@ def closure(name, prereqs):
 
 @functools.cache
 def script_problems(path):
-    """The GCC build's four tools, or its whole bin directory, named in a suite's script or
+    """The GCC build's tools, or its whole bin directory, named in a suite's script or
     in a module of tests/slopcc/ it imports."""
     problems, seen, todo = [], set(), [path]
     while todo:
@@ -178,8 +178,8 @@ def check(prereqs, recipes, workflow):
 
     for name in sorted(runs):
         text = recipe_text(name, recipes)
-        if re.search(r"\$\((SLOPCC|SLOPAS|SLOPLD|SLOPARC)\)|"
-                     r"(\$\(BIN\)|/bin)/(slopcc|slopas|slopld|sloparc)(?![\w-])", text):
+        if re.search(r"\$\((SLOPCC|SLOPAS|SLOPLD|SLOPARC|CC_COMMAND)\)|"
+                     r"(\$\(BIN\)|/bin)/(slopcc|slopas|slopld|sloparc|cc)(?![\w-])", text):
             problems.append(f"{name}: its recipe names the GCC build's tools; use SLOPCC_TOOLS")
         for script in re.findall(r"tests/slopcc/\w+\.py", text):
             problems += [f"{name}: {p}" for p in script_problems(ROOT / script)]

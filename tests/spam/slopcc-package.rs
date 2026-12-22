@@ -9,6 +9,7 @@
 //! ordinary build and the slopcc build's slophello. The tools of the published starting
 //! package end with one zero byte more than stage 2's, so a recipe that hands them on
 //! instead of compiling cannot pass; a recipe that does so is built too, to show it.
+//! Last, slopcc is installed and its `cc` builds and runs a program (slopcc-001).
 use super::*;
 
 const PACKAGES: &str = "/fixtures/packages";
@@ -28,6 +29,7 @@ for tool in slopcc slopas slopld sloparc; do
     chmod 755 \"$DESTDIR/bin/$tool\"
 done
 ";
+const HELLO_C: &str = "#include <stdio.h>\n\nint main(void)\n{\n    printf(\"hello, %s\\n\", \"cc\");\n    return 0;\n}\n";
 const BANNER: &str = "Slopinux slophello: boot ok\n";
 
 pub fn wanted() -> bool {
@@ -141,6 +143,35 @@ fn build(c: &mut Checks, name: &str, more: &[&str]) -> Run {
     r
 }
 
+/// The installed package's `cc` (slopcc-001): a C program built with one command through
+/// the profile's link, the same file as with slopcc and slopld and their explicit paths.
+fn installed_cc(c: &mut Checks) -> Result<(), String> {
+    expect(c, &spam(Some(USER), &["install", "slopcc", "--yes"]), 0, "", "the slopcc package is installed");
+    let tree = format!("{}/profiles/default/current/tree", STATE);
+    let file = |name: &str| format!("{}/hello-cc/{}", HOME, name);
+    mkdir(&format!("{}/hello-cc", HOME), 0o700, USER)?;
+    write_file(&file("hello.c"), HELLO_C.as_bytes(), 0o644, USER)?;
+    let (source, object, one, two) = (file("hello.c"), file("hello.o"), file("one"), file("two"));
+    let r = run(Some(USER), &format!("{}/bin/cc", tree), &["-o", &one, &source]);
+    c.check(r.status == 0 && r.out.is_empty() && r.err.is_empty(), "the installed cc builds hello.c");
+    if r.status != 0 {
+        let _ = errln!("spam-build-selftest: cc: status {} {}", r.status, r.err);
+    }
+    let r = run(Some(USER), &one, &[]);
+    c.check(r.status == 0 && r.out == "hello, cc\n" && r.err.is_empty(), "the program cc built runs");
+    let mut names = children(&format!("{}/hello-cc", HOME));
+    names.sort();
+    c.check(names == ["hello.c", "one"], "cc leaves nothing but its output");
+    let r = run(Some(USER), &format!("{}/bin/slopcc", tree), &["-c", &format!("-I{}/include", tree), "-o", &object, &source]);
+    c.check(r.status == 0, "the installed slopcc compiles hello.c");
+    let r = run(Some(USER), &format!("{}/bin/slopld", tree), &["-static", "-o", &two, &object,
+                &format!("{}/lib/start.o", tree), &format!("{}/lib/libsloplibc.a", tree)]);
+    c.check(r.status == 0, "the installed slopld links it");
+    let (a, b) = (read_file(&one).unwrap_or_default(), read_file(&two).unwrap_or_default());
+    c.check(!a.is_empty() && a == b, "cc's program is byte for byte that of the two commands");
+    Ok(())
+}
+
 pub fn checks(c: &mut Checks) -> Result<(), String> {
     let system = children("/bin");
     c.check(!system.is_empty() && TOOLS.iter().all(|t| !system.iter().any(|n| n == t)), "the base system has no compiler");
@@ -174,7 +205,7 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     let r = build(c, "slopcc", &[]);
     expect(c, &r, 0, "build dependency: slopcc-bootstrap@0.1.0 from repository main at /deps/slopcc-bootstrap",
            "slopcc builds from source with the starting package");
-    for what in ["libsloplibc.a", "slopcc", "slopas", "slopld", "sloparc"] {
+    for what in ["libsloplibc.a", "slopcc", "slopas", "slopld", "sloparc", "cc"] {
         c.check(r.err.contains(&format!("built {}\n", what)), &format!("the sandbox built {}", what));
     }
     publish(c, &digest, &["/home/guest/out/slopcc-0.1.0-x86_64.slpkg"], "the built slopcc is published in the same repository");
@@ -196,6 +227,8 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     let r = spam(Some(USER), &["list"]);
     c.check(r.status == 0 && r.out.contains("slophello 0.1.0") && !r.out.contains("slopcc"), "no compiler is in the profile");
     expect(c, &spam(Some(USER), &["check"]), 0, "", "spam check passes");
+
+    installed_cc(c)?;
 
     // The comparison must be able to fail: one changed byte in each required file.
     for file in REQUIRED {
