@@ -274,7 +274,7 @@ fn key_error(path: &str, why: &str) -> Error {
 /// passes `key_directory` (protected ancestors, no symbolic links, not inside a
 /// repository, SPAM state or the `forbidden` directory), and the file is a
 /// single-link regular file of exactly the format's length, owned by the caller,
-/// with no permission bit for group or others (0600 or 0400). The bytes are
+/// with mode 0600 or 0400 and no extended access ACL. The bytes are
 /// wiped after parsing.
 pub fn read_private(path: &str, forbidden: Option<(u64, u64)>) -> Result<Seed> {
     let (parts, leaf) = split(path)?;
@@ -291,9 +291,10 @@ pub fn read_private(path: &str, forbidden: Option<(u64, u64)>) -> Result<Seed> {
     if st.st_uid != fs::uid() {
         return Err(key_error(path, "it must be owned by the user running spam"));
     }
-    if st.st_mode & 0o077 != 0 {
-        return Err(key_error(path, "its mode must give group and others no access (chmod 600)"));
-    }
+    fd.private_file(st.st_mode).map_err(|e| match e {
+        Error::Invalid(why) => key_error(path, why),
+        other => other,
+    })?;
     if st.st_size != PRIVATE_LENGTH as i64 {
         return Err(key_error(path, "it is not a Slopinux private key file (made by spam key generate)"));
     }
@@ -359,6 +360,7 @@ pub(crate) fn create(dir: &Fd, name: &str, bytes: &[u8], mode: u32) -> Result<()
     // or partial key file is left to block a retry (review round 2, R2).
     let written = fd
         .mode(mode)
+        .and_then(|()| if mode == 0o600 { fd.no_access_acl() } else { Ok(()) })
         .and_then(|()| sloplibc::io::write_all(fd.0, bytes).map_err(|e| Error::Io(e.0)))
         .and_then(|()| fd.sync());
     let closed = fd.close();

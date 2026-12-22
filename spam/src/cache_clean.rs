@@ -206,6 +206,9 @@ fn open_dir(root: &Fd, shown: &str, policy: Policy) -> Result<Option<Fd>> {
     if opened.st_dev != st.st_dev || opened.st_ino != st.st_ino {
         return Err(refused());
     }
+    if matches!(policy, Policy::Private) {
+        dir.no_access_acl()?;
+    }
     Ok(Some(dir))
 }
 

@@ -150,8 +150,15 @@ selects another independent state directory. Normal commands support `--user`,
 `--system`, `--profile NAME`, `--json`, `--verbose`, and `--yes` (commands are
 noninteractive); scopes and profiles are described in "Scopes and profiles" below.
 `--dry-run` previews mutations without creating state or publishing a generation.
-State paths must be absolute UTF-8 without `.`/`..` components. State/managed
-folders must belong to the caller and have no group/other permission bits.
+State paths must be absolute UTF-8 without `.`/`..` components. In user scope,
+the state root and managed directories must belong to the caller, have mode
+0700 exactly and have no extended access ACL. If a parent default ACL gives
+a new generation an extended access ACL, SPAM refuses the change before
+switching `current`. The previous generation remains readable.
+On first use, SPAM removes a newly created empty private state directory
+if it inherits an extended access ACL. It also checks for an extended
+default ACL before creating `.lock`. Remove the offending default ACL
+from the parent directory or state root and retry.
 Ancestors must belong to root or the caller and not allow group/other writes,
 except root-owned sticky directories. The owner is responsible for same-uid
 concurrent changes. `HOME` is required unless an explicit root is supplied.
@@ -1061,7 +1068,8 @@ The output names the file, its SHA-256 and the public key that verifies it
 and, with `--install`, `install`); the text answer adds one line per dependency,
 `build dependency: NAME@VERSION from repository REPO at /deps/NAME`.
 
-**Signing key.** A file of the user's own (single link, no group or other access) with
+**Signing key.** A file of the user's own (single link, exactly 0600 or 0400,
+no extended access ACL) with
 the 32-byte Ed25519 seed: 32 raw bytes, 64 lowercase hex digits and an optional
 newline, or the 97-byte private key file `spam key generate` writes (the same file
 that signs repository roles; D-146). A public key is also 32 raw bytes or 64 hex
@@ -1902,7 +1910,14 @@ seed as 64 lowercase hex digits, LF (97 bytes). Public: 64 lowercase hex digits 
 private key is read only if every directory on its path is owned by root or you and
 not writable by others (a root-owned sticky directory such as /tmp is allowed),
 there is no symbolic link on the path, and the file is a single-link regular file of
-97 bytes owned by you with mode 0600 or 0400. A key on a path that runs through a
+97 bytes owned by you with mode 0600 or 0400, including no special bits.
+Publisher and build signing keys, private state directories (exactly 0700)
+and the scope lock (0600) must have no extended POSIX access ACL, even if
+masked. SPAM checks the open descriptor, including a newly generated private
+key before writing its bytes. If generation fails due to an inherited ACL,
+check the parent directory's default ACL. On filesystems without ACL support
+the mode check suffices; other ACL lookup errors fail closed.
+A key on a path that runs through a
 repository (`repository.json`, `metadata/root/1.json` or `pending/plan.json`), a
 SPAM state directory (`.lock` beside `profiles`, `repositories`, `store` or `cache`)
 or the directory a command writes is refused; keys copied there later, bind mounts

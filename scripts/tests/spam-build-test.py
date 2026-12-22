@@ -513,6 +513,8 @@ def refusals():
         ("keyfile-header", b"x" * 32 + SEED.hex().encode() + b"\n", 0o600, "32-byte Ed25519 seed"),
         ("header-only", b"slopinux-ed25519-private-key-v1\n", 0o600, "key-file header"),
         ("group-readable", SEED, 0o640, "readable by nobody else"),
+        ("executable", SEED, 0o700, "chmod 600"),
+        ("setuid", SEED, 0o4600, "chmod 600"),
         ("large", b"0" * 200, 0o600, "too large"),
     ]:
         p = bad / label

@@ -2644,6 +2644,19 @@ so it is not built. Host case `management()` in `spam-build-test.py`.
 
 ## D-116 — Repository publishing: `spam repo create|publish|sign|rotate-key` and `spam key generate`
 
+- **Private modes amendment (owner, 2026-12-16, [#216](https://github.com/Slopinux/slopinux/issues/216)):**
+  publisher and build signing keys must be exactly 0600 or 0400, managed
+  private directories 0700. Reject special bits and extended access ACLs,
+  even with an empty mask. Query `system.posix_acl_access` via `fgetxattr`
+  on the open fd; only ENODATA and EOPNOTSUPP permit mode-only checks.
+  Review #427 (2026-12-21): apply the same check to exclusive creation
+  and reopening of managed directories. `fchmod` can mask inherited entries
+  without removing them. Remove a rejected empty directory before returning
+  so retries do not encounter a damaged generation, profile or store object.
+  Review #427 (2026-12-22): apply that cleanup to newly created state
+  path components too. Before creating `.lock`, check the directory's
+  default ACL for extended entries. Keep checking the opened lock and
+  never unlink it: another process may already hold that inode.
 - **Date:** 2026-12-07. **Status:** the owner answered the three questions of Stage 8
   #9 part 3 on 2026-12-07 (decisions 1–3 below, relayed by the project member who
   forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on

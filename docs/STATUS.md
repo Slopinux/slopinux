@@ -7713,6 +7713,41 @@ cancel the benchmark, and release of the VT no longer reports success. The new
 QEMU assertions failed before the change; 108 now pass. Host suites: 147 each;
 analysis (22 sources), decision and dependency checks passed.
 
+**SPAM private modes and POSIX access ACLs (#216, 2026-12-20).** The publisher
+accepted mode 04600 and masked ACLs before this fix. Signing keys now require
+0600 or 0400, managed private directories 0700 and the scope lock 0600.
+Added sloplibc `fgetxattr` and descriptor-based checks, including inherited
+ACLs before writing generated keys. Local PASS: `libc-test-run`, `spam-unit-run`
+(7,460 checks), `spam-build-run` (2,401 checks), QEMU `run-test-spam-core`
+and `run-test-spam-publish`. On an ACL-capable filesystem verified acceptance
+of 0400 and rejection of 04600, masked access ACLs and inherited extended
+ACLs with no key left behind.
+CI follow-up (#427, 2026-12-21): explicitly select `--user` for the
+private state mode and ACL tests. Reproduced the system-scope diagnostic
+as namespace uid 0 and verified both private refusals there after the fix.
+Non-root `spam-core-run` PASS (11,664 commands); `decisions-check` PASS.
+
+**Review #427 (2026-12-22).** Reproduced `mark-dependency` switching to
+a generation with an inherited access ACL. Exclusive directory creation
+now checks the opened descriptor before populating generations, profiles,
+store objects and alias trees. Tests confirm `current` and `list` stay
+unchanged on rejection, retry works and `check` rejects a masked alias ACL.
+PASS: `spam-core-run` (11,677 commands), `spam-unit-run` (7,460),
+`spam-build-run` (2,401), `libc-test-run`, `decisions-check`, full KVM
+`run-tests`. `make check` stopped at `slopcc-libc-repro`: both nested
+builds hit `/bin/sh: Argument list too long` at Makefile:3938 with the
+absolute build path under `build/review-batch-427` (137,300 characters
+in the expanded command). After integrating c3479024 in `build/a7`,
+`slopcc-libc-repro` passed both clean builds. A server restart interrupted
+`make check` before completion; `run-tests` had not started on this merge.
+
+**Review #427 follow-up (2026-12-22).** Both first-write regressions
+left rejected entries on 707b1b6bd. SPAM now removes rejected new state
+directories and checks the default ACL before creating a missing `.lock`.
+Targeted non-root tests passed for both retries, reuse of an existing
+lock and a mode-only default ACL. SPAM ELF audit and `decisions-check`
+passed. Full host and QEMU suites are left to draft PR CI.
+
 ## In progress
 
 | Agent / model | Since | Task |

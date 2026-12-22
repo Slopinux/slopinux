@@ -43,6 +43,7 @@ int *__errno_location(void);
 #define ENOSYS       38
 #define ENOTEMPTY    39
 #define ELOOP        40
+#define ENODATA      61
 #define EPROTO       71
 #define EBADMSG      74
 #define EOVERFLOW    75

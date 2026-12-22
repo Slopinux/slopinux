@@ -35,7 +35,9 @@ pub const EIO: c_int = 5;
 pub const EBADF: c_int = 9;
 pub const ENOMEM: c_int = 12;
 pub const EINVAL: c_int = 22;
+pub const ENODATA: c_int = 61;
 pub const EBADMSG: c_int = 74;
+pub const EOPNOTSUPP: c_int = 95;
 
 // fcntl.h: x86_64 Linux values, kept identical to the C declarations.
 pub const O_WRONLY: c_int = 1;
@@ -399,6 +401,7 @@ extern "C" {
 
     pub fn fstat(fd: c_int, st: *mut Stat) -> c_int;
     pub fn fstatat(fd: c_int, path: *const c_char, st: *mut Stat, flags: c_int) -> c_int;
+    pub fn fgetxattr(fd: c_int, name: *const c_char, value: *mut c_void, size: size_t) -> ssize_t;
     pub fn readlinkat(fd: c_int, path: *const c_char, buf: *mut c_char, size: size_t) -> ssize_t;
     pub fn renameat(oldfd: c_int, old: *const c_char, newfd: c_int, new: *const c_char) -> c_int;
     pub fn unlinkat(fd: c_int, path: *const c_char, flags: c_int) -> c_int;
