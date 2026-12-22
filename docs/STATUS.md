@@ -7,7 +7,9 @@ at `9f9fd3f9`, compilation reproduced the missing fourth argument.
 The greeter now rejects mandatory renewal through the shared verifier.
 Both graphics binaries and both test binaries passed ELF audit. Verified
 `slop_wipe` calls in the prompt and verifier in both graphics builds.
-The `renew` guest regression awaits CI.
+The `renew` guest regression awaits CI. The slopcc build now supplies
+the login headers and link inputs. Dry runs checked include flags and
+matched all four graphics link lists to GCC in order; no slopcc build run.
 
 **Graphical login review (#376, 2026-12-22).** The prompt watches the VT
 supervisor. Text restoration waits for both login processes to release
