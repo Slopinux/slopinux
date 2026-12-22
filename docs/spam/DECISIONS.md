@@ -6582,8 +6582,31 @@ raised, its exit status and its class are unchanged. Host case
   mode 0600 unnamed inode in the checked destination directory, sync it, link
   it via `/proc/self/fd` with `linkat`, then close and sync the directory.
   Only the source descriptor link is followed. Existing names win atomically.
-  The separate key-pair creation and rollback rules stay unchanged.
+  The separate key-pair creation and rollback rules stay unchanged (now D-233).
 - **Trade-off:** requires `O_TMPFILE`, procfs and hard linking. A named temporary
   file could leave debris after a kill and expose a second name to substitution.
   Fail on unsupported filesystems. After publication a close or directory sync
   error is reported without deleting the complete file; durability is uncertain.
+
+## D-233 — Atomic creation of SPAM signing key pairs
+
+- **Date:** 2026-12-22 · **Status:** implemented (#464). Replaces the way D-116
+  creates `FILE` and `FILE.pub`; its other rules stay.
+- **Problem:** `spam key generate` wrote both files under their final names. A kill or
+  a power loss left an empty or partial file, or a private key without its public key,
+  and every retry was refused.
+- **Decision:** write and sync both files without names (`O_TMPFILE`, as in D-232),
+  then link `FILE.pub`, sync the directory, link `FILE` and sync again. An interruption
+  leaves nothing, `FILE.pub` alone, or the complete pair. An error removes the names
+  this run made. Existing names are never replaced.
+- **Options considered:** private key first, as before. Rejected: the leftover would be
+  a private key, and telling users to delete one is dangerous. Completing or removing
+  a leftover automatically. Rejected: `FILE.pub` may belong to a key kept elsewhere, so
+  the retry only explains what to remove.
+- **Linking:** `Fd::link_new` uses `linkat` with `AT_EMPTY_PATH`, which Linux 6.10
+  and later allow for the caller's own descriptor, and falls back to `/proc/self/fd`
+  on ENOENT. So procfs is needed only on older kernels, also for D-232 and
+  `fetch-recipe`. `run-test-spam-publish`, whose guest has no `/proc`, found this.
+- **Trade-off:** key generation now needs `O_TMPFILE` and hard links in the key's
+  directory, and fails without them. Leftovers of older versions are not repaired;
+  they still give `exists`.

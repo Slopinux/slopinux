@@ -1926,8 +1926,11 @@ public key their signature must verify with.
 
 **Commands.**
 
-- `key generate FILE`: 32 bytes from the kernel (`getrandom`), `FILE` created
-  exclusively with mode 0600 (never replaced, never widened), `FILE.pub` (0644).
+- `key generate FILE`: 32 bytes from the kernel (`getrandom`), `FILE` with mode 0600
+  (never replaced, never widened) and `FILE.pub` (0644). Both are complete before they
+  get their names, `FILE.pub` first, so an interrupted run leaves at most `FILE.pub`;
+  the retry then says to remove it (D-233). Needs `O_TMPFILE` and
+  hard links in that directory, and `/proc` before Linux 6.10.
   Prints the paths and the public key, never the private key. The private file is
   accepted wherever SPAM reads a private key: repository roles, `spam build
   --sign-key` and `spam package --sign-key` (D-116, D-146). Refuses a directory on

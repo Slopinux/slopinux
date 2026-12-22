@@ -26,7 +26,7 @@ and links `slopgfx` with the in-tree `slopuser` account verifier and
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
-| Linux `O_TMPFILE`, `linkat` and `/proc/self/fd` | kernel and destination filesystem | Atomic `spam export` (D-232) | yes — kernel facilities | host regression 2026-12-22 |
+| Linux `O_TMPFILE`, `linkat` and `/proc/self/fd` | kernel and destination filesystem | Atomic `spam export` (D-232) and `spam key generate` (D-233) | yes — kernel facilities | host regression 2026-12-22 |
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
 | Linux kernel drivers `virtio_pci`, `virtio_net` and their module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the network test and development images (D-098) | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
 | Linux kernel `vgacon`/VT (`CONFIG_VT`, `VGA_CONSOLE`, `KEYBOARD_ATKBD`) | built into the booting kernel | VGA text console on `tty1` beside the serial console (D-123, D-124) | yes — part of the Linux kernel | yes, QEMU 2026-12-10 (kernel 7.3.7-zen1-1-zen), `run-test-vga` 11 checks |
