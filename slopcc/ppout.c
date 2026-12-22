@@ -199,16 +199,21 @@ int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers)
         if (t->kind == TK_PRAGMA) {
             if (!w.at_bol && newline(&w) < 0)
                 return -1;
-            if (put(&w, "#pragma ", 8) < 0 || put_text(&w, t->text, t->len) < 0 ||
-                newline(&w) < 0)
+            if (put(&w, "#pragma ", 8) < 0 || put_text(&w, t->text, t->len) < 0)
+                return -1;
+            w.last_backslash = t->len != 0 && t->text[t->len - 1] == '\\';
+            if (newline(&w) < 0)
                 return -1;
             prev = NULL;
             continue;
         }
-        if (pp->assembly && !w.at_bol && prev != NULL && dollar_joined(prev, t))
+        int apart = pp->assembly && prev != NULL &&
+                    ((t->flags & TF_APART) || (prev->flags & TF_AFTER));
+        if (pp->assembly && !apart && !w.at_bol && prev != NULL && dollar_joined(prev, t))
             pp_error_tok(pp, t, "'$' in an identifier is not supported");
         if (!w.at_bol && prev != NULL &&
-            ((t->flags & TF_SPACE) != 0 || would_paste(pp, prev, t) || forms_trigraph(&w, t)) &&
+            (apart || (t->flags & TF_SPACE) != 0 || would_paste(pp, prev, t) ||
+             forms_trigraph(&w, t)) &&
             put(&w, " ", 1) < 0)
             return -1;
         if (put_text(&w, t->text, t->len) < 0)

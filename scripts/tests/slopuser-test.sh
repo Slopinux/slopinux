@@ -221,6 +221,40 @@ if run unlock alice; then
     fail "double unlock was accepted"
 fi
 
+# Issue #118 / D-194: a successful slopuser password change clears the account's
+# shared failure record; malformed attempt state refuses the change untouched.
+attempts=$ETC/.slopuser.attempts
+printf 'slopuser-attempts 1\nalice 9 %s\n' "$(date +%s)" >"$attempts"
+chmod 0600 "$attempts"
+mkdir -p "$SNAP" || exit 1
+cp "$attempts" "$SNAP/attempts"
+cp "$ETC/shadow" "$SNAP/shadow"
+printf 'other\nother\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" passwd alice >>"$log" 2>&1
+if [ "$?" -ne 137 ] || ! cmp -s "$SNAP/attempts" "$attempts" ||
+        ! cmp -s "$SNAP/shadow" "$ETC/shadow"; then
+    fail "interrupted slopuser passwd did not preserve shadow and attempt state"
+fi
+if ! printf 'newpass\nnewpass\n' | run passwd alice; then
+    fail "slopuser passwd failed with a valid attempt record"
+fi
+if [ "$(cat "$attempts")" != "slopuser-attempts 1" ] ||
+        [ "$(stat -c %a "$attempts")" != 600 ]; then
+    fail "slopuser passwd did not reset the attempt record: $(cat "$attempts")"
+fi
+printf 'garbage\n' >"$attempts"
+chmod 0600 "$attempts"
+mkdir -p "$SNAP" || exit 1
+cp "$ETC/shadow" "$SNAP/shadow"
+if printf 'other\nother\n' | run passwd alice; then
+    fail "slopuser passwd accepted a malformed attempt state"
+fi
+if ! cmp -s "$SNAP/shadow" "$ETC/shadow" ||
+        [ "$(cat "$attempts")" != "garbage" ]; then
+    fail "slopuser passwd changed the shadow or state after a malformed attempt state"
+fi
+rm -f "$attempts"
+
 if run groupadd staff 200; then
     expect_ok grep -q '^staff:x:200:$' "$ETC/group"
 else
@@ -489,6 +523,9 @@ if "$BIN" --root "$ETC" groupadd refused 4200 >>"$log" 2>&1; then :; else
 fi
 if run groupdel refused; then :; else fail "groupdel refused"; fi
 snapshot_db
+printf 'slopuser-attempts 1\nroot 5 %s\n' "$(date +%s)" >"$attempts"
+chmod 0600 "$attempts"
+cp "$attempts" "$SNAP/attempts"
 if printf 'secret\nsecret\n' | "$BIN" --root "$ETC" passwd root >"$WRITE_OUT" 2>&1; then
     fail "passwd wrote a shadow file with a malformed line"
 fi
@@ -500,6 +537,10 @@ fi
 if ! db_unchanged; then
     fail "a refused shadow edit changed the database"
 fi
+if ! cmp -s "$attempts" "$SNAP/attempts"; then
+    fail "a refused shadow edit changed the attempt record"
+fi
+rm -f "$attempts"
 grep -v '^mallory:' "$ETC/passwd" >"$ETC/passwd.new" && mv "$ETC/passwd.new" "$ETC/passwd"
 grep -v '^ghost:' "$ETC/shadow" >"$ETC/shadow.new" && mv "$ETC/shadow.new" "$ETC/shadow"
 chmod 0644 "$ETC/passwd"
@@ -867,6 +908,7 @@ fi
     echo "test: slopuser account administration"
     echo "when: $stamp"
     echo "root: $ETC"
+    echo "checks: accounts, groups, locks, password hashes, crash-safe edits, lock waits, attempt-state reset and tamper refusal (D-194)"
     echo "timeout per password step: ${STEP_LIMIT}s"
     echo "result: $result"
     echo "log: $log"

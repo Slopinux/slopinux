@@ -327,59 +327,108 @@ int box_safe_removal(const char *path)
     return 0;
 }
 
-int box_remove_tree(const char *path, int force)
+/* Resolve each child only inside its open parent. Neither a rename nor
+ * replacing a directory with a symlink can redirect the next lookup. */
+static int remove_at(int parent, const char *path, int force, int require_dir)
 {
     struct stat st;
 
-    if (lstat(path, &st) != 0) {
+    if (fstatat(parent, path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
         if (force && errno == ENOENT)
             return 0;
         box_perror(path);
         return -1;
     }
     if (S_ISDIR(st.st_mode)) {
-        DIR *dir = opendir(path);
+        int fd = openat(parent, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        DIR *dir;
         struct dirent *entry;
+        struct stat opened;
 
+        if (fd < 0 || fstat(fd, &opened) != 0) {
+            box_perror(path);
+            if (fd >= 0)
+                (void)close(fd);
+            return -1;
+        }
+        if (opened.st_dev != st.st_dev || opened.st_ino != st.st_ino) {
+            box_error("%s: directory changed", path);
+            (void)close(fd);
+            return -1;
+        }
+        dir = fdopendir(fd);
         if (dir == NULL) {
+            box_perror(path);
+            (void)close(fd);
+            return -1;
+        }
+        for (;;) {
+            errno = 0;
+            entry = readdir(dir);
+            if (entry == NULL)
+                break;
+            if (!box_is_dot(entry->d_name) &&
+                remove_at(fd, entry->d_name, force, 0) != 0) {
+                (void)closedir(dir);
+                return -1;
+            }
+        }
+        if (errno != 0) {
+            box_perror(path);
+            (void)closedir(dir);
+            return -1;
+        }
+        if (closedir(dir) != 0) {
             box_perror(path);
             return -1;
         }
-        while ((entry = readdir(dir)) != NULL) {
-            char *child;
-            int result;
-
-            if (box_is_dot(entry->d_name))
-                continue;
-            child = box_path_join(path, entry->d_name);
-            if (child == NULL) {
-                box_error("out of memory");
-                (void)closedir(dir);
-                return -1;
-            }
-            result = box_remove_tree(child, force);
-            free(child);
-            if (result != 0) {
-                (void)closedir(dir);
-                return -1;
-            }
-        }
-        (void)closedir(dir);
-        if (rmdir(path) != 0) {
-            if (!(force && errno == ENOENT)) {
-                box_perror(path);
-                return -1;
-            }
-        }
-        return 0;
+    } else if (require_dir) {
+        box_error("%s: not a directory", path);
+        return -1;
     }
-    if (unlink(path) != 0) {
+    if (unlinkat(parent, path, S_ISDIR(st.st_mode) ? AT_REMOVEDIR : 0) != 0) {
         if (!(force && errno == ENOENT)) {
             box_perror(path);
             return -1;
         }
     }
     return 0;
+}
+
+int box_remove_tree(const char *path, int force)
+{
+    size_t n = strlen(path);
+    char *copy = strdup(path);
+    char *base;
+    int parent = AT_FDCWD, result;
+
+    if (copy == NULL) {
+        box_perror(path);
+        return -1;
+    }
+    while (n > 1 && copy[n - 1] == '/')
+        copy[--n] = '\0';
+    base = strrchr(copy, '/');
+    if (base != NULL) {
+        *base++ = '\0';
+        parent = open(*copy ? copy : "/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (parent < 0) {
+            int missing = force && errno == ENOENT;
+            if (!missing)
+                box_perror(path);
+            free(copy);
+            return missing ? 0 : -1;
+        }
+    } else {
+        base = copy;
+    }
+    result = remove_at(parent, base, force, path[n] == '/');
+    free(copy);
+    if (parent != AT_FDCWD && close(parent) != 0) {
+        box_perror(path);
+        return -1;
+    }
+    return result;
 }
 
 int box_copy_file(const char *source, const char *destination, int preserve)
@@ -389,7 +438,8 @@ int box_copy_file(const char *source, const char *destination, int preserve)
     char buffer[8192];
     int input = -1;
     int output = -1;
-    int destination_opened = 0;
+    int parent = -1;
+    const char *leaf = destination;
     int result = -1;
 
     input = open(source, O_RDONLY | O_CLOEXEC);
@@ -405,18 +455,46 @@ int box_copy_file(const char *source, const char *destination, int preserve)
         box_error("%s: not a regular file", source);
         goto done;
     }
-    if (stat(destination, &dst) == 0 &&
-        dst.st_dev == src.st_dev && dst.st_ino == src.st_ino) {
-        box_error("%s and %s are the same file", source, destination);
-        goto done;
+    /* Existing files retain their inode. For a new name, pin the directory
+     * and publish only the completed inode. Never unlink a path on error. */
+    output = open(destination, O_WRONLY | O_CLOEXEC | O_NONBLOCK);
+    if (output < 0 && errno == ENOENT) {
+        const char *slash = strrchr(destination, '/');
+        char *dir = strdup(slash ? destination : ".");
+        if (dir == NULL) {
+            box_perror(destination);
+            goto done;
+        }
+        if (slash != NULL) {
+            dir[slash - destination + 1] = '\0';
+            leaf = slash + 1;
+        }
+        parent = open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        free(dir);
+        if (parent < 0) {
+            box_perror(destination);
+            goto done;
+        }
+        output = openat(parent, ".", O_WRONLY | O_TMPFILE | O_CLOEXEC,
+                        preserve ? 0600 : 0666);
     }
-    output = open(destination, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-                  preserve ? (src.st_mode & 07777) : 0666);
-    if (output < 0) {
+    if (output < 0 || fstat(output, &dst) != 0) {
         box_perror(destination);
         goto done;
     }
-    destination_opened = 1;
+    if (!S_ISREG(dst.st_mode)) {
+        box_error("%s: not a regular file", destination);
+        goto done;
+    }
+    if (dst.st_dev == src.st_dev && dst.st_ino == src.st_ino) {
+        box_error("%s and %s are the same file", source, destination);
+        goto done;
+    }
+    if (((dst.st_mode & 06000) && fchmod(output, dst.st_mode & 01777) != 0) ||
+        ftruncate(output, 0) != 0) {
+        box_perror(destination);
+        goto done;
+    }
     {
         ssize_t got;
 
@@ -433,6 +511,10 @@ int box_copy_file(const char *source, const char *destination, int preserve)
                     box_perror(destination);
                     goto done;
                 }
+                if (n == 0) {
+                    box_error("%s: short write", destination);
+                    goto done;
+                }
                 written += n;
             }
         }
@@ -441,7 +523,8 @@ int box_copy_file(const char *source, const char *destination, int preserve)
             goto done;
         }
     }
-    if (preserve && chmod(destination, src.st_mode & 07777) != 0) {
+    /* cp does not preserve ownership, so never transfer set-ID bits. */
+    if (preserve && fchmod(output, src.st_mode & 01777) != 0) {
         box_perror(destination);
         goto done;
     }
@@ -451,13 +534,17 @@ done:
         box_perror(source);
         result = -1;
     }
+    if (result == 0 && parent >= 0 && linkat(output, "", parent, leaf, AT_EMPTY_PATH) != 0) {
+        box_perror(destination);
+        result = -1;
+    }
     if (output >= 0 && close(output) != 0) {
         box_perror(destination);
         result = -1;
     }
-    if (result != 0 && destination_opened) {
-        if (unlink(destination) != 0 && errno != ENOENT)
-            box_perror(destination);
+    if (parent >= 0 && close(parent) != 0) {
+        box_perror(destination);
+        result = -1;
     }
     return result;
 }

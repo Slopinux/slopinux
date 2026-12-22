@@ -15,8 +15,17 @@ use crate::fmt;
 const O_CLOEXEC: c_int = 0o2000000;
 const SIGKILL: c_int = 9;
 const WNOHANG: c_int = 1;
+const POLLIN: i16 = 1;
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
 
 unsafe extern "C" {
+    fn poll(fds: *mut PollFd, count: usize, timeout: c_int) -> c_int;
     fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
     fn fork() -> c_int;
     fn dup2(old: c_int, new: c_int) -> c_int;
@@ -267,6 +276,20 @@ impl Command {
             for fd in parent_pipes.into_iter().flatten() { unsafe { close(fd); } }
             return Err(err);
         }
+        if error_pipe[1] <= 2 {
+            // SAFETY: F_DUPFD_CLOEXEC with minimum 3 keeps exec errors
+            // separate from all three targets of the child's dup2 calls.
+            let high = unsafe { slop_std_dup(error_pipe[1]) };
+            if high < 0 {
+                let err = io::Error::last_os_error();
+                for fd in parent_close { unsafe { close(fd); } }
+                for fd in parent_pipes.into_iter().flatten() { unsafe { close(fd); } }
+                unsafe { close(error_pipe[0]); close(error_pipe[1]); }
+                return Err(err);
+            }
+            unsafe { close(error_pipe[1]); }
+            error_pipe[1] = high;
+        }
         child_close.push(error_pipe[0]);
 
         // SAFETY: fork() is the native process creation call; all data is prepared.
@@ -388,14 +411,17 @@ pub fn output(cmd: &mut Command) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
     drop(pipes.stdin.take());
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    match (pipes.stdout.take(), pipes.stderr.take()) {
-        (None, None) => {}
-        (Some(out), None) => { let _ = out.read_to_end(&mut stdout)?; }
-        (None, Some(err)) => { let _ = err.read_to_end(&mut stderr)?; }
-        (Some(out), Some(err)) => read_output(out, &mut stdout, err, &mut stderr)?,
-    }
-    let status = process.wait()?;
-    Ok((status, stdout, stderr))
+    let captured = match (pipes.stdout.take(), pipes.stderr.take()) {
+        (None, None) => Ok(()),
+        (Some(out), None) => out.read_to_end(&mut stdout).map(|_| ()),
+        (None, Some(err)) => err.read_to_end(&mut stderr).map(|_| ()),
+        (Some(out), Some(err)) => read_output(out, &mut stdout, err, &mut stderr),
+    };
+    // Close both readers before waiting, including on error: the child
+    // might still be blocked writing to a full pipe.
+    let status = process.wait();
+    captured?;
+    Ok((status?, stdout, stderr))
 }
 
 impl fmt::Debug for Command {
@@ -547,19 +573,28 @@ pub fn read_output(
     err: ChildPipe,
     stderr: &mut Vec<u8>,
 ) -> io::Result<()> {
-    // Drain both pipes concurrently so a child filling one cannot deadlock
-    // while the parent blocks on the other.
-    let handle = crate::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let result = out.read_to_end(&mut buf).map(|_| buf);
-        result
-    });
-    let err_result = err.read_to_end(stderr);
-    let out_result = handle.join().unwrap_or_else(|_| {
-        Err(io::const_error!(io::ErrorKind::Other, "child output reader panicked"))
-    });
-    out_result.map(|buf| stdout.extend_from_slice(&buf))?;
-    err_result.map(|_| ())
+    let mut fds = [out.raw_fd(), err.raw_fd()].map(|fd| PollFd { fd, events: POLLIN, revents: 0 });
+    let mut buf = [0; 8192];
+    while fds.iter().any(|p| p.fd >= 0) {
+        // SAFETY: both pipe owners stay live throughout poll.
+        if unsafe { poll(fds.as_mut_ptr(), fds.len(), -1) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted { continue; }
+            return Err(e);
+        }
+        // One read per ready pipe, including on HUP (which can arrive
+        // with buffered data). Only EOF removes a descriptor from poll.
+        for (p, (pipe, dest)) in fds.iter_mut().zip([(&out, &mut *stdout), (&err, &mut *stderr)]) {
+            if p.revents == 0 { continue; }
+            match pipe.read(&mut buf) {
+                Ok(0) => p.fd = -1,
+                Ok(n) => dest.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn getpid() -> u32 {

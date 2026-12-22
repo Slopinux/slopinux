@@ -9,13 +9,9 @@
  * before the lock is taken; under the lock the account and the stored hash are read
  * again and must be unchanged (D-083). No external command is ever run.
  *
- * Privileges: the ids stay as exec set them (real uid the caller's, effective and
- * saved uid 0) until the shadow file is written. Only the success path then drops them
- * (supplementary groups, gid, uid, each checked by auth_drop_privileges) before it
- * prints the result. Every failure path, including a failed or partial drop, returns
- * from main at once without dropping: nothing runs after that, so dropping first would
- * gain nothing (D-083). The real uid is never changed, so the caller can signal the
- * process at any time, as with any setuid program.
+ * Privileges (D-194/D-196): keep the caller's real uid at prompts. Protect both
+ * verification and the transaction before locking. On success drop to the saved
+ * caller identity before reporting; failures wipe secrets and exit directly.
  *
  * The test build (SLOPPASSWD_TEST) accepts --root DIR on a scratch database and can
  * simulate the real/effective IDs. It is never installed in an image.
@@ -34,6 +30,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "attempts.h"
 #include "auth.h"
 #include "db.h"
 #include "slopcrypto.h"
@@ -45,10 +42,10 @@ static const char *program = "passwd";
 
 /*
  * Seconds to wait after a wrong old password before reporting it, as login does after
- * a failed login (D-083). This is friction for someone typing guesses at the prompt,
- * not a limit on guessing: parallel passwd runs are not slowed, and a right guess is
- * visible as soon as PBKDF2 finishes (the "New password:" prompt appears), so a
- * program can end a wrong attempt without waiting. PBKDF2 is the cost per guess.
+ * a failed login (D-083). This fixed delay is friction for someone typing guesses at
+ * the prompt, not the guessing limit: a caller can still end it with a signal or run
+ * several processes. The shared per-account failure policy in attempts.c (D-194)
+ * bounds non-root reauthentication in passwd; PBKDF2 is the cost per guess.
  */
 #define WRONG_PASSWORD_DELAY 2
 
@@ -60,6 +57,7 @@ static uid_t test_euid;
 static int have_test_uid;
 static int have_test_euid;
 static int fail_drop;
+static int interrupt_verify;
 
 static uid_t real_uid(void)
 {
@@ -198,8 +196,12 @@ static int valid_name(const char *name)
     return 1;
 }
 
+/* One transaction per invocation. Capture transient lookup/db details now;
+ * caller-controlled stderr may block indefinitely, so emit only at done. */
+static char diagnostic[AUTH_NAME_MAX + 640];
+
 /*
- * Report a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
+ * Describe a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
  * D-075); the callers clear errno first, so 0 here means "no such entry" and
  * anything else is a database that could not be read; the libc names the file and
  * line of the problem (D-077).
@@ -209,12 +211,12 @@ static void lookup_failed(const char *what, int error)
     char where[320];
 
     if (error == 0) {
-        (void)fprintf(stderr, "%s: %s does not exist\n", program, what);
+        (void)snprintf(diagnostic, sizeof diagnostic, "%s does not exist", what);
         return;
     }
     if (slop_userdb_error(where, sizeof where) != 0)
         (void)snprintf(where, sizeof where, "%s", strerror(error));
-    (void)fprintf(stderr, "%s: cannot look up %s: %s\n", program, what, where);
+    (void)snprintf(diagnostic, sizeof diagnostic, "cannot look up %s: %s", what, where);
 }
 
 /* Copy the name of the account with `uid` to `out`. Returns -1 with errno 0 when no
@@ -268,9 +270,8 @@ static int check_account(const char *passwd_path, const char *name, uid_t uid)
         return -1;
     }
     if (uid != 0 && entry->pw_uid != uid) {
-        (void)fprintf(stderr,
-                      "%s: only root may change another user's password\n",
-                      program);
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "only root may change another user's password");
         return -1;
     }
     return 0;
@@ -306,8 +307,8 @@ static int read_shadow_entry(const char *shadow_path, const char *name,
     }
     if (snprintf(state->hash, sizeof state->hash, "%s", sp->sp_pwdp) < 0 ||
         strlen(sp->sp_pwdp) >= sizeof state->hash) {
-        (void)fprintf(stderr, "%s: shadow entry for %s is too long\n", program,
-                      name);
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "shadow entry for %s is too long", name);
         slop_wipe(state, sizeof *state);
         return -1;
     }
@@ -330,25 +331,110 @@ static const char *shadow_disabled(const struct shadow_state *state)
     return auth_account_disabled(&aging);
 }
 
-static int verify_old_password(const char *hash, const char *name)
+static const char *attempt_error_text(int error)
+{
+    if (error == EINVAL)
+        return "malformed state";
+    if (error == EPERM)
+        return "unsafe state file";
+    if (error == E2BIG)
+        return "state file too large";
+    return strerror(error);
+}
+
+/* A terminal can generate signals independently of kill(2) permissions.
+ * Save dispositions only when we will return to an interactive prompt. */
+static const int protected_signals[] = {SIGTSTP, SIGTTIN, SIGTTOU, SIGINT, SIGQUIT};
+#define SIGNAL_COUNT (sizeof protected_signals / sizeof protected_signals[0])
+
+static int protect_transaction(struct sigaction *saved)
+{
+    struct sigaction ignore = {.sa_handler = SIG_IGN};
+
+    for (size_t i = 0; i < SIGNAL_COUNT; i++) {
+        if (sigaction(protected_signals[i], &ignore, saved ? &saved[i] : NULL) != 0)
+            return -1;
+    }
+#ifndef SLOPPASSWD_TEST
+    /* Only QEMU exercises the installed setuid binary. */
+    if (setresuid(0, 0, 0) != 0)
+        return -1;
+#endif
+    return 0;
+}
+
+static int restore_prompt(const struct sigaction *saved, uid_t caller)
+{
+    for (size_t i = 0; i < SIGNAL_COUNT; i++) {
+        if (sigaction(protected_signals[i], &saved[i], NULL) != 0)
+            return -1;
+    }
+#ifdef SLOPPASSWD_TEST
+    (void)caller;
+    return 0;
+#else
+    return setresuid(caller, 0, 0);
+#endif
+}
+
+static int verify_old_password(const char *root_dir, const char *hash, const char *name,
+                               uid_t caller)
 {
     char password[AUTH_PASSWORD_MAX + 1];
+    struct sigaction saved[SIGNAL_COUNT];
+    struct auth_attempt attempt;
     int status;
+    int state_error = 0;
 
     if (auth_locked(hash)) {
         (void)fprintf(stderr, "%s: the account %s is locked\n", program, name);
         return -1;
     }
     status = auth_read_password(0, "Current password: ", password, sizeof password);
-    if (status == 0)
-        status = auth_verify_password(password, hash) == 1 ? 0 : 1;
-    /* The old password ends here on every path (D-082). */
-    slop_wipe(password, sizeof password);
-    if (status < 0) {
+    if (status != 0) {
+        /* The old password ends here on every path (D-082). */
+        slop_wipe(password, sizeof password);
         (void)fprintf(stderr, "%s: cannot read the current password\n", program);
         return -1;
     }
-    if (status > 0) {
+    if (protect_transaction(saved) != 0) {
+        slop_wipe(password, sizeof password);
+        (void)fprintf(stderr, "%s: cannot protect verification: %s\n", program,
+                      strerror(errno));
+        return -1;
+    }
+    status = auth_attempt_begin_now(root_dir, name, allow_owner(), &attempt);
+    if (status < 0) {
+        state_error = errno;
+    } else if (status > 0) {
+        /* Active cooldown: same dummy work, delay and message as a wrong password. */
+        auth_waste_time(password);
+        status = 0;
+    } else {
+        status = auth_verify_password(password, hash) == 1;
+#ifdef SLOPPASSWD_TEST
+        if (interrupt_verify) {
+            if (kill(getpid(), SIGKILL) != 0)
+                _exit(125);
+            _exit(126);
+        }
+#endif
+        if (auth_attempt_finish_now(root_dir, name, allow_owner(), status, &attempt) != 0) {
+            state_error = errno;
+            status = -1;
+        }
+    }
+    slop_wipe(password, sizeof password);
+    if (restore_prompt(saved, caller) != 0) {
+        (void)fprintf(stderr, "%s: cannot restore prompt: %s\n", program, strerror(errno));
+        return -1;
+    }
+    if (status < 0) {
+        (void)fprintf(stderr, "%s: cannot use the attempt state: %s\n", program,
+                      attempt_error_text(state_error));
+        return -1;
+    }
+    if (!status) {
         wrong_password_delay();
         (void)fprintf(stderr, "%s: authentication failure\n", program);
         return -1;
@@ -415,6 +501,10 @@ int main(int argc, char **argv)
             break;
         }
 #ifdef SLOPPASSWD_TEST
+        if (strcmp(option, "--interrupt-verify") == 0) {
+            interrupt_verify = 1;
+            continue;
+        }
         if (strcmp(option, "--root") == 0 && index + 1 < argc) {
             root = argv[++index];
             have_test_root = 1;
@@ -511,7 +601,7 @@ int main(int argc, char **argv)
         (void)snprintf(what, sizeof what, "the account for uid %lu",
                        (unsigned long)uid);
         lookup_failed(what, error);
-        return 1;
+        goto done;
     }
     if (!valid_name(names)) {
         (void)fprintf(stderr, "%s: invalid user name\n", program);
@@ -528,7 +618,7 @@ int main(int argc, char **argv)
             (void)snprintf(what, sizeof what, "the account for uid %lu",
                            (unsigned long)uid);
             lookup_failed(what, error);
-            return 1;
+            goto done;
         }
         if (strcmp(self, names) != 0) {
             (void)fprintf(stderr,
@@ -559,7 +649,7 @@ int main(int argc, char **argv)
     if (check_account(passwd_path, names, uid) != 0 ||
         read_shadow_entry(shadow_path, names, &stored) != 0)
         goto done;
-    if (uid != 0 && verify_old_password(stored.hash, names) != 0)
+    if (uid != 0 && verify_old_password(root, stored.hash, names, caller_uid) != 0)
         goto done;
     if (uid != 0) {
         const char *disabled = shadow_disabled(&stored);
@@ -574,9 +664,14 @@ int main(int argc, char **argv)
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
 
+    if (protect_transaction(NULL) != 0) {
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot protect the password update: %s", strerror(errno));
+        goto done;
+    }
     if (db_lock(root, NULL) != 0) {
-        (void)fprintf(stderr, "%s: cannot lock the database: %s\n", program,
-                      db_strerror(errno));
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot lock the database: %s", db_strerror(errno));
         goto done;
     }
     /*
@@ -598,37 +693,53 @@ int main(int argc, char **argv)
         if (status != 0)
             goto done;
         if (disabled != NULL) {
-            (void)fprintf(stderr, "%s: the account %s may not change its password: %s\n",
-                          program, names, disabled);
+            (void)snprintf(diagnostic, sizeof diagnostic,
+                           "the account %s may not change its password: %s",
+                           names, disabled);
             goto done;
         }
         if (!unchanged) {
-            (void)fprintf(stderr,
-                          "%s: the password of %s was changed while passwd was "
-                          "running; nothing was written\n", program, names);
+            (void)snprintf(diagnostic, sizeof diagnostic,
+                           "the password of %s was changed while passwd was "
+                           "running; nothing was written", names);
             goto done;
         }
     }
+    /* Reject malformed state now, but keep the cooldown until shadow commits. */
+    if (auth_attempt_validate(root, names, allow_owner()) != 0) {
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot reset the attempt state: %s", attempt_error_text(errno));
+        goto done;
+    }
     if (db_set_shadow(root, names, hash) != 0) {
-        (void)fprintf(stderr, "%s: cannot update the password for %s: %s\n",
-                      program, names, db_strerror(errno));
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "cannot update the password for %s: %s", names, db_strerror(errno));
         goto done;
     }
-    db_unlock();
-#ifdef SLOPPASSWD_TEST
-    auth_test_fail_drop(fail_drop);
-#endif
-    if (auth_drop_privileges(caller_uid, caller_gid) != 0) {
-        (void)fprintf(stderr, "%s: cannot drop privileges: %s\n", program,
-                      strerror(errno));
+    if (auth_attempt_reset(root, names, allow_owner()) != 0) {
+        (void)snprintf(diagnostic, sizeof diagnostic,
+                       "password updated, cannot reset the attempt state: %s",
+                       attempt_error_text(errno));
         goto done;
     }
-    (void)printf("%s: password updated for %s\n", program, names);
     result = 0;
 
 done:
     db_unlock();
     slop_wipe(hash, sizeof hash);
     slop_wipe(&stored, sizeof stored);
-    return result;
+    if (diagnostic[0] != '\0')
+        (void)fprintf(stderr, "%s: %s\n", program, diagnostic);
+    if (result != 0)
+        return result;
+#ifdef SLOPPASSWD_TEST
+    auth_test_fail_drop(fail_drop);
+#endif
+    if (auth_drop_privileges(caller_uid, caller_gid) != 0) {
+        (void)fprintf(stderr, "%s: cannot drop privileges: %s\n", program,
+                      strerror(errno));
+        return 1;
+    }
+    (void)printf("%s: password updated for %s\n", program, names);
+    return 0;
 }

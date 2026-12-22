@@ -361,13 +361,14 @@ void chk_float_to_int(struct cg *g, unsigned v, const struct type *to)
  * The value of x (converted to a bit-field's type ft) for a bit-field of `width` bits:
  * when x converts a floating value, the value must fit the bit-field's own width
  * (6.7.2.1p10: a bit-field has an integer type of its width; 6.3.1.4p1), which is
- * tested before the conversion. A _Bool bit-field takes every value.
+ * tested before the conversion. Folding to the backing integer type does
+ * not prove the narrower range. A _Bool bit-field takes every value.
  */
 unsigned chk_field_value(struct cg *g, struct node *x, const struct type *ft, unsigned width)
 {
     if (chk_on(g, SAN_FLOAT_CAST) && x->kind == N_CONV && x->ety != NULL &&
         x->a->ety != NULL && is_floating(x->a->ety) && is_integer(x->ety) &&
-        ft->kind != TY_BOOL && x->ety->kind != TY_BOOL && !is_folded(x)) {
+        ft->kind != TY_BOOL && x->ety->kind != TY_BOOL) {
         unsigned v = lower_rvalue(g, x->a);
 
         chk_float_range(g, v, width, type_signed(ft));
