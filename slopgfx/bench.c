@@ -2,6 +2,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "desktop.h"
@@ -132,12 +133,13 @@ int desktop_bench(struct desktop *d, struct peer peers[2], int parent, int keybo
                 return 1;
     }
     /* The timed drag uses only retained images, not the client event loop. */
-    struct scene initial = d->scene;
+    struct scene initial;
+    memcpy(&initial, &d->scene, sizeof initial);
     void *storage = desktop_bench_layers(d);
     if (!storage)
         return 1;
     int result = drag(d, parent, keyboard);
-    d->scene = initial;
+    memcpy(&d->scene, &initial, sizeof initial);
     free(storage);
     return result;
 }
