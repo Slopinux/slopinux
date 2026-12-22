@@ -153,7 +153,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | Component | Role |
 |---|---|
 | sloplibc | Original C library and syscall layer |
-| slopfetch | System-information tool with an original slop-bowl logo; installable through SPAM |
+| slopfetch | System-information tool with an original slop-bowl logo; see [package availability](docs/slopfetch/README.md#package-availability) |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |

@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#424 README review (2026-12-22).** The component list now links to
+slopfetch's package availability section. Verified the link and heading locally.
+
 **#424 guide review (2026-12-22).** The SPAM handoff and slopfetch guide
 mark `main` as retired. Checked snapshot and targets lengths and SHA-256
 hashes against their parent metadata for `core`, `extra`, `community` and
