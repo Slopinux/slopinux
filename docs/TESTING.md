@@ -1886,7 +1886,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
   G5a adds real Unix socket pairs, short/long and corrupt packets, state ordering,
-  release, stale serials, mutation after release and input queue limits. The
+  release, stale serials and mutation after release. Stall the first frame for
+  32 presses, verify that the first 16 drain in order, then check fresh input
+  and detection of a closed socket on the same connection. The
   libc filesystem suite checks that sealed buffers resist both changes of size.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real

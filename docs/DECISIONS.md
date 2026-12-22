@@ -382,6 +382,11 @@ one and mark the old one `Superseded by D-NNN`.
   plus an immediate compositor snapshot is simpler than retaining two shared
   slots for this fixed-size, event-driven first profile. The extra copy is
   bounded at 259168 bytes per commit. See ARCHITECTURE.md for the state machine.
+- **Input limit (2026-12-22, #455):** keep the first 16 pending events and
+  discard arrivals while the queue is full. A burst during a slow frame
+  can lose keystrokes, but it cannot destroy unsaved client state. This
+  keeps memory bounded without blocking other clients or changing the wire
+  protocol. Transport and protocol errors still disconnect the peer.
 - **Limits:** no public endpoint, client discovery or stable binary ABI. The
   renderer launches trusted in-tree clients after dropping credentials. They
   have no inherited device handles or framebuffer mappings after exec, but share

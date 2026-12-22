@@ -736,7 +736,8 @@ static void test_channel(void)
           "pointer coordinates bounded by client area");
     for (unsigned i = 0; i < 16; i++)
         ok &= !peer_press(&p, i, 0);
-    check(ok && peer_press(&p, 1, 1) < 0, "stalled client input queue has a hard limit");
+    check(ok && !peer_press(&p, 1, 1) && p.queued == 16,
+          "stalled client input queue stays bounded without disconnecting");
     other[0] = 0x654321;
     check(!peer_close(&p, 25) && !peer_closing(&p) && !p.queued &&
           !peer_activate(&p) && !peer_close(&p, 500) && p.close_by == 1025 &&
@@ -791,6 +792,51 @@ static void test_channel(void)
     }
 done:
     check(!close(pair[0]) && !close(pair[1]), "close private endpoints");
+}
+
+static void test_input_recovery(void)
+{
+    static uint32_t screen[640*480], pixels[2][CLIENT_W*CLIENT_H];
+    struct desktop d;
+    int pair[2];
+    if (desktop_init(&d, (struct plane){screen,640*480,640,480,640}, &default_session)) {
+        check(0, "input queue setup");
+        return;
+    }
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair)) {
+        check(0, "input queue socket pair");
+        desktop_destroy(&d);
+        return;
+    }
+    /* Stall on the initial CONFIGURE, before the first COMMIT. */
+    struct peer p = {.fd = pair[0], .pixels = {pixels[0], pixels[1]}};
+    struct message m;
+    int ok = !channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
+             !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+             m.op == CONFIGURE && m.serial == 1;
+    for (unsigned i = 0; i < 32; i++)
+        ok &= !peer_press(&p, i, 0);
+    check(ok && p.queued == 16 && p.serial == 1 && p.waiting,
+          "repeated overflow leaves the outstanding request alone");
+    ok = 1;
+    for (unsigned i = 0; i <= 16; i++) {
+        ok &= !channel_send(pair[1], (struct message){COMMIT,i+1,i%2,0}) &&
+              !peer_dispatch(&p, &d, 1);
+        if (i)
+            ok &= !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+                  m.op == RELEASE && m.serial == i;
+        if (i < 16)
+            ok &= !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+                  m.op == PRESS && m.serial == i+2 && m.x == i && !m.y;
+    }
+    check(ok && !p.queued && !p.waiting, "first 16 presses drain in order");
+    check(!peer_press(&p, 42, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
+          m.op == PRESS && m.serial == 18 && m.x == 42 && m.y == 1,
+          "same client receives fresh input after catching up");
+    check(!close(pair[1]) && peer_dispatch(&p, &d, 1) < 0,
+          "lost input client still reports a transport error");
+    check(!close(pair[0]), "close input queue endpoint");
+    desktop_destroy(&d);
 }
 
 static void test_resize(void)
@@ -1259,6 +1305,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--window"))
         return window_fixture();
     test_channel();
+    test_input_recovery();
     test_apps();
     test_grants();
     test_scanout();
