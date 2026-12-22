@@ -780,6 +780,31 @@ for name in ("tee-left", "tee-right"):
     if Path(name).read_bytes() != data:
         sys.exit(f"incomplete output: {name}")
 PY
+for target in "" no-such-dir/out /dev/full; do
+    check_status "tee stops after all outputs fail ($target)" 0 "$PYTHON" - "$BOX" "$target" <<'PY'
+import os
+import subprocess
+import sys
+
+reader, writer = os.pipe()
+os.close(reader)
+args = [sys.argv[1], "tee"]
+if sys.argv[2]:
+    args.append(sys.argv[2])
+with os.fdopen(writer, "wb") as pipe, open("/dev/zero", "rb") as source:
+    result = subprocess.run(args, stdin=source, stdout=pipe, timeout=2)
+if result.returncode != 1:
+    sys.exit(f"tee returned {result.returncode}")
+PY
+done
+tee_closed_status=0
+"$BOX" tee tee-closed <tee-expected >&- 2>tee-closed-err || tee_closed_status=$?
+if [ "$tee_closed_status" -eq 1 ] && grep -q 'standard output' tee-closed-err; then
+    pass
+else
+    fail "tee closed stdout: status $tee_closed_status or missing diagnostic"
+fi
+check_file_equal "tee copies once with stdout closed" tee-expected tee-closed
 if printf 'x\n' | "$BOX" tee /dev/full >/dev/null 2>tee-file-err; then
     tee_file_status=0
 else

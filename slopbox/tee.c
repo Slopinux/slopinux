@@ -46,6 +46,7 @@ int cmd_tee(int argc, char **argv)
     int result = 0;
     int stdout_failed = 0;
     int count = 0;
+    int live_files = 0;
     struct tee_output *outputs = NULL;
     char buffer[8192];
     const struct sigaction ignore_pipe = { .sa_handler = SIG_IGN };
@@ -76,6 +77,12 @@ int cmd_tee(int argc, char **argv)
         box_error("out of memory");
         return 1;
     }
+    /* If stdout is closed, open() may reuse descriptor 1 for a file. */
+    if (fcntl(1, F_GETFD) < 0) {
+        box_perror("standard output");
+        stdout_failed = 1;
+        result = 1;
+    }
     for (int i = first; i < argc; i++) {
         int flags = O_WRONLY | O_CREAT | O_CLOEXEC |
                     (append ? O_APPEND : O_TRUNC);
@@ -90,7 +97,8 @@ int cmd_tee(int argc, char **argv)
         outputs[count].name = argv[i];
         count++;
     }
-    for (;;) {
+    live_files = count;
+    while (!stdout_failed || live_files > 0) {
         ssize_t got = read(0, buffer, sizeof buffer);
 
         if (got < 0) {
@@ -116,6 +124,7 @@ int cmd_tee(int argc, char **argv)
 
                 (void)close(outputs[i].fd);
                 outputs[i].fd = -1;
+                live_files--;
                 errno = saved;
                 box_perror(outputs[i].name);
                 result = 1;

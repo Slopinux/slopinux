@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**Slopbox #346 follow-up (2026-12-22).** `tee` checks stdout before opening
+files and stops reading when the last output fails. All five new checks
+failed on `5306b6ba` (three timeouts, wrong status and duplicate data).
+After the fix, the Slopbox ELF audit and all 19 targeted `tee` checks passed.
+Full suites are left to CI.
+
 **Slopbox #346 review (2026-12-22).** After merging main at `c3479024`,
 seven new checks failed in each host suite. `xxd` now checks open descriptors
 via `fileno` before truncation, protects stdin and hard links, and rejects
