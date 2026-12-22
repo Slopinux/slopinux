@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "aging.h"
 #include "auth.h"
 #include "slopcrypto.h"
 
@@ -105,7 +106,7 @@ const char *auth_aging_at(const struct spwd *sp, long today, int *change)
 
 const char *auth_aging(const struct spwd *sp, int *change)
 {
-    time_t now = time(NULL);
+    time_t now = aging_time();
 
     return auth_aging_at(sp, now < 0 ? -1 : (long)(now / 86400), change);
 }
