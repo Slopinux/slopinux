@@ -3,7 +3,7 @@
 
 OUT/packages/NAME/{package.toml,payload/} is a prepared tree for `spam package`:
   slopcc-bootstrap  the four tools of stage 2, the starting package
-  slopcc            the four tools, libsloplibc.a, start.o and sloplibc's headers
+  slopcc            the four tools and cc, libsloplibc.a, start.o and sloplibc's headers
   slophello         the slopcc build's slophello
 OUT/recipes/NAME/{package.toml,build.sh,sources/} is a recipe for `spam build`, for the
 last two; run-test-slopcc-package builds both inside Slopinux and requires the content of
@@ -31,7 +31,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 RECIPES = ROOT / "spam" / "recipes"
-TOOLS = ("slopcc", "slopas", "slopld", "sloparc")
+TOOLS = ("slopcc", "slopas", "slopld", "sloparc")   # of the starting package
+PROGRAMS = (*TOOLS, "cc")                           # of the slopcc package
 INCLUDE = "sloplibc/include/"
 
 
@@ -123,7 +124,7 @@ def expected_files(sources):
     for tool in TOOLS:
         add(f"packages/slopcc-bootstrap/payload/bin/{tool}", 0o755)
     add("packages/slopcc/package.toml")
-    for tool in TOOLS:
+    for tool in PROGRAMS:
         add(f"packages/slopcc/payload/bin/{tool}", 0o755)
     add("packages/slopcc/payload/lib/libsloplibc.a")
     add("packages/slopcc/payload/lib/start.o")
@@ -256,7 +257,7 @@ def main():
     parser.add_argument("--stage2", type=Path, help="the stage-2 tree")
     parser.add_argument("--slophello", type=Path, help="slophello of the slopcc build")
     parser.add_argument("--sources", help="the sources and headers of stage 2")
-    for name in ("sloplibc", *TOOLS):
+    for name in ("sloplibc", *PROGRAMS):
         parser.add_argument(f"--{name}",
                             help="its objects below obj/, in link order")
     args = parser.parse_args()
@@ -274,7 +275,7 @@ def main():
         return
     required = [("--stage2", args.stage2), ("--slophello", args.slophello),
                 ("--sources", args.sources), ("--sloplibc", args.sloplibc),
-                *((f"--{name}", getattr(args, name)) for name in TOOLS)]
+                *((f"--{name}", getattr(args, name)) for name in PROGRAMS)]
     missing = [name for name, value in required if value is None]
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
@@ -288,9 +289,10 @@ def main():
     sources = {name: (ROOT / name).read_bytes() for name in args.sources.split()}
     headers = {name.removeprefix("sloplibc/"): content for name, content in sources.items()
                if name.startswith(INCLUDE)}
-    tools = {f"bin/{tool}": (args.stage2 / "bin" / tool).read_bytes() for tool in TOOLS}
+    programs = {f"bin/{tool}": (args.stage2 / "bin" / tool).read_bytes() for tool in PROGRAMS}
+    tools = {f"bin/{tool}": programs[f"bin/{tool}"] for tool in TOOLS}
     objects = {"SLOPLIBC": [o.removesuffix(".o") for o in args.sloplibc.split()]}
-    for tool in TOOLS:
+    for tool in PROGRAMS:
         objects[tool.upper()] = [o.removeprefix("slopcc/").removesuffix(".o")
                                  for o in getattr(args, tool).split()]
 
@@ -299,7 +301,7 @@ def main():
     toml = recipe(out, "slopcc", {"LICENSE": license_text, **sources}, objects)
     library = {"lib/libsloplibc.a": args.stage2 / "lib/libsloplibc.a",
                "lib/start.o": args.stage2 / "obj/sloplibc/arch/x86_64/start.o"}
-    package(out, "slopcc", toml, tools,
+    package(out, "slopcc", toml, programs,
             {**headers, **{name: path.read_bytes() for name, path in library.items()}})
     toml = recipe(out, "slophello", {
         "LICENSE": license_text,

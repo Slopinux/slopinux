@@ -555,9 +555,9 @@ the file of the component it tests.
     build dependencies (60 checks) it took 15 s under TCG on the Mac (2026-12-12),
     4 x 15 = 60, unchanged (the 30-check part 3 version took 13-14 s). No x86_64 TCG
     measurement yet.
-  - 390 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 96 s under TCG on the Mac
-    (2026-12-20, 49 checks, another container busy), 4 x 96 = 384 → 390. The 42-check
-    version took 73-88 s (360 s). 15 s under KVM in CI. No x86_64 TCG measurement yet.
+  - 420 s `run-test-slopcc-package` (Stage 8 #14n, D-219): 98 s under TCG on the Mac
+    (2026-12-22, 57 checks since slopcc-001), 4 x 98 = 392 → 420. The 49-check version
+    took 96 s (390 s), the 42-check one 73-88 s (360 s). 15 s under KVM in CI. No x86_64 TCG measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.

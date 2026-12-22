@@ -33,7 +33,7 @@ TREE = WORK / "case"
 MAKEBUILD = WORK / "make-build"
 PACKAGES = MAKEBUILD / "slopcc-packages"
 SOURCES = "sloplibc/include/stdio.h sloplibc/include/sys/types.h"
-TOOLS = ("slopcc", "slopas", "slopld", "sloparc")
+TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 
 failures = []
 checks = 0
@@ -76,6 +76,7 @@ def make_good_tree():
         "--slopas", "slopas/main.o",
         "--slopld", "slopld/main.o",
         "--sloparc", "sloparc/main.o",
+        "--cc", "slopcc/ccmain.o",
     ])
     if rc != 0:
         raise SystemExit("slopcc-packages-test: FAIL: the generator failed:\n" + out)

@@ -111,9 +111,9 @@ def relink(tool, target):
     return old
 
 
-# A byte changed in one file of each kind: the four tools, the archive, start.o, objects
+# A byte changed in one file of each kind: the four tools and cc, the archive, start.o, objects
 # and assembly of the tools and of sloplibc.
-CHANGED = {"tool-" + t: "bin/" + t for t in TOOLS}
+CHANGED = {"tool-" + t: "bin/" + t for t in (*TOOLS, "cc")}
 CHANGED.update({"archive": "lib/libsloplibc.a",
                 "start-object": "obj/sloplibc/arch/x86_64/start.o",
                 "object": "obj/slopcc/lex.o", "assembly": "obj/slopcc/ofold.s",
