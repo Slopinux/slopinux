@@ -62,8 +62,23 @@ pub fn unescape(field: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Parses one line: `ID PARENT MAJ:MIN ROOT POINT OPTIONS [OPTIONAL...] - TYPE SOURCE SUPER`.
-pub fn parse_line(line: &str) -> Option<Mount> {
+enum Entry {
+    Path(Mount),
+    Namespace(u64),
+}
+
+// nsfs reports a namespace handle such as net:[4026532861] instead of a path.
+fn namespace_root(root: &str) -> bool {
+    let Some((kind, number)) = root.strip_suffix(']').and_then(|s| s.split_once(":[")) else {
+        return false;
+    };
+    matches!(kind, "net" | "mnt" | "uts" | "ipc" | "pid" | "user" | "cgroup" | "time")
+        && matches!(number.as_bytes().first(), Some(b'1'..=b'9'))
+        && number.parse::<u32>().is_ok()
+}
+
+/// Parses `ID PARENT MAJ:MIN ROOT POINT OPTIONS [OPTIONAL...] - TYPE SOURCE SUPER`.
+fn parse_entry(line: &str) -> Option<Entry> {
     if line.len() > MAX_FIELD * 8 {
         return None;
     }
@@ -75,14 +90,28 @@ pub fn parse_line(line: &str) -> Option<Mount> {
     fields[1].parse::<u64>().ok()?;
     let (major, minor) = fields[2].split_once(':')?;
     let dev = (major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?);
-    let root = unescape(fields[3])?;
     let point = unescape(fields[4])?;
     let separator = fields[6..].iter().position(|f| *f == "-")? + 6;
     let fstype = *fields.get(separator + 1)?;
     if fstype.is_empty() || fields.len() < separator + 4 {
         return None;
     }
-    Some(Mount { id, dev, root, point, fstype: String::from(fstype) })
+    if fstype == "nsfs" && fields[3].len() <= MAX_FIELD && namespace_root(fields[3]) {
+        if fields.len() != separator + 4 || fields[5..].contains(&"") {
+            return None;
+        }
+        return Some(Entry::Namespace(id));
+    }
+    let root = unescape(fields[3])?;
+    Some(Entry::Path(Mount { id, dev, root, point, fstype: String::from(fstype) }))
+}
+
+/// Only path-backed entries can be used for directory overlap checks.
+pub fn parse_line(line: &str) -> Option<Mount> {
+    match parse_entry(line)? {
+        Entry::Path(mount) => Some(mount),
+        Entry::Namespace(_) => None,
+    }
 }
 
 /// Finds the mount with `id`; None when absent or when a line is malformed (the
@@ -93,12 +122,15 @@ pub fn find(text: &str, id: u64) -> Option<Mount> {
     }
     let mut found = None;
     for line in text.lines() {
-        let mount = parse_line(line)?;
-        if mount.id == id {
-            if found.is_some() {
-                return None;
+        match parse_entry(line)? {
+            Entry::Namespace(ns_id) if ns_id == id => return None,
+            Entry::Path(mount) if mount.id == id => {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(mount);
             }
-            found = Some(mount);
+            _ => {}
         }
     }
     found

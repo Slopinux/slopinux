@@ -769,7 +769,10 @@ directory's path inside its filesystem (its mount's root from `/proc/self/mounti
 found by the mount id in fdinfo, plus its path below the mount point) is compared on
 the same device, which also catches a bind mount of a subdirectory. A directory on
 overlayfs is refused (`overlap` EOPNOTSUPP); malformed, oversized or ambiguous
-mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL). The output
+mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL).
+An unrelated `nsfs` mount may have a namespace handle such as `net:[4026532861]`
+as its root. A lookup for that mount ID still fails because the handle gives
+no directory path. The output
 descriptor must be a regular file or a pipe open with `O_WRONLY` or `O_RDWR` (not
 access mode 3), not an `O_PATH` descriptor. The
 caller must not ignore SIGCHLD (`Unverifiable`).

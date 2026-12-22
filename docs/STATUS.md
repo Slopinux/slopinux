@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM #459 (2026-12-22, GPT-6.3 Astra).** The D-112 overlap check recognizes
+unrelated `nsfs` namespace handles while requiring a path for the requested ID.
+The isolated `mountinfo` table from `spam-sandbox-test` had 3 failures against
+439f6645 and passed all 55 checks after the fix. Targeted Clippy and
+`make -j1 decisions-check` passed. Full sandbox and guest coverage awaits CI.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`
