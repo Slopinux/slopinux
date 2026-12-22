@@ -7066,7 +7066,12 @@ HTTP and TLS), local `paired_recipes` integration, `run-test-spam-repo`
 servers even after connection or certificate failure. Metadata keeps
 170.b. Output requires `O_TMPFILE` and `/proc/self/fd` for exclusive
 publication after sync. Baseline: both mirror cases failed and SIGXFSZ
-left 210 of 420 bytes at the final name. Focused recheck pending.
+left 210 of 420 bytes at the final name. After merging #432 at `384d621d`,
+focused non-root `paired_recipes` and `https_dependencies` (56 checks)
+passed, including a timestamp reset with no mirror request, both archive
+fallbacks and a successful retry after interruption. Targeted ELF audits,
+`decisions-check` and `git diff --check` passed. Final SPAM rebuild used
+opt-level 0 for speed. Full suites and QEMU left to CI by owner request.
 
 **SPAM review #432 (2026-12-22).** Two targets signers exercise six
 refusals for changed recipe references on targets renewal, root renewal
@@ -7079,7 +7084,6 @@ the local 12-second cap (exit 124); full verification remains with CI.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #433 recipe mirrors and atomic output |
 
 
 ## Components

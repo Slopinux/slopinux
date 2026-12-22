@@ -1416,10 +1416,14 @@ def https_dependencies(repo):
             st = fresh("recipe-mirror") / "state"
             run(st, "repo", "add", paired.name, primary.url, "--root-sha256", paired.digest, "--mirror", mirror.url)
             primary.clear()
-            primary.rule("/repository.json", "close")
+            primary.rule("/repository.json", "reset", 0)
             run(st, "update", status=1)
             check("/repository.json" in primary.paths() and not mirror.paths(),
                   "recipe: timestamp still stops at an unresponsive primary (170.b)")
+            # A failed update marks the repository unavailable. Restore
+            # a verified snapshot before testing the archive path.
+            primary.clear()
+            run(st, "update")
         finally:
             primary.stop()
         (fetched / signed.name).unlink()
