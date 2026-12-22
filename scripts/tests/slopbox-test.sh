@@ -226,6 +226,15 @@ mkdir -p rm-tree/sub
 printf 'x' >rm-tree/sub/file
 check_status "rm -r" 0 "$BOX" rm -r rm-tree
 check_missing "rm -r result" rm-tree
+mkdir rm-protected
+touch rm-protected/marker
+ln -s rm-protected rm-link
+check_status "rm refuses directory symlink with slash" 1 "$BOX" rm -r rm-link/
+check_exists "rm preserves symlink target contents" rm-protected/marker
+mkdir rm-nested
+ln -s ../rm-protected rm-nested/link
+check_status "rm unlinks nested symlink" 0 "$BOX" rm -r rm-nested
+check_exists "rm never descends through nested symlink" rm-protected/marker
 check_status "removal guard unit test" 0 "$BUILD/bin/slopbox-guard-test"
 mkdir -p rm-guard/sub
 printf 'x' >rm-guard/sub/file
@@ -237,6 +246,45 @@ printf 'copy me\n' >cp-source
 check_status "cp" 0 "$BOX" cp cp-source cp-dest
 printf 'copy me\n' >cp-expected
 check_file_equal "cp content" cp-expected cp-dest
+ln -s cp-dest cp-existing-link
+check_status "cp follows existing target" 0 "$BOX" cp cp-source cp-existing-link
+check_status "cp keeps existing link" 0 test -L cp-existing-link
+ln -s cp-absent cp-dangling
+check_status "cp refuses dangling link" 1 "$BOX" cp -p cp-source cp-dangling
+check_missing "cp leaves dangling target absent" cp-absent
+check_status "cp failed write publishes no partial file and keeps existing inode" 0 \
+    "$PYTHON" - "$BOX" <<'PY'
+import os
+import resource
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+Path("cp-large").write_bytes(b"x" * 8192)
+existing = Path("cp-existing")
+existing.write_bytes(b"old")
+os.link(existing, "cp-existing-alias")
+def limit_copy():
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+for target in (existing, Path("cp-new")):
+    result = subprocess.run([sys.argv[1], "cp", "-p", "cp-large", target],
+                            preexec_fn=limit_copy, capture_output=True)
+    if result.returncode != 1 or b"File too large" not in result.stderr:
+        sys.exit(f"expected a failed write: {result!r}")
+    if target == existing:
+        if not existing.samefile("cp-existing-alias"):
+            sys.exit("existing destination replaced")
+    elif os.path.lexists(target):
+        sys.exit("partial file left at new destination")
+PY
+cp cp-source cp-special
+chmod 6755 cp-special
+check_status "cp -p special source" 0 "$BOX" cp -p cp-special cp-ordinary
+check_status "cp never grants setuid" 1 test -u cp-ordinary
+check_status "cp never grants setgid" 1 test -g cp-ordinary
 mkdir cp-dir
 check_status "cp into dir" 0 "$BOX" cp cp-source cp-dir
 check_file_equal "cp into dir content" cp-expected cp-dir/cp-source

@@ -1,5 +1,30 @@
 # sloplog decisions
 
+## D-223 — Separate trusted and untrusted journal retention rings
+
+**Date:** 2026-12-20 (#115). **Owner policy:** trusted records use their own
+ring, untrusted traffic uses its own; default split `keep_files/2`, with at
+least one trusted file. Total storage remains `max_file_size * keep_files`.
+
+- `journal.log*` remains the trusted ring (root-managed services and login/auth
+  records). `/dev/log` and explicit non-root unit records live under
+  `untrusted/journal.log*`. Each ring rotates independently. Queries merge
+  both by sequence number; old pre-split trusted files are trimmed at startup.
+- Untrusted storage is additionally charged against a per-uid byte token bucket
+  (64 KiB/s, 128 KiB burst) so message-count limits cannot exhaust a ring with
+  oversized datagrams while allowing ordinary log volume. Applied before write;
+  over-budget records are counted and dropped without disturbing trusted data.
+- Drop counters keep their old order and append `trusted_drops`,
+  `untrusted_drops`, `byte_drops`. A failed write stays counted in the
+  existing `disk_drops` and also names its ring. Root-only ingest records
+  without a non-root identity stay in the trusted ring.
+- A restart recovers the higher sequence from either ring, preserving global
+  order across the split.
+- **Validation:** `sloplog-test` and `sloplog-test-ubsan` cover split rotation,
+  trusted marker survival under untrusted floods, byte quotas, merged ordering
+  and restart sequence recovery. QEMU `run-test-slopinit` checks isolated
+  private files and survival of managed `hello` output.
+
 Decisions that apply only to sloplog. Numbers are shared with every other
 decision file; the rules and the index of all decisions are in
 [docs/DECISIONS.md](../DECISIONS.md).

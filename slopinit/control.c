@@ -209,6 +209,9 @@ static void carry_runtime(struct service *dst, const struct service *src)
     dst->manual_stop = src->manual_stop;
     dst->stop_failed = src->stop_failed;
     dst->notify_fd = src->notify_fd;
+    dst->notify_peer = src->notify_peer;
+    dst->notify_used = src->notify_used;
+    memcpy(dst->notify_message, src->notify_message, src->notify_used);
     dst->start_time_ms = src->start_time_ms;
     dst->restart_at_ms = src->restart_at_ms;
     dst->restart_attempts = src->restart_attempts;

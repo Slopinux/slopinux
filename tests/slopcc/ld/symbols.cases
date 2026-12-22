@@ -316,6 +316,44 @@ LOAD b.o
  .bss           0x0000000000402000        0x0 a.o
  .bss           0x0000000000402000        0x0 b.o
 
+### wrap-overlap
+=== a.s
+	.text
+	.globl _start,foo,__wrap___real_foo
+_start:	call __real_foo
+	mov $60,%eax
+	syscall
+foo:	mov $1,%edi
+	ret
+__wrap___real_foo:
+	mov $2,%edi
+	ret
+--- slopld --wrap=foo --wrap=__real_foo -o out a.o
+--- run
+--- brief
+>>>
+status 0
+exit 2
+
+### wrap-overlap-reversed
+=== a.s
+	.text
+	.globl _start,foo,__wrap___real_foo
+_start:	call __real_foo
+	mov $60,%eax
+	syscall
+foo:	mov $1,%edi
+	ret
+__wrap___real_foo:
+	mov $2,%edi
+	ret
+--- slopld --wrap=__real_foo --wrap=foo -o out a.o
+--- run
+--- brief
+>>>
+status 0
+exit 2
+
 ### wrap-two-forms
 # The two spellings of --wrap and the -Map FILE form; a wrapped symbol nobody uses.
 === a.s
