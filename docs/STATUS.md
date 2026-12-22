@@ -1,6 +1,14 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Login wipe review (#371, D-082).** The binary check now requires wipes
+in both `login_verify` and `main`. Removing the verifier wipe passed the
+old test and failed the new one in both builds. With it restored, the
+auth suite and `make run-tests` passed (51 console checks per build).
+Local `make check` hit the 510 s `userdb-fuzz` debug timeout, also seen
+in isolation. All three builds passed 10,000 cases each on the serial
+run before a server restart interrupted the remaining checks; check CI.
 
 **Login policy (2026-12-19, D-216).** The console now uses
 `slopuser/login-policy.c` for trusted account verification, password
