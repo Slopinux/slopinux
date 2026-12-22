@@ -5,7 +5,8 @@ Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 **#465 test fixes (2026-12-22, Claude Opus 5.6).** slopas lacked `int`, which the
 sandbox probe of #437 uses, so `slopas-diff` and `slopcc-codegen-sources` failed. It now
 encodes `int $N` as GNU as does, including the one-byte `int $3`; both suites and
-`slopas-test` pass. `run-test-gfx` failed in CI: a second mouse click overflowed QEMU's
+`slopas-test` pass. The new operand class also needed a case in the `slopas-fuzz`
+generator (found by `stage2-slopas-fuzz` in CI). `run-test-gfx` failed in CI: a second mouse click overflowed QEMU's
 PS/2 queue on a busy guest, and the script barrier required its own line. The test now
 waits for the first click and accepts a barrier after a prompt. Its limit is 300 s
 (owner decision): the full run took 112 s and 141 s on a loaded KVM host. TCG was

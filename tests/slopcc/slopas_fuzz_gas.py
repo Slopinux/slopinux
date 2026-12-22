@@ -213,8 +213,8 @@ class Gen:
             return "%cl"
         if cls == "ax":
             return "%ax"
-        if cls == "1":
-            return "$1"
+        if cls in ("1", "3"):
+            return "$" + cls
         if cls in ("i", "i8s", "i8", "u8", "i64"):
             return self.imm(size or "l", cls)
         if cls == "x":
