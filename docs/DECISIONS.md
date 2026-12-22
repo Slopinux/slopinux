@@ -217,6 +217,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
 | D-220 | Assembly macro separation across empty arguments | [slopcc](slopcc/DECISIONS.md) |
+| D-221 | Preserve aggregate values across operand evaluation | [slopcc](slopcc/DECISIONS.md) |
 | D-222 | Password renewal before shell access | [slopuser](slopuser/DECISIONS.md) |
 | D-223 | Separate trusted and untrusted journal retention rings | [sloplog](sloplog/DECISIONS.md) |
 | D-224 | Symlink-safe cp targets and descriptor-anchored rm recursion | [slopbox](slopbox/DECISIONS.md) |
