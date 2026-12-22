@@ -7078,6 +7078,32 @@ and `run-test-spam-core` (218), Clippy for spam-library, spam-unit and
 spam-build-selftest, `decisions-check`. Production publication of recipe
 archives and catalog integration remain separate.
 
+**SPAM review #433 (2026-12-22).** Recipe downloads try all configured
+servers even after connection or certificate failure. Metadata keeps
+170.b. Output requires `O_TMPFILE` and `/proc/self/fd` for exclusive
+publication after sync. Baseline: both mirror cases failed and SIGXFSZ
+left 210 of 420 bytes at the final name. After merging #432 at `384d621d`,
+focused non-root `paired_recipes` and `https_dependencies` (56 checks)
+passed, including a timestamp reset with no mirror request, both archive
+fallbacks and a successful retry after interruption. Targeted ELF audits,
+`decisions-check` and `git diff --check` passed. Final SPAM rebuild used
+opt-level 0 for speed. Full suites and QEMU left to CI by owner request.
+
+**SPAM review #432 (2026-12-22).** Two targets signers exercise six
+refusals for changed recipe references on targets renewal, root renewal
+and unpublish. Corrected releases commit. Local PASS: focused runner
+(`recipe_cases` and `pending_recipes`, 129 checks twice), ELF audit,
+`clippy-spam-unit`, `decisions-check`. The standard `spam-unit-run` hit
+the local 12-second cap (exit 124); full verification remains with CI.
+
+**SPAM review #434 (2026-12-22).** Merged #433 at `8e0252f0`, keeping
+exclusive publication through `publish_private`. The new HTTP-only named
+build test without `--ca` detected one connection to the second port when
+the `named` guard was disabled. With the guard restored, all 14 focused
+checks passed, including same-origin package contents. Both targeted ELF
+audits (Rust opt-level 0) and `decisions-check` passed. Full suites and
+QEMU left to CI by owner request.
+
 ## In progress
 
 | Agent / model | Since | Task |

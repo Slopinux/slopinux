@@ -1316,10 +1316,14 @@ errors. Every document has:
   as repository `info`, regardless of installed packages. A missing recipe
   fails without trying older versions or lower-priority repositories.
   Update the repository state first with `spam update` if necessary.
-  The repository's mirrors, CA and download settings apply. SPAM checks
+  Like package downloads, recipe downloads try mirrors in order even if
+  the primary is unreachable or its certificate is refused. The repository's
+  CA, redirect restrictions and download settings apply. SPAM checks
   the signed length, SHA-256, publisher signature, local source digests
   and manifest identity before creating `<sha256>.slrecipe` (0600) in an
-  existing directory (default `.`). Existing files are never replaced.
+  existing directory (default `.`). SPAM syncs an unnamed temporary file
+  before linking it there. This requires `O_TMPFILE` support on the output
+  filesystem and `/proc/self/fd`. Existing files are never replaced.
   JSON reports `path`, `repository`, `recipe` and `warnings`. This command
   does not extract files, contact upstream source servers, run scripts or
   install a package.

@@ -317,6 +317,15 @@ script = "./build.sh"
     saved.symlink_to(binary)
     assert p.cerr(state, *fetch)["code"] == "exists" and saved.is_symlink()
     saved.unlink()
+    # Kernel checkpoint: allow exactly half the archive, then kill the
+    # real client on its next write. No timing dependence or test hook.
+    def interrupt_save():
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        limit = archive.stat().st_size // 2
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    p.c["invoke"]([*fetch, "--root", state], status=-signal.SIGXFSZ, add_root=False, setup=interrupt_save)
+    assert not list(out.iterdir())
     result = p.cval(state, *fetch)
     assert result["recipe"] == ref and result["repository"] == "main" and result["path"] == str(saved)
     assert saved.read_bytes() == archive.read_bytes() and saved.stat().st_mode & 0o777 == 0o600

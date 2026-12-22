@@ -11,7 +11,7 @@ int open(const char *path, int flags, ...)
     long ret;
 
     /* The mode argument exists only when the call can create a file. */
-    if (flags & O_CREAT) {
+    if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list ap;
 
         va_start(ap, flags);
