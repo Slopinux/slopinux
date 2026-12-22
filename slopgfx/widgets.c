@@ -7,10 +7,10 @@ void ui_focus_ring(struct gfx_surface *s, const struct ui_button *b)
         b->x >= s->width || b->width > s->width-b->x ||
         b->y >= s->height || b->height > s->height-b->y)
         return;
-    gfx_fill_rect(s, b->x, b->y, b->width, 2, 0xffffff);
-    gfx_fill_rect(s, b->x, b->y+b->height-2, b->width, 2, 0xffffff);
-    gfx_fill_rect(s, b->x, b->y, 2, b->height, 0xffffff);
-    gfx_fill_rect(s, b->x+b->width-2, b->y, 2, b->height, 0xffffff);
+    gfx_fill_rect(s, b->x, b->y, b->width, 2, b->foreground);
+    gfx_fill_rect(s, b->x, b->y+b->height-2, b->width, 2, b->foreground);
+    gfx_fill_rect(s, b->x, b->y, 2, b->height, b->foreground);
+    gfx_fill_rect(s, b->x+b->width-2, b->y, 2, b->height, b->foreground);
 }
 
 int ui_hit(const struct ui_button *b, unsigned x, unsigned y)
