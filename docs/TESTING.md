@@ -47,11 +47,15 @@ never end up in a runtime image, and the ELF audit enforces that.
 ## Running tests
 
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
-  binaries and checks the partition table. `make run-test-stage10` is a
+  binaries and checks the partition table, staged file modes under different
+  source and builder umasks, and Slopbox links against the Stage 6 list.
+  `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots
   OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels
   an install, installs to a blank disk and compares every byte with the
-  generated image. Three disk-only boots check resuming provisioning after
+  generated image. QMP measures reads on the target alone from the confirmation
+  prompt to guest poweroff, excluding the initial blank scan. At least 321 MiB
+  must reach virtio. Three disk-only boots check resuming provisioning after
   mismatched passwords, both logins and a persistent marker. `TIMEOUT`
   bounds each boot (default 180 s).
 

@@ -1,6 +1,18 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Stage 10 review #450 (2026-12-22).** Merged `main` c3479024. D-228
+now checks guest block-cache invalidation before read-back. The firmware
+test measures virtio reads after confirmation via QMP. A simulated QMP
+exchange rejected zero and one-byte-short reads and accepted 321 MiB.
+The layout regression reproduced 0700 and 0775 `/init` modes before
+the fix. All four source/builder mask pairs and Stage 6 link parity passed
+afterwards, as did both ELF audits (7/7) and `decisions-check`. #346 is
+open; whichever PR merges second must keep the command sets in sync.
+Next: rerun `run-test-stage10` on the revised installer; no media builds,
+firmware boots or full suites in this review. Earlier boot results below
+apply to the original revision.
 
 **Stage 10 UEFI installation (D-228, `stage10/boot-install`, 2026-12-21).**
 `make image` produces a 321 MiB disk with a FAT32 ESP and a 256 MiB ext4
@@ -7659,7 +7671,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #450 installer verification, image modes and command parity |
 
 
 ## Components

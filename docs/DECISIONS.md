@@ -240,8 +240,10 @@ one and mark the old one `Superseded by D-NNN`.
   editor, optical driver or filesystem formatter in userspace.
 - **Safety:** the installer runs as PID 1 to mount devtmpfs and write the raw
   device. It holds an exclusive descriptor, accepts only the fixed geometry,
-  checks every byte for zero, requires an exact console confirmation, syncs
-  and compares the written image. An interrupted write may require a new
+  checks every byte for zero, requires an exact console confirmation, syncs,
+  invalidates the guest block cache with checked `BLKFLSBUF`, then reads
+  back and compares the written image. This verifies the virtio view;
+  host and device caches can still serve reads. An interrupted write may require a new
   blank disk. Never attach a host device. Use trusted media and a private
   console: whoever completes first boot sets the passwords. Root starts
   locked; the first-boot process uses slopuser and passwd, then replaces
