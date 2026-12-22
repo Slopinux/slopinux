@@ -56,7 +56,7 @@ decision file; the rules and the index of all decisions are in
   files only; `rm -r` implements recursion; `chown` accepts numeric IDs; `id`/`whoami`
   do not read a user database until Stage 6.
 - **Why:** a multi-call binary keeps the image small, gives every command identical
-  diagnostics and exit-code handling, and is what Slopsh invokes. The
+  diagnostics and exit-code handling, and is what slopsh invokes. The
   command split lets each command be tested and reviewed independently.
 - **Consequences:** symlinks are part of the image contract and must be reproducible;
   dispatch by `argv[0]` has no PATH search. Unsupported options fail with status 2
@@ -94,7 +94,7 @@ decision file; the rules and the index of all decisions are in
 - **sloplibc additions:** `statfs`, `fstatfs`, `klogctl` and the `sys/statfs.h` /
   `sys/klog.h` headers, with the x86_64 layouts checked by static assertions.
 - **Why:** these are the smallest useful implementations for the booted system and
-  Slopsh's first scripts; the omitted features need components that arrive later
+  slopsh's first scripts; the omitted features need components that arrive later
   (a regex engine, users, fstab/disk management).
 - **Evidence:** `make check` (191 `slopbox-test` checks plus the guard unit test,
   `libc-test` host and UBSan runs), `make analyze` (86 sources) and the QEMU

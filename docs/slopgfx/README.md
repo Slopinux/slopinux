@@ -50,7 +50,7 @@ slopgfx desktop                  # two independent counters
 slopgfx desktop counter palette  # colour picker in front, counter behind
 slopgfx desktop palette          # one centred colour picker
 slopgfx desktop bars             # windowed slopgfx demo
-slopgfx desktop terminal         # Slopsh in a centred PTY window
+slopgfx desktop terminal         # slopsh in a centred PTY window
 slopgfx desktop --kms counter terminal
 ```
 
@@ -104,7 +104,7 @@ separate PTYs. Use left Alt-Tab to switch between them.
   Typing returns to live output. Desktop shortcuts remain reserved.
 - Printable ASCII, wrapping, tab stops, line and screen erase, cursor
   movement, visibility and 16 colours. This is a subset of ANSI terminal
-  behaviour for Slopsh, not a full xterm. No Unicode, clipboard or mouse
+  behaviour for slopsh, not a full xterm. No Unicode, clipboard or mouse
   reporting. Unrecognised non-ASCII bytes appear as `?`.
 
 ## Application compatibility
@@ -114,7 +114,7 @@ separate PTYs. Use left Alt-Tab to switch between them.
 | Counter | Native, resize and close | Click, Enter | Inspect, wait, increment |
 | Palette | Native, resize and close | Swatch, Enter | None |
 | Bars | `slopgfx demo` source port; 320×180 aspect-fit, resize and close | Click a column to set its original colour first, Enter rotates | None |
-| Terminal | Native Slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
+| Terminal | Native slopsh PTY, asynchronous output, resize and close | Focused keyboard and local scrollback | None |
 | Linux libwayland-client fixture (host lab only) | One 356×182 xdg toplevel, XRGB8888 shm, release, frame, destroy | Pointer enter and left button pair | None |
 | Linux XCB fixture (host lab only) | One 356×182 TrueColor window, map, expose, partial PutImage, WM_DELETE_WINDOW, destroy | Button 1 press and release | None |
 | Linux companion (host lab only) | Local full snapshot then bounded changes, unchanged frames suppressed | Window-local test click | None |
@@ -163,7 +163,7 @@ Linux toolkit binaries inside the guest.
 ## Script a Counter
 
 Run these examples separately at the serial prompt. The quoted argument is
-a Slopsh command. The first example increments the rear window without
+a slopsh command. The first example increments the rear window without
 changing focus; the second prints the front window's controls.
 
 ```sh
@@ -300,7 +300,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   scaled green text screenshot with checked glyph pixels, `mode text` after each hold,
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
-  pause, language changes, single and mixed sessions, Slopsh actions,
+  pause, language changes, single and mixed sessions, slopsh actions,
   revocation, Bars, PTY interaction, both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff (139 checks).
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

@@ -195,7 +195,7 @@ decisions in `DECISIONS.md`), named after its top-level source directory.
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every decision number |
 | `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam, slopfetch, slopcc) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
-| `docs/slopsh/README.md` | Slopsh language reference and per-phase implementation reports |
+| `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
 | `docs/slopfetch/README.md` | slopfetch user reference: flags, fields, sources, limits and the published package |
 | `docs/slopcc/README.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |

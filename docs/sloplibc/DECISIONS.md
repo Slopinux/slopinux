@@ -452,7 +452,7 @@ D-162 adds stream synchronization and child handling at process copy.
     `arg`, `after`, `requires` and `description` may repeat (`description` last wins),
     every other key may appear once and a duplicate is an error at its line. The
     `sloplog.conf` reader in #7 records the same policy for its keys.
-  - Slopsh's per-user `.slopsh.conf` parser is not migrated: it accepts inline `#`
+  - slopsh's per-user `.slopsh.conf` parser is not migrated: it accepts inline `#`
     comments and only `on`/`off`, so forcing it through this grammar would silently
     change accepted user configuration. It is a candidate for the Stage 7 cleanup.
 - **Why:** one small grammar and one bounded reader remove a duplicated attack surface
@@ -579,7 +579,7 @@ D-162 adds stream synchronization and child handling at process copy.
     - slopinit's `user`/`group` resolution: "user 'x' does not exist" versus "user 'x' cannot be resolved: REASON".
     - `login`: journal reason "unknown user"/"missing shadow entry" versus "identity database error: FILE: REASON". The console message, the dummy PBKDF2 work and the 2 s delay are identical.
     - `passwd`: "the user x does not exist", "the account for uid N does not exist", or "cannot look up ...: REASON".
-  - Slopbox `id`/`whoami` never used `errno`; they print the number when no name is found and are unchanged. `slopuser` does not use the lookups.
+  - slopbox `id`/`whoami` never used `errno`; they print the number when no name is found and are unchanged. `slopuser` does not use the lookups.
 - **Why:** portable code and the POSIX contract work unchanged, and a missing database file (`ENOENT`) can no longer be mistaken for a missing account.
 - **Evidence:**
   - 2026-12-05, on the PR #90 branch (emulated setup of D-070): the libc suite checks `errno == 0` and an unchanged preset `EBADF` after a not-found lookup in all five functions, `ENOENT` for missing passwd, group and shadow files, and the 1 MiB file without entries; the unfixed library failed these 10 checks in every variant. `slopinit-test` (2 new checks) and `passwd-test` (2 new checks) failed before the caller changes and passed after them.
@@ -603,7 +603,7 @@ D-162 adds stream synchronization and child handling at process copy.
   - `slop_userdb_require_trusted(owner)` lets the unprivileged test builds exercise the check on scratch files they own: `passwd-test` and `slopuser-test` pass their own uid. The production `passwd`, `slopuser`, `login` and slopinit pass 0.
   - With effective uid 0 the call refuses any other owner (`EPERM`) and root stays the owner, so a relaxed check can never apply in a privileged process, whatever binary it is. Trusted mode cannot be turned off.
   - Trusted callers (effective uid 0): slopinit's unit resolution and `initgroups`, `login`, setuid `passwd`, `slopuser` (including `check`), any root shell command.
-  - Unchecked callers (unprivileged, informational): Slopbox `id`/`whoami` run by a user, and the host unit tests that do not opt in.
+  - Unchecked callers (unprivileged, informational): slopbox `id`/`whoami` run by a user, and the host unit tests that do not opt in.
 - **Why:** keying the check to the effective uid makes the safe path the default for every privileged program, including future ones and library code, with nothing to forget. The switch only exists so unprivileged test builds can run the same code.
 - **No image ships an accessible shadow file (asked for in the PR #90 review, 2026-12-06).** Refusing a group- or world-accessible `/etc/shadow` locks every login, so every shadow file the project produces was traced:
   - Sources: only `config/slop/login-overlay/etc/shadow` and `config/slop/stage6-overlay/etc/shadow` exist (git stores them 0644, so every builder sets the mode itself). `tests/slopinit/` supplies passwd and group, no shadow; the slopnet guest overlays have no `/etc/shadow`.

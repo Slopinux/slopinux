@@ -135,7 +135,7 @@ file; the rules and the index of all decisions are in
   scale is limited to 1..16 at the command line. A framebuffer terminal, a font
   atlas/viewer and key input are later (G4).
 
-## D-186 — Windowed Slopsh over a private PTY
+## D-186 — Windowed slopsh over a private PTY
 
 - **Date:** 2026-12-17 · **Status:** implemented in the graphics image.
 - **Problem:** a shell needs a controlling terminal, foreground process
@@ -214,14 +214,14 @@ file; the rules and the index of all decisions are in
   setup. Interactive idle and stalled-client measurements remain open in G7. It measures the compositor
   and fbdev copy, not monitor latency. No timer on the interactive path.
 
-## D-181 — Scoped Slopsh control of one display client
+## D-181 — Scoped slopsh control of one display client
 
 - **Date:** 2026-12-17 · **Status:** implemented G6b for Counter.
 - **Problem:** a script should act on one possibly obscured window without
   sending global input, guessing coordinates or accidentally invoking a
   replacement control. Avoid a public server and secrets on command lines.
 - **Choice:** a trusted operator selects a launch slot and read or read/invoke
-  access when starting the desktop. The renderer starts one Slopsh script
+  access when starting the desktop. The renderer starts one slopsh script
   after dropping privileges. A connected sequenced-packet fd inherited by
   the script and its commands binds that choice to one lifetime. Only the
   selected invoke-capable Counter inherits the read end of a grant pipe.

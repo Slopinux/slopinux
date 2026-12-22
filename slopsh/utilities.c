@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 /*
- * The XCU utilities Slopsh runs as regular builtins because they change the
+ * The XCU utilities slopsh runs as regular builtins because they change the
  * shell itself (D-039): `read` sets variables, `umask` the file-mode mask,
  * `getopts` OPTIND and OPTARG.
  */
@@ -86,7 +86,7 @@ static int blank(const struct line *line, size_t i)
  * `read [-r] [-d DELIM] NAME...` reads one line (up to DELIM, a newline by
  * default; `-d ''` is NUL). Without -r a backslash protects the next byte and a
  * backslash-newline continues the line. The line is split at unprotected blanks
- * (space, tab, newline; Slopsh has no IFS, D-027): each NAME but the last gets one
+ * (space, tab, newline; slopsh has no IFS, D-027): each NAME but the last gets one
  * field, the last gets the rest of the line without its trailing blanks, and
  * NAMEs left over are set empty. Status 0, 1 at end of file (the partial line is
  * still assigned), 2 on an error.

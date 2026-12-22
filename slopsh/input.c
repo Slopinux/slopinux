@@ -269,7 +269,7 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
             message = "NUL byte in input";
         else if (!interactive && (number == 1 || (number == 2 && shebang)) &&
                  !supported_version(line))
-            message = "unsupported Slopsh language version";
+            message = "unsupported slopsh language version";
         else if (edit == NULL && used + (used != 0) + length > SH_INPUT_MAX)
             message = "command too long";
         if (edit == NULL && number == 1)

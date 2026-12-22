@@ -60,7 +60,7 @@ class JournalTest(unittest.TestCase):
         self.assertFalse(read_record(c, b"unit", b"marker"))
 
     def test_history_suggestion_during_query(self):
-        # Slopsh redraws the previous command while typing /bin/sloplog.
+        # slopsh redraws the previous command while typing /bin/sloplog.
         c = Replay([b"\x1b[2mbin/stage6-journal-record unit marker\x1b[0m\r\n"])
         self.assertFalse(read_record(c, b"unit", b"marker"))
 

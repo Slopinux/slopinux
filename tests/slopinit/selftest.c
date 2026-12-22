@@ -317,7 +317,7 @@ static void test_mounts_and_environment(void)
     check(getenv("TERM") != NULL && strcmp(getenv("TERM"), "linux") == 0,
           "TERM is set");
     check(getenv("SHELL") != NULL && strcmp(getenv("SHELL"), "/bin/slopsh") == 0,
-          "SHELL points to Slopsh");
+          "SHELL points to slopsh");
 
     check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0,
           "slopctl list succeeds");
@@ -500,22 +500,22 @@ static void test_slopsh(void)
 
     check(run("/bin/slopsh", "-c", "echo 'through PATH'; exit 7",
               output, sizeof output) == 7 && strcmp(output, "through PATH\n") == 0,
-          "Slopsh -c runs a Slopbox symlink and preserves exit status");
+          "slopsh -c runs a slopbox symlink and preserves exit status");
     check(run("/bin/slopsh-smoke", "two words", NULL, output, sizeof output) == 19 &&
-              contains(output, "hello from Slopsh: [two words]\n") &&
-              contains(output, "SLOPSH_SMOKE=hello from Slopsh\n") &&
+              contains(output, "hello from slopsh: [two words]\n") &&
+              contains(output, "SLOPSH_SMOKE=hello from slopsh\n") &&
               !contains(output, "greeting="),
-          "Slopsh shebang, positional argument, local assignment and export");
+          "slopsh shebang, positional argument, local assignment and export");
     check(run("/bin/slopsh", "-c",
               "printf 'one\\ntwo\\n' | grep -F two >/tmp/slopsh-pipe;"
               " printf 'three\\n' >>/tmp/slopsh-pipe; cat </tmp/slopsh-pipe",
               output, sizeof output) == 0 && strcmp(output, "two\nthree\n") == 0,
-          "Slopsh pipes Slopbox commands and redirects input, output and append");
+          "slopsh pipes slopbox commands and redirects input, output and append");
     check(run("/bin/slopsh", "-c",
               "x=$(printf '%s' /bin/sl*box) &&\n"
               "  printf '%s|' \"$x\" /dev/con*le || printf failed",
               output, sizeof output) == 0 && strcmp(output, "/bin/slopbox|/dev/console|") == 0,
-          "Slopsh globs, command substitution, && and || across lines");
+          "slopsh globs, command substitution, && and || across lines");
     check(run("/bin/slopsh", "-c",
               "f() {\n"
               "  local dir=\"$1\"\n"
@@ -526,7 +526,7 @@ static void test_slopsh(void)
               "f /dev; (cd /; printf '%s:' \"$PWD\")\n"
               "cat <<EOF\n$PWD $dir\nEOF",
               output, sizeof output) == 0 && strcmp(output, "console:/:/dev \n") == 0,
-          "Slopsh functions, local, cd, for, case, subshell and here-document");
+          "slopsh functions, local, cd, for, case, subshell and here-document");
     /* As root, -r and -w pass on a mode 0 file but -x does not (access(2)). */
     check(run("/bin/slopsh", "-c",
               "printf '' >/tmp/slopsh-mode0 && chmod 0 /tmp/slopsh-mode0 &&\n"
@@ -536,14 +536,14 @@ static void test_slopsh(void)
               "true && ! false && test 3 -gt 2 && printf ok\n"
               "[ -b /dev/console ]; printf %s $?; [ a -eq 1 ] 2>/dev/null; printf %s $?",
               output, sizeof output) == 0 && strcmp(output, "ok12") == 0,
-          "Slopsh true, false, test and [ on the booted system");
+          "slopsh true, false, test and [ on the booted system");
     /* Stage 5 acceptance criterion 10: set --, shift, eval, a prefix assignment,
      * ${x:-default} and $((...)), with the other #13 features, via a #! line. */
     check(run("/bin/slopsh-posix", NULL, NULL, output, sizeof output) == 0 &&
               strcmp(output, "2:two words|eval:three|GREETING=prefix|default:5|set-once|"
                              "name.tar.gz:/archive/name|2|/home/slop/bin|command|0027|"
                              "first+rest of line|a|bvalue|dot-missing|dot|set-eu|\n") == 0,
-          "Slopsh POSIX script: set --, shift, eval, prefix assignment, ${:-}, $((...)), "
+          "slopsh POSIX script: set --, shift, eval, prefix assignment, ${:-}, $((...)), "
           "readonly, command, umask, read, getopts, ., set -eu from #!");
 }
 

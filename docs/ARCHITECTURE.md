@@ -46,14 +46,14 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 Sequence: firmware → bootloader or QEMU `-kernel` → kernel → `/init` (PID 1, slopinit) →
 mount `/proc` `/sys` `/dev` `/run` `/tmp` → open `/dev/console` and set the environment →
 start enabled units in `after`/`requires` order → sloplogd receives service output →
-Slopsh or login. `make run` (also `make run-slopsh`) boots the development initramfs with networking (D-098), whose
-`shell` unit (`console = interactive`, D-025) gives a root Slopsh prompt; `make run-login`
+slopsh or login. `make run` (also `make run-slopsh`) boots the development initramfs with networking (D-098), whose
+`shell` unit (`console = interactive`, D-025) gives a root slopsh prompt; `make run-login`
 boots the Stage 6 #5b initramfs with `getty ttyS0` and `login` (D-048). The Stage 6 #9
 ext4 image (`make run-test-stage6-system`) uses the same getty/login but keeps `/etc` and
 `/var` across boots; the console is a login prompt and never a root shell without
 credentials. `slopctl` controls services and shutdown at runtime; `sloplog` queries the
 persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
-`slop.rescue` makes slopinit start a root Slopsh on the console after the mounts and
+`slop.rescue` makes slopinit start a root slopsh on the console after the mounts and
 before any unit or account file is read, to repair a broken account database; exiting
 it ends whatever the shell left running and continues the normal boot (D-077, procedure
 in §9).
@@ -79,9 +79,9 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   A unit that needs a specific terminal names it with `tty = ttyN` or `tty = ttySN`
   under `console = interactive` (D-124), so userspace does not depend on that order.
 - The VGA text console is the kernel's `vgacon` at 80x25: the kernel draws characters,
-  owns the font, cursor, scrolling, VT switching and the PS/2 keyboard. Slopsh and
+  owns the font, cursor, scrolling, VT switching and the PS/2 keyboard. slopsh and
   getty/login see an ordinary tty and their ANSI/termios code is unchanged.
-- `make run-vga` boots `vga-initramfs` (logger plus Slopsh on an explicit `tty1`, no
+- `make run-vga` boots `vga-initramfs` (logger plus slopsh on an explicit `tty1`, no
   network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window
   (`QEMU_DISPLAY=none` is accepted only for its headless test);
   `make run-vga-login` boots the login image with one getty on `ttyS0` and one on
@@ -530,7 +530,7 @@ Common conventions every component follows. Expanded as components appear.
   value bytes. A file is at most 65,535 bytes, a line at most 4,096 bytes; embedded NUL
   bytes, empty keys, missing `=` and non-regular files fail closed with a `path:line:`
   (or path-only read) diagnostic. Repeated keys are delivered in file order; the
-  consumer decides whether a repeat is allowed (D-049). Slopsh reads per-user editor
+  consumer decides whether a repeat is allowed (D-049). slopsh reads per-user editor
   preferences from `$HOME/.slopsh.conf` with its own small parser (D-042); that format
   accepts inline comments and is not the shared grammar.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
@@ -660,7 +660,7 @@ existing log-and-continue behavior; this is not a fail-closed boot guarantee.
 ```
 
 The Stage 6 #9 test root (`config/slop/services-stage6`, `config/slop/stage6-overlay`)
-carries `/init` (slopinit), `/bin` with the audited tools and Slopbox symlinks,
+carries `/init` (slopinit), `/bin` with the audited tools and slopbox symlinks,
 `/etc/passwd` (root and alice), `/etc/shadow` (0600), `/etc/slop/services` (logger,
 getty and the alice `userdemo` service), `/etc/slop/sloplog.conf`, `/var/log/slop`,
 `/var/lib/slop`, `/home/alice` and `/root`. Boot 1 adds bob and his home through
@@ -694,7 +694,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal; includes the audited `journal-test` record/recovery/rotation suite | 3, 6 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
-| `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
+| `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
@@ -703,7 +703,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
-| `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
+| `make vga-initramfs` | Assemble the VGA shell image: logger plus slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
 | `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
 | `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
@@ -715,8 +715,8 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` / `console-image-test` | Host tests for the journal forwarder, the newc writer, the QEMU runner and the image each console suite boots (part of `make check`) | 3 |
-| `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
-| `make run` / `make run-slopsh` | Boot slopinit with a configured virtio network card on QEMU NAT and an interactive Slopsh prompt (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
+| `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` slopsh unit | 5 |
+| `make run` / `make run-slopsh` | Boot slopinit with a configured virtio network card on QEMU NAT and an interactive slopsh prompt (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
@@ -882,7 +882,7 @@ network drivers are requested (D-100).
 - **Recovering a broken account database:** add the word `slop.rescue` to the kernel
   command line (QEMU: `-append "... slop.rescue"`; a boot loader: edit the entry for one
   boot). slopinit mounts `/dev`, `/proc`, `/sys`, `/run` and `/tmp` and starts a root
-  Slopsh on the console, without a login and before any unit or account file is read.
+  slopsh on the console, without a login and before any unit or account file is read.
   Find the problem with `slopuser check`, repair the file with the tools in the image,
   for example
   `grep -v '^broken:' /etc/passwd > /etc/passwd.new; chmod 644 /etc/passwd.new;

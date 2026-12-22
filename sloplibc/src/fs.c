@@ -1,6 +1,6 @@
 /*
  * Filesystem and mount operations used by PID 1 (D-019): chdir, mkdir, mknod,
- * symlinks, readlink, umask, sync, mount and umount2; access for Slopsh `test` (D-029).
+ * symlinks, readlink, umask, sync, mount and umount2; access for slopsh `test` (D-029).
  */
 
 #include <errno.h>

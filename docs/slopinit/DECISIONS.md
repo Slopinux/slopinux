@@ -31,7 +31,7 @@ decision file; the rules and the index of all decisions are in
   on-disk journal are superseded by D-045 (Stage 6 #7/#8). Socket activation, targets
   and cgroups remain deferred.
 - **Problem:** Stage 2 is complete (#8, transcendental maths, D-018); Stage 3 starts
-  now. Slopinit must be light and fast like runit but offer convenient
+  now. slopinit must be light and fast like runit but offer convenient
   service management and a journal like systemd, without systemd's monolithic scope or
   compatibility with any existing init system.
 - **Choices:**
@@ -93,9 +93,9 @@ decision file; the rules and the index of all decisions are in
 
 - **Date:** 2026-12-03 · **Status:** implemented.
 - **Problem:** The owner asked for `make run-slopsh`: boot Slopinux into an
-  interactive Slopsh. slopinit gave every service `/dev/null` as stdin and journal
+  interactive slopsh. slopinit gave every service `/dev/null` as stdin and journal
   pipes as stdout/stderr, so no service could talk to a person on the console.
-- **Options:** (a) Slopsh as `/init`: no mounts, no reaping, and exiting the shell
+- **Options:** (a) slopsh as `/init`: no mounts, no reaping, and exiting the shell
   panics the kernel. (b) A getty/login program: Stage 6 work, not needed to get a
   prompt. (c) A slopinit unit setting that hands a service the console.
 - **Choice:** (c). `console` accepts `interactive` besides `yes`/`no`, for `simple`
@@ -110,11 +110,11 @@ decision file; the rules and the index of all decisions are in
   it interactively, and `run-test-slopsh` drives the same image through the serial
   console from `scripts/tests/slopsh-console-test.py`.
 - **Consequences:** Ctrl-C at the prompt ends the shell along with the foreground
-  command (Phase 1 Slopsh has no signal handling, see docs/slopsh/README.md); slopinit starts a
+  command (Phase 1 slopsh has no signal handling, see docs/slopsh/README.md); slopinit starts a
   fresh shell after one second, so the session recovers. `exit` and Ctrl-D also
   give a fresh prompt; `slopctl poweroff` (or QEMU's Ctrl-A X) ends the VM. The
   shell runs as root, like every unit (per-service users are later work).
-  *Update 2026-12-04 (D-030):* Slopsh now has job control, so Ctrl-C ends only the
+  *Update 2026-12-04 (D-030):* slopsh now has job control, so Ctrl-C ends only the
   foreground command and the shell keeps running; the `shell` unit sets
   `stop_timeout = 1` because an interactive shell ignores SIGTERM.
 
@@ -298,7 +298,7 @@ decision file; the rules and the index of all decisions are in
 - **Consequences:**
   - sloplog's link line depends on `slopinit/util.o` (a cross-component object).
   - A misconfigured loop now fails cleanly instead of crashing PID 1, and its units' dependents fail with it. `service_order()` cycle marking is still the first line of defence.
-  - #68 (same change set, no decision needed): the regular and UBSan variants of the slopuser, passwd, Slopbox and sloplog suites, and `analyze`/`analyze-test`, no longer share scratch paths, and `passwd-test-run` has its prerequisites. The racing pairs failed 11 of 12 `make -j2` runs before and passed 12 of 12 after (PR #90 branch, 2026-12-05).
+  - #68 (same change set, no decision needed): the regular and UBSan variants of the slopuser, passwd, slopbox and sloplog suites, and `analyze`/`analyze-test`, no longer share scratch paths, and `passwd-test-run` has its prerequisites. The racing pairs failed 11 of 12 `make -j2` runs before and passed 12 of 12 after (PR #90 branch, 2026-12-05).
 
 ## D-124 — `tty` unit key selects a terminal for `console = interactive`
 

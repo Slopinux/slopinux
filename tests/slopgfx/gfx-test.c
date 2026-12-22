@@ -860,7 +860,7 @@ static void test_terminal(void)
           "split terminal style and reset");
     FEED("\r\033[2G\033[Kx");
     check(t.grid[1][0].ch == 'f' && t.grid[1][1].ch == 'x' && t.grid[1][2].ch == ' ',
-          "Slopsh editor moves by column and clears the tail");
+          "slopsh editor moves by column and clears the tail");
     FEED("\033[?25l\033]0;ignored\033\\\033[999999999;99999999H!");
     check(t.hidden && t.grid[1][3].ch == '!', "terminal clamps coordinates and ignores titles");
     FEED("\033[?25h\033[2J\033[H\033[;;;;;;;;;;;;;;;;mabc\bX");

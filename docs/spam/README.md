@@ -1,4 +1,4 @@
-# SPAM — Slop PAcker Manager
+# SPAM — Slop PAckage Manager
 
 SPAM is the Slopinux package manager: the `spam` command, `.slpkg` packages and their
 repositories. It replaces the earlier working name `sloppkg`. Stage 8 implements the
@@ -39,7 +39,7 @@ upgrade [NAME]` and optional dependencies shown as recommendations; #12 part 3
 (D-135) adds `spam lock`, `spam unlock`, `spam export FILE` and `spam import FILE`;
 #12 part 4 (D-132) adds the configuration files and `spam config` with the
 per-attempt download limits as the only settings; #12 part 5 adds `spam doctor` and
-`spam env shell` (D-136); #12 part 6 adds `spam completion` with a Slopsh completion
+`spam env shell` (D-136); #12 part 6 adds `spam completion` with a slopsh completion
 hook and supported metapackages (D-137); #12 part 7 adds `spam cache clean`
 (D-138). `spam install --build NAME` and `install NAME --build`/`--binary` are
 unfinished (how a repository carries a recipe is an owners' question in D-139), and
@@ -3118,7 +3118,7 @@ with the real slopsh as uid 1000); see TESTING.md.
 ### Completion and metapackages (Stage 8 #12 part 6, D-137)
 
 Owner answers 13 and 14 (relayed by the project member who forwards the owners'
-decisions, 2026-12-06): `spam completion` with a completion hook in Slopsh, and
+decisions, 2026-12-06): `spam completion` with a completion hook in slopsh, and
 metapackages only; named groups are postponed (D-137 says what they would need).
 
 **`spam completion WORD...`** prints the completions of the last WORD of the
@@ -3143,9 +3143,9 @@ state gives no names. It knows every command and option of Stage 8 #11 (`build`,
 repository commands (`repo set-ca`, `repo unpublish`, `repo clean`); it does not
 complete a generation ID after `rollback` or a setting name after `config set`
 (D-137, the agent's choices awaiting the owners). An empty answer means SPAM has nothing to offer there (a
-file, directory, URL or new name); the shell then completes file names. In Slopsh,
+file, directory, URL or new name); the shell then completes file names. In slopsh,
 Tab on an argument of `spam` asks it when `spam` is the first command on the line
-(see [the Slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
+(see [the slopsh reference](../slopsh/README.md#interactive-editing-and-history)).
 
 To add a command to completion, add its line to `COMMANDS` in
 `spam/src/completion.rs` (and an option with a value to `VALUE_OPTIONS`) and a
@@ -3447,10 +3447,10 @@ revisions to a version.
 
 ## Specification
 
-**SPAM — Slop PAcker Manager**  
+**SPAM — Slop PAckage Manager**\
 **Project Specification & Development Guidelines**
 
-- Project name: SPAM (Slop PAcker Manager)
+- Project name: SPAM (Slop PAckage Manager)
 - CLI executable: spam
 - Package extension: .slpkg
 - Target OS: Slopinux (x86_64 initially)
@@ -3485,7 +3485,7 @@ The package manager should eventually be usable on Linux distributions other tha
 
 Use the following terminology consistently:
 
-- SPAM: Slop PAcker Manager.
+- SPAM: Slop PAckage Manager.
 - spam: CLI executable.
 - .slpkg: Native package archive format.
 - Package: An installable software component.

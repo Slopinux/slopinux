@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 /*
- * Signals and traps (D-030). Slopsh installs no asynchronous handlers: a signal it
+ * Signals and traps (D-030). slopsh installs no asynchronous handlers: a signal it
  * handles is blocked and read from a signalfd at safe points (after each pipeline, at
  * the prompt, inside `wait`). So trap actions run between commands, as POSIX
  * describes: a trap that arrives while a foreground command runs waits for it.
@@ -22,7 +22,7 @@
  *     and SIGQUIT, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU, which are ignored unless
  *     trapped.
  * `trap '' SIG` sets SIG_IGN, which commands inherit. A forked child drops the
- * actions (ignored signals stay ignored) and gets the mask Slopsh started with back.
+ * actions (ignored signals stay ignored) and gets the mask slopsh started with back.
  */
 
 enum { SIGNAL_COUNT = 32 };            /* 0 is EXIT; 1..31 are the standard signals */

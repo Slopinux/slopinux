@@ -31,7 +31,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc > 1 && strcmp(argv[1], "--version") == 0)
-        return puts("Slopsh (language version 1)") == EOF ? 1 : 0;
+        return puts("slopsh (language version 1)") == EOF ? 1 : 0;
     /* The `set` options, and -c, as invocation options (XCU sh). */
     for (; first_arg < argc && (argv[first_arg][0] == '-' || argv[first_arg][0] == '+') &&
            argv[first_arg][1] != '\0'; first_arg++) {

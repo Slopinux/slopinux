@@ -1,7 +1,7 @@
 //! QEMU-only PID 1 suite for `spam build` (Stage 8 #11 part 3, D-133): the real
 //! `/bin/spam` runs as the ordinary user 1000 with its default state directory and
 //! builds the recipes of /fixtures (see scripts/make-spam-build-initramfs.py)
-//! through the real build sandbox, with the real slopsh and Slopbox of the image's
+//! through the real build sandbox, with the real slopsh and slopbox of the image's
 //! /bin as the base /bin. Checked: the package's content (patch, option, fixed
 //! environment), what the script could not reach (recipe, /bin, /, the signing
 //! key, the network: a loopback connection that outside gets ECONNREFUSED is

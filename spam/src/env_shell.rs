@@ -26,8 +26,8 @@ use sloplibc::ffi;
 pub const MARKER: &str = "SPAM_ENV";
 /// The shell when `SHELL` is unset or empty (what `login` gives every account).
 pub const DEFAULT_SHELL: &str = "/bin/slopsh";
-/// Slopsh uses `SH_DEFAULT_PATH` when PATH is unset. SPAM also uses it for
-/// an empty PATH (Slopsh would search the current directory). It is appended after the profile's bin so system commands stay
+/// slopsh uses `SH_DEFAULT_PATH` when PATH is unset. SPAM also uses it for
+/// an empty PATH (slopsh would search the current directory). It is appended after the profile's bin so system commands stay
 /// reachable while nothing else is isolated (owners' answer 10).
 const DEFAULT_PATH: &str = "/bin:/usr/bin";
 /// Longest `SHELL` value accepted (as for arguments).

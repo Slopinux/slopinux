@@ -1,4 +1,4 @@
-"""Deterministic, time-bounded lexer/parser corpus for the UBSan Slopsh build."""
+"""Deterministic, time-bounded lexer/parser corpus for the UBSan slopsh build."""
 
 from collections import Counter
 import os

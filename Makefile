@@ -406,7 +406,7 @@ SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
 SLOPGFX_UBSAN := $(BIN)/slopgfx-ubsan
 SLOPGFX_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-ubsan
 
-# Stage 5: Slopsh Phase 1.
+# Stage 5: slopsh Phase 1.
 SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/parse.o $(OBJ)/slopsh/variables.o \
                $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/pipeline.o \
@@ -3057,7 +3057,7 @@ $(SLOPINIT_NOLOG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT
 	    SLOPINIT_SELFTEST_MODE=nolog SLOPINIT_NO_SLOPLOGD=1 \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_NOLOG_CONFIG) $@ $(ROOTFS_SLOPINIT_NOLOG)
 
-# slopinit with the journal and an interactive Slopsh on the console (make run-slopsh).
+# slopinit with the journal and an interactive slopsh on the console (make run-slopsh).
 slopsh-initramfs: $(SLOPSH_INITRAMFS)
 
 $(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
@@ -3252,7 +3252,7 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
 
-# Boot slopinit with an interactive Slopsh on the console. Quit with `slopctl poweroff`
+# Boot slopinit with an interactive slopsh on the console. Quit with `slopctl poweroff`
 # (or Ctrl-A X); a shell that exits is restarted by slopinit.
 run: $(RUN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUN_INITRAMFS)" \
@@ -3273,7 +3273,7 @@ run-vga: $(VGA_INITRAMFS)
 	    QEMU_DISPLAY="$(QEMU_DISPLAY)" QEMU_QMP="$(QEMU_QMP)" APPEND_EXTRA="console=tty0" \
 	    scripts/run-qemu.sh run
 
-# VGA shell image: logger plus Slopsh with an explicit tty1; no network or getty.
+# VGA shell image: logger plus slopsh with an explicit tty1; no network or getty.
 # The explicit tty means run-vga no longer depends on /dev/tty0's foreground VT.
 vga-initramfs: $(VGA_INITRAMFS)
 

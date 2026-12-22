@@ -123,8 +123,8 @@ D-161 supersedes single-threaded storage: lookup lifetimes are per thread.
     test that forgets it cannot touch the host's account files.
     The production binary has no `--root` and refuses a non-root caller unless the
     setuid bit made it root.
-  - Slopbox `id` and `whoami` now resolve names through the passwd/group databases;
-    `id` prints `uid=N(name) gid=N(name) groups=...` and keeps `-u`/`-g` numeric. Slopsh
+  - slopbox `id` and `whoami` now resolve names through the passwd/group databases;
+    `id` prints `uid=N(name) gid=N(name) groups=...` and keeps `-u`/`-g` numeric. slopsh
     gains `logout [STATUS]` as an extension alias for `exit`, so a login session has a
     conventional way to end; exiting the shell has the same effect.
 - **Why:** the login path must not reveal which part of the identity database failed,

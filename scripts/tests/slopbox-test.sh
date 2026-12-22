@@ -515,7 +515,7 @@ else
     fail "printf closed stdout with newline: status $printf_closed_newline_status, expected 1 and a write error diagnostic"
 fi
 
-# Fill Sloplibc's 4096-byte buffer. The backslash of an unknown escape
+# Fill sloplibc's 4096-byte buffer. The backslash of an unknown escape
 # triggers the flush. A trailing bad format distinguishes immediate error
 # handling from ignoring that write and reporting the later usage error.
 full=$(printf '%04096d' 0)
