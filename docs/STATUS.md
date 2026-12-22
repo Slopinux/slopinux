@@ -1,6 +1,16 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**SlopPad review (#368, D-213).** Ctrl+S repeats and unchanged saves
+preserve filenames. Failed writes and closes trigger cleanup. The footer
+reports exhausted names and oversized typing or paste. Five regression
+checks failed before the fixes. Normal and UBSan host graphics suites
+passed 287 checks each. QEMU graphics passed 225 checks including a
+1.4-second Ctrl+S hold, a subsequent edit and both UTF-8 copies.
+Full `make run-tests` passed. The first `make check` missed Slopsh's
+SIGTTIN notification in `test_interactive_job_control`; the unchanged
+standalone Slopsh suite passed all 183 tests on retry.
 
 **Desktop icons (2026-12-19, D-218).** All seven applications have
 matching launcher and taskbar icons. Task titles scale to fit. Normal

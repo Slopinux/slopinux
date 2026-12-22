@@ -261,9 +261,13 @@ Up/Down to move between lines. Selection and Ctrl+A apply within the
 current line. Ctrl+C/X/V work between SlopPad and Text Fields.
 
 **Ctrl+S** or **Save copy** writes a new `/tmp/pad-PID-N.txt` in the
-guest. The footer shows the filename. Each save creates a separate copy,
-with up to 100 names per PID. Files are UTF-8 with a newline after every
-line. The note holds 128 lines of 64 cells using the Text Fields alphabet.
+guest. The footer shows the filename. Holding Ctrl+S saves once. Saving
+the same text again reports **No changes**. If all 100 names for the PID
+are taken, the footer says **No free save names**. A failed write or close
+triggers cleanup; **Partial copy left** means cleanup also failed.
+Files are UTF-8 with a newline after every line. The note holds 128 lines
+of 64 cells using the Text Fields alphabet. **Line too long** means the
+entire insertion, paste or join was rejected.
 There is no reopen operation or save prompt. Closing discards unsaved
 edits; `/tmp` is temporary and copies do not survive a fresh boot.
 
@@ -502,7 +506,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (282 checks, including application icons, SlopPad, SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (289 checks, including application icons, SlopPad, SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

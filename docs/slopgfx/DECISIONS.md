@@ -29,8 +29,14 @@ file; the rules and the index of all decisions are in
   UTF-8 file under the guest's `/tmp` with `O_EXCL | O_NOFOLLOW`. No
   overwrite, arbitrary destination or script save operation. The client
   writes a newline per line and reports success only after closing the
-  descriptor. A write failure may leave a partial copy. These notes are
-  temporary; all clients share the unprivileged display UID.
+  descriptor. On write or close failure, unlink the newly created file
+  and warn if cleanup fails. These notes are temporary; all clients
+  share the unprivileged display UID.
+- **Review (2026-12-21):** filter Ctrl+S repeats at the seat. Compare
+  the note with the last successful save (up to 16,640 bytes) so even
+  reverted edits preserve the 100 available names. Report exhaustion
+  separately from I/O failures. Show the same capacity warning for
+  typing, pasting and joining lines.
 
 ## D-212 — SlopFiles read-only navigation and scoped selectors
 

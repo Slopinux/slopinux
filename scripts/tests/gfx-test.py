@@ -679,14 +679,33 @@ def desktop_test(console, qmp, width, height):
     key("a")
     check("SlopPad moves the caret to the typed second line",
           snapshot(COUNTER, [(x-132, y-20, green)]))
-    key("ctrl", "s")
+    def save_keys(down):
+        names = ("ctrl", "s") if down else ("s", "ctrl")
+        qmp.command("input-send-event", {"events": [
+            {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+            for name in names]})
+
+    save_keys(True)
+    time.sleep(1.4)
+    save_keys(False)
     check("SlopPad reports a saved copy",
+          snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
+    # Some emulated keyboards do not generate typematic events.
+    key("ctrl", "s")
+    key("b")
+    check("SlopPad accepts an edit after holding Ctrl+S",
+          snapshot(COUNTER, [(x-120, y-20, green)]))
+    key("ctrl", "s")
+    check("SlopPad saves the edit",
           snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
     key("esc")
     finish(0)
     console.type(b"cat /tmp/pad-" + pad + b"-1.txt\n")
     check("SlopPad saved both lines as UTF-8",
           console.wait_for("Łódź\r\na\r\n".encode(), 4))
+    console.type(b"cat /tmp/pad-" + pad + b"-2.txt\n")
+    check("SlopPad reserved the second filename for the edit",
+          console.wait_for("Łódź\r\nab\r\n".encode(), 4))
     start_clients(b" --control 1 'slopsh /etc/slop/files.sl' files", 1)
     check("SlopFiles selects the PNG and clicks Up by stable ID",
           console.wait_for(b"selected=alpha.png", 5) and
