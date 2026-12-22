@@ -79,6 +79,9 @@ through six colours; the preview shows the selected RGB hex code.
 SIGTERM closes a client
 without closing its sibling. Click X or press left Alt-F4 to close the
 focused window. A client that fails to exit within one second is terminated.
+While a window is busy drawing, the desktop keeps up to 16 pending inputs
+for it. Further clicks or keystrokes may be lost until space opens up.
+Filling the queue leaves the window open.
 
 The first version supports 32 bpp truecolour only (QEMU's normal bochs-drm mode).
 Any other format is refused with `EOPNOTSUPP`. `slopgfx` must be root because the

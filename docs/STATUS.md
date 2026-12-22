@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**slopgfx #455 (2026-12-22).** A busy desktop client keeps its first 16
+pending inputs and stays connected. Additional events are lost while full.
+Two overflow checks failed before the fix. Normal and UBSan host suites
+passed 175 checks each, including ordered recovery and socket closure;
+`decisions-check` passed. Full CI and guest validation pending.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`

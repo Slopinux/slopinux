@@ -163,7 +163,7 @@ static int enqueue(struct peer *p, struct message m)
     if (p->close_by || (peer_resizing(p) && m.op != TERM_KEY))
         return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
-        return -1;
+        return 0; /* Drop only the new input; a slow frame is not a peer error. */
     p->queue[p->queued++] = m;
     return next_request(p);
 }

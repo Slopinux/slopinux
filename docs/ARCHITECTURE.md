@@ -164,8 +164,10 @@ than the proposed public v1.
    uses the retained image and requires no round trip. Left Alt-Tab rotates
    the stack outside a drag; the top window owns keyboard focus.
 4. The server uses nonblocking sends, reads at most one packet per peer per
-   poll turn and queues up to 16 inputs per busy peer. Overflow, transport
-   failure or client death removes just that window and cancels its grab.
+   poll turn and queues up to 16 inputs per busy peer. While full, discard
+   new input and keep the peer connected. Deliver queued events in order as
+   frames arrive. A protocol error, transport failure or client death removes
+   just that window and cancels its grab.
    The parent reaps its child and unmaps both slots. There is no global listener.
 5. X or left Alt-F4 starts a one-second close deadline (D-176). Drop queued
    input and ignore new client input. After the outstanding frame, send CLOSE
