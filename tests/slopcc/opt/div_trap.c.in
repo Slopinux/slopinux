@@ -1,0 +1,41 @@
+/* A division that may fault is never folded or removed, even when its result is
+ * unused: by an unknown divisor, by a constant 0, and INT_MIN / -1. z(5) divides by 0,
+ * so every build stops with SIGFPE. */
+//! status: -8
+//! ir q -O1 has = sdiv
+//! ir z -O1 has = sdiv
+//! ir m -O1 has = sdiv
+//! ir mr -O1 has = srem
+int q(int a, int b)
+{
+    int t = a / b;
+    return a;
+}
+
+int z(int a)
+{
+    int d = 0;
+    int t = a / d;
+    return a;
+}
+
+int m(void)
+{
+    int a = -2147483647 - 1, b = -1;
+    int t = a / b;
+    return 0;
+}
+
+int mr(void)
+{
+    int a = -2147483647 - 1, b = -1;
+    int t = a % b;
+    return 0;
+}
+
+int main(void)
+{
+    if (q(7, 2) != 7)
+        return 1;
+    return z(5);
+}

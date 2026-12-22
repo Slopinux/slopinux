@@ -154,10 +154,18 @@ one and mark the old one `Superseded by D-NNN`.
 | D-138 | `spam cache clean` (Stage 8 #12 part 7) | [spam](spam/DECISIONS.md) |
 | D-139 | Build dependencies from repositories (Stage 8 #11 part 4) | [spam](spam/DECISIONS.md) |
 | D-140 | slopcc's code generation for integer and pointer code (Stage 8 #14d) | [slopcc](slopcc/DECISIONS.md) |
+| D-141 | slopld, the static linker, and sloparc, the archiver (Stage 8 #14h) | [slopcc](slopcc/DECISIONS.md) |
+| D-142 | slopcc's assembler `slopas`: GNU as syntax to ELF64 objects equal to GNU as's (Stage 8 #14g) | [slopcc](slopcc/DECISIONS.md) |
 | D-143 | slopcc's floating point: constant expressions and code generation (Stage 8 #14e) | [slopcc](slopcc/DECISIONS.md) |
+| D-144 | slopcc's variadic functions, structures by value, the rest of the ABI, `__int128`, builtins and `__asm__` (Stage 8 #14f) | [slopcc](slopcc/DECISIONS.md) |
+| D-145 | sloplibc and libc-test built by slopcc, slopas, sloparc and slopld alone (Stage 8 #14i) | [slopcc](slopcc/DECISIONS.md) |
 | D-146 | `spam build` and `spam package` accept the `spam key generate` key file | [spam](spam/DECISIONS.md) |
 | D-147 | sloplogd creates missing journal parents 0755 and keeps the journal directory 0700 | [sloplog](sloplog/DECISIONS.md) |
 | D-148 | slopfetch: an original system-information tool | [slopfetch](slopfetch/DECISIONS.md) |
+| D-149 | Every other C component and the components' C test programs built by slopcc's tools (Stage 8 #14j) | [slopcc](slopcc/DECISIONS.md) |
+| D-150 | slopcc's trap-on-undefined-behaviour instrumentation (Stage 8 #14k) | [slopcc](slopcc/DECISIONS.md) |
+| D-151 | slopcc's basic optimisation and its measured gain (Stage 8 #14l) | [slopcc](slopcc/DECISIONS.md) |
+| D-152 | slopcc self-hosting: stage 2 equals stage 3 (Stage 8 #14m) | [slopcc](slopcc/DECISIONS.md) |
 | D-153 | Shared aligned allocation for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
 | D-154 | Initial-thread static TLS on x86_64 | [sloplibc](sloplibc/DECISIONS.md) |
 | D-155 | One thread-local errno slot for C and Rust | [sloplibc](sloplibc/DECISIONS.md) |
@@ -197,13 +205,17 @@ one and mark the old one `Superseded by D-NNN`.
 | D-190 | slopbox applet help is declared per command | [slopbox](slopbox/DECISIONS.md) |
 | D-191 | `libc-test` per-run limits follow D-081 and can be overridden | project (this file) |
 | D-192 | `spam check` audits every store object and names damaged reused objects | [spam](spam/DECISIONS.md) |
+| D-194 | Per-account policy for non-root passwd reauthentication | [slopuser](slopuser/DECISIONS.md) |
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
+| D-196 | Protect the passwd database transaction from caller signals | [slopuser](slopuser/DECISIONS.md) |
+| D-197 | `spam remove` and `upgrade` still-needed use install's claimed-name rule | [spam](spam/DECISIONS.md) |
 | D-199 | Dynamic desktop windows, taskbar and application menu | [slopgfx](slopgfx/DECISIONS.md) |
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-201 | Terminal UTF-8 output and bounded line reflow | [slopgfx](slopgfx/DECISIONS.md) |
 | D-202 | Terminal bitmaps and full-cell graphics | [slopgfx](slopgfx/DECISIONS.md) |
 | D-203 | Compose supported Latin accents in terminal output | [slopgfx](slopgfx/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
+| D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |
 
 ---
 

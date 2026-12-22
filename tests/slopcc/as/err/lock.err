@@ -1,0 +1,19 @@
+FILE:2: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:3: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:4: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:5: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:6: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:7: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:8: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:9: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:10: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:11: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:12: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:13: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:14: error: lock needs an instruction that reads and writes a memory destination (add adc and btc btr bts cmpxchg dec inc neg not or sbb sub xadd xchg xor)
+FILE:15: error: prefix rep is not supported here
+FILE:16: error: prefix lock is not supported here
+FILE:17: error: prefix lock is not supported here
+FILE:18: error: lock without an instruction
+FILE:19: error: invalid or unsupported operands for cmpxchgl
+FILE:20: error: invalid or unsupported operands for xaddl

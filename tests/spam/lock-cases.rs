@@ -30,6 +30,7 @@ fn record(name: &str, version: &str, archive: char, reason: Reason) -> Record {
 
 fn db(packages: Vec<Record>) -> Database {
     Database {
+        strict: Default::default(),
         id: String::new(),
         packages,
         selections: Vec::new(),

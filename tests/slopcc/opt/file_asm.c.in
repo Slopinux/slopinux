@@ -1,0 +1,31 @@
+/* __asm__ outside a function with -O1: its text stands where the source has it, between
+ * the same functions and objects, so it sees the same section and the same labels. Here it
+ * defines a function between two others, reads a distance between two functions that
+ * surround it, and defines data in a section of its own. (test_opt.py's kept() compares
+ * the whole order for every case program.) */
+int before(void) { return 1; }
+__asm__("asm_end_of_before:");
+__asm__("\t.globl\tfrom_asm\n"
+        "\t.type\tfrom_asm, @function\n"
+        "from_asm:\n"
+        "\tmovl\t$42, %eax\n"
+        "\tret\n");
+int after(void) { return 2; }
+int first = 11;
+__asm__("\t.data\n\t.balign 4\nasm_word:\n\t.long\t77\n");
+int second = 12;
+__asm__("\t.section\t.rodata\n\t.balign 8\ndistance:\n\t.quad\tafter-asm_end_of_before\n");
+
+extern int from_asm(void);
+extern int asm_word;
+extern const long distance;
+
+int main(void)
+{
+    if (before() != 1 || from_asm() != 42 || after() != 2 || asm_word != 77)
+        return 1;
+    /* from_asm alone stands between the two labels: 6 bytes */
+    if (distance != 6 || first != 11 || second != 12)
+        return 2;
+    return (char *)&asm_word > (char *)&first && (char *)&asm_word < (char *)&second ? 0 : 3;
+}

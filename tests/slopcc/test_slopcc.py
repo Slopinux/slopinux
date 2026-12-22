@@ -38,7 +38,10 @@ sys.path.insert(0, HERE)
 import pptokens  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
-BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+# The slopcc, slopas, slopld and sloparc under test: build/bin's, or stage 2's with
+# SLOPCC_TOOLS (14m, make slopcc-stage2-suites); their UBSan builds stay build/bin's.
+TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
+BINARIES = [os.path.join(TOOLS_DIR, "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
 CASES = os.path.join("tests", "slopcc", "cases")
 SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
@@ -49,7 +52,12 @@ USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] fi
          "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
          "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
          "       slopcc -S [-I dir] [-D name[=value]] [-U name] [-o out.s] file.c\n"
-         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+         "       slopcc -c [-I dir] [-D name[=value]] [-U name] [-o out.o] file.c\n"
+         "       slopcc --dump-ir [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all: "
+         "-S, -c and --dump-ir add the checks\n"
+         "       -O1 (or -O): -S, -c and --dump-ir optimise; -O0 (the default) does not; "
+         "--opt-passes=fold,dce,regalloc selects the transformations of -O1\n")
 
 checks = 0
 failures = 0
@@ -268,13 +276,13 @@ def generated(binary):
     # Command line.
     expect("no arguments", [], 2,
            err="slopcc: one of -E (preprocess), --dump-tree (parse), -fsyntax-only, "
-               "--dump-types (analyse), -S (compile to assembly) and --dump-ir is required; "
-               "assembling (-c) and linking need slopas and slopld, which do not exist yet "
+               "--dump-types (analyse), -S (compile to assembly), -c (compile to an "
+               "object) and --dump-ir is required; slopcc does not link: run slopld "
                "(docs/slopcc/README.md)\n" +
                USAGE)
     expect("no -E", [ok_c], 2, err_contains="one of -E (preprocess), --dump-tree (parse), "
-           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly) and --dump-ir is "
-           "required")
+           "-fsyntax-only, --dump-types (analyse), -S (compile to assembly), -c (compile to "
+           "an object) and --dump-ir is required")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
     expect("unknown option", ["-E", "-q", ok_c], 2, err="slopcc: unknown option: -q\n" + USAGE)
     expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")
