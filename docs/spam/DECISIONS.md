@@ -1256,6 +1256,10 @@ decision file; the rules and the index of all decisions are in
     with ENOSYS. The supervisor needs no filter. Test with unshare(0), allowed
     by the kernel without capabilities, to distinguish filter and namespace
     effects. Review the list when adding architectures or kernel interfaces.
+    Review #437 (2026-12-22): include `open_tree_attr` (467) alongside
+    `open_tree` and `mount_setattr`, since it combines their operations.
+    Check the independent namespace limit directly inside the sandbox:
+    seccomp rejects `unshare` before Linux consults that limit.
   - Original alternative: seccomp filters. Not used initially: the namespace,
     capability and mount barriers below are enough for the stated threats, and a
     nested user namespace is blocked by the per-namespace limit instead.

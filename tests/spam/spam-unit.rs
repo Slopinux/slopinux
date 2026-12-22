@@ -57,6 +57,8 @@ mod tar_cases;
 mod patch_cases;
 #[path = "recipe-cases.rs"]
 mod recipe_cases;
+#[path = "seccomp-cases.rs"]
+mod seccomp_cases;
 #[path = "repo-fixture.rs"]
 mod repo_fixture;
 #[path = "repo-cases.rs"]
@@ -115,6 +117,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     tar_cases::run(&mut c);
     patch_cases::run(&mut c);
     recipe_cases::run(&mut c);
+    seccomp_cases::run(|ok, what| c.check(ok, what));
     repo_cases::run(&mut c);
     repo_config_cases::run(&mut c);
     publish_cases::run(&mut c);

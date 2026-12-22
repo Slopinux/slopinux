@@ -792,13 +792,13 @@ not read-only), `open-device` (all opened without following any symlink), `stage
 `session`, `resource-limits` (core dumps 0 for the init; the specification's limits in
 the script's process before its exec), `close-descriptors`, `no-new-privs`,
 `bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
-`exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
+`seccomp`, `exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
 default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
 (the script's output pipe), `overlap` and, for the owner's base `/bin` rule,
 `base-bin` (the opened `/bin` is the checked one). A `Setup` error is only ever sent before
 the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
 before the fork; the script's own process reports `stdio`, `close-descriptors`,
-`resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
+`resource-limits`, `seccomp` and `exec` before its exec). Before the clone the parent also refuses: an invalid
 specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
 real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
 ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`), a base
@@ -856,7 +856,7 @@ private build area per build of which only `$DESTDIR` is copied out, and
 byte-identical builds. Build dependencies resolved from repositories are done (part
 4, D-139). Linux seccomp filter support is mandatory. Just before exec,
 the sandbox restricts the script and its descendants to native x86_64,
-denying namespace creation and switching, mount operations, chroot,
+denying namespace creation and switching, mount operations (including `open_tree_attr`), chroot,
 cross-process memory access, ptrace, pidfd_getfd, kernel keyrings, BPF,
 perf_event_open, userfaultfd and io_uring with EPERM. clone3 returns
 ENOSYS for fallback to ordinary clone. Installation failure stops the

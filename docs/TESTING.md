@@ -2622,8 +2622,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   exact environment, writes outside the build area (`/`, `/bin`, an input, `/tmp`,
   `/proc/self/root`, `..`, the host path of the secret), reading the secret, a down
   loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
-  ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
-  double fork. The report lists every SKIP line.
+  EPERM and a separate read of `0` from `/proc/sys/user/max_user_namespaces`
+  inside the sandbox, no leaked descriptor, the time limit, and no sandbox process
+  left after a double fork. The report lists every SKIP line.
+  Both sandbox suites check filter mode, `unshare(0)`, namespace `clone`, x32
+  `getpid` and blocked calls with invalid arguments (including `open_tree_attr`)
+  for EPERM, `clone3` for ENOSYS and filter inheritance across fork and exec.
+  The QEMU suite also requires EPERM for i386 `getpid` via `int 0x80` on the
+  guest kernel with IA32 emulation. `spam-unit` evaluates the generated BPF
+  directly for both ABIs, each namespace flag, blocked numbers and ordinary
+  native calls, without relying on the kernel's own permission checks.
   Whether the real runs are skipped is decided once, before any sandbox runs, by an
   independent probe of the host (`restricted_host`): `unshare(0)` failing with EPERM
   (a system-call filter), `user.max_user_namespaces` or
