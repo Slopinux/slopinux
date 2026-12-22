@@ -1463,6 +1463,39 @@ def named_builds():
     run(st, "verify", "hello")
 
 
+def named_http_redirects():
+    """HTTP alone, without --ca: the named build supplies the origin restriction."""
+    sys.path.insert(0, str(root / "tests/spam"))
+    import httpfixture
+    source = httpfixture.RepoServer(served)
+    other = httpfixture.RepoServer(served)
+    try:
+        data = tar_bytes("hello-1", {"fake-install": b"file verified.txt 644 verified\n"})
+        path = "/named.tar"
+        _, r, out = recipe("named-http", [("url", "named.tar", data, [], source.url + path)])
+        packed = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+        binary = make_package("hello", "1.0", {"bin/hello": b"binary\n"})
+        repo = Repo("named-http", [binary, Path(json.loads(packed.stdout)["recipe"])])
+        st = client("named-http-state", [repo])
+
+        # Both ports serve the correct bytes, so a digest mismatch cannot hide a redirect.
+        source.rule(path, "redirect", other.url + path, times=1)
+        failed = build_in(st, "hello", out, "--no-cache", status=None)
+        check(other.accepted == 0, f"named HTTP: connections to second port: {other.accepted}")
+        check(failed.returncode == 1 and "unconfigured origin" in err(failed) and source.paths() == [path],
+              f"named HTTP: reject a port change: {err(failed)}")
+
+        source.rule(path, "redirect", source.url + "/same.tar", times=1)
+        source.rule("/same.tar", "serve", "named.tar", times=1)
+        build_in(st, "hello", out, "--no-cache")
+        files = read_slpkg(out / "hello-1.0-x86_64.slpkg")[1]
+        check(source.paths() == [path, path, "/same.tar"] and files["verified.txt"][2] == b"verified\n",
+              "named HTTP: follow a same-origin redirect and package the source")
+    finally:
+        other.stop()
+        source.stop()
+
+
 def https_dependencies(repo):
     """Build dependencies from an https:// repository take the path of `install
     NAME` (D-120): `repo add --ca FILE` stores the CA certificate, and the build
@@ -1550,9 +1583,11 @@ def https_dependencies(repo):
     fetched = fresh("fetched")
     fetch = ["fetch-recipe", "hello@1.0", "--output", fetched, "--json"]
     server = httpfixture.RepoServer(paired.dir, tls=ctx)
+    mirror = httpfixture.RepoServer(paired.dir, tls=ctx)
     try:
         st = fresh("recipe-https") / "state"
-        run(st, "repo", "add", paired.name, server.url, "--root-sha256", paired.digest, "--ca", certs / "ca.pem")
+        run(st, "repo", "add", paired.name, server.url, "--root-sha256", paired.digest,
+            "--ca", certs / "ca.pem", "--mirror", mirror.url)
         before = server.paths()[:]
         missing = run(st, "fetch-recipe", "hello", "--output", fetched, status=1)
         check("no recipe for hello 2.0" in err(missing), "recipe: missing latest recipe names the selected version")
@@ -1560,12 +1595,45 @@ def https_dependencies(repo):
         result = json.loads(run(st, *fetch).stdout)
         check(server.paths()[len(before):] == ["/recipes/" + signed.name] and Path(result["path"]).read_bytes() == signed.read_bytes(),
               "recipe: one TLS request, signed bytes preserved")
+        refused = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        refused.load_cert_chain(certs / "other.pem", certs / "other.key")
+        refused.set_alpn_protocols(["http/1.1"])
+        server.tls = refused
+        (fetched / signed.name).unlink()
+        result = json.loads(run(st, *fetch).stdout)
+        check(mirror.paths() == ["/recipes/" + signed.name] and len(result["warnings"]) == 1
+              and str(server.port) in result["warnings"][0] and Path(result["path"]).read_bytes() == signed.read_bytes(),
+              f"recipe: refused primary certificate, one verified TLS mirror request: {result}")
     finally:
         server.stop()
+        mirror.stop()
     http = client("recipe-http", [(paired, paired.served("paired"))])
     (fetched / signed.name).unlink()
     run(http, *fetch)
     check((fetched / signed.name).read_bytes() == signed.read_bytes(), "recipe: HTTP signed archive")
+    primary = httpfixture.RepoServer(paired.dir)
+    mirror = httpfixture.RepoServer(paired.dir)
+    try:
+        try:
+            st = fresh("recipe-mirror") / "state"
+            run(st, "repo", "add", paired.name, primary.url, "--root-sha256", paired.digest, "--mirror", mirror.url)
+            primary.clear()
+            primary.rule("/repository.json", "reset", 0)
+            run(st, "update", status=1)
+            check("/repository.json" in primary.paths() and not mirror.paths(),
+                  "recipe: timestamp still stops at an unresponsive primary (170.b)")
+            # A failed update marks the repository unavailable. Restore
+            # a verified snapshot before testing the archive path.
+            primary.clear()
+            run(st, "update")
+        finally:
+            primary.stop()
+        (fetched / signed.name).unlink()
+        run(st, *fetch)
+        check(mirror.paths() == ["/recipes/" + signed.name] and (fetched / signed.name).read_bytes() == signed.read_bytes(),
+              "recipe: one HTTP mirror request after primary stopped")
+    finally:
+        mirror.stop()
     tls = httpfixture.RepoServer(repo.dir.parent, tls=ctx)
     try:
         st = fresh("deps-https") / "state"
@@ -1955,6 +2023,7 @@ else:
     faults()
     main_repo = dependencies()
     named_builds()
+    named_http_redirects()
     dependency_limits(main_repo)
     dependency_refusals(main_repo)
     https_dependencies(main_repo)

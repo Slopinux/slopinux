@@ -321,6 +321,15 @@ def paired_recipes(p):
     saved.symlink_to(binary)
     assert p.cerr(state, *fetch)["code"] == "exists" and saved.is_symlink()
     saved.unlink()
+    # Kernel checkpoint: allow exactly half the archive, then kill the
+    # real client on its next write. No timing dependence or test hook.
+    def interrupt_save():
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        limit = archive.stat().st_size // 2
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    p.c["invoke"]([*fetch, "--root", state], status=-signal.SIGXFSZ, add_root=False, setup=interrupt_save)
+    assert not list(out.iterdir())
     result = p.cval(state, *fetch)
     assert result["recipe"] == ref and result["repository"] == "main" and result["path"] == str(saved)
     assert saved.read_bytes() == archive.read_bytes() and saved.stat().st_mode & 0o777 == 0o600
@@ -537,6 +546,56 @@ def thresholds(p):
     assert done["committed"] and not (directory / "pending").exists(), done
     p.cval(state, "update")
     assert [r["name"] for r in p.cval(state, "search", "tool")["results"]] == ["tool"]
+
+
+def recipe_preservation(p):
+    """Reject unpaired additions and changes to existing recipes during renewal."""
+    suite = run_path(str(p.c["root"] / "scripts/tests/spam-repo-test.py"))["Suite"]
+    # Suite resets scratch/repo; basics() keeps p.base/repo for later clients.
+    scratch = p.base / "recipe-preservation"
+    scratch.mkdir(mode=0o700)
+    s = suite(dict(p.c, scratch=scratch))
+    directory = s.base / "recipes"
+    archive = s.archive("paired")
+    packages = [(archive, f"packages/{hashlib.sha256(archive.read_bytes()).hexdigest()}.slpkg")]
+    recipe = s.recipe("paired")
+    root = s.publish(directory, "main", roots=[s.root()], packages=packages, recipes=[recipe])["1"]
+    # Test-only role keys from repo-fixture.rs and spam-repo-test.py's ROLES.
+    for i, role in enumerate(("timestamp", "snapshot", "targets"), 3):
+        key = p.keys / f"recipe-{role}"
+        key.touch(mode=0o600)
+        key.write_text(f"slopinux-ed25519-private-key-v1\na7{i:02x}{'5c' * 30}\n")
+
+    sign = ["repo", "sign", directory, "--root-sha256", root]
+    assert p.error(*sign, "--expires", f"targets={p.far}", "--signing-key", p.key("recipe-targets"))["code"] == "incomplete"
+    finish = [*sign, "--expires", f"snapshot={p.far}", "--expires", f"timestamp={p.far}",
+              "--signing-key", p.key("recipe-snapshot"), "--signing-key", p.key("recipe-timestamp")]
+    pending = directory / "pending/targets.json"
+    original = pending.read_bytes()
+
+    def check_release(version):
+        state = p.client("recipe")
+        p.cval(state, "repo", "add", "main", directory, "--root-sha256", root)
+        assert p.cval(state, "repo", "list")[0]["versions"]["targets"] == version
+        assert p.cval(state, "info", "paired")["recipe"] == recipe
+        assert p.cval(state, "install", "paired")["changed"]
+
+    # Re-sign each variant so signature validation cannot mask the policy check.
+    for label, entries in (("add", [recipe, dict(recipe, name="extra")]),
+                           ("replace", [dict(recipe, length=124)]), ("remove", [])):
+        variant = s.base / label
+        s.publish(variant, "main", packages=packages, recipes=entries, version=2)
+        pending.write_bytes((variant / "metadata/targets/2.json").read_bytes())
+        before = snapshot(directory)
+        error = p.error(*finish)
+        reason = "a new recipe lacks a matching binary" if label == "add" else "changes existing recipe entries"
+        assert error["code"] == "repository" and reason in error["message"], (label, error)
+        assert snapshot(directory) == before, label
+        check_release(1)
+
+    pending.write_bytes(original)
+    assert p.value(*finish)["committed"]
+    check_release(2)
 
 
 def criterion9(p):
@@ -1021,6 +1080,9 @@ def test(c):
     directory, digest, _ = basics(p)
     paired_recipes(p)
     thresholds(p)
+    before = snapshot(directory)
+    recipe_preservation(p)
+    assert snapshot(directory) == before, "recipe fixtures changed the publisher repository"
     criterion9(p)
     concurrency(p, directory, digest)
     lost_key(p)

@@ -1035,7 +1035,7 @@ fn offer<'a>(loaded: &'a Loaded, spec: &Spec) -> Result<(usize, Vec<&'a Offer>, 
         Selection::Unavailable(i, reason) => {
             return Err(repos::blocked(&loaded.entries[i], reason, &spec.name))
         }
-        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded.entries[i], &spec.name)),
+        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded, i, &spec.name)),
         // D-130 (review finding P2-2): the first repository that has the name
         // removed it entirely; no later repository supplies it.
         Selection::Removed(i, records) => {
@@ -1094,12 +1094,10 @@ fn save_recipe(dir: &Fd, output: &str, repository: &str, recipe: &crate::repo_me
                bytes: &[u8], warnings: &[String]) -> Result<Answer> {
     let file = format!("{}.slrecipe", crate::repo_metadata::hex(&recipe.sha256));
     let destination = format!("{}/{}", output.trim_end_matches('/'), file);
-    // Same exclusive creation and cleanup on write failure as `spam export`.
-    crate::keyfile::create(dir, &file, bytes, 0o600).map_err(|e| match e {
+    dir.publish_private(&file, bytes).map_err(|e| match e {
         Error::Io(ffi::EEXIST) => repos::error("exists", format!("{} already exists", destination)),
         other => other,
     })?;
-    dir.sync()?;
     let mut human = format!("saved verified recipe for {} {} from {}: {}", recipe.name, recipe.version, repository, destination);
     for warning in warnings {
         human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));

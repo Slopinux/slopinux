@@ -35,6 +35,7 @@ off_t lseek(int fd, off_t offset, int whence);
 int unlink(const char *path);
 int unlinkat(int dirfd, const char *path, int flags);
 int renameat(int oldfd, const char *oldpath, int newfd, const char *newpath);
+int linkat(int oldfd, const char *oldpath, int newfd, const char *newpath, int flags);
 int symlinkat(const char *target, int dirfd, const char *path);
 ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t size);
 int rename(const char *oldpath, const char *newpath);
