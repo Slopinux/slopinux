@@ -998,7 +998,8 @@ printf '<%s>' "${alias}" """)
         self.assertIn(b":2:1: unsupported slopsh language version", result.stderr)
         self.command("# slopsh-version: 1x\nprintf unexpected", status=2, output=b"",
                      diagnostic=b"unsupported slopsh language version")
-        for marker in ("#slopsh-version: 2", "# slopsh-version 2", "# slopsh-version: 2"):
+        for marker in ("#slopsh-version: 2", "# slopsh-version 2",
+                       "# slopsh-version: 2", "# Slopsh-version: 2"):
             with self.subTest(marker=marker):
                 self.command(f"{marker}\nprintf unexpected", status=2, output=b"",
                              diagnostic=b"unsupported slopsh language version")
