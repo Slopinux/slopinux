@@ -19,6 +19,19 @@ passed 245 checks each; ELF audits, analysis (32 C sources), dependency
 and decision checks passed. A host cross-check against Python zlib passed
 500 independent streams and rejected each undersized output buffer.
 
+**#352 viewer review (2026-12-22).** Redraw fills only the margins. Both
+geometry regressions failed with the old full-screen fill. The host suites
+passed 245 checks each (normal and UBSan), including Q, Esc, F2, arrow
+repeat and SYN_DROPPED recovery. Both graphics ELF audits, decisions-check
+and both simulated capture checks from #351 passed. Viewer renderer SIGKILL,
+restart with Q and F2 VT recovery await guest verification in CI.
+
+**#351 screenshot review (2026-12-22).** Centered PPM and text captures
+now wait for all sampled pixels in one frame. Local simulated QMP replays
+failed on the first frame before the change and passed on the third after it.
+The delayed-frame checks reject `any`, unconditional success and success
+on timeout. Guest verification is pending CI.
+
 **Display G2d (2026-12-19, D-206).** `slopgfx view FILE [--background RRGGBB]`
 opens one BMP or PPM on supervised tty1. Fit and actual size are separate
 zoom bases. Zoom up to 16×, pan with arrows, centre with Home and hide the
