@@ -174,13 +174,15 @@ Choose a session at the SlopBoot menu:
 
 | Key | Session |
 |---|---|
-| **G** | Slopgfx desktop with a Slopsh terminal (uid 65534). Esc closes the desktop and returns to the root console. |
+| **G** | Slopgfx desktop with a Slopsh terminal (uid 65534). Esc or F2 closes the desktop and returns to the root console on tty1. |
 | **T**, **Enter**, or wait 8 seconds | Text console on tty1. |
 | **V** | Text console with verbose kernel messages. |
 
 Both modes allow local **root access without a password**. Use a private
 machine. The desktop needs a keyboard, a relative mouse and a 32-bit XRGB
-framebuffer. If setup fails, Slopinux continues in text mode. Use
+framebuffer. Live waits up to four seconds for input devices. If setup
+fails, Slopinux continues in text mode. After connecting a missing device,
+run `slopgfx desktop --live terminal` on tty1 to try again. Use
 `slopctl poweroff` at the root console to shut down.
 The session lives in RAM and has no installer or automatic disk mounts.
 Manual writes to devices can still destroy data. Networking is not configured.

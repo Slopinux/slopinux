@@ -29,6 +29,7 @@
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
+                "       slopgfx desktop --live terminal\n"
                 "       slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]\n"
                 "         N: 1 or 2; APP: counter, palette, bars or terminal\n"
                 "       slopgfx bench [--kms]\n"

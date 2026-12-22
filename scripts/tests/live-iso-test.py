@@ -30,7 +30,7 @@ def desktop(qmp, deadline, mode):
     # Verify a command actually runs in the unprivileged graphical PTY.
     qmp.send_key("id -u > /tmp/desktop-uid\n")
     time.sleep(0.5)
-    qmp.press(["esc"])
+    qmp.press(["esc" if mode == "graphical" else "f2"])
 
 
 def boot(work, mode):
@@ -52,6 +52,8 @@ def boot(work, mode):
         args += ["-machine", "pc,i8042=off", "-device", "qemu-xhci", "-device", "usb-kbd",
                  "-drive", f"file={stick},format=raw,if=none,id=stick",
                  "-device", "usb-storage,drive=stick,bootindex=1"]
+        if mode == "usb-graphical":
+            args += ["-device", "usb-mouse"]
     with subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
         console = vga["Console"](proc, deadline)
@@ -62,21 +64,26 @@ def boot(work, mode):
                 raise TimeoutError("missing SlopBoot Live menu")
             if not console.wait_for(b"Starting automatically", 10):
                 raise TimeoutError("missing SlopBoot countdown")
+            text_deadline = time.monotonic() + 4
             qmp.screendump(build / f"slopboot-{mode}.ppm")
-            graphical = mode in ("graphical", "fallback")
+            graphical = mode in ("graphical", "usb-graphical", "fallback")
             if graphical:
                 qmp.send_key("g")
                 if not console.wait_for(b"Graphical desktop", 10):
                     raise TimeoutError("graphical boot was not selected")
             elif mode == "text":
                 qmp.send_key("t")
-            if mode == "usb":
+            elif mode == "usb":
                 qmp.send_key("v")
                 if not console.wait_for(b"Loading Linux (verbose)", 10):
                     raise TimeoutError("verbose boot was not selected")
-            elif not console.wait_for(b"Loading Linux...", 20):
-                raise TimeoutError("default boot did not start")
-            if mode == "graphical":
+            if mode == "text":
+                if (not console.wait_for(b"Loading Linux...", text_deadline - time.monotonic())
+                        or time.monotonic() >= text_deadline):
+                    raise TimeoutError("T did not start loading within four seconds")
+            elif mode != "usb" and not console.wait_for(b"Loading Linux...", 20):
+                raise TimeoutError("boot did not start")
+            if graphical and mode != "fallback":
                 desktop(qmp, min(deadline, time.monotonic()+30), mode)
             # No serial shell: issue commands using only the local keyboard.
             while time.monotonic() < deadline and proc.poll() is None:
@@ -86,7 +93,18 @@ def boot(work, mode):
             else:
                 raise TimeoutError("no response from tty1")
             qmp.screendump(build / f"live-{mode}.ppm")
-            if mode == "graphical":
+            if mode == "fallback":
+                # The renderer's diagnostic must be inside the one-shot marker directory.
+                qmp.send_key("cat /run/live-desktop-started/error > /dev/ttyS0\n")
+                if not console.wait_for(b"slopgfx: no compatible relative mouse found", 5):
+                    raise RuntimeError("missing desktop attempt or wrong fallback reason")
+                # Exercise the printed retry command with a genuinely late USB mouse.
+                qmp.send_key("slopgfx desktop --live terminal\n")
+                time.sleep(1)
+                qmp.command("device_add", {"driver": "usb-mouse", "id": "late-mouse"})
+                desktop(qmp, min(deadline, time.monotonic()+30), mode)
+                time.sleep(0.5)  # Allow VT restoration before typing the first command.
+            if graphical:
                 qmp.send_key("cat /tmp/desktop-uid > /dev/ttyS0\n")
                 if not console.wait_for(b"65534", 5):
                     raise RuntimeError("no command output from graphical terminal")
@@ -123,5 +141,5 @@ def boot(work, mode):
 with tempfile.TemporaryDirectory(dir=build) as tmp:
     directory = Path(tmp)
     (directory / "sentinel.img").write_bytes(b"keep" + bytes(8 * 1024**2 - 4))
-    for medium in ("graphical", "text", "cd", "usb", "fallback"):
+    for medium in ("graphical", "text", "cd", "usb", "usb-graphical", "fallback"):
         boot(directory, medium)

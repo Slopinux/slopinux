@@ -1,6 +1,17 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Live review #453 (D-231, 2026-12-22).** Live input discovery now shares
+four seconds of retries. Esc and F2 exit to tty1. The session reports the
+failure and prints the manual desktop command after a failed launch.
+Slopgfx build/audit, 172 host checks, gfx-lab, Stage 10 tool audits and
+two layout tests, and decisions-check passed. Simulated console responses
+confirmed the harness now rejects ignored T and a wrong fallback reason.
+No ISO, QEMU or full suites run for this revision. Next: run all six
+`run-test-live` boots including USB graphics, F2 and delayed mouse attach;
+CI runs `stage10-test` but neither Stage 10 media gate. Preserve c634b51
+when merging Slopinux/slopboot#1 before this PR.
 
 **Slopinux Live modes (D-231, 2026-12-21).** SlopBoot c634b51 offers
 G for Slopgfx with a PTY terminal and T for text; the eight-second default

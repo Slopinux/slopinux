@@ -32,12 +32,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
   installer and installed-disk boot.
 
-- `make run-test-live` boots the Live ISO five times through OVMF. Optical
+- `make run-test-live` boots the Live ISO six times through OVMF. Optical
   boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
-  and PS/2 disabled covers `T`, `V` and `G` without a mouse. The graphical
-  case checks terminal pixels, runs `id -u` inside the PTY, exits with Esc
-  and checks the result (65534) from tty1. The missing-mouse case must
-  reach tty1 without manual intervention. QMP
+  and PS/2 disabled covers `T`, `V` and `G` with and without a USB mouse.
+  `T` must start loading within four seconds of the countdown. Graphical
+  cases check terminal pixels, run `id -u` inside the PTY, exit with Esc
+  (optical) or F2 (USB) and check the result (65534) from tty1. Without a
+  mouse, tty1 must return automatically with the missing-mouse diagnostic
+  in `/run/live-desktop-started/error`. The test retries manually and
+  hotplugs a USB mouse one second after launching Slopgfx. QMP
   sends commands to tty1, captures the screen and checks the response
   via serial redirection. Each boot checks mounts, requests poweroff
   and verifies the attached test disk's hash. Default `TIMEOUT`: 180 s.

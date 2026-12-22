@@ -1,12 +1,18 @@
 #!/bin/slopsh
 # slopsh-version: 1
-# Start graphics once. After Esc or a failed setup keep tty1 usable.
+# Start graphics once. After Esc, F2 or a failed setup keep tty1 usable.
 case " $(cat /proc/cmdline) " in
     *" slop.live=graphical "*)
         if mkdir /run/live-desktop-started 2>/dev/null; then
-            echo "Starting Slopinux desktop. Esc returns to the root console."
-            /bin/slopsh /bin/load-gpu-modules && slopgfx desktop terminal ||
-                echo "Desktop unavailable. Continuing in text mode."
+            echo "Starting Slopinux desktop. Esc or F2 returns to the root console."
+            if /bin/slopsh /bin/load-gpu-modules; then
+                if ! slopgfx desktop --live terminal 2>/run/live-desktop-started/error; then
+                    cat /run/live-desktop-started/error
+                    echo "Desktop unavailable. Retry: slopgfx desktop --live terminal"
+                fi
+            else
+                echo "Desktop module or devpts setup failed. Continuing in text mode."
+            fi
         fi
         ;;
 esac

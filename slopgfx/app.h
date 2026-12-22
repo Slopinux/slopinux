@@ -19,6 +19,7 @@ struct session {
     int invoke;
     int benchmark;
     int kms;
+    int live;
 };
 
 extern const struct session default_session;

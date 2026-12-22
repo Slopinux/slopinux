@@ -233,6 +233,10 @@ one and mark the old one `Superseded by D-NNN`.
   desktop or a setup error returns to the existing passwordless Live root
   console. A marker under `/run` prevents restart loops. This is a private
   Live session, with no login boundary between the desktop and local root.
+- **Review #453 (2026-12-22):** `desktop --live terminal` shares forty
+  100 ms waits across keyboard and mouse discovery for asynchronous USB
+  probes. F2 exits like Esc because Live has no shell on tty2. Ordinary
+  desktop sessions retain their immediate probe and tty2 switch.
 
 ## D-230 — Build standalone SlopBoot for all Stage 10 media
 

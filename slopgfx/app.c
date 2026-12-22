@@ -23,6 +23,11 @@ const struct application *app_find(const char *name)
 int session_parse(struct session *session, int count, char **names)
 {
     struct session result = {0};
+    if (count == 2 && !strcmp(names[0], "--live") && !strcmp(names[1], "terminal")) {
+        result.live = 1;
+        names++;
+        count--;
+    }
     if (count > 0 && !strcmp(names[0], "--kms")) {
         result.kms = 1;
         names++;
