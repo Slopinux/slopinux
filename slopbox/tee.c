@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,7 @@ int cmd_tee(int argc, char **argv)
     int count = 0;
     struct tee_output *outputs = NULL;
     char buffer[8192];
+    const struct sigaction ignore_pipe = { .sa_handler = SIG_IGN };
 
     while (first < argc && argv[first][0] == '-' && argv[first][1] != '\0') {
         if (strcmp(argv[first], "--") == 0) {
@@ -59,6 +61,11 @@ int cmd_tee(int argc, char **argv)
         } else {
             return box_usage("[-a] [FILE...]");
         }
+    }
+    /* A disconnected reader must fail only its own output with EPIPE. */
+    if (sigaction(SIGPIPE, &ignore_pipe, NULL) != 0) {
+        box_perror("SIGPIPE");
+        return 1;
     }
     if (argc - first > 0) {
         outputs = calloc((size_t)(argc - first), sizeof *outputs);
@@ -97,7 +104,7 @@ int cmd_tee(int argc, char **argv)
             break;
         if (!stdout_failed &&
             write_all(1, buffer, (size_t)got) != 0) {
-            box_write_error();
+            box_error("standard output: write error: %s", strerror(errno));
             stdout_failed = 1;
             result = 1;
         }

@@ -762,6 +762,24 @@ else
     fail "tee stdout write failure: status $tee_full_status or missing diagnostic"
 fi
 check_file_equal "tee keeps writing files after stdout failure" tee-kept-expected tee-kept
+check_status "tee survives a closed stdout pipe" 0 "$PYTHON" - "$BOX" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+data = bytes(range(256)) * 128
+reader, writer = os.pipe()
+os.close(reader)
+with os.fdopen(writer, "wb") as pipe:
+    result = subprocess.run([sys.argv[1], "tee", "tee-left", "tee-right"],
+                            input=data, stdout=pipe, stderr=subprocess.PIPE)
+if result.returncode != 1 or result.stderr.count(b"standard output: write error") != 1:
+    sys.exit(f"tee returned {result.returncode}: {result.stderr!r}")
+for name in ("tee-left", "tee-right"):
+    if Path(name).read_bytes() != data:
+        sys.exit(f"incomplete output: {name}")
+PY
 if printf 'x\n' | "$BOX" tee /dev/full >/dev/null 2>tee-file-err; then
     tee_file_status=0
 else
