@@ -18,6 +18,8 @@
 #define O_APPEND    02000
 #define O_NONBLOCK  04000
 #define O_DIRECTORY 0200000
+#define O_TMPFILE   (020000000 | O_DIRECTORY)
+#define AT_SYMLINK_FOLLOW 0x400
 #define O_NOFOLLOW  0400000
 #define O_CLOEXEC   02000000
 #define O_PATH      010000000
@@ -40,7 +42,7 @@
 #define AT_REMOVEDIR 0x200
 
 /*
- * Open `path`. A third argument (mode_t) is read only when `flags` contains O_CREAT.
+ * Open `path`. A third argument (mode_t) is read for O_CREAT or O_TMPFILE.
  * Returns a file descriptor, or -1 with errno set.
  */
 int open(const char *path, int flags, ...);

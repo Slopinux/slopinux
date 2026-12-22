@@ -3001,14 +3001,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   dependencies, locked profiles, binary dry runs, explicit HTTPS source
   CA and incompatible flags.
 - `fetch-recipe`: `spam-build-run` checks HTTP and TLS repositories,
-  exact bytes and no request for an older recipe when the newest package
+  exact bytes, one mirror request after primary shutdown or certificate
+  refusal, and no request for an older recipe when the newest package
   has none. `spam-core-run` checks local tampering, symlinks, exclusive
-  output creation, mode 0600 and withdrawal.
+  output creation, SIGXFSZ halfway through the write followed by a retry, mode 0600
+  and withdrawal.
 - `make spam-core-run` includes `paired_recipes` in the non-root publisher
   suite: separate publisher keys, a mixed pending release, tamper detection
   before cosigning, client discovery, binary installation and withdrawal.
 - `make spam-unit-run` covers `.slrecipe` signature, target binding, framing
-  and local source checks. `make spam-build-run` exercises `package --recipe`
+  and local source checks. With two required targets signatures, `pending_recipes`
+  checks that the second signer rejects changes to existing recipes on targets
+  renewal, additions or drops on root renewal, and recipe withdrawals that
+  disagree with binary withdrawals. Each corrected release must commit.
+  `make spam-build-run` exercises `package --recipe`
   as an ordinary user, including reproducibility, declared inputs, an
   unreachable remote URL, a script symlink, accidental inclusion of the
   signing key and a changed local source.
