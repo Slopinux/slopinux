@@ -25,6 +25,7 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
     let mut second = record.clone();
     second.version = "1.10.0-rc.1".to_string();
     let db = Database {
+        strict: Default::default(),
         id: "g-00000000000000000000000000000000".to_string(),
         packages: alloc::vec![record, second],
         selections: alloc::vec![Selection {

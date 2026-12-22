@@ -52,6 +52,7 @@ static void init_service(struct service *svc, const char *name)
     svc->console = 1;
     svc->state = SERVICE_STOPPED;
     svc->notify_fd = -1;
+    svc->notify_peer = -1;
     svc->out_fd = -1;
     svc->err_fd = -1;
 }

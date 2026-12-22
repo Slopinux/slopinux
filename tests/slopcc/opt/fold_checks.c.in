@@ -1,0 +1,41 @@
+/* Folding with the 14k checks: the checks of a division by the constant 2 are decided
+ * by the folder alone (the divisor is a constant of the IR) and the trap block becomes
+ * unreachable; an addition that overflows is never folded, so its check and trap stay,
+ * and one that does not overflow becomes a constant with no check left. */
+//! flags: -fsanitize=undefined -fsanitize-trap=all
+//! golden: -O0
+//! golden: -O1 --opt-passes=fold
+//! golden: -O1
+//! ir half -O1 lacks trap|brcmp
+//! ir ovf -O1 has add\.trapv
+//! ir ovf -O1 has ^    trap$
+//! ir noovf -O1 lacks trapv|trap|add
+//! ir noovf -O1 has const 2147483647
+//! ir shift40 -O1 has ^    trap$
+int half(int a)
+{
+    return a / 2;
+}
+
+int ovf(void)
+{
+    int a = 2147483647;
+    return a + 1;
+}
+
+int noovf(void)
+{
+    int a = 2147483646;
+    return a + 1;
+}
+
+int shift40(int a)
+{
+    int n = 40;
+    return a << n;
+}
+
+int main(void)
+{
+    return half(-9) == -4 && noovf() == 2147483647 ? 0 : 1;
+}

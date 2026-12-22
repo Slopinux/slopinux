@@ -33,7 +33,7 @@ for binary in "$@"; do
         -*) operand=./$binary ;;
         *) operand=$binary ;;
     esac
-    matches=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' \
+    matches=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' -e '--interrupt-verify' \
         -- "$operand")
     searched=$?
     if [ "$searched" -gt 1 ]; then

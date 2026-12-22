@@ -312,7 +312,7 @@ The build fails unless every runtime binary passes all of these checks. The only
 is the opt-in Rust toolchain package permitted by D-167, which is never part of default
 images or base binaries and has a separate package audit
 (`scripts/rust-package-audit.py`). The base audit also rejects linker inputs under
-`build/rust-port/` and `build/r6/` (see below).
+`build/rust-port/` and `build/rust-native-toolchain/` (see below).
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
@@ -355,9 +355,11 @@ With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
 judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
 stay foreign, and the report names the Rust runtime libraries it accepted.
 
-Check 1 rejects any input under `build/rust-port/` or `build/r6/`, even inside `build/`:
-those trees hold optional Rust port and toolchain inputs (D-167, D-168, D-169), never base
-runtime inputs. `--rust-std-guest` lifts that rejection only for the R5 guest audit whose
+Check 1 rejects `rust-port` and `rust-native-toolchain` directories anywhere
+under `build/` (D-167, D-168, D-169, D-227). In legacy `r6` directories it still
+rejects `src`, `pkg`, `host-sysroot`, `test-sysroot` and immediate `.rlib` files.
+Ordinary outputs such as `build/r6/obj` are allowed.
+`--rust-std-guest` lifts that rejection only for the R5 guest audit whose
 resolved binary path ends in `rust-port/guest`; the base build never passes it.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
@@ -447,7 +449,7 @@ The shared static contract remains for base `no_std` components. Host import
 counts alone do not define required entry points. R5 is verified in the
 dedicated guest described in TESTING. R6 (D-169) adds the opt-in native
 compiler: `rust-port/compiler.py` extracts the checked
-`rustc-1.100.1-src.tar.xz` under `build/r6/src`, applies the R6 source patches
+`rustc-1.100.1-src.tar.xz` under `build/rust-native-toolchain/src`, applies the R6 source patches
 from the repository without vendoring upstream code, and builds a static
 `rustc` with the in-tree Cranelift backend and a built-in
 `x86_64-unknown-slopinux` target (`Os::Slopinux`, panic abort, static
@@ -457,7 +459,7 @@ linker replaces GNU `ld` for guest links and appends the package's
 stripped `rustc` and `rust-slopld`, the public target rlibs, gzip-compressed
 standalone `.rmeta` files (decompressed by the patched metadata loader) and the
 native objects; the separate `scripts/rust-package-audit.py` checks its static
-ELF inputs and payload size. Default images, `make`, `make check` and
+ELF inputs, archive members (D-227) and payload size. Default images, `make`, `make check` and
 `make run-tests` do not build, install or link this package. Limits: no
 proc-macro loading, Cargo, self-hosting, unwinding or guest inline assembly
 (no assembler is packaged); the acceptance package uses a test signing key.
@@ -554,7 +556,10 @@ Common conventions every component follows. Expanded as components appear.
   up to four concurrent ingest connections so no writer displaces PID 1. `sloplog`
   queries `/run/slop/logq.sock` and supports service filtering, the last N records and
   follow mode. `sloplogd` writes checksummed records to `/var/log/slop/`, `fsync`s each
-  one, rotates and recovers a truncated tail (D-053); a `login` writer cannot set a
+  one, rotates and recovers a truncated tail (D-053); trusted root-managed/login records
+  use `journal.log*`, untrusted `/dev/log` and non-root unit records use
+  `untrusted/journal.log*`, with independent rotation within the configured total and a
+  per-uid byte quota for untrusted data (D-223). A `login` writer cannot set a
   managed service name through `/dev/log`. `sloplogd` is an ordinary service; if it is
   absent or dies, PID 1 never blocks: it queues up to 64 KiB of records
   (at most 16 KiB per service name across both streams), tries one non-blocking flush
@@ -609,6 +614,20 @@ Common conventions every component follows. Expanded as components appear.
   sends it). `slopctl` is the client.
 - **Packages:** defined in Stage 8.
 
+The shared D-170 rule covers D-102 account-expiry and password-inactivity checks after
+password verification; forced password changes are not implemented. Interactive
+service startup explicitly hangs up and reopens the same selected tty as defense in depth
+(D-188): on the reviewed kernel, session-leader exit already revokes surviving
+descendants' tty descriptors after logout and SIGKILL, so this is not a
+demonstrated pre-patch exploit fix. The journal client escapes control/non-ASCII
+message bytes and literal backslashes and indents embedded newlines without
+changing stored payloads.
+
+D-103 mounts `/run` as tmpfs with mode 0755 and a capacity limit of 10% of RAM.
+Ordinary users cannot create entries in its root. A service requiring writable
+runtime state needs its own suitably owned subdirectory. Mount errors retain the
+existing log-and-continue behavior; this is not a fail-closed boot guarantee.
+
 ## 7. Filesystem layout (target)
 
 ```
@@ -645,7 +664,7 @@ Common conventions every component follows. Expanded as components appear.
                 profiles/default/current/tree/bin is on every login PATH
 ~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)
 ~/.local/bin/   symlinks SPAM created for the user's default profile (links.json)
-/var/log/slop/  persistent journal: journal.log plus journal.log.N (0600, Stage 6 #7)
+/var/log/slop/  persistent journal: trusted journal.log* and untrusted/ journal.log* (0600, D-223)
 /var/log        logs
 /home  /root    user homes
 ```
@@ -692,6 +711,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
+| `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make vga-initramfs` | Assemble the VGA shell image: logger plus Slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
@@ -803,9 +823,24 @@ network drivers are requested (D-100).
   `/etc` with mode 0600, `fsync`s and renames it, drops privileges after a successful
   write and runs no external command. It reads every password before taking
   `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
-  waits two seconds after a wrong old password, as `login` does (friction only, not a
-  limit on guessing). Its real uid stays the caller's, so the caller can signal it,
-  also while it holds the lock; other edits then give up after 10 s (D-083). The
+  waits two seconds after a wrong old password, as `login` does; that fixed delay is
+  friction, not the limit on guessing. Root and console `login` are exempt. Non-root
+  `passwd` charges before verification and removes the charge on success under the
+  per-account failure policy of D-194 in `/etc/.slopuser.attempts` (root:root 0600,
+  regular, single-linked, bounded at 64 KiB, versioned sorted records, atomic
+  `fsync`+rename writes): five failures impose cooldowns of 30 s, 60 s, 2 min, 4 min
+  and then 5 min (capped), reset by successful authentication or password change or
+  after 15 minutes without failures. During a cooldown the same dummy PBKDF2, two-
+  second delay and failure message run without counting another failure. State
+  updates take a short exclusive `flock` on `/etc/.slopuser.attempts.lock`, and one
+  per-account `fcntl` byte-range lock is held during PBKDF2 so parallel verifications
+  for an account serialize without holding the state lock across PBKDF2. Unsafe or
+  malformed attempt state refuses password changes but never blocks console
+  login. Before taking attempt locks and again before locking the database,
+  `passwd` switches all uids to root and ignores terminal job-control and
+  interrupt signals (D-196). It restores the real uid and signal dispositions
+  between these sections, before prompting for a new password. Authorization
+  and the final privilege drop use the saved caller identity. The
   console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; the dual-console image runs the same getty on `ttyS0` and
   on the VGA `tty1`, each with an explicit `tty` key (D-124). `login` constructs the
@@ -847,7 +882,11 @@ network drivers are requested (D-100).
   `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
   including a pending intent record or a leftover temporary file, slopinit names the
   line when a unit's `user`/`group` cannot be resolved, and `login` journals it while
-  the console only says `Login incorrect`. The test builds' fault hooks
+  the console only says `Login incorrect`. `/etc/.slopuser.attempts` is the shared
+  account-attempt state (D-194); it has its own lock file and atomic writer, stale
+  `.slopuser.attempts.tmp.PID.RANDOM` files are removed under that lock, and a
+  malformed or unsafe attempts file fails closed until root removes it (for example
+  from the `slop.rescue` shell); `slopuser check` does not validate it. The test builds' fault hooks
   (`SLOPUSER_TEST_*`) and `passwd-test`'s identity options never reach an image: the
   audit of the installed tools fails if their names are in the binary.
 - **Recovering a broken account database:** add the word `slop.rescue` to the kernel

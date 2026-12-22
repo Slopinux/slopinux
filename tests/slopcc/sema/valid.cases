@@ -1,3 +1,20 @@
+### alignas-neutral
+_Alignas(0) extern int x;
+_Alignas(8) int x;
+extern int x;
+_Alignas(8) extern int x;
+_Alignas(8) extern int y;
+_Alignas(0) extern int y;
+int y;
+### generic-unselected-lvalues
+struct S { unsigned x:3; } s;
+void f(void) { register int r; int i;
+    int *p = &_Generic(0, int: i, char: s.x, default: r);
+    (void)sizeof _Generic(0, int: i, default: s.x);
+}
+### anonymous-qualified-read
+struct S { volatile struct { const union { int x; }; }; };
+int f(const struct S *p) { const volatile int *q = &p->x; return *q; }
 ### hidden-prototype-not-visible
 void f(void) { extern int g(int); }
 int g();
@@ -204,6 +221,10 @@ static int f = (0.0 / 0.0) || 1 / 0;
 static int g = 0x1p-1074 || 1 / 0;
 static int h = -0.0 && 1 / 0;
 static double i = (1e300 * 1e300 > 0) ? 1.0 : 1 / 0;
+### builtin-nan-empty-literals
+static double d = __builtin_nan("");
+static float f = __builtin_nanf("");
+static long double l = __builtin_nanl("");
 ### floating-values-within-integer-range
 static int a = 2147483647.5 + 0;
 static int b = -2147483648.9 + 0;

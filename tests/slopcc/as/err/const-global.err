@@ -1,0 +1,4 @@
+FILE:10: error: global constant wx used before its value is known (not supported)
+FILE:11: error: global constant lx used before its value is known (not supported)
+FILE:13: error: PC-relative reference to an absolute value (not supported)
+FILE:4: error: global constant k used before its value is known (not supported)

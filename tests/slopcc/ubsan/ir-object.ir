@@ -1,0 +1,92 @@
+function konst [global] params 0 vregs 1
+  B0:
+    v1:i32 = load.4s [t+12]
+    ret.i32 v1
+function var [global] params 1 vregs 10
+  slot 1 i: size 4, align 4
+  B1:
+    v1:i32 = param 0
+    store.4 [slot1+0], v1
+    v2:i32 = load.4s [slot1+0]
+    v3:i64 = ext.4s v2
+    v4:i64 = const 4
+    brcmp ult.i64 v3, v4 ? B3 : B2
+  B3:
+    v5:i64 = addr [t+0]
+    v6:i64 = ext.4s v2
+    v7:i64 = const 8
+    v8:i64 = mul v6, v7
+    v9:i64 = add v5, v8
+    v10:i32 = load.4s [v9+4]
+    ret.i32 v10
+  B2:
+    trap
+function local [global] params 1 vregs 16
+  slot 1 i: size 4, align 4
+  slot 2 l: size 16, align 16
+  B4:
+    v1:i32 = param 0
+    store.4 [slot1+0], v1
+    zero [slot2+0], 16
+    v2:i32 = const 0
+    store.4 [slot2+0], v2
+    v3:i32 = const 0
+    store.4 [slot2+4], v3
+    v4:i32 = const 0
+    store.4 [slot2+8], v4
+    v5:i32 = const 0
+    store.4 [slot2+12], v5
+    v6:i32 = load.4s [slot1+0]
+    v7:i64 = ext.4s v6
+    v8:i64 = const 2
+    brcmp ult.i64 v7, v8 ? B6 : B5
+  B6:
+    v9:i64 = addr [slot2+0]
+    v10:i64 = ext.4s v6
+    v11:i64 = const 8
+    v12:i64 = mul v10, v11
+    v13:i64 = add v9, v12
+    v14:i32 = load.4s [v13+4]
+    v15:i32 = load.4s [slot2+8]
+    v16:i32 = add.trapv v14, v15 -> B5
+    ret.i32 v16
+  B5:
+    trap
+function ptr [global] params 2 vregs 16
+  slot 1 p: size 8, align 8
+  slot 2 i: size 4, align 4
+  B7:
+    v1:i64 = param 0
+    v2:i32 = param 1
+    store.8 [slot1+0], v1
+    store.4 [slot2+0], v2
+    v3:i64 = load.8 [slot1+0]
+    v4:i32 = load.4s [slot2+0]
+    v5:i64 = ext.4s v4
+    v6:i64 = const 8
+    v7:i64 = mul v5, v6
+    v8:i64 = add v3, v7
+    v9:i64 = const 0
+    brcmp lt.i64 v7, v9 ? B8 : B9
+  B9:
+    brcmp uge.i64 v8, v3 ? B10 : B11
+  B8:
+    brcmp ult.i64 v8, v3 ? B10 : B11
+  B10:
+    v10:i64 = const 0
+    brcmp ne.i64 v8, v10 ? B12 : B11
+  B12:
+    v11:i64 = const 0
+    v12:i64 = const 3
+    v13:i64 = and v8, v12
+    brcmp eq.i64 v13, v11 ? B13 : B11
+  B13:
+    v14:i64 = const 4
+    v15:i64 = add v8, v14
+    brcmp uge.i64 v15, v8 ? B14 : B11
+  B14:
+    v16:i32 = load.4s [v15+0]
+    ret.i32 v16
+  B11:
+    trap
+data t .bss size 32 align 16

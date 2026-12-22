@@ -333,7 +333,9 @@ decision file; the rules and the index of all decisions are in
     table, D-094): from `slop_p256_public_key` and `slop_p256_ecdh` down to every bignum
     function they reach, each with its exact count of conditional branches and its
     allowed callees (`ec_curve_init` on public constants and `ec_point_decode` on the
-    peer's public key are allowed, not checked). The two public functions are marked
+    peer's public key are allowed, not checked). This table is for GCC's output; the
+    build by slopcc's tools has a list of its own since 2026-12-19 (owners' decision,
+    D-149 choice 4). The two public functions are marked
     as roots: the check derives the set of functions reachable from them from the
     objects' calls, jumps and relocations (not descending into allowed callees) and
     fails when a reachable function is missing from the table (20 reachable today), so

@@ -1,0 +1,103 @@
+function sum [global] params 1 vregs 17 variadic
+  slot 1 (register save area): size 176, align 16
+  slot 2 n: size 4, align 4
+  slot 3 ap: size 24, align 16
+  slot 4 s: size 8, align 8
+  B0:
+    v1:i32 = param 0
+    store.4 [slot2+0], v1
+    v2:i64 = addr [slot3+0]
+    vastart [v2]
+    v3:i64 = addr [slot3+0]
+    v5:i32 = load.4z [v3+0]
+    v6:i32 = const 40
+    brcmp ugt.i32 v5, v6 ? B2 : B1
+  B1:
+    v7:i64 = load.8 [v3+16]
+    v8:i64 = ext.4z v5
+    v9:i64 = add v7, v8
+    v4:i64 = copy v9
+    v10:i32 = const 8
+    v11:i32 = add v5, v10
+    store.4 [v3+0], v11
+    jmp B3
+  B2:
+    v12:i64 = load.8 [v3+8]
+    v13:i64 = const 8
+    v14:i64 = add v12, v13
+    store.8 [v3+8], v14
+    v4:i64 = copy v12
+    jmp B3
+  B3:
+    v15:i64 = load.8 [v4+0]
+    store.8 [slot4+0], v15
+    v16:i64 = addr [slot3+0]
+    v17:i64 = load.8 [slot4+0]
+    ret.i64 v17
+function give [global] params 1 vregs 6
+  slot 1 x: size 16, align 8
+  slot 2 (temporary): size 16, align 16
+  B4:
+    param [slot1+0], 0 agg 16 int,sse
+    v1:i64 = load.8 [slot1+0]
+    v2:i64 = load.8 [slot1+0]
+    v3:i32 = clz v2
+    v4:i64 = ext.4s v3
+    v5:i64 = add v1, v4
+    store.8 [slot1+0], v5
+    v6:i64 = addr [slot1+0]
+    copymem [slot2+0], [v6], 16
+    ret [slot2+0] agg 16 int,sse
+function pass [global] params 3 vregs 8
+  slot 1 x: size 16, align 8
+  slot 2 y: size 24, align 8, incoming parameter 2
+  slot 3 (return address): size 8, align 8
+  slot 4 (temporary): size 24, align 8
+  slot 5 (temporary): size 16, align 16
+  B5:
+    v1:i64 = param 0
+    param [slot1+0], 1 agg 16 int,sse
+    store.8 [slot3+0], v1
+    v2:i64 = addr [slot1+0]
+    copymem [slot5+0], [v2], 16
+    v3:i64 = addr [slot2+0]
+    v4:i32 = const 1
+    v5:f64 = const 0x1p+1
+    v6:i64 = addr [slot4+0]
+    call take(v6, [slot5] agg 16 int,sse, [v3] agg 24 memory, v4, v5)  (%al set)
+    v7:i64 = addr [slot4+0]
+    v8:i64 = load.8 [slot3+0]
+    copymem [v8+0], [v7], 24
+    ret.i64 v8
+function add [global] params 2 vregs 14
+  slot 1 a: size 16, align 16
+  slot 2 b: size 16, align 16
+  B6:
+    v1:i128 = param 0
+    v2:i128 = param 1
+    store.16 [slot1+0], v1
+    store.16 [slot2+0], v2
+    v3:i128 = load.16 [slot1+0]
+    v4:i128 = load.16 [slot2+0]
+    v5:i64 = trunc v3
+    v6:i64 = hi v3
+    v7:i64 = trunc v4
+    v8:i64 = hi v4
+    v9:i64 = add v5, v7
+    v10:i64 = add v6, v8
+    v11:i32 = set ult.i64 v9, v5
+    v12:i64 = ext.4z v11
+    v13:i64 = add v10, v12
+    v14:i128 = pair v9, v13
+    ret.i128 v14
+function root [global] params 1 vregs 4
+  slot 1 x: size 8, align 8
+  slot 2 r: size 8, align 8
+  B7:
+    v1:f64 = param 0
+    store.8 [slot1+0], v1
+    v3:f64 = load.8 [slot1+0]
+    asm "sqrtsd %1, %0" xmm0 -> v2 xmm1 <- v3
+    store.8 [slot2+0], v2
+    v4:f64 = load.8 [slot2+0]
+    ret.f64 v4
