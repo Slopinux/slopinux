@@ -3,7 +3,9 @@
 
 Fails when a decision number has more than one heading, when a heading is
 malformed, or when the index in docs/DECISIONS.md does not list exactly the
-headings that exist (same number, same title, same file). See D-122.
+D-NNN headings that exist (same number, same title, same file). See D-122.
+A component's new entries are numbered <component>-001, -002, ... within its
+file and are not indexed; D-NNN above D-233 belongs to the main file (D-234).
 
 Usage: check-decisions.py [DOCS_DIR]   (default: docs)
 """
@@ -12,6 +14,8 @@ import sys
 from pathlib import Path
 
 HEADING = re.compile(r"^## (D-\d{3}) — (.+)$")
+LOCAL = re.compile(r"^## ([a-z][a-z0-9-]*)-(\d+)\b(.*)$")
+LAST_SHARED = 233  # the last D-NNN a component's file may use (D-234)
 ROW = re.compile(r"^\| (D-\d{3}) \| (.+) \| (.+) \|$")
 LINK = re.compile(r"^\[([a-z0-9-]+)\]\(([a-z0-9-]+)/DECISIONS\.md\)$")
 
@@ -23,18 +27,37 @@ def check(docs: Path) -> list:
     headings = {}
     for f in files:
         where = "project" if f == main else f.parent.name
+        local = []
         for lineno, line in enumerate(f.read_text().splitlines(), 1):
+            m = LOCAL.match(line)
+            if m:
+                name, num, rest = m.groups()
+                if name != where:
+                    errors.append(f"{f}:{lineno}: {name}-{num} does not belong in this file")
+                elif len(num) != 3 or not re.match(r"^ — \S", rest):
+                    errors.append(f"{f}:{lineno}: malformed heading: {line}")
+                else:
+                    local.append((int(num), lineno))
+                continue
             if line.startswith("## D-"):
                 m = HEADING.match(line)
                 if not m:
                     errors.append(f"{f}:{lineno}: malformed heading: {line}")
                     continue
                 num, title = m.groups()
+                if where != "project" and int(num[2:]) > LAST_SHARED:
+                    errors.append(f"{f}:{lineno}: {num}: number new entries of this file "
+                                  f"{where}-NNN (D-234)")
+                    continue
                 if num in headings:
                     prev = headings[num]
                     errors.append(f"{f}:{lineno}: {num} already used in {prev[2]}:{prev[3]}")
                     continue
                 headings[num] = (title.strip(), where, f, lineno)
+        for want, (num, lineno) in enumerate(sorted(local), 1):
+            if num != want:
+                errors.append(f"{f}:{lineno}: {where}-{num:03d} is repeated or skips a number")
+                break
 
     index = {}
     in_index = False
