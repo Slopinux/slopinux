@@ -574,7 +574,8 @@ SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
 SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
-SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o
+SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o \
+                        $(OBJ)/tests/slopinit/console-probe.o
 SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
 
 # Stage 6 #1: proves that an ext4 root on a virtio disk survives a restart.
@@ -703,8 +704,10 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # suites in the same build, run by the same scripts/slopcc-build.py from
 # scripts/slopcc-libc.mk; each object from the source and with the -I/-D options of the
 # GCC build's object of the same path (the UBSan builds since 14k, below). $(call slopb,X) maps
-# the GCC build's objects and archives to the slopcc build's.
-slopb = $(patsubst $(LIBDIR)/%,$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$(SLOPB_OBJ)/%,$(1)))
+# the GCC build's objects and archives to the slopcc build's. Leave the literal
+# $(SLOPB) for the inner make: expanding every prefix in this one shell argument
+# can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
+slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser tests/login \
                         slophello slopfetch tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
@@ -832,13 +835,13 @@ slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
 # objects of libslopcrypto.a; for 14k the objects of the UBSan archives and UBSAN_FLAGS.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_ALL_PROGRAMS)" \
-    SLOPB_CRYPTO_OBJS="$(call slopb,$(SLOPCRYPTO_OBJS))" \
-    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))="$(call slopb,$($(call slopb_var,$(p))))") \
+    SLOPB_CRYPTO_OBJS='$(call slopb,$(SLOPCRYPTO_OBJS))' \
+    $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))='$(call slopb,$($(call slopb_var,$(p))))') \
     $(foreach p,$(subst -,_,$(SLOPB_ALL_PROGRAMS)),$(if $(SLOPB_WRAP_$(p)),SLOPB_WRAP_$(p)="$(SLOPB_WRAP_$(p))")) \
     SLOPB_UBSAN_FLAGS="$(UBSAN_FLAGS)" \
-    SLOPB_LIBC_UBSAN_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_OBJS))" \
-    SLOPB_LIBC_UBSAN_DEBUG_OBJS="$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))" \
-    SLOPB_CRYPTO_UBSAN_OBJS="$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))"
+    SLOPB_LIBC_UBSAN_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_OBJS))' \
+    SLOPB_LIBC_UBSAN_DEBUG_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))' \
+    SLOPB_CRYPTO_UBSAN_OBJS='$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))'
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,$(SLOPB_ALL_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,slopuser login passwd \
                           slopuser-ubsan login-ubsan passwd-ubsan)
@@ -954,7 +957,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
+        malloc-debug malloc-debug-run malloc-test malloc-test-run analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test hostcaps-test decisions-check decisions-check-test httpfixture-test \
         slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
         journal-fuzz-run \
         slopinit-test slopinit-selftest \
@@ -1526,8 +1529,8 @@ run-test-rust-std: rust-std-guest
 
 # D-167 R6: opt-in native compiler package, built and tested only when requested.
 .PHONY: rust-native-package rust-native-guest run-test-rust-native
-R6_DIR := $(BUILD)/r6
-R6_SRC_ARCHIVE ?= $(R6_DIR)/rustc-1.100.1-src.tar.xz
+R6_DIR := $(BUILD)/rust-native-toolchain
+R6_SRC_ARCHIVE ?= $(BUILD)/r6/rustc-1.100.1-src.tar.xz
 R6_INIT := $(R6_DIR)/native-init
 R6_PACKAGE := $(R6_DIR)/rust-1.100.1-x86_64.slpkg
 R6_INITRAMFS := $(R6_DIR)/rust-native-initramfs.cpio
@@ -1973,7 +1976,10 @@ libc-test-run: thread-fault-test $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(L
                $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" RUN_TIMEOUT="$(RUN_TIMEOUT)" scripts/tests/libc-test.sh
 
-.PHONY: libc-test-limits
+.PHONY: libc-test-parallel libc-test-limits
+libc-test-parallel: $(LIBC_TEST_AUDIT)
+	@BUILD="$(BUILD)" timeout 180 sh scripts/tests/libc-test-parallel.sh "$(LIBC_TEST)"
+
 libc-test-limits:
 	@BUILD="$(BUILD)" scripts/tests/libc-test-limits.sh
 
@@ -3757,6 +3763,10 @@ run-test-images-test:
 component-limits-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-limits-test.py "$(MAKE)"
 
+# Whitespace-only build/archive selectors of the component suites must fail (#392).
+component-selectors-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/component-selectors-test.py
+
 # SLOPSH_LEFT_OUT applies only to D-149's three small-stack tests on the unoptimised
 # slopcc build; another test, another build or an empty selection is refused (#393).
 slopsh-left-out-test:
@@ -4174,6 +4184,15 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built scripts/elf-audit.py
 .PHONY: slopcc-packages
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
+ifneq ($(SLOPB_OPT),)
+# The one published recipe has no -O1. Ask the default graph to check its
+# own prerequisites, including when the image requests the manifest directly.
+# Finish the shared stage-2 prerequisite before starting the nested make.
+.PHONY: slopcc-package-default
+$(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-package-default
+slopcc-package-default: $(SLOPCC2)-O0/.built
+	@$(MAKE) --no-print-directory SLOPB_OPT= slopcc-packages
+else
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
         slophello/slophello.c scripts/elf-audit.py scripts/make-slopcc-packages.py \
         $(wildcard spam/recipes/*/*)
@@ -4192,6 +4211,7 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	    --slopas "$(call SLOPCC_PACKAGES_OBJS,$(SLOPAS_OBJS))" \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))"
+endif
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
 	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --verify \
 	    --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)"
@@ -4823,6 +4843,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 rust-linker-test: $(SLOPHELLO_AUDIT)
 	@RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/rust-linker.py "$(BUILD)"
 	@$(PYTHON) scripts/tests/rust-package.py "$(BUILD)"
+	@$(PYTHON) scripts/tests/rust-bootstrap.py "$(BUILD)"
 
 # Every suite may run beside the others (make -j4 check, D-189), except those after the
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
@@ -4833,9 +4854,9 @@ stage6-journal-test:
 	@$(PYTHON) -B scripts/tests/stage6-journal-test.py
 
 check: stage6-journal-test rust-linker-test check-env rust-version-test kernel-module-test all toolchain-check slophello-test slopfetch-test libc-test-run malloc-debug-run \
-       libc-test-limits malloc-test-run \
+       libc-test-parallel libc-test-limits malloc-test-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test object-deps-test \
-       run-test-images-test run-tests-order-test component-limits-test slopsh-spam-path-test slopsh-left-out-test \
+       run-test-images-test run-tests-order-test component-limits-test component-selectors-test slopsh-spam-path-test slopsh-left-out-test \
        hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \

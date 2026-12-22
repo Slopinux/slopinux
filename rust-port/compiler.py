@@ -1,6 +1,6 @@
 """Build the opt-in native Slopinux Rust compiler package (R6, D-167/D-169).
 
-Everything runs only under BUILD/r6. The upstream source archive is checked by
+Everything runs under BUILD/rust-native-toolchain. The upstream source archive is checked by
 SHA-256 before it is extracted; no upstream source is stored in the repository.
 The local sloplibc tree was patched in `rust-port/` by R5; the same adapters are
 applied to the full rustc source tree, plus the R6 static-Cranelift patches.
@@ -27,7 +27,7 @@ build_triple = "x86_64-unknown-linux-gnu"
 build = Path(sys.argv[1]).resolve()
 build.relative_to((root / "build").resolve())
 archive = Path(sys.argv[2]).resolve()
-work = build / "r6"
+work = build / "rust-native-toolchain"
 if work.is_symlink():
     sys.exit("R6 work directory must not be a symlink")
 src = work / "src"
@@ -97,8 +97,13 @@ def verify_archive():
         sys.exit(f"expected official rustc-{version}-src.tar.xz")
 
 
+def host_version():
+    return subprocess.check_output([os.environ.get("RUSTC", "rustc"), "-vV"])
+
+
 def source_key():
     digest = hashlib.sha256(archive_digest.encode())
+    digest.update(host_version())
     for fn in (apply_rust_source_patches, checked, replace_once, append_attr, write_bootstrap_toml):
         digest.update(inspect.getsource(fn).encode())
     inputs = [port / "build.py", *port.glob("*.json"),
@@ -620,8 +625,13 @@ pub(crate) fn target() -> Target {
 
 
 def ensure_host_sysroot():
-    if (host_sysroot / "bin/rustc").is_file() and (host_sysroot / "lib/rustlib" / build_triple / "lib").is_dir():
+    stamp = host_sysroot / ".rustc-version"
+    current = host_version()
+    if (stamp.is_file() and stamp.read_bytes() == current
+            and (host_sysroot / "bin/rustc").is_file()
+            and (host_sysroot / "lib/rustlib" / build_triple / "lib").is_dir()):
         return
+    stamp.unlink(missing_ok=True)
     host_sysroot.mkdir(parents=True, exist_ok=True)
     if (host_sysroot / "lib/rustlib").exists():
         shutil.rmtree(host_sysroot / "lib/rustlib")
@@ -629,10 +639,6 @@ def ensure_host_sysroot():
     (host_sysroot / "lib").mkdir(parents=True, exist_ok=True)
     rustc = os.environ.get("RUSTC", "rustc")
     sysroot = Path(subprocess.check_output([rustc, "--print", "sysroot"], text=True).strip())
-    if shutil.which(rustc):
-        host_rustc = Path(shutil.which(rustc)).resolve()
-    else:
-        host_rustc = Path(rustc).resolve()
     cargo = os.environ.get("CARGO", "cargo")
     rustdoc = os.environ.get("RUSTDOC", "rustdoc")
     def find_tool(name, env_value):
@@ -687,6 +693,7 @@ def ensure_host_sysroot():
         f'#!/bin/sh\nexec "{host_sysroot}/bin/cargo-real" "$@"\n'
     )
     cargo_wrapper.chmod(0o755)
+    stamp.write_bytes(current)
 
 
 def update_lockfile():

@@ -31,12 +31,23 @@ def send_record(console, unit, marker):
 
 
 def read_record(console, unit, marker):
-    start = console.seen = len(console.output)
-    console.type(b"/bin/sloplog -u " + unit + b" -n 5\n")
+    command = b"/bin/sloplog -u " + unit + b" -n 5"
+    deadline = min(console.deadline, time.monotonic() + 30)
     # A history suggestion can echo the marker *after* the query starts.
     # Require sloplog's service[pid]: message, leaving the prompt to boot().
     suffix = b"]: " + marker + b"\r\n"
-    if console.wait_for_any((suffix, b"slopsh$ "), 30) != suffix:
-        return False
     entry = rb" " + re.escape(unit) + rb"\[\d+" + re.escape(suffix) + rb"\Z"
-    return re.search(entry, console.output[start:console.seen]) is not None
+    prompt = b"slopsh$ "
+    while time.monotonic() < deadline:
+        start = console.seen = len(console.output)
+        console.type(command + b"\n")
+        found = console.wait_for_any((suffix, prompt), deadline - time.monotonic())
+        response = console.output[start:console.seen]
+        if found == suffix:
+            return re.search(entry, response) is not None
+        # The writer closes its socket without waiting for ingestion. Retry
+        # only an empty query (command echo immediately followed by prompt).
+        if found != prompt or not response.endswith(command + b"\r\n" + prompt):
+            return False
+        time.sleep(0.1)
+    return False
