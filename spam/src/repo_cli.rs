@@ -1043,7 +1043,7 @@ fn offer<'a>(loaded: &'a Loaded, spec: &Spec) -> Result<(usize, Vec<&'a Offer>, 
         Selection::Unavailable(i, reason) => {
             return Err(repos::blocked(&loaded.entries[i], reason, &spec.name))
         }
-        Selection::Unsupported(i) => return Err(repos::unsupported(&loaded, i, &spec.name)),
+        Selection::Unsupported(i) => return Err(repos::unsupported(loaded, i, &spec.name)),
         // D-130 (review finding P2-2): the first repository that has the name
         // removed it entirely; no later repository supplies it.
         Selection::Removed(i, records) => {
