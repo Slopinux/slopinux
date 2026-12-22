@@ -18,8 +18,9 @@ CREDIT = re.compile(r"([^<>]+?)\s+<([^<>@\s]+)@([^<>@\s]+\.[^<>@\s]+)>")
 def check(message):
     # Git decides whether a line belongs to the final trailer block. A quoted
     # example in the body or a subject alone cannot satisfy the requirement.
+    # A "---" line is ordinary text in a commit, not the start of a patch.
     trailers = subprocess.check_output(
-        ["git", "interpret-trailers", "--parse"], input=message, text=True)
+        ["git", "interpret-trailers", "--parse", "--no-divider"], input=message, text=True)
     block = re.split(r"\n[ \t]*\n", message.rstrip())[-1]
     declared = sum(bool(re.match(r"^co-authored-by\b", line, re.I))
                    for line in block.splitlines())

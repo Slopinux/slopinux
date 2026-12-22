@@ -9,6 +9,7 @@ import unittest
 
 CHECK = Path(__file__).resolve().parents[1] / "check-attribution.py"
 GOOD = "Co-Authored-By: Codex GPT-6 <noreply@openai.com>"
+WRONG = "Co-Authored-By: DeepSeek V4 <noreply@anthropic.com>"
 
 
 class Attribution(unittest.TestCase):
@@ -79,6 +80,12 @@ class Attribution(unittest.TestCase):
         self.assertIn(bad[:12], report)
         self.assertIn(merge[:12], report)
         self.assertNotIn(main[:12], report)
+
+    def test_divider_line_is_text(self):
+        body = "change\n\nbefore\n--- a/file\nafter\n\n"
+        self.run_check(self.base, self.commit(body + GOOD, self.base), 0)
+        self.assertIn("wrong address", self.run_check(
+            self.base, self.commit(body + WRONG, self.base), 1))
 
     def test_bad_revision_fails_closed(self):
         self.assertIn("Git could not read", self.run_check(self.base, "no-such-ref", 1))
