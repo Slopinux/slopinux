@@ -48,6 +48,7 @@ fn records(rng: &mut Rng) -> Database {
         });
     }
     Database {
+        strict: Default::default(),
         id: String::new(),
         packages,
         selections: Vec::new(),

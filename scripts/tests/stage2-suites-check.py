@@ -49,6 +49,8 @@ SLOP_BUILD = ("runs on build/slop, which slopcc-libc-stage2 makes again with sta
 LEFT_OUT = {
     "slopcc-parse-fuzz": IN_PROCESS,
     "slopcc-sema-fuzz": IN_PROCESS,
+    "slopcc-packages-test": "checks the prepared-tree verifier with synthetic inputs; "
+                            "runs no tool",
     "slopld-fuzz": IN_PROCESS,
     "slopcc-libc": "builds build/slop: see slopcc-libc-stage2",
     "slopcc-libc-test": SLOP_BUILD,

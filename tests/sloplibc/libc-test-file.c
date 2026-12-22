@@ -16,6 +16,7 @@
 #include <sys/uio.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -184,6 +185,108 @@ static void test_fcntl(void)
     if (copy >= 0) {
         expect(fcntl(copy, F_GETFD) == FD_CLOEXEC, "F_DUPFD_CLOEXEC sets FD_CLOEXEC");
         expect(close(copy) == 0, "close the F_DUPFD_CLOEXEC copy");
+    }
+
+    {
+        struct flock held = {0};
+        struct flock probe;
+        int sync[2];
+        pid_t child;
+        pid_t parent_pid = getpid();
+        int status;
+
+        held.l_type = F_WRLCK;
+        held.l_whence = SEEK_SET;
+        held.l_start = 17;
+        held.l_len = 1;
+        expect(fcntl(fd, F_SETLK, &held) == 0,
+               "fcntl F_SETLK takes a record lock");
+        probe = held;
+        expect(fcntl(fd, F_GETLK, &probe) == 0 && probe.l_type == F_UNLCK,
+               "fcntl F_GETLK ignores the caller's own record lock");
+        if (pipe2(sync, O_CLOEXEC) != 0) {
+            expect(0, "create a pipe for the record-lock child");
+        } else {
+            child = fork();
+            if (child == 0) {
+                struct flock conflict = held;
+                struct flock other = held;
+                struct flock query = held;
+                int cfd = open(FILE_FCNTL, O_RDWR);
+                char ready = 0;
+
+                if (cfd < 0)
+                    _exit(1);
+                errno = 0;
+                if (fcntl(cfd, F_SETLK, &conflict) != -1 ||
+                    (errno != EAGAIN && errno != EACCES))
+                    _exit(2);
+                other.l_start++;
+                if (fcntl(cfd, F_SETLK, &other) != 0)
+                    _exit(3);
+                if (fcntl(cfd, F_GETLK, &query) != 0 ||
+                    query.l_type != F_WRLCK || query.l_pid != parent_pid)
+                    _exit(4);
+                ready = 'r';
+                if (write(sync[1], &ready, 1) != 1)
+                    _exit(5);
+                _exit(0);
+            }
+            if (child > 0) {
+                char ready = 0;
+
+                expect(read(sync[0], &ready, 1) == 1 && ready == 'r' &&
+                           waitpid(child, &status, 0) == child &&
+                           WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                       "record locks conflict across processes and report the holder");
+            } else {
+                expect(0, "fork the record-lock child");
+            }
+            expect(close(sync[0]) == 0, "close the record-lock read pipe");
+            expect(close(sync[1]) == 0, "close the record-lock write pipe");
+        }
+        probe = held;
+        probe.l_type = F_UNLCK;
+        expect(fcntl(fd, F_SETLK, &probe) == 0, "fcntl F_SETLK releases a record lock");
+
+        if (pipe2(sync, O_CLOEXEC) != 0) {
+            expect(0, "create a second pipe for the blocking lock child");
+        } else {
+            child = fork();
+            if (child == 0) {
+                struct flock blocking = held;
+                struct timespec pause = {0, 50000000L};
+                int cfd = open(FILE_FCNTL, O_RDWR);
+                char ready = 'r';
+
+                blocking.l_start = 21;
+                if (cfd < 0 || fcntl(cfd, F_SETLK, &blocking) != 0)
+                    _exit(1);
+                if (write(sync[1], &ready, 1) != 1)
+                    _exit(2);
+                (void)nanosleep(&pause, NULL);
+                _exit(0);
+            }
+            if (child > 0) {
+                char ready = 0;
+                struct flock blocking = held;
+
+                blocking.l_start = 21;
+                expect(read(sync[0], &ready, 1) == 1 && ready == 'r' &&
+                           fcntl(fd, F_SETLKW, &blocking) == 0,
+                       "fcntl F_SETLKW waits for a held record lock");
+                expect(waitpid(child, &status, 0) == child &&
+                           WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                       "the blocking lock holder exits cleanly");
+                blocking.l_type = F_UNLCK;
+                expect(fcntl(fd, F_SETLK, &blocking) == 0,
+                       "release the blocking record lock");
+            } else {
+                expect(0, "fork the blocking lock child");
+            }
+            expect(close(sync[0]) == 0, "close the second record-lock read pipe");
+            expect(close(sync[1]) == 0, "close the second record-lock write pipe");
+        }
     }
 
     errno = 0;

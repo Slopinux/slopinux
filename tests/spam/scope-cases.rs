@@ -266,6 +266,7 @@ pub(super) fn run(c: &mut Checks) {
         repository: None,
     };
     let db = Database {
+        strict: Default::default(),
         id: String::new(),
         packages: vec![
             record("a", "1.0.0", vec![file("bin", "directory"), file("bin/a", "file"), file("bin/sub", "directory"), file("bin/sub/deep", "file"), file("lib", "directory"), file("lib/x", "file")]),
@@ -286,6 +287,7 @@ pub(super) fn run(c: &mut Checks) {
     // PR #110 re-review: names are what a lookup of tree/bin/NAME resolves to in
     // the merged tree (a regular file), through links at every component.
     let one = |files: Vec<File>| Database {
+        strict: Default::default(),
         id: String::new(),
         packages: vec![record("p", "1.0.0", files)],
         selections: vec![Selection { name: "p".to_string(), default: "1.0.0".to_string(), pinned: false }],

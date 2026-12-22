@@ -114,6 +114,10 @@ AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_r
 # suffix) and "ubsan" (-ubsan); the slopcc build checks each separately (Stage 8 #14j,
 # D-149; its UBSan builds since 14k, D-150).
 builds=${SLOPUSER_AUTH_TEST_BUILDS:-regular ubsan}
+case "$builds" in
+    *[![:space:]]*) ;;
+    *) fail "SLOPUSER_AUTH_TEST_BUILDS must name at least one build" ;;
+esac
 suffixes=
 for b in $builds; do
     case "$b" in
@@ -255,7 +259,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (builds: $builds), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/passwd/slopuser (builds: $builds), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"
