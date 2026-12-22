@@ -3130,7 +3130,11 @@ only. **`spam export FILE`** creates it exclusively
 with mode 0600 (never replacing anything, never through a symbolic link) in a
 directory reached without symbolic links whose components are owned by root or
 the caller and not writable by group or others (a root-owned sticky directory
-such as /tmp allowed): the `--key` rule. It changes no state (no `--dry-run`; an
+such as /tmp allowed): the `--key` rule. The name appears only after the full
+file is written and synced. An interrupted write can be retried immediately.
+This requires `O_TMPFILE` and hard links on the destination filesystem and
+access to `/proc/self/fd` (D-232). A close or directory sync error after
+publication can leave the complete file in place. It changes no state (no `--dry-run`; an
 ordinary user may export the system scope). JSON: `ok`, `path`, `packages`,
 `profile`, `scope`.
 

@@ -4229,7 +4229,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   commands (`lock`/`unlock` take no operand, `export`/`import` exactly one FILE,
   `export` no `--dry-run`, none of them install's or the repository commands'
   options). `spam-core` runs `scripts/tests/spam-lock-test.py` (from
-  `spam-repo-test.py`, 668 commands on its own): usage errors and an empty state;
+  `spam-repo-test.py`): usage errors and an empty state;
+  `RLIMIT_FSIZE` interrupts export halfway through the header with `SIGXFSZ`
+  (D-232); the directory stays empty, retry succeeds and another attempt
+  preserves the existing inode and bytes;
   `lock` (dry run, exact bytes and mode, `exists` on a second lock); with a newer
   release, every path that picks a version held to the lock: `outdated`
   (`locked`), `upgrade` of all (held), `upgrade NAME`, `install NAME` (the locked
