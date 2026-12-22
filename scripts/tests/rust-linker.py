@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import resource
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -34,6 +35,8 @@ for directory in ("first", "second"):
     assemble("named.o", f".globl requested, {directory}\nrequested: ret\n{directory}: ret")
     run("ar", "rcs", f"{directory}/libnamed.a", "named.o")
 assemble("common.o", ".data\n.byte 1\n.comm aligned,8,64")
+assemble("weak.o", ".data\n.weak aligned\naligned: .quad 1")
+assemble("wx.o", '.section .mixed,"awx",@progbits\nret')
 assemble("wrap.o", ".globl inner\ninner: ret\n.data\n.quad inner")
 assemble("large.o", ".balign 8192\n.byte 1")
 assemble("tls.o", "call __tls_get_addr")
@@ -171,6 +174,42 @@ expect_reject(["duplicate1.o", "duplicate2.o"], "duplicate definition of symbol 
 expect_reject(["start.o", "pc32.o", "absfar.o"], "PC32 relocation overflow",
               "PC32 relocation overflow")
 expect_reject(["start.o", "tlsgd_bad.o"], "unpaired TLSGD", "unpaired TLSGD")
+expect_reject(["start.o", "wx.o"], "writable and executable", "W+X")
+for pair in (["weak.o", "common.o"], ["common.o", "weak.o"]):
+    expect_reject(["start.o", *pair], "common and weak", pair)
+for kind in (9, 20, 0x40000014):
+    data = bytearray((work / "relvalue.o").read_bytes())
+    off = struct.unpack_from("<Q", data, 40)[0]
+    for i in range(struct.unpack_from("<H", data, 60)[0]):
+        field = off + i * 64 + 4
+        if struct.unpack_from("<I", data, field)[0] == 4:
+            struct.pack_into("<I", data, field, kind)
+            break
+    else:
+        raise AssertionError("no RELA fixture")
+    (work / "unsupported.o").write_bytes(data)
+    expect_reject(["start.o", "unsupported.o", "pointed.o"], "unsupported relocation section", kind)
+
+for flag in ("--strip-all", "--strip-debug"):
+    result = subprocess.run(["./link", "-o", "stripped", flag, "start.o"], cwd=work,
+                            capture_output=True, timeout=5)
+    if result.returncode:
+        fail.append(flag)
+        continue
+    sections = run("readelf", "-SW", "stripped")
+    if (b".text " not in sections or b".shstrtab " not in sections or
+            any((s in sections) != (flag == "--strip-debug") for s in (b".symtab ", b".strtab ")) or
+            (flag == "--strip-all" and b"_start" in (work / "stripped").read_bytes())):
+        fail.append(f"sections {flag}")
+
+os.mkfifo(work / "fifo")
+(work / "link-out").symlink_to("start.o")
+for path, kind in (("fifo", stat.S_ISFIFO), ("link-out", stat.S_ISLNK)):
+    result = subprocess.run(["./link", "-o", path, "start.o"], cwd=work,
+                            capture_output=True, timeout=5)
+    if (result.returncode != 1 or b"non-regular" not in result.stderr
+            or not kind((work / path).lstat().st_mode)):
+        fail.append(path)
 
 # A relocated value: check the written data, the PC32 displacement and a later
 # code object after it (old linkers merged/dropped trailing code sections here).
@@ -240,7 +279,8 @@ except subprocess.CalledProcessError:
     fail.append("wrap within defining object")
 # rustc puts -l before the user's -L. As in GNU ld, every -L serves every -l,
 # in the order of the -L options; a library found nowhere is still an error.
-for args in (["-lnamed", "-Lfirst", "-L", "second"], ["-l", "named", "-L", "first", "-Lsecond"],
+for args in (["-l:libnamed.a", "-Lfirst", "-Lsecond"], ["-Lfirst", "-l", ":libnamed.a"],
+             ["-lnamed", "-Lfirst", "-L", "second"], ["-l", "named", "-L", "first", "-Lsecond"],
              ["-Lfirst", "-lnamed", "-Lsecond"]):
     result = subprocess.run(["./link", "-o", "named", "request.o", *args], cwd=work,
                             capture_output=True, timeout=5)

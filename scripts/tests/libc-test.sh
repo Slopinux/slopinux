@@ -25,10 +25,15 @@ log="$LOGS/libc-test-$stamp.log"
 failures=0
 
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
+# Only the shared fixtures are private. ubsan_libc.py compares the tagged
+# output files in TMP after both invocations have exited.
+fixtures=$(mktemp -d "$TMP/streams.XXXXXX") || exit 1
+trap 'rm -rf "$fixtures"' EXIT
 : >"$log"
 
 # Fixed stdin for every run; test_std_streams() expects exactly these bytes.
-STDIN_FILE=$TMP/stdin.txt
+STDIN_FILE=$fixtures/stdin.txt
+expected=$fixtures/stdout.expected
 
 # A hung test (for example a stream list turned into a cycle) must fail, not stall
 # make check. Each build's per-run limit follows D-191 (D-081's rule on the slow
@@ -124,14 +129,14 @@ run_one() {
 # (order included): line-buffered printf/putchar/puts before a raw write, a pending
 # prompt flushed by reading stdin, and the flush after main returns (no final newline).
 printf '%s\n' 'libc-test: stdout 42 ok puts' 'libc-test: line-buffered' \
-    'libc-test: prompt-order AB' 'libc-test: PASS' >"$TMP/stdout.expected" || exit 1
-printf '%s' 'libc-test: exit-flush' >>"$TMP/stdout.expected" || exit 1
+    'libc-test: prompt-order AB' 'libc-test: PASS' >"$expected" || exit 1
+printf '%s' 'libc-test: exit-flush' >>"$expected" || exit 1
 
 check_stdout() {
-    if ! cmp -s "$TMP/stdout.expected" "$1"; then
+    if ! cmp -s "$expected" "$1"; then
         fail "$tag $label: stdout differs from the expected stream output"
         echo "    expected:" >>"$log"
-        sed 's/^/        /' "$TMP/stdout.expected" >>"$log"
+        sed 's/^/        /' "$expected" >>"$log"
         echo "    got:" >>"$log"
         sed 's/^/        /' "$1" >>"$log"
     fi
@@ -238,7 +243,11 @@ run_limited() {
 }
 
 run_suite() {
-    bin=$1
+    # Resolve before run_one and run_limited enter their scratch directories.
+    case "$1" in
+        /*|"") bin=$1 ;;
+        *) bin=$root/$1 ;;
+    esac
     tag=$2
     run_timeout=$(limit_for_tag "$tag")
     echo "$tag per-run timeout: ${run_timeout}s" >>"$log"
@@ -258,11 +267,14 @@ run_suite() {
 }
 
 # LIBC_TEST_SUITES, when set, names other builds as TAG=PATH words and only those run
-# (make slopcc-libc-test: the slopcc build of Stage 8 #14i, D-145).
-if [ -n "${LIBC_TEST_SUITES:-}" ]; then
+# (make slopcc-libc-test: the slopcc build of Stage 8 #14i, D-145); it must name at
+# least one suite, while unset keeps the default builds.
+if [ "${LIBC_TEST_SUITES+x}" = x ]; then
     binaries=""
     builds=""
-    for pair in $LIBC_TEST_SUITES; do
+    entries=0
+    for pair in ${LIBC_TEST_SUITES:-}; do
+        entries=$((entries + 1))
         case "$pair" in
             ?*=?*) ;;
             *)
@@ -274,6 +286,9 @@ if [ -n "${LIBC_TEST_SUITES:-}" ]; then
         binaries="$binaries${binaries:+, }${pair#*=}"
         builds="$builds${builds:+, }${pair%%=*}"
     done
+    if [ "$entries" -eq 0 ]; then
+        fail "LIBC_TEST_SUITES is set but names no TAG=PATH suites"
+    fi
 else
     run_suite "$BIN" normal
     run_suite "$BIN_DEBUG" debug

@@ -12,6 +12,20 @@ FILE:1: error: not supported yet: __builtin_add_overflow, sub and mul with __int
 double f(void) { return __builtin_nan("1"); }
 >>>
 FILE:1: error: not supported yet: a NaN with a payload (__builtin_nan with a nonempty string; no Slopinux source uses one)
+### nan-nonliteral
+double f(const char *p)
+{
+    double a = __builtin_nan(p);
+    float b = __builtin_nanf(p);
+    long double c = __builtin_nanl(p);
+    double d = __builtin_nan((const char *)"");
+    return a + b + c + d;
+}
+>>>
+FILE:3: error: not supported yet: a non-string-literal argument to '__builtin_nan' (no Slopinux source uses one)
+FILE:4: error: not supported yet: a non-string-literal argument to '__builtin_nanf' (no Slopinux source uses one)
+FILE:5: error: not supported yet: a non-string-literal argument to '__builtin_nanl' (no Slopinux source uses one)
+FILE:6: error: not supported yet: a non-string-literal argument to '__builtin_nan' (no Slopinux source uses one)
 ### complex
 double _Complex z;
 >>>

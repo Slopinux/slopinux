@@ -563,7 +563,7 @@ static int resolve(struct as *as, struct as_sec *sec, unsigned char *out, const 
         put_le(out + p, (uint64_t)v, f->size);
         return 0;
     }
-    if (a.add->kind == SK_UNDEF && a.add->temp) {
+    if (a.add->kind == SK_UNDEF && a.add->temp && is_local(a.add)) {
         as_error_at(as, f->line, "local symbol %s is not defined",
                     a.add->len ? a.add->name : "(numeric label)");
         return -1;
