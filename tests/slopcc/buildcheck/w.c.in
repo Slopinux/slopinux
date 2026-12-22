@@ -1,0 +1,19 @@
+/* A source of the slopcc build check's test build (tests/slopcc/slopcc_build_check_test.py):
+ * the program of the "wrap" cases, linked with --wrap=bc_get. Its reference to bc_get
+ * resolves to __wrap_bc_get, whose reference to __real_bc_get resolves to bc_get (wd.c),
+ * so the program exits with status 42; linked without the option it would exit with 41. */
+int bc_get(void);
+int __real_bc_get(void);
+void bc_sys1(int nr, int arg);
+
+int __wrap_bc_get(void)
+{
+    return __real_bc_get() + 1;
+}
+
+void _start(void)
+{
+    bc_sys1(60, bc_get()); /* exit */
+    for (;;) {
+    }
+}

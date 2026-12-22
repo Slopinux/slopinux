@@ -254,6 +254,7 @@ pub(super) fn run(c: &mut Checks) {
 
     // Record lookup: bare NAME means the default; remove needs it unique.
     let db = Database {
+        strict: Default::default(),
         id: String::new(),
         packages: records(&[("app", "1.0.0"), ("xyz", "1.0.0"), ("xyz", "1.2.0"), ("xyz", "2.0.0")]),
         selections: vec![sel("app", "1.0.0", false), sel("xyz", "1.2.0", false)],
@@ -277,6 +278,7 @@ pub(super) fn run(c: &mut Checks) {
     c.check(matches!(find("none", Bare::Default), Err(Error::Missing(_))), "find: not installed");
     // Exact beats series for remove too (owner answer E): a generic `1` is exact.
     let generic = Database {
+        strict: Default::default(),
         id: String::new(),
         packages: records(&[("xyz", "1"), ("xyz", "1.2.3"), ("xyz", "1.5.0")]),
         selections: vec![sel("xyz", "1.5.0", false)],

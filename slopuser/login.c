@@ -114,7 +114,7 @@ static const char *unsafe_database(const char *path, int error)
     return database_reason;
 }
 
-/* Return 1 on success with the passwd entry copied to `account`, 0 on failure with a
+/* Return 1 for shell, 2 for passwd only, 0 on failure with a
  * journal reason in *reason, -1 when the identity database itself is unsafe or cannot
  * be read. Every failure does the same dummy PBKDF2 work or a real verification, and
  * the caller prints the same message after the same delay. */
@@ -187,11 +187,13 @@ static int authenticate(const char *user, const char *password,
     /* Checked only after a correct password, so the expiry state of an account is
      * not revealed to someone who does not know its password; the console sees the
      * same "Login incorrect" either way. */
-    *reason = auth_account_disabled(sp);
+    int change;
+
+    *reason = auth_aging(sp, &change);
     if (*reason != NULL)
         return 0;
     *account = *pw;
-    return 1;
+    return change ? 2 : 1;
 }
 
 static int set_env(char *buffer, size_t size, const char *name, const char *value)
@@ -276,10 +278,24 @@ int main(int argc, char **argv)
         }
     }
 
-    if (authenticated != 1) {
+    if (authenticated != 1 && authenticated != 2) {
         (void)auth_journal_failure(valid_name(user) ? user : "(invalid)", reason);
         (void)fputs("Login incorrect\n", stderr);
         failure_delay();
+        return 1;
+    }
+
+    if (authenticated == 2) {
+        char *args[] = { (char *)"/bin/passwd", NULL };
+        char *clean[] = { NULL };
+
+        /* Replace login entirely: even an interrupted or failed passwd
+         * goes back to getty. Never pass a password or a privileged flag. */
+        if (auth_drop_privileges(account.pw_uid, account.pw_gid) != 0)
+            return 1;
+        (void)fputs("Password change required. Log in again afterwards.\n", stderr);
+        execve(args[0], args, clean);
+        (void)fputs("login: cannot start passwd\n", stderr);
         return 1;
     }
 

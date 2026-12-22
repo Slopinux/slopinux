@@ -700,7 +700,8 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
             &lock_path,
         )
     })?;
-    let kept = removals(&s.db, &candidates, &mut selected, &roots_at).map_err(limit)?;
+    let mut db = s.db.clone();
+    let kept = removals(&mut db, &candidates, &mut selected, &roots_at, &loaded.claims()).map_err(limit)?;
     let lengths: Vec<u64> = selected
         .iter()
         .filter_map(|&i| candidates[i].offer.as_ref().map(|(_, target)| target.length))
@@ -719,7 +720,6 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
         dry,
         target.policy(),
     )?;
-    let mut db = s.db.clone();
     db.packages = selected.iter().map(|&i| candidates[i].record.clone()).collect();
     db.selections = versions::reselect(&s.db.selections, &db.packages, None)?;
     // The default follows the upgrade when the replaced version was the
@@ -756,12 +756,21 @@ pub fn plan(target: &Target, name: Option<&str>, dry: bool, downloads: Downloads
 
 /// Why the replaced version `old` is still needed under install's claimed-name
 /// rule (review of D-134, P2-3): another selected package requires its name at
-/// a version that no other selected package *of that name* satisfies. A
-/// package that only provides the name does not count: the name of an
-/// upgraded package is listed by its repository, and install never lets a
-/// capability stand in for such a name (D-114).
-fn needed_by_name(candidates: &[Candidate], selected: &[usize], old: usize) -> Option<String> {
+/// a version that no other selected package *of that name* satisfies, and the
+/// name is claimed by a repository (`claimed`; issue #180). A package that
+/// only provides the name does not count: the name of an upgraded package is
+/// listed by its repository, and install never lets a capability stand in for
+/// such a name (D-114).
+fn needed_by_name(
+    candidates: &[Candidate],
+    selected: &[usize],
+    old: usize,
+    claimed: &repos::Claims,
+) -> Option<String> {
     let o = &candidates[old].metadata;
+    if !claimed.contains(&o.name) {
+        return None;
+    }
     for &i in selected.iter().filter(|&&i| i != old) {
         let p = &candidates[i].metadata;
         for r in p.requirements() {
@@ -790,14 +799,16 @@ fn needed_by_name(candidates: &[Candidate], selected: &[usize], old: usize) -> O
 /// still needed (owners' answer 6): needed means another remaining package
 /// requires its name at a version only it satisfies, counting only packages of
 /// that name (install's claimed-name rule, `needed_by_name`), or the dependency
-/// graph of the remaining packages cannot be built without it. Repeated until
+/// graph of the remaining packages cannot be built without it under the same
+/// claimed-name rule (`resolver::graph_claimed`; issue #180). Repeated until
 /// nothing changes, so a version needed only by another replaced version goes
 /// too. Returns the kept ones.
 fn removals(
-    db: &Database,
+    db: &mut Database,
     candidates: &[Candidate],
     selected: &mut Vec<usize>,
     roots: &[(usize, usize)],
+    claimed: &repos::Claims,
 ) -> Result<Vec<Kept>> {
     let mut pending: Vec<usize> = roots.iter().map(|&(_, old)| old).collect();
     let mut kept: Vec<Kept> = Vec::new();
@@ -825,7 +836,7 @@ fn removals(
             if !selected.contains(&old) {
                 continue;
             }
-            if let Some(why) = needed_by_name(candidates, selected, old) {
+            if let Some(why) = needed_by_name(candidates, selected, old, claimed) {
                 needed.push((old, why));
                 continue;
             }
@@ -834,8 +845,10 @@ fn removals(
                 .filter(|&&i| i != old)
                 .map(|&i| candidates[i].metadata.clone())
                 .collect();
-            match resolver::graph(&rest) {
+            let strict = resolver::after_removal(&rest, &db.strict, &candidates[old].metadata, claimed);
+            match resolver::graph_strict(&rest, &strict) {
                 Ok(_) => {
+                    db.strict = strict;
                     selected.retain(|&i| i != old);
                     progress = true;
                 }
