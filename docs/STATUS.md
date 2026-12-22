@@ -2,6 +2,10 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#433 build fix (2026-12-22, Claude Opus 5.6).** Merging main kept two identical
+`linkat` definitions, one from each side, so sloplibc did not compile. The second
+definition and prototype are removed; both files now match main. `make all` passes.
+
 **SPAM HTTPS recipe sources (2026-12-20, D-133 option a, stacked on #426).**
 `spam build DIR --ca FILE --sign-key FILE` uses explicit source trust and
 same-origin redirects. Local PASS: `spam-unit-run` (7,480 checks),
