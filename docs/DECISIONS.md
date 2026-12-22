@@ -212,6 +212,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-195 | Console login resets the complete terminal baseline | project (this file) |
 | D-196 | Protect the passwd database transaction from caller signals | [slopuser](slopuser/DECISIONS.md) |
 | D-197 | `spam remove` and `upgrade` still-needed use install's claimed-name rule | [spam](spam/DECISIONS.md) |
+| D-198 | slopbox adds data and pipeline applets | [slopbox](slopbox/DECISIONS.md) |
 | D-200 | slopcc supports the thread features Slopinux's sources use | [slopcc](slopcc/DECISIONS.md) |
 | D-214 | slopcc preprocesses assembly sources (`.S`) | [slopcc](slopcc/DECISIONS.md) |
 | D-219 | slopcc as a SPAM package built from source (Stage 8 #14n) | [slopcc](slopcc/DECISIONS.md) |

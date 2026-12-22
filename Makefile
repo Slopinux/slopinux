@@ -357,7 +357,11 @@ SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
                 $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
                 $(OBJ)/slopbox/find.o $(OBJ)/slopbox/grep.o $(OBJ)/slopbox/sort.o \
                 $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o \
-                $(OBJ)/slopbox/module.o
+                $(OBJ)/slopbox/module.o $(OBJ)/slopbox/strings.o \
+                $(OBJ)/slopbox/xxd.o $(OBJ)/slopbox/hexdump.o \
+                $(OBJ)/slopbox/base64.o $(OBJ)/slopbox/tee.o \
+                $(OBJ)/slopbox/cut.o $(OBJ)/slopbox/seq.o \
+                $(OBJ)/slopbox/uniq.o
 SLOPBOX       := $(BIN)/slopbox
 SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
 SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test

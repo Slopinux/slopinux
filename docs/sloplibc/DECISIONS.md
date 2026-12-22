@@ -160,6 +160,8 @@ D-162 adds stream synchronization and child handling at process copy.
 - **Consequences:** not thread-safe. `getchar` on a terminal sees whole lines (kernel
   canonical mode), as everywhere. No `fseek`/`ftell`, `setvbuf`, `fgets`, `ungetc`, `fileno`
   or `perror` yet: each arrives with the first component that needs it.
+  Update (2026-12-22, D-198): `fileno` now exposes the descriptor of a live
+  stream for `xxd`'s identity check. The stream retains ownership.
 
 ## D-016 — Environment, termination, exact maths and time with time zones
 

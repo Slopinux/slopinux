@@ -75,10 +75,11 @@ def main():
         "etc/slop/services/available", "etc/slop/services/enabled",
     }
     commands = {
-        "cat", "chmod", "chown", "cp", "date", "df", "dmesg", "echo", "env",
-        "find", "grep", "head", "id", "kill", "ln", "ls", "mkdir", "mount",
-        "mv", "printf", "ps", "pwd", "readlink", "rm", "rmdir", "sort", "stat",
-        "tail", "touch", "umount", "uname", "wc", "whoami",
+        "base64", "cat", "chmod", "chown", "cp", "cut", "date", "df", "dmesg",
+        "echo", "env", "find", "grep", "head", "hexdump", "id", "kill", "ln",
+        "ls", "mkdir", "mount", "mv", "printf", "ps", "pwd", "readlink", "rm",
+        "rmdir", "seq", "sleep", "sort", "stat", "strings", "tail", "tee",
+        "touch", "umount", "uname", "uniq", "wc", "whoami", "xxd",
     }
     expected.update(f"bin/{command}" for command in commands)
     for path in (config / "available").glob("*.conf"):
