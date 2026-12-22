@@ -479,6 +479,7 @@ void lower_copy_vol(struct cg *g, const struct ir_mem *dst, unsigned src_addr, u
 int lower_is_volatile(const struct type *t);
 void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size);
 unsigned lower_struct_value(struct cg *g, struct node *e);
+unsigned lower_snapshot(struct cg *g, unsigned src, const struct type *t);
 void mem_of_vreg(struct ir_mem *m, unsigned v);
 unsigned bitfield_load(struct cg *g, const struct ir_mem *m, unsigned bit, unsigned width,
                        int sign, int vol);
