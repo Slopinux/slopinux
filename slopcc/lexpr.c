@@ -464,6 +464,9 @@ void lower_cond(struct cg *g, struct node *e, struct ir_block *t, struct ir_bloc
 
 /* --------------------------------------------------------------- assignment */
 
+static int changes_nothing(const struct node *e);
+static int is_fresh(const struct node *e);
+
 unsigned lower_assign(struct cg *g, struct node *e)
 {
     struct lval lv;
@@ -474,6 +477,10 @@ unsigned lower_assign(struct cg *g, struct node *e)
         unsigned src = lower_struct_value(g, e->b);
         uint64_t size = cg_size(lt);
 
+        /* Evaluate the RHS value, not just its address, before a call or
+         * other side effect computing the destination (C17 6.5.16p3). */
+        if (!changes_nothing(e->a) && !is_fresh(e->b))
+            src = lower_snapshot(g, src, e->b->ety);
         if (lower_lvalue(g, e->a, &lv) < 0)
             return 0;
         if (src != 0 && size != 0)
@@ -482,8 +489,7 @@ unsigned lower_assign(struct cg *g, struct node *e)
         return ir_addr(g, &lv.mem);
     }
     if (e->op == P_ASSIGN) {
-        struct decl *f = e->a->kind == N_MEMBER && e->a->decl != NULL &&
-                         e->a->decl->bitfield ? e->a->decl : NULL;
+        const struct decl *f = selected_bitfield(e->a);
 
         /* a floating value stored into a bit-field must fit its width (14k) */
         v = f != NULL ? chk_field_value(g, e->b, f->type, f->bwidth) : lower_rvalue(g, e->b);
@@ -674,16 +680,9 @@ static unsigned call_value(struct cg *g, struct node *e, unsigned *agg_addr)
         if (a->memory && (k - first >= changer || is_fresh(arg) || a->size == 0)) {
             args[k] = src;
         } else if (a->memory) {
-            struct ir_mem m;
-
-            m.base = MB_FRAME;
-            m.v = ir_slot(g, a->size, a->align, NULL);
-            m.sym = NULL;
-            m.off = 0;
-            if (m.v == 0)
+            args[k] = lower_snapshot(g, src, arg->ety);
+            if (args[k] == 0)
                 return 0;
-            lower_copy_vol(g, &m, src, a->size, lower_is_volatile(arg->ety));
-            args[k] = ir_addr(g, &m);
         } else {
             struct ir_mem m;
 

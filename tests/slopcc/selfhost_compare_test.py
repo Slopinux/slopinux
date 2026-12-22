@@ -8,11 +8,12 @@ The test copies the real stage-2 and stage-3 trees of -O0 (SLOPCC2-O0, SLOPCC3-O
 verified first) to A and B below BUILD/test/slopcc/selfhost-compare-test, and moves each
 copy to its new place: in its record and link maps the tree's own path becomes the
 copy's, B's toolbin links lead to A's bin/, and each copy's .built is written again.
-The copies must then compare equal ("control"). Each case plants one difference in B,
-writes B's .built again to match (so that only the comparison, not verify, can see it;
-the case "unverified" leaves .built alone), and the comparison must fail with the
-case's message; then the difference is taken out again and the comparison must pass
-once more. A comparison with a disabled check therefore fails this test.
+The copies must then compare equal ("control"). Each case plants a difference in B
+(or, for the paired record cases, the same malformed record in both A and B), writes
+B's .built again to match (so that only the comparison, not verify, can see it; the
+case "unverified" leaves .built alone), and the comparison must fail with the case's
+message; then the difference is taken out again and the comparison must pass once
+more. A comparison with a disabled check therefore fails this test.
 
 Environment: BUILD, SLOPCC2 and SLOPCC3 (the trees' prefixes; default BUILD/slop-stage2
 and BUILD/slop-stage3), PYTHON.
@@ -20,6 +21,7 @@ and BUILD/slop-stage3), PYTHON.
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -29,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 SLOPCC2 = os.environ.get("SLOPCC2", os.path.join(BUILD, "slop-stage2")) + "-O0"
 SLOPCC3 = os.environ.get("SLOPCC3", os.path.join(BUILD, "slop-stage3")) + "-O0"
-PYTHON = os.environ.get("PYTHON", sys.executable)
+PYTHON = shlex.split(os.environ["PYTHON"]) if os.environ.get("PYTHON") else [sys.executable]
 DRIVER = os.path.join(ROOT, "scripts", "slopcc-build.py")
 WORK = os.path.join(BUILD, "test", "slopcc", "selfhost-compare-test")
 A = os.path.join(WORK, "a")
@@ -46,7 +48,7 @@ def fail(msg):
 
 
 def driver(*args):
-    p = subprocess.run([PYTHON, DRIVER] + list(args), cwd=ROOT, stdout=subprocess.PIPE,
+    p = subprocess.run([*PYTHON, DRIVER, *args], cwd=ROOT, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
@@ -82,14 +84,19 @@ def move(src, dst):
             f.write(data.replace(src.encode() + b"/", dst.encode() + b"/"))
 
 
-def edit(rel, change):
-    """change(bytes) -> bytes applied to B/rel; returns the old bytes."""
-    p = os.path.join(B, rel)
+def edit_at(d, rel, change):
+    """change(bytes) -> bytes applied to d/rel; returns the old bytes."""
+    p = os.path.join(d, rel)
     with open(p, "rb") as f:
         old = f.read()
     with open(p, "wb") as f:
         f.write(change(old))
     return old
+
+
+def edit(rel, change):
+    """change(bytes) -> bytes applied to B/rel; returns the old bytes."""
+    return edit_at(B, rel, change)
 
 
 def flip(data, at):
@@ -153,6 +160,29 @@ def plant(case):
             return b"\0".join([cmds[0], cmds[2], cmds[1]] + cmds[3:])
         old = edit("commands.rec", swap)
         return lambda: edit("commands.rec", lambda d: old)
+    if case in ("record-empty", "record-blank", "record-blank-after"):
+        def malformed(data):
+            if case == "record-empty":
+                return b""
+            prefix = data.split(b"\0", 1)[0] + b"\0" if case == "record-blank-after" else b""
+            return prefix + b" \t \0"
+        old_a = edit_at(A, "commands.rec", malformed)
+        old_b = edit("commands.rec", malformed)
+        return lambda: (edit_at(A, "commands.rec", lambda d: old_a),
+                        edit("commands.rec", lambda d: old_b))
+    if case == "record-truncated":
+        def truncate(d):
+            assert d.endswith(b"\0")
+            return d[:-1]
+        old_a = edit_at(A, "commands.rec", truncate)
+        old_b = edit("commands.rec", truncate)
+        return lambda: (edit_at(A, "commands.rec", lambda d: old_a),
+                        edit("commands.rec", lambda d: old_b))
+    if case == "record-missing":
+        p = os.path.join(B, "commands.rec")
+        keep = os.path.join(WORK, "commands.rec.keep")
+        shutil.move(p, keep)
+        return lambda: shutil.move(keep, p)
     if case in ("tools-stage1", "tools-mixed"):
         tool = "slopcc" if case == "tools-stage1" else "slopld"
         old = relink(tool, os.path.join(BUILD, "bin", tool))
@@ -172,6 +202,17 @@ CASES = [(case, [rel + " differs between"]) for case, rel in CHANGED.items()] + 
     ("record-changed", ["the records of"]),
     ("record-dropped", ["the records of"]),
     ("record-swapped", ["the records of"]),
+    ("record-empty", [os.path.join(A, "commands.rec") + " is empty",
+                      os.path.join(B, "commands.rec") + " is empty"]),
+    ("record-blank", [os.path.join(d, "commands.rec") + " holds an empty command"
+                      for d in (A, B)]),
+    ("record-blank-after", [os.path.join(d, "commands.rec") + " holds an empty command"
+                            for d in (A, B)]),
+    ("record-truncated", [os.path.join(A, "commands.rec") +
+                          " does not end with a NUL byte",
+                          os.path.join(B, "commands.rec") +
+                          " does not end with a NUL byte"]),
+    ("record-missing", ["cannot read the record " + os.path.join(B, "commands.rec")]),
     ("tools-stage1", ["toolbin/slopcc is not the link to", "was not made by the tools of"]),
     ("tools-mixed", ["toolbin/slopld is not the link to"]),
     ("unverified", ["are no longer those the check passed"]),

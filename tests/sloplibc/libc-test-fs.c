@@ -515,6 +515,11 @@ static void test_at_calls(void)
         expect(close(fd) == 0, "close openat file");
     }
     expect(symlinkat("file", dir, "link") == 0, "symlinkat relative to fd");
+    expect(linkat(dir, "file", dir, "hard", 0) == 0, "linkat relative to fd");
+    errno = 0;
+    expect(linkat(dir, "file", dir, "link", 0) == -1 && errno == EEXIST,
+           "linkat refuses to replace a symlink");
+    expect(unlinkat(dir, "hard", 0) == 0, "remove linkat hard link");
     expect(readlinkat(dir, "link", buf, sizeof buf) == 4 && memcmp(buf, "file", 4) == 0,
            "readlinkat returns target bytes");
     expect(fstatat(dir, "link", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode),

@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define BLKFLSBUF 0x1261
 #define BLKSSZGET 0x1268
 #define BLKGETSIZE64 0x80081272
 static unsigned char block[65536];
@@ -52,7 +53,9 @@ static int install(int src, int dst)
         if (read(src, block, sizeof block) != sizeof block ||
             write(dst, block, sizeof block) != sizeof block)
             return -1;
-    if (fsync(dst) || lseek(dst, 0, SEEK_SET) != 0 || lseek(src, 0, SEEK_SET) != 0)
+    /* Discard guest page-cache copies before reading the virtio disk back. */
+    if (fsync(dst) || ioctl(dst, BLKFLSBUF, NULL) ||
+        lseek(dst, 0, SEEK_SET) != 0 || lseek(src, 0, SEEK_SET) != 0)
         return -1;
     for (size_t pos = 0; pos < bytes; pos += sizeof block)
         if (read(src, expected, sizeof expected) != sizeof expected ||

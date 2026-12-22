@@ -2,6 +2,7 @@
 """Self-test of how test_run.py, abi_matrix.py and libc_math.py run programs
 (docs/slopcc/README.md §10 "Tests"), and that libc_math.py resolves relative and
 absolute BUILD paths to the same absolute paths and runs the same checks in both.
+Also check both compiler paths used by test_codegen.py from a different directory.
 
 A program that crashes must leave no core file, and one that hangs must be reported as
 timed out, not as a crash or an exit status. Both are checked on small Python programs,
@@ -15,9 +16,11 @@ Usage: test_run_selftest.py
 import importlib
 import os
 import resource
+import runpy
 import signal
 import sys
 import tempfile
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -92,6 +95,17 @@ def run_libc_math_case(module, tag, work):
     write_libc_math_exe(exe, os.path.join(work, tag + ".d"), module.EXPECTED)
     module.run_libc_test(os.path.join(module.WORK, tag), tag)
     return calls, module.checks, module.failures
+
+
+def codegen_paths_selftest():
+    build = "build/codegen-relative"
+    for tools in ("", build + "/stage2"):
+        with patch.dict(os.environ, BUILD=build, SLOPCC_TOOLS=tools):
+            paths = runpy.run_path(os.path.join(HERE, "test_codegen.py"))["BINARIES"]
+        expected = [os.path.join(ROOT, tools or build + "/bin", "slopcc"),
+                    os.path.join(ROOT, build, "bin", "slopcc-ubsan")]
+        expect(paths == expected, "codegen compiler paths with SLOPCC_TOOLS=%r" % tools,
+               (paths, expected))
 
 
 def libc_math_selftest():
@@ -173,6 +187,7 @@ def main():
     expect("-%d" % signal.SIGABRT in text and "timed out" not in text,
            "a program that crashes is reported by its signal", repr(text))
     expect(reported("", 60) == "", "a program that behaves has no failure", "")
+    codegen_paths_selftest()
     libc_math_selftest()
     if PROBLEMS:
         print("slopcc-run-selftest: FAIL (%d problems)" % len(PROBLEMS))

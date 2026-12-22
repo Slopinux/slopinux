@@ -9,19 +9,47 @@ import sys
 import tempfile
 import time
 
-vga = runpy.run_path(str(Path(__file__).with_name("vga-console-test.py")))
-build = Path(sys.argv[1]).resolve()
-build.relative_to(Path(__file__).resolve().parents[2] / "build")
-iso = build / "slopinux-live.iso"
-accel = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
-timeout = float(os.getenv("TIMEOUT") or 180)
+
+def check_mounts(table):
+    roots = []
+    for line in table.splitlines():
+        fields = line.split()
+        if len(fields) != 6 or fields[-2:] != [b"0", b"0"]:
+            raise RuntimeError(f"invalid /proc/mounts record: {line!r}")
+        source, target, fs = fields[:3]
+        if source.startswith(b"/dev/"):
+            raise RuntimeError(f"Live mounted a device: {line!r}")
+        if target == b"/":
+            roots.append(fs)
+    if len(roots) != 1 or roots[0] not in (b"rootfs", b"tmpfs", b"ramfs"):
+        raise RuntimeError(f"expected a single RAM-backed root, got {roots!r}")
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024**2):
+            sha.update(chunk)
+    return sha.digest()
+
+
+def check_unchanged(original):
+    for path, before in original.items():
+        if before != digest(path):
+            raise RuntimeError(f"{path.name} changed during Live boot")
+
+
+def make_sentinel(path):
+    with path.open("xb") as disk:
+        disk.truncate(16 * 1024**2)
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-L", "sentinel", path], check=True)
 
 
 def boot(work, mode):
     start = time.monotonic()
     deadline = start + timeout
     disk = work / "sentinel.img"
-    original = hashlib.sha256(disk.read_bytes()).digest()
+    original = {disk: digest(disk)}
     args = ["qemu-system-x86_64", "-accel", accel, "-m", "1024", "-bios", sys.argv[2],
             "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
             "-no-reboot", "-qmp", "unix:control,server=on,wait=off",
@@ -33,6 +61,7 @@ def boot(work, mode):
         shutil.copyfile(iso, stick)
         with stick.open("r+b") as f:
             f.truncate(1024**3)
+        original[stick] = digest(stick)
         args += ["-machine", "pc,i8042=off", "-device", "qemu-xhci", "-device", "usb-kbd",
                  "-drive", f"file={stick},format=raw,if=none,id=stick",
                  "-device", "usb-storage,drive=stick,bootindex=1"]
@@ -64,12 +93,15 @@ def boot(work, mode):
             qmp.send_key("cat /proc/cmdline > /dev/ttyS0\n")
             if not console.wait_for(b"console=tty0 quiet panic=1", 10):
                 raise RuntimeError("wrong kernel command line")
+            qmp.send_key("echo livebegin > /dev/ttyS0\n")
+            if not console.wait_for(b"livebegin", 10) or not console.wait_for(b"\n", 2):
+                raise RuntimeError("missing start of mount list")
+            start_mounts = console.seen
             qmp.send_key("cat /proc/mounts > /dev/ttyS0\n")
-            qmp.send_key("echo done > /dev/ttyS0\n")
-            if not console.wait_for(b"done", 10):
+            qmp.send_key("echo liveend > /dev/ttyS0\n")
+            if not console.wait_for(b"\nliveend", 10):
                 raise RuntimeError("no mount list")
-            if b" / " not in console.output or b"/dev/vda" in console.output:
-                raise RuntimeError("unexpected mounts")
+            check_mounts(console.output[start_mounts:console.seen - len(b"liveend")])
             if (b"loglevel=7" in console.output) != (mode == "usb"):
                 raise RuntimeError("wrong verbosity")
             qmp.send_key("slopctl poweroff\n")
@@ -84,14 +116,20 @@ def boot(work, mode):
             proc.kill()
             if qmp:
                 qmp.close()
-    if original != hashlib.sha256(disk.read_bytes()).digest():
-        raise RuntimeError("attached disk changed")
+    check_unchanged(original)
     print(f"qemu-timing: accel={accel} duration={time.monotonic()-start:.2f}s "
           f"deadline={timeout:g}s Live {mode} PASS", flush=True)
 
 
-with tempfile.TemporaryDirectory(dir=build) as tmp:
-    directory = Path(tmp)
-    (directory / "sentinel.img").write_bytes(b"keep" + bytes(8 * 1024**2 - 4))
-    for medium in ("cd", "usb"):
-        boot(directory, medium)
+if __name__ == "__main__":
+    vga = runpy.run_path(str(Path(__file__).with_name("vga-console-test.py")))
+    build = Path(sys.argv[1]).resolve()
+    build.relative_to(Path(__file__).resolve().parents[2] / "build")
+    iso = build / "slopinux-live.iso"
+    accel = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
+    timeout = float(os.getenv("TIMEOUT") or 180)
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        directory = Path(tmp)
+        make_sentinel(directory / "sentinel.img")
+        for medium in ("cd", "usb"):
+            boot(directory, medium)
