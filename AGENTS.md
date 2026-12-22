@@ -211,6 +211,7 @@ its top-level source directory.
 | `AGENTS.md` | These rules |
 | `docs/VISION.md` | Goals, non-goals, the intended finished system, component overview |
 | `docs/ROADMAP.md` | Stages with objectives and acceptance criteria |
+| `docs/DECENTRALIZATION.md` | Approved phases for building images from packages and splitting repositories |
 | `docs/ARCHITECTURE.md` | Boot flow, toolchain, ELF audit, syscall layer, SSI conventions, filesystem layout, build system, security model |
 | `docs/TESTING.md` | Test categories, shared and whole-image tests, QEMU deadlines, CI, quality gates |
 | `docs/<component>/TESTING.md` | The tests of one component |
