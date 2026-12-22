@@ -334,7 +334,7 @@ action:
                     if (row == MENU_EXIT)
                         return 0;
                     if (row == MENU_VT)
-                        return SWITCH;
+                        return session->live ? 0 : SWITCH;
                     if (row <= APP_COUNT)
                         start_app(d, peers, ui, &catalogue[row-1]);
                 }
