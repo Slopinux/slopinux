@@ -7090,6 +7090,14 @@ and unpublish. Corrected releases commit. Local PASS: focused runner
 `clippy-spam-unit`, `decisions-check`. The standard `spam-unit-run` hit
 the local 12-second cap (exit 124); full verification remains with CI.
 
+**SPAM review #434 (2026-12-22).** Merged #433 at `8e0252f0`, keeping
+exclusive publication through `publish_private`. The new HTTP-only named
+build test without `--ca` detected one connection to the second port when
+the `named` guard was disabled. With the guard restored, all 14 focused
+checks passed, including same-origin package contents. Both targeted ELF
+audits (Rust opt-level 0) and `decisions-check` passed. Full suites and
+QEMU left to CI by owner request.
+
 ## In progress
 
 | Agent / model | Since | Task |

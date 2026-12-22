@@ -2999,7 +2999,9 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `spam-build-run` checks named builds with a stand-in runner: source
   patches, cache reuse, damaged and missing recipes, build and runtime
   dependencies, locked profiles, binary dry runs, explicit HTTPS source
-  CA and incompatible flags.
+  CA and incompatible flags. A signed HTTP-only recipe built by name
+  without `--ca` follows a same-origin redirect and rejects a different
+  port before opening a TCP connection to it.
 - `fetch-recipe`: `spam-build-run` checks HTTP and TLS repositories,
   exact bytes, one mirror request after primary shutdown or certificate
   refusal, and no request for an older recipe when the newest package

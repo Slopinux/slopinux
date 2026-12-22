@@ -1357,6 +1357,39 @@ def named_builds():
     run(st, "verify", "hello")
 
 
+def named_http_redirects():
+    """HTTP alone, without --ca: the named build supplies the origin restriction."""
+    sys.path.insert(0, str(root / "tests/spam"))
+    import httpfixture
+    source = httpfixture.RepoServer(served)
+    other = httpfixture.RepoServer(served)
+    try:
+        data = tar_bytes("hello-1", {"fake-install": b"file verified.txt 644 verified\n"})
+        path = "/named.tar"
+        _, r, out = recipe("named-http", [("url", "named.tar", data, [], source.url + path)])
+        packed = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+        binary = make_package("hello", "1.0", {"bin/hello": b"binary\n"})
+        repo = Repo("named-http", [binary, Path(json.loads(packed.stdout)["recipe"])])
+        st = client("named-http-state", [repo])
+
+        # Both ports serve the correct bytes, so a digest mismatch cannot hide a redirect.
+        source.rule(path, "redirect", other.url + path, times=1)
+        failed = build_in(st, "hello", out, "--no-cache", status=None)
+        check(other.accepted == 0, f"named HTTP: connections to second port: {other.accepted}")
+        check(failed.returncode == 1 and "unconfigured origin" in err(failed) and source.paths() == [path],
+              f"named HTTP: reject a port change: {err(failed)}")
+
+        source.rule(path, "redirect", source.url + "/same.tar", times=1)
+        source.rule("/same.tar", "serve", "named.tar", times=1)
+        build_in(st, "hello", out, "--no-cache")
+        files = read_slpkg(out / "hello-1.0-x86_64.slpkg")[1]
+        check(source.paths() == [path, path, "/same.tar"] and files["verified.txt"][2] == b"verified\n",
+              "named HTTP: follow a same-origin redirect and package the source")
+    finally:
+        other.stop()
+        source.stop()
+
+
 def https_dependencies(repo):
     """Build dependencies from an https:// repository take the path of `install
     NAME` (D-120): `repo add --ca FILE` stores the CA certificate, and the build
@@ -1868,6 +1901,7 @@ else:
     faults()
     main_repo = dependencies()
     named_builds()
+    named_http_redirects()
     dependency_limits(main_repo)
     dependency_refusals(main_repo)
     https_dependencies(main_repo)
