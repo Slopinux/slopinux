@@ -1,0 +1,48 @@
+section .text PROGBITS AX align=1 entsize=0 size=45
+  0000: 90 eb fe eb 02 75 fd e8 fb ff ff ff 48 8d 05 f9
+  0010: ff ff ff 48 8d 05 fd ff ff ff 48 c7 c0 00 00 00
+  0020: 00 b8 21 00 00 00 ff 25 fa ff ff ff 90
+section .data PROGBITS AW align=8 entsize=0 size=341
+  0000: 00 00 00 00 04 00 00 00 08 00 00 00 00 00 00 00
+  0010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0020: 00 00 00 00 24 25 00 00 00 00 00 00 00 00 00 00
+  0030: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0040: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 07 07
+  0050: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+  0060: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+  0070: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+  0080: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07
+  0090: 07 07 07 07 07 07 07 07 07 07 07 07 07 03 03 03
+  00a0: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  00b0: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  00c0: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  00d0: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  00e0: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  00f0: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  0100: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  0110: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  0120: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03
+  0130: 03 03 03 03 03 03 03 03 03 03 ba 02 00 00 00 00
+  0140: 40 01 00 00 44 01 00 00 08 00 00 00 0a 00 00 00
+  0150: 01 51 01 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: [section .text] LOCAL SECTION .text value=0x0 size=0
+symbol 2: [section .data] LOCAL SECTION .data value=0x0 size=0
+symbol 3: l LOCAL NOTYPE .data value=0x0 size=336
+symbol 4: s LOCAL NOTYPE .data value=0x140 size=0
+symbol 5: s4 LOCAL NOTYPE .data value=0x144 size=0
+symbol 6: e LOCAL NOTYPE .data value=0x13c size=0
+symbol 7: a LOCAL NOTYPE .data value=0x140 size=0
+symbol 8: b LOCAL NOTYPE .data value=0x142 size=0
+symbol 9: f LOCAL NOTYPE .text value=0x0 size=45
+symbol 10: t GLOBAL NOTYPE .text value=0x2c size=0
+symbol 11: . GLOBAL NOTYPE .data value=0x150 size=0
+first global: 10
+.rela.data 0xc R_X86_64_64 [section .data]+12
+.rela.data 0x14 R_X86_64_64 [section .data]+28
+.rela.data 0x1c R_X86_64_64 [section .data]+20
+.rela.text 0x1d R_X86_64_32S [section .text]+26

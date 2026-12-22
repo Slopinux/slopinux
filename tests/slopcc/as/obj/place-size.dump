@@ -1,0 +1,24 @@
+section .text PROGBITS AX align=1 entsize=0 size=26
+  0000: 90 90 90 90 90 48 8d 05 00 00 00 00 48 8d 05 00
+  0010: 00 00 00 48 8d 05 00 00 00 00
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .rodata.cst8 PROGBITS AM align=1 entsize=8 size=24
+  0000: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+  0010: 01 00 00 00 00 00 00 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: g LOCAL NOTYPE .text value=0x0 size=0
+symbol 2: f LOCAL NOTYPE .text value=0x1 size=0
+symbol 3: l LOCAL NOTYPE .text value=0x2 size=0
+symbol 4: m LOCAL NOTYPE .text value=0x3 size=0
+symbol 5: k LOCAL NOTYPE .text value=0x4 size=18446744073709551615
+symbol 6: .La LOCAL NOTYPE .rodata.cst8 value=0x10 size=8
+symbol 7: .Lc LOCAL NOTYPE .rodata.cst8 value=0x0 size=0
+symbol 8: .Lb LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+first global: 9
+.rela.text 0x8 R_X86_64_PC32 .Lc-4
+.rela.text 0xf R_X86_64_PC32 .Lb-4
+.rela.text 0x16 R_X86_64_PC32 .La-4

@@ -1,0 +1,48 @@
+/* Narrow variables in vregs: a store to a promoted char or short is converted like the
+ * store would truncate it, a read is extended by the variable's sign. */
+//! ir uc -O1 has promoted
+//! ir uc -O1 lacks load|store
+int uc(int k)
+{
+    unsigned char c = k;
+    c++;
+    return c;
+}
+
+int sc(int k)
+{
+    signed char c = k;
+    c += 1;
+    return c;
+}
+
+int us(int k)
+{
+    unsigned short s = k;
+    s = s * 2;
+    return s;
+}
+
+int ss(int k)
+{
+    short s = k;
+    s = s + s;
+    return s;
+}
+
+int bo(int k)
+{
+    _Bool b = k;
+    return b + b;
+}
+
+int main(void)
+{
+    if (uc(255) != 0 || uc(-2) != 255)
+        return 1;
+    if (sc(127) != -128 || sc(-129) != -128)
+        return 2;
+    if (us(40000) != 14464 || ss(20000) != -25536)
+        return 3;
+    return bo(256) == 2 && bo(0) == 0 ? 0 : 4;
+}

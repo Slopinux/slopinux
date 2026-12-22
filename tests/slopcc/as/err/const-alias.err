@@ -1,0 +1,7 @@
+FILE:10: error: symbol x is set to a constant defined after it (not supported)
+FILE:11: error: symbol .Ly is set to a constant defined after it (not supported)
+FILE:12: error: symbol x is set to a constant defined after it (not supported)
+FILE:13: error: symbol gx is set to a constant defined after it (not supported)
+FILE:15: error: symbol x is set to a constant defined after it (not supported)
+FILE:16: error: symbol x is set to a constant defined after it (not supported)
+FILE:17: error: symbol x is set to a constant defined after it (not supported)

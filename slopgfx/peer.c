@@ -198,11 +198,10 @@ static int enqueue(struct peer *p, struct message m)
 
 int peer_press(struct peer *p, unsigned x, unsigned y)
 {
-    /* Hit testing still uses the retained image until the resize latches. */
-    if (p->configuring)
+    /* No client coordinates before HELLO or while a resize is in flight. */
+    if (!p->serial || p->configuring)
         return 0;
-    if (x >= (p->width ? p->width : CLIENT_W) ||
-        y >= (p->height ? p->height : CLIENT_H))
+    if (x >= p->width || y >= p->height)
         return -1;
     return enqueue(p, (struct message){PRESS, 0, x, y});
 }
