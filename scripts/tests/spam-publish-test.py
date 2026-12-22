@@ -453,6 +453,52 @@ def thresholds(p):
     assert [r["name"] for r in p.cval(state, "search", "tool")["results"]] == ["tool"]
 
 
+def recipe_preservation(p):
+    """Only an unchanged set of signed recipe references may pass repo sign."""
+    suite = run_path(str(p.c["root"] / "scripts/tests/spam-repo-test.py"))["Suite"]
+    s = suite(dict(p.c, scratch=p.base))
+    directory = s.base / "recipes"
+    archive = s.archive("paired")
+    packages = [(archive, f"packages/{hashlib.sha256(archive.read_bytes()).hexdigest()}.slpkg")]
+    recipe = s.recipe("paired")
+    root = s.publish(directory, "main", roots=[s.root()], packages=packages, recipes=[recipe])["1"]
+    # Test-only role keys from repo-fixture.rs and spam-repo-test.py's ROLES.
+    for i, role in enumerate(("timestamp", "snapshot", "targets"), 3):
+        key = p.keys / f"recipe-{role}"
+        key.touch(mode=0o600)
+        key.write_text(f"slopinux-ed25519-private-key-v1\na7{i:02x}{'5c' * 30}\n")
+
+    sign = ["repo", "sign", directory, "--root-sha256", root]
+    assert p.error(*sign, "--expires", f"targets={p.far}", "--signing-key", p.key("recipe-targets"))["code"] == "incomplete"
+    finish = [*sign, "--expires", f"snapshot={p.far}", "--expires", f"timestamp={p.far}",
+              "--signing-key", p.key("recipe-snapshot"), "--signing-key", p.key("recipe-timestamp")]
+    pending = directory / "pending/targets.json"
+    original = pending.read_bytes()
+
+    def check_release(version):
+        state = p.client("recipe")
+        p.cval(state, "repo", "add", "main", directory, "--root-sha256", root)
+        assert p.cval(state, "repo", "list")[0]["versions"]["targets"] == version
+        assert p.cval(state, "info", "paired")["recipe"] == recipe
+        assert p.cval(state, "install", "paired")["changed"]
+
+    # Re-sign each variant so signature validation cannot mask the policy check.
+    for label, entries in (("add", [recipe, dict(recipe, name="extra")]),
+                           ("replace", [dict(recipe, length=124)]), ("remove", [])):
+        variant = s.base / label
+        s.publish(variant, "main", packages=packages, recipes=entries, version=2)
+        pending.write_bytes((variant / "metadata/targets/2.json").read_bytes())
+        before = snapshot(directory)
+        error = p.error(*finish)
+        assert error["code"] == "repository" and "changes recipe entries" in error["message"], (label, error)
+        assert snapshot(directory) == before, label
+        check_release(1)
+
+    pending.write_bytes(original)
+    assert p.value(*finish)["committed"]
+    check_release(2)
+
+
 def criterion9(p):
     """Every case of acceptance criterion 9 with repositories made by the commands."""
     directory = p.base / "repo-c9"
@@ -922,6 +968,7 @@ def test(c):
     directory, digest, _ = basics(p)
     paired_recipes(p)
     thresholds(p)
+    recipe_preservation(p)
     criterion9(p)
     concurrency(p, directory, digest)
     lost_key(p)

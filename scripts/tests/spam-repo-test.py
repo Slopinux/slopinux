@@ -52,6 +52,12 @@ class Suite:
         dest.write_bytes(result.stdout)
         return dest
 
+    def recipe(self, name):
+        digest = "ab" * 32
+        return {"kind": "recipe", "recipe_format": 1, "name": name, "version": "1.0.0",
+                "architecture": ["x86_64"], "url": f"recipes/{digest}.slrecipe",
+                "length": 123, "sha256": digest, "keys": [self.publisher]}
+
     def root(self, version=1, roles=None, signers=(0, 1), issued=None, expires=None):
         now = self.now()
         return {"version": version, "issued": issued if issued is not None else now - 100,
@@ -555,18 +561,20 @@ def selection(s):
     assert s.error(rstate, "install", "cooked")["code"] == "unsupported"
     # Recipe data is signed alongside binaries. No recipe file exists:
     # discovery and ordinary installation must never try to fetch it.
-    digest = "ab" * 32
-    recipe = {"kind": "recipe", "recipe_format": 1, "name": "paired", "version": "1.0.0",
-              "architecture": ["x86_64"], "url": f"recipes/{digest}.slrecipe",
-              "length": 123, "sha256": digest, "keys": [s.publisher]}
+    recipe = s.recipe("paired")
     paired = repo("paired", [(s.archive("paired", "1.0.0"), "p/paired.slpkg"),
                              (s.archive("paired", "2.0.0"), "p/paired2.slpkg")],
-                  recipes=[recipe, dict(recipe, name="sourceonly")])
+                  recipes=[recipe, dict(recipe, name="sourceonly"), dict(recipe, name="future", recipe_format=2)])
     st = s.state("paired")
     add(s, st, "paired", *paired)
     assert s.value(st, "info", "paired@1")["recipe"] == recipe
     assert "recipe" not in s.value(st, "info", "paired@2")
-    assert s.error(st, "install", "sourceonly")["code"] == "unsupported"
+    error = s.error(st, "install", "future")
+    assert error["code"] == "unsupported" and "kind this version does not read" in error["message"], error
+    for command in ("install", "info"):
+        error = s.error(st, command, "sourceonly")
+        assert error["code"] == "unsupported" and "no matching binary" in error["message"], error
+        assert "installation from source is not implemented yet" in error["message"], error
     s.value(st, "install", "paired@1")
     assert s.names(st) == {("paired", "1.0.0")}
 
