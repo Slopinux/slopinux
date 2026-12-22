@@ -49,4 +49,5 @@ pub fn run(mut check: impl FnMut(bool, &str)) {
         check(action(NATIVE, nr, 0) == DENY, "blocked native syscall");
     }
     check(action(NATIVE, 467, 0) == DENY, "open_tree_attr");
+    check(action(NATIVE, 472, 0) == DENY, "fchroot");
 }

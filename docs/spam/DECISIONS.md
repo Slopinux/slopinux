@@ -1258,6 +1258,7 @@ decision file; the rules and the index of all decisions are in
     effects. Review the list when adding architectures or kernel interfaces.
     Review #437 (2026-12-22): include `open_tree_attr` (467) alongside
     `open_tree` and `mount_setattr`, since it combines their operations.
+    Deny `fchroot` (472) for the same reason as its path-based counterpart `chroot`.
     Check the independent namespace limit directly inside the sandbox:
     seccomp rejects `unshare` before Linux consults that limit.
   - Original alternative: seccomp filters. Not used initially: the namespace,

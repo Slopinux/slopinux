@@ -646,8 +646,20 @@ pub fn blocked(entry: &Entry, reason: MetaError, name: &str) -> Error {
     )
 }
 
-/// The CLI error for a name listed only in entries this version does not read.
-pub fn unsupported(entry: &Entry, name: &str) -> Error {
+/// Selection found the name but no compatible binary in this repository.
+pub fn unsupported(loaded: &Loaded, i: usize, name: &str) -> Error {
+    let Some(entry) = loaded.entries.get(i) else {
+        return Error::Invalid("repository position");
+    };
+    if loaded.verified(i).is_some_and(|t| t.recipes.iter().any(|r| r.name == name)) {
+        return error(
+            "unsupported",
+            format!(
+                "repository {} lists a recipe for {} but has no matching binary; installation from source is not implemented yet",
+                entry.name, name
+            ),
+        );
+    }
     error(
         "unsupported",
         format!(

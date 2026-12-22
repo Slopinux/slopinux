@@ -697,7 +697,7 @@ static int seccomp_probe(void)
 {
     static const long blocked[] = {
         101, 155, 161, 165, 166, 248, 249, 250, 272, 298, 308, 310, 311, 321, 323,
-        425, 426, 427, 428, 429, 430, 431, 432, 433, 438, 442, 467
+        425, 426, 427, 428, 429, 430, 431, 432, 433, 438, 442, 467, 472
     };
     if (prctl(21, 0, 0, 0, 0) != 2 || unshare(0) != -1 || errno != EPERM)
         return property("seccomp filter", 0);

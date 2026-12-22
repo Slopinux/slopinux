@@ -856,7 +856,7 @@ private build area per build of which only `$DESTDIR` is copied out, and
 byte-identical builds. Build dependencies resolved from repositories are done (part
 4, D-139). Linux seccomp filter support is mandatory. Just before exec,
 the sandbox restricts the script and its descendants to native x86_64,
-denying namespace creation and switching, mount operations (including `open_tree_attr`), chroot,
+denying namespace creation and switching, mount operations (including `open_tree_attr`), `chroot`, `fchroot`,
 cross-process memory access, ptrace, pidfd_getfd, kernel keyrings, BPF,
 perf_event_open, userfaultfd and io_uring with EPERM. clone3 returns
 ENOSYS for fallback to ordinary clone. Installation failure stops the
@@ -1300,9 +1300,11 @@ errors. Every document has:
   uninstalled binary `spam info NAME` reports a matching recipe path and
   size; `--json` includes the signed entry as `recipe`. Matching requires
   the same repository, name, exact version text and compatible architecture.
-  Recipe-only names remain unsupported for binary installation. The publisher
-  supports paired recipes (see `repo publish` below). Building by repository
-  name is separate work.
+  For recipe-only names, `install` and `info` report `unsupported`: no matching
+  binary is available and installation from source is not implemented yet.
+  The publisher supports paired recipes (see `repo publish` below). When
+  resuming a pending release, `repo sign` preserves existing recipe references
+  unless their matching binaries are withdrawn.
 
   **Downloading a signed recipe** (D-139 proposal):
 

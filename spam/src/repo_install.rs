@@ -232,10 +232,7 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
             Some(e) => repos::blocked(e, reason, &name),
             None => Error::Invalid("repository position"),
         },
-        Stop::Unsupported(i, name) => match entry(i) {
-            Some(e) => repos::unsupported(e, &name),
-            None => Error::Invalid("repository position"),
-        },
+        Stop::Unsupported(i, name) => repos::unsupported(loaded, i, &name),
         Stop::Removed(i, name, list) => match entry(i) {
             Some(e) => repos::removed(e, &name, &list),
             None => Error::Invalid("repository position"),
