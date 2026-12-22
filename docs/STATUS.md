@@ -8124,6 +8124,24 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   - Not yet recorded: the pull request's CI run (`make check`, `make check (root)`,
     `make run-tests`), which is the evidence for everything not run locally.
 
+## PR commit attribution (2026-12-21)
+
+- D-226 adds a PR-only check for the model credits required by AGENTS.md §6.
+  The range excludes the target branch and GitHub's synthetic merge.
+  Run `make attribution-test` or check a range with
+  `python3 scripts/check-attribution.py origin/main HEAD` in a full checkout.
+- Local tests passed for valid credits, bad addresses, conflicting identities,
+  malformed trailers, side branches, merges and invalid revisions. A retrospective
+  run on #441 found the expected eight address mismatches and one missing credit
+  in 95 commits. Existing commits remain unchanged.
+- 2026-12-22 (Claude Opus 5.6): after the review of #442 and a merge of main at
+  439f6645, commits already on `origin/main` are excluded, an uncredited merge
+  passes only when it equals Git's automatic merge, and a `---` line in a message
+  no longer hides the trailers. The six new tests fail with the previous script.
+  `make attribution-test` (10 tests), `decisions-check`, `decisions-check-test`
+  and the check of this PR's own commits against `origin/main` passed. The CI
+  job, `make check` and `make run-tests` were not run.
+
 ## Rust host CI follow-up (2026-12-15)
 
 - From #231: the P-256 branch audit now includes sloplibc's `errno.o`.

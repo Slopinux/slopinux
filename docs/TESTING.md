@@ -4491,6 +4491,16 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Continuous integration
 
+The **Commit attribution** job runs on pull requests (D-226). To repeat it,
+run `make attribution-test`, then `python3 scripts/check-attribution.py BASE HEAD`
+in a full checkout. Use the actual target and contributor commit IDs. Git
+selects the commits of HEAD that are on neither BASE nor `origin/main`, including
+local merges and side branches; fetch `origin/main` first. An uncredited merge
+passes only if Git's automatic merge of its two parents gives the same tree. The
+job reports each offending commit by ID and reason. See AGENTS.md §6 for accepted credits.
+The regression suite builds disposable Git histories under `BUILD` and also
+runs in `make check`. The job does not edit history or verify signatures.
+
 `.github/workflows/ci.yml` (D-085, D-087, D-149) runs four parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
