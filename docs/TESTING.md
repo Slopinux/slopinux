@@ -1335,6 +1335,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   libc filesystem suite checks that sealed buffers resist both changes of size.
   WM1–WM3 exercise hidden resize commits, restoration, taskbar clicks at
   640 pixels with a script grant, window limits, menu input and slot reuse.
+  Text Fields checks cover ordered keys and discarded clicks during resize,
+  End/Home caret pixels and mouse placement on a scrolled 64-cell line at
+  356 pixels, stale SET rejection before dispatch and stderr from `slopui get`
+  for controls belonging to the other app.
   Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
   soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
   Font checks distinguish each visible Latin-1 cell from the fallback and
@@ -1387,12 +1391,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
-  Exercise SlopPad split/join and capacity on the host. In QEMU set a
-  Polish line by script, type another, save with Ctrl+S and read the
-  UTF-8 copy back from the guest shell.
+  Exercise SlopPad split/join, rejected typing and paste, unchanged saves,
+  name exhaustion and cleanup after a one-byte RLIMIT_FSIZE on the host.
+  In QEMU set a Polish line by script, type another, hold Ctrl+S for
+  1.4 seconds, save again, edit and save. Read both UTF-8 copies back
+  from the guest shell and check that the edit used the second name.
   Drive `/etc/slop/files.sl` to select `alpha.png`, refresh and go up.
   Check keyboard navigation, disabled Up at root and read-only rejection.
   Host checks cover invalid paths, wrong target and mismatched commits.
+  Both graphics host suites also run `tests/slopgfx/files.py` in a private
+  scratch directory. Check ordering, symlinks, failed navigation, deleted
+  ancestors and the 64-cell and 512-entry boundaries. Run as a non-root
+  user to exercise traversal through a search-only parent.
   Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
   selection pixels, cut/paste, replacement and read-only rejection. Host
   tests cover editing at capacity, malformed UTF-8 and field packets.
@@ -1400,7 +1410,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   source and paste into the remaining window. Host checks include invalid
   selection ranges and a paste that loses focus before dispatch.
   Check Counter focus borders and disabled-button skipping using Tab,
-  Space, Shift+Tab and Enter. G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
+  Space, Shift+Tab and Enter. Check that clicking Pause clears the Language
+  outline and a scripted pause/resume clears the dark Increment outline.
+  Host tests check all four edges on both Increment backgrounds.
+  G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
   clicks and read the committed label and value. Verify read-only denial
   for pause and increment. Run `slopui` against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test

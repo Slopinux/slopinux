@@ -96,7 +96,8 @@ void pad_event(struct pad *p, struct fields *f, struct message m)
                    pos == cells(line) && p->row+1 < p->count) {
             join(p, f, p->row);
         } else {
-            fields_event(f, m);
+            if (fields_event(f, m))
+                memcpy(p->status, "Line too long", sizeof "Line too long");
             if (memcmp(line, f->text.line[0], sizeof p->lines[0])) {
                 memcpy(line, f->text.line[0], sizeof p->lines[0]);
                 changed(p);
@@ -108,22 +109,31 @@ void pad_event(struct pad *p, struct fields *f, struct message m)
         field_decode(f->text.line[1], number);
 }
 
-static int save_copy(struct pad *p)
+void pad_save(struct pad *p, const char *dir)
 {
+    if (p->saved_count && p->count == p->saved_count &&
+        !memcmp(p->saved, p->lines, p->count*sizeof p->lines[0])) {
+        p->dirty = 0;
+        memcpy(p->status, "No changes", sizeof "No changes");
+        return;
+    }
+    memcpy(p->status, "Save failed", sizeof "Save failed");
     char name[48];
     int fd = -1;
     for (unsigned i = 1; i <= 100; i++) {
-        int n = snprintf(name, sizeof name, "/tmp/pad-%d-%u.txt", (int)getpid(), i);
+        int n = snprintf(name, sizeof name, "%s/pad-%d-%u.txt", dir, (int)getpid(), i);
         if (n < 0 || (size_t)n >= sizeof name)
-            return -1;
+            return;
         fd = open(name, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
         if (fd >= 0)
             break;
         if (errno != EEXIST)
-            return -1;
+            return;
     }
-    if (fd < 0)
-        return -1;
+    if (fd < 0) {
+        memcpy(p->status, "No free save names", sizeof "No free save names");
+        return;
+    }
     int failed = 0;
     for (unsigned r = 0; r < p->count && !failed; r++) {
         unsigned char bytes[2*TEXT_LIMIT+1];
@@ -146,10 +156,16 @@ static int save_copy(struct pad *p)
             at += (size_t)wrote;
         }
     }
-    if (close(fd) || failed)
-        return -1;
+    if (close(fd) || failed) {
+        if (unlink(name))
+            memcpy(p->status, "Partial copy left", sizeof "Partial copy left");
+        return;
+    }
     p->dirty = 0;
-    return snprintf(p->status, sizeof p->status, "Saved %s", name) < 0 ? -1 : 0;
+    p->saved_count = p->count;
+    memcpy(p->saved, p->lines, p->count*sizeof p->lines[0]);
+    memcpy(p->status, "Saved ", 6);
+    memcpy(p->status+6, name, strlen(name)+1);
 }
 
 int pad_frame(struct gfx_surface *s, struct message m, unsigned *state)
@@ -161,8 +177,7 @@ int pad_frame(struct gfx_surface *s, struct message m, unsigned *state)
     struct ui_button save = {NULL, "Save copy", 6, 4, 124, 26, 0x087f85, 0xffffff, 2, 1};
     if ((m.op == PRESS && ui_hit(&save, m.x, m.y)) ||
         (m.op == FIELD_KEY && m.x == 31 && (m.y & CTRL_MASK))) {
-        if (save_copy(&p))
-            memcpy(p.status, "Save failed", sizeof "Save failed");
+        pad_save(&p, "/tmp");
     } else if (m.op != PRESS || m.y < TOP+rows*STEP)
         pad_event(&p, f, m);
     unsigned pos = f->cursor[0], a = f->anchor[0];

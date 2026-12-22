@@ -12,6 +12,10 @@
 #include "terminal.h"
 #include "widgets.h"
 
+#ifndef FILES_ROOT
+#define FILES_ROOT "/"
+#endif
+
 enum { MAX_ITEMS = 512, BYTES = 2*TEXT_LIMIT+1, TOP = 40, ROW = 22 };
 struct item {
     char name[BYTES];
@@ -37,8 +41,8 @@ static int directory(const char *name)
 {
     if (*name != '/')
         return -1;
-    int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY;
-    int fd = open("/", flags);
+    const int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int fd = open(FILES_ROOT, flags | (name[1] ? O_PATH : O_RDONLY));
     for (const char *p = name+1; fd >= 0 && *p;) {
         const char *end = strchr(p, '/');
         size_t n = end ? (size_t)(end-p) : strlen(p);
@@ -50,7 +54,7 @@ static int directory(const char *name)
         }
         memcpy(part, p, n);
         part[n] = 0;
-        int next = openat(fd, part, flags);
+        int next = openat(fd, part, flags | (end ? O_PATH : O_RDONLY));
         if (close(fd)) {
             if (next >= 0)
                 (void)close(next);
@@ -126,7 +130,11 @@ static int visit(const char *name)
 {
     struct listing *next = list == buffers ? buffers+1 : buffers;
     uint16_t cells[TEXT_LIMIT+1];
-    if (field_decode(cells, name) || scan(name, next)) {
+    if (field_decode(cells, name)) {
+        notice = "Path too long";
+        return -1;
+    }
+    if (scan(name, next)) {
         notice = "Cannot open directory";
         return -1;
     }
@@ -169,11 +177,15 @@ int files_action(unsigned action)
     if (action != FILES_UP || !path[1])
         return -1;
     memcpy(target, path, strlen(path)+1);
-    char *slash = strrchr(target, '/');
-    if (!slash)
-        return -1;
-    slash[slash == target] = 0;
-    return visit(target);
+    do {
+        char *slash = strrchr(target, '/');
+        if (!slash)
+            return -1;
+        slash[slash == target] = 0;
+        if (!visit(target))
+            return 0;
+    } while (target[1]);
+    return -1;
 }
 
 static void navigate(unsigned code, unsigned rows)
