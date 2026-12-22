@@ -146,9 +146,6 @@ struct tag {
     unsigned nindex;
     uint64_t size;
     uint64_t align;
-    /* code generation (cgen.c cg_auto_object): 0 not looked at yet, 1 no __int128
-     * member or element at any depth, 2 an __int128 one */
-    unsigned char cg_holds;
     struct member_ref *index; /* members by name, those of anonymous members included */
     struct decl *eresume;     /* enum: the first enumerator not yet evaluated, */
     int64_t enext;            /* the value it gets without `= value`, */
@@ -160,6 +157,7 @@ struct tag {
 struct member_ref {
     struct ident *name;
     struct decl *member;
+    unsigned char quals;      /* qualifiers from enclosing anonymous members */
     uint64_t offset;          /* byte offset of the member in the outer struct or union */
     struct decl *via;         /* the anonymous member of this tag that contains it, or
                                  NULL for a direct member */
@@ -221,6 +219,7 @@ struct decl {
     unsigned char tentative;  /* a tentative definition (C17 6.9.2) */
     unsigned char analysed;
     unsigned char bitfield;   /* member: a bit-field (also zero-width) */
+    unsigned char bpacked;    /* bit-field: placed as a packed one */
     unsigned char adjusted;   /* parameter: array and function types adjusted */
     unsigned char evaluated;  /* enumerator: `value` holds its value */
     unsigned bit;             /* bit-field: first bit in the byte at `offset` */
@@ -234,6 +233,7 @@ struct decl {
     unsigned char has_def;    /* entity: a definition has been seen */
     unsigned char had_tentative; /* entity: a tentative definition has been seen */
     struct decl *entity;      /* the first declaration of the same object or function */
+    uint64_t requested_align; /* entity: first nonzero _Alignas, excluding attributes */
     struct decl *latest;      /* entity: its latest file-scope declaration (or first) */
     struct type *etype;       /* entity: the composite type of all its declarations,
                                  visible or not (6.2.7p2); the type of the object or
@@ -535,9 +535,10 @@ struct specs {
     struct attr **attrs_tail;
     struct tag *deftag;
     const struct tok *at;     /* first token */
-    /* type specifier counts (type.c) */
-    unsigned char n_void, n_char, n_short, n_int, n_long, n_float, n_double, n_signed,
-        n_unsigned, n_bool, n_int128, n_other;
+    /* type specifier counts (type.c): at most CC_MAX_TOKENS in a translation unit, so
+     * `unsigned` cannot wrap and lose duplicate-specifier evidence */
+    unsigned n_void, n_char, n_short, n_int, n_long, n_float, n_double, n_signed,
+             n_unsigned, n_bool, n_int128, n_other;
     struct type *other;       /* struct/union/enum or typedef type */
     unsigned quals;
     unsigned char seen_type;  /* any type specifier seen */
@@ -588,8 +589,19 @@ int cc_dump_types(struct sema *s, struct cc_buf *out,
                   int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 /* cgen.c: code generation (14d) for an analysed translation unit without errors:
- * x86-64 assembly text, or the IR as text (ir.h). */
-int cc_codegen(struct sema *s, int dump_ir, struct cc_buf *out,
+ * x86-64 assembly text, or the IR as text (ir.h). `sanitize` selects the checks that
+ * trap on undefined behaviour (14k, README §16, lcheck.c): SAN_UNDEFINED (the checks of
+ * -fsanitize=undefined) and SAN_FLOAT_CAST (-fsanitize=float-cast-overflow). */
+#define SAN_UNDEFINED  1u
+#define SAN_FLOAT_CAST 2u
+/* The transformations of -O1 (14l, docs/slopcc/README.md §18); --opt-passes= selects
+ * a subset. */
+#define OPT_FOLD     1u   /* constant folding and propagation (ofold.c) */
+#define OPT_DCE      2u   /* dead-code elimination (odce.c) */
+#define OPT_REGALLOC 4u   /* register allocation (opromote.c, ra.c) */
+#define OPT_ALL      (OPT_FOLD | OPT_DCE | OPT_REGALLOC)
+
+int cc_codegen(struct sema *s, int dump_ir, unsigned sanitize, unsigned opt, struct cc_buf *out,
                int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

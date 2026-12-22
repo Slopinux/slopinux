@@ -1,0 +1,72 @@
+function add [global] params 2 vregs 5
+  slot 1 a: size 4, align 4
+  slot 2 b: size 4, align 4
+  B0:
+    v1:i32 = param 0
+    v2:i32 = param 1
+    store.4 [slot1+0], v1
+    store.4 [slot2+0], v2
+    v3:i32 = load.4s [slot1+0]
+    v4:i32 = load.4s [slot2+0]
+    v5:i32 = add.trapv v3, v4 -> B1
+    ret.i32 v5
+  B1:
+    trap
+function shl [global] params 2 vregs 10
+  slot 1 a: size 4, align 4
+  slot 2 n: size 4, align 4
+  B2:
+    v1:i32 = param 0
+    v2:i32 = param 1
+    store.4 [slot1+0], v1
+    store.4 [slot2+0], v2
+    v3:i32 = load.4s [slot1+0]
+    v4:i32 = load.4s [slot2+0]
+    v5:i32 = const 32
+    brcmp ult.i32 v4, v5 ? B4 : B3
+  B4:
+    v6:i32 = const 31
+    v7:i32 = sub v6, v4
+    v8:i32 = const 0
+    v9:i32 = shr v3, v7
+    brcmp eq.i32 v9, v8 ? B5 : B3
+  B5:
+    v10:i32 = shl v3, v4
+    ret.i32 v10
+  B3:
+    trap
+function div [global] params 2 vregs 8
+  slot 1 a: size 8, align 8
+  slot 2 b: size 8, align 8
+  B6:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    v3:i64 = load.8 [slot1+0]
+    v4:i64 = load.8 [slot2+0]
+    v5:i64 = const 0
+    brcmp ne.i64 v4, v5 ? B8 : B7
+  B8:
+    v6:i64 = const -1
+    brcmp eq.i64 v4, v6 ? B9 : B10
+  B9:
+    v7:i64 = const -9223372036854775808
+    brcmp eq.i64 v3, v7 ? B7 : B10
+  B10:
+    v8:i64 = sdiv v3, v4
+    ret.i64 v8
+  B7:
+    trap
+function uadd [global] params 2 vregs 5
+  slot 1 a: size 4, align 4
+  slot 2 b: size 4, align 4
+  B11:
+    v1:i32 = param 0
+    v2:i32 = param 1
+    store.4 [slot1+0], v1
+    store.4 [slot2+0], v2
+    v3:i32 = load.4z [slot1+0]
+    v4:i32 = load.4z [slot2+0]
+    v5:i32 = add v3, v4
+    ret.i32 v5

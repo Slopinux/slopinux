@@ -1,0 +1,19 @@
+FILE:3: error: section .init_array is not supported (GNU as gives the name a type or flags of its own)
+FILE:4: error: section .fini_array.5 is not supported (GNU as gives the name a type or flags of its own)
+FILE:5: error: section .preinit_array is not supported (GNU as gives the name a type or flags of its own)
+FILE:6: error: section .tdata: these attributes are not supported for this name (GNU as changes or warns about them; use "awT" with @progbits or no type)
+FILE:7: error: section .tbss.x: these attributes are not supported for this name (GNU as changes or warns about them; use "awT",@nobits)
+FILE:8: error: section .ldata is not supported (GNU as gives the name a type or flags of its own)
+FILE:9: error: section .lbss.x is not supported (GNU as gives the name a type or flags of its own)
+FILE:10: error: section .lrodata is not supported (GNU as gives the name a type or flags of its own)
+FILE:11: error: section .dynamic is not supported (GNU as gives the name a type or flags of its own)
+FILE:12: error: section .symtab is not supported (GNU as gives the name a type or flags of its own)
+FILE:13: error: section .rela.foo is not supported (GNU as gives the name a type or flags of its own)
+FILE:14: error: section .relro is not supported (GNU as gives the name a type or flags of its own)
+FILE:15: error: section .gnu.lto_main is not supported (GNU as gives the name a type or flags of its own)
+FILE:16: error: section .stabstr is not supported (GNU as gives the name a type or flags of its own)
+FILE:17: error: section .gnu.version is not supported (GNU as gives the name a type or flags of its own)
+FILE:18: error: section .debug_info: debug information is not supported
+FILE:19: error: section .zdebug_line: debug information is not supported
+FILE:20: error: section .eh_frame: unwind tables are not supported
+FILE:21: error: section .gnu.linkonce.lt.f is not supported (GNU as gives the name a type or flags of its own)
