@@ -3274,7 +3274,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   just after `pending-written` (plan roles, base, a removed file, a flipped byte;
   `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
   fresh client after every step. The host publisher test `recipe_preservation`
-  verifies that `repo sign` refuses signed additions, replacements and removals
+  verifies that `repo sign` refuses signed unpaired additions, replacements and removals
   of recipe references without changing the repository. A fresh client reads the
   recipe and installs the binary after each refusal and after a normal renewal.
   The host suite adds a failed `key generate` under

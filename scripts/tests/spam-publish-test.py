@@ -454,7 +454,7 @@ def thresholds(p):
 
 
 def recipe_preservation(p):
-    """Only an unchanged set of signed recipe references may pass repo sign."""
+    """Reject unpaired additions and changes to existing recipes during renewal."""
     suite = run_path(str(p.c["root"] / "scripts/tests/spam-repo-test.py"))["Suite"]
     s = suite(dict(p.c, scratch=p.base))
     directory = s.base / "recipes"
@@ -490,7 +490,8 @@ def recipe_preservation(p):
         pending.write_bytes((variant / "metadata/targets/2.json").read_bytes())
         before = snapshot(directory)
         error = p.error(*finish)
-        assert error["code"] == "repository" and "changes recipe entries" in error["message"], (label, error)
+        reason = "a new recipe lacks a matching binary" if label == "add" else "changes existing recipe entries"
+        assert error["code"] == "repository" and reason in error["message"], (label, error)
         assert snapshot(directory) == before, label
         check_release(1)
 

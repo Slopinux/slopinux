@@ -7040,6 +7040,10 @@ and unpublish. Corrected releases commit. Local PASS: focused runner
 (`recipe_cases` and `pending_recipes`, 129 checks twice), ELF audit,
 `clippy-spam-unit`, `decisions-check`. The standard `spam-unit-run` hit
 the local 12-second cap (exit 124); full verification remains with CI.
+After merging #431 (`ffb60ecf`), `recipe_preservation` failed on the
+old generic refusal message. The focused host test passed with separate
+expectations for an unpaired addition and edits to existing recipes
+(SPAM opt-level 0); `decisions-check` passed.
 
 ## In progress
 
