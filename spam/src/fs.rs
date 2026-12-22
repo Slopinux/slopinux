@@ -312,22 +312,41 @@ impl Fd {
     /// Publish only the complete, synced inode, even if killed during a write.
     /// No temporary directory entry can be swapped by another writer.
     pub fn publish_private(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        let name = cstr(name)?;
+        let fd = self.unnamed(bytes, 0o600)?;
+        self.link_new(&fd, name)?;
+        let closed = fd.close();
+        self.sync().and(closed)
+    }
+    /// A complete, synced file with exactly `mode` and no name yet: closing the
+    /// descriptor or a kill leaves nothing. `link_new` names it.
+    pub fn unnamed(&self, bytes: &[u8], mode: u32) -> Result<Fd> {
         // SAFETY: valid directory, terminated path and explicit creation mode.
         let fd = Fd(cvt(unsafe {
             ffi::openat(self.0, c".".as_ptr(), ffi::O_TMPFILE | ffi::O_WRONLY | ffi::O_CLOEXEC, 0o600u32)
         })?);
-        fd.mode(0o600)?;
         write_all(fd.0, bytes).map_err(|e| Error::Io(e.0))?;
+        fd.mode(mode)?;
         fd.sync()?;
+        Ok(fd)
+    }
+    /// Name an `unnamed` file; never replaces anything (EEXIST). The caller
+    /// syncs this directory.
+    pub fn link_new(&self, fd: &Fd, name: &str) -> Result<()> {
+        let name = cstr(name)?;
+        // SAFETY: fd stays open; both paths are terminated and the empty one
+        // names fd itself. Any existing destination gives EEXIST.
+        let direct = cvt(unsafe { ffi::linkat(fd.0, c"".as_ptr(), self.0, name.as_ptr(), ffi::AT_EMPTY_PATH) });
+        if !matches!(direct, Err(Error::Io(ffi::ENOENT))) {
+            return direct.map(|_| ());
+        }
+        // Before Linux 6.10 that needs CAP_DAC_READ_SEARCH and gives ENOENT.
         let source = cstr(&format!("/proc/self/fd/{}", fd.0))?;
         // SAFETY: fd stays open; both paths are terminated. Only the source
         // procfs link is followed. Any existing destination gives EEXIST.
         cvt(unsafe {
             ffi::linkat(ffi::AT_FDCWD, source.as_ptr(), self.0, name.as_ptr(), ffi::AT_SYMLINK_FOLLOW)
-        })?;
-        let closed = fd.close();
-        self.sync().and(closed)
+        })
+        .map(|_| ())
     }
     /// Create a new file exclusively with exactly `mode`, sync it and its parent.
     pub fn write_new_mode(&self, path: &str, bytes: &[u8], mode: u32) -> Result<()> {

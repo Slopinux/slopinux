@@ -247,6 +247,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-230 | Build standalone SlopBoot for all Stage 10 media | project (this file) |
 | D-231 | Select graphical or text Live sessions in SlopBoot | project (this file) |
 | D-232 | Atomic publication of private SPAM exports | [spam](spam/DECISIONS.md) |
+| D-233 | Atomic creation of SPAM signing key pairs | [spam](spam/DECISIONS.md) |
 
 ---
 

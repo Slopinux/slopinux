@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM key generation #464 (2026-12-22, Claude Opus 5.6).** `spam key generate` names
+its files only when both are complete, the public one first (D-233). The regression test
+stops the real program halfway through the private key: main left a partial `k`, now
+nothing stays and the retry works. It also covers an error and a kill at both
+checkpoints and a name taken during the run. `run-test-spam-publish` failed on the
+first version (its guest has no `/proc`), so unnamed files are now linked directly
+where the kernel allows it; the `/proc` fallback was checked by hand with strace.
+PASS: Clippy, `spam-unit-run` (7,604) and `spam-core-run` (as a user and as root in a
+user namespace), `spam-build-run` (2,537), `spam-http-repo-run` (885 commands),
+`run-test-spam-publish` and `run-test-spam-repo` (KVM). Full `make check` and
+`make run-tests` are left to CI.
+
 **#465 test fixes (2026-12-22, Claude Opus 5.6).** slopas lacked `int`, which the
 sandbox probe of #437 uses, so `slopas-diff` and `slopcc-codegen-sources` failed. It now
 encodes `int $N` as GNU as does, including the one-byte `int $3`; both suites and

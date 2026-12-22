@@ -46,6 +46,7 @@ pub const O_EXCL: c_int = 0o200;
 pub const O_DIRECTORY: c_int = 0o200000;
 pub const O_TMPFILE: c_int = 0o20000000 | O_DIRECTORY;
 pub const AT_SYMLINK_FOLLOW: c_int = 0x400;
+pub const AT_EMPTY_PATH: c_int = 0x1000;
 pub const O_NOFOLLOW: c_int = 0o400000;
 pub const O_CLOEXEC: c_int = 0o2000000;
 pub const O_PATH: c_int = 0o10000000;

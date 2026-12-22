@@ -21,6 +21,7 @@ use spam::{
     repo_metadata::{Document, Error as MetaError, Role},
     repo_trust::{self, TrustedState},
     repository,
+    store,
 };
 
 pub(super) fn run(c: &mut Checks) {
@@ -290,7 +291,7 @@ fn key_files(c: &mut Checks) {
         return;
     };
     let key_path = format!("{}/a", path);
-    let made = keyfile::generate(&key_path);
+    let made = keyfile::generate(&key_path, store::no_fault);
     c.check(made.is_ok(), "key files: generate writes a key pair");
     c.check(mode(&dir, "a") == Some(0o600) && mode(&dir, "a.pub") == Some(0o644), "key files: modes 0600 and 0644");
     let private = dir.read("a", 200, false).unwrap_or_default();
@@ -298,18 +299,18 @@ fn key_files(c: &mut Checks) {
     let seed = keyfile::parse_private(&private);
     c.check(seed.as_ref().map(|s| s.public()) == keyfile::parse_public(&public), "key files: FILE.pub is the public key of FILE");
     c.check(made.as_ref().map(|(k, _)| Some(*k) == keyfile::parse_public(&public)).unwrap_or(false), "key files: generate returns the public key");
-    c.check(matches!(keyfile::generate(&key_path), Err(Error::Repo("exists", _))), "key files: an existing key file is never replaced");
+    c.check(matches!(keyfile::generate(&key_path, store::no_fault), Err(Error::Repo("exists", _))), "key files: an existing key file is never replaced");
     c.check(dir.read("a", 200, false).ok() == Some(private.clone()), "key files: the refused generate left the key unchanged");
     // Only FILE exists (no FILE.pub): exclusive creation alone must refuse it.
     dir.write_new_mode("c", b"user data", 0o600).unwrap();
     c.check(
-        matches!(keyfile::generate(&format!("{}/c", path)), Err(Error::Repo("exists", _)))
+        matches!(keyfile::generate(&format!("{}/c", path), store::no_fault), Err(Error::Repo("exists", _)))
             && dir.read("c", 200, false).ok().as_deref() == Some(&b"user data"[..])
             && fs::lstat(&dir, "c.pub").is_err(),
         "key files: an existing FILE without FILE.pub is never overwritten",
     );
     dir.write_new_mode("b.pub", b"x", 0o644).unwrap();
-    c.check(matches!(keyfile::generate(&format!("{}/b", path)), Err(Error::Repo("exists", _))) && fs::lstat(&dir, "b").is_err(), "key files: an existing FILE.pub refuses generate and creates nothing");
+    c.check(matches!(keyfile::generate(&format!("{}/b", path), store::no_fault), Err(Error::Repo("exists", _))) && fs::lstat(&dir, "b").is_err(), "key files: an existing FILE.pub refuses generate and creates nothing");
     let read = keyfile::read_private(&key_path, None);
     c.check(read.as_ref().map(|s| s.public()).ok() == seed.as_ref().map(|s| s.public()), "key files: read_private reads a safe key");
     c.check(keyfile::read_public(&format!("{}/a.pub", path)).ok() == seed.as_ref().map(|s| s.public()), "key files: read_public");
@@ -345,21 +346,21 @@ fn key_files(c: &mut Checks) {
     let inner = repo.mkdir_mode("keys", 0o700).unwrap();
     inner.write_new_mode("k", &private, 0o600).unwrap();
     c.check(matches!(keyfile::read_private(&format!("{}/repo/keys/k", path), None), Err(Error::Repo("invalid", m)) if m.contains("a repository directory")), "key files: a key inside a repository directory is refused");
-    c.check(matches!(keyfile::generate(&format!("{}/repo/keys/new", path)), Err(Error::Repo("invalid", _))) && fs::lstat(&inner, "new").is_err(), "key files: generate refuses a repository directory and creates nothing");
+    c.check(matches!(keyfile::generate(&format!("{}/repo/keys/new", path), store::no_fault), Err(Error::Repo("invalid", _))) && fs::lstat(&inner, "new").is_err(), "key files: generate refuses a repository directory and creates nothing");
     let state = dir.mkdir_mode("state", 0o700).unwrap();
     state.write_new_mode(".lock", b"", 0o600).unwrap();
     state.mkdir_mode("profiles", 0o700).unwrap();
-    c.check(matches!(keyfile::generate(&format!("{}/state/new", path)), Err(Error::Repo("invalid", m)) if m.contains("SPAM state")), "key files: generate refuses a SPAM state directory");
+    c.check(matches!(keyfile::generate(&format!("{}/state/new", path), store::no_fault), Err(Error::Repo("invalid", m)) if m.contains("SPAM state")), "key files: generate refuses a SPAM state directory");
     let open = dir.mkdir_mode("open", 0o777).unwrap();
     open.mode(0o777).unwrap();
-    c.check(keyfile::generate(&format!("{}/open/k", path)).is_err() && fs::lstat(&open, "k").is_err(), "key files: generate refuses a directory others can write");
+    c.check(keyfile::generate(&format!("{}/open/k", path), store::no_fault).is_err() && fs::lstat(&open, "k").is_err(), "key files: generate refuses a directory others can write");
     if let Some(seed) = seed {
         // The key bytes never appear in an error message.
         let hex = spam::repo_metadata::hex(seed.bytes());
         let messages = [
             keyfile::read_private(&format!("{}/loose", path), None).err(),
             keyfile::read_private(&format!("{}/repo/keys/k", path), None).err(),
-            keyfile::generate(&key_path).err(),
+            keyfile::generate(&key_path, store::no_fault).err(),
         ];
         c.check(messages.iter().all(|m| !format!("{:?}", m).contains(&hex)), "key files: no message contains the private key");
     }
