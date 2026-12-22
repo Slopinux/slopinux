@@ -235,7 +235,7 @@ GETTY := $(BIN)/getty
 GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
 GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
-LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_OBJS := $(OBJ)/slopuser/login.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ)
 LOGIN_AUDIT := $(BUILD)/.audit-login
 LOGIN_SURVIVOR := $(BIN)/login-tty-survivor
 LOGIN_SURVIVOR_OBJ := $(OBJ)/tests/login/tty-survivor.o
@@ -378,24 +378,30 @@ SLOPBOX_FIND_RACE_INITRAMFS := $(BUILD)/slopbox-find-race-initramfs.cpio
 # Display workstream (D-123): framebuffer tooling.
 SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/palette.o \
                 $(OBJ)/slopgfx/surface.o $(OBJ)/slopgfx/demo.o $(OBJ)/slopgfx/terminal.o \
-                $(OBJ)/slopgfx/keys.o $(OBJ)/slopgfx/pty.o
+                $(OBJ)/slopgfx/keys.o $(OBJ)/slopgfx/pty.o $(OBJ)/slopgfx/panel.o \
+                $(OBJ)/slopgfx/terminal-font.o $(OBJ)/slopgfx/viewer.o \
+                $(OBJ)/slopgfx/png.o $(OBJ)/slopgfx/inflate.o $(OBJ)/slopgfx/widgets.o \
+                $(OBJ)/slopgfx/fields.o $(OBJ)/slopgfx/files.o $(OBJ)/slopgfx/pad.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
+                $(OBJ)/slopgfx/greeter.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ) \
                 $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
                 $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \
                 $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/client.o $(SLOPGFX_APPS) \
                 $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o $(OBJ)/slopgfx/seat.o \
-                $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o
+                $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o \
+                $(OBJ)/slopgfx/bmp.o
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
+SLOPGFX_TEST_APPS := $(filter-out $(OBJ)/slopgfx/files.o,$(SLOPGFX_APPS)) $(OBJ)/tests/slopgfx/files-test.o
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
                     $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o $(OBJ)/slopgfx/kms.o \
                     $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
-                    $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(SLOPGFX_APPS)
+                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/bmp.o $(SLOPGFX_TEST_APPS)
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/automation.o $(OBJ)/ubsan/slopgfx/slopui.o $(OBJ)/ubsan/slopgfx/kms.o \
-                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_APPS)) \
+                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_TEST_APPS)) \
                            $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/desktop.o \
@@ -403,7 +409,7 @@ SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
-                           $(OBJ)/ubsan/slopgfx/image.o
+                           $(OBJ)/ubsan/slopgfx/image.o $(OBJ)/ubsan/slopgfx/bmp.o
 SLOPGFX_TEST_UBSAN := $(BIN)/slopgfx-test-ubsan
 SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
 SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))
@@ -778,8 +784,9 @@ SLOPB_LINK_slopbox_guard_test = $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.
 SLOPB_LINK_slopbox_ps_race_test = $(SLOPBOX_PS_RACE_TEST_OBJ) $(OBJ)/slopbox/proc.o \
                                   $(OBJ)/slopbox/common.o $(SLOPB_SL)
 SLOPB_LINK_slopbox_find_race_test = $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPB_SL)
-SLOPB_LINK_slopgfx = $(SLOPGFX_OBJS) $(SLOPB_SL)
-SLOPB_LINK_slopgfx_test = $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
+SLOPB_LINK_slopgfx = $(SLOPGFX_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_slopgfx_test = $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) \
+                          $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
                           $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPB_SL)
 SLOPB_LINK_slopnet = $(SLOPNET_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopnet_parser_test = $(SLOPNET_PARSER_TEST_OBJS) $(SLOPB_USL)
@@ -818,8 +825,8 @@ SLOPB_LINK_ubsan_trap = $(UBSAN_TRAP_OBJ) $(SLOPB_USL)
 SLOPB_LINK_slopcrypto_test_ubsan = $(SLOPCRYPTO_TEST_UBSAN_OBJ) $(SLOPB_UCSL)
 SLOPB_LINK_ratelimit_test_ubsan = $(RATELIMIT_TEST_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_journal_fuzz_ubsan = $(JOURNAL_FUZZ_UBSAN_OBJ) $(JOURNAL_FUZZ_UBSAN_IMPL) $(SLOPB_USL)
-SLOPB_LINK_slopgfx_ubsan = $(SLOPGFX_UBSAN_OBJS) $(SLOPB_USL)
-SLOPB_LINK_slopgfx_test_ubsan = $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPB_USL)
+SLOPB_LINK_slopgfx_ubsan = $(SLOPGFX_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_slopgfx_test_ubsan = $(SLOPGFX_TEST_UBSAN_OBJS) $(OBJ)/ubsan/slopuser/auth.o $(SLOPB_UCSL)
 SLOPB_LINK_slopsh_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopsh_fault_test_ubsan = $(SLOPSH_UBSAN_OBJS) $(SLOPSH_UBSAN_FAULT_OBJ) $(SLOPB_USL)
 SLOPB_LINK_slopinit_ubsan = $(SLOPINIT_UBSAN_OBJS) $(SLOPB_USL)
@@ -1784,7 +1791,7 @@ slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDI
                         $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                         $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_AUDIT) \
                         $(PASSWD_TEST_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                        $(PASSWD_TEST_UBSAN_AUDIT)
+                        $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
@@ -2401,11 +2408,14 @@ $(OBJ)/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(OBJ)/slopgfx/greeter.o $(OBJ)/ubsan/slopgfx/greeter.o: CFLAGS += -Islopuser -Islopcrypto/include
+$(OBJ)/slopgfx/pty.o $(OBJ)/ubsan/slopgfx/pty.o: CFLAGS += -Islopuser
+
+$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_AUDIT): $(SLOPGFX)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx.log \
@@ -2417,13 +2427,13 @@ slopgfx: $(SLOPGFX_AUDIT)
 
 slopgfx-ubsan: $(SLOPGFX_UBSAN_AUDIT)
 
-$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
+$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) $(OBJ)/slopgfx/draw.o \
                  $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o \
                  $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
+	    $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
 	    $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
@@ -2436,6 +2446,8 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST)
+	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
 
 .PHONY: gfx-wayland-test gfx-x11-test
@@ -2460,7 +2472,8 @@ $(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(OBJ)/ubsan/slopuser/auth.o \
+                       $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
                        $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test-ubsan.log \
@@ -2468,6 +2481,8 @@ $(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
 
 slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
 	@$(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST_UBSAN)
 
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)
@@ -2691,7 +2706,7 @@ $(OBJ)/ubsan/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
@@ -3312,10 +3327,10 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                   scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
                   $(wildcard $(GFX_CONFIG)/available/*.conf) \
                   $(wildcard $(GFX_CONFIG)/enabled/*.conf) \
-                  $(shell find $(GFX_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+                  $(shell find $(GFX_OVERLAY) $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-gfx.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY=$(GFX_OVERLAY) \
+	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY="$(LOGIN_OVERLAY) $(GFX_OVERLAY)" \
 	    SLOPINIT_KMODS=$(GPU_KMODS) \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(GFX_CONFIG) $@ $(ROOTFS_GFX)
 

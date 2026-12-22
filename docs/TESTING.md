@@ -478,8 +478,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
   line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
   check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
-  `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
+  `slopuser`, `slopgfx` and their UBSan builds still calls `slop_wipe` (D-082).
+  It checks `login_verify` in both login paths, `main` on console read failure
+  and both wipes in the graphical `prompt`. The suite also checks
+  `scripts/check-no-test-hooks.sh` on the six regular and UBSan account tools, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
   The shared attempt-policy section (D-194) covers the cooldown
   schedule, failed/parallel pending-lock serialization with fork and poll, success
@@ -1872,11 +1874,23 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopgfx-test-run` (part of `make check`) — host tests for `slopgfx`'s colour
   parser and packing (XRGB and 16-bit channels), full-surface fill, clipped
   rectangles, Bresenham lines, P6 PPM decoding (comments, `maxval` scaling, truncation,
-  trailing bytes, pixel/file limits, non-P6), RGB blit clipping, the original 5x7 font
+  trailing bytes, pixel/file limits, non-P6), BMP decoding (orientation, padding,
+  alpha, masks, invalid headers and every truncated V4 fixture prefix),
+  PNG filters, split IDAT, transparency, truncations, CRC damage,
+  stored/fixed/dynamic DEFLATE and limits. Both graphics host targets run
+  `scripts/tests/gfx-png.py`: it constructs checksummed chunks, compares
+  decoded RGB bytes over blue, tests chunk ordering and DEFLATE rejection
+  rules, and compares 500 deterministic Python zlib streams byte for byte.
+  A guard page follows each decoder input. Fixtures include a complete
+  over-limit image, Paeth's upper-left choice, a repeat after the end-of-block
+  code length and a stored block missing its entire payload.
+  Each stream must also fail with a destination one byte short, leaving
+  the byte beyond the supplied size intact. Other tests cover RGB blit clipping, fit and integer
+  zoom (sample centres, one-pixel axes, clipping and padding), the original 5x7 font
   (table invariants, descender baseline, `?` fallback, inked metrics, exact pixels,
   scale, newlines, clipping and no wrap past the unsigned int maximum), the `--hold`
   wait (deadline, a held signal, and a clock that fails at the start or during the
-  hold, #151) and 10,000 mutated seed buffers in normal and UBSan builds (80 checks). The same run
+  hold, #151) and 10,000 mutated seed buffers in normal and UBSan builds. The same run
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
@@ -1894,6 +1908,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   32 presses, verify that the first 16 drain in order, then check fresh input
   and detection of a closed socket on the same connection. The
   libc filesystem suite checks that sealed buffers resist both changes of size.
+  WM1–WM3 exercise hidden resize commits, restoration, taskbar clicks at
+  640 pixels with a script grant, window limits, menu input and slot reuse.
+  Text Fields checks cover ordered keys and discarded clicks during resize,
+  End/Home caret pixels and mouse placement on a scrolled 64-cell line at
+  356 pixels, stale SET rejection before dispatch and stderr from `slopui get`
+  for controls belonging to the other app.
+  Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
+  soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
+  Resize after a coloured `CSI 1 K` or `CSI 1 J` and after replacing an
+  automatic wrap with an explicit newline.
+  Font checks distinguish each visible Latin-1 cell from the fallback and
+  measure box joins, stroke widths, shading density and clipped blocks.
+  Feed decomposed accents across PTY reads and resizes, including when
+  the previous letter has moved into scrollback. Verify colour, delayed
+  wrap, unsupported combinations and interrupted pairs.
+  Check that pre-HELLO presses are discarded and the six benchmark layers
+  preserve both clients and the full-size wallpaper.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
@@ -1903,7 +1934,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopgfx clear ff0000 --hold 3` while the VT is in `KD_GRAPHICS`, captures a QMP
   screendump and requires three sampled pixels to be red; then it loads the centered
   `/etc/slop/test.ppm` with `slopgfx image --hold 2`, captures a second screenshot and
-  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`;
+  checks its red, green and yellow pixels, runs `slopgfx mode` and requires `mode text`.
+  Reject conflicting or invalid scale options, check 3× zoom geometry, then inspect
+  the fitted image's black bars and colour boundaries in a QMP screenshot.
+  Require the third capture in a stale, partial and complete sequence, and
+  reject a permanently partial display. For the centered PPM, fit and text
+  checks, wait up to the two-second hold for all samples in one frame.
+  For the three-pixel V4 BMP at 16× wait up to the two-second hold for
+  all six samples in one QMP frame. Check the margins, opaque red,
+  half-alpha green blended to `(0,128,127)`, transparent white and VT release.
+  Drive `view` with QMP keys and inspect the controls, zoom, pan, recentre,
+  actual size and fit. Check split-IDAT PNG alpha against blue. Verify VT
+  restoration after Esc, Q and SIGTERM;
   it requires `slopgfx text --hold 2` to be refused and `slopgfx text -- --x` to draw a
   17x7 box; then it draws `SLOP GFX` at scale 2 in green with `slopgfx text --hold 2`,
   captures a third screenshot and checks the centered 94x14 box, its S/G/X glyph
@@ -1923,9 +1965,51 @@ never end up in a runtime image, and the ELF audit enforces that.
   Reject an app path before leaving text mode, then run Counter beside Palette.
   Check keyboard and swatch selection, close Palette and activate the surviving
   counter. A single-app session must report just one client and centre its window.
+  WM1–WM3 open a third counter and check focus on close, relaunch after
+  the last exit, minimise and restore by number, fill the remaining four
+  slots with PTYs and verify shell output survives a refused seventh launch.
+  Read a UTF-8 file in a 29-column PTY and check that `e` + U+0301 fits
+  in column 29, `Ł2` wraps, and maximising rejoins `éŁ2`. Send Shift+right Alt+L and
+  check the shell echoes `Ł` in its output. Check that the top stroke of
+  `┌─┐` is continuous across both character boundaries in the framebuffer.
+  In canonical mode, type `ł`, Backspace, `7`, Enter and Ctrl-D into `cat`
+  and verify via the serial console that the file contains exactly `7\n`.
+  Close a script's target, relaunch in the same slot, then verify the old
+  script cannot inspect or press the new counter.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
-  G6 runs `slopui` from slopsh against the partially covered counter and
+  In the graphics image, check Esc, both field limits, wrong password,
+  root, locked and expired accounts, mandatory password renewal with the
+  correct password (`renew`), prompt death, repeated SIGTERM and VT
+  restoration. Check diagnostics, masked cells and `/dev/vcs1`. Log in as
+  Alice after clicking Apps during login; check the pointer and closed menu,
+  `id -u` glyphs, `id`, supplementary groups and the login environment.
+  Kill the supervisor last and verify both descendants exit without input.
+  Exercise SlopPad split/join, rejected typing and paste, unchanged saves,
+  name exhaustion and cleanup after a one-byte RLIMIT_FSIZE on the host.
+  In QEMU set a Polish line by script, type another, hold Ctrl+S for
+  1.4 seconds, save again, edit and save. Read both UTF-8 copies back
+  from the guest shell and check that the edit used the second name.
+  Drive `/etc/slop/files.sl` to select `alpha.png`, refresh and go up.
+  Check keyboard navigation, disabled Up at root and read-only rejection.
+  Host checks cover invalid paths, wrong target and mismatched commits.
+  Both graphics host suites also run `tests/slopgfx/files.py` in a private
+  scratch directory. Check ordering, symlinks, failed navigation, deleted
+  ancestors and the 64-cell and 512-entry boundaries. Run as a non-root
+  user to exercise traversal through a search-only parent.
+  Run `/etc/slop/fields.sl`, verify both Polish text values, caret and
+  selection pixels, cut/paste, replacement and read-only rejection. Host
+  tests cover editing at capacity, malformed UTF-8 and field packets.
+  Verify the next desktop has no clipboard, cut Polish text, close the
+  source and paste into the remaining window. Host checks include invalid
+  selection ranges and a paste that loses focus before dispatch.
+  Check Counter focus borders and disabled-button skipping using Tab,
+  Space, Shift+Tab and Enter. Check that clicking Pause clears the Language
+  outline and a scripted pause/resume clears the dark Increment outline.
+  Host tests check all four edges on both Increment backgrounds.
+  G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
+  clicks and read the committed label and value. Verify read-only denial
+  for pause and increment. Run `slopui` against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test
   stale generation, read-only denial, wait timeout, translation while paused,
   disabled press, wake on resume and F8 revocation including the panel marker.
@@ -2000,7 +2084,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   root and powers off cleanly (issue #135). The host authentication suite also
   verifies Ctrl-S recovery on a private pty and two successive CRLF reads.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
-  (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
+  (`scripts/tests/login-console-test.py`) through the shared D-216 verifier:
+  unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
   and passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` with cross-user and
   wrong-old-password refusals, a password change, logout back to the login prompt,

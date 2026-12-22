@@ -7,7 +7,7 @@
 #include "font.h"
 #include "terminal.h"
 
-enum { WIDTH = 360, HEIGHT = 220, BAR = 36, CURSOR = 20, MOVE = 1, RESIZE };
+enum { WIDTH = 360, HEIGHT = 220, CURSOR = 20, MOVE = 1, RESIZE };
 _Static_assert(WIDTH == CLIENT_W+4 && HEIGHT == CLIENT_H+BAR+2, "client inset");
 
 static struct gfx_surface surface(struct plane p)
@@ -21,14 +21,17 @@ static void label(struct gfx_surface *s, int x, int y, const char *text, int sca
     gfx_draw_text(s, &gfx_font_5x7, text, x, y, 0xf3f8ff, scale);
 }
 
-static void paint(struct plane p, int second, int maximised, const char *title)
+static void paint(struct plane p, unsigned id, int maximised, const char *title)
 {
     struct gfx_surface s = surface(p);
-    uint32_t accent = second ? 0x9652df : 0x087f85;
+    uint32_t accent = id % 2 ? 0x087f85 : 0x9652df;
     gfx_fill(&s, accent);
     gfx_fill_rect(&s, 2, BAR, p.width-4, p.height-BAR-2, 0x192640);
-    label(&s, 34, 11, second ? "02 /" : "01 /", 2);
+    char number[] = "00 /";
+    number[1] += id;
+    label(&s, 34, 11, number, 2);
     label(&s, 94, 11, title, 2);
+    gfx_fill_rect(&s, p.width-96, 23, 14, 3, 0xffffff);
     label(&s, p.width-24, 11, "X", 2);
     if (maximised) {
         gfx_fill_rect(&s, p.width-56, 9, 14, 14, 0xffffff);
@@ -41,6 +44,18 @@ static void paint(struct plane p, int second, int maximised, const char *title)
     gfx_fill_rect(&s, p.width-58, 15, 10, 10, accent);
 }
 
+struct window *desktop_window(struct desktop *d, unsigned id)
+{
+    if (!id || id > WINDOWS)
+        return NULL;
+    if (d->hidden[id-1].id)
+        return &d->hidden[id-1];
+    for (unsigned i = 1; i < d->scene.count; i++)
+        if (d->scene.stack[i].id == id)
+            return &d->scene.stack[i];
+    return NULL;
+}
+
 int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                    int width, int height)
 {
@@ -49,10 +64,9 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
         return -1;
     /* Snapshot the client interior before RELEASE. Even a client writing
      * during this copy cannot change decorations or the retained frame. */
-    for (unsigned i = 1; i < d->scene.count; i++) {
-        struct window w = d->scene.stack[i];
-        if (w.id != id)
-            continue;
+    struct window *slot = desktop_window(d, id);
+    if (slot) {
+        struct window w = *slot;
         if (w.image.width != width+4 || w.image.height != height+BAR+2) {
             w.image.width = w.image.stride = width+4;
             w.image.height = height+BAR+2;
@@ -67,13 +81,16 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                 w.y = saved->top;
                 *saved = (struct region){0};
             }
-            paint(w.image, id == 2, saved->right != 0, d->titles[id-1]);
+            paint(w.image, id, saved->right != 0, d->titles[id-1]);
             struct gfx_surface s = surface(w.image);
             gfx_fill_rect(&s, 12, 12, 12, 12, id == desktop_focus(d) ? 0xffffff : 0x192640);
             for (int y = 0; y < height; y++)
                 memcpy(w.image.pixels + (BAR+y)*w.image.stride + 2,
                        pixels + y*width, width * sizeof *pixels);
-            return scene_put(&d->scene, w);
+            if (!d->hidden[id-1].id)
+                return scene_put(&d->scene, w);
+            *slot = w;
+            return 0;
         }
         struct region r = {width, height, 0, 0};
         const volatile uint32_t *src = pixels;
@@ -94,8 +111,9 @@ int desktop_commit(struct desktop *d, unsigned id, const uint32_t *pixels,
                 r.bottom = y+1;
             }
         }
-        scene_damage(&d->scene, (struct region){
-            w.x+2+r.left, w.y+BAR+r.top, w.x+2+r.right, w.y+BAR+r.bottom});
+        if (!d->hidden[id-1].id)
+            scene_damage(&d->scene, (struct region){
+                w.x+2+r.left, w.y+BAR+r.top, w.x+2+r.right, w.y+BAR+r.bottom});
         return 0;
     }
     return -1;
@@ -134,11 +152,40 @@ void desktop_toggle(struct desktop *d)
 
 static void mark_focus(struct desktop *d)
 {
+    panel_draw(d);
     for (unsigned i = 1; i < d->scene.count; i++) {
         struct window w = d->scene.stack[i];
         struct gfx_surface s = surface(w.image);
         gfx_fill_rect(&s, 12, 12, 12, 12, w.id == desktop_focus(d) ? 0xffffff : 0x192640);
         scene_put(&d->scene, w);
+    }
+}
+
+void desktop_minimise(struct desktop *d)
+{
+    unsigned id = desktop_focus(d);
+    if (!id || d->grab)
+        return;
+    d->hidden[id-1] = d->scene.stack[d->scene.count-1];
+    scene_remove(&d->scene, id);
+    mark_focus(d);
+}
+
+void desktop_task(struct desktop *d, unsigned id)
+{
+    struct window *slot = desktop_window(d, id);
+    if (!slot || d->grab)
+        return;
+    if (desktop_focus(d) == id) {
+        desktop_minimise(d);
+        return;
+    }
+    struct window w = *slot;
+    if (!d->hidden[id-1].id)
+        scene_remove(&d->scene, id);
+    if (!scene_put(&d->scene, w)) {
+        d->hidden[id-1] = (struct window){0};
+        mark_focus(d);
     }
 }
 
@@ -153,23 +200,100 @@ void desktop_cycle(struct desktop *d)
 
 void desktop_disconnect(struct desktop *d, unsigned id)
 {
-    if (d->grab && d->scene.stack[d->scene.count-1].id == id)
+    struct window *w = desktop_window(d, id);
+    if (!w)
+        return;
+    if (d->grab && desktop_focus(d) == id)
         d->grab = 0;
-    if (!scene_remove(&d->scene, id))
-        mark_focus(d);
+    free(w->image.pixels);
+    if (d->hidden[id-1].id)
+        d->hidden[id-1] = (struct window){0};
+    else
+        scene_remove(&d->scene, id);
+    d->restore[id-1] = (struct region){0};
+    d->titles[id-1] = NULL;
+    mark_focus(d);
 }
 
 void desktop_grant(struct desktop *d, unsigned target, int invoke)
 {
-    struct gfx_surface s = surface(d->scene.stack[0].image);
-    gfx_fill_rect(&s, 0, 0, 256, BAR, target ? 0x7d4017 : 0x192640);
-    if (target) {
-        label(&s, 10, 11, target == 1 ? "#1" : "#2", 2);
-        label(&s, 46, 11, invoke ? "Act / F8: revoke" : "Read / F8: revoke", 2);
-    } else {
-        label(&s, 16, 11, "Slopinux / Desktop", 2);
+    d->grant = target;
+    d->invoke = invoke;
+    panel_draw(d);
+}
+
+int desktop_open(struct desktop *d, unsigned id, const struct application *app, enum placement where)
+{
+    if (!id || id > WINDOWS || d->titles[id-1] || !app)
+        return -1;
+    int w = d->display.width, h = d->display.height;
+    size_t n = (size_t)w * h;
+    struct plane p = {malloc(n * sizeof(uint32_t)), n, WIDTH, HEIGHT, WIDTH};
+    if (!p.pixels)
+        return -1;
+    if (where != PAIR && app->frame == terminal_frame) {
+        int width = 80*CELL_W+2*PAD+4;
+        int height = 24*CELL_H+2*PAD+BAR+2;
+        p.width = p.stride = width < w ? width : w;
+        p.height = height < h-BAR ? height : h-BAR;
     }
-    scene_damage(&d->scene, (struct region){0,0,256,BAR});
+    paint(p, id, 0, app->title);
+    int i = (int)id-1;
+    struct window win = {id, (w-p.width)/2, (h-p.height)/2, p};
+    if (where == PAIR && id <= 2) {
+        win.x = w/2-310+i*260;
+        win.y = h/2-170+i*152;
+    } else if (where == CASCADE) {
+        win.x = (w-p.width)*(i+1)/(WINDOWS+1);
+        win.y = BAR+(h-BAR-p.height)*(i+1)/(WINDOWS+1);
+    }
+    if (win.y < BAR)
+        win.y = BAR;
+    if (scene_put(&d->scene, win)) {
+        free(p.pixels);
+        return -1;
+    }
+    d->grab = 0;
+    d->titles[i] = app->title;
+    mark_focus(d);
+    return 0;
+}
+
+/* Piecewise linear skylines in a 16 by 100 design grid. Paint once into
+ * the retained bottom plane, so moving a window only exposes old pixels. */
+static void landscape(struct gfx_surface *s)
+{
+    static const unsigned char ridges[][17] = {
+        {84,80,85,79,83,86,82,87,83,85,81,84,78,83,86,82,85},
+        {88,86,89,85,88,91,88,90,88,92,89,86,88,85,89,87,84},
+        {91,93,92,94,91,89,93,95,96,94,92,94,91,93,91,90,87}
+    };
+    static const uint32_t colours[] = {0x47568e, 0x243b66, 0x10213e};
+    int w = s->width, h = s->height, r = h/25;
+    gfx_fill(s, 0x0b162b);
+    for (int y = 52; y < 3*h/4; y += 24)
+        for (int x = 12; x < w; x += 24)
+            gfx_fill_rect(s, x, y, 2, 2, 0x203353);
+    int start = 3*h/4;
+    for (int y = start; y < h; y++) {
+        unsigned t = (y-start)*100/(h-start);
+        uint32_t sky = ((11+t*2)<<16) | ((22+t)<<8) | (43+t*2);
+        gfx_fill_rect(s, 0, y, w, 1, sky);
+    }
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = r;
+        while (dx*dx+dy*dy > r*r)
+            dx--;
+        gfx_fill_rect(s, 7*w/8-dx, 13*h/16+dy, 2*dx+1, 1, 0xffdfaa);
+    }
+    for (int x = 0; x < w; x++) {
+        int i = 16*x/w, rem = 16*x%w;
+        for (unsigned j = 0; j < sizeof colours / sizeof colours[0]; j++) {
+            const unsigned char *p = ridges[j]+i;
+            int y = h*((w-rem)*p[0]+rem*p[1])/(100*w);
+            gfx_fill_rect(s, x, y, 1, h-y, colours[j]);
+        }
+    }
 }
 
 int desktop_init(struct desktop *d, struct plane display, const struct session *session)
@@ -179,7 +303,7 @@ int desktop_init(struct desktop *d, struct plane display, const struct session *
         scene_init(&d->scene, display) < 0)
         return -1;
     size_t n = (size_t)w * h;
-    uint32_t *mem = malloc((session->apps[1] ? 4 : 3)*n * sizeof *mem);
+    uint32_t *mem = malloc(2*n * sizeof *mem);
     if (!mem)
         return -1;
     *d = (struct desktop){.storage = mem, .display = display, .x = w/2, .y = h/2,
@@ -187,36 +311,12 @@ int desktop_init(struct desktop *d, struct plane display, const struct session *
     struct plane back = {mem, n, w, h, w};
     struct plane wallpaper = {mem+n, n, w, h, w};
     struct gfx_surface s = surface(wallpaper);
-    gfx_fill(&s, 0x0b162b);
-    for (int y = 52; y < h; y += 24)
-        for (int x = 12; x < w; x += 24)
-            gfx_fill_rect(&s, x, y, 2, 2, 0x203353);
-    gfx_fill_rect(&s, 0, 0, w, 36, 0x192640);
-    label(&s, 16, 11, "Slopinux / Desktop", 2);
-    if (w >= 880)
-        label(&s, w/2-178, 11, "Alt-Tab: focus  Enter: action", 2);
-    label(&s, w-220, 11, "Esc: exit  F2: VT2", 2);
+    landscape(&s);
     if (scene_init(&d->scene, back) < 0 ||
-        scene_put(&d->scene, (struct window){3,0,0,wallpaper}) < 0)
+        scene_put(&d->scene, (struct window){WINDOWS+1,0,0,wallpaper}) < 0)
         goto fail;
     for (int i = 0; i < 2 && session->apps[i]; i++) {
-        struct plane p = {mem+(2+i)*n, n, WIDTH, HEIGHT, WIDTH};
-        if (!session->apps[1] && session->apps[i]->frame == terminal_frame) {
-            int width = 80*CELL_W+2*PAD+4;
-            int height = 24*CELL_H+2*PAD+BAR+2;
-            p.width = p.stride = width < w ? width : w;
-            p.height = height < h-BAR ? height : h-BAR;
-        }
-        d->titles[i] = session->apps[i]->title;
-        paint(p, i, 0, d->titles[i]);
-        struct window win = {i+1, w/2-310+i*260, h/2-170+i*152, p};
-        if (!session->apps[1]) {
-            win.x = (w-p.width)/2;
-            win.y = (h-p.height)/2;
-            if (win.y < BAR)
-                win.y = BAR;
-        }
-        if (scene_put(&d->scene, win) < 0)
+        if (desktop_open(d, i+1, session->apps[i], session->apps[1] ? PAIR : CENTRE))
             goto fail;
     }
     mark_focus(d);
@@ -226,10 +326,48 @@ fail:
     return -1;
 }
 
+/* Add six retained copies below the front window for the timed drag.
+ * The caller owns the returned block until the scene is discarded. */
+void *desktop_bench_layers(struct desktop *d)
+{
+    struct scene scene = d->scene;
+    if (scene.count != 3)
+        return NULL;
+    struct window top = scene.stack[2];
+    size_t bytes = (size_t)top.image.width * top.image.height * sizeof(uint32_t);
+    unsigned char *storage = malloc(6*bytes);
+    if (!storage)
+        return NULL;
+    if (scene_remove(&scene, top.id))
+        goto fail;
+    for (int i = 0; i < 6; i++) {
+        struct window layer = top;
+        layer.id = WINDOWS+2+i;
+        layer.x -= 36*(6-i);
+        layer.y -= 24*(6-i);
+        layer.image.pixels = memcpy(storage + i*bytes, top.image.pixels, bytes);
+        layer.image.capacity = bytes / sizeof(uint32_t);
+        if (scene_put(&scene, layer))
+            goto fail;
+    }
+    if (scene_put(&scene, top))
+        goto fail;
+    d->scene = scene;
+    return storage;
+fail:
+    free(storage);
+    return NULL;
+}
+
 void desktop_destroy(struct desktop *d)
 {
+    for (unsigned i = 1; i <= WINDOWS; i++) {
+        struct window *w = desktop_window(d, i);
+        if (w)
+            free(w->image.pixels);
+    }
     free(d->storage);
-    d->storage = NULL;
+    *d = (struct desktop){0};
 }
 
 static int clamp(long x, int lo, int hi)
@@ -263,6 +401,10 @@ static void report(struct desktop *d)
     if (d->button == 0)
         d->grab = 0;
     if (d->button == 1) {
+        if (panel_click(d)) {
+            d->button = -1;
+            return;
+        }
         /* Never raise the wallpaper. */
         for (unsigned i = s->count; i > 1; i--) {
             struct window w = s->stack[i-1];
@@ -280,6 +422,8 @@ static void report(struct desktop *d)
                 d->close_id = w.id;
             else if (y < BAR && x >= width-2*BAR)
                 d->toggle_id = w.id;
+            else if (y < BAR && x >= width-3*BAR)
+                desktop_minimise(d);
             else if (y < BAR)
                 d->grab = d->restore[w.id-1].right ? 0 : MOVE;
             else if (!d->restore[w.id-1].right && x >= width-16 && y >= height-16) {
@@ -332,7 +476,7 @@ static size_t copy(struct desktop *d, struct region r)
 void desktop_present(struct desktop *d)
 {
     unsigned n = d->scene.pending;
-    scene_render(&d->scene);
+    desktop_compose(d);
     desktop_copy(d, n);
 }
 

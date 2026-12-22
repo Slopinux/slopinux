@@ -152,6 +152,305 @@ offset-only records before padding. `tee` reports broken stdout and finishes
 both file copies. Normal and UBSan Slopbox suites passed 424 checks each;
 `decisions-check` passed. Full builds and guest checks await CI.
 
+**Greeter wipe checks (#376, 2026-12-22).** The authentication suite passed
+with both `prompt` wipes removed before the fix. It now checks the audited
+normal and UBSan `slopgfx` binaries. Removing either wipe separately failed
+both builds' checks. With both restored, `slopuser-auth-test-run` passed
+with no skips and `component-selectors-test` passed 17 checks after updating
+its disassembly fixture for `login_verify` and `prompt`. Full suites left to CI.
+
+**Graphical password renewal (#376, 2026-12-22).** After merging #371
+at `9f9fd3f9`, compilation reproduced the missing fourth argument.
+The greeter now rejects mandatory renewal through the shared verifier.
+Both graphics binaries and both test binaries passed ELF audit. Verified
+`slop_wipe` calls in the prompt and verifier in both graphics builds.
+The `renew` guest regression awaits CI. The slopcc build now supplies
+the login headers and link inputs. Dry runs checked include flags and
+matched all four graphics link lists to GCC in order; no slopcc build run.
+
+**Graphical login review (#376, 2026-12-22).** The prompt watches the VT
+supervisor. Text restoration waits for both login processes to release
+their pipe. Discard pending input, distinguish cancel, rejection and
+prompt failure, and set the D-093 terminal environment. Document the
+`no_new_privs` limit on `passwd`. Normal and UBSan compilation of the
+three changed C files, GCC analysis, Python frame and prompt parsing
+smoke checks and `decisions-check` passed. Full builds and the expanded
+guest checks in `run-test-gfx` remain for CI.
+
+**Graphical login (2026-12-19, D-217).** The dedicated graphics image
+accepts `slopgfx login` from its serial root shell. A keyboard-only
+prompt verifies a local account, then the desktop starts a terminal
+under its UID/GID. No root desktop, clipboard or SlopUI during login.
+After a first timeout during shutdown, full `make run-tests` passed
+with 240 graphics checks including masking, wrong password and root
+rejection, no serial echo, Alice's UID 1000 and clean poweroff. The
+normal and UBSan graphics builds passed ELF audits and 283 host checks
+each. Static analysis passed 37 C sources after descriptor cleanup.
+
+**Login wipe review (#371, D-082).** The binary check now requires wipes
+in both `login_verify` and `main`. Removing the verifier wipe passed the
+old test and failed the new one in both builds. With it restored, the
+auth suite and `make run-tests` passed (51 console checks per build).
+Local `make check` hit the 510 s `userdb-fuzz` debug timeout, also seen
+in isolation. All three builds passed 10,000 cases each on the serial
+run before a server restart interrupted the remaining checks; check CI.
+
+**Login policy (2026-12-19, D-216).** The console now uses
+`slopuser/login-policy.c` for trusted account verification, password
+wiping, failure journaling and retry delay. Normal and UBSan login
+binaries passed the ELF audits and 51 QEMU checks each.
+
+**Desktop icon review (#369, D-218).** `test_manager` samples the launcher
+colour for every catalogue entry. Breaking the four previously unchecked
+titles passed all 289 original checks and now fails four. Breaking all seven
+trips every new check. With the mappings restored, normal and UBSan host
+graphics suites passed 296 checks each, along with `decisions-check`.
+Full host and QEMU runs are left to CI.
+
+**SlopPad integration (#368, 2026-12-22).** Merged #360 at `588c0920`.
+SlopUI checks the app type before printing a requested line or number.
+Normal and UBSan host graphics passed 300 checks each, along with the
+directory fixtures, gfx-lab and `decisions-check`. Full suites left to CI.
+
+**SlopPad review (#368, D-213).** Ctrl+S repeats and unchanged saves
+preserve filenames. Failed writes and closes trigger cleanup. The footer
+reports exhausted names and oversized typing or paste. Five regression
+checks failed before the fixes. Normal and UBSan host graphics suites
+passed 287 checks each. QEMU graphics passed 225 checks including a
+1.4-second Ctrl+S hold, a subsequent edit and both UTF-8 copies.
+Full `make run-tests` passed. The first `make check` missed Slopsh's
+SIGTTIN notification in `test_interactive_job_control`; the unchanged
+standalone Slopsh suite passed all 183 tests on retry.
+
+**Alpine wallpaper (2026-12-19, D-215).** Render the sunset and three
+mountain ridges once into the retained desktop background. Graphics
+host suites passed 283 checks per build including restoration after
+the last window closes. SlopFiles passed `make check` and `make run-tests`
+(217 graphics checks); integrated SlopPad passed `make run-tests` (222).
+
+**Desktop icons (2026-12-19, D-218).** All seven applications have
+matching launcher and taskbar icons. Task titles scale to fit. Normal
+and UBSan graphics builds passed 282 checks each and the ELF audits.
+
+**SlopPad (2026-12-19, D-213).** `slopgfx desktop pad` edits notes up to
+128 lines of 64 cells. Reuse the text field editor, desktop clipboard
+and scoped automation for the active line. Save copy writes a new UTF-8
+file in the guest's temporary `/tmp`. No reopening or shutdown prompt.
+Normal and UBSan host graphics suites passed 280 checks each; ELF audits,
+analysis (36 C sources), decision and dependency checks passed.
+
+**SlopFiles review #360 (2026-12-22).** Up finds a surviving ancestor,
+search-only parents permit traversal and 65-cell paths report “Path too long”.
+All three failed before the fix. Both graphics host variants passed 274
+checks plus 10 directory checks each as a non-root user, including sorting,
+symlinks, preservation and truncation. `decisions-check` passed. Full host
+and guest suites left to CI by owner request.
+
+**SlopFiles (2026-12-19, D-212).** `slopgfx desktop files` browses
+directories and displays file types and regular-file sizes. The unprivileged
+client supports keyboard and pointer navigation, plus SlopUI path, selection,
+Up and Refresh controls. See `/etc/slop/files.sl`. Read-only, no symlink
+traversal, 64-cell paths, up to 512 entries. Both graphics host variants
+passed 274 checks each, ELF audits and analysis (35 C sources) passed,
+as did decision and dependency checks.
+
+**#359 Cut on close (2026-12-22).** Closing a focused field window keeps
+queued edits through Ctrl+X under the existing deadline. Ctrl+A/Ctrl+X/close
+failed before the fix. Normal and UBSan graphics tests passed (293 each),
+as did `decisions-check`. Full checks and QEMU are left to draft CI.
+
+**Clipboard review #359 (2026-12-22).** Queued Ctrl+C survives focus
+changes and drains earlier edits before close within the existing deadline.
+Cut and paste still require focus. A paste in another window can precede
+the source commit (see the slopgfx README). Both regressions failed before
+the fix. After merging #357 at `3af16875`, its resize test failed because
+it expected raw Ctrl+V. It now checks the focused window's FIELD_PASTE
+payload and serial. `make -j1 slopgfx-test-run decisions-check` passed
+(280 checks, test ELF audit and three gfx-lab groups). Full suites and
+QEMU were not run locally for this revision.
+
+**Desktop clipboard (2026-12-19, D-211).** Copy, cut and paste a line
+between Text Fields windows with Ctrl+C/X/V. Copies survive source closure
+but not desktop teardown. Both host variants passed 267 checks each,
+ELF audits and analysis of 34 C sources passed. `run-tests` passed with
+208 graphics checks on KVM (81.45 s), including a fresh clipboard and
+pasting into another process after the source exits.
+
+**#357 Enter during resize (2026-12-22).** Field windows retain `ACTIVATE`
+between typed keys. The a/Enter/b/Ctrl+V regression failed before the fix.
+Normal and UBSan graphics tests passed (284 each), as did `decisions-check`.
+Full checks and QEMU are left to draft CI.
+
+**#357 Text Fields review (2026-12-22, D-210).** Resize preserves queued
+field keys and still drops pointer presses. Cross-app `get` reports denial.
+The resize and both diagnostic regressions failed before the fixes.
+Before merging #356 at `08d3ccc9`, `make -j1 slopgfx-test-run` passed
+272 checks, the ELF audit and all three
+gfx-lab groups, including the #356 focus checks in the host suite.
+UBSan was interrupted by a server restart. Full suites and QEMU await CI.
+
+**#354 decoder coverage (2026-12-22).** Added a guard page after the
+fixture input and four cases for the stored block, dynamic code lengths,
+pixel cap and Paeth predictor. Both audited builds passed 88 fixtures,
+500 zlib comparisons and 500 short-buffer checks. Full suites left to CI.
+
+**Display G2e review #354 (2026-12-22, D-207).** PNG now ignores the
+unused high bytes of grayscale and RGB transparency keys and handles the
+reserved chunk-name bit under the unknown-chunk rules. Both acceptance
+cases failed before the fix. Normal and UBSan each passed 245 checks,
+84 decoder fixtures and 500 Python zlib comparisons with matching short
+buffer rejections. `decisions-check` and `make run-tests` passed (190
+framebuffer checks including the split-IDAT viewer screenshot). The first
+`make check` timed out in `userdb-fuzz` (debug allocator, 510 seconds).
+
+**#356 focus review (2026-12-21, D-209).** The focus outline uses the
+button text colour. Both Increment backgrounds failed the new host checks
+with the old white outline. Normal and UBSan graphics suites now pass
+255 checks each. QEMU verifies that a click on Pause clears Language
+focus and a scripted pause/resume clears Increment focus. Removing each
+clearing condition separately broke its corresponding test. `make run-tests`
+passed; the graphics suite passed 201 checks on both KVM and TCG.
+
+**SlopUI Text Fields (2026-12-19, D-210).** `slopgfx desktop fields`
+opens two editable lines with Polish input, selection, horizontal scrolling
+and a private clipboard. The example `/etc/slop/fields.sl` uses `slopui set`
+and `get` on the selected instance. The 64-cell limit applies per line.
+Normal and UBSan host graphics suites passed 263 checks each, including
+invalid field payloads, Polish editing and paste capacity. Both binaries
+passed ELF audits, analysis passed for 34 C sources, and the decision and
+dependency checks passed.
+
+**SlopUI focus (2026-12-19, D-209).** Tab and Shift+Tab traverse enabled
+Counter buttons. Space and Enter activate the outlined control. Script
+targets remain independent of keyboard selection. Both graphics suites
+passed 253 host checks each; normal and UBSan binaries passed ELF audits.
+`check` and `run-tests` passed including 195 graphics checks under KVM.
+
+**SlopUI buttons (2026-12-19, D-208).** Counter and Palette share drawing
+and hit testing. Counter exposes increment, pause/resume and language to
+`slopui click` and `get` under the existing single-window grant. See the
+graphics overlay's `/etc/slop/counter.sl`. Both host variants passed 250
+checks each, including disabled hits and mismatched action acknowledgements.
+`run-tests` passed including 192 graphics checks on KVM (87.49 s), with
+translated output, three scripted clicks and read-only rejection.
+
+**Display G2e (2026-12-19, D-207).** Both image commands decode 8-bit,
+non-interlaced PNG with a fixed-workspace RFC 1950/1951 decoder. Supports
+all five colour types and filters, palette transparency, split IDAT and
+alpha over the selected background. Normal and UBSan graphics builds
+passed 245 checks each; ELF audits, analysis (32 C sources), dependency
+and decision checks passed. A host cross-check against Python zlib passed
+500 independent streams and rejected each undersized output buffer.
+`run-tests` passed including 189 graphics checks on KVM (72.42 s).
+
+**#352 viewer review (2026-12-22).** Redraw fills only the margins. Both
+geometry regressions failed with the old full-screen fill. The host suites
+passed 245 checks each (normal and UBSan), including Q, Esc, F2, arrow
+repeat and SYN_DROPPED recovery. Both graphics ELF audits, decisions-check
+and both simulated capture checks from #351 passed. Viewer renderer SIGKILL,
+restart with Q and F2 VT recovery await guest verification in CI.
+
+**#351 screenshot review (2026-12-22).** Centered PPM and text captures
+now wait for all sampled pixels in one frame. Local simulated QMP replays
+failed on the first frame before the change and passed on the third after it.
+The delayed-frame checks reject `any`, unconditional success and success
+on timeout. Guest verification is pending CI.
+
+**Display G2d (2026-12-19, D-206).** `slopgfx view FILE [--background RRGGBB]`
+opens one BMP or PPM on supervised tty1. Fit and actual size are separate
+zoom bases. Zoom up to 16×, pan with arrows, centre with Home and hide the
+key strip with H. No mouse or extra scaled buffer. Both graphics host suites
+passed 239 checks each, including crop bounds, stride padding, zoom centre
+and reset. Normal and UBSan binaries and tests passed the ELF audits.
+`run-tests` passed including 187 graphics checks on KVM (87.26 s).
+QMP verified both image formats, controls, zoom, panning, recentring,
+actual size, fit and VT recovery on Esc and SIGTERM.
+
+**BMP screenshot (2026-12-19).** Two #357 QEMU runs captured only console
+colours after the serial image message. The BMP test now waits for all six
+pixel samples in one scanout within the two-second hold. The delayed-frame
+regression failed with the original single capture and passed with the
+bounded wait. The same stale console appeared on the fitted PPM screenshot
+in the next QEMU run; use the same wait for all five fit samples.
+
+**Display G2c (2026-12-19, D-205).** `slopgfx image` detects Windows BMP
+and P6 PPM by signature. BMP supports 24/32-bit RGB and standard 32-bit
+bitfields. Explicit V4/V5 alpha blends against `--background RRGGBB`
+(default black). Both host builds passed 230 checks each, including every
+truncated prefix of the V4 fixture. `run-tests` passed with 176 graphics
+checks on KVM (69.48 s), including the scaled BMP's three opacity levels,
+margin colour and VT release. ELF audits, analysis (29 C sources), decision
+and dependency checks passed. No compressed or paletted BMP, profiles or PNG.
+
+**Benchmark CI fix #349 (2026-12-22).** GCC emitted `memcpy` for the scene
+copies in `desktop_bench` while slopcc copied inline. Both copies now call
+`memcpy` explicitly. Targeted `nm -u` comparisons with GCC 16.2.1 and the
+existing local slopcc reproduced the GCC-only symbol in normal and UBSan
+`bench.o` before the fix; all 21 undefined symbols matched in each pair
+afterwards. Full `slopcc-libc-compare` and image checks remain with CI.
+
+**Terminal integration #349 (2026-12-22).** Merged #348 through `105f7483`.
+Both graphics host builds passed 220 checks each and `decisions-check` passed.
+Full validation of this merge is left to CI. The earlier local run on
+`f30314f7` logged `/bin/sh: Argument list too long` in `slopcc-libc-repro`
+before the server restart interrupted the run.
+
+**Terminal review #349 (2026-12-22, before integration).** Enable `IUTF8` before forking the
+shell. In KVM, Backspace after `ł` previously left byte `0xc5` in the file;
+the same `cat` test now writes exactly `7\n`. Reflow retains coloured partial
+line and display erases and honours a newline replacing an old soft wrap.
+All three host regressions failed before the fixes. `make check` and
+`make run-tests` passed, including 217 graphics checks per host build
+(normal and UBSan) and 165 on KVM with Linux 7.3.9-zen1-1-zen.
+
+**Display G2b (2026-12-19, D-204).** `slopgfx image FILE.ppm --fit`
+scales up or down to the screen, keeping proportions. `--scale 1..16`
+replicates pixels. Both sample directly into the framebuffer with no
+scaled allocation. Normal and UBSan host suites passed 221 checks each,
+including thin images, padding, clipping and short RGB storage. ELF audits,
+targeted analysis (28 C sources), decision and dependency checks passed.
+`run-tests` passed, including 172 graphics checks on KVM (66.65 s):
+invalid options, zoom geometry, fitted colour boundaries, black bars
+and return to text mode.
+
+**Display terminal accents (2026-12-19, D-203).** The terminal composes
+67 ASCII-letter/mark pairs in place, including after a split PTY read or
+resize. Checked the full set against Python's Unicode NFD data. Six new
+host cases failed before implementation. Both builds now pass 214 checks,
+including two additional cases where reflow moves the base to the preceding
+live row or into history. ELF audits and analysis of 28 C sources passed.
+`run-tests` passed, including 164 graphics checks on KVM (67.42 s): a
+decomposed `é` fits in column 29 and maximising rejoins `éŁ2`.
+Stacked accents and double-width text remain unsupported.
+
+**Display terminal glyphs (2026-12-19, D-202).** Added Latin-1 Supplement,
+six arrows, 33 box-drawing characters and all 32 Block Elements. Full-cell
+strokes join across text gutters. Normal and UBSan host suites passed 206
+checks each; both binaries and both test builds passed the ELF audit.
+`run-tests` passed, including 163 graphics checks on KVM (63.79 s), with
+a framebuffer check of both joins in `┌─┐`. Targeted analysis passed on 28
+C sources. Mixed-weight boxes and combining accents remain unsupported.
+
+**Display terminal (2026-12-19, D-201).** `slopgfx desktop terminal` decodes
+UTF-8 across PTY reads, displays Polish letters and accepts them with right
+Alt and optional Shift. Resize reflows automatically wrapped lines, colours,
+cursor and scrollback within a fixed memory bound. Other non-ASCII glyphs
+render as `?`. Both host suites passed 199 checks each, including an erased
+continuation that previously overwrote the next hard line on resize.
+`run-tests` passed before the final keyboard change. Final `run-test-gfx`
+passed 162 checks (KVM, 64.36 s), including the wrap and rejoin of `Ł2` and
+Shift+AltGr+L through Slopsh. Targeted analysis passed on 27 C sources.
+
+**Display review #348 (2026-12-22, D-199).** Benchmark layers now use IDs
+above the wallpaper and all six window slots. Restore the original scene
+before freeing their shared block. Discard clicks before HELLO establishes
+client bounds. The three new host checks failed before the fixes; normal
+and UBSan now pass 191 checks each. KVM passed 165 graphics checks including
+both benchmarks and denial of inspect and press after relaunch in slot one.
+`decisions-check`, `object-deps-test` and `run-tests` passed. The first
+`run-tests` stopped at two staged-stop assertions in `passwd-lock`; the
+unchanged suite passed all 226 checks on the full rerun.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`
@@ -1316,6 +1615,16 @@ PASS (51 checks, 27 s whole run); `make stage6-root-image` built the image and
 `debugfs` listed the eight new `bin/` symlinks. Not run: the full `make check`,
 `make run-tests` and `repro-check` (CI runs them). The duplicate component rows
 around `sloplog` and `slopbox` were consolidated so the table is contiguous.
+
+**Display WM1–WM3 (2026-12-19, D-199).** `slopgfx desktop` can launch
+up to six clients from Apps (F1), including after the last client exits.
+Alt+T opens a terminal. The numbered panel tracks focus and minimisation;
+Alt+1 through Alt+6 select tasks, Alt+F9 hides the current task. A hidden
+client still receives frame acknowledgements. Reusing its slot after exit
+creates a fresh channel with no script grant. Both graphics host builds
+passed 188 checks each; `run-test-gfx` passed 159 checks on KVM (61.28 s
+of 120 s), including four dynamic terminals alongside Counter and Palette,
+shell output in window six and a refused seventh launch.
 
 **slopcc's floating point and the thread features (branch `stage8-14e-slopcc-float`,
 D-200, 2026-12-19, owner request, Claude Opus 5.5).** With the 14d branch merged in,
@@ -8020,7 +8329,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopfetch | UNIT-TESTED | C17 system-information tool: original logo, OS/Host/Kernel/Uptime/Packages/Shell/User/Memory/CPU/Disk/Terminal, color and flags; `SLOPFETCH_OS_RELEASE` test seam and trim-before-unquote os-release parsing | no committed QEMU suite (the live-repo QEMU install is ad hoc); no GPU/resolution/JSON; package count is store objects including unreferenced/build-dependency objects (D-148 owner question) | ok 2026-12-13 (ELF audit) | host `slopfetch-test` 47 checks (PTY color, `NO_COLOR` empty/non-empty, os-release trimming/empty fallback, negative store names, non-ASCII sanitization); `make analyze` PASS; host and ad hoc QEMU live-repo installs PASS (root and alice) | `/proc`/`statfs` Linux only; values are those of the running host; the published 0.1.2 archive was built outside the tree | owner answer on the Packages field; add a committed QEMU suite if the owners want one |
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, with the word `slop.rescue` on the kernel command line runs a root slopsh on the console before any unit or account file is read and ends whatever it left running when it exits (D-077), names the `FILE:LINE` of a damaged account database when a unit's user or group cannot be resolved (D-077), loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a non-blocking queue (16 KiB per service, 64 KiB total; flush before dropping and name affected services in the loss note) (non-root units carry their resolved uid/gid, D-171), serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the selected tty as stdin/stdout/stderr and controlling terminal (the active console, or an explicit `tty = ttyN|ttySN`, D-025/D-124), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `setgroups` from the load-time sorted supplementary group snapshot, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050/D-052), compares the unit `user`/`group`, resolved uid/gid/home/shell and group snapshot in reload definitions (keeping a running valid snapshot when a fresh non-E2BIG lookup fails), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT; at shutdown stops services, unmounts `/run`, `/sys`, `/proc` and `/tmp` normally, detaches `/dev` lazily with `MNT_DETACH` while PID 1 keeps the console descriptors (D-172) | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 208 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, the `tty` key for `tty1`..`tty63`/`ttyS0`..`ttyS3` including invalid and duplicate values, definition equality including identity and sorted supplementary groups, the reload group-snapshot reconciliation and E2BIG/changed-user/gid/stopped failures, the reload plan, the required-unit depth limit and its dependent cascade, `slop_write_all` under short writes); `logfwd-test` 10 checks; QEMU `run-test-vga` PASS 11 checks 2026-12-10 (dual-console image: serial root login, `tty1` login prompt in `/dev/vcs1`, alice login/`id`/`slopbox echo` through QMP `send-key`, screenshot, clean poweroff; D-123/D-124); QEMU `run-test-slopinit` (poweroff) PASS 2026-12-17 (183 selftest checks including identity reload, sorted/reordered groups, a malformed unrelated group line keeping the pid and logged reason, and restart with the kept snapshot); `run-test-slopinit`, `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; 2026-12-16: `run-test-slopinit`, `-reboot`, `-sigterm`, `-sigint` and `-nolog` PASS under KVM with `UNEXPECTED_PATTERN="slopinit: umount "` and 0 unexpected lines; 2026-12-17: all six slopinit QEMU targets PASS under KVM including the sloplogd mid-run outage queue flush and dropped-bytes checks (#163); reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
-| slopgfx (display workstream) | INTEGRATION-TESTED | `info`, `mode`, `clear`, `image`, `text`, `demo` (D-123–D-128); `desktop` on tty1 with evdev, supervised VT, Counter, Palette, Bars, slopsh terminal, paired buffers, focus, damage, bounded close, resize, maximise, `slopui`, `bench` and optional KMS flips (D-173–D-186) | public application protocol, image scaling/alpha, BMP/PNG | 2026-12-17 normal and UBSan ELF audits | 167 host checks per build; 139 QEMU checks including PTY; Linux-only Wayland, XCB and local companion experiments (D-185) | single active CRTC matching fbdev, XRGB8888 desktop, ASCII font, trusted scripts, killing supervisor may leave graphics mode | terminal Unicode and reflow |
+| slopgfx (display workstream) | INTEGRATION-TESTED | `info`, `mode`, `clear`, `image`, `text`, `demo` (D-123–D-128), PPM/BMP/PNG fit, zoom, image alpha and interactive `view` (D-204–D-207); `desktop` on tty1 with evdev, supervised VT, Counter, Palette, Bars, slopsh terminal, paired buffers, focus, damage, bounded close, resize, maximise, `slopui`, `bench`, optional KMS flips, dynamic launch, taskbar and minimisation (D-173–D-186, D-199); terminal reflow, Polish UTF-8, Latin-1, arrows, boxes, blocks and accent composition (D-201–D-203); shared buttons, scriptable Counter and text fields, keyboard traversal, cross-window clipboard, read-only SlopFiles, SlopPad notes, icons, alpine wallpaper and optional graphical login (D-208–D-213, D-215–D-218) | public application protocol | normal and UBSan ELF audits: #349 and #360 (2026-12-22), #350, #351 and #359 (2026-12-19) | #368 before merging #360 at `f5f9fcac`: 300 checks plus 10 directory checks per host build. #360 after merging #359 at `b17c8fe5`: 299 checks plus 10 directory checks per host build. #359 at `e2374d89`: 280 normal host checks; earlier 267 checks per build and 208 QEMU graphics checks. #357 before merging #356 at `08d3ccc9`: 272 normal host checks. #356 before merging #355: 255 checks per host build and 201 graphics checks on KVM and TCG. #354 after merging #352 at `ab5218ec`: 257 checks, 84 decoder fixtures, 500 zlib comparisons and 500 short-buffer rejections per host build, QEMU pending. #352 after merging #351 at `516e4945`: 251 checks per host build. Before merging #350 at `33f834e1` into #351: #351 passed 230 host checks per build and 176 graphics QEMU checks. Before merging #349 into #350: #349 passed 220 host checks per build (165 graphics QEMU checks before #348 integration); #350 passed 221 host checks per build and 172 graphics QEMU checks; Linux-only Wayland, XCB and local companion experiments (D-185) | six concurrent clients, single active CRTC matching fbdev, XRGB8888 desktop, single-cell glyphs, trusted scripts, killing supervisor may leave graphics mode | settings |
 | sloplog | SYSTEM-TESTED | `sloplogd`: checksummed append-only journal in `/var/log/slop/` with `fsync`, truncated-tail recovery, rotation (`max_file_size` 1 MiB, `keep_files` 4), sequence continuation, up to four root-only ingest clients (a fifth is refused and counted) and the query socket (0600), `/dev/log` datagram socket root:root 0666 with `SO_PASSCRED`/`SCM_CREDENTIALS`, sanitized idents, 4 KiB datagram limit, per-uid token bucket (100/s, burst 200) whose 64-slot table reclaims or evicts slots instead of refusing a new uid (D-078), spoof/oversize/rate/credential counters, root-owned config through the shared parser (D-053), missing journal parents created 0755 and the journal directory 0700; `sloplog`: `-u`, `-i`, `-n`, `-f`, cursor queries; `login` failure records use the fixed service name `login` (D-048) | kernel log capture, structured priorities, independent review | ok 2026-12-05 (ELF audit) | host `sloplog-test` 82 checks in the regular and UBSan builds, plus the rate-limiter unit test `ratelimit-test` in both builds (more than 64 uids, slot reclaim and LRU eviction, steady-sender refill; #69, D-078) (filters, tail, follow, malformed records, a second ingest writer not displacing PID 1, restart, truncated tail, rotation, `/dev/log` credentials/ident/spoofing/oversize/rate, write-failure accounting, config diagnostics, no daemon) plus `journal-test` (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`); QEMU journal checks in `run-test-slopinit` (including the mid-run `sloplogd` outage queue flush and dropped-bytes note, #163); the Stage 6 #9 suite returns a boot-1 record after reboot | query responses block the daemon while being written; no kernel log capture; a `/var` or `/var/log` created 0700 by an older daemon is not repaired by sloplogd | Stage 7 (kernel log capture, priorities) |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg insmod sleep strings xxd hexdump base64 tee cut seq uniq` (`insmod` and `sleep` added in Stage 9, D-071/D-072; data/pipeline applets D-198); per-command applet help flags (D-190); command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl`; passwd/group-backed `id`/`whoami` (Stage 6 #5b) | recursive `cp`, symbolic `chmod`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options, extra formats and options listed in D-198 | ok 2026-12-05 (ELF audit) | host `slopbox-test` 405 checks in the regular and UBSan builds (2026-12-19; 258 on 2026-12-17, 227 on 2026-12-16, 208 on 2026-12-05) plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks) plus `slopbox-find-race-test` (swapped-directory symlink race, issue #134), including the PR #16 regressions, the issue #26 regression (empty and all-hidden `ls` directories succeed silently; `ls -a` shows the hidden entry; a missing path still reports its real error), the issue #160 PTY regression (`cat` passes each line before end of input; binary stdin, `cat -` and write error), the issue #313 regressions (`df -h` without a path uses the human-readable header; `echo -h` / `echo --help` print their text through `slopbox` and a symlink; other applets keep `-h`/`--help` usage, `df --help` stays), the D-198 format/option/binary/error and write-failure checks for `strings`, `xxd`, `hexdump`, `base64`, `tee`, `cut`, `seq` and `uniq`, the issue #134 `find` symlink-operand checks and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, `run-test-slopbox-find-race` runs the issue #134 helper as PID 1, plus the earlier command smoke checks; the login suite resolves `uid=1000(alice)` and `whoami` -> `alice` | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs); the new applets' narrow subsets and limits are in D-198 | Stage 7 for the remaining subsets |
 
@@ -8556,14 +8865,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - Display (D-123, D-124, D-126, D-128): the default images have only the kernel's 80x25
   VGA text console. `gfx-initramfs` additionally loads `bochs.ko`, exposes root-only
   `/dev/fb0` + `/dev/dri/card0` and ships `slopgfx`; the default boot does not. The
-  graphics path is 32 bpp XRGB only, has no double buffering, vsync, image scaling,
-  alpha, Unicode text or GUI; P6 PPM images are decoded but not scaled and BMP/PNG
-  are absent; the 5x7 font covers printable ASCII only and has no kerning, wrapping or
+  desktop is 32 bpp XRGB with optional KMS flips. P6 PPM and 24/32-bit BMP
+   and non-interlaced 8-bit PNG support fit and integer zoom (D-204–D-207). Outside the terminal (D-201),
+  the 5x7 font covers printable ASCII only and has no kerning, wrapping or
   anti-aliasing; a SIGKILLed `slopgfx` can leave the VT in `KD_GRAPHICS`, while
   SIGINT/SIGTERM restore `KD_TEXT` first. `make run-vga`/`run-vga-login` need a QEMU
-  GTK or SDL backend; the tests are headless. The QMP tests type US keycodes only;
-  `run-test-vga-shell` exercises one Ctrl-Alt-F2/F1 VT switch, and no test covers a
-  non-default keyboard layout. Text on an inactive VT blocks in `read()` until that
+  GTK or SDL backend; the tests are headless.
+  `run-test-vga-shell` exercises one Ctrl-Alt-F2/F1 VT switch.
+  Text on an inactive VT blocks in `read()` until that
   VT becomes active.
 - SPAM HTTP repositories (D-118): `https://` repositories exist since D-120 (`repo add
   … --ca FILE`, line below); an interrupted download restarts
@@ -8880,10 +9189,19 @@ audit intact.
    selected Counter/Palette clients. G6 added per-instance Counter actions
    from slopsh. G7 added the benchmark and opt-in KMS presentation. G8
    added Bars and host-only wire prototypes (D-184, D-185). The native
-   PTY terminal runs slopsh (D-186). Next: Unicode and line reflow;
-   image scaling/alpha, BMP/PNG (PNG
-   needs its own inflate, likely Rust) and a key-driven viewer are separate
-   decisions. A killed `slopgfx` process can leave the VT in graphics mode. The default
+   PTY terminal runs slopsh (D-186). WM1–WM3 added runtime launch,
+   task switching and a system menu (D-199). D-201 added terminal reflow,
+   UTF-8 decoding and Polish input/output. D-202 added Latin-1, arrows,
+   boxes and blocks; D-203 composes supported Latin accents. D-204 added
+   PPM fitting and integer zoom. D-205 added BMP and image alpha. D-206
+   added a key-driven viewer and D-207 added PNG. D-208 added shared SlopUI
+   buttons with stable Counter IDs. D-209 added keyboard focus, D-210 added
+   scriptable text fields and D-211 added cross-window copy/paste.
+   D-212 added read-only SlopFiles with scriptable navigation. D-213
+   added SlopPad notes. D-218 added application icons and D-215 the alpine
+   wallpaper. D-216 and D-217 added local graphical login. Next: settings
+   (owner sequence).
+   A killed `slopgfx` process can leave the VT in graphics mode. The default
    images do not load graphics modules or include `slopgfx`.
 2. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089); #98, #100 and
    #102 are merged into `main`, and so is item #7 (PR #106, `bbc1175`); its alias

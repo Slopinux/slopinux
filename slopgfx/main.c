@@ -29,12 +29,15 @@
 static void usage(void)
 {
     (void)fputs("usage: slopgfx info\n"
+                "       slopgfx login\n"
                 "       slopgfx desktop [--kms] [--observe|--control N SCRIPT] [APP [APP]]\n"
-                "         N: 1 or 2; APP: counter, palette, bars or terminal\n"
+                "         N: 1 or 2; APP: counter, palette, bars, terminal, fields, files or pad\n"
                 "       slopgfx bench [--kms]\n"
                 "       slopgfx mode\n"
                 "       slopgfx clear RRGGBB [--hold SECONDS]\n"
-                "       slopgfx image FILE.ppm [--hold SECONDS]\n"
+                "       slopgfx view FILE [--background RRGGBB]\n"
+                "       slopgfx image FILE [--fit | --scale 1..16] [--background RRGGBB] "
+                "[--hold SECONDS]\n"
                 "       slopgfx text [--] TEXT [--color RRGGBB] [--scale N] "
                 "[--hold SECONDS]\n"
                 "       slopgfx demo [--hold SECONDS]\n",
@@ -298,28 +301,52 @@ static int command_text(int argc, char **argv)
     return interrupted > 0 ? 128 + interrupted : 0;
 }
 
-static int command_image(int argc, char **argv)
+static int command_image(int argc, char **argv, int interactive)
 {
     struct gfx_image image;
     struct fbdev fb;
     char error[160];
     unsigned int hold = 0;
-    unsigned int x;
-    unsigned int y;
+    unsigned int scale = 1;
+    unsigned background = 0;
+    int sized = interactive, held = interactive, colored = 0;
     int tty = -1;
     int interrupted;
 
-    if (argc != 3 && !(argc == 5 && strcmp(argv[3], "--hold") == 0)) {
+    if (argc < 3 || !strncmp(argv[2], "--", 2)) {
         usage();
         return 2;
     }
-    if (argc == 5 && parse_seconds(argv[4], &hold) != 0) {
-        usage();
-        return 2;
+    for (int i = 3; i < argc; i++) {
+        if (!sized && !strcmp(argv[i], "--fit")) {
+            sized = 1;
+            scale = 0;
+        } else if (!sized && !strcmp(argv[i], "--scale") && i+1 < argc &&
+                   !parse_seconds(argv[i+1], &scale) && scale && scale <= 16) {
+            i++;
+            sized = 1;
+        } else if (!colored && !strcmp(argv[i], "--background") && i+1 < argc &&
+                   !gfx_parse_color(argv[i+1], &background)) {
+            i++;
+            colored = 1;
+        } else if (!held && !strcmp(argv[i], "--hold") && i+1 < argc &&
+                   !parse_seconds(argv[i+1], &hold)) {
+            i++;
+            held = 1;
+        } else {
+            usage();
+            return 2;
+        }
     }
-    if (gfx_image_load_ppm(argv[2], &image, error, sizeof error) != 0) {
+    if (gfx_image_load(argv[2], background, &image, error, sizeof error) != 0) {
         (void)fprintf(stderr, "slopgfx: %s\n", error);
         return 1;
+    }
+    if (interactive) {
+        struct session session = {.viewer = &image};
+        int result = desktop_session(&session);
+        gfx_image_free(&image);
+        return result;
     }
     if (open_fb(&fb) != 0) {
         gfx_image_free(&image);
@@ -333,18 +360,20 @@ static int command_image(int argc, char **argv)
         unblock_hold_signals();
         return 1;
     }
-    x = fb.surface.width > image.width ? (fb.surface.width - image.width) / 2 : 0;
-    y = fb.surface.height > image.height ? (fb.surface.height - image.height) / 2 : 0;
-    gfx_fill(&fb.surface, gfx_pack(&fb.surface, 0x000000));
-    gfx_blit_rgb(&fb.surface, &image, x, y);
-    (void)printf("slopgfx: image %ux%u at %u,%u\n", image.width, image.height, x, y);
-    (void)fflush(stdout);
-    interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    struct image_rect dest = gfx_draw_image(&fb.surface, &image, scale);
+    if (!dest.width) {
+        (void)fprintf(stderr, "slopgfx: invalid image or framebuffer\n");
+        interrupted = 0;
+    } else {
+        (void)printf("slopgfx: image %ux%u at %u,%u\n", dest.width, dest.height, dest.x, dest.y);
+        (void)fflush(stdout);
+        interrupted = hold > 0 ? hold_seconds(hold) : 0;
+    }
     vt_release(tty);
     fbdev_close(&fb);
     gfx_image_free(&image);
     unblock_hold_signals();
-    return interrupted > 0 ? 128 + interrupted : 0;
+    return interrupted > 0 ? 128 + interrupted : !dest.width;
 }
 
 static int command_demo(int argc, char **argv)
@@ -398,6 +427,10 @@ int main(int argc, char **argv)
         session.kms = argc == 3;
         return desktop_session(&session);
     }
+    if (!strcmp(argv[1], "login") && argc == 2 && !getuid() && !geteuid()) {
+        struct session session = {.login = 1, .apps = {app_find("terminal")}};
+        return desktop_session(&session);
+    }
     if (strcmp(argv[1], "desktop") == 0) {
         struct session session;
         if (session_parse(&session, argc-2, argv+2)) {
@@ -416,7 +449,9 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "clear") == 0)
         return command_clear(argc, argv);
     if (strcmp(argv[1], "image") == 0)
-        return command_image(argc, argv);
+        return command_image(argc, argv, 0);
+    if (strcmp(argv[1], "view") == 0)
+        return command_image(argc, argv, 1);
     if (strcmp(argv[1], "text") == 0)
         return command_text(argc, argv);
     if (strcmp(argv[1], "demo") == 0)

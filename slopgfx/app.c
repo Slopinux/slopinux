@@ -2,12 +2,17 @@
 
 #include "app.h"
 #include "terminal.h"
+#include "fields.h"
+#include "pad.h"
 
-static const struct application catalogue[] = {
+const struct application catalogue[APP_COUNT] = {
     {"counter", "Counter", counter_frame},
     {"palette", "Palette", palette_frame},
     {"bars", "Color Bars", demo_frame},
     {"terminal", "slopsh", terminal_frame},
+    {"fields", "Text Fields", fields_frame},
+    {"files", "SlopFiles", files_frame},
+    {"pad", "SlopPad", pad_frame},
 };
 
 const struct session default_session = {.apps = {&catalogue[0], &catalogue[0]}};
@@ -47,7 +52,10 @@ int session_parse(struct session *session, int count, char **names)
         if (!result.apps[i])
             return -1;
     }
-    if (result.target && result.apps[result.target-1] != app_find("counter"))
+    if (result.target && result.apps[result.target-1] != app_find("counter") &&
+        result.apps[result.target-1] != app_find("fields") &&
+        result.apps[result.target-1] != app_find("files") &&
+        result.apps[result.target-1] != app_find("pad"))
         return -1;
     *session = result;
     return 0;

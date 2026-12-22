@@ -6,6 +6,274 @@ file; the rules and the index of all decisions are in
 
 ---
 
+## D-215 — Retained alpine desktop background
+
+- **Date:** 2026-12-19 · **Status:** implemented.
+- Paint the sky, sun and three interpolated ridgelines at desktop creation
+  into the existing wallpaper plane. Integer coordinates scale with the
+  scanout within the desktop's 640×480 to 4096×2160 bounds. No extra
+  image, allocation or per-frame rasterisation is needed.
+
+## D-218 — Shared launcher and taskbar icons
+
+- **Date:** 2026-12-19 · **Status:** implemented.
+- The panel draws original 8×8 masks at double size for the seven
+  built-in titles. This keeps icon data server-owned and independent
+  of filesystem access or client-supplied pixels. Keep the task number
+  at every width, adding the icon and then the largest title that fits.
+  Hit areas, shortcuts and grant indicators retain their geometry.
+
+## D-213 — SlopPad multiline notes and exclusive UTF-8 copies
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-210 and D-211.
+- **Choice:** one document per pad process, 128 lines of 64 cells. The
+  shared field editor manages the active line. Split and join at cell
+  boundaries; reject capacity overflow before moving text. Reuse desktop
+  clipboard dispatch with selection restricted to the active line.
+- **Automation:** `pad/main/line` reads and replaces the current line;
+  `pad/main/number` reads its one-based index. Reuse FIELD_COMMIT but
+  distinguish the pad's script operations from ordinary field selectors.
+- **Saving:** a physical Ctrl+S or Save copy click creates a new 0600
+  UTF-8 file under the guest's `/tmp` with `O_EXCL | O_NOFOLLOW`. No
+  overwrite, arbitrary destination or script save operation. The client
+  writes a newline per line and reports success only after closing the
+  descriptor. On write or close failure, unlink the newly created file
+  and warn if cleanup fails. These notes are temporary; all clients
+  share the unprivileged display UID.
+- **Review (2026-12-21):** filter Ctrl+S repeats at the seat. Compare
+  the note with the last successful save (up to 16,640 bytes) so even
+  reverted edits preserve the 100 available names. Report exhaustion
+  separately from I/O failures. Show the same capacity warning for
+  typing, pasting and joining lines.
+
+## D-212 — SlopFiles read-only navigation and scoped selectors
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-210.
+- **Choice:** run the browser in the existing unprivileged client, with
+  independent listings per process. Walk absolute paths one component at
+  a time using `openat` with `O_DIRECTORY | O_NOFOLLOW`. Use `O_PATH`
+  on intermediate directories so traversal needs only search permission,
+  and request read access for the directory being listed. Reject dot
+  components and repeated or trailing separators except the root itself.
+  Classify entries with `fstatat` without following links. Never open
+  non-directories, execute names or write to the filesystem.
+- **Bounds:** scan at most 512 entries plus one lookahead. Skip names
+  outside the 64-cell Text Fields alphabet and failed metadata reads.
+  Mark partial listings. Sort directories first, then by name bytes.
+  Build into a second listing so failed navigation preserves the view.
+- **Automation:** `files/main/path` and `files/main/selection` address
+  committed values. Setting either navigates or selects, never renames.
+  Use the same Up and Refresh handlers for toolbar, keyboard and script.
+  Bind replies to the selected client, generation, grant and deadline.
+  `--observe` cannot change either value. Setting a path is a fresh lookup,
+  not a guarantee of stable filesystem identity across renames.
+
+## D-211 — Desktop text clipboard on physical shortcuts
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-210.
+- **Choice:** share one 64-cell line across Text Fields instances for
+  the life of a desktop. The renderer extracts the selected range from the
+  last accepted text frame when dispatching physical Ctrl+C or Ctrl+X.
+  Ctrl+V delivers one bounded FIELD_PASTE packet to the selected client.
+- **Why:** the source can exit without losing copied text. The renderer
+  rechecks keyboard focus when queued cuts and pastes reach dispatch. A background
+  client gets neither clipboard contents nor an unintended cut. Validate
+  ranges before committing frames. Empty selections preserve the clipboard.
+  No new script operations, listener, files or host clipboard bridge.
+- **Review #359 (2026-12-22):** The seat routes Ctrl+C to the focused
+  window. Copy reads its selection without sending clipboard data, so it
+  can finish after focus moves. On close, retain input through the last
+  copy or cut under the existing deadline. Cut still requires focus at
+  dispatch. Keep queues independent so a stalled
+  source cannot block paste in another window.
+
+## D-210 — Single-line text fields and atomic script snapshots
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-181 and D-208.
+- **Choice:** the `fields` client owns two 64-cell lines, independent
+  cursor, selection and scroll offsets, and one local clipboard. Reuse
+  terminal glyphs and AltGr input. Reject unsupported UTF-8 rather than
+  truncate; a paste that cannot fit leaves the selection unchanged.
+- **Why:** one cell per supported character keeps pointer and selection
+  positions independent of byte length. The clipboard stays private to
+  this process. A system clipboard needs separate cross-client policy.
+- **Script contract:** append both zero-padded lines to each FIELD_COMMIT
+  in the same seqpacket as the slot and generation. Validate both lines
+  before publication. Only the chosen window's grant can inspect it.
+  SET targets one stable field ID; the renderer preserves the other line,
+  checks the generation and verifies the entire next snapshot. The client
+  checks the pipe and deadline before applying the replacement. No script
+  access to clipboard content, raw input injection or password fields.
+
+## D-209 — Client-local button focus
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-208.
+- **Choice:** send Tab direction to the focused Counter via its ordered
+  input queue. Keep the selection in that client, outside the count and
+  toggle snapshot. Walk enabled buttons in visual order and paint an inset
+  outline after rendering. Enter and Space activate the selected action;
+  without a selection they increment. A pointer press clears the outline.
+- **Why:** window switching and button traversal are separate operations.
+  Scripts still address an exact ID even if the user selected another
+  button. A newly disabled selection is cleared, never silently redirected
+  to another enabled button.
+
+## D-208 — Shared buttons and scriptable Counter toggles
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-180 and D-181.
+- **Choice:** share button drawing and hit testing between Counter and Palette.
+  Counter exports stable IDs for increment, pause/resume and language. Derive
+  their labels and enabled state from the committed snapshot. Use Slopsh for
+  scripts, `slopui get` for plain output and `click` as a synonym for `press`.
+- **Why:** scripts can loop, wait and read results without parsing screen
+  pixels or moving focus. The renderer and client reuse the same state
+  transition as physical clicks. Distinct private opcodes retain the generation
+  and deadline fields; only a matching committed transition counts as success.
+  Grants remain single-window and revocable. Palette has no script grant.
+
+## D-207 — PNG with fixed-workspace DEFLATE
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-205.
+- **Choice:** decode non-interlaced 8-bit PNG into the existing top-down
+  RGB buffer. Validate chunk CRCs, critical chunk order, palette references,
+  zlib header, window, exact DEFLATE consumption, output length and Adler-32.
+  Ignore unknown ancillary metadata. Resolve alpha against the selected
+  background with the same byte rounding as BMP.
+- **Why C:** the existing SPAM Rust decoder returns a growing Vec and uses
+  package-specific errors. The C graphics binaries can instead decode RFC
+  1950/1951 directly into an exact-size buffer with fixed Huffman arrays,
+  no new runtime, allocator bridge or package dependency. Compact consecutive
+  IDAT into already consumed file space. Bound the file at 64 MiB, the image
+  at 2²⁴ pixels, filtered bytes at 80 MiB and DEFLATE blocks at 65,536.
+  Reject interlacing and other bit depths; colour profiles are not applied.
+
+## D-206 — Supervised keyboard image viewer
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-174, D-204 and D-205.
+- **Problem:** a timed image display cannot inspect detail interactively.
+  An indefinite keyboard grab needs VT recovery on signal and renderer exit.
+- **Choice:** `view` decodes one local image before taking tty1. Reuse the
+  desktop supervisor, passing the decoded bitmap to the forked child. The
+  child grabs only the keyboard, maps fb0 and drops groups, gid and uid
+  before drawing. It starts no applications. Poll the keyboard and supervisor
+  pipe, coalescing redraws per batch and allowing repeat only for arrows.
+  Ignore events after SYN_DROPPED through the following SYN_REPORT.
+- **Why:** the existing parent handles VT release and reaps a failed renderer.
+  Fit and native size are independent zoom bases. Doubling up to 16× keeps
+  dimensions within 32 bits for the D-127 pixel bound. Pan in scaled pixels,
+  checking the viewport before sampling. The existing nearest-neighbour
+  blitter reads only visible pixels. No zoom buffer or idle refresh.
+  On redraw, paint the top and bottom margins across the screen and the
+  sides only alongside visible image rows. This avoids flashing the
+  background under the image during pan and zoom. A full-screen crop
+  needs no background writes. Direct framebuffer updates can still tear.
+
+## D-205 — Bounded BMP decoding and image alpha
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-127 and D-204.
+- **Problem:** P6 has no alpha. A fourth byte in a Windows bitmap can be
+  either padding or opacity. Treating every zero byte as transparent would
+  hide many opaque images.
+- **Choice:** detect `BM` and `P6` by signature. Accept 40/108/124-byte BMP
+  DIBs with 24/32-bit BI_RGB or 32-bit BI_BITFIELDS in standard BGR byte
+  order. Use straight alpha only for V4/V5 bitfields with an explicit
+  `0xff000000` mask. Reject other nonzero alpha masks. Check header sizes,
+  offsets, dimensions, row padding and the complete raster extent before
+  allocating. Keep the existing 64 MiB input and 16,777,216-pixel limits.
+- **Why:** flatten once while converting to top-down RGB. Each channel is
+  `(source * alpha + background * (255 - alpha) + 127) / 255` on the encoded
+  byte values. The same background fills the margins. No second scaled
+  buffer, framebuffer reads or changes to desktop window composition.
+  Ignore colour-space metadata; reject embedded or linked profile data.
+
+## D-204 — PPM image fitting and integer zoom
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-127.
+- **Problem:** a large image was clipped and a small one could be too small
+  to inspect. Scaling the decoded image into another allocation would make
+  memory use depend on the zoom factor.
+- **Choice:** keep 1:1 as the default. `--fit` compares the two aspect ratios
+  by 64-bit cross products, fills the limiting axis, rounds the other down
+  and clamps it to one pixel. `--scale 1..16` replicates pixels at integer
+  zoom. Centre each axis that fits; clip from the right and bottom otherwise.
+  Clear unused space to black. Sample the source at destination pixel centres
+  relative to the unclipped rectangle, with ties going right/down.
+- **Why:** nearest-neighbour keeps pixel art sharp. Sampling directly into
+  the framebuffer needs no scaled buffer and visits only visible pixels.
+  The D-127 cap bounds each dimension at 2²⁴; even 16× fits a 32-bit extent.
+
+## D-203 — Compose supported Latin accents in terminal output
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-202.
+- **Problem:** a letter followed by a combining mark took two cells even
+  when the terminal had the equivalent accented glyph. At the margin this
+  also triggered a spurious wrap.
+- **Choice:** recognise the 67 canonical ASCII-letter/mark pairs covered by
+  the Latin-1 and Polish font. Replace the base glyph before deciding to
+  wrap. Keep its colours and position. Track eligibility across PTY reads
+  and resize, cancelling it on a control byte or escape. Locate the base
+  relative to the cursor after reflow, including a wrapped predecessor
+  in history. Do not retain pointers into movable screen storage.
+- **Why:** the existing cell format still suffices. No global normalisation,
+  combining stack or edits to the byte stream delivered to Slopsh. An
+  unsupported or unattached mark renders as one `?`, as before.
+
+## D-202 — Terminal bitmaps and full-cell graphics
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-201.
+- **Problem:** a scaled 5×7 glyph leaves two blank pixels on the right and
+  bottom of its 12×16 terminal cell. These gaps break lines and progress bars.
+- **Choice:** use original 5×7 bitmaps for Latin-1, Polish letters and arrows.
+  Draw box strokes and Block Elements directly across the full cell, in
+  foreground colour over the existing background. Eighth-width blocks round
+  to the nearest pixel; shades use a repeating 2×2 pattern. Keep one code
+  point per cell and `?` for unsupported glyphs, including mixed-weight lines.
+- **Why:** characters remain editable, scrollable and reflowable using the
+  same grid. No separate graphics layer, font file or wire format change.
+
+## D-201 — Terminal UTF-8 output and bounded line reflow
+
+- **Date:** 2026-12-19 · **Status:** implemented, extends D-186.
+- **Problem:** a PTY can split a character between reads, and resizing a
+  terminal used to discard the right side of a line.
+- **Choice:** decode UTF-8 incrementally in text mode. Keep a 16-bit character
+  and two colour bytes per cell. Add original bitmaps for the 18 precomposed
+  Polish letters. Unsupported characters occupy one `?` cell. Right Alt
+  selects Polish letters, Shift selects capitals and Ctrl retains priority.
+  Pack the two UTF-8 bytes in the existing TERM_KEY message. Left Alt still
+  controls the desktop. The standalone `text` command retains its ASCII font.
+- **Reflow:** record the used length and automatic wrap flag on each row,
+  including scrollback. Map logical lines and the cursor to new positions
+  before copying cells into a fixed scratch grid per terminal process.
+  Keep the cursor visible, retaining up to 256 rows above the live grid.
+  A shrink can discard rows below the cursor when they no longer fit.
+- **Why:** at one column the old grid could expand to over 100,000 rows.
+  The scratch grid stays bounded at `(256+130) × 341 × 4` bytes. No external
+  font, dynamic allocation, Unicode width tables or shaping engine.
+
+## D-199 — Dynamic desktop windows, taskbar and application menu
+
+- **Date:** 2026-12-19 · **Status:** implemented (WM1–WM3, extends D-179).
+- **Problem:** launch-time clients alone leave no way to start another program
+  after a window closes. A reusable window number must not reuse a grant.
+- **Choice:** keep placement, focus and the panel in the existing unprivileged
+  event loop. Keep the one/two initial app syntax and the benchmark. Allocate
+  up to six independent client slots on demand. A slot number is a taskbar
+  shortcut, not an authority. Before reuse, revoke any script targeting that
+  slot. Always start a dynamic client on a fresh socket and sealed pool without
+  a grant. Only the built-in catalogue is launchable. No public socket, command
+  parsing, filesystem discovery or additional privileges.
+- **Why:** six numbered slots fit even at 640 pixels beside the grant indicator.
+  Bound memory and poll work rather than allowing unlimited child creation.
+  Each open window reserves a display-sized private image plus its two fixed
+  client slots. Minimise removes only the visible surface; continue dispatching
+  commits, PTY output and close deadlines. The retained image and restore
+  geometry are discarded on disconnect. An empty desktop remains interactive.
+  The menu draws after scene composition and consumes clicks and keyboard
+  input before applications; it cannot obscure the grant indicator.
+
+---
+
 ## D-126 — slopgfx starts on fbdev, 32 bpp, with KD_GRAPHICS
 
 - **Date:** 2026-12-10 · **Status:** implemented (display workstream, phase G1a).

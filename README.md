@@ -41,6 +41,9 @@ picker alongside a counter (D-174–D-179). `slopgfx desktop bars` opens the
 framebuffer demo in a resizable window. Run `slopgfx desktop terminal` for
 an [interactive slopsh window](docs/slopgfx/README.md#terminal) or
 `slopgfx desktop terminal terminal` for two independent sessions.
+The [development login](docs/slopgfx/README.md#graphical-login) uses
+public test accounts. Graphical clients use `no_new_privs`; change
+passwords with `passwd` from a console login.
 The [compatibility lab](docs/slopgfx/README.md#linux-compatibility-lab)
 tests Wayland and X11 clients separately on the Linux host. Drag a title bar to move, drag
 the lower-right corner to resize and use left Alt-F10 to maximise or restore.

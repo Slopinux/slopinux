@@ -129,7 +129,9 @@ done
 for suffix in $suffixes; do
     [ "$suffix" = regular ] && suffix=
     # shellcheck disable=SC2086
-    check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "main:1"
+    check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "login_verify:1" "main:1"
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/slopgfx$suffix" $AUTH_WIPES "login_verify:1" "prompt:2"
     # shellcheck disable=SC2086
     check_wipes "$BUILD/bin/passwd$suffix" $AUTH_WIPES "verify_old_password|main:1" \
         "main:1"
@@ -259,7 +261,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/passwd/slopuser (builds: $builds), no test-only hooks in them and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/slopgfx/passwd/slopuser (builds: $builds), no test-only hooks in login/passwd/slopuser and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"

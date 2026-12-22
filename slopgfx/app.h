@@ -18,10 +18,14 @@ struct session {
     unsigned target;
     int invoke;
     int benchmark;
+    int login;
     int kms;
+    const struct gfx_image *viewer;
 };
 
 extern const struct session default_session;
+enum { APP_COUNT = 7 };
+extern const struct application catalogue[APP_COUNT];
 const struct application *app_find(const char *name);
 int session_parse(struct session *session, int count, char **names);
 int client_main(const struct application *app);
@@ -32,6 +36,10 @@ int client_main(const struct application *app);
 const char *counter_label(unsigned state);
 int counter_frame(struct gfx_surface *s, struct message m, unsigned *state);
 int palette_frame(struct gfx_surface *s, struct message m, unsigned *state);
+int files_frame(struct gfx_surface *s, struct message m, unsigned *state);
+const struct field_text *files_snapshot(void);
+int files_set(unsigned row, const uint16_t *value);
+int files_action(unsigned action);
 int demo_frame(struct gfx_surface *s, struct message m, unsigned *state);
 
 #endif

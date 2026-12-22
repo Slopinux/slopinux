@@ -662,8 +662,16 @@ Phase G (framebuffer graphics; **G0/G1a, G2a and G3 implemented 2026-12-10**):
    fills and clipped rectangles, and `KD_GRAPHICS`/`KD_TEXT` on the active VT (D-126).
 3. **G2 images and drawing (G2a done, D-127):** bounded P6 PPM parsing, centered RGB
    blits, Bresenham lines, a 10,000-input host corpus and a QMP fixture screenshot.
-   Scaling/alpha, a key-driven viewer and BMP are later; PNG needs an original inflate
-   and a separate decision (likely Rust).
+   **G2b (D-204)** adds aspect-preserving fit and integer zoom.
+   **G2c (D-205)** adds Windows BMP and explicit image alpha over a solid
+   colour. **G2d (D-206)** adds a keyboard viewer with zoom and panning.
+   **G2e (D-207)** adds non-interlaced 8-bit PNG with bounded DEFLATE.
+
+   **Owner sequence (2026-12-19):** follow PNG with shared SlopUI controls,
+   clipboard and text editing, SlopFiles and SlopPad, desktop visual updates,
+   then graphical login and settings. Give controls stable IDs and semantic
+   script actions from the start. Verify the same behaviour from pointer,
+   keyboard and granted Slopsh scripts, including permission failures.
 4. **G3 text (done, D-128):** an original 5x7 bitmap font with 6x8 cells,
    `slopgfx text [--] TEXT [--color RRGGBB] [--scale N] [--hold N]`, centered
    white-on-black text, host tests and a QMP glyph-pixel screenshot. A framebuffer
@@ -817,7 +825,15 @@ global keyboard injection from permission to press one button.
 | G4b seat and recovery (done, D-174) | QMP keyboard and mouse move a cursor and drag two test windows; exit, VT switch and killed renderer restore text/input; serial rescue remains usable |
 | G5a private clients (done, D-175) | Two counter processes, fixed sealed slots, malformed packet cases, focus, shortcuts, stalled client, disconnect, ELF audit and QMP screenshots |
 | G5b session and WM (done, D-176–D-179) | Client damage, bounded close, corner resize/configure tokens, maximise/restore, deterministic lifecycle fuzzing, paired client buffers and private launch contract (one or two instances of Counter or Palette) |
-| G6 controls (done for Counter, D-180, D-181) | Scoped `slopui` inspect, wait and press; translated label, disabled, stale, denied, revoked and timed-out actions tested with slopsh. The wider toolkit and interactive grant chooser are future work |
+| WM1–WM3 (D-199) | [Dynamic windows, taskbar and launcher](slopgfx/README.md#managing-windows): up to six live instances, minimise and restore, keyboard and pointer menu, launch from an empty desktop |
+| Terminal (D-201) | UTF-8 output with Polish glyphs and bounded reflow of screen and history |
+| Terminal (D-202) | Latin-1, arrows, joined box drawing and block graphics |
+| Terminal (D-203) | One-cell display of 67 decomposed Latin letter/mark pairs |
+| G6 controls (Counter and Text Fields, D-180, D-181, D-208–D-211) | Scoped `slopui` inspect, wait, press, click, get and set; keyboard traversal, two single-line editors and a desktop clipboard between Text Fields windows. Wider toolkit and interactive grant chooser are future work |
+| SlopFiles (D-212) | Read-only directory browser with named SlopUI path, selection and toolbar controls. File contents and mutations are outside this increment. |
+| SlopPad (D-213) | Multiline notes, active-line automation, desktop clipboard and UTF-8 save copies in guest `/tmp`. No file loading yet. |
+| Desktop appearance (D-218, D-215) | Seven app icons, adaptive task labels and a retained alpine landscape. |
+| Graphical login (D-216, D-217) | Opt-in keyboard login to a desktop session in the dedicated QEMU image. Uses local account policy and starts an unprivileged terminal. |
 | G7 presentation (on bochs-drm, D-182, D-183) | [Frame measurements](slopgfx/README.md#frame-benchmark), opt-in KMS flips, explicit fbdev fallback and alternating-buffer damage tests. Open: measure idle repaints, timer wakeups and stalled clients in the real event loop |
 | G8 compatibility (prototype gates met) | [Client matrix](slopgfx/README.md#application-compatibility). G8a Bars source port (D-184), G8b/c isolated Wayland and X11 host labs, G8d local damage and scoped input (D-185). No guest wire service or remote transport |
 
