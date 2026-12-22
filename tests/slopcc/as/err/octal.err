@@ -1,0 +1,6 @@
+FILE:3: error: octal escape \08 has a digit 8 or 9 (GNU as reads it as an octal digit)
+FILE:4: error: octal escape \18 has a digit 8 or 9 (GNU as reads it as an octal digit)
+FILE:5: error: octal escape \189 has a digit 8 or 9 (GNU as reads it as an octal digit)
+FILE:6: error: octal escape \778 has a digit 8 or 9 (GNU as reads it as an octal digit)
+FILE:7: error: octal escape \8 has a digit 8 or 9 (GNU as reads it as an octal digit)
+FILE:8: error: octal escape \099 has a digit 8 or 9 (GNU as reads it as an octal digit)

@@ -34,6 +34,7 @@ int close_range(unsigned int first, unsigned int last, unsigned int flags);
 off_t lseek(int fd, off_t offset, int whence);
 int unlink(const char *path);
 int unlinkat(int dirfd, const char *path, int flags);
+int linkat(int oldfd, const char *oldpath, int newfd, const char *newpath, int flags);
 int renameat(int oldfd, const char *oldpath, int newfd, const char *newpath);
 int symlinkat(const char *target, int dirfd, const char *path);
 ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t size);
@@ -106,6 +107,7 @@ int dup2(int oldfd, int newfd);
 int pipe(int pipefd[2]);
 int pipe2(int pipefd[2], int flags);
 pid_t setsid(void);
+int vhangup(void);
 int setpgid(pid_t pid, pid_t pgid);
 pid_t getpgrp(void);
 

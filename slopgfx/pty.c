@@ -9,6 +9,7 @@
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "terminal.h"
@@ -68,10 +69,20 @@ static int start_shell(struct winsize *size)
     int slave = open(path, O_RDWR|O_NOCTTY|O_CLOEXEC|O_NOFOLLOW);
     if (slave < 0)
         return -1;
+    /* Canonical erase must remove a complete AltGr character. */
+    struct termios modes;
+    if (tcgetattr(slave, &modes))
+        goto fail;
+    modes.c_iflag |= IUTF8;
+    if (tcsetattr(slave, TCSANOW, &modes))
+        goto fail;
     shell = fork();
     if (!shell)
         run_shell(slave);
     return close(slave) || shell < 0 ? -1 : 0;
+fail:
+    (void)close(slave);
+    return -1;
 }
 
 void terminal_stop(void)

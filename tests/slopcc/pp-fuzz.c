@@ -621,6 +621,35 @@ static void check_interface(void)
 
     if (r == NULL)
         return;
+    /* Unsupported pragmas are rejected before the writer. Feed it the common
+     * #pragma/_Pragma token directly, then read the output as source. */
+    if (pp_init(&pp, PP_DEFAULT_MEMORY, stderr) == 0) {
+        struct tok pragma = { .kind = TK_PRAGMA, .text = "foo \\", .len = 5, .line = 1 };
+        struct cc_buf out = { NULL, 0, 0 };
+        static const char want[] = "#pragma foo \\/**/\nint x;\n";
+
+        pp.main.pending = &pragma;
+        if (pp_push_buffer(&pp, "x", "", "\nint x;\n", 8, 0) < 0 ||
+            pp_write_text(&pp, &out, 0) != 0 || out.len != sizeof want - 1 ||
+            memcmp(out.data, want, out.len) != 0 ||
+            pp_push_buffer(&pp, "again", "", out.data, out.len, 0) < 0) {
+            fail("pragma splices the next declaration", -1);
+        } else {
+            struct cc_buf rest = { NULL, 0, 0 };
+            pp.files[0].directive = 1;
+            (void)read_line(&pp, &pp.files[0]);
+            pp.files[0].directive = 0;
+            if (pp_write_text(&pp, &rest, 0) != 0 || rest.len != 7 ||
+                memcmp(rest.data, "int x;\n", 7) != 0) {
+                (void)printf("second pass %zu bytes: %.*s\n", rest.len, (int)rest.len,
+                             rest.len ? rest.data : "");
+                fail("declaration lost on second pass", -1);
+            }
+        }
+        pp_release(&pp);
+    } else {
+        fail("pragma writer setup", -1);
+    }
     /* The input-nesting limit of the three push functions gives a diagnostic. */
     for (way = 0; way < 3; way++) {
         int rc = 0;

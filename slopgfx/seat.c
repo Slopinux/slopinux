@@ -349,9 +349,10 @@ static int view_image(int parent, int keyboard, struct gfx_surface *s,
     struct viewer v;
     if (viewer_init(&v, s, image) || viewer_draw(&v))
         return 1;
-    (void)printf("slopgfx: viewer ready %ux%u\n", image->width, image->height);
+    (void)printf("slopgfx: viewer ready %ux%u renderer=%d\n",
+                 image->width, image->height, getpid());
     (void)fflush(stdout);
-    int dropped = 0;
+    enum viewer_action action = VIEW_IGNORE;
     for (;;) {
         struct pollfd fds[] = {{parent, POLLIN, 0}, {keyboard, POLLIN, 0}};
         if (poll(fds, 2, -1) < 0) {
@@ -370,18 +371,13 @@ static int view_image(int parent, int keyboard, struct gfx_surface *s,
         int redraw = 0;
         for (size_t i = 0; i < (size_t)n / sizeof batch[0]; i++) {
             struct event e = batch[i];
-            if (!e.type && (!e.code || e.code == 3))
-                dropped = e.code == 3;
-            if (dropped || e.type != 1 || (e.value != 1 && e.value != 2))
-                continue;
-            if (e.value == 2 && e.code != 103 && e.code != 105 &&
-                e.code != 106 && e.code != 108)
-                continue;
-            if (e.code == 1 || e.code == 16) /* Escape or Q */
+            action = viewer_event(action, e.type, e.code, e.value);
+            if (action == VIEW_EXIT)
                 return 0;
-            if (e.code == 60)
+            if (action == VIEW_SWITCH)
                 return SWITCH;
-            redraw |= viewer_key(&v, e.code);
+            if (action == VIEW_KEY)
+                redraw |= viewer_key(&v, e.code);
         }
         if (redraw && viewer_draw(&v))
             return 1;

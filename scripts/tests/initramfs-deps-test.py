@@ -8,6 +8,9 @@ binary first and fails in a fresh tree. This test runs `make -n` for each image
 against an empty build directory and requires the dry run to link every binary
 the script will copy. A dry run builds nothing.
 
+scripts/make-spam-build-initramfs.py makes two images, chosen by its argument; any other
+argument must be refused before anything is written (Stage 8 #14n).
+
 Usage: initramfs-deps-test.py MAKE
 """
 
@@ -20,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "make-slopinit-initramfs.sh"
+SPAM_BUILD_SCRIPT = ROOT / "scripts" / "make-spam-build-initramfs.py"
 
 # Images packed by make-slopinit-initramfs.sh from $(BIN). The UBSan images use
 # $(UBSAN_BIN), whose stamp links every binary, and are not covered here.
@@ -91,6 +95,20 @@ def main():
             else:
                 print(f"initramfs-deps-test: PASS: {name} builds all "
                       f"{len(wanted)} packed binaries")
+        for args in (["no-such-image"], ["slopcc-package", "more"]):
+            result = subprocess.run(
+                [sys.executable, str(SPAM_BUILD_SCRIPT), *args], capture_output=True,
+                text=True, env={**os.environ, "BUILD": str(probe)})
+            checks += 1
+            if (result.returncode == 0 or args[-1] not in result.stderr
+                    or "usage:" not in result.stderr or probe.exists()):
+                failures += 1
+                print(f"initramfs-deps-test: FAIL: {SPAM_BUILD_SCRIPT.name} "
+                      f"{' '.join(args)} is not refused (exit {result.returncode})\n"
+                      f"{result.stderr.strip()}")
+            else:
+                print(f"initramfs-deps-test: PASS: {SPAM_BUILD_SCRIPT.name} refuses "
+                      f"'{' '.join(args)}'")
     finally:
         # A dry run should create nothing, but never leave the probe behind.
         if probe.exists():

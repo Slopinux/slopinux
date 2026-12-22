@@ -1,0 +1,28 @@
+section .text PROGBITS AX align=1 entsize=0 size=44
+  0000: 64 8b 04 25 00 00 00 00 64 8b 04 25 00 00 00 00
+  0010: 48 8d 05 00 00 00 00 48 8d 05 00 00 00 00 48 8d
+  0020: 05 00 00 00 00 48 8d 05 00 00 00 00
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .tdata PROGBITS AWT align=1 entsize=0 size=8
+  0000: 01 00 00 00 02 00 00 00
+section .rodata.cst8 PROGBITS AM align=1 entsize=8 size=16
+  0000: 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: x LOCAL TLS .tdata value=0x0 size=0
+symbol 2: m LOCAL NOTYPE .rodata.cst8 value=0x0 size=0
+symbol 3: .Lm LOCAL NOTYPE .rodata.cst8 value=0x0 size=0
+symbol 4: .Leq LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+symbol 5: .Ln LOCAL NOTYPE .rodata.cst8 value=0x8 size=0
+symbol 6: .Lq LOCAL TLS .tdata value=0x0 size=0
+symbol 7: _GLOBAL_OFFSET_TABLE_ GLOBAL NOTYPE UNDEF value=0x0 size=0
+first global: 7
+.rela.text 0x4 R_X86_64_TPOFF32 .Lq+0
+.rela.text 0xc R_X86_64_TPOFF32 x+0
+.rela.text 0x13 R_X86_64_PC32 .Ln-4
+.rela.text 0x1a R_X86_64_PC32 .Leq-4
+.rela.text 0x21 R_X86_64_PC32 .Lm-4
+.rela.text 0x28 R_X86_64_PC32 m-4

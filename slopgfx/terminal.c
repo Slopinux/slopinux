@@ -16,6 +16,8 @@ static void clear(struct terminal *t, unsigned y, unsigned begin, unsigned end)
     if (end == t->cols) {
         t->live[y].wrapped = 0;
         t->live[y].used = t->bg ? end : min(begin, t->live[y].used);
+    } else if (t->bg && t->live[y].used < end) {
+        t->live[y].used = end;
     }
     for (unsigned i = begin; i < end; i++)
         t->grid[y][i] = (struct cell){' ', 7, t->bg};
@@ -299,8 +301,11 @@ void term_feed(struct terminal *t, const unsigned char *data, size_t size)
                     t->mode = SKIP;
             }
         } else if (c == '\r') t->x = 0;
-        else if (c == '\n') { t->x = min(t->x,t->cols-1); down(t); }
-        else if (c == '\b') t->x -= t->x != 0;
+        else if (c == '\n') {
+            t->live[t->y].wrapped = 0;
+            t->x = min(t->x,t->cols-1);
+            down(t);
+        } else if (c == '\b') t->x -= t->x != 0;
         else if (c == '\t') t->x = min(t->cols-1, (t->x/8+1)*8);
         else if (c >= 0xc2 && c <= 0xf4) {
             t->remaining = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;

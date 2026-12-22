@@ -1,0 +1,17 @@
+/* A trapv operation whose result nobody reads still traps: dead-code elimination keeps
+ * it (14k: a trap that happens without optimisation happens with it). */
+//! flags: -fsanitize=undefined -fsanitize-trap=all
+//! status: -4
+//! ir ovf -O1 has add\.trapv
+//! ir ovf -O1 --opt-passes=dce has add\.trapv
+void ovf(int b)
+{
+    int a = 2147483647;
+    a + b;
+}
+
+int main(void)
+{
+    ovf(1);
+    return 0;
+}

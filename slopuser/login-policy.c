@@ -72,7 +72,8 @@ static const char *unsafe_database(const char *path, int error)
  * be read. Every failure does the same dummy PBKDF2 work or a real verification, and
  * the caller prints the same message after the same delay. */
 static int authenticate(const char *user, const char *password,
-                        struct passwd *account, const char **reason)
+                        struct passwd *account, const char **reason,
+                        int *change_required)
 {
     struct passwd *pw;
     struct spwd *sp;
@@ -140,19 +141,27 @@ static int authenticate(const char *user, const char *password,
     /* Checked only after a correct password, so the expiry state of an account is
      * not revealed to someone who does not know its password; the console sees the
      * same "Login incorrect" either way. */
-    *reason = auth_account_disabled(sp);
+    int change;
+
+    *reason = auth_aging(sp, &change);
     if (*reason != NULL)
         return 0;
+    if (change && change_required == NULL) {
+        *reason = "password change required";
+        return 0;
+    }
+    if (change_required != NULL)
+        *change_required = change;
     *account = *pw;
     return 1;
 }
 
 int login_verify(const char *user, char password[static AUTH_PASSWORD_MAX+1],
-                 struct passwd *account)
+                 struct passwd *account, int *change_required)
 {
     const char *reason = "cannot enable trusted database reads";
     int ok = slop_userdb_require_trusted(0) == 0 &&
-             authenticate(user, password, account, &reason) == 1;
+             authenticate(user, password, account, &reason, change_required) == 1;
     slop_wipe(password, AUTH_PASSWORD_MAX+1);
     if (!ok)
         (void)auth_journal_failure(valid_name(user) ? user : "(invalid)", reason);

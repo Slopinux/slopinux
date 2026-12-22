@@ -326,6 +326,39 @@ fail:
     return -1;
 }
 
+/* Add six retained copies below the front window for the timed drag.
+ * The caller owns the returned block until the scene is discarded. */
+void *desktop_bench_layers(struct desktop *d)
+{
+    struct scene scene = d->scene;
+    if (scene.count != 3)
+        return NULL;
+    struct window top = scene.stack[2];
+    size_t bytes = (size_t)top.image.width * top.image.height * sizeof(uint32_t);
+    unsigned char *storage = malloc(6*bytes);
+    if (!storage)
+        return NULL;
+    if (scene_remove(&scene, top.id))
+        goto fail;
+    for (int i = 0; i < 6; i++) {
+        struct window layer = top;
+        layer.id = WINDOWS+2+i;
+        layer.x -= 36*(6-i);
+        layer.y -= 24*(6-i);
+        layer.image.pixels = memcpy(storage + i*bytes, top.image.pixels, bytes);
+        layer.image.capacity = bytes / sizeof(uint32_t);
+        if (scene_put(&scene, layer))
+            goto fail;
+    }
+    if (scene_put(&scene, top))
+        goto fail;
+    d->scene = scene;
+    return storage;
+fail:
+    free(storage);
+    return NULL;
+}
+
 void desktop_destroy(struct desktop *d)
 {
     for (unsigned i = 1; i <= WINDOWS; i++) {

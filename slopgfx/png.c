@@ -45,8 +45,7 @@ static int parse(struct png *p, unsigned char *data, size_t length)
         for (unsigned i = 0; i < 4; i++)
             if ((tag[i]|32) < 'a' || (tag[i]|32) > 'z')
                 return -1;
-        if (tag[2]&32)
-            return -1;
+        /* PNG 3: a lowercase third letter follows unknown chunk rules. */
         at += n+12;
         if (!p->w) {
             if (memcmp(tag, "IHDR", 4) || n != 13 || body[8] != 8 ||
@@ -86,11 +85,9 @@ static int parse(struct png *p, unsigned char *data, size_t length)
             } else {
                 if (n != 2*p->channels)
                     return -1;
-                for (unsigned i = 0; i < p->channels; i++) {
-                    if (body[2*i])
-                        return -1;
+                /* Only the low byte is significant for 8-bit samples. */
+                for (unsigned i = 0; i < p->channels; i++)
                     p->key[i] = body[2*i+1];
-                }
             }
         } else {
             if (!(tag[0]&32))
