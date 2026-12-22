@@ -1319,8 +1319,8 @@ errors. Every document has:
   uninstalled binary `spam info NAME` reports a matching recipe path and
   size; `--json` includes the signed entry as `recipe`. Matching requires
   the same repository, name, exact version text and compatible architecture.
-  For recipe-only names, `install` and `info` report `unsupported`: no matching
-  binary is available and installation from source is not implemented yet.
+  For recipe-only names, `install`, `info`, `fetch-recipe` and building by name
+  report `unsupported`: a recipe is used only together with its binary.
   The publisher supports paired recipes (see `repo publish` below). When
   resuming a pending release, `repo sign` preserves existing recipe references
   unless their matching binaries are withdrawn.
