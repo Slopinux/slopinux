@@ -43,7 +43,8 @@ file; the rules and the index of all decisions are in
 - **Review #359 (2026-12-22):** The seat routes Ctrl+C to the focused
   window. Copy reads its selection without sending clipboard data, so it
   can finish after focus moves. On close, retain input through the last
-  copy under the existing deadline. Keep queues independent so a stalled
+  copy or cut under the existing deadline. Cut still requires focus at
+  dispatch. Keep queues independent so a stalled
   source cannot block paste in another window.
 
 ## D-210 — Single-line text fields and atomic script snapshots
