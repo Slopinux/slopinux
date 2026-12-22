@@ -2217,6 +2217,8 @@ awaiting the owners); `--time-limit` still covers the script only. B9 and B10: i
 temporary file a killed build leaves stays, and no command reports it. B10's
 "#12's `clean` should remove both kinds" is listed with its alternatives, not decided,
 so it is not built. Host case `management()` in `spam-build-test.py`.
+**Superseded for cached files by D-138 question 6:** cleanup now includes
+cached packages and interrupted cache writes. Work directories remain.
 
 ## D-114 — SPAM repository commands and install by name from signed local repositories
 
@@ -4724,8 +4726,8 @@ raised, its exit status and its class are unchanged. Host case
   stack (#124 and the PRs based on it, D-114) adds `STATE/cache/<SHA-256>.slpkg`
   and names `spam cache clean` as #12's; the command belongs after that merges.
   **Since:** built by #12 part 7 (D-138), together with this part on the combined
-  branch `stage8-12-management` (2026-12-12); its build-cache part is unfinished
-  (D-138).
+  branch `stage8-12-management` (2026-12-12); private build caches were added
+  to cleanup in #438 (D-138 question 6).
 - **Limits:**
   - `clean` lists `generations/` with the shared directory reader, which reads at
     most 32,768 entries (`Fd::children`, unchanged). Above that, earlier states and
@@ -6160,8 +6162,8 @@ raised, its exit status and its class are unchanged. Host case
   and build caches only is the owners' (answer 5 of 2026-12-06, relayed by the project
   member who forwards the owners' decisions). Everything else in this entry is **the
   agent's choice, awaiting the owners**, each taken as the most conservative reading
-  (refuse more, remove less, add no new concept). **Removing build caches is
-  unfinished** (below).
+  (refuse more, remove less, add no new concept). **Exception:** the owners
+  accepted the build-cache directory lock in #438 (question 6 below).
 - **Problem:** an install keeps every archive it fetched in `STATE/cache/` (D-114) and
   nothing removes them; the cache only grows.
 - **What a scope caches on this base** (found in the code): only `STATE/cache/`, with
@@ -6252,7 +6254,7 @@ raised, its exit status and its class are unchanged. Host case
   rename before removing it (a state is a tree) while `cache clean` removes single
   files with one `unlinkat` each; `clean` keeps a number of states (3 before the
   current), `cache clean` keeps nothing.
-- **Build caches: unfinished.** When this was written this base had no build cache;
+- **Historical proposal, superseded by question 6 below.** When this was written this base had no build cache;
   Stage 8 #11 part 3 (`stage8-11c-build`, then unmerged, being written by another
   agent) added one, now merged (`stage8-11-12-spam`, see "Combined with item 11"
   below): `STATE/build-cache/KEY.slpkg` and the `STATE/build/` work area exist, and
@@ -6296,10 +6298,8 @@ raised, its exit status and its class are unchanged. Host case
   `.lock`; corrected. (5) The refused preview of the system scope is listed above
   with its alternative, and the 32,768-entry refusal now says which directory, the
   limit, that nothing was removed and what to do (the shared reader is unchanged).
-- **Combined with item 11 (`stage8-11-12-spam`, 2026-12-12):** the build cache
-  (`STATE/build-cache/`) and the build area (`STATE/build/`) now exist; `cache
-  clean` still leaves them (question 6 below, the lock, is open, so removing build
-  caches stays unfinished) and removes the build dependencies' archives in
+- **Combined with item 11 (`stage8-11-12-spam`, 2026-12-12; superseded by #438):**
+  `cache clean` originally left both the build cache and work area and removed the build dependencies' archives in
   `STATE/cache/` like any cached archive. Host case `management()` in
   `spam-build-test.py`.
 - **Questions for the owners:** (1) May an ordinary user preview the system scope's
@@ -6310,14 +6310,16 @@ raised, its exit status and its class are unchanged. Host case
   only lower case? (4) What should happen to a cache above 32,768 entries, which
   neither `cache clean` nor `spam check` can read today? (5) Should `cache clean`
   offer to keep the archives of installed packages, since the cache may hold the
-  only copy of an archive that a repository no longer serves? (6) For build caches:
-  the scope lock for a whole build, or the separate build lock proposed above?
+  only copy of an archive that a repository no longer serves?
 
-- **Question 6 implementation for review (2026-12-21):** take a separate
-  nonblocking directory flock for cache reads and publication, released before
-  running a script or installing. Cleaning holds the scope lock first, then
-  this lock through inspection, deletion and sync. Dry runs take neither.
-  Do not mix older unlocked writers with cleanup. Preserve the work area.
+- **Question 6 decided by the owner (2026-12-21, #438):** use an exclusive
+  `flock` on `STATE/build-cache/` itself. Builds wait at lookup and publication
+  so contention cannot discard a finished package. Release before running a
+  script or installing. Cleaning takes the scope lock first, then tries the
+  directory lock without waiting (`busy` before any deletion), holding both
+  through deletion and sync. Dry runs take neither. Remove private cached
+  packages and interrupted cache writes; preserve `STATE/build/`. Upgrade
+  older unlocked writers before using cleanup.
 
 ## D-146 — `spam build` and `spam package` accept the `spam key generate` key file
 

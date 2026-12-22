@@ -15,7 +15,7 @@
 //! or a cache directory that is not a directory of the scope's owner and mode,
 //! refuses the whole command (`modified`) and nothing is removed.
 //!
-//! Removal holds the scope lock, which every writer of the cache holds (an
+//! Removal holds the scope lock, which every writer of the download cache holds (an
 //! install from its planning to its commit), so no running operation writes the
 //! cache meanwhile; a lock-free reader (a dry-run install) that already opened
 //! a file keeps reading it, and one that finds it gone reads the repository's
@@ -119,7 +119,7 @@ pub struct Cleaning {
     /// Common base for the summary; plan entries are always state-relative.
     pub path: String,
     pub entries: Vec<Entry>,
-    dirs: Vec<(&'static str, Fd)>,
+    dirs: Vec<(&'static str, String, Fd)>,
     lock: Option<Fd>,
 }
 
@@ -158,14 +158,21 @@ pub fn prepare(target: &Target, dry: bool, hook: Hook) -> Result<Cleaning> {
 
 /// Lock only for reads, publication or cleanup. Never hold this over a script.
 pub(crate) fn lock_build(dir: &Fd) -> Result<()> {
-    // SAFETY: live directory descriptor, LOCK_EX | LOCK_NB.
-    if unsafe { ffi::flock(dir.0, 6) } != 0 {
-        return Err(match ffi::errno() {
-            ffi::EAGAIN => Error::Busy,
-            n => Error::Io(n),
-        });
+    lock_directory(dir, 2) // LOCK_EX: wait even if the script already finished.
+}
+
+fn lock_directory(dir: &Fd, operation: i32) -> Result<()> {
+    loop {
+        // SAFETY: live directory descriptor, exclusive flock with optional LOCK_NB.
+        if unsafe { ffi::flock(dir.0, operation) } == 0 {
+            return Ok(());
+        }
+        match ffi::errno() {
+            ffi::EINTR => continue,
+            ffi::EAGAIN => return Err(Error::Busy),
+            n => return Err(Error::Io(n)),
+        }
     }
-    Ok(())
 }
 
 fn inspect(cleaning: &mut Cleaning, root: &Fd, directory: &'static str, policy: Policy, dry: bool, hook: Hook) -> Result<()> {
@@ -173,7 +180,7 @@ fn inspect(cleaning: &mut Cleaning, root: &Fd, directory: &'static str, policy: 
     let path = format!("{}/{}", cleaning.path, directory);
     let Some(dir) = open_dir(root, directory, &path, policy)? else { return Ok(()) };
     if build && !dry {
-        lock_build(&dir)?;
+        lock_directory(&dir, 6)?; // LOCK_EX | LOCK_NB: cleanup reports busy.
     }
     let names = match dir.children(&path) {
         Ok(names) => names,
@@ -216,7 +223,7 @@ fn inspect(cleaning: &mut Cleaning, root: &Fd, directory: &'static str, policy: 
             inode: st.st_ino,
         });
     }
-    cleaning.dirs.push((directory, dir));
+    cleaning.dirs.push((directory, path, dir));
     Ok(())
 }
 
@@ -277,18 +284,18 @@ impl Cleaning {
         }
         hook("checked")?;
         for e in &self.entries {
-            let (_, dir) = self.dirs.iter().find(|(d, _)| *d == e.directory).ok_or(Error::Invalid("cache directory"))?;
+            let (_, path, dir) = self.dirs.iter().find(|(d, _, _)| *d == e.directory).ok_or(Error::Invalid("cache directory"))?;
             let st = fs::lstat(dir, &e.name)?;
             if st.st_dev != e.device || st.st_ino != e.inode {
                 return Err(Error::Dirty(format!(
                     "{}/{} changed while spam cache clean held the scope lock; it was left alone",
-                    self.path, e.name
+                    path, e.name
                 )));
             }
             dir.unlink(&e.name)?;
             hook("cache-file-removed")?;
         }
-        for (_, dir) in &self.dirs {
+        for (_, _, dir) in &self.dirs {
             dir.sync()?;
         }
         hook("cache-synced")
