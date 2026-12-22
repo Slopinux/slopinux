@@ -2,7 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
-**Terminal review #349 (2026-12-22).** Enable `IUTF8` before forking the
+**Terminal integration #349 (2026-12-22).** Merged #348 through `105f7483`.
+Both graphics host builds passed 220 checks each and `decisions-check` passed.
+Full validation of this merge is left to CI. The earlier local run on
+`f30314f7` logged `/bin/sh: Argument list too long` in `slopcc-libc-repro`
+before the server restart interrupted the run.
+
+**Terminal review #349 (2026-12-22, before integration).** Enable `IUTF8` before forking the
 shell. In KVM, Backspace after `ł` previously left byte `0xc5` in the file;
 the same `cat` test now writes exactly `7\n`. Reflow retains coloured partial
 line and display erases and honours a newline replacing an old soft wrap.
