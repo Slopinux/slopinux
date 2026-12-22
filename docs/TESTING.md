@@ -1877,6 +1877,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `scripts/tests/gfx-png.py`: it constructs checksummed chunks, compares
   decoded RGB bytes over blue, tests chunk ordering and DEFLATE rejection
   rules, and compares 500 deterministic Python zlib streams byte for byte.
+  A guard page follows each decoder input. Fixtures include a complete
+  over-limit image, Paeth's upper-left choice, a repeat after the end-of-block
+  code length and a stored block missing its entire payload.
   Each stream must also fail with a destination one byte short, leaving
   the byte beyond the supplied size intact. Other tests cover RGB blit clipping, fit and integer
   zoom (sample centres, one-pixel axes, clipping and padding), the original 5x7 font

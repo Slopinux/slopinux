@@ -48,7 +48,11 @@ def transparency():
     for name, kind, extra, pixels, expected in cases:
         image = header(kind, len(expected)//3) + extra + idat(b"\0"+pixels)
         check(name, signature + image + end, expected)
-    return len(cases)
+    # At (1,1) the predictor is 6+14-10 = 10, exactly the upper-left pixel.
+    image = header(width=2, height=2) + idat(bytes([0, 10, 14, 4, 252, 67]))
+    check("Paeth upper left", signature + image + end,
+          b"".join(bytes([v])*3 for v in (10, 14, 6, 77)))
+    return len(cases)+1
 
 
 def invalid_png():
@@ -73,6 +77,8 @@ def invalid_png():
         "zero width": header(width=0) + idat(b"\0"),
         "zero height": header(height=0) + idat(b""),
         "pixel limit": header(width=4097, height=4096) + pixel,
+        "pixel limit with complete rows": header(width=4097, height=4096) +
+                                          idat(bytes(4098)*4096),
         "reserved color type": header(1) + pixel,
         "unknown color type": header(7) + pixel,
         "nonletter low": gray + chunk(b"a@CD") + pixel,
@@ -164,6 +170,7 @@ def invalid_streams():
         "too many blocks": (wrap(stored*65536 + empty, b""), 0),
         "stored complement": (wrap(b"\1\0\0\0\0", b""), 0),
         "stored data truncated": (wrap(b"\1\1\0\xfe\xff", b"A"), 1),
+        "missing stored data": (wrap(b"\1\xff\xff\0\0", b""), 65535),
         "stored output": (wrap(b"\1\1\0\xfe\xffA", b"A"), 0),
         "literal output": (fixed(literal, b"A"), 0),
         "match output": (fixed(literal+match+"00000", b"AAAA"), 3),
@@ -179,6 +186,7 @@ def invalid_streams():
         "incomplete meta": (dynamic("", "010"*2+"000"*16), 0),
         "repeat without prior length": (dynamic("1000"), 0),
         "repeat beyond alphabet": (dynamic(zeros+"1000"), 0),
+        "repeat beyond alphabet after EOB": (dynamic(zeros+"01"+"1000"+"0"), 0),
         "missing EOB": (dynamic(zeros+"00000"), 0),
         "incomplete literal tree": (dynamic(zeros+"100000", meta_two), 0),
         "incomplete distance tree": (dynamic(zeros+"01100", meta_two), 0),
