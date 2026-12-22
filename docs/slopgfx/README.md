@@ -131,10 +131,12 @@ exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
 Left Alt-Tab changes windows. In Counter, **Tab** and **Shift+Tab** move
-the white outline between enabled buttons. **Space** or **Enter** presses
+the outline between enabled buttons. It uses the button's text colour:
+dark on **+ Increment**, white on the other buttons. **Space** or **Enter** presses
 the outlined button, defaulting to **+ Increment** when no outline is
 visible. Clicking in the client clears the outline. **Pause** disables
-increment until **Resume**. **Polski**
+increment until **Resume**. If **+ Increment** was selected, pausing
+clears its selection and resuming leaves it unselected. **Polski**
 and **English** switch the labels without changing the count or pause
 state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
 through six colours; the preview shows the selected RGB hex code.
@@ -281,6 +283,8 @@ slopui get fields/main/second
 `set` supports the same optional generation and timeout as `press`.
 It places the caret at the end of the replaced line without changing the
 active field. `--observe` permits reads of both lines and denies writes.
+Using `get` with a Counter ID on Text Fields or a field ID on Counter
+prints `slopui: denied` on stderr and exits with status 1.
 
 ## Script a Counter
 
@@ -431,7 +435,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (271 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (280 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

@@ -188,7 +188,7 @@ int peer_resizing(const struct peer *p)
 
 static int enqueue(struct peer *p, struct message m)
 {
-    if (p->close_by || (peer_resizing(p) && m.op != TERM_KEY))
+    if (p->close_by || (peer_resizing(p) && m.op != TERM_KEY && m.op != FIELD_KEY))
         return 0;
     if (p->queued == sizeof p->queue / sizeof p->queue[0])
         return -1;

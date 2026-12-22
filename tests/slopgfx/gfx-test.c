@@ -1125,7 +1125,29 @@ static void test_resize(void)
           desktop_commit(&d, 1, pixels, 400, 407) < 0,
           "slot and work area bounds checked independently");
     check(!peer_resize(&p, CLIENT_W, CLIENT_H) && !peer_press(&p, 400, 200) &&
-          !p.queued, "press on old image during shrink cannot disconnect or retarget");
+          !p.queued && !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE,
+          "press on old image during shrink cannot disconnect or retarget");
+    /* A field client shrinking from the same size receives keyboard input
+     * in order, even though pointer coordinates belong to the old frame. */
+    struct peer field = {.fd = pair[0], .pixels = {initial,pixels}, .fields = 1,
+                         .serial = 1, .front_serial = 1, .writable = 1,
+                         .width = 420, .height = 220};
+    struct field_text empty = {0};
+    check(!peer_resize(&field, CLIENT_W, CLIENT_H) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
+          !peer_key(&field, 30, 0) && !peer_press(&field, 32, 44) &&
+          !peer_key(&field, 47, LEFT_CTRL) && field.queued == 2 &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,2,1,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
+          m.serial == 3 && m.x == 30 && !m.y &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,3,0,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
+          m.serial == 4 && m.x == 47 && m.y == LEFT_CTRL && !field.queued,
+          "resize preserves field typing and Ctrl+V in order but drops PRESS");
     desktop_destroy(&d);
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }
@@ -1472,6 +1494,23 @@ static void test_fields(void)
           "Shift+Home selects both cells and typing replaces them");
     for (unsigned i = 1; i < TEXT_LIMIT; i++)
         edit(&f, 48, 0);
+    static uint32_t pixels[CLIENT_H][CLIENT_W];
+    struct gfx_surface surface = {(unsigned char *)pixels, CLIENT_W, CLIENT_H,
+                                  sizeof pixels[0], 32, {16,8},{8,8},{0,8}};
+    /* 356 px leaves 25 cells including the caret, starting at x=24. */
+    edit(&f, 102, 0);
+    edit(&f, 107, 0);
+    fields_draw(&f, &surface);
+    check(f.cursor[1] == 64 && f.start[1] == 40 && pixels[102][312] == 0x41e0b0,
+          "End scrolls the full line to expose the caret in the last cell");
+    fields_event(&f, (struct message){PRESS,1,60,106});
+    check(f.cursor[1] == 43 && f.anchor[1] == 43,
+          "click three cells into the scrolled line includes the hidden prefix");
+    edit(&f, 102, 0);
+    fields_draw(&f, &surface);
+    check(!f.cursor[1] && !f.start[1] && pixels[102][24] == 0x41e0b0,
+          "Home restores the first cell and caret");
+    edit(&f, 107, 0);
     edit(&f, 105, LEFT_SHIFT);
     edit(&f, 47, LEFT_CTRL);
     check(f.cursor[1] == TEXT_LIMIT-1 && f.anchor[1] == TEXT_LIMIT &&
@@ -1533,6 +1572,31 @@ static void test_fields(void)
           m.op == FIELD_PASTE && !memcmp(result.line[0], d.clipboard, sizeof d.clipboard) &&
           !result.line[1][0], "focused paste receives only the desktop clipboard");
     check(!close(pair[0]) && !close(pair[1]), "close field sockets");
+}
+
+static int denied_get(struct automation *ui, int fd, char *id)
+{
+    int errors[2];
+    if (pipe(errors))
+        return 0;
+    pid_t child = fork();
+    if (!child) {
+        char *args[] = {"slopui", "get", id, NULL};
+        if (dup2(errors[1], 2) < 0 || dup2(fd, UI_FD) < 0)
+            _exit(2);
+        _exit(slopui_main(3, args));
+    }
+    struct pollfd request = {ui->fd, POLLIN, 0};
+    int status;
+    int ok = !close(errors[1]) && child > 0 && poll(&request, 1, 1500) == 1 &&
+             ui_step(ui, POLLIN, 300) > 0;
+    static const char expected[] = "slopui: denied\n";
+    char output[sizeof expected];
+    ok = child > 0 && waitpid(child, &status, 0) == child && ok &&
+         WIFEXITED(status) && WEXITSTATUS(status) == 1 &&
+         read(errors[0], output, sizeof output) == sizeof expected-1 &&
+         !memcmp(output, expected, sizeof expected-1);
+    return !close(errors[0]) && ok;
 }
 
 static void test_grants(void)
@@ -1626,6 +1690,16 @@ static void test_grants(void)
     check(ui_step(&ui, 0, 290) > 0 && !channel_read(user[1], &m, MSG_DONTWAIT) &&
           m.op == UI_DONE && m.y == (COUNTER_PL|COUNTER_PAUSED|3),
           "only the expected toggle snapshot acknowledges the click");
+    check(denied_get(&ui, user[1], "fields/main/first"), "Counter denies field get on stderr");
+    p = (struct peer){.fd = client[0], .fields = 1, .front_serial = 8, .serial = 8};
+    check(denied_get(&ui, user[1], "counter/main/value"), "Fields denies counter get on stderr");
+    struct field_text desired = {.line = {{'x'}}};
+    struct pollfd pending = {client[1], POLLIN, 0};
+    check(!channel_write(user[1], (struct message){UI_SET_FIRST,24,7,100}, &desired) &&
+          ui_step(&ui, POLLIN, 310) > 0 &&
+          !channel_read(user[1], &m, MSG_DONTWAIT) && m.op == UI_STALE &&
+          m.serial == 24 && m.x == 8 && !p.waiting && !poll(&pending, 1, 0),
+          "stale field SET reports current generation without dispatch");
     struct pollfd read_end = {grant[0], POLLIN, 0};
     check(!poll(&read_end, 1, 0) && ui_step(&ui, 0, 900) < 0 &&
           poll(&read_end, 1, 0) == 1 && (read_end.revents & POLLHUP) &&
@@ -1677,6 +1751,18 @@ static void test_apps(void)
           pixels[(pause.y+2)*CLIENT_W+pause.x+2] == pause.background &&
           pixels[(pause.y+pause.height-1)*CLIENT_W+pause.x+pause.width-1] == 0xffffff,
           "keyboard focus ring stays inside button bounds");
+    for (unsigned count = 0; count < 2; count++) {
+        struct ui_button inc = counter_button(INCREMENT, count, CLIENT_W);
+        ui_draw_button(&s, &inc);
+        ui_focus_ring(&s, &inc);
+        unsigned left = (inc.y+inc.height/2)*CLIENT_W+inc.x;
+        const uint32_t dark = 0x0b162b;
+        check(pixels[left] == dark && pixels[left+1] == dark &&
+              pixels[left+2] == inc.background && pixels[left+inc.width-1] == dark &&
+              pixels[inc.y*CLIENT_W+inc.x+4] == dark &&
+              pixels[(inc.y+inc.height-1)*CLIENT_W+inc.x+4] == dark,
+              count ? "dark Increment focus ring on green" : "dark Increment focus ring on blue");
+    }
     check(!strcmp(pause.id, resume.id) && strcmp(pause.label, resume.label) &&
           ui_hit(&pause, pause.x, pause.y) && !ui_hit(&pause, pause.x+pause.width, pause.y) &&
           !ui_hit(&disabled, disabled.x, disabled.y),

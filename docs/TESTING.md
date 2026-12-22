@@ -1334,6 +1334,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   libc filesystem suite checks that sealed buffers resist both changes of size.
   WM1–WM3 exercise hidden resize commits, restoration, taskbar clicks at
   640 pixels with a script grant, window limits, menu input and slot reuse.
+  Text Fields checks cover ordered keys and discarded clicks during resize,
+  End/Home caret pixels and mouse placement on a scrolled 64-cell line at
+  356 pixels, stale SET rejection before dispatch and stderr from `slopui get`
+  for controls belonging to the other app.
   Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
   soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
   Font checks distinguish each visible Latin-1 cell from the fallback and
@@ -1393,7 +1397,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   source and paste into the remaining window. Host checks include invalid
   selection ranges and a paste that loses focus before dispatch.
   Check Counter focus borders and disabled-button skipping using Tab,
-  Space, Shift+Tab and Enter. G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
+  Space, Shift+Tab and Enter. Check that clicking Pause clears the Language
+  outline and a scripted pause/resume clears the dark Increment outline.
+  Host tests check all four edges on both Increment backgrounds.
+  G6 runs `/etc/slop/counter.sl` to pause, translate, resume, loop over
   clicks and read the committed label and value. Verify read-only denial
   for pause and increment. Run `slopui` against the partially covered counter and
   checks the focused sibling's marker and value before closing it. Test
