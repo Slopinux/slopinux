@@ -1151,7 +1151,8 @@ static void test_resize(void)
     check(!peer_resize(&field, CLIENT_W, CLIENT_H) &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
           !peer_key(&field, 30, 0) && !peer_press(&field, 32, 44) &&
-          !peer_key(&field, 47, LEFT_CTRL) && field.queued == 2 &&
+          !peer_activate(&field) && !peer_key(&field, 48, 0) &&
+          !peer_key(&field, 47, LEFT_CTRL) && field.queued == 4 &&
           !channel_write(pair[1], (struct message){FIELD_COMMIT,2,1,0}, &empty) &&
           !peer_dispatch(&field, &d, 1) &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
@@ -1160,9 +1161,18 @@ static void test_resize(void)
           !channel_write(pair[1], (struct message){FIELD_COMMIT,3,0,0}, &empty) &&
           !peer_dispatch(&field, &d, 1) &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == ACTIVATE && m.serial == 4 &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,4,1,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
-          m.serial == 4 && m.x == 47 && m.y == LEFT_CTRL && !field.queued,
-          "resize preserves field typing and Ctrl+V in order but drops PRESS");
+          m.serial == 5 && m.x == 48 && !m.y &&
+          !channel_write(pair[1], (struct message){FIELD_COMMIT,5,0,0}, &empty) &&
+          !peer_dispatch(&field, &d, 1) &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
+          m.serial == 6 && m.x == 47 && m.y == LEFT_CTRL && !field.queued,
+          "resize preserves a, Enter, b and Ctrl+V in order but drops PRESS");
     desktop_destroy(&d);
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");
 }

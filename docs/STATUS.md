@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#357 Enter during resize (2026-12-22).** Field windows retain `ACTIVATE`
+between typed keys. The a/Enter/b/Ctrl+V regression failed before the fix.
+Normal and UBSan graphics tests passed (284 each), as did `decisions-check`.
+Full checks and QEMU are left to draft CI.
+
 **#357 Text Fields review (2026-12-22, D-210).** Resize preserves queued
 field keys and still drops pointer presses. Cross-app `get` reports denial.
 The resize and both diagnostic regressions failed before the fixes.
