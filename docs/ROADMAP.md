@@ -438,7 +438,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | merged: the build sandbox (D-112), source archives and patches (D-129), recipes with `spam build`/`spam package` and the build cache (D-133), build dependencies from repositories (D-139); not built: `install --build NAME`, `https://` recipe sources, seccomp in the sandbox, cross-compilation (`x86_64` only) |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | merged: history, rollback and clean D-131; `outdated`/`upgrade` D-134; lockfiles and export/import D-135; configuration D-132; `doctor` and `env shell` D-136; completion and metapackages D-137; `cache clean` D-138; `cache clean` does not remove build caches and `clean` keeps build-dependency store objects (agent's choices, D-138 and D-139); named groups postponed (D-137) |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | in progress: part 1, TLS primitives in slopcrypto, done 2026-12-06 (D-094); part 2, P-256 ECDH, ECDSA and RSA verification (D-110, PR #114); part 3, `sloptls/` X.509 parsing, chain validation and host names (D-115, stacked on #114); part 4, `sloptls/` TLS 1.3 record layer, key schedule and handshake against the RFC 8448 traces and `openssl s_server` (D-117, stacked on #123); part 5, `https://` in SPAM's download library (D-119, stacked on #125); part 6 implemented 2026-12-07 (D-120: `https://` repositories in the `spam repo` commands with `--ca FILE` stored per repository; criterion 11's system test `run-test-spam-https` and criterion 9 over HTTPS with results identical to local and `http://`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
-| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser; 14c: semantic analysis; 14d: code generation for integer and pointer code) |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [docs/slopcc/README.md](slopcc/README.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser; 14c: semantic analysis; 14d: code generation for integer and pointer code; 14e: floating point; 14f: the rest of the ABI, builtins and `__asm__`; 14g: assembler; 14h: static linker and archiver; 14i: sloplibc built with slopcc's tools; 14j: every other C component built with slopcc's tools) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -558,20 +558,20 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 
 | # | Sub-item | Acceptance test (summary) | State |
 |---|---|---|---|
-| 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test` (every C17 6.10 rule), `slopcc-diff` (token-identical to `gcc -E` with the build's options), `slopcc-fuzz` (12,000 inputs) | in review (PR #108) |
-| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | in review (stacked on PR #108) |
-| 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | in review (stacked on 14b) |
-| 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | in review (stacked on 14c) |
-| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | in review (stacked on 14d); the libc-test part waits for 14f |
-| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
-| 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | planned |
-| 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | planned |
-| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | planned |
-| 14j | Every other C component and the C test programs built by slopcc's tools | every component suite and the QEMU suites | planned |
-| 14k | Trap-on-undefined-behaviour instrumentation | a case per check; every UBSan suite with slopcc-built UBSan binaries | planned |
-| 14l | Basic optimisation | criterion 12.6 | planned |
-| 14m | Self-hosting | stage 2 = stage 3 byte for byte | planned |
-| 14n | SPAM package | `spam build` recipe with slopcc as build dependency, in QEMU (needs item 11) | planned |
+| 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test` (every C17 6.10 rule), `slopcc-diff` (token-identical to `gcc -E` with the build's options), `slopcc-fuzz` (12,000 inputs) | merged (PR #108) |
+| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | merged (PR #112) |
+| 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | merged (PR #122) |
+| 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | merged (PR #185) |
+| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | merged (PR #188); the libc-test part runs in 14f (`slopcc-libc-math`) |
+| 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | merged (PR #211); both tests pass, and so does 14e's libc-test part in CI (it fails under Rosetta, as GCC's build does) |
+| 14g | Assembler `slopas` (ELF64 objects), sloplibc's `.S` files as they are | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | merged (PR #187) |
+| 14h | Static linker `slopld` and the archiver `sloparc` | ELF audit passes; programs run; ≥ 10,000 inputs | merged (PR #186) |
+| 14i | `libsloplibc.a` built by slopcc's tools | libc-test passes (host, QEMU) | merged (PR #212, D-145): CI on `c71a9d34` passed all three jobs, `libc-test: PASS (slopcc, slopcc-debug)` on the host and the QEMU boots of both slopcc builds among them, with `slopcc-libc-compare` and `slopcc-libc-repro`; the maintainer's review of that head made the check and the comparison stricter; sloplibc's thread library is built and compared since 2026-12-19, and `slopcc -c` runs `slopas` (D-145 choice 2) |
+| 14j | Every other C component and the components' C test programs built by slopcc's tools (GCC alone builds `malloc-debug`, `malloc-test`, `sandbox-probe`, the C parts of the Rust tests and the four tools, D-149 choice 15) | every component suite and the QEMU suites | merged (PR #217, D-149): the QEMU suites in `make run-tests`, the component suites in the CI job `make slopcc-components-test`, without three Slopsh tests with a 1 MiB stack, which 14l runs on its `-O1` build (owners' decisions, 2026-12-19) |
+| 14k | Trap-on-undefined-behaviour instrumentation | a case per check (a missing return value is not one: the owners' decision of 2026-12-19, D-150); every UBSan suite with slopcc-built UBSan binaries | implemented, not accepted: on the slopcc build's UBSan programs slopsh's three small-stack tests are left out (14l runs them at `-O1`); the UBSan host suites run in the CI job of 14j, with time limits measured for this build (in review, branch `stage8-14k-slopcc-ubsan`, PR #218 against `main`; D-150) |
+| 14l | Basic optimisation | criterion 12.6 | done on its branch (in review, `stage8-14l-slopcc-opt`, PR #221, on 14k; D-151): 2.990× fewer instructions on the workload, `.text` 63.9% smaller; both thresholds met; atomic and thread-local objects kept as they are; Slopsh's suites run whole on the `-O1` build in CI (owners' decision, 2026-12-19) |
+| 14m | Self-hosting | stage 2 = stage 3 byte for byte | implemented, not yet accepted (branch `stage8-14m-slopcc-selfhost`, on 14l; D-152): stage 2 = stage 3 byte for byte at `-O0` and `-O1` (317 files each, the four tools, `start.o` and `libsloplibc.a` included; ELF audit passes); stage 2's build of every component equals stage 1's; the stage-2 suites run in the CI jobs `make slopcc-stage2-suites` and `make slopcc-stage2-opt-suites` (owners' decision, 2026-12-19; two jobs: D-152 choice 12) and passed there on `65354e8f` (run 50599417993) |
+| 14n | SPAM package | `spam build` recipe with slopcc as build dependency, in QEMU (needs item 11) | implemented, not yet accepted (branch `stage8-14n-slopcc-package`, on 14m; D-219): in QEMU `spam build` builds `slopcc` from source with the starting package `slopcc-bootstrap` (stage 2), byte-identical to stage 2, and a second recipe builds `slophello` with it, byte-identical to the slopcc build's, installed and run (`make run-test-slopcc-package`, in `make run-tests`); a key holder has still to publish the packages in the live test repository (owners' decision 326.b) |
 
 ## Stage 9 — Networking
 
@@ -879,7 +879,8 @@ are separate milestones.
 6. **Native compiler (R6 opt-in gate passed 2026-12-15, D-169):** built the
    static-Cranelift native `rustc` 1.100.1 with the built-in
    `x86_64-unknown-slopinux` target and the original `rust-port/rust-slopld.rs`
-   static linker from the checked source archive under `build/r6/`; packaged
+    static linker from the checked source archive (outputs under
+    `build/rust-native-toolchain/` since D-227); packaged
    it as the opt-in `rust` SPAM package with compressed target metadata,
    native self-contained objects and a distinct package audit. The clean QEMU
    guest installs and verifies the signed package as an ordinary user, compiles,

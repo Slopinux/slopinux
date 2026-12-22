@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Check that every QEMU target builds the image it boots before it boots it.
+
+A `run-*` rule passes its image to the boot script as INITRAMFS="$(VAR)" or
+IMAGE="$(VAR)" and must list that image (or a target that makes it) as a
+prerequisite. make expands a rule's prerequisites when it reads the rule, so a
+prerequisite whose `:=` variable is defined further down the Makefile is empty:
+the rule then boots whatever image happens to exist, and in a fresh tree the
+boot fails with "initramfs not found" (Stage 8 #14j, D-149). A dry run in a
+tree where the images already exist does not show this.
+
+This test reads make's database once (`make -pq`, which runs no recipe) and
+checks, for every `run-*` rule whose recipe names an image that way:
+1. the variable has a non-empty value;
+2. the image is made by a target reachable from the rule's prerequisites:
+   either the image path itself is a target with a recipe, or a reachable
+   target's recipe names the same variable (the phony `stage6-root-image`
+   style).
+
+The same read of the database also fails on two Makefile defects that a build does
+not stop on: any `warning:` make prints while reading the makefiles (for example
+"overriding recipe for target" when two rules give one target a recipe, as the slopcc
+build's account-tool audit stamps had after a merge, D-149), and an ELF-audit stamp
+(`.audit-*`) listed with a `%` in its name (a pattern rule that `make -pq` shows like a
+target, which slopcc-diff and slopld-diff then try to build, D-145).
+
+It also compares every QEMU suite of the slopcc build with the default build's suite of
+the same name without `-slopcc`: the boot command must be the same, variable by variable,
+but for the image, the names in TWIN_OWN and the deadlines in TWIN_DEADLINES. Otherwise a
+check that only one of them asks for (run-test-slopinit-slopcc had no UNEXPECTED_PATTERN,
+so a failed umount passed there) goes unnoticed. TWIN_DEADLINES gives both suites' values,
+so a deadline of either build that changes alone fails here.
+
+Usage: run-test-images-test.py MAKE
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+IMAGE_RE = re.compile(r'\b(?:INITRAMFS|IMAGE)="\$\(([A-Za-z0-9_]+)\)"')
+PROBE = ".run-test-images-probe"
+# What a slopcc suite and its twin may set differently: the image, the report's label and
+# the interactive target that the console tests boot.
+TWIN_OWN = {"INITRAMFS", "IMAGE", "LABEL", "RUN_TARGET"}
+# The one slopcc suite whose name without -slopcc is no target: libc-test with the debug
+# allocator, which the default build runs on the host only.
+TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
+# A suite of the compiler itself, not of a component built by it: there is no default-build
+# suite it could be compared with (14n, D-219).
+NO_TWIN = {"run-test-slopcc-package"}
+# The two suites of tests/spam/spam-build-selftest.rs, which picks its suite from its
+# fixtures and prints a final banner of its own (#403): target -> (banner, image variable).
+# Each host target must require its own suite's banner and boot its own image.
+SUITE_IMAGES = {
+    "run-test-spam-build": ("spam-build-selftest: PASS (", "SPAM_BUILD_INITRAMFS"),
+    "run-test-slopcc-package": ("slopcc-package-selftest: PASS (",
+                                "SLOPCC_PACKAGE_INITRAMFS"),
+}
+
+
+def suite_deadline(seconds):
+    """A suite's own run or boot deadline; TIMEOUT=N still overrides it."""
+    return f'"$(call qemu_timeout,{seconds})"'
+
+
+def step_deadline(name, seconds):
+    """A suite's own password-step deadline; NAME=N still overrides it."""
+    return f'"$(or $({name}),{seconds})"'
+
+
+# Deadlines of the slopcc build, whose programs are not optimised, that D-081's rule sets
+# apart from the twin's: 4 times the slowest TCG time of each build, rounded up (measured
+# times in docs/slopcc/README.md §17). {suite: {variable: (the twin's text, the suite's)}},
+# None where a rule passes none and the script's default holds.
+MAKE_TIMEOUT = '"$(TIMEOUT)"'  # the Makefile's default, 60 s
+TWIN_DEADLINES = {
+    "run-test-libc-slopcc": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(90))},
+    "run-test-libc-slopcc-debug": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(870))},
+    "run-test-slopinit-slopcc": {"TIMEOUT": (suite_deadline(120), suite_deadline(150))},
+    "run-test-login-slopcc": {
+        "TIMEOUT": (suite_deadline(360), suite_deadline(3480)),
+        "LOGIN_TIMEOUT": (None, step_deadline("LOGIN_TIMEOUT", 360)),
+        "FAILED_LOGIN_TIMEOUT": (None, step_deadline("FAILED_LOGIN_TIMEOUT", 360))},
+    "run-test-libc-ubsan-slopcc": {"TIMEOUT": (MAKE_TIMEOUT, suite_deadline(90))},
+    "run-test-slopinit-ubsan-slopcc": {"TIMEOUT": (suite_deadline(120), suite_deadline(150))},
+    "run-test-login-ubsan-slopcc": {
+        "TIMEOUT": (suite_deadline(660), suite_deadline(3990)),
+        "LOGIN_TIMEOUT": (step_deadline("LOGIN_TIMEOUT", 70), step_deadline("LOGIN_TIMEOUT", 375)),
+        "FAILED_LOGIN_TIMEOUT": (step_deadline("FAILED_LOGIN_TIMEOUT", 70),
+                                 step_deadline("FAILED_LOGIN_TIMEOUT", 375))},
+    "run-test-stage6-system-ubsan-slopcc": {
+        "TIMEOUT": (suite_deadline(270), suite_deadline(2040)),
+        "LOGIN_TIMEOUT": (step_deadline("LOGIN_TIMEOUT", 70), step_deadline("LOGIN_TIMEOUT", 375)),
+        "FAILED_LOGIN_TIMEOUT": (step_deadline("FAILED_LOGIN_TIMEOUT", 70),
+                                 step_deadline("FAILED_LOGIN_TIMEOUT", 375))},
+    "run-test-stage6-system-slopcc": {
+        "TIMEOUT": (suite_deadline(180), suite_deadline(1980)),
+        "LOGIN_TIMEOUT": (None, step_deadline("LOGIN_TIMEOUT", 360)),
+        "FAILED_LOGIN_TIMEOUT": (None, step_deadline("FAILED_LOGIN_TIMEOUT", 360))},
+}
+
+# What holds where the twin passes no deadline of its own: (file, line).
+DEFAULT_DEADLINES = [("Makefile", "TIMEOUT ?= 60")] + [
+    (f"scripts/tests/{suite}-test.py",
+     f'{name} = float(os.environ.get("{name}") or "25")')
+    for suite in ("login-console", "stage6-system")
+    for name in ("LOGIN_TIMEOUT", "FAILED_LOGIN_TIMEOUT")]
+
+
+def makefile_problems(result):
+    """make's warnings while reading the makefiles, and `.audit-*` stamps with a `%`."""
+    problems = [line.strip() for line in result.stderr.splitlines()
+                if re.search(r"(^|:\d+: )warning: ", line)]
+    for line in result.stdout.splitlines():
+        match = re.match(r"^(\S*/\.audit-[^:\s]*%[^:\s]*):", line)
+        if match:
+            problems.append(f"{match.group(1)}: an audit stamp with % (a pattern rule)")
+    return problems
+
+
+def read_database(make):
+    """make's database: variables, rules' prerequisites and recipes."""
+    result = subprocess.run(
+        [make, "--no-print-directory", "-pq", "-f", "Makefile", PROBE],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    if "# Variables" not in result.stdout or "# Files" not in result.stdout:
+        sys.exit("run-test-images-test: make printed no database\n"
+                 + result.stderr.strip())
+    problems = makefile_problems(result)
+    variables = {}
+    prereqs = {}
+    recipes = {}
+    section = None
+    target = None
+    for line in result.stdout.splitlines():
+        if line.startswith("# Variables"):
+            section, target = "vars", None
+            continue
+        if line.startswith("# Files"):
+            section, target = "files", None
+            continue
+        if line.startswith(("# Pattern-specific", "# Directories", "# Implicit Rules",
+                            "# VPATH")):
+            section, target = None, None
+            continue
+        if section == "vars":
+            match = re.match(r"^([A-Za-z0-9_.]+) :?= ?(.*)$", line)
+            if match:
+                variables[match.group(1)] = match.group(2)
+            continue
+        if section != "files":
+            continue
+        if line.startswith("\t"):
+            if target is not None:
+                recipes.setdefault(target, []).append(line[1:])
+            continue
+        if not line or line.startswith("#"):
+            if not line:
+                target = None
+            continue
+        match = re.match(r"^([^:#=\s][^:=]*?):{1,2}(?!=)(.*)$", line)
+        if match:
+            target = match.group(1).strip()
+            deps = match.group(2).split("|")[0].split()
+            prereqs.setdefault(target, []).extend(deps)
+    return variables, prereqs, recipes, problems
+
+
+def expand(value, variables, depth=0):
+    """Expand $(NAME) references the way a recursive variable would."""
+    if depth > 20:
+        return value
+    return re.sub(r"\$\(([A-Za-z0-9_]+)\)",
+                  lambda m: expand(variables.get(m.group(1), ""), variables, depth + 1),
+                  value)
+
+
+def provides(start, image, var, prereqs, recipes):
+    """Whether a target reachable from start's prerequisites makes image."""
+    seen = set()
+    stack = list(prereqs.get(start, []))
+    ref = f"$({var})"
+    while stack:
+        node = stack.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        text = "\n".join(recipes.get(node, []))
+        if node == image and text:
+            return True
+        if ref in text:
+            return True
+        stack.extend(prereqs.get(node, []))
+    return False
+
+
+def boot_command(recipe):
+    """(variables, command) of the recipe line that boots, or None."""
+    for line in "\n".join(recipe).replace("\\\n", " ").splitlines():
+        words = re.findall(r'(?:"[^"]*"|\$\([^)]*\)|[^\s"])+', line.lstrip("@"))
+        if not words or not words[0].startswith("BUILD="):
+            continue
+        settings = {}
+        while words and re.match(r"[A-Z][A-Z0-9_]*=", words[0]):
+            name, _, value = words.pop(0).partition("=")
+            settings[name] = value
+        return settings, " ".join(words)
+    return None
+
+
+def twin_problems(recipes):
+    """(number of slopcc suites, differences from their default-build twins)."""
+    suites = [t for t in sorted(recipes) if re.match(r"run-test-(.*-)?slopcc(-|$)", t)
+              and t not in NO_TWIN]
+    problems = []
+    for target in suites:
+        twin = TWIN_OF.get(target, target.replace("-slopcc", "", 1))
+        ours, theirs = (boot_command(recipes.get(t, [])) for t in (target, twin))
+        if ours is None or theirs is None:
+            problems.append(f"{target}: no boot command in "
+                            f"{target if ours is None else twin}")
+            continue
+        deadlines = TWIN_DEADLINES.get(target, {})
+        for name, wanted in sorted(deadlines.items()):
+            for suite, text, want in ((twin, theirs[0].get(name), wanted[0]),
+                                      (target, ours[0].get(name), wanted[1])):
+                if text != want:
+                    problems.append(f"{suite}: {name} is {text or 'not set'}, "
+                                    f"TWIN_DEADLINES has {want or 'not set'}")
+        for name in sorted((ours[0].keys() | theirs[0].keys()) - TWIN_OWN
+                           - deadlines.keys()):
+            if ours[0].get(name) != theirs[0].get(name):
+                problems.append(f"{target}: {name} is {ours[0].get(name, 'not set')}, "
+                                f"in {twin} {theirs[0].get(name, 'not set')}")
+        if ours[1] != theirs[1]:
+            problems.append(f"{target}: runs '{ours[1]}', {twin} runs '{theirs[1]}'")
+    for path, default in DEFAULT_DEADLINES:
+        if default not in (ROOT / path).read_text().splitlines():
+            problems.append(f"{path}: no line '{default}'")
+    for target in sorted(TWIN_DEADLINES.keys() - set(suites)):
+        problems.append(f"{target}: in TWIN_DEADLINES, but no such suite")
+    if len(suites) < 11:  # 7 of the plain build, 4 of the UBSan build
+        problems.append(f"only {len(suites)} suites of the slopcc build found")
+    return len(suites), problems
+
+
+def unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1]
+    return value
+
+
+def suite_settings(recipes):
+    """The boot settings of each spam-build suite target, where it has a boot command."""
+    settings = {}
+    for target in SUITE_IMAGES:
+        command = boot_command(recipes.get(target, []))
+        if command is not None:
+            settings[target] = command[0]
+    return settings
+
+
+def suite_problems(settings):
+    """Each spam-build suite target boots its own image and requires its own banner."""
+    problems = []
+    for target, (banner, image) in sorted(SUITE_IMAGES.items()):
+        ours = settings.get(target)
+        if ours is None:
+            problems.append(f"{target}: no boot command")
+            continue
+        got = unquote(ours.get("BANNER", ""))
+        if got != banner:
+            problems.append(f"{target}: BANNER is {got or 'not set'}, expected '{banner}'")
+        got = unquote(ours.get("INITRAMFS", ""))
+        want = f"$({image})"
+        if got != want:
+            problems.append(f"{target}: INITRAMFS is {got or 'not set'}, expected '{want}'")
+    return problems
+
+
+def suite_swap_problems(settings):
+    """The suite checks catch the two suites' banners or images swapped."""
+    if set(settings) != set(SUITE_IMAGES):
+        return []
+    problems = []
+    first, second = sorted(SUITE_IMAGES)
+    for name in ("BANNER", "INITRAMFS"):
+        swapped = {target: dict(found) for target, found in settings.items()}
+        swapped[first][name], swapped[second][name] = (
+            swapped[second].get(name, ""), swapped[first].get(name, ""))
+        found = suite_problems(swapped)
+        for target in (first, second):
+            if not any(problem.startswith(f"{target}: {name} ") for problem in found):
+                problems.append(f"swapping {name} was not caught for {target}: {found}")
+    return problems
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: run-test-images-test.py MAKE")
+    variables, prereqs, recipes, problems = read_database(sys.argv[1])
+    for problem in problems:
+        print(f"run-test-images-test: FAIL: Makefile: {problem}")
+    checks = 0
+    failures = len(problems)
+    for target in sorted(recipes):
+        if not target.startswith("run-"):
+            continue
+        names = sorted(set(IMAGE_RE.findall("\n".join(recipes[target]))))
+        for var in names:
+            checks += 1
+            image = expand(variables.get(var, ""), variables).strip()
+            if not image:
+                failures += 1
+                print(f"run-test-images-test: FAIL: {target}: $({var}) is empty")
+            elif not provides(target, image, var, prereqs, recipes):
+                failures += 1
+                print(f"run-test-images-test: FAIL: {target} boots $({var}) = {image}, "
+                      f"but no prerequisite makes it (prerequisites: "
+                      f"{' '.join(prereqs.get(target, [])) or 'none'})")
+    twins, differences = twin_problems(recipes)
+    for problem in differences:
+        print(f"run-test-images-test: FAIL: {problem}")
+    failures += len(differences)
+    settings = suite_settings(recipes)
+    suite_diff = suite_problems(settings) + suite_swap_problems(settings)
+    for problem in suite_diff:
+        print(f"run-test-images-test: FAIL: {problem}")
+    failures += len(suite_diff)
+    if checks < 40:
+        print(f"run-test-images-test: FAIL: only {checks} images found in run-* rules")
+        return 1
+    if failures:
+        print(f"run-test-images-test: FAIL ({failures} problem(s): {len(problems)} in the "
+              f"Makefile, {len(differences)} in the slopcc suites, "
+              f"{failures - len(problems) - len(differences)} of {checks} run-* images)")
+        return 1
+    deadlines = sum(len(names) for names in TWIN_DEADLINES.values())
+    print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
+          f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
+          f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
+          f"require their own banners and images; no make warning, no audit stamp with %)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -226,23 +226,36 @@ def capture_frame(qmp, path, expected, deadline):
 
 def test_delayed_frame():
     # Serial readiness can precede the QMP scanout by one or more frames.
-    frames = iter((b"\0\0\0"*2, b"\xff\0\0\0\0\0", b"\xff\0\0\0\x80\x7f"))
+    stale = b"\0\0\0"*2
+    partial = b"\xff\0\0\0\0\0"
+    complete = b"\xff\0\0\0\x80\x7f"
 
     class Display:
+        def __init__(self, *frames):
+            self.frames = frames
+            self.captures = 0
+
         def screendump(self, path):
-            path.write_bytes(b"P6\n2 1\n255\n" + next(frames))
+            frame = self.frames[min(self.captures, len(self.frames)-1)]
+            self.captures += 1
+            path.write_bytes(b"P6\n2 1\n255\n" + frame)
 
     path = QMP_DIR / "delayed.ppm"
     expected = [(0, 0, (255, 0, 0)), (1, 0, (0, 128, 127))]
+    display = Display(stale, partial, complete)
     check("capture waits through stale and partially updated frames",
-          capture_frame(Display(), path, expected, time.monotonic()+1))
+          capture_frame(display, path, expected, time.monotonic()+1) and
+          display.captures == 3)
+    stuck = Display(partial)
+    check("capture times out on a permanently partial frame",
+          not capture_frame(stuck, path, expected, time.monotonic()+0.2) and
+          stuck.captures > 0)
 
 
 def desktop_test(console, qmp, width, height):
-    def start(apps=b""):
-        console.type(b"slopgfx desktop" + apps + b" &\n")
-        if not console.wait_for(b"slopgfx: desktop ready renderer=", 8):
-            raise OSError("desktop did not start")
+    def renderer_pid(ready):
+        if not console.wait_for(b"slopgfx: " + ready + b" renderer=", 8):
+            raise OSError("missing readiness message: " + ready.decode())
         start = console.seen
         if not console.wait_for(b"\n", 2):
             raise OSError("missing renderer pid")
@@ -250,6 +263,14 @@ def desktop_test(console, qmp, width, height):
         if not pid.isdigit() or int(pid) <= 1:
             raise OSError("invalid renderer pid")
         return pid
+
+    def start(apps=b""):
+        console.type(b"slopgfx desktop" + apps + b" &\n")
+        return renderer_pid(b"desktop ready")
+
+    def start_viewer():
+        console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
+        return renderer_pid(b"viewer ready 4x2")
 
     def key(*names):
         qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
@@ -259,9 +280,9 @@ def desktop_test(console, qmp, width, height):
         deadline = min(console.deadline, time.monotonic() + 4)
         return capture_frame(qmp, path, expected, deadline)
 
-    def finish(status):
+    def finish(status, session="desktop"):
         console.type(b"wait $!; echo desktop-status=$?; slopgfx mode\n")
-        check(f"desktop exits with {status} and restores text",
+        check(f"{session} exits with {status} and restores text",
               console.wait_for(f"desktop-status={status}".encode(), 6) and
               console.wait_for(b"slopgfx: mode text", 4))
 
@@ -292,9 +313,7 @@ def desktop_test(console, qmp, width, height):
 
     console.type(b"slopgfx view /etc/slop/test.ppm --hold 1; echo bad-view=$?\n")
     check("viewer rejects timed display options", console.wait_for(b"bad-view=2", 5))
-    console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
-    if not console.wait_for(b"slopgfx: viewer ready 4x2", 8):
-        raise OSError("viewer did not start")
+    start_viewer()
     x, y = width//2, height//2
     bg, red, lime, sky = (17,34,51), (255,0,0), (0,255,0), (0,0,255)
     check("viewer opens fitted with controls",
@@ -313,18 +332,24 @@ def desktop_test(console, qmp, width, height):
     key("f")
     check("viewer returns to fit", snapshot(COUNTER, [(1, y-1, red)]))
     key("esc")
-    finish(0)
+    finish(0, "viewer Esc")
     console.type(b"slopgfx view /etc/slop/alpha.bmp --background 0000ff &\n")
     check("viewer presents the blended BMP", console.wait_for(b"slopgfx: viewer ready 3x1", 8)
           and snapshot(COUNTER, [(x, y, (0,128,127))]))
     console.type(b"slopbox kill -TERM $!\n")
-    finish(143)
+    finish(143, "viewer SIGTERM")
+    pid = start_viewer()
+    console.type(b"slopbox kill -KILL " + pid + b"\n")
+    finish(137, "viewer renderer SIGKILL")
+    start_viewer()
+    key("q")
+    finish(0, "viewer Q after renderer death")
     console.type(b"slopgfx view /etc/slop/alpha.png --background 0000ff &\n")
     check("viewer decodes split-IDAT RGBA PNG over blue",
           console.wait_for(b"slopgfx: viewer ready 3x1", 8) and
           snapshot(COUNTER, [(1, y, red), (x, y, (0,128,127)), (width-2, y, sky)]))
     key("q")
-    finish(0)
+    finish(0, "PNG viewer Q")
 
     clients = start_clients()
     x, y = width//2, height//2
@@ -576,11 +601,24 @@ def desktop_test(console, qmp, width, height):
     time.sleep(0.15)
     type_keys(*"echo 77", "ret")
     check("Ctrl-C interrupts cat and returns to Slopsh", terminal_output(6, 76, "77"))
+    type_keys(*"cat ")
+    key("shift", "dot")
+    time.sleep(0.06)
+    type_keys("slash", *"tmp", "slash", *"erase", "ret")
+    time.sleep(0.15)
+    key("alt_r", "l")
+    time.sleep(0.06)
+    type_keys("backspace", "7", "ret")
+    key("ctrl", "d")
+    time.sleep(0.15)
     type_keys(*"exit", "ret")
     check("shell exit closes the terminal window",
           snapshot(COUNTER, [(8, 77, (11, 22, 43))]))
     key("esc")
     finish(0)
+    console.type(b"printf 'erase=['; cat /tmp/erase; echo ']'\n")
+    check("canonical Backspace erases both UTF-8 bytes of ł",
+          console.wait_for(b"erase=[7\r\n]\r\n", 4))
     console.type(b"echo " + b"4"*28 + "e\u0301Ł2".encode() + b" >/gfxtext; echo " +
                  "┌─┐".encode() + b" >>/gfxtext; chmod 644 /gfxtext\n")
     start_clients(b" counter terminal")
@@ -883,6 +921,30 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-270, y-24, blue), (x-10, y+128, blue)]))
     key("esc")
     finish(0)
+
+    # Keep the original script alive across a normal close and relaunch.
+    clients = start_clients(
+        b" --control 1 'slopui inspect && echo barrier=$$; slopbox kill -19 $$; "
+        b"slopui inspect; echo readback=$?; slopui press counter/main/increment; "
+        b"echo reused=$?' counter", 1)
+    script = script_barrier(clients)
+    check("script controls slot one before replacement",
+          snapshot(COUNTER, [(4, 4, (125, 64, 23)), (x-140, y+40, blue)]))
+    key("alt", "f4")
+    check("closing the target clears the grant and removes the counter",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-140, y+40, (11, 22, 43))]))
+    key("f1")
+    check("launcher is ready to reuse slot one",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    key("ret")
+    check("new counter opens in the script's former slot",
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("the old script cannot inspect or press the replacement counter",
+          console.wait_for(b"readback=1", 4) and console.wait_for(b"reused=1", 4) and
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    key("esc")
+    finish(0)
     # Stop the script itself at a barrier after the first snapshot. The
     # serial shell can then stall the client before releasing the script.
     clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; "
@@ -948,17 +1010,18 @@ def desktop_test(console, qmp, width, height):
     start()
     console.type(b"slopbox kill -20 $!\n")
     finish(148)
-    start()
-    key("f2")
-    check("F2 releases devices and activates tty2",
-          console.wait_for(b"slopgfx: switched to tty2", 6))
-    qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
-                                       for name in ("alt", "f1")]})
-    time.sleep(0.3)
-    console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
-    check("F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
-    check("back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
-    check("F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
+    for session, launch in (("desktop", start), ("viewer", start_viewer)):
+        launch()
+        key("f2")
+        check(f"{session} F2 releases devices and activates tty2",
+              console.wait_for(b"slopgfx: switched to tty2", 6))
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": name}
+                                           for name in ("alt", "f1")]})
+        time.sleep(0.3)
+        console.type(b"wait $!; echo desktop-status=$?; cat /sys/class/tty/tty0/active; slopgfx mode\n")
+        check(f"{session} F2 exits successfully", console.wait_for(b"desktop-status=0", 6))
+        check(f"{session} back on tty1 before checking text mode", console.wait_for(b"tty1", 4))
+        check(f"{session} F2 restored tty1 text mode", console.wait_for(b"slopgfx: mode text", 4))
 
 
 def run(make):
@@ -1039,20 +1102,16 @@ def run(make):
         console.type(b"slopgfx image /etc/slop/test.ppm --hold 2\n")
         check("slopgfx image loads the PPM fixture",
               console.wait_for(b"slopgfx: image", 10))
-        time.sleep(0.5)
-        qmp.screendump(IMAGE_SCREENSHOT)
-        time.sleep(0.3)
+        image_x, image_y = (width - 4) // 2, (height - 2) // 2
+        check("the centered PPM draws red, green and second-row yellow together",
+              capture_frame(qmp, IMAGE_SCREENSHOT, [
+                  (image_x, image_y, (255, 0, 0)),
+                  (image_x + 1, image_y, (0, 255, 0)),
+                  (image_x, image_y + 1, (255, 255, 0))],
+                  min(console.deadline, time.monotonic()+2)))
         screen_ok, screen_width, screen_height, _ = ppm_pixels(IMAGE_SCREENSHOT)
         check("the PPM fixture screenshot has the framebuffer size",
-              screen_ok and screen_width > 0 and screen_height > 0)
-        image_x = (screen_width - 4) // 2 if screen_ok else 0
-        image_y = (screen_height - 2) // 2 if screen_ok else 0
-        check("the PPM fixture draws red at its top-left",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y) == (0xff, 0, 0))
-        check("the PPM fixture draws green next to red",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x + 1, image_y) == (0, 0xff, 0))
-        check("the PPM fixture draws yellow on its second row",
-              ppm_pixel(IMAGE_SCREENSHOT, image_x, image_y + 1) == (0xff, 0xff, 0))
+              screen_ok and (screen_width, screen_height) == (width, height))
         check("slopgfx image restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")
@@ -1124,28 +1183,19 @@ def run(make):
               text_ok and (text_width, text_height) == (94, 14) and
               text_x == (screen_width - text_width) // 2 and
               text_y == (screen_height - text_height) // 2)
-        time.sleep(0.5)
-        qmp.screendump(TEXT_SCREENSHOT)
-        time.sleep(0.3)
-        check("the text screenshot is a valid PPM",
-              ppm_pixels(TEXT_SCREENSHOT)[0])
-        # Scale 2: the S row is .####, so its first lit pixel is at x+2.
-        check("the text glyph's blank first column stays black",
-              ppm_pixel(TEXT_SCREENSHOT, text_x, text_y) == (0, 0, 0))
-        check("slopgfx text draws the S in green",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 2, text_y) == (0, 0xff, 0))
-        # G is the sixth cell: 5 * 6 * 2 = 60 pixels after the text origin.
-        check("slopgfx text places the G one cell later",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 5 * 12 + 2, text_y) ==
-              (0, 0xff, 0))
-        check("slopgfx text places the X in the last cell",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + 7 * 12, text_y) ==
-              (0, 0xff, 0))
-        check("the X's right edge is the last column of the text box",
-              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width - 1, text_y) ==
-              (0, 0xff, 0) and
-              ppm_pixel(TEXT_SCREENSHOT, text_x + text_width, text_y) ==
-              (0, 0, 0))
+        # Scale 2: S starts .####; G and X are the sixth and eighth cells.
+        green, black = (0, 255, 0), (0, 0, 0)
+        check("one frame shows the S, G and X in green with black edges",
+              capture_frame(qmp, TEXT_SCREENSHOT, [
+                  (text_x, text_y, black),
+                  (text_x + 2, text_y, green),
+                  (text_x + 5 * 12 + 2, text_y, green),
+                  (text_x + 7 * 12, text_y, green),
+                  (text_x + text_width - 1, text_y, green),
+                  (text_x + text_width, text_y, black)],
+                  min(console.deadline, time.monotonic()+2)))
+        check("the text screenshot has the framebuffer size",
+              ppm_pixels(TEXT_SCREENSHOT)[:3] == (True, width, height))
         check("slopgfx text restores the text console",
               console.wait_for(PROMPT, 10))
         console.type(b"slopgfx mode\n")

@@ -15,11 +15,32 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "attempts.h"
 #include "auth.h"
 #include "db.h"
 #include "slopcrypto.h"
 
 static const char *program = "slopuser";
+
+static int attempts_allow_owner(void)
+{
+#ifdef SLOPUSER_TEST
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+static const char *attempt_error_text(int error)
+{
+    if (error == EINVAL)
+        return "malformed state";
+    if (error == EPERM)
+        return "unsafe state file";
+    if (error == E2BIG)
+        return "state file too large";
+    return strerror(error);
+}
 
 static void usage(void)
 {
@@ -254,10 +275,23 @@ static int command_passwd(const char *root, int argc, char **argv)
             break;
         }
         report_recovery(&recovery, stderr, "");
+        if (auth_attempt_validate(root, argv[1], attempts_allow_owner()) != 0) {
+            fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,
+                    attempt_error_text(errno));
+            db_unlock();
+            break;
+        }
         if (db_set_shadow(root, argv[1], hash) != 0) {
             fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
                     db_strerror(errno));
             db_unlock();
+            break;
+        }
+        if (auth_attempt_reset(root, argv[1], attempts_allow_owner()) != 0) {
+            int saved = errno;
+            db_unlock();
+            fprintf(stderr, "%s: password updated, cannot reset the attempt state: %s\n",
+                    program, attempt_error_text(saved));
             break;
         }
         db_unlock();

@@ -1,0 +1,211 @@
+/* status: 0 */
+/* Variadic functions (sub-item 14f, docs/slopcc/README.md §14; System V ABI 3.5.7):
+ * definitions with va_start, va_arg of every argument class (int, long, pointer,
+ * double, float promoted to double, long double, __int128, structures in general
+ * registers, in SSE registers, in both, in memory and long double ones), va_copy,
+ * va_end, a va_list passed to another function, enough arguments to use the register
+ * save area, a mixture that runs out of general registers before SSE ones and the
+ * other way round, then the overflow area; calls to variadic functions with %al set,
+ * between slopcc- and GCC-compiled code in both directions (variadic.gcc.c.in), and
+ * sloplibc's printf, snprintf and vsnprintf called from slopcc code.
+ *
+ * In the slopcc build this file is compiled by slopcc and variadic.gcc.c.in by GCC;
+ * in the GCC build both by GCC. A format string says what follows: i int, l long,
+ * p pointer, d double, f float (passed as double), L long double, q __int128, a struct
+ * of two ints, D struct of two doubles, M struct { long; double; }, F struct of three
+ * floats, B struct of 40 bytes (memory), X struct { long double; }, c char (promoted). */
+#include <stdarg.h>
+#include <stdio.h>
+
+#include "runtest.h"
+#include "variadic.h"
+
+int g_print(const char *fmt, ...);
+int g_vprint(const char *fmt, va_list ap);
+void g_calls_s(void);
+long g_sum_longs(int n, ...);
+
+/* every value of one class printed the same way by both sides */
+static void show(char c, va_list *ap)
+{
+    switch (c) {
+    case 'i': p_i(" i", va_arg(*ap, int)); break;
+    case 'c': p_i(" c", va_arg(*ap, int)); break;
+    case 'l': p_i(" l", va_arg(*ap, long)); break;
+    case 'p': put_s(" p="); put_s(va_arg(*ap, const char *)); put_s("\n"); break;
+    case 'd': { double d = va_arg(*ap, double); p_bits(" d", &d, 8); break; }
+    case 'f': { double d = va_arg(*ap, double); p_bits(" f", &d, 8); break; }
+    case 'L': { long double l = va_arg(*ap, long double); p_bits(" L", &l, 10); break; }
+    case 'q': { __int128 q = va_arg(*ap, __int128); p_bits(" q", &q, 16); break; }
+    case 'a': { struct sa v = va_arg(*ap, struct sa); p_i(" a.x", v.x); p_i(" a.y", v.y); break; }
+    case 'D': { struct sD v = va_arg(*ap, struct sD); p_bits(" D", &v, 16); break; }
+    case 'M': { struct sM v = va_arg(*ap, struct sM); p_i(" M.l", v.l); p_bits(" M.d", &v.d, 8); break; }
+    case 'F': { struct sF v = va_arg(*ap, struct sF); p_bits(" F", &v, 12); break; }
+    case 'B': { struct sB v = va_arg(*ap, struct sB); p_bits(" B", &v, sizeof v); break; }
+    case 'X': { struct sX v = va_arg(*ap, struct sX); p_bits(" X", &v.l, 10); break; }
+    default: put_s(" ?\n");
+    }
+}
+
+int s_vprint(const char *fmt, va_list ap)
+{
+    int n = 0;
+    va_list mine;
+
+    va_copy(mine, ap);
+    put_s("s_vprint\n");
+    for (; *fmt; fmt++, n++)
+        show(*fmt, &mine);
+    va_end(mine);
+    return n;
+}
+
+int s_print(const char *fmt, ...)
+{
+    va_list ap, again;
+    int n;
+
+    va_start(ap, fmt);
+    va_copy(again, ap);
+    n = s_vprint(fmt, ap);
+    put_s("again\n");
+    if (*fmt)
+        show(*fmt, &again);
+    va_end(again);
+    va_end(ap);
+    return n;
+}
+
+/* named arguments in every class before the ... */
+double s_named(int a, double b, struct sM c, long double d, int n, ...)
+{
+    va_list ap;
+    double t = b + c.d + (double)d;
+    int k;
+
+    va_start(ap, n);
+    p_i("named a", a);
+    p_i("named c.l", c.l);
+    for (k = 0; k < n; k++) {
+        double x = va_arg(ap, double);
+
+        t += x * (k + 1) + va_arg(ap, int);
+    }
+    va_end(ap);
+    return t;
+}
+
+long s_sum_longs(int n, ...)
+{
+    va_list ap;
+    long s = 0;
+
+    va_start(ap, n);
+    while (n-- > 0)
+        s = s * 3 + va_arg(ap, long);
+    va_end(ap);
+    return s;
+}
+
+/* struct sB: the 40-byte structure returned from a variadic function */
+struct sB s_make_big(int n, ...)
+{
+    struct sB r;
+    va_list ap;
+    int k;
+
+    va_start(ap, n);
+    for (k = 0; k < 5; k++)
+        r.v[k] = k < n ? va_arg(ap, long) : -1;
+    va_end(ap);
+    return r;
+}
+
+static void calls(void)
+{
+    struct sa a = { 7, -8 };
+    struct sD D = { 1.5, -0.25 };
+    struct sM M = { 1234567890123, 3.0e-300 };
+    struct sF F = { 1.0f, 2.5f, -4.0f };
+    struct sB B = { { 1, 2, 3, 4, 5 } };
+    struct sX X = { 6.5L };
+    __int128 q = ((__int128)0x0123456789abcdefll << 64) | 0xfedcba9876543210ull;
+    float f = 0.1f;
+    char c = 'z';
+    long double L = -1e-4000L;
+    char buf[200];
+    int n;
+
+    put_s("slopcc calls GCC\n");
+    n = g_print("ilpdfLq", 1, 2L, "str", 0.5, f, L, q);
+    p_i("returned", n);
+    n = g_print("aDMFBXc", a, D, M, F, B, X, c);
+    p_i("returned", n);
+    /* 6 integer and 8 SSE registers, then everything in the overflow area */
+    n = g_print("iiiiiiiddddddddddiDaMq", 1, 2, 3, 4, 5, 6, 7, 1.0, 2.0, 3.0, 4.0, 5.0,
+                6.0, 7.0, 8.0, 9.0, 10.0, 8, D, a, M, q);
+    p_i("returned", n);
+    /* a structure needing two registers when only one is left goes to memory, and so
+     * do the later ones that would fit */
+    n = g_print("iiiiiMiDDDDDDiD", 1, 2, 3, 4, 5, M, 6, D, D, D, D, D, D, 7, D);
+    p_i("returned", n);
+    n = g_print("iiiiiqi", 1, 2, 3, 4, 5, q, 6);
+    p_i("returned", n);
+    p_i("g_sum_longs", g_sum_longs(9, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L));
+    p_i("g_sum_longs 0", g_sum_longs(0));
+
+    put_s("slopcc calls slopcc\n");
+    n = s_print("ilpdfLq", 1, 2L, "str", 0.5, f, L, q);
+    p_i("returned", n);
+    n = s_print("aDMFBXc", a, D, M, F, B, X, c);
+    p_i("returned", n);
+    n = s_print("iiiiiiiddddddddddiDaMq", 1, 2, 3, 4, 5, 6, 7, 1.0, 2.0, 3.0, 4.0, 5.0,
+                6.0, 7.0, 8.0, 9.0, 10.0, 8, D, a, M, q);
+    p_i("returned", n);
+    n = s_print("iiiiiMiDDDDDDiD", 1, 2, 3, 4, 5, M, 6, D, D, D, D, D, D, 7, D);
+    p_i("returned", n);
+    {
+        double t = s_named(3, 0.5, M, 2.0L, 3, 1.0, 10, 2.0, 20, 3.0, 30);
+        p_bits("s_named", &t, 8);
+    }
+    {
+        struct sB r = s_make_big(3, 10L, 20L, 30L);
+        p_bits("s_make_big", &r, sizeof r);
+    }
+
+    put_s("sloplibc\n");
+    n = snprintf(buf, sizeof buf, "%d %ld %s %x %c %5.2f %e %g|", -42, 1L << 40, "abc",
+                 0xbeefu, 'Q', 3.14159, 1e-10, 2.5);
+    put_s(buf);
+    put_s("\n");
+    p_i("snprintf returned", n);
+    fflush(stdout);
+    n = printf("printf %s %d %.3f\n", "works", 99, 2.0 / 3);
+    fflush(stdout);
+    p_i("printf returned", n);
+}
+
+static int via_vsnprintf(char *buf, size_t n, const char *fmt, ...)
+{
+    va_list ap;
+    int r;
+
+    va_start(ap, fmt);
+    r = vsnprintf(buf, n, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+int main(void)
+{
+    char buf[64];
+    int n;
+
+    calls();
+    g_calls_s();
+    n = via_vsnprintf(buf, sizeof buf, "[%s|%d|%g]", "v", 12, 0.125);
+    put_s(buf);
+    put_s("\n");
+    p_i("vsnprintf returned", n);
+    return 0;
+}

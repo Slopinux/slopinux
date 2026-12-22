@@ -1,0 +1,38 @@
+/* status: 0 */
+/* __builtin_trap (D-200; docs/slopcc/README.md §14) raises SIGILL at the trap (`ud2`):
+ * nothing after it runs, and nothing before it is lost. */
+#include <signal.h>
+#include <stddef.h>
+
+#include "runtest.h"
+
+static volatile int steps;
+
+static void handler(int sig)
+{
+    p_i("signal is SIGILL", sig == SIGILL);
+    p_i("steps", steps);
+    _exit(0);
+}
+
+static int checked(int v)
+{
+    if (v > 2)
+        __builtin_trap();
+    return v;
+}
+
+int main(void)
+{
+    struct sigaction sa;
+    int i;
+
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = handler;
+    if (sigaction(SIGILL, &sa, NULL) != 0)
+        return 2;
+    for (i = 0; i < 5; i++)
+        steps += checked(i) + 10;
+    put_s("not reached\n");
+    return 1;
+}

@@ -68,6 +68,8 @@ enum punct {
                          * replaced by nothing had white space before it, or lex.c has
                          * already reported the pair (dollar_joined, ppout.c) */
 
+#define TF_AFTER    16u /* trailing separation from an empty assembly macro argument */
+
 struct ident;
 struct hideset;
 struct macro;
