@@ -146,7 +146,8 @@ separate PTYs. Use left Alt-Tab to switch between them.
 - Hold right Alt (AltGr) with
   `a c e l n o s x z` for `ą ć ę ł ń ó ś ź ż`. Add Shift for capitals.
   For example, type `echo Łódź` and press Enter. Left Alt remains reserved
-  for desktop shortcuts.
+  for desktop shortcuts. Backspace removes a complete Polish letter in
+  canonical input mode (for example, when typing into `cat`).
 - Wrapping, tab stops, line and screen erase, cursor
   movement, visibility and 16 colours. This is a subset of ANSI terminal
   behaviour for Slopsh, not a full xterm. No clipboard or mouse reporting.
@@ -334,10 +335,12 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 
 ## Tests
 
-- `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
+- `make slopgfx-test-run slopgfx-test-ubsan-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (221 checks, including image fitting and zoom, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (including image fitting and zoom, benchmark layers, pre-HELLO input, the taskbar
+  and menu, terminal, Bars, alternating scanouts, script grants, app selection,
+  128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries, a centred
@@ -345,7 +348,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   a SIGINTed background hold that restores text, desktop input, client and
   renderer death, resize, maximise/restore, Alt-F4, timeout recovery, Ctrl-Z,
   pause, language changes, single and mixed sessions, Slopsh actions,
-  revocation, Bars, PTY interaction, dynamic launch, minimise and restore,
+  revocation across slot reuse, Bars, PTY interaction, dynamic launch, minimise and restore,
   both benchmarks, KMS flips, fallback, VT restoration and a clean poweroff.
 - `make libc-test-run` / `make run-test-libc` — `mmap`/`munmap` and `ioctl_int`
   wrappers, including the QEMU run.

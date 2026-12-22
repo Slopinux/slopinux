@@ -209,18 +209,183 @@ static int compound_lvalue(struct cg *g, struct node *e, struct lval *lv)
     return g->failed ? -1 : 0;
 }
 
+/*
+ * An index into an array or through a pointer with the checks (14k, README §16): the
+ * index of an array of known size must be in bounds (one past the end too when only
+ * the address is taken: addr_only), unless the array is treated as a flexible array
+ * member (chk_flexible); an address computed from a pointer must not wrap around; and
+ * an element accessed through a pointer (`p[i]`, not `&p[i]`) must be at a non-null,
+ * aligned address. The array operand of `a[i]` is located as a component (strictly
+ * checked, with no access check skipped): `m[i][j]` checks i against m's bound.
+ */
+static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr_only)
+{
+    struct node *ptr = is_pointer(e->a->ety) ? e->a : e->b;
+    struct node *idx = ptr == e->a ? e->b : e->a;
+    uint64_t size = cg_size(e->ety);
+    const struct type *at = NULL;
+    int from_ptr = 1, folded = is_folded(idx);
+    int64_t k = 0;
+    unsigned p = 0, i = 0, off;
+    struct lval alv;
+
+    if (ptr->kind == N_CONV && ptr->op == CV_DECAY) {
+        if (lower_lvalue(g, ptr->a, &alv) < 0)
+            return -1;
+        at = ptr->a->ety;
+        from_ptr = alv.mem.base == MB_REG && !alv.in_object;
+    } else {
+        p = lower_rvalue(g, ptr);
+        if (p == 0)
+            return -1;
+    }
+    if (folded) {
+        k = const_i64(idx);
+        if (!is_signed_kind(int_kind(idx->ety)) && cg_size(idx->ety) < 8)
+            k = (int64_t)(uint64_t)(uint32_t)k;
+    } else {
+        i = lower_rvalue(g, idx);
+        if (i == 0)
+            return -1;
+    }
+    if (at != NULL && at->kind == TY_ARRAY && at->alen_known && !chk_flexible(ptr->a)) {
+        uint64_t n = at->alen;
+        struct cint v = node_value(idx);
+
+        /* a constant index in bounds needs no test */
+        if (!folded || v.hi != 0 || v.lo > n || (v.lo == n && !addr_only))
+            chk_index(g, folded ? lower_rvalue(g, idx) : i, idx->ety, n, addr_only);
+    }
+    if (folded && !from_ptr && size <= ((uint64_t)1 << 31) && k > -((int64_t)1 << 31) &&
+        k < ((int64_t)1 << 31)) {
+        /* a declared object plus a constant: no address arithmetic to check, and the
+         * object's own addressing (a symbol or a frame slot) is kept */
+        lv->mem = alv.mem;
+        lv->in_object = alv.in_object;
+        lower_mem_offset(g, &lv->mem, k * (int64_t)size);
+        return g->failed ? -1 : 0;
+    }
+    if (at != NULL && (p = ir_addr(g, &alv.mem)) == 0)
+        return -1;
+    if (folded) {
+        off = (uint64_t)k * size == 0 ? 0 : ir_const(g, IT_I64, (int64_t)((uint64_t)k * size));
+    } else {
+        if (ir_type_of(g, i) == IT_I128)
+            i = l128_lo(g, i);
+        else if (ir_type_of(g, i) != IT_I64)
+            i = ir_ext(g, IT_I64, i, 4, is_signed_kind(int_kind(idx->ety)));
+        off = size == 1 ? i : ir_binop(g, IR_MUL, IT_I64, i, ir_const(g, IT_I64, (int64_t)size));
+    }
+    if (off != 0)
+        p = from_ptr ? chk_ptr_add(g, p, off, folded ? ((int64_t)((uint64_t)k * size) < 0 ? -1
+                                                                                         : 1) : 0)
+                     : ir_binop(g, IR_ADD, IT_I64, p, off);
+    if (at == NULL && !addr_only)
+        chk_deref(g, p, e->ety);
+    mem_of_vreg(&lv->mem, p);
+    lv->in_object = !from_ptr;
+    return g->failed ? -1 : 0;
+}
+
+/* Whether e is an integer constant converted to a pointer type: (T *)0, (T *)(void *)8. */
+static int const_pointer(const struct node *e)
+{
+    while (e->kind == N_GENERIC) /* the selected expression */
+        e = e->c;
+    if (e->ety == NULL || !is_pointer(e->ety) ||
+        (e->kind != N_CAST && (e->kind != N_CONV || e->op == CV_DECAY || e->op == CV_FUNC)))
+        return 0;
+    return is_folded(e->a) || const_pointer(e->a);
+}
+
+/*
+ * Whether lvalue e designates an object at an address constant (C17 6.6p9) computed from
+ * a constant pointer with members and constant indexes only: ((T *)0)->m,
+ * (*(T *)0).a[2].b, the offsetof idiom. GCC folds such an address and checks none of
+ * its parts; where only its address is taken, slopcc does not either (14k). _Generic
+ * stands for the expression it selects (#398).
+ */
+static int address_constant(const struct node *e)
+{
+    for (;;) {
+        const struct node *ptr, *idx;
+
+        switch (e->kind) {
+        case N_GENERIC:
+            e = e->c;
+            break;
+        case N_MEMBER:
+            if (e->op == P_ARROW)
+                return const_pointer(e->a);
+            e = e->a;
+            break;
+        case N_UNARY:
+            return e->op == P_STAR && const_pointer(e->a);
+        case N_INDEX:
+            ptr = is_pointer(e->a->ety) ? e->a : e->b;
+            idx = ptr == e->a ? e->b : e->a;
+            if (!is_folded(idx))
+                return 0;
+            if (const_pointer(ptr))
+                return 1;
+            if (ptr->kind != N_CONV || ptr->op != CV_DECAY)
+                return 0;
+            e = ptr->a;
+            break;
+        default:
+            return 0;
+        }
+    }
+}
+
+static int lvalue(struct cg *g, struct node *e, struct lval *lv);
+
 /* The location of lvalue e (or of a structure value, lower_struct_value). 0, or -1
- * after an error. */
+ * after an error. With the checks (14k), an object reached through a pointer is
+ * checked where it is accessed or a member of it is designated, not where only its
+ * address is taken (g->addr_node, set by unary & and array decay), and nothing is
+ * checked in an address constant whose address only is taken (address_constant). */
 int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
 {
-    unsigned p, i;
+    int r;
 
+    if (e != g->addr_node || g->unchecked || !chk_on(g, SAN_UNDEFINED) ||
+        !address_constant(e))
+        return lvalue(g, e, lv);
+    g->unchecked = 1;
+    r = lvalue(g, e, lv);
+    g->unchecked = 0;
+    return r;
+}
+
+/* Keep an aggregate value across another evaluation that may overwrite it. */
+unsigned lower_snapshot(struct cg *g, unsigned src, const struct type *t)
+{
+    uint64_t size = cg_size(t);
+    struct ir_mem tmp = { .base = MB_FRAME };
+
+    if (src == 0 || size == 0)
+        return src;
+    tmp.v = ir_slot(g, size, type_align(t), NULL);
+    if (tmp.v == 0)
+        return 0;
+    lower_copy_vol(g, &tmp, src, size, lower_is_volatile(t));
+    return ir_addr(g, &tmp);
+}
+
+static int lvalue(struct cg *g, struct node *e, struct lval *lv)
+{
+    unsigned p, i;
+    int addr_only = e == g->addr_node, san = chk_on(g, SAN_UNDEFINED);
+
+    g->addr_node = NULL;
     lv->mem.base = MB_NOBASE;
     lv->mem.v = 0;
     lv->mem.sym = NULL;
     lv->mem.off = 0;
     lv->type = e->ety;
     lv->field = NULL;
+    lv->in_object = 0;
     if (g->failed)
         return -1;
     ir_located(g, e->file, e->line);
@@ -234,6 +399,9 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
     case N_COMPOUND:
         return compound_lvalue(g, e, lv);
     case N_GENERIC:
+        /* Only the selected expression inherits & or array decay. */
+        if (addr_only)
+            g->addr_node = e->c;
         return lower_lvalue(g, e->c, lv);
     case N_UNARY:
         if (e->op != P_STAR)
@@ -241,6 +409,8 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
         p = lower_rvalue(g, e->a);
         if (p == 0)
             return -1;
+        if (san && !addr_only)
+            chk_deref(g, p, e->ety);
         mem_of_vreg(&lv->mem, p);
         return 0;
     case N_INDEX: {
@@ -248,6 +418,8 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
         struct node *idx = ptr == e->a ? e->b : e->a;
         uint64_t size = cg_size(e->ety);
 
+        if (san)
+            return index_checked(g, e, lv, addr_only);
         p = lower_rvalue(g, ptr);
         if (p == 0)
             return -1;
@@ -267,7 +439,9 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
         i = lower_rvalue(g, idx);
         if (i == 0)
             return -1;
-        if (ir_type_of(g, i) != IT_I64)
+        if (ir_type_of(g, i) == IT_I128)
+            i = l128_lo(g, i);
+        else if (ir_type_of(g, i) != IT_I64)
             i = ir_ext(g, IT_I64, i, 4, is_signed_kind(int_kind(idx->ety)));
         if (size != 1)
             i = ir_binop(g, IR_MUL, IT_I64, i, ir_const(g, IT_I64, (int64_t)size));
@@ -279,6 +453,8 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
             p = lower_rvalue(g, e->a);
             if (p == 0)
                 return -1;
+            if (san) /* designating a member is using the object (also under &) */
+                chk_deref(g, p, e->a->ety->base);
             mem_of_vreg(&lv->mem, p);
         } else if (e->a->lv) {
             if (lower_lvalue(g, e->a, lv) < 0)
@@ -286,6 +462,10 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
             lv->type = e->ety;
         } else {
             p = lower_struct_value(g, e->a);
+            /* An array member of a non-lvalue aggregate can decay to a
+             * pointer used after the index expression (C17 6.2.4p8). */
+            if (e->ety->kind == TY_ARRAY)
+                p = lower_snapshot(g, p, e->a->ety);
             if (p == 0)
                 return -1;
             mem_of_vreg(&lv->mem, p);
@@ -294,7 +474,16 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
             cg_error(g, e->file, e->line, "internal error: member offset");
             return -1;
         }
-        lower_mem_offset(g, &lv->mem, (int64_t)e->off);
+        if (san && lv->mem.base == MB_REG && !lv->in_object && e->off != 0 &&
+            e->off < ((uint64_t)1 << 31)) {
+            /* a member of an object behind a pointer: the address must not wrap */
+            unsigned offset = ir_const(g, IT_I64, (int64_t)e->off);
+
+            p = chk_ptr_add(g, ir_addr(g, &lv->mem), offset, 1);
+            mem_of_vreg(&lv->mem, p);
+        } else {
+            lower_mem_offset(g, &lv->mem, (int64_t)e->off);
+        }
         if (e->decl != NULL && e->decl->bitfield)
             lv->field = e->decl;
         return g->failed ? -1 : 0;
@@ -333,6 +522,7 @@ unsigned lower_load(struct cg *g, const struct lval *lv)
     const struct type *t = lv->type;
     int vol = is_volatile_type(t);
     uint64_t size;
+    unsigned v;
     int it;
 
     if (g->failed)
@@ -344,9 +534,12 @@ unsigned lower_load(struct cg *g, const struct lval *lv)
     if (it == IT_NONE)
         return 0;
     size = (uint64_t)cg_value_size(t);
-    return ir_atomic_load(g, it, &lv->mem, (int)size, t->kind != TY_BOOL && is_integer(t) &&
-                          is_signed_kind(int_kind(t)), vol,
-                          is_atomic_type(t) ? MO_SEQ_CST : MO_NONE);
+    v = ir_atomic_load(g, it, &lv->mem, (int)size, t->kind != TY_BOOL && is_integer(t) &&
+                       is_signed_kind(int_kind(t)), vol,
+                       is_atomic_type(t) ? MO_SEQ_CST : MO_NONE);
+    if (t->kind == TY_BOOL && chk_on(g, SAN_UNDEFINED))
+        chk_bool(g, v); /* 14k: a _Bool byte other than 0 and 1 */
+    return v;
 }
 
 /* Stores v (canonical for lv's type) at lv; returns the value the object now holds. A
@@ -370,6 +563,14 @@ unsigned lower_store(struct cg *g, const struct lval *lv, unsigned v)
  * C17 6.5.16.1p3). */
 void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size)
 {
+    lower_copy_vol(g, dst, src_addr, size, 0);
+}
+
+/* The same, marked volatile when vol (a copy from or to a volatile structure, which
+ * stays byte accesses with rep movsb whatever its size: D-140 choice 17). */
+void lower_copy_vol(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint64_t size,
+                    int vol)
+{
     struct ir_ins *i;
 
     if (size == 0 || src_addr == 0)
@@ -380,6 +581,13 @@ void lower_copy(struct cg *g, const struct ir_mem *dst, unsigned src_addr, uint6
     i->mem = *dst;
     i->b = src_addr;
     i->imm = (int64_t)size;
+    i->is_volatile = (unsigned char)(vol != 0);
+}
+
+/* Whether type t is volatile-qualified. */
+int lower_is_volatile(const struct type *t)
+{
+    return is_volatile_type(t);
 }
 
 void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
@@ -398,8 +606,8 @@ void lower_zero(struct cg *g, const struct ir_mem *dst, uint64_t size)
 /*
  * The address of the structure or union value e: an lvalue's own storage, or for the
  * values that are not lvalues the storage they were computed from: the left operand
- * of `=` (after the copy), the operand `?:` selected, the right operand of `,`.
- * Functions returning structures by value are refused (14f).
+ * of `=` (after the copy), the operand `?:` selected, the right operand of `,`, the
+ * frame slot a call returned it in, or va_arg's copy (14f).
  */
 unsigned lower_struct_value(struct cg *g, struct node *e)
 {
@@ -421,9 +629,9 @@ unsigned lower_struct_value(struct cg *g, struct node *e)
     case N_CONV: case N_CAST:
         return lower_struct_value(g, e->a);
     case N_CALL:
-        cg_unsupported(g, e->file, e->line, "structure or union returned by value "
-                       "(sub-item 14f)");
-        return 0;
+        return lower_struct_call(g, e);
+    case N_BUILTIN: /* va_arg of a structure or union type */
+        return lower_va_arg(g, e);
     case N_IDENT: case N_MEMBER: case N_INDEX: case N_COMPOUND: case N_UNARY:
     case N_STRING: {
         struct lval lv;

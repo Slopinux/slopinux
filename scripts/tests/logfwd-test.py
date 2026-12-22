@@ -131,6 +131,24 @@ def main():
     check("first burst after recovery drains without further drops", recovered.returncode == 0)
     if recovered.returncode == 0:
         server.accept()[0].close()
+    # A fast reader used to drain the flood before the fixture saw any loss.
+    server.settimeout(5)
+    for order in ("flood-first", "quiet-first"):
+        child = subprocess.Popen([BIN, order], env=env)
+        try:
+            with server.accept()[0] as conn:
+                conn.settimeout(5)
+                records = parse_records(b"".join(iter(lambda: conn.recv(65536), b"")))
+            status = child.wait(timeout=5)
+            quiet = [p for h, p in records if h[3] == "quiet"]
+            check(f"{order}: loss reported and quiet records delivered to fast reader",
+                  status == 0 and quiet == [f"quiet {i}\n".encode() for i in range(80)]
+                  and any(h[3] == "slopinit" and b"noisy=" in p for h, p in records),
+                  f"status {status}, quiet records {len(quiet)}")
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
     process = subprocess.Popen([str(BIN)], cwd=ROOT, env=env,
                                stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)

@@ -753,6 +753,8 @@ static void test_channel(void)
     check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "protocol without control snapshots is refused");
+    check(!peer_press(&p, 500, 100) && !peer_press(&p, 5, 6) && !p.queued,
+          "ignore clicks before HELLO establishes the window size");
     check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
@@ -956,8 +958,24 @@ static void test_terminal_font(void)
 static void test_terminal(void)
 {
     static struct terminal t;
-    term_resize(&t, 56, 40);
 #define FEED(text) term_feed(&t, (const unsigned char *)(text), sizeof(text)-1)
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    FEED("\033[44m\033[1;10H\033[1K\033[0m");
+    term_resize(&t, CLIENT_W-CELL_W, CLIENT_H);
+    check(t.grid[0][0].bg == 4 && t.grid[0][9].bg == 4 && !t.grid[0][10].bg,
+          "resize keeps the coloured erase up to and including the cursor");
+    FEED("\033[42m\033[2;12H\033[1J\033[0m");
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    check(t.grid[1][11].bg == 2 && !t.grid[1][12].bg,
+          "resize keeps the partially erased last row of a coloured display erase");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
+    FEED("abcde\033[H1234\r\nX");
+    term_resize(&t, 80, 40);
+    check(t.grid[0][3].ch == '4' && t.grid[1][0].ch == 'X' && t.y == 1,
+          "explicit newline replaces a previous automatic wrap on the same row");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
     FEED("abcd");
     check(t.x == 4 && t.y == 0 && t.grid[0][3].ch == 'd', "terminal delays right-edge wrap");
     FEED("e\r\nf");
@@ -1347,6 +1365,19 @@ static void test_manager(void)
         check(0, "window manager desktop");
         return;
     }
+    struct scene initial = d.scene;
+    void *layers = desktop_bench_layers(&d);
+    struct window *stack = d.scene.stack;
+    check(layers && d.scene.count == 9 && stack[0].id == WINDOWS+1 &&
+          stack[0].image.pixels == initial.stack[0].image.pixels &&
+          stack[0].image.width == 640 && stack[0].image.height == 480 &&
+          stack[1].id == 1 && stack[8].id == 2, "benchmark preserves wallpaper and clients");
+    int separate = d.scene.count == 9;
+    for (unsigned i = 2; i+1 < d.scene.count; i++)
+        separate &= stack[i].id > WINDOWS+1;
+    check(separate, "benchmark layers use no desktop-owned IDs");
+    d.scene = initial;
+    free(layers);
     click_at(&d, 540, 232);
     check(desktop_focus(&d) == 1 && d.hidden[1].id == 2, "title minus minimises front client");
     click_at(&d, 220, 16);

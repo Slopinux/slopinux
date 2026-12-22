@@ -1,0 +1,15 @@
+FILE:15: error: plain@tpoff: the symbol is not thread-local
+FILE:16: error: plain@gottpoff: the symbol is not thread-local
+FILE:17: error: lcomm@tpoff: the symbol is not thread-local
+FILE:18: error: common@tpoff: the symbol is not thread-local
+FILE:19: error: func@tpoff: the symbol is not thread-local
+FILE:20: error: tfunc@tpoff: the symbol is not thread-local
+FILE:21: error: later@tpoff: the symbol is a constant
+FILE:22: error: local symbol .Lnone is not defined
+FILE:23: error: thread-local symbol tls used without a TLS operator such as @tpoff (not supported)
+FILE:24: error: thread-local symbol alias used without a TLS operator such as @tpoff (not supported)
+FILE:25: error: thread-local symbol (numeric label or .) used without a TLS operator such as @tpoff (not supported)
+FILE:26: error: thread-local symbol tls used without a TLS operator such as @tpoff (not supported)
+FILE:28: error: thread-local symbol tls used without a TLS operator such as @tpoff (not supported)
+FILE:29: error: plain@dtpoff: the symbol is not thread-local
+FILE:32: error: own@gottpoff in the section of the symbol itself (not supported)

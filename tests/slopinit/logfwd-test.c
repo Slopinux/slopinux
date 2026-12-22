@@ -64,6 +64,11 @@ static int wait_empty(void)
 static int flood_mode(int quiet_first)
 {
     logfwd_init();
+    /* Even a fast daemon must see backpressure. Each pressure flush can
+     * release at most one byte while the 3000 noisy records are queued.
+     * Restore unrestricted sends for delivery and the loss report. */
+    logfwd_test_set_send_limit(1);
+    logfwd_test_set_single_send(1);
     for (int pass = 0; pass < 2; pass++) {
         if (pass == quiet_first) {
             for (int i = 0; i < 3000; i++)
@@ -79,6 +84,8 @@ static int flood_mode(int quiet_first)
             }
         }
     }
+    logfwd_test_set_single_send(0);
+    logfwd_test_set_send_limit(0);
     if (!logfwd_test_dropped())
         return 1;
     return wait_empty();
