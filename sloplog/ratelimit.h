@@ -31,5 +31,7 @@ void rate_init(struct rate_table *table, unsigned int rate, unsigned int burst);
 
 /* Returns 1 if a datagram from uid at monotonic time now_ns may be stored, else 0. */
 int rate_allow(struct rate_table *table, uid_t uid, unsigned long long now_ns);
+int rate_charge(struct rate_table *table, uid_t uid, unsigned long long now_ns,
+                unsigned int cost);
 
 #endif

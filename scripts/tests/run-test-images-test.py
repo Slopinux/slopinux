@@ -51,6 +51,14 @@ TWIN_OF = {"run-test-libc-slopcc-debug": "run-test-libc"}
 # A suite of the compiler itself, not of a component built by it: there is no default-build
 # suite it could be compared with (14n, D-219).
 NO_TWIN = {"run-test-slopcc-package"}
+# The two suites of tests/spam/spam-build-selftest.rs, which picks its suite from its
+# fixtures and prints a final banner of its own (#403): target -> (banner, image variable).
+# Each host target must require its own suite's banner and boot its own image.
+SUITE_IMAGES = {
+    "run-test-spam-build": ("spam-build-selftest: PASS (", "SPAM_BUILD_INITRAMFS"),
+    "run-test-slopcc-package": ("slopcc-package-selftest: PASS (",
+                                "SLOPCC_PACKAGE_INITRAMFS"),
+}
 
 
 def suite_deadline(seconds):
@@ -239,6 +247,57 @@ def twin_problems(recipes):
     return len(suites), problems
 
 
+def unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1]
+    return value
+
+
+def suite_settings(recipes):
+    """The boot settings of each spam-build suite target, where it has a boot command."""
+    settings = {}
+    for target in SUITE_IMAGES:
+        command = boot_command(recipes.get(target, []))
+        if command is not None:
+            settings[target] = command[0]
+    return settings
+
+
+def suite_problems(settings):
+    """Each spam-build suite target boots its own image and requires its own banner."""
+    problems = []
+    for target, (banner, image) in sorted(SUITE_IMAGES.items()):
+        ours = settings.get(target)
+        if ours is None:
+            problems.append(f"{target}: no boot command")
+            continue
+        got = unquote(ours.get("BANNER", ""))
+        if got != banner:
+            problems.append(f"{target}: BANNER is {got or 'not set'}, expected '{banner}'")
+        got = unquote(ours.get("INITRAMFS", ""))
+        want = f"$({image})"
+        if got != want:
+            problems.append(f"{target}: INITRAMFS is {got or 'not set'}, expected '{want}'")
+    return problems
+
+
+def suite_swap_problems(settings):
+    """The suite checks catch the two suites' banners or images swapped."""
+    if set(settings) != set(SUITE_IMAGES):
+        return []
+    problems = []
+    first, second = sorted(SUITE_IMAGES)
+    for name in ("BANNER", "INITRAMFS"):
+        swapped = {target: dict(found) for target, found in settings.items()}
+        swapped[first][name], swapped[second][name] = (
+            swapped[second].get(name, ""), swapped[first].get(name, ""))
+        found = suite_problems(swapped)
+        for target in (first, second):
+            if not any(problem.startswith(f"{target}: {name} ") for problem in found):
+                problems.append(f"swapping {name} was not caught for {target}: {found}")
+    return problems
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: run-test-images-test.py MAKE")
@@ -266,6 +325,11 @@ def main():
     for problem in differences:
         print(f"run-test-images-test: FAIL: {problem}")
     failures += len(differences)
+    settings = suite_settings(recipes)
+    suite_diff = suite_problems(settings) + suite_swap_problems(settings)
+    for problem in suite_diff:
+        print(f"run-test-images-test: FAIL: {problem}")
+    failures += len(suite_diff)
     if checks < 40:
         print(f"run-test-images-test: FAIL: only {checks} images found in run-* rules")
         return 1
@@ -277,8 +341,8 @@ def main():
     deadlines = sum(len(names) for names in TWIN_DEADLINES.values())
     print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
           f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
-          f"{len(TWIN_DEADLINES)} of them set apart by D-081; no make warning, no audit stamp "
-          f"with %)")
+          f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
+          f"require their own banners and images; no make warning, no audit stamp with %)")
     return 0
 
 

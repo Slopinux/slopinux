@@ -436,7 +436,9 @@ struct node *builtin_call(struct sema *s, struct node *n)
         n->cst = CK_ARITH;
         fold_float_builtin(s, n, 0);
         return n;
-    case B_NAN: case B_NANF: case B_NANL:
+    case B_NAN: case B_NANF: case B_NANL: {
+        char what[96];
+
         if (a->kind == N_STRING && a->str->prefix == SP_NONE) {
             n->a = expr(s, a);
             n->cst = CK_ARITH;
@@ -450,7 +452,14 @@ struct node *builtin_call(struct sema *s, struct node *n)
         n->a = assign_conv(s, expr(s, a),
                            pointer_to(s, with_quals(s, basic_type(s, TY_CHAR), Q_CONST)),
                            "passing argument 1 of", a);
-        return is_error(n->a->ety) ? bad(s, n) : n;
+        if (is_error(n->a->ety))
+            return bad(s, n);
+        (void)snprintf(what, sizeof what,
+                       "a non-string-literal argument to '%s' (no Slopinux source uses one)",
+                       n->name->name);
+        sunsupported(s, n->file, n->line, what);
+        return bad(s, n);
+    }
     case B_ISNAN: case B_ISINF: case B_ISFINITE: case B_ISNORMAL: case B_SIGNBIT:
         n->a = real_floating_arg(s, a, n);
         return is_error(n->a->ety) ? bad(s, n) : n;
