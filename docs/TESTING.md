@@ -2775,8 +2775,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   exact environment, writes outside the build area (`/`, `/bin`, an input, `/tmp`,
   `/proc/self/root`, `..`, the host path of the secret), reading the secret, a down
   loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
-  ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
-  double fork. The report lists every SKIP line.
+  EPERM and a separate read of `0` from `/proc/sys/user/max_user_namespaces`
+  inside the sandbox, no leaked descriptor, the time limit, and no sandbox process
+  left after a double fork. The report lists every SKIP line.
+  Both sandbox suites check filter mode, `unshare(0)`, namespace `clone`, x32
+  `getpid` and blocked calls with invalid arguments (including `open_tree_attr`)
+  for EPERM, `clone3` for ENOSYS and filter inheritance across fork and exec.
+  The QEMU suite also requires EPERM for i386 `getpid` via `int 0x80` on the
+  guest kernel with IA32 emulation. `spam-unit` evaluates the generated BPF
+  directly for both ABIs, each namespace flag, blocked numbers and ordinary
+  native calls, without relying on the kernel's own permission checks.
   Whether the real runs are skipped is decided once, before any sandbox runs, by an
   independent probe of the host (`restricted_host`): `unshare(0)` failing with EPERM
   (a system-call filter), `user.max_user_namespaces` or
@@ -3139,9 +3147,44 @@ never end up in a runtime image, and the ELF audit enforces that.
   `stage8-11-build`): dependencies from an `https://` repository added with `repo
   add --ca FILE` (a loopback TLS 1.3 server whose CA and certificate for 127.0.0.1
   the suite makes with `openssl`): built, handshakes seen, the dependency and its
-  runtime dependency in the store and in the answer; and the `https://` source
-  refusal names its real reason (no option names CA certificates). 2,278 checks as
-  uid 1000 (2026-12-12; the root branch was not rerun).
+  runtime dependency in the store and in the answer. The source tests now use
+  a separate TLS server: explicit source CA, malformed or missing CA before
+  connection, unrelated CA, downgrade and cross-port refusal, digest mismatch
+  before the runner, same-origin redirect and packaged output. A local-only
+  recipe refuses an unused CA.
+- `make run-test-spam-build` publishes a signed `hello` recipe and binary
+  inside QEMU. `build hello@1.0` must reproduce the local package byte for
+  byte in the real sandbox. `install --build` changes an option visible
+  in the active tree, then `install --binary` restores the published bytes
+  for the same version. Both private build directories must be gone.
+- `spam-build-run` checks named builds with a stand-in runner: source
+  patches, cache reuse, damaged and missing recipes, build and runtime
+  dependencies, locked profiles, binary dry runs, explicit HTTPS source
+  CA and incompatible flags. A signed HTTP-only recipe built by name
+  without `--ca` follows a same-origin redirect and rejects a different
+  port before opening a TCP connection to it.
+- `fetch-recipe`: `spam-build-run` checks HTTP and TLS repositories,
+  exact bytes, one mirror request after primary shutdown or certificate
+  refusal, and no request for an older recipe when the newest package
+  has none. `spam-core-run` checks local tampering, symlinks, exclusive
+  output creation, SIGXFSZ halfway through the write followed by a retry, mode 0600
+  and withdrawal.
+- `make spam-core-run` includes `paired_recipes` in the non-root publisher
+  suite: separate publisher keys, a mixed pending release, tamper detection
+  before cosigning, client discovery, binary installation and withdrawal.
+  `repo clean` preserves recipes with truncated history, an invalid signature
+  or a signature from a key authorized only for snapshots in this repository.
+  With two published versions, withdrawing 1.0.0 removes only its two files
+  and preserves both 2.0.0 archives byte for byte.
+- `make spam-unit-run` covers `.slrecipe` signature, target binding, framing
+  and local source checks. With two required targets signatures, `pending_recipes`
+  checks that the second signer rejects changes to existing recipes on targets
+  renewal, additions or drops on root renewal, and recipe withdrawals that
+  disagree with binary withdrawals. Each corrected release must commit.
+  `make spam-build-run` exercises `package --recipe`
+  as an ordinary user, including reproducibility, declared inputs, an
+  unreachable remote URL, a script symlink, accidental inclusion of the
+  signing key and a changed local source.
 - `make run-test-spam-build` adds the recipe `deps` and, as uid 1000 inside the VM,
   `spam package` of a dependency (`greeter`) and of its runtime dependency
   (`greetlib`), `key generate` (four roles), `repo create`, `repo publish`, `repo
@@ -3418,7 +3461,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   old key must stay pending), edits of a pending release left by an interruption
   just after `pending-written` (plan roles, base, a removed file, a flipped byte;
   `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
-  fresh client after every step. The host suite adds a failed `key generate` under
+  fresh client after every step. The host publisher test `recipe_preservation`
+  verifies that `repo sign` refuses signed unpaired additions, replacements and removals
+  of recipe references without changing the repository. A fresh client reads the
+  recipe and installs the binary after each refusal and after a normal renewal.
+  The host suite adds a failed `key generate` under
   a zero file-size limit (no file left, retry works), a targets key replaced
   without the lost key through the CLI (install afterwards, a fresh client, a
   release signed in a copy with the lost key refused) and `--signing-key` from
@@ -4490,9 +4537,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   --install` of a new version (`locked`); with build-dependency store objects,
   cached archives, a build-cache entry, a leftover build directory and a
   `.spam-build-` temporary file, `doctor` (also `--fix --yes`) reports and changes
-  nothing, `clean` leaves them, `cache clean` empties `STATE/cache/` only, and
+  nothing, `clean` leaves them, `cache clean` empties both cache directories, and
   `clean` and `cache clean` during a held build leave its objects and the build
-  finishes. `install_answer()`: `build --install` of a recipe with an optional
+  finishes. `cache_contention()` holds a writer at publication, checks cleanup
+  returns `busy` and a second build waits at lookup or publication, and separately
+  locks the directory after `build-run` to check publication resumes.
+  `cache_replacement()` swaps a file at `checked` and verifies the diagnostic
+  names the retained replacement. `install_answer()`: `build --install` of a recipe with an optional
   dependency gives `install.recommendations` (not installed, then installed),
   `install.tls_warnings == []` and the text recommendation line. Review of the
   joint PR: `dependency_refusals()` checks both damaged-store-object messages in

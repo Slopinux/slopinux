@@ -123,6 +123,7 @@ steps! {
     Overlap = 41 "overlap",
     // Added for the owner's answer on the base /bin (D-112).
     BaseBin = 42 "base-bin",
+    Seccomp = 43 "seccomp",
     Wait = 37 "wait",
 }
 

@@ -21,14 +21,17 @@ trust path, hostile dependency content, the scope lock, and an injected error
 and a kill at every checkpoint of a build with dependencies. The sandbox is
 exercised by the QEMU suite run-test-spam-build.
 """
+from contextlib import contextmanager
 import functools
 import gzip
 import hashlib
 import http.server
 import io
 import json
+import fcntl
 import os
 from pathlib import Path
+import select
 import shutil
 import socket
 import ssl
@@ -248,9 +251,18 @@ def usage():
     d, r, out = recipe("usage", [("file", "hello-1.0.tar", tar_bytes("hello-1.0", SRC), [], None)])
     cases = [
         (["build", r], "build needs --sign-key FILE"),
+        (["install", "--build", "hello"], "needs --sign-key FILE"),
+        (["install", "--build", "hello", "--binary"], "choose one"),
+        (["install", "hello", "--build", "--dry-run", "--sign-key", key], "does not accept"),
+        (["install", "--binary", "./local.slpkg"], "require a repository"),
+        (["install", "--build", "hello", "--with", "/tmp/file"], "require a repository"),
+        (["build", "--binary", "hello"], "choose one"),
+        (["install", "--binary", "hello", "--binary"], "duplicate --binary"),
         (["package", r], "package needs --sign-key FILE"),
+        (["build", r, "--recipe", "--sign-key", key], "--recipe requires package"),
         (["build", r, "--sign-key", key, "--key", key], "--key is only valid for local install"),
-        (["list", "--sign-key", key], "--sign-key and --output require build or package"),
+        (["list", "--sign-key", key], "--sign-key requires build or package"),
+        (["fetch-recipe", "hello", "--sign-key", key], "--sign-key requires build or package"),
         (["list", "--no-cache"], "--option, --no-cache, --install and --time-limit require build"),
         (["install", "x", "--install"], "--option, --no-cache, --install and --time-limit require build"),
         (["build", r, "--sign-key", key, "--time-limit", "0"], "--time-limit takes whole seconds"),
@@ -391,7 +403,7 @@ def success():
     check("already exists" in err(res) and "stand-in:" not in err(res), "output: an existing package is never replaced")
     check(pkg.read_bytes() == (o2 / pkg.name).read_bytes(), "output: unchanged")
     # Default output: the working directory; --time-limit reaches the runner.
-    res = spam(["build", "recipe", "--sign-key", key, "--no-cache", "--time-limit", "5"], cwd=d)
+    res = spam(["build", "./recipe", "--sign-key", key, "--no-cache", "--time-limit", "5"], cwd=d)
     check((d / pkg.name).exists() and "seconds=5" in err(res), "output: the working directory by default; --time-limit")
     return pkg, j["public_key"]
 
@@ -446,7 +458,7 @@ def refusals():
             assert old in t, (old, t)
             p.write_text(t.replace(old, new))
         return f
-    case("https", "https:// sources are refused: spam build has no option yet to name the CA certificates that verify them (SPAM ships none, D-094)", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
+    case("https", "https:// sources require --ca FILE", mutate=toml_edit('file = "hello-1.0.tar"', 'url = "https://example.com/hello-1.0.tar"'))
     case("build-deps", "this scope has no repository configured", build_deps='"cc"')
     case("two-archs", "exactly one entry", arch='"x86_64", "aarch64"')
     case("local-build", "[local-build] is written by spam build", extra='\n[local-build]\ntarget = "x86_64"\n')
@@ -699,6 +711,109 @@ def hostile_destdir():
     check(Path("/").exists() and key.exists(), "removal: nothing outside was followed")
 
 
+@contextmanager
+def cache_process(st, args, hold=None):
+    child_env = dict(env, SPAM_TEST_HOLD=hold) if hold else env
+    with subprocess.Popen([fixture, *args, "--root", st], env=child_env, cwd=scratch,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as p:
+        try:
+            if hold:
+                while select.select([p.stderr], [], [], 10)[0]:
+                    line = p.stderr.readline()
+                    if not line:
+                        raise AssertionError(f"exited before {hold}")
+                    if line.strip() == f"fault-hold: {hold}".encode():
+                        break
+                else:
+                    raise AssertionError(f"did not reach {hold}")
+            yield p
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
+def cache_contention(stage):
+    d, r, out = recipe(stage, [("file", "hello.tar", tar_bytes("hello", SRC), [], None)])
+    st = d / "state"
+    cache = st / "build-cache"
+    package = "hello-1.0-x86_64.slpkg"
+    args = ["build", r, "--sign-key", key, "--json", "--output"]
+
+    def waiting(p, release=None):
+        try:
+            result = p.communicate(release, timeout=0.3)
+        except subprocess.TimeoutExpired:
+            return
+        raise AssertionError(f"{stage}: build did not wait: {result}")
+
+    def finish(p, dest, cached=False, release=None):
+        stdout, stderr = p.communicate(release, timeout=10)
+        check(p.returncode == 0 and (dest / package).is_file() and json.loads(stdout)["cached"] == cached,
+              f"{stage}: missing or unexpected output: {stdout} {stderr}")
+
+    if stage == "publication":
+        with cache_process(st, [*args, out], "build-run") as p:
+            fd = os.open(cache, os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                waiting(p, b"x")
+            finally:
+                os.close(fd)
+            finish(p, out)
+        return
+
+    if stage == "two-writers":
+        other = fresh("concurrent-output")
+        with cache_process(st, [*args, other], "build-run") as second:
+            with cache_process(st, [*args, out], "build-cache-write") as first:
+                waiting(second, b"x")
+                finish(first, out, release=b"x")
+                finish(second, other)
+                check((out / package).read_bytes() == (other / package).read_bytes(), "both writers finish")
+        return
+
+    with cache_process(st, [*args, out], "build-cache-write") as writer:
+        if stage == "lookup":
+            other = fresh("second-output")
+            with cache_process(st, [*args, other]) as reader:
+                waiting(reader)
+                finish(writer, out, release=b"x")
+                finish(reader, other, cached=True)
+                check((out / package).read_bytes() == (other / package).read_bytes(), "same cached bytes")
+        else:
+            downloads = st / "cache"
+            downloads.mkdir(mode=0o700, exist_ok=True)
+            archive = downloads / ("a" * 64 + ".slpkg")
+            archive.write_bytes(b"keep")
+            archive.chmod(0o600)
+            cached = cache / ("b" * 64 + ".slpkg")
+            cached.write_bytes(b"keep build")
+            cached.chmod(0o600)
+            res = spam(["cache", "clean", "--yes", "--json", "--root", st], status=1, root_state=False)
+            check(json.loads(res.stderr.splitlines()[-1])["error"]["code"] == "busy", "writer excludes cleaner")
+            check(archive.read_bytes() == b"keep" and cached.read_bytes() == b"keep build", "both caches unchanged")
+            finish(writer, out, release=b"x")
+            spam(["cache", "clean", "--yes", "--root", st], root_state=False)
+            check(not any(cache.iterdir()) and not any(downloads.iterdir()), "cleanup after publication")
+
+
+def cache_replacement():
+    st = fresh("replacement")
+    cache = st / "build-cache"
+    cache.mkdir(mode=0o700)
+    entry = cache / ("b" * 64 + ".slpkg")
+    entry.write_bytes(b"old")
+    entry.chmod(0o600)
+    with cache_process(st, ["cache", "clean", "--yes"], "checked") as cleaner:
+        new = st / "replacement"
+        new.write_bytes(b"new")
+        new.chmod(0o600)
+        new.replace(entry)
+        _, stderr = cleaner.communicate(b"x", timeout=10)
+        check(cleaner.returncode == 1 and f"{entry} changed while" in stderr.decode(), f"replacement path: {stderr}")
+        check(entry.read_bytes() == b"new", "replacement retained")
+
+
 def faults():
     """Every checkpoint of build, cache, output and --install: an injected error
     and a kill leave no partial package, no partial cache entry and a usable
@@ -766,6 +881,40 @@ def install():
     check(res.returncode == 0 and (istate / "profiles/dev/current/tree/bin/built").exists(), f"install: --profile {res.stderr}")
 
 
+def package_recipe():
+    data = tar_bytes("hello", SRC)
+    _, r, out = recipe("package-recipe", [
+        ("file", "hello.tar", data, ["fix.patch"], None),
+        ("url", "remote.tar", b"remote bytes", [], "http://127.0.0.1:1/remote.tar"),
+    ], patches={"fix.patch": "patch data\n"})
+    (r / "irrelevant").write_bytes(b"private unrelated file")
+    cmd = ["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"]
+    def pack(status=0):
+        return spam(cmd, root_state=False, status=status)
+    result = json.loads(pack().stdout)
+    path = Path(result["recipe"])
+    raw = path.read_bytes()
+    check(path == out / (hashlib.sha256(raw).hexdigest() + ".slrecipe"), "recipe: content-addressed output")
+    check(raw.startswith(b"SLREC\x01\r\n") and b"private unrelated file" not in raw
+          and b"remote bytes" not in raw and b"patch data\n" in raw and data in raw, "recipe: declared local inputs only")
+    pack(1)
+    check(path.read_bytes() == raw, "recipe: refuses existing output")
+    path.unlink()
+    pack()
+    check(path.read_bytes() == raw, "recipe: repeatable bytes")
+    path.unlink()
+    script = r / "build.sh"
+    script.write_bytes(key.read_bytes())
+    check("signing key" in err(pack(1)), "recipe: refuses signing key among inputs")
+    script.unlink()
+    script.symlink_to(key)
+    check("symbolic link" in err(pack(1)), "recipe: refuses script symlink")
+    script.unlink()
+    script.write_text("exit 99\n")
+    (r / "sources/hello.tar").write_bytes(b"changed")
+    check("SHA-256" in err(pack(1)) and not list(out.iterdir()), "recipe: checks source digest before output")
+
+
 def package_cmd():
     d = fresh("package")
     p = d / "pkg"
@@ -825,6 +974,8 @@ def as_root():
         res = spam([command, r, "--sign-key", key, "--output", out], status=1, root_state=command == "build")
         check(f"spam {command} refuses to run as root" in err(res), f"root: {command} is refused")
     nothing_left(out, "root")
+    res = spam(["install", "--build", "hello", "--sign-key", key], status=1)
+    check("refuses to run as root" in err(res), "root: install --build cannot start a fetch")
     check(not (state / "build-cache").exists(), "root: no state is written")
     # An ordinary user whose group is 0 (D-112: group 0 is refused, also as a
     # supplementary group): spam build refuses before any source is read, any
@@ -1268,6 +1419,85 @@ def dependency_refusals(repo):
     shutil.rmtree(obj)
 
 
+def named_builds():
+    data = tar_bytes("hello-1", SRC)
+    _, r, out = recipe("named", [("file", "hello.tar", data, ["one.patch"], None)],
+                       patches={"one.patch": PATCH1}, build_deps='"cc"')
+    manifest = r / "package.toml"
+    manifest.write_text(manifest.read_text().replace("runtime = []", 'runtime = ["libcc"]'))
+    packed = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+    signed = Path(json.loads(packed.stdout)["recipe"])
+    binary = make_package("hello", "1.0", {"bin/hello": b"binary\n"})
+    repo = Repo("named", [binary, signed, PKGS["cc1"], PKGS["lib"]])
+    st = client("named-state", [repo])
+    stored = repo.dir / "recipes" / signed.name
+    stored.write_bytes(b"X" + signed.read_bytes()[1:])
+    failed = run(st, "install", "--build", "hello", "--sign-key", key, status=1, exe=fixture)
+    check("verification" in err(failed) and "stand-in:" not in err(failed) and not generation(st),
+          "named: reject changed archive before execution")
+    stored.write_bytes(signed.read_bytes())
+    # A same-name directory in the working directory cannot supply the script.
+    (scratch / "hello").mkdir(exist_ok=True)
+    j = json.loads(build_in(st, "hello@1.0", out, "--json").stdout)
+    check(j["recipe_repository"] == "named" and j["recipe"]["sha256"] == sha(signed) and not generation(st),
+          "named: build only with signed recipe provenance")
+    pkg = Path(j["package"])
+    check(read_slpkg(pkg)[1]["bin/hello"][2] == b"echo hello, patched\n", "named: signed source and patch")
+    source = ["install", "hello", "--build", "--sign-key", key, "--json"]
+    j = json.loads(run(st, *source, exe=fixture).stdout)
+    tree = st / "profiles/default/current/tree"
+    check(j["cached"] and "package" not in j and j["install"]["changed"], "named: install cached build without external output")
+    check((tree / "bin/hello").read_bytes() == b"echo hello, patched\n" and (tree / "lib/libcc").is_file()
+          and not (tree / "bin/cc").exists(), "named: install runtime dependency, keep build dependency private")
+    run(st, "lock")
+    frozen = generation(st)
+    run(st, "install", "--binary", "hello", status=1)
+    check(generation(st) == frozen, "named: --binary respects a profile locked to the source build")
+    run(st, "unlock")
+    stored.unlink()
+    before = generation(st)
+    run(st, *source, exe=fixture, status=1)
+    check(generation(st) == before and not list((st / "build").iterdir()), "named: no binary fallback, private build cleanup")
+    run(st, "install", "--binary", "hello", "--dry-run")
+    check(generation(st) == before, "named: dry-run keeps source build")
+    run(st, "install", "hello", "--binary")
+    check((tree / "bin/hello").read_bytes() == b"binary\n", "named: replace same version with binary without recipe")
+    run(st, "verify", "hello")
+
+
+def named_http_redirects():
+    """HTTP alone, without --ca: the named build supplies the origin restriction."""
+    sys.path.insert(0, str(root / "tests/spam"))
+    import httpfixture
+    source = httpfixture.RepoServer(served)
+    other = httpfixture.RepoServer(served)
+    try:
+        data = tar_bytes("hello-1", {"fake-install": b"file verified.txt 644 verified\n"})
+        path = "/named.tar"
+        _, r, out = recipe("named-http", [("url", "named.tar", data, [], source.url + path)])
+        packed = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+        binary = make_package("hello", "1.0", {"bin/hello": b"binary\n"})
+        repo = Repo("named-http", [binary, Path(json.loads(packed.stdout)["recipe"])])
+        st = client("named-http-state", [repo])
+
+        # Both ports serve the correct bytes, so a digest mismatch cannot hide a redirect.
+        source.rule(path, "redirect", other.url + path, times=1)
+        failed = build_in(st, "hello", out, "--no-cache", status=None)
+        check(other.accepted == 0, f"named HTTP: connections to second port: {other.accepted}")
+        check(failed.returncode == 1 and "unconfigured origin" in err(failed) and source.paths() == [path],
+              f"named HTTP: reject a port change: {err(failed)}")
+
+        source.rule(path, "redirect", source.url + "/same.tar", times=1)
+        source.rule("/same.tar", "serve", "named.tar", times=1)
+        build_in(st, "hello", out, "--no-cache")
+        files = read_slpkg(out / "hello-1.0-x86_64.slpkg")[1]
+        check(source.paths() == [path, path, "/same.tar"] and files["verified.txt"][2] == b"verified\n",
+              "named HTTP: follow a same-origin redirect and package the source")
+    finally:
+        other.stop()
+        source.stop()
+
+
 def https_dependencies(repo):
     """Build dependencies from an https:// repository take the path of `install
     NAME` (D-120): `repo add --ca FILE` stores the CA certificate, and the build
@@ -1295,6 +1525,117 @@ def https_dependencies(repo):
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain(certs / "server.pem", certs / "server.key")
     ctx.set_alpn_protocols(["http/1.1"])
+    # Source trust is supplied by the user, independently of any repository.
+    openssl("genpkey", *ec, "-out", "other.key")
+    openssl("req", "-new", "-key", "other.key", "-subj", "/CN=other CA", "-out", "other.csr")
+    openssl("x509", "-req", "-sha256", "-in", "other.csr", "-key", "other.key", "-days", "30",
+            "-extfile", "ca.ext", "-out", "other.pem")
+    source = httpfixture.RepoServer(served, tls=ctx)
+    try:
+        data = tar_bytes("secure-1", {"fake-install": b"file verified.txt 644 verified\n"}, gz=True)
+        path = "/secure.tar.gz"
+        _, r, out = recipe("source-https", [("url", "secure.tar.gz", data, [], source.url + path)])
+        cmd = ["build", r, "--sign-key", key, "--output", out, "--no-cache"]
+        ca = ["--ca", certs / "ca.pem"]
+        for args, why in [([], "require --ca"), (["--ca", key], "CA file")]:
+            res = spam(cmd + args, status=1)
+            check(why in err(res) and source.accepted == 0, f"source CA before connection: {err(res)}")
+        res = spam(cmd + ["--ca", certs / "other.pem"], status=1)
+        check("downloading" in err(res) and not source.paths() and "stand-in:" not in err(res), f"wrong source CA: {err(res)}")
+        other = httpfixture.RepoServer(served, tls=ctx)
+        try:
+            source.rule(path, "redirect", other.url + path, times=1)
+            res = spam(cmd + ca, status=1)
+            check("unconfigured origin" in err(res) and other.accepted == 0, f"source cross-origin redirect: {err(res)}")
+        finally:
+            other.stop()
+        source.rule(path, "redirect", base_url + path, times=1)
+        res = spam(cmd + ca, status=1)
+        check("https:// to http://" in err(res) and "stand-in:" not in err(res), f"source downgrade: {err(res)}")
+        (served / "secure.tar.gz").write_bytes(data + b"x")
+        res = spam(cmd + ca, status=1)
+        check("SHA-256" in err(res) and "stand-in:" not in err(res), f"source digest: {err(res)}")
+        nothing_left(out, "refused TLS sources")
+        (served / "secure.tar.gz").write_bytes(data)
+        source.rule(path, "redirect", "/same-origin.tar.gz", times=1)
+        source.rule("/same-origin.tar.gz", "serve", "secure.tar.gz", times=1)
+        res = spam(cmd + ca + ["--json"])
+        check(json.loads(res.stdout)["source_ca_warnings"] == [], "source CA without warnings")
+        files = read_slpkg(out / "hello-1.0-x86_64.slpkg")[1]
+        check(files["verified.txt"][2] == b"verified\n" and source.paths()[-1] == "/same-origin.tar.gz", "source downloaded and packaged over TLS")
+        _, local, dest = recipe("local-ca", [("file", "local.tar.gz", data, [], None)])
+        res = spam(["build", local, "--sign-key", key, "--output", dest, *ca], status=1)
+        check("requires an https:// source" in err(res), "unused source CA refused")
+        archive = spam(["package", r, "--recipe", "--sign-key", key, "--output", out, "--json"], root_state=False)
+        name_repo = Repo("secure", [out / "hello-1.0-x86_64.slpkg", Path(json.loads(archive.stdout)["recipe"])])
+        secure_state = client("secure-named", [name_repo])
+        command = ["install", "--build", "hello", "--sign-key", key, "--no-cache"]
+        missing = run(secure_state, *command, exe=fixture, status=1)
+        check("require --ca" in err(missing) and not generation(secure_state), "named: explicit HTTPS trust required")
+        run(secure_state, *command, *ca, exe=fixture)
+        check((secure_state / "profiles/default/current/tree/verified.txt").read_bytes() == b"verified\n",
+              "named: HTTPS source installed")
+    finally:
+        source.stop()
+    # Fetching a recipe needs only the repository CA. Its source server
+    # has stopped; fetching the recipe must not access the source at all.
+    signed = Path(json.loads(archive.stdout)["recipe"])
+    paired = Repo("recipes", [make_package("hello", "1.0", {"bin/hello": b"unused"}), signed,
+                              make_package("hello", "2.0", {"bin/hello": b"newer"})])
+    fetched = fresh("fetched")
+    fetch = ["fetch-recipe", "hello@1.0", "--output", fetched, "--json"]
+    server = httpfixture.RepoServer(paired.dir, tls=ctx)
+    mirror = httpfixture.RepoServer(paired.dir, tls=ctx)
+    try:
+        st = fresh("recipe-https") / "state"
+        run(st, "repo", "add", paired.name, server.url, "--root-sha256", paired.digest,
+            "--ca", certs / "ca.pem", "--mirror", mirror.url)
+        before = server.paths()[:]
+        missing = run(st, "fetch-recipe", "hello", "--output", fetched, status=1)
+        check("no recipe for hello 2.0" in err(missing), "recipe: missing latest recipe names the selected version")
+        check(server.paths() == before, "recipe: no fallback to older version with recipe")
+        result = json.loads(run(st, *fetch).stdout)
+        check(server.paths()[len(before):] == ["/recipes/" + signed.name] and Path(result["path"]).read_bytes() == signed.read_bytes(),
+              "recipe: one TLS request, signed bytes preserved")
+        refused = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        refused.load_cert_chain(certs / "other.pem", certs / "other.key")
+        refused.set_alpn_protocols(["http/1.1"])
+        server.tls = refused
+        (fetched / signed.name).unlink()
+        result = json.loads(run(st, *fetch).stdout)
+        check(mirror.paths() == ["/recipes/" + signed.name] and len(result["warnings"]) == 1
+              and str(server.port) in result["warnings"][0] and Path(result["path"]).read_bytes() == signed.read_bytes(),
+              f"recipe: refused primary certificate, one verified TLS mirror request: {result}")
+    finally:
+        server.stop()
+        mirror.stop()
+    http = client("recipe-http", [(paired, paired.served("paired"))])
+    (fetched / signed.name).unlink()
+    run(http, *fetch)
+    check((fetched / signed.name).read_bytes() == signed.read_bytes(), "recipe: HTTP signed archive")
+    primary = httpfixture.RepoServer(paired.dir)
+    mirror = httpfixture.RepoServer(paired.dir)
+    try:
+        try:
+            st = fresh("recipe-mirror") / "state"
+            run(st, "repo", "add", paired.name, primary.url, "--root-sha256", paired.digest, "--mirror", mirror.url)
+            primary.clear()
+            primary.rule("/repository.json", "reset", 0)
+            run(st, "update", status=1)
+            check("/repository.json" in primary.paths() and not mirror.paths(),
+                  "recipe: timestamp still stops at an unresponsive primary (170.b)")
+            # A failed update marks the repository unavailable. Restore
+            # a verified snapshot before testing the archive path.
+            primary.clear()
+            run(st, "update")
+        finally:
+            primary.stop()
+        (fetched / signed.name).unlink()
+        run(st, *fetch)
+        check(mirror.paths() == ["/recipes/" + signed.name] and (fetched / signed.name).read_bytes() == signed.read_bytes(),
+              "recipe: one HTTP mirror request after primary stopped")
+    finally:
+        mirror.stop()
     tls = httpfixture.RepoServer(repo.dir.parent, tls=ctx)
     try:
         st = fresh("deps-https") / "state"
@@ -1580,7 +1921,7 @@ def management(repo):
     left = st / "build" / "build-0123456789abcdef"
     left.mkdir(mode=0o700)
     (left / "partial").write_bytes(b"x")
-    tmp = st / "build-cache" / ".spam-build-0123456789abcdef"
+    tmp = st / "build-cache" / (".spam-build-" + "0123456789abcdef" * 2)
     tmp.write_bytes(b"x")
     tmp.chmod(0o600)
     kept = (tree("store"), tree("build"), tree("build-cache"))
@@ -1592,12 +1933,25 @@ def management(repo):
     # clean removes old states only (D-131): never a store object, the build cache or a build directory.
     j("clean", "--yes")
     check((tree("store"), tree("build"), tree("build-cache")) == kept, "management: clean leaves the build's files")
-    # cache clean removes the cached archives only (D-138; build caches unfinished).
+    # Validate both directories before the first unlink.
     cached = tree("cache")
     check(cached != [], "management: dependency archives cached")
-    j("cache", "clean", "--yes")
-    check(tree("cache") in ([], ["cache"]) and (tree("store"), tree("build"), tree("build-cache")) == kept,
-          f"management: cache clean removes only STATE/cache {tree('cache')}")
+    unsafe = tmp.parent / ("a" * 64 + ".slpkg")
+    unsafe.symlink_to(left / "partial")
+    check(j("cache", "clean", "--yes", status=1)["error"]["code"] == "modified", "management: reject cache link")
+    unsafe.unlink()
+    fd = os.open(tmp.parent, os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        check(j("cache", "clean", "--yes", status=1)["error"]["code"] == "busy", "management: writer excludes clean")
+        preview = j("cache", "clean", "--yes", "--dry-run")
+        check(any(e["action"] == "remove-cached-build" for e in preview["plan"]), "management: build preview")
+    finally:
+        os.close(fd)
+    check(tree("cache") == cached and tree("build-cache") == kept[2], "management: both caches preserved")
+    check(j("cache", "clean", "--yes")["plan"] == preview["plan"], "management: clean follows preview")
+    check(not tree("cache") and not tree("build-cache") and (tree("store"), tree("build")) == kept[:2],
+          "management: both caches emptied, work and store retained")
     # While a build's script runs (no lock, D-139 C6): clean and cache clean
     # proceed and the running build's objects stay.
     _, hr, hout = dep_recipe("management-held", ["cc"])
@@ -1662,10 +2016,16 @@ else:
     runs()
     hostile_destdir()
     key_changed()
+    for stage in ("publication", "two-writers", "lookup", "cleanup"):
+        cache_contention(stage)
+    cache_replacement()
     install()
     package_cmd()
+    package_recipe()
     faults()
     main_repo = dependencies()
+    named_builds()
+    named_http_redirects()
     dependency_limits(main_repo)
     dependency_refusals(main_repo)
     https_dependencies(main_repo)

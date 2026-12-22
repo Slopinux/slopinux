@@ -823,8 +823,19 @@ fn lost(fd: i32, errno: i32) -> ! {
     unsafe { ffi::_exit(127) }
 }
 
-/// The script's process: standard descriptors, then exec. Its stdout and stderr are
-/// the sandbox's relay pipe, stdin the sandbox's /dev/null (already 0).
+// Linux x86_64 seccomp_data and classic BPF (D-112). No allocation after fork.
+fn filter_script(fd: i32) {
+    use crate::sandbox_filter::{Insn, script_filter};
+    #[repr(C)]
+    struct Program { len: u16, filter: *const Insn }
+    let code = script_filter();
+    let program = Program { len: code.len() as u16, filter: code.as_ptr() };
+    // SAFETY: PR_SET_SECCOMP, SECCOMP_MODE_FILTER; both arrays live until return.
+    ok(fd, Step::Seccomp, unsafe { ffi::prctl(22, 2, &program as *const Program as u64, 0, 0) });
+}
+
+/// The script's process: standard descriptors, limits, filter, then exec.
+/// Its stdout and stderr are the relay pipe, stdin the sandbox's /dev/null.
 fn exec_script(p: &Prepared, fd: i32, relay: i32) -> ! {
     // SAFETY: duplicates descriptors of this process (relay is 3 or above).
     ok(fd, Step::Stdio, unsafe { ffi::dup2(relay, 1) });
@@ -840,6 +851,7 @@ fn exec_script(p: &Prepared, fd: i32, relay: i32) -> ! {
             ok(fd, Step::ResourceLimits, unsafe { ffi::setrlimit(resource, &l) });
         }
     }
+    filter_script(fd);
     // SAFETY: program, argv and env are NUL-terminated and argv/env end in NULL.
     unsafe { ffi::execve(p.program.as_ptr(), p.argv.as_ptr(), p.env.as_ptr()) };
     fail(fd, Step::Exec)

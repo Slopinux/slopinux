@@ -367,6 +367,7 @@ fn targets(packages: Vec<Target>) -> Targets {
             expires: T0 + DAY,
         },
         packages,
+        recipes: Vec::new(),
         unread: Vec::new(),
         removed: Vec::new(),
     }

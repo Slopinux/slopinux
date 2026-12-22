@@ -318,6 +318,183 @@ def snapshot(path):
     return out
 
 
+def paired_recipe(p, version):
+    source = p.base / f"recipe-{version}"
+    source.mkdir()
+    (source / "package.toml").write_text(f"""[package]
+name = "paired"
+version = "{version}"
+description = "paired"
+license = "MIT"
+maintainer = "m"
+architecture = ["x86_64"]
+[dependencies]
+runtime = []
+build = []
+optional = []
+[source]
+url = "http://127.0.0.1:1/source.tar"
+sha256 = "{'ab' * 32}"
+[build]
+script = "./build.sh"
+""")
+    (source / "build.sh").write_text("exit 99\n")
+    made = p.value("package", source, "--recipe", "--output", source, "--sign-key", p.key("author"))
+    return made, source / (made["sha256"] + ".slrecipe")
+
+
+def paired_recipes(p):
+    """A signed recipe and binary share one targets release; cosigners recheck both."""
+    if os.getuid() == 0:
+        return  # spam package refuses root.
+    directory = p.base / "paired"
+    digest = p.create(directory)
+    made, archive = paired_recipe(p, "1.0.0")
+    binary = p.archive("paired")
+    old = (directory / "repository.json").read_bytes()
+    flags = ["--root-sha256", digest, "--publisher-key", p.publisher,
+             "--expires", f"targets={p.far}", "--signing-key", p.key("targets")]
+    assert p.error("repo", "publish", directory, archive, binary, *flags)["code"] == "untrusted"
+    flags += ["--publisher-key", p.pub("author")]
+    assert p.error("repo", "publish", directory, archive, *flags)["code"] == "invalid"
+    for other in (p.archive("paired", "2.0.0"), p.archive("paired", architecture="aarch64")):
+        assert p.error("repo", "publish", directory, other, archive, *flags)["code"] == "invalid"
+    broken = archive.with_name("broken.slrecipe")
+    broken.write_bytes(archive.read_bytes()[:-1])
+    assert p.error("repo", "publish", directory, binary, broken, *flags)["code"] == "untrusted"
+    assert p.error("repo", "publish", directory, archive, binary, archive, *flags)["code"] == "exists"
+    assert not (directory / "recipes").exists()
+    # Interrupt after either archive write. Retrying must reuse identical
+    # files without making a partial release visible.
+    for step in (1, 2):
+        env = dict(p.c["env"], SPAM_TEST_STEP=str(step), SPAM_TEST_KILL="1")
+        killed = p.spam("repo", "publish", directory, archive, binary, *flags,
+                        environment=env, executable=p.c["fault"], status=-9)
+        assert f"fault-step: {step} archive-written" in killed.stderr.decode()
+        assert (directory / "repository.json").read_bytes() == old and not (directory / "pending").exists()
+    pending = p.value("repo", "publish", directory, archive, binary, *flags, status=1)
+    ref, = pending["recipes"]
+    assert ref["keys"] == [made["public_key"]] and ref["url"] == f"recipes/{archive.name}"
+    stored = directory / ref["url"]
+    assert stored.read_bytes() == archive.read_bytes()
+    sign = ["repo", "sign", directory, "--root-sha256", digest]
+    for role in ("snapshot", "timestamp"):
+        sign += ["--expires", f"{role}={p.far}", "--signing-key", p.key(role)]
+    stored.write_bytes(b"X" + archive.read_bytes()[1:])
+    assert p.error(*sign)["code"] == "untrusted"
+    assert (directory / "repository.json").read_bytes() == old
+    stored.write_bytes(archive.read_bytes())
+    done = p.value(*sign)
+    assert done["committed"] and done["recipes"] == [ref]
+    assert p.error("repo", "publish", directory, archive, *flags)["code"] == "exists"
+    state = p.client("paired")
+    p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
+    assert p.cval(state, "info", "paired")["recipe"] == ref
+    out = p.base / "fetched"
+    out.mkdir()
+    fetch = ["fetch-recipe", "paired@1", "--output", out]
+    saved = out / archive.name
+    stored.write_bytes(b"X" + archive.read_bytes()[1:])
+    assert p.cerr(state, *fetch)["code"] == "untrusted" and not list(out.iterdir())
+    stored.unlink()
+    stored.symlink_to(archive)
+    assert p.cerr(state, *fetch)["code"] == "unavailable" and not list(out.iterdir())
+    stored.unlink()
+    stored.write_bytes(archive.read_bytes())
+    saved.symlink_to(binary)
+    assert p.cerr(state, *fetch)["code"] == "exists" and saved.is_symlink()
+    saved.unlink()
+    # Kernel checkpoint: allow exactly half the archive, then kill the
+    # real client on its next write. No timing dependence or test hook.
+    def interrupt_save():
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        limit = archive.stat().st_size // 2
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    p.c["invoke"]([*fetch, "--root", state], status=-signal.SIGXFSZ, add_root=False, setup=interrupt_save)
+    assert not list(out.iterdir())
+    result = p.cval(state, *fetch)
+    assert result["recipe"] == ref and result["repository"] == "main" and result["path"] == str(saved)
+    assert saved.read_bytes() == archive.read_bytes() and saved.stat().st_mode & 0o777 == 0o600
+    assert p.cerr(state, *fetch)["code"] == "exists"
+    saved.unlink()
+    p.cval(state, "install", "paired")
+    p.cval(state, "verify", "paired")
+    clean = ["repo", "clean", directory, "--root-sha256", digest]
+    assert not p.value(*clean)["deleted"] and stored.exists()
+    p.value("repo", "unpublish", directory, "paired@1.0.0", "--reason", "withdrawn",
+            "--root-sha256", digest, "--expires", f"targets={p.far}", "--signing-key", p.key("targets"), status=1)
+    assert p.error(*clean)["code"] == "pending" and stored.exists()
+    assert p.value(*sign)["committed"]
+    assert made["sha256"] not in (directory / "metadata/targets/3.json").read_text()
+    assert stored.read_bytes() == archive.read_bytes()
+    p.cval(state, "update")
+    assert p.cerr(state, *fetch) and not list(out.iterdir())
+    history = directory / "metadata/targets/2.json"
+    original = history.read_bytes()
+    history.write_bytes(original[:-4])
+    unrelated = stored.with_name("a" * 64 + ".slrecipe")
+    unrelated.write_bytes(b"untracked")
+    # Current signed metadata independently authorizes binary cleanup.
+    old_package = f"packages/{hashlib.sha256(binary.read_bytes()).hexdigest()}.slpkg"
+    assert p.value(*clean)["deleted"] == [old_package] and stored.read_bytes() == archive.read_bytes()
+
+    # Keep the signed text intact and change just one hex digit of the signature.
+    envelope = json.loads(original)
+    signature, = envelope["signatures"]
+    sig = signature["sig"].encode()
+    assert original.count(sig) == 1
+    invalid = original.replace(sig, (b"1" if sig.startswith(b"0") else b"0") + sig[1:])
+    # Sign the same pair as targets v2 in another "main" repository where
+    # this repository's snapshot key is authorized to sign targets.
+    other = p.base / "other-policy"
+    other_root = p.create(other, prefix="other-", extra=[
+        "--role-key", f"targets={p.pub('snapshot')}", "--threshold", "targets=1"])
+    author = ["--publisher-key", p.pub("author")]
+    assert p.publish(other, other_root, [binary, archive], prefix="other-", targets="snapshot",
+                     extra=author)["committed"]
+    wrong_role = (other / "metadata/targets/2.json").read_bytes()
+    alternate = json.loads(wrong_role)
+    signer, = alternate["signatures"]
+    assert signer["key"] == p.pub("snapshot").read_text().strip()
+    # Only the issuance second can differ between the two targets documents.
+    expected, actual = json.loads(envelope["signed"]), json.loads(alternate["signed"])
+    actual["issued"] = expected["issued"]
+    assert actual == expected
+    for rejected in (invalid, wrong_role):
+        history.write_bytes(rejected)
+        before = snapshot(directory)
+        assert not p.value(*clean)["deleted"] and snapshot(directory) == before
+    history.write_bytes(original)
+    stored.unlink()
+    stored.symlink_to(archive)
+    assert ref["url"] in p.value(*clean)["left"] and stored.is_symlink()
+    stored.unlink()
+    stored.write_bytes(b"damaged")
+    assert ref["url"] in p.value(*clean)["left"] and stored.read_bytes() == b"damaged"
+    stored.write_bytes(archive.read_bytes())
+    assert p.value(*clean)["deleted"] == [ref["url"]] and not stored.exists()
+    assert not p.value(*clean)["deleted"] and unrelated.read_bytes() == b"untracked"
+    later = p.base / "later"
+    root = p.create(later)
+    p.publish(later, root, [binary])
+    result = p.publish(later, root, [archive], extra=["--publisher-key", p.pub("author")])
+    assert result["added"] == [] and result["recipes"] == [ref] and result["committed"]
+
+    # The last historical release contains both pairs. Only v1 is withdrawn.
+    _, recipe2 = paired_recipe(p, "2.0.0")
+    binary2 = p.archive("paired", "2.0.0")
+    assert p.publish(later, root, [binary2, recipe2], extra=author)["committed"]
+    unpublish = run_path(str(p.c["root"] / "scripts/tests/spam-unpublish-test.py"))["unpublish_args"]
+    assert p.value(*unpublish(p, later, root, "paired@1.0.0"))["committed"]
+    deleted = p.value("repo", "clean", later, "--root-sha256", root)["deleted"]
+    assert sorted(deleted) == [old_package, ref["url"]], deleted
+    assert all(not (later / path).exists() for path in deleted)
+    live_package = f"packages/{hashlib.sha256(binary2.read_bytes()).hexdigest()}.slpkg"
+    assert (later / live_package).read_bytes() == binary2.read_bytes()
+    assert (later / "recipes" / recipe2.name).read_bytes() == recipe2.read_bytes()
+
+
 def basics(p):
     """create, publish, a client installs (criterion 7's local half with no fixture
     program writing metadata), sign, rotate-key, unsafe signing keys."""
@@ -460,6 +637,56 @@ def thresholds(p):
     assert done["committed"] and not (directory / "pending").exists(), done
     p.cval(state, "update")
     assert [r["name"] for r in p.cval(state, "search", "tool")["results"]] == ["tool"]
+
+
+def recipe_preservation(p):
+    """Reject unpaired additions and changes to existing recipes during renewal."""
+    suite = run_path(str(p.c["root"] / "scripts/tests/spam-repo-test.py"))["Suite"]
+    # Suite resets scratch/repo; basics() keeps p.base/repo for later clients.
+    scratch = p.base / "recipe-preservation"
+    scratch.mkdir(mode=0o700)
+    s = suite(dict(p.c, scratch=scratch))
+    directory = s.base / "recipes"
+    archive = s.archive("paired")
+    packages = [(archive, f"packages/{hashlib.sha256(archive.read_bytes()).hexdigest()}.slpkg")]
+    recipe = s.recipe("paired")
+    root = s.publish(directory, "main", roots=[s.root()], packages=packages, recipes=[recipe])["1"]
+    # Test-only role keys from repo-fixture.rs and spam-repo-test.py's ROLES.
+    for i, role in enumerate(("timestamp", "snapshot", "targets"), 3):
+        key = p.keys / f"recipe-{role}"
+        key.touch(mode=0o600)
+        key.write_text(f"slopinux-ed25519-private-key-v1\na7{i:02x}{'5c' * 30}\n")
+
+    sign = ["repo", "sign", directory, "--root-sha256", root]
+    assert p.error(*sign, "--expires", f"targets={p.far}", "--signing-key", p.key("recipe-targets"))["code"] == "incomplete"
+    finish = [*sign, "--expires", f"snapshot={p.far}", "--expires", f"timestamp={p.far}",
+              "--signing-key", p.key("recipe-snapshot"), "--signing-key", p.key("recipe-timestamp")]
+    pending = directory / "pending/targets.json"
+    original = pending.read_bytes()
+
+    def check_release(version):
+        state = p.client("recipe")
+        p.cval(state, "repo", "add", "main", directory, "--root-sha256", root)
+        assert p.cval(state, "repo", "list")[0]["versions"]["targets"] == version
+        assert p.cval(state, "info", "paired")["recipe"] == recipe
+        assert p.cval(state, "install", "paired")["changed"]
+
+    # Re-sign each variant so signature validation cannot mask the policy check.
+    for label, entries in (("add", [recipe, dict(recipe, name="extra")]),
+                           ("replace", [dict(recipe, length=124)]), ("remove", [])):
+        variant = s.base / label
+        s.publish(variant, "main", packages=packages, recipes=entries, version=2)
+        pending.write_bytes((variant / "metadata/targets/2.json").read_bytes())
+        before = snapshot(directory)
+        error = p.error(*finish)
+        reason = "a new recipe lacks a matching binary" if label == "add" else "changes existing recipe entries"
+        assert error["code"] == "repository" and reason in error["message"], (label, error)
+        assert snapshot(directory) == before, label
+        check_release(1)
+
+    pending.write_bytes(original)
+    assert p.value(*finish)["committed"]
+    check_release(2)
 
 
 def criterion9(p):
@@ -945,7 +1172,11 @@ def test(c):
     private_state(p)
     keys(p)
     directory, digest, _ = basics(p)
+    paired_recipes(p)
     thresholds(p)
+    before = snapshot(directory)
+    recipe_preservation(p)
+    assert snapshot(directory) == before, "recipe fixtures changed the publisher repository"
     criterion9(p)
     concurrency(p, directory, digest)
     lost_key(p)

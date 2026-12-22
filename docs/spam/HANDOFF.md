@@ -33,9 +33,11 @@ directories).
 of `build`/`package` (D-137), the configured download limits for `build`'s sources
 and build dependencies (D-132, the agent's choice), and the item-12 commands
 against built packages and the build's files (D-139, D-133, D-136, D-138), each
-pinned in `spam-build-test.py`. Still open for the owners: removing build caches
-(D-138 question 6), a killed build's leftovers (D-133 B10), the store cleanup
-(D-139 C5).
+pinned in `spam-build-test.py`. D-138 question 6 is decided (#438): `cache clean`
+removes private cached builds and interrupted cache writes. Builds wait for the
+directory lock at lookup and publication; cleanup returns `busy` on contention.
+Upgrade older writers before using cleanup. Still open: abandoned work directories
+(D-133 B10) and store cleanup (D-139 C5).
 
 ## Next session: after `https://` repositories (#13 part 6, D-120)
 

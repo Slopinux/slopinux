@@ -36,13 +36,12 @@ pub const MAX_PACKAGES: usize = 16384;
 pub const MAX_ARRAY: usize = 4096;
 pub const MAX_STRINGS: usize = 131_072;
 pub const MAX_URL: usize = 2048;
-/// The `kind` of a binary package entry, the only kind this version reads.
+/// The `kind` of a binary package entry.
 pub const KIND_PACKAGE: &str = "package";
 /// The architecture identifier of a package that runs on every architecture (the
 /// `.slpkg` rule that `install` applies).
 pub const ANY_ARCHITECTURE: &str = "any";
-/// Reserved for signed build recipes (owner decision for Stage 8 #11); skipped like
-/// any kind this version does not read until that work item defines its fields.
+/// Signed build recipe references (D-139). Unversioned placeholders remain opaque.
 pub const KIND_RECIPE: &str = "recipe";
 
 /// An Ed25519 public key.
@@ -254,7 +253,39 @@ impl Target {
     }
 }
 
-/// A targets entry of a kind this version does not read (`recipe`, or unknown).
+/// A recipe archive reference signed by the targets role. The archive is
+/// separate from the binary and has its own allowed publisher keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeTarget {
+    pub name: String,
+    pub version: String,
+    pub architecture: String,
+    pub length: u64,
+    pub sha256: [u8; 32],
+    pub keys: Vec<Key>,
+}
+
+impl RecipeTarget {
+    pub fn path(&self) -> String {
+        alloc::format!("recipes/{}.slrecipe", hex(&self.sha256))
+    }
+
+    pub fn to_json(&self) -> Json {
+        object(alloc::vec![
+            ("kind", Json::String(KIND_RECIPE.to_string())),
+            ("recipe_format", Json::from_u64(1)),
+            ("name", Json::String(self.name.clone())),
+            ("version", Json::String(self.version.clone())),
+            ("architecture", strings_json(core::slice::from_ref(&self.architecture))),
+            ("url", Json::String(self.path())),
+            ("length", Json::from_u64(self.length)),
+            ("sha256", Json::String(hex(&self.sha256))),
+            ("keys", keys_json(&self.keys)),
+        ])
+    }
+}
+
+/// A targets entry of a kind or format this version does not read.
 /// Owner decision (D-091): it is skipped, so the file stays usable; it is kept only
 /// so that requesting its name is a defined error and the document re-writes whole.
 /// It is never installable and never shadows or changes a `package` entry.
@@ -320,6 +351,7 @@ impl Removed {
 pub struct Targets {
     pub header: Header,
     pub packages: Vec<Target>,
+    pub recipes: Vec<RecipeTarget>,
     pub unread: Vec<Unread>,
     /// The removed entries (D-130), oldest first; the member `removed` is
     /// written only when there is one, and a document without it has none.
@@ -343,9 +375,14 @@ impl Targets {
         self.packages.iter().any(|t| t.name == name)
     }
 
-    /// Whether a skipped entry (a kind this version does not read) names `name`.
+    /// Preserve the binary client's first-repository rule for non-binary entries.
     pub fn lists_unread(&self, name: &str) -> bool {
-        self.unread.iter().any(|u| u.name.as_deref() == Some(name))
+        self.recipes.iter().any(|r| r.name == name) || self.unread.iter().any(|u| u.name.as_deref() == Some(name))
+    }
+
+    pub fn recipe_for(&self, name: &str, version: &str, arch: &str) -> Option<&RecipeTarget> {
+        self.recipes.iter().find(|r| r.name == name && r.version == version
+            && (r.architecture == arch || r.architecture == ANY_ARCHITECTURE))
     }
 
     /// Whether an entry for `name` is usable on `architecture`.
@@ -799,6 +836,7 @@ impl Ord for Precedence<'_> {
 /// One targets entry: a package, or an entry of a kind this version skips.
 enum Entry {
     Package(alloc::boxed::Box<Target>),
+    Recipe(RecipeTarget),
     Unread(Unread),
 }
 
@@ -811,6 +849,36 @@ fn target(value: &Json, budget: &mut usize) -> Result<Entry, Error> {
         .and_then(Json::as_str)
         .filter(|k| valid_name(k))
         .ok_or(Error::Malformed(role))?;
+    if kind == KIND_RECIPE && value.get("recipe_format").is_some() {
+        let fields = value.as_object().ok_or(Error::Malformed(role))?;
+        let format = integer(fields, "recipe_format", role)?;
+        if format == 0 {
+            return Err(Error::Malformed(role));
+        }
+        if format == 1 {
+            let m = exact(value, &["kind", "recipe_format", "name", "version", "architecture", "url", "length", "sha256", "keys"], role)?;
+            let name = text(m, "name", role)?;
+            let version = text(m, "version", role)?;
+            let length = integer(m, "length", role)?;
+            let mut arch = strings(m, "architecture", valid_architecture, budget)?;
+            if !valid_name(name) || Version::parse(version).is_err() || arch.len() != 1
+                || length == 0 || length > package::MAX_PACKAGE as u64 {
+                return Err(Error::Malformed(role));
+            }
+            let recipe = RecipeTarget {
+                name: name.to_string(),
+                version: version.to_string(),
+                architecture: arch.pop().ok_or(Error::Malformed(role))?,
+                length,
+                sha256: digest(m, "sha256", role)?,
+                keys: keys(array(m, "keys", role, MAX_PUBLISHER_KEYS)?, role, MAX_PUBLISHER_KEYS)?,
+            };
+            if text(m, "url", role)? != recipe.path() {
+                return Err(Error::Malformed(role));
+            }
+            return Ok(Entry::Recipe(recipe));
+        }
+    }
     if kind != KIND_PACKAGE {
         let name = value.get("name").and_then(Json::as_str).filter(|n| valid_name(n));
         return Ok(Entry::Unread(Unread {
@@ -943,10 +1011,12 @@ impl Document for Targets {
         let items = array(members, "packages", Role::Targets, MAX_PACKAGES)?;
         let mut budget = MAX_STRINGS;
         let mut packages = Vec::with_capacity(items.len());
+        let mut recipes = Vec::new();
         let mut unread = Vec::new();
         for item in items {
             match target(item, &mut budget)? {
                 Entry::Package(t) => packages.push(*t),
+                Entry::Recipe(r) => recipes.push(r),
                 Entry::Unread(u) => unread.push(u),
             }
         }
@@ -956,6 +1026,12 @@ impl Document for Targets {
             .collect::<Result<_, _>>()?;
         let entries = packages.iter().zip(&versions).map(|(t, v)| (t.name.as_str(), v, t.architecture.as_slice()));
         if !disjoint_architectures(entries) {
+            return Err(Error::Malformed(Role::Targets));
+        }
+        let recipe_versions = recipes.iter().map(|r| Version::parse(&r.version).map_err(|_| Error::Malformed(Role::Targets)))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !disjoint_architectures(recipes.iter().zip(&recipe_versions)
+            .map(|(r, v)| (r.name.as_str(), v, core::slice::from_ref(&r.architecture)))) {
             return Err(Error::Malformed(Role::Targets));
         }
         let mut gone = Vec::new();
@@ -970,12 +1046,13 @@ impl Document for Targets {
             }
             removed_valid(&packages, &versions, &gone)?;
         }
-        Ok(Targets { header, packages, unread, removed: gone })
+        Ok(Targets { header, packages, recipes, unread, removed: gone })
     }
 
     fn to_json(&self) -> Json {
         let mut fields = header_fields(&self.header, Role::Targets);
-        let entries = self.packages.iter().map(target_json).chain(self.unread.iter().map(|u| u.value.clone()));
+        let entries = self.packages.iter().map(target_json).chain(self.recipes.iter().map(RecipeTarget::to_json))
+            .chain(self.unread.iter().map(|u| u.value.clone()));
         fields.push(("packages", Json::Array(entries.collect())));
         if !self.removed.is_empty() {
             fields.push(("removed", Json::Array(self.removed.iter().map(removed_json).collect())));

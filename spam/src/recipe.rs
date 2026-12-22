@@ -61,9 +61,6 @@ pub enum Error {
     Target,
     /// Source number N and why.
     Source(usize, &'static str),
-    /// Source number N is `https://`: refused, because no option of `spam build`
-    /// names the CA certificates that would verify it (SPAM ships none, D-094; D-133).
-    Https(usize),
     /// A patch of source number N and why.
     Patch(usize, &'static str),
     /// The `[build]` table or its script name.
@@ -87,7 +84,6 @@ impl Error {
             ),
             Self::Target => "package.toml: architecture must list exactly one entry, the build's target".to_string(),
             Self::Source(n, why) => format!("package.toml: source {}: {}", n, why),
-            Self::Https(n) => format!("package.toml: source {}: https:// sources are refused: spam build has no option yet to name the CA certificates that verify them (SPAM ships none, D-094); use http:// (the SHA-256 is what makes a source trusted) or a file in sources/", n),
             Self::Patch(n, why) => format!("package.toml: a patch of source {}: {}", n, why),
             Self::Script(why) => format!("package.toml: [build] script: {}", why),
             Self::Option(name, why) => format!("option {}: {}", crate::build_text::shown(name), why),
@@ -98,7 +94,7 @@ impl Error {
 /// Where a source comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
-    /// Downloaded over `http://` before the build starts.
+    /// Downloaded over HTTP or HTTPS before the build starts.
     Url(Url),
     /// A file of the recipe's `sources/` directory (no download).
     File(String),
@@ -205,9 +201,8 @@ fn source(n: usize, value: &Value) -> Result<Source, Error> {
         (None, None) => return Err(Error::Source(n, "needs url or file")),
         (Some(u), None) => {
             let url = match Url::parse(u) {
-                Ok(url) if url.scheme() == "https" => return Err(Error::Https(n)),
                 Ok(url) => url,
-                Err(UrlError::UnsupportedScheme) => return Err(Error::Source(n, "only http:// URLs are supported")),
+                Err(UrlError::UnsupportedScheme) => return Err(Error::Source(n, "only http:// and https:// URLs are supported")),
                 Err(_) => return Err(Error::Source(n, "invalid URL")),
             };
             // The file name is the last segment of the path (without the query).
