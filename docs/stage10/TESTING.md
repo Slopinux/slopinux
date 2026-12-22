@@ -1,0 +1,44 @@
+# stage10 tests
+
+Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
+STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
+
+- `make slopboot-pin-test` (in `stage10-test` and `check`) uses local Git
+  repositories to exercise the Make target with the pinned loader, a loader
+  one commit behind, missing metadata and explicit override cases. It needs
+  neither the real submodule nor firmware tools.
+- Stage 10 media require `git submodule update --init -- slopboot`. `make slopboot`
+  builds and audits the EFI image; `make -C slopboot firmware-test` exercises
+  eight failure paths in OVMF. `run-test-live` checks the SlopBoot title,
+  automatic start and USB keyboard selection of verbose mode against
+  `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
+  installer and installed-disk boot.
+- `make run-test-live` boots the Live ISO six times through OVMF. Optical
+  boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
+  and PS/2 disabled covers `T`, `V` and `G` with and without a USB mouse.
+  `T` must start loading within four seconds of the countdown. Graphical
+  cases check terminal pixels, run `id -u` inside the PTY, exit with Esc
+  (optical) or F2 (USB) and check the result (65534) from tty1. Without a
+  mouse, tty1 must return automatically with the missing-mouse diagnostic
+  in `/run/live-desktop-started/error`. The test retries manually and
+  hotplugs a USB mouse one second after launching Slopgfx. QMP
+  sends commands to tty1, captures the screen and checks the response
+  via serial redirection. Each boot samples `/proc/mounts` between serial
+  markers, requires one root of type rootfs, ramfs or tmpfs and rejects
+  every `/dev/` source. After poweroff, SHA-256 must match the pre-boot
+  value for the ext4 sentinel and, on USB, the entire writable stick.
+  This snapshot cannot detect earlier transient read-only mounts.
+  Default `TIMEOUT`: 180 s.
+- `make stage10-test` (in `check`) audits the installer and first-boot ELF
+  binaries and checks the partition table, staged file modes under different
+  source and builder umasks, and slopbox links against the Stage 6 list.
+  It also replays Live mount tables and tests detection of a USB tail write.
+  `make run-test-stage10` is a
+  separate media gate requiring the optional UEFI tools (D-228). It boots
+  OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels
+  an install, installs to a blank disk and compares every byte with the
+  generated image. QMP measures reads on the target alone from the confirmation
+  prompt to guest poweroff, excluding the initial blank scan. At least 321 MiB
+  must reach virtio. Three disk-only boots check resuming provisioning after
+  mismatched passwords, both logins and a persistent marker. `TIMEOUT`
+  bounds each boot (default 180 s).

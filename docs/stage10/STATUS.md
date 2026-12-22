@@ -1,0 +1,48 @@
+# stage10 status
+
+Only verified facts, current state only: replace outdated text, do not add a log
+(AGENTS.md §2). Older evidence: [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
+
+## In progress
+
+| Agent / model | Since | Task |
+|---|---|---|
+
+## State
+
+### SlopBoot
+
+- **State:** SYSTEM-TESTED
+- **Implemented:** UEFI x86-64 kernel loader, LoadFile2 initramfs and menu
+- **Missing:** physical hardware validation
+- **Builds:** `make slopboot`
+- **Tests:** PE audit, firmware error cases, installer, disk and Live boots PASS
+- **Known problems:** unsigned; trusted ESP required
+
+### Slopinux Live
+
+- **State:** SYSTEM-TESTED
+- **Implemented:** RAM-only tty1 shell and graphical terminal (D-229, D-231)
+- **Missing:** hardware validation
+- **Builds:** `live-iso`
+- **Tests:** `run-test-live`: five KVM boots PASS
+- **Known problems:** unauthenticated local root, UEFI only
+
+### Stage 10 media
+
+- **State:** SYSTEM-TESTED
+- **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228)
+- **Missing:** stable release
+- **Builds:** `image`, `iso`
+- **Tests:** `stage10-test`, `run-test-stage10` PASS 2026-12-21
+- **Known problems:** QEMU only, fixed empty virtio disk, private ttyS0 required; no Secure Boot or hardware validation
+
+## Known issues
+
+None recorded besides *Known problems* above.
+
+## Next tasks
+
+1. SlopBoot: review before release.
+2. Live: physical console compatibility.
+3. Media: release input and redistribution review.
