@@ -103,16 +103,19 @@ pub fn open_root(path: &str, policy: Policy, create: bool, public: bool) -> Resu
 /// Take the scope-wide state lock (one lock for every profile and the shared
 /// store). Nonblocking: a held lock is `Busy`, never a wait.
 pub fn lock(root: &Fd, create: bool) -> Result<Fd> {
-    let lockname = fs::cstr(".lock")?;
-    let flags = ffi::O_RDWR
-        | ffi::O_NOFOLLOW
-        | ffi::O_CLOEXEC
-        | ffi::O_NONBLOCK
-        | if create { ffi::O_CREAT } else { 0 };
-    // SAFETY: one fixed leaf, no-follow; a mode is supplied for O_CREAT.
-    let lock = Fd(fs::cvt(unsafe {
-        ffi::openat(root.0, lockname.as_ptr(), flags, 0o600u32)
-    })?);
+    let lock = match root.open(".lock", ffi::O_RDWR) {
+        Ok(fd) => fd,
+        Err(Error::Io(ffi::ENOENT)) if create => {
+            // Never unlink a rejected lock: another process may have opened it.
+            root.check_lock_inheritance()?;
+            let flags = ffi::O_RDWR | ffi::O_NOFOLLOW | ffi::O_CLOEXEC | ffi::O_NONBLOCK | ffi::O_CREAT;
+            // SAFETY: one fixed leaf, no-follow; a mode is supplied for O_CREAT.
+            Fd(fs::cvt(unsafe {
+                ffi::openat(root.0, c".lock".as_ptr(), flags, 0o600u32)
+            })?)
+        }
+        Err(e) => return Err(e),
+    };
     let st = lock.stat()?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG
         || st.st_nlink != 1

@@ -155,6 +155,10 @@ the state root and managed directories must belong to the caller, have mode
 0700 exactly and have no extended access ACL. If a parent default ACL gives
 a new generation an extended access ACL, SPAM refuses the change before
 switching `current`. The previous generation remains readable.
+On first use, SPAM removes a newly created empty private state directory
+if it inherits an extended access ACL. It also checks for an extended
+default ACL before creating `.lock`. Remove the offending default ACL
+from the parent directory or state root and retry.
 Ancestors must belong to root or the caller and not allow group/other writes,
 except root-owned sticky directories. The owner is responsible for same-uid
 concurrent changes. `HOME` is required unless an explicit root is supplied.

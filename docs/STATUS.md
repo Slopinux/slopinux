@@ -7720,6 +7720,13 @@ in the expanded command). After integrating c3479024 in `build/a7`,
 `slopcc-libc-repro` passed both clean builds. A server restart interrupted
 `make check` before completion; `run-tests` had not started on this merge.
 
+**Review #427 follow-up (2026-12-22).** Both first-write regressions
+left rejected entries on 707b1b6bd. SPAM now removes rejected new state
+directories and checks the default ACL before creating a missing `.lock`.
+Targeted non-root tests passed for both retries, reuse of an existing
+lock and a mode-only default ACL. SPAM ELF audit and `decisions-check`
+passed. Full host and QEMU suites are left to draft PR CI.
+
 ## In progress
 
 | Agent / model | Since | Task |

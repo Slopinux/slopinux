@@ -150,6 +150,28 @@ def masked_acl(path, default=False):
     return True
 
 
+def state_acl_retry(p, existing):
+    """A rejected first write must leave neither a new root nor a poisoned lock."""
+    parent = p.client("acl-lock" if existing else "acl-root")
+    parent.mkdir(mode=0o700)
+    state = parent if existing else parent / "state"
+    if not masked_acl(parent, default=True):
+        return
+    command = ("profile", "create", "work", "--user")
+    assert "ACL" in p.cerr(state, *command)["message"]
+    os.removexattr(parent, "system.posix_acl_default")
+    assert not list(parent.iterdir())
+    p.cval(state, *command)
+    assert (state / "profiles/work").is_dir()
+    if existing:
+        lock = state / ".lock"
+        original = lock.stat()
+        assert masked_acl(state, default=True)
+        p.cval(state, "profile", "create", "second", "--user")
+        assert os.path.samestat(original, lock.stat())
+        os.removexattr(state, "system.posix_acl_default")
+
+
 def private_state(p):
     """A default ACL may leave the current state safe but poison its successor."""
     state = p.client("acl")
@@ -905,6 +927,8 @@ def secrets(p):
 
 def test(c):
     p = Pub(c)
+    state_acl_retry(p, existing=False)
+    state_acl_retry(p, existing=True)
     private_state(p)
     keys(p)
     directory, digest, _ = basics(p)

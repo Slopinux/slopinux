@@ -177,20 +177,37 @@ impl Drop for Fd {
     }
 }
 impl Fd {
+    fn acl_size(&self, name: &CStr) -> Result<Option<usize>> {
+        // SAFETY: NUL-terminated name; size zero queries only the length
+        // on the same descriptor that will be read or written.
+        let size = unsafe {
+            ffi::fgetxattr(self.0, name.as_ptr(), core::ptr::null_mut(), 0)
+        };
+        if size >= 0 {
+            return Ok(Some(size as usize));
+        }
+        match ffi::errno() {
+            ffi::ENODATA | ffi::EOPNOTSUPP => Ok(None),
+            n => Err(Error::Io(n)),
+        }
+    }
+
     /// Linux folds mode-only access ACLs into the mode. Refuse an extended
     /// ACL even when the current mask disables all named entries (#216).
     pub fn no_access_acl(&self) -> Result<()> {
-        // SAFETY: NUL-terminated constant; size zero queries only the length
-        // on the same descriptor that will be read or written.
-        let size = unsafe {
-            ffi::fgetxattr(self.0, c"system.posix_acl_access".as_ptr(), core::ptr::null_mut(), 0)
-        };
-        if size >= 0 {
+        if self.acl_size(c"system.posix_acl_access")?.is_some() {
             return Err(Error::Invalid("private file or directory has an extended access ACL"));
         }
-        match ffi::errno() {
-            ffi::ENODATA | ffi::EOPNOTSUPP => Ok(()),
-            n => Err(Error::Io(n)),
+        Ok(())
+    }
+
+    pub fn check_lock_inheritance(&self) -> Result<()> {
+        // Linux POSIX ACL xattr v2: 4-byte header, 8 bytes per entry.
+        // Only owner/group/other fold into mode bits on the new lock.
+        const MODE_ONLY: usize = 4 + 3 * 8;
+        match self.acl_size(c"system.posix_acl_default")? {
+            None | Some(MODE_ONLY) => Ok(()),
+            Some(_) => Err(Error::Invalid("remove the extended default ACL from the state root before creating .lock")),
         }
     }
 
@@ -512,7 +529,7 @@ pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> 
         }
         fd = match fd.dir(component) {
             Ok(fd) => fd,
-            Err(Error::Io(ffi::ENOENT)) if create => match fd.mkdir_mode(component, policy.dir_mode()) {
+            Err(Error::Io(ffi::ENOENT)) if create => match fd.mkdir_managed(component, policy) {
                 Ok(next) => next,
                 Err(Error::Io(ffi::EEXIST)) => fd.dir(component)?,
                 Err(e) => return Err(e),
