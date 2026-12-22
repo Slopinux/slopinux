@@ -7090,6 +7090,7 @@ archives and catalog integration remain separate.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| GPT-6.3 Astra | 2026-12-22 | #439 signed history and live recipe regression tests |
 
 
 ## Components
