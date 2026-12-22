@@ -1968,7 +1968,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   Check that pre-HELLO presses are discarded and the six benchmark layers
   preserve both clients and the full-size wallpaper.
   These tests do not exercise a display device or measure frame times.
-- `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
+- `make run-test-gfx` (part of `run-tests`, 300 s limit) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
   the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs

@@ -3637,7 +3637,7 @@ run-test-gfx: $(GFX_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(GFX_INITRAMFS)" \
-	    TIMEOUT="$(call qemu_timeout,120)" $(PYTHON) scripts/tests/gfx-test.py \
+	    TIMEOUT="$(call qemu_timeout,300)" $(PYTHON) scripts/tests/gfx-test.py \
 	    "$(MAKE_COMMAND)"
 
 # The make run-vga image: commands typed on tty1 through QMP answer on the serial

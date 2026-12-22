@@ -359,15 +359,19 @@ def desktop_test(console, qmp, width, height):
 
     def script_barrier(clients):
         # slopsh history suggestions can echo the literal "barrier=$$".
-        if not console.wait_for(b"\nbarrier=", 4):
-            raise OSError("script barrier not reached")
-        offset = console.seen
-        if not console.wait_for(b"\n", 2):
-            raise OSError("missing script pid")
-        script = console.output[offset:console.seen].strip()
-        if not script.isdigit() or int(script) <= 1 or script in clients:
-            raise OSError("invalid script pid")
-        return script
+        # The prompt can share the line with the output, so accept only digits.
+        end = time.monotonic() + 4
+        while console.wait_for(b"barrier=", max(0.0, end - time.monotonic())):
+            offset = console.seen
+            if not console.wait_for(b"\n", 2):
+                raise OSError("missing script pid")
+            script = console.output[offset:console.seen].strip()
+            if script.isdigit():
+                if int(script) <= 1 or script in clients:
+                    raise OSError("invalid script pid")
+                return script
+            console.seen = offset
+        raise OSError("script barrier not reached")
 
     console.type(b"slopgfx view /etc/slop/test.ppm --hold 1; echo bad-view=$?\n")
     check("viewer rejects timed display options", console.wait_for(b"bad-view=2", 5))
@@ -849,6 +853,10 @@ def desktop_test(console, qmp, width, height):
     move(90, 0)
     button(True)
     button(False)
+    # QEMU's PS/2 queue holds four mouse packets. Wait for the new label
+    # ("+ Dodaj" is shorter), or a busy guest can miss the second click.
+    check("Language relabels the disabled increment",
+          snapshot(COUNTER, [(x-91, y+54, (100, 116, 139)), (x-140, y+40, (100, 116, 139))]))
     move(-90, 0)
     move(-90, 0)
     button(True)

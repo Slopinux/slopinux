@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#465 test fixes (2026-12-22, Claude Opus 5.6).** slopas lacked `int`, which the
+sandbox probe of #437 uses, so `slopas-diff` and `slopcc-codegen-sources` failed. It now
+encodes `int $N` as GNU as does, including the one-byte `int $3`; both suites and
+`slopas-test` pass. `run-test-gfx` failed in CI: a second mouse click overflowed QEMU's
+PS/2 queue on a busy guest, and the script barrier required its own line. The test now
+waits for the first click and accepts a barrier after a prompt. Its limit is 300 s
+(owner decision): the full run took 112 s and 141 s on a loaded KVM host. TCG was
+not measured.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-346-463`
 combines all 38 open PRs on e6804ed0: #346, the desktop stack (#348 to #376), #424,
 the SPAM stacks (#426 to #439), #442, Stage 10 (#450 to #453) and #460 to #463.
