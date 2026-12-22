@@ -1130,10 +1130,13 @@ static void test_resize(void)
     /* A field client shrinking from the same size receives keyboard input
      * in order, even though pointer coordinates belong to the old frame. */
     struct peer field = {.fd = pair[0], .pixels = {initial,pixels}, .fields = 1,
+                         .owner = &d, .window = 1,
                          .serial = 1, .front_serial = 1, .writable = 1,
                          .width = 420, .height = 220};
-    struct field_text empty = {0};
-    check(!peer_resize(&field, CLIENT_W, CLIENT_H) &&
+    struct field_text empty = {0}, paste;
+    desktop_cycle(&d);
+    field_decode(d.clipboard, "paste");
+    check(desktop_focus(&d) == 1 && !peer_resize(&field, CLIENT_W, CLIENT_H) &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CONFIGURE &&
           !peer_key(&field, 30, 0) && !peer_press(&field, 32, 44) &&
           !peer_key(&field, 47, LEFT_CTRL) && field.queued == 2 &&
@@ -1145,8 +1148,9 @@ static void test_resize(void)
           !channel_write(pair[1], (struct message){FIELD_COMMIT,3,0,0}, &empty) &&
           !peer_dispatch(&field, &d, 1) &&
           !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY &&
-          m.serial == 4 && m.x == 47 && m.y == LEFT_CTRL && !field.queued,
+          !channel_receive(pair[1], &m, MSG_DONTWAIT, &paste) && m.op == FIELD_PASTE &&
+          m.serial == 4 && !m.x && !m.y && !field.queued &&
+          !memcmp(paste.line[0], d.clipboard, sizeof d.clipboard) && !paste.line[1][0],
           "resize preserves field typing and Ctrl+V in order but drops PRESS");
     desktop_destroy(&d);
     check(!close(pair[0]) && !close(pair[1]), "close resize endpoints");

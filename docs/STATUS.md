@@ -6,8 +6,11 @@ Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 changes and drains earlier edits before close within the existing deadline.
 Cut and paste still require focus. A paste in another window can precede
 the source commit (see the slopgfx README). Both regressions failed before
-the fix. `make -j1 slopgfx-test-run decisions-check` passed (271 checks,
-test ELF audit and three gfx-lab groups). Full suites and QEMU left to CI.
+the fix. After merging #357 at `3af16875`, its resize test failed because
+it expected raw Ctrl+V. It now checks the focused window's FIELD_PASTE
+payload and serial. `make -j1 slopgfx-test-run decisions-check` passed
+(280 checks, test ELF audit and three gfx-lab groups). Full suites and
+QEMU were not run locally for this revision.
 
 **Desktop clipboard (2026-12-19, D-211).** Copy, cut and paste a line
 between Text Fields windows with Ctrl+C/X/V. Copies survive source closure
