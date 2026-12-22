@@ -125,6 +125,8 @@ pub enum Error {
     TooManyRedirects,
     /// A redirect back to a URL already visited in this chain.
     RedirectLoop,
+    /// The repository has no configured server at the redirect origin.
+    RedirectOrigin,
     /// The file would grow beyond the caller's maximum size.
     TooLarge,
     /// A 206 or 416 without a usable `Content-Range`, or a range other than the one
@@ -198,6 +200,7 @@ impl Error {
             Self::MissingLocation => "missing-location",
             Self::TooManyRedirects => "too-many-redirects",
             Self::RedirectLoop => "redirect-loop",
+            Self::RedirectOrigin => "redirect-origin",
             Self::TooLarge => "too-large",
             Self::BadContentRange => "bad-content-range",
             Self::UnexpectedPartial => "unexpected-partial",
@@ -234,6 +237,7 @@ impl fmt::Display for Error {
             Self::MissingLocation => f.write_str("redirect without a single Location"),
             Self::TooManyRedirects => f.write_str("too many redirects"),
             Self::RedirectLoop => f.write_str("redirect loop"),
+            Self::RedirectOrigin => f.write_str("refused a repository redirect to an unconfigured origin"),
             Self::TooLarge => f.write_str("file larger than allowed"),
             Self::BadContentRange => f.write_str("invalid Content-Range"),
             Self::UnexpectedPartial => f.write_str("partial content that was not requested"),
@@ -322,6 +326,7 @@ pub struct Refused {
 /// One URL fetched into a sink, with redirects. See the module documentation.
 pub struct Transfer {
     url: Url,
+    redirect_origins: Option<Rc<[Url]>>,
     visited: Vec<Url>,
     sink: i32,
     max_size: u64,
@@ -364,6 +369,8 @@ pub struct Transfer {
 
 /// What one attempt fetches, and where to (the arguments of [`Transfer::start`]).
 pub struct Fetch {
+    /// Configured repository servers; None for unrestricted HTTP clients.
+    pub redirect_origins: Option<Rc<[Url]>>,
     pub url: Url,
     /// The sink, holding `written` valid bytes (resumed with `Range` if above 0)
     /// and positioned after them.
@@ -396,8 +403,9 @@ pub struct Fetch {
 impl Transfer {
     /// Starts fetching `fetch.url` into `fetch.sink` (see [`Fetch`]).
     pub fn start(fetch: Fetch, limits: Limits, resolver: &mut Resolver, now: u64) -> Result<Transfer, Error> {
-        let Fetch { url, sink, written, max_size, expect, anchors, refused, deadline } = fetch;
+        let Fetch { url, redirect_origins, sink, written, max_size, expect, anchors, refused, deadline } = fetch;
         let mut transfer = Transfer {
+            redirect_origins,
             visited: alloc::vec![url.clone()],
             url,
             sink,
@@ -932,6 +940,16 @@ impl Transfer {
                 // refused); http:// may lead to https://, verified for the new host.
                 if self.url.is_https() && !target.is_https() {
                     return Err(Error::Downgrade);
+                }
+                // Check each origin before begin_request checks trust anchors
+                // and resolves the target. An unauthorized HTTPS redirect
+                // must allow mirror fallback even without a CA file.
+                if let Some(servers) = &self.redirect_origins {
+                    if !servers.iter().any(|u| {
+                        u.scheme() == target.scheme() && u.host() == target.host() && u.port() == target.port()
+                    }) {
+                        return Err(Error::RedirectOrigin);
+                    }
                 }
                 if self.visited.contains(&target) {
                     return Err(Error::RedirectLoop);

@@ -388,7 +388,7 @@ fn flows(c: &mut Checks) {
     let root1 = top.read("repo/metadata/root/1.json", 1 << 20, false).unwrap_or_default();
     c.check(package::sha256(&root1) == anchor, "flows: the fingerprint is the SHA-256 of metadata/root/1.json");
     c.check(top.dir("repo/pending").is_err(), "flows: no pending release is left");
-    let modes = ["repo", "repo/metadata", "repo/metadata/root", "repo/repository.json", "repo/metadata/root/1.json", "repo/metadata/targets/1.json", "repo/.lock"];
+    let modes = ["repo", "repo/metadata", "repo/metadata/root", "repo/repository.json", "repo/metadata/root/1.json", "repo/metadata/targets/1.json"];
     c.check(modes.iter().all(|m| matches!(mode(&top, m), Some(0o755 | 0o644))), "flows: repository files are 0644 and directories 0755");
     let first = pf::client(&dir, &anchor, None, now);
     c.check(first.as_ref().is_ok_and(|(_, n)| n.is_empty()), "flows: a client adds the new, empty repository");

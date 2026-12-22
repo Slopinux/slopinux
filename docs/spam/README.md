@@ -1897,7 +1897,7 @@ the owners' answer 194.a, relayed by the project member who forwards the owners'
 message names the role, its date and what to do), `incomplete` (the release is kept in
 `DIR/pending`; the report on stdout says which role needs how many more signatures
 or is still to be created), `pending` (another command found a pending release),
-`busy` (another publisher command holds `DIR/.lock`), `repository` (the directory's
+`busy` (another publisher command locks `DIR`), `repository` (unsafe owner or mode, the directory's
 metadata does not verify from `--root-sha256`, a file newer than the entry point
 references, or a pending release that SPAM did not make), `untrusted` (an archive
 not signed by a given publisher key, or invalid), `exists`, `invalid` (unsafe key
@@ -1947,7 +1947,13 @@ moment sees one signature error). An interrupted command leaves
 `pending/`; `spam repo sign DIR --root-sha256 HEX` finishes it. The fingerprint of
 an interrupted `create` is the SHA-256 of `DIR/pending/root.json`.
 
-**Layout added to a repository:** `.lock`, `packages/<SHA-256>.slpkg`, and while a
+**Publisher directory:** `DIR` must not be `/`. It must belong to the publishing
+user (root when publishing as root) and must not be writable by group or others.
+0755 works. The publisher locks the directory itself; clients can still read it.
+Stop older publishers before upgrading all writers: their `.lock` file does not
+coordinate with the directory lock. A leftover `.lock` can stay in place.
+
+**Layout added to a repository:** `packages/<SHA-256>.slpkg`, and while a
 release is pending `pending/`. Directories 0755, files 0644.
 
 **Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per
@@ -2249,12 +2255,12 @@ already visited in the chain is `redirect-loop`; the 6th redirect is
 `too-many-redirects`; an `https://` target is followed over TLS, verified for the
 target's host (D-119; without trust anchors `no-trust-anchors`, which fails only that
 mirror); `https://` to `http://` is `https-downgrade`. `Range` is carried to the
-target. **A redirect may lead to any host and
-port, including loopback (`127.0.0.1`, `::1`) and private addresses** (owner):
-a mirror can make SPAM send a plain `GET` with the fixed headers to a service on
-the user's machine or network. Nothing but the request line, `Host` and the fixed
-fields is sent, and what comes back is verified like any download; the
-integration should still keep this in mind (for example when reporting errors).
+target. **Repository downloads** (metadata and archives, #216) check each
+redirect before DNS or connection. The scheme, host and effective port must
+match the repository or one of its configured mirrors, even for loopback or
+private addresses. Paths may change. Configure a CDN as a mirror before
+redirecting to it. An unconfigured origin fails that mirror only. The generic
+HTTP library and local recipe sources have no repository allowlist.
 
 **What success means.** The sink never exceeds the size bound. A `Content-Length`
 body succeeds only when complete; a chunked body only after its last chunk; a 206
@@ -2308,7 +2314,7 @@ total }` (bytes in the sink, total once known; also after a failed attempt),
 | `idle-timeout` / `total-timeout` | idle or total limit | yes, partial kept |
 | `protocol` | malformed response or early close (a `ParseError`) | yes; partial kept only for `Truncated` |
 | `status` | any other status (404, 500, a 416 not handled above, …) | yes |
-| `missing-location` / `too-many-redirects` / `redirect-loop` | redirect errors | yes |
+| `missing-location` / `too-many-redirects` / `redirect-loop` / `redirect-origin` | redirect errors | yes |
 | `too-large` | the file would exceed the size bound | yes |
 | `bad-content-range` / `unexpected-partial` / `length-mismatch` | range errors | yes |
 | `content-coding` | a `Content-Encoding` other than identity | yes |
@@ -2438,10 +2444,11 @@ cached, and the error names the archive that failed.
 **The main URL down** (answered, D-118 170.b: mirrors help only while the main URL
 works). When the main URL's attempt at a metadata file ends in anything that is
 no answer about the file — no connection, a name that does not resolve, a time
-limit, an HTTP status other than 404/410, a broken or redirected answer, a local
+limit, an HTTP status other than 404/410, a broken redirect, a local
 failure — `repo add` and the update fail with its reason, and no mirror is asked
 ("mirrors are not asked while the main address is down"). A 404/410 or a copy
-that is wrong or too large is an answer: the mirrors are asked as before. This
+that is wrong or too large is an answer. A valid redirect to an unconfigured
+origin also allows fallback to the next configured mirror (#216). This
 holds for every metadata file in a pass that asks the main URL; archives at
 install still come from the mirrors when the main URL is down. What "down"
 covers and how far the rule reaches are the agent's choice, awaiting the owners.
@@ -2476,7 +2483,8 @@ a local repository never causes a request. All of them work with the network dow
 **Errors.** A failed update stores `transport:ROLE:CODE` with `CODE` one of
 `net-resolve`, `net-connect`, `net-connection`, `net-timeout`, `net-status-NNN`,
 `net-protocol`, `net-redirect` (no single `Location`, a loop, more than 5),
-`net-https` (a redirect to `https://`), `mismatch`; `missing:ROLE` when a server
+`net-redirect-origin` (unconfigured origin; try the next configured mirror),
+`net-https` (legacy redirect to `https://` without a CA), `mismatch`; `missing:ROLE` when a server
 answered 404 or 410. Messages name every server tried and the reason
 (`10.0.2.2:8000: connection failed (errno 101)`), only for errors a transfer
 caused. An archive that could not be downloaded is `fetch`; one whose last server
@@ -2492,8 +2500,8 @@ archive downloads are shown; metadata has no progress (answered).
 
 **Also answered, as built:** the scope lock is held for the whole command
 (others get `busy`); `install --dry-run` downloads the archives to check them and
-keeps nothing; redirects are followed to any address, a loopback or private one
-too, and never remembered; `spam update` contacts repositories one after another;
+keeps nothing; redirects are limited to configured origins and never
+remembered; `spam update` contacts repositories one after another;
 proxy variables are ignored; numeric addresses are accepted.
 
 **List format** (answered, D-118 175.b; the reading is the agent's choice,
@@ -2737,8 +2745,12 @@ The repository list stays format 2 (owners' answer 175.b): the `ca` member of an
 
 Stored result codes of TLS failures (`repo list`'s `last_update`): `…:net-tls-NAME`
 with NAME `unknown-ca`, `host-name`, `expired`, `not-yet-valid`, `ca-expired`,
-`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`;
-`net-https` is an `http://` repository redirected to `https://` (it has no CA file).
+`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`.
+An HTTPS to HTTP downgrade is always refused. SPAM can then try a configured
+HTTPS mirror.
+Older records may contain `net-https` for an `http://` repository redirected
+to `https://` without a CA file. An unconfigured HTTPS target now gives
+`net-redirect-origin` before the CA check, allowing a configured mirror to answer.
 
 #### Serving a repository over HTTPS
 

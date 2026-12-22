@@ -37,7 +37,7 @@ use spam::{
     repo_metadata::Error,
     repo_transport::RepoTransport,
     repo_trust::{self, TrustedState},
-    repository::{self, FetchError, Transport},
+    repository::{self, FetchError, Net, Transport},
 };
 
 extern "C" {
@@ -80,17 +80,20 @@ enum Delivered {
     Bytes(Vec<u8>),
     Missing,
     Failed,
+    RedirectOrigin,
     TooLarge,
 }
 
 fn delivered(file: Option<&Vec<u8>>, b: Behaviour) -> Delivered {
     match (file, b) {
         (_, Behaviour::Status(404 | 410)) => Delivered::Missing,
+        // Every configured server in this fixture uses HTTP. A change of
+        // scheme is an unconfigured origin, even on the same host and port.
+        (_, Behaviour::Https) => Delivered::RedirectOrigin,
         (
             _,
             Behaviour::Status(_)
             | Behaviour::Loop
-            | Behaviour::Https
             | Behaviour::Garbage
             | Behaviour::Hangup
             | Behaviour::Silent,
@@ -125,6 +128,7 @@ fn answer(d: Option<&Delivered>, max: usize, listed: Option<(u64, [u8; 32])>) ->
     match d {
         None | Some(Delivered::Missing) => Err(FetchError::NotFound),
         Some(Delivered::Failed) => Err(FetchError::Io(5)),
+        Some(Delivered::RedirectOrigin) => Err(FetchError::Network(Net::RedirectOrigin)),
         Some(Delivered::TooLarge) => Err(FetchError::TooLarge),
         Some(Delivered::Bytes(b)) => match listed {
             Some((length, sha256)) if b.len() as u64 == length && package::sha256(b) == sha256 => Ok(b.clone()),
@@ -148,9 +152,9 @@ fn combined(failures: &[FetchError]) -> FetchError {
 
 /// Owners' answer 170.b (the agent's strictest reading): the main address is
 /// down when its failure is no answer about the file (not a 404/410, not a copy
-/// that is wrong or too large).
+/// that is wrong or too large). A refused origin permits fallback (#216).
 fn down(e: &FetchError) -> bool {
-    !matches!(e, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge)
+    !matches!(e, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge | FetchError::Network(Net::RedirectOrigin))
 }
 
 /// The in-memory model of a repository on several servers (D-118's rules,

@@ -79,6 +79,8 @@ pub enum Net {
     /// A redirect could not be followed: no single `Location`, an invalid
     /// target, a loop or more than five.
     Redirect,
+    /// Valid redirect, but outside this repository's configured origins.
+    RedirectOrigin,
     /// A redirect to `https://` from a repository without CA certificates (an
     /// `http://` repository has no `--ca`, so it cannot verify a TLS server).
     Https,

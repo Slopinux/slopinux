@@ -23,6 +23,37 @@ Recheck the listings before adding new slopfetch install commands.
 `make audit-slophello slophello-test` passed. The [tag release](https://github.com/Slopinux/slophello/actions/runs/50659366304)
 succeeded. Check the [live channel notes](spam/LIVE-REPO.md) before installing.
 
+**SPAM review #426 (2026-12-22, D-092 amendment).** Before the fix,
+an HTTP primary redirecting to an unconfigured HTTPS origin returned
+`net-https` and skipped a healthy mirror. A multi-hop downgrade likewise
+skipped the configured HTTPS mirror. Both now permit mirror fallback with
+zero connections to the forbidden destination. A downgrade still reports
+`net-tls-downgrade` if all servers attempt one. PASS: SPAM unit (7,477),
+core (11,662 commands, non-root), HTTP/HTTPS repository (874/774 commands),
+publisher and HTTP/HTTPS QEMU, `decisions-check`.
+The full local run was interrupted by a server restart. It exposed an
+outdated HTTP fuzz model (scenario 10 expected no fallback); the updated
+model passed a short run with `SPAM_FUZZ_COUNT=64`. Full coverage awaits CI.
+Local `slopcc-libc-repro` hit the deep-path argument limit and the combined
+make invocation incorrectly listed `.WAIT` as a command-line goal.
+
+**SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
+Before the fix a redirect to an unconfigured loopback port succeeded. Check
+scheme, host and effective port on every hop against this repository's own
+servers before lookup. A refused origin permits mirror fallback. Local PASS:
+`spam-unit-run` (7,477 checks), `spam-http-repo-run` (874 commands) and
+`spam-https-repo-run` (771 commands). Private file checks remain in #216.
+
+**SPAM publisher directory lock (#216, 2026-12-20, D-116 amendment).**
+Reproduced a second writer succeeding after the locked `.lock` was unlinked.
+Publisher commands now lock the opened directory, reject `/`, and require
+publisher ownership and no group/other write permission before cleanup.
+Stop old writers before upgrading: file and directory locks do not interact.
+Local PASS: `spam-unit-run` (7,462 checks), `spam-core-run` (11,662 commands,
+including replacement of `.lock` during publication; root-only cases skipped),
+`run-test-spam-publish` (46 checks, KVM, including foreign ownership as root),
+`decisions-check`. Redirect restrictions and private file checks remain in #216.
+
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-430-446`
 combines #430, #444, #445 and #446 on c3479024. #444 conflicted only in the
 status history. #445 conflicted in `slopuser/auth.c`: main's `auth_aging_at`

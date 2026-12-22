@@ -207,14 +207,18 @@ pub fn location(url: &str) -> Result<String, Refused> {
 
 /// A local repository directory only (the publisher commands, D-116: they
 /// write a directory; publishing over HTTP is not supported): `location`'s
-/// rules, with `http://` and `https://` refused.
+/// rules, with remote URLs and the filesystem root refused.
 pub fn directory(url: &str) -> Result<String, Refused> {
     if is_remote(url) {
         return Err(Refused::Unavailable(
             "a repository directory must be an absolute local path; publishing over HTTP is not supported",
         ));
     }
-    location(url)
+    let path = location(url)?;
+    if path == "/" {
+        return Err(Refused::Invalid("cannot publish at the filesystem root"));
+    }
+    Ok(path)
 }
 
 /// An `http://` (D-118) or `https://` (D-120) repository URL, under the same
@@ -466,6 +470,7 @@ fn fetch_code(e: FetchError) -> String {
             Net::Status(code) => format!("net-status-{}", code),
             Net::Protocol => "net-protocol".to_string(),
             Net::Redirect => "net-redirect".to_string(),
+            Net::RedirectOrigin => "net-redirect-origin".to_string(),
             Net::Https => "net-https".to_string(),
             Net::Tls(t) => format!("net-tls-{}", tls_code(t)),
         },
@@ -504,6 +509,7 @@ fn fetch_of(text: &str) -> Option<FetchError> {
         "net-timeout" => Some(FetchError::Network(Net::Timeout)),
         "net-protocol" => Some(FetchError::Network(Net::Protocol)),
         "net-redirect" => Some(FetchError::Network(Net::Redirect)),
+        "net-redirect-origin" => Some(FetchError::Network(Net::RedirectOrigin)),
         "net-https" => Some(FetchError::Network(Net::Https)),
         _ if text.starts_with("net-tls-") => {
             let name = &text["net-tls-".len()..];
@@ -625,6 +631,7 @@ fn fetch_text(e: FetchError) -> String {
             Net::Redirect => {
                 "a redirect could not be followed (no target, a loop, or more than 5)".to_string()
             }
+            Net::RedirectOrigin => "refused a repository redirect to an unconfigured origin".to_string(),
             Net::Https => {
                 "the server redirected to https://, which an http:// repository cannot follow (it has no CA file)".to_string()
             }
