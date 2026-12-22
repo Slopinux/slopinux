@@ -74,7 +74,8 @@ static int prompt(struct gfx_surface *s, int keyboard, int channel, int parent)
         } else if (e.code == 28 || e.code == 96) {
             if (active && name[0]) {
                 struct passwd account;
-                if (login_verify(name, password, &account)) {
+                /* Only console login can enforce a mandatory password change. */
+                if (login_verify(name, password, &account, NULL)) {
                     if (account.pw_uid && account.pw_uid != 65534 && account.pw_gid &&
                         !strcmp(account.pw_shell, "/bin/slopsh")) {
                         struct identity id = {account.pw_uid, account.pw_gid};

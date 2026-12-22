@@ -627,6 +627,8 @@ def desktop_test(console, qmp, width, height):
 
     for user, password, allowed in (("alice", "wrong", False), ("root", "rootpw", False),
                                     ("locked", "secret", False), ("expired", "secret", False),
+                                    # Correct password, but only console login can run passwd.
+                                    ("renew", "secret", False),
                                     ("alice", "secret", True)):
         mark = len(console.output)
         start_login(console, qmp, x, y)
@@ -652,6 +654,10 @@ def desktop_test(console, qmp, width, height):
             check(f"login rejects {user} with a generic error",
                   snapshot(COUNTER, [(x-195, y-129, (253,164,175))]))
             login_exit(mark, 1, b"slopgfx: Login incorrect")
+            if user == "renew":
+                check("mandatory renewal never starts passwd or discloses account state",
+                      b"Current password:" not in console.output[mark:] and
+                      b"Password change required" not in console.output[mark:])
             check("denied login starts no desktop and never echoes a password",
                   b"desktop ready" not in console.output[mark:] and
                   password.encode() not in console.output[mark:])

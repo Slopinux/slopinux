@@ -1967,7 +1967,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
   In the graphics image, check Esc, both field limits, wrong password,
-  root, locked and expired accounts, prompt death, repeated SIGTERM and VT
+  root, locked and expired accounts, mandatory password renewal with the
+  correct password (`renew`), prompt death, repeated SIGTERM and VT
   restoration. Check diagnostics, masked cells and `/dev/vcs1`. Log in as
   Alice after clicking Apps during login; check the pointer and closed menu,
   `id -u` glyphs, `id`, supplementary groups and the login environment.

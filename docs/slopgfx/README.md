@@ -259,7 +259,9 @@ Enter. The terminal starts as UID/GID 1000 in `/home/alice` with no
 supplementary groups. Try `id`, `pwd` and `echo "$PATH"`. The login
 PATH searches `~/.local/bin` for an owned home, the system SPAM profile
 and `/bin`. Clients inherit `no_new_privs`, so setuid `passwd` cannot
-change passwords here. Use a console login for password changes.
+change passwords here. Accounts requiring a password change receive
+the same generic rejection as other failed logins. Change the password
+at a console login before starting a graphical session.
 
 Enter moves from user to password, then submits. Tab switches fields
 and clears the password. Backspace removes one character. Use the US

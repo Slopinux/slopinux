@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**Graphical password renewal (#376, 2026-12-22).** After merging #371
+at `9f9fd3f9`, compilation reproduced the missing fourth argument.
+The greeter now rejects mandatory renewal through the shared verifier.
+Both graphics binaries and both test binaries passed ELF audit. Verified
+`slop_wipe` calls in the prompt and verifier in both graphics builds.
+The `renew` guest regression awaits CI.
+
 **Graphical login review (#376, 2026-12-22).** The prompt watches the VT
 supervisor. Text restoration waits for both login processes to release
 their pipe. Discard pending input, distinguish cancel, rejection and

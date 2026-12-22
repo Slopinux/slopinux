@@ -270,7 +270,9 @@ one and mark the old one `Superseded by D-NNN`.
   queued mouse and keyboard events before starting clients. Authenticated
   terminals use the D-093 login PATH and `TERM=slopterm`. Keep
   `PR_SET_NO_NEW_PRIVS` on clients and descendants: setuid `passwd`
-  cannot gain root in this terminal. Use a console login to change passwords.
+  cannot gain root in this terminal. Pass `NULL` to `login_verify` so
+  mandatory password changes deny desktop access until completed via
+  console login. The verifier still wipes the entire password buffer.
 
 ---
 
