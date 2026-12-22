@@ -25,7 +25,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-- Stage 10 requires `git submodule update --init -- slopboot`. `make slopboot`
+- `make slopboot-pin-test` (in `stage10-test` and `check`) uses local Git
+  repositories to exercise the Make target with the pinned loader, a loader
+  one commit behind, missing metadata and explicit override cases. It needs
+  neither the real submodule nor firmware tools.
+- Stage 10 media require `git submodule update --init -- slopboot`. `make slopboot`
   builds and audits the EFI image; `make -C slopboot firmware-test` exercises
   seven failure paths in OVMF. `run-test-live` checks the SlopBoot title,
   automatic start and USB keyboard selection of verbose mode against

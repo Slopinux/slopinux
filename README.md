@@ -159,6 +159,14 @@ git submodule update --init -- slopboot
 make slopboot
 ```
 
+`make slopboot`, `image`, `iso` and `live-iso` require the loader's `HEAD`
+to match the gitlink in the parent commit. This does not check uncommitted
+edits. Missing Git metadata (including a source archive) fails the check.
+For a trusted source export with the loader included, or a deliberate local
+experiment, use e.g. `make live-iso ALLOW_UNPINNED_SLOPBOOT=1`. Only a
+command-line assignment enables this exception. Check compatibility with
+`slopboot.conf` yourself in that case.
+
 The media targets build and audit `build/slopboot/BOOTX64.EFI` automatically
 using Clang and `lld-link`. The loader starts Linux after two seconds.
 Press Enter for immediate boot, V for verbose kernel output, or Esc to

@@ -226,7 +226,12 @@ one and mark the old one `Superseded by D-NNN`.
   distribution without relying on a host bootloader binary.
 - **Choice:** pin `Slopinux/slopboot` as a Git submodule. A fresh checkout
   needs an explicit submodule update for media builds. No network fetches
-  happen in Make. The loader uses the firmware filesystem, image services,
+  happen in Make. As of the 2026-12-22 review, compare the committed gitlink
+  with the loader's HEAD before invoking its build. A missing or unverifiable
+  revision fails closed, including in archives. Only the explicit Make
+  argument `ALLOW_UNPINNED_SLOPBOOT=1` accepts that compatibility risk;
+  inheriting it from the environment could affect unrelated builds.
+  The loader uses the firmware filesystem, image services,
   optional GOP logo and Linux EFI stub. All media use the same executable
   and a bounded three-line configuration on the ESP. The root disk boots
   without an initramfs. Both ISO variants use a `LoadFile2` provider.
@@ -252,6 +257,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-228 — Stage 10 UEFI media and blank-disk installation
 
 - **Date:** 2026-12-21 · **Status:** proposed for review.
+  The bootloader choice is superseded by D-230.
 - **Problem:** boot a persistent installation without QEMU supplying the kernel
   and without exposing the Stage 6 test credentials.
 - **Choice:** target a single QEMU virtio disk, x86-64 OVMF and the kernel EFI

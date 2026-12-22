@@ -1,6 +1,14 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#452 SlopBoot revision review (2026-12-22).** The media targets previously
+built a loader one commit behind in the offline regression. They now require
+the committed gitlink by default (D-230). All 10 pin checks, two layout
+tests, `decisions-check` and the real 5632-byte EFI audit including six
+negative cases passed. Uncommitted loader edits remain possible. Full suites
+and media boots were not rerun for this fix; verify the separate OVMF gates
+before release.
 
 **SlopBoot (D-230, `stage10/slopboot`, 2026-12-21).** The `slopboot`
 submodule pins `Slopinux/slopboot` at 4ddb418. Initialize it with

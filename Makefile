@@ -1906,12 +1906,26 @@ stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
 	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-firstboot.map $(BIN)/stage10-firstboot
 	@$(PYTHON) scripts/elf-audit.py --map $(BIN)/stage10-install.map $(BIN)/stage10-install
 
-stage10-test: stage10-tools
+stage10-test: stage10-tools slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
 
-.PHONY: slopboot
+.PHONY: slopboot slopboot-pin-test
+slopboot-pin-test:
+	$(PYTHON) scripts/tests/slopboot-pin.py "$(BUILD)"
+
 slopboot:
 	@test -f slopboot/Makefile || { echo 'Run git submodule update --init -- slopboot' >&2; exit 1; }
+ifeq ($(origin ALLOW_UNPINNED_SLOPBOOT):$(ALLOW_UNPINNED_SLOPBOOT),command line:1)
+	@echo 'Warning: building SlopBoot without revision verification' >&2
+else
+	@test -e .git && test -e slopboot/.git && \
+	    pin=$$(git ls-tree --format='%(objectmode) %(objectname)' HEAD -- slopboot) && \
+	    actual=$$(git -C slopboot rev-parse --verify HEAD) && \
+	    test "$$pin" = "160000 $$actual" || { \
+	        echo 'SlopBoot revision mismatched or unverifiable. Run git submodule update --init -- slopboot' >&2; \
+	        exit 1; \
+	    }
+endif
 	$(MAKE) -C slopboot BUILD="$(abspath $(BUILD))/slopboot" check
 
 EFI_BOOT := $(BUILD)/slopboot/BOOTX64.EFI
