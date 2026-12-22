@@ -1787,7 +1787,7 @@ slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDI
                         $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                         $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_AUDIT) \
                         $(PASSWD_TEST_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                        $(PASSWD_TEST_UBSAN_AUDIT)
+                        $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)

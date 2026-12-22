@@ -478,9 +478,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
   line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
   check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082), checking
-  `login_verify` after password input and `main` on read failure separately; and
-  `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
+  `slopuser`, `slopgfx` and their UBSan builds still calls `slop_wipe` (D-082).
+  It checks `login_verify` in both login paths, `main` on console read failure
+  and both wipes in the graphical `prompt`. The suite also checks
+  `scripts/check-no-test-hooks.sh` on the six regular and UBSan account tools, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
   The shared attempt-policy section (D-194) covers the cooldown
   schedule, failed/parallel pending-lock serialization with fork and poll, success

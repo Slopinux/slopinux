@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**Greeter wipe checks (#376, 2026-12-22).** The authentication suite passed
+with both `prompt` wipes removed before the fix. It now checks the audited
+normal and UBSan `slopgfx` binaries. Removing either wipe separately failed
+both builds' checks. With both restored, `slopuser-auth-test-run` passed
+with no skips and `component-selectors-test` passed 17 checks after updating
+its disassembly fixture for `login_verify` and `prompt`. Full suites left to CI.
+
 **Graphical password renewal (#376, 2026-12-22).** After merging #371
 at `9f9fd3f9`, compilation reproduced the missing fourth argument.
 The greeter now rejects mandatory renewal through the shared verifier.
