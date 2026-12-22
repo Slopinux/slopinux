@@ -1,6 +1,12 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#351 screenshot review (2026-12-22).** Centered PPM and text captures
+now wait for all sampled pixels in one frame. Local simulated QMP replays
+failed on the first frame before the change and passed on the third after it.
+The delayed-frame checks reject `any`, unconditional success and success
+on timeout. Guest verification is pending CI.
 
 **Display G2d (2026-12-19, D-206).** `slopgfx view FILE [--background RRGGBB]`
 opens one BMP or PPM on supervised tty1. Fit and actual size are separate
