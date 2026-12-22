@@ -1,6 +1,9 @@
 /* Host tests for slopgfx colour packing, drawing, PPM decoding, fonts and clipping. */
 
 #include <stdint.h>
+#include <errno.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
@@ -1526,6 +1529,68 @@ static void test_pad(void)
     pad_event(&p, &f, (struct message){FIELD_KEY,10,14,0});
     check(p.count == PAD_LINES && f.text.line[0][0] == 0x17a &&
           !strcmp(p.status, "Line too long"), "oversize join preserves both lines");
+    pad_event(&p, &f, (struct message){FIELD_KEY,11,103,0});
+    p.status[0] = 0;
+    p.dirty = 0;
+    pad_event(&p, &f, (struct message){FIELD_KEY,12,48,0});
+    check(!strcmp(p.status, "Line too long") && !p.dirty && !f.cursor[0],
+          "SlopPad reports a rejected 65th cell");
+    pad_event(&p, &f, (struct message){FIELD_KEY,13,106,LEFT_SHIFT});
+    field_decode(f.clip, "ab");
+    p.status[0] = 0;
+    pad_event(&p, &f, (struct message){FIELD_KEY,14,47,LEFT_CTRL});
+    check(!strcmp(p.status, "Line too long") && !p.dirty && f.cursor[0] == 1 &&
+          !f.anchor[0], "SlopPad reports oversize paste and keeps selection");
+}
+
+static void test_pad_save(void)
+{
+    struct pad p = {0};
+    struct fields f = {0};
+    char dir[32], name[64];
+    int pid = (int)getpid();
+    if ((mkdir("build", 0700) && errno != EEXIST) ||
+        snprintf(dir, sizeof dir, "build/pad-%d", pid) < 0 || mkdir(dir, 0700)) {
+        check(0, "create private SlopPad test directory");
+        return;
+    }
+    pad_event(&p, &f, (struct message){FIELD_KEY,1,30,0});
+    struct sigaction ignore = {.sa_handler = SIG_IGN}, old;
+    struct rlimit saved;
+    struct stat st;
+    int limited = !getrlimit(RLIMIT_FSIZE, &saved) && !sigaction(SIGXFSZ, &ignore, &old);
+    if (limited) {
+        struct rlimit small = saved;
+        small.rlim_cur = 1;
+        limited = !setrlimit(RLIMIT_FSIZE, &small);
+        if (limited)
+            pad_save(&p, dir);
+        if (setrlimit(RLIMIT_FSIZE, &saved) || sigaction(SIGXFSZ, &old, NULL))
+            limited = 0;
+    }
+    check(snprintf(name, sizeof name, "%s/pad-%d-1.txt", dir, pid) > 0 &&
+          limited && p.dirty && !strcmp(p.status, "Save failed") &&
+          stat(name, &st) < 0 && errno == ENOENT, "failed SlopPad write removes partial copy");
+    for (unsigned i = 0; i < 110; i++)
+        pad_save(&p, dir);
+    check(!p.dirty && !strcmp(p.status, "No changes") && !stat(name, &st) && st.st_size == 2 &&
+          snprintf(name, sizeof name, "%s/pad-%d-2.txt", dir, pid) > 0 &&
+          stat(name, &st) < 0 && errno == ENOENT, "110 unchanged saves produce one copy");
+    pad_event(&p, &f, (struct message){FIELD_KEY,2,48,0});
+    pad_event(&p, &f, (struct message){FIELD_KEY,3,14,0});
+    pad_save(&p, dir);
+    check(!p.dirty && !strcmp(p.status, "No changes") && stat(name, &st) < 0 &&
+          errno == ENOENT, "reverting an edit preserves the next save name");
+    for (unsigned i = 1; i <= 100; i++) {
+        pad_event(&p, &f, (struct message){ACTIVATE,2,0,0});
+        pad_save(&p, dir);
+    }
+    check(p.dirty && !strcmp(p.status, "No free save names"), "SlopPad reports exhausted names");
+    int ok = 1;
+    for (unsigned i = 1; i <= 100; i++)
+        if (snprintf(name, sizeof name, "%s/pad-%d-%u.txt", dir, pid, i) < 0 || unlink(name))
+            ok = 0;
+    check(ok && !rmdir(dir), "remove all 100 SlopPad copies");
 }
 
 static void test_files(void)
@@ -1946,6 +2011,7 @@ int main(int argc, char **argv)
     test_fields();
     test_files();
     test_pad();
+    test_pad_save();
     test_scanout();
     test_surface();
     test_terminal_font();

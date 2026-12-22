@@ -77,39 +77,40 @@ void fields_set(struct fields *f, unsigned row, const uint16_t *text)
     f->cursor[row] = f->anchor[row] = length(text);
 }
 
-static void replace(struct fields *f, unsigned lo, unsigned hi, const uint16_t *src)
+static int replace(struct fields *f, unsigned lo, unsigned hi, const uint16_t *src)
 {
     unsigned row = f->active;
     uint16_t *s = f->text.line[row];
     unsigned n = length(s), add = length(src);
     if (n-(hi-lo)+add > TEXT_LIMIT)
-        return;
+        return -1;
     memmove(s+lo+add, s+hi, (n-hi)*sizeof *s);
     memcpy(s+lo, src, add*sizeof *s);
     unsigned end = n-(hi-lo)+add;
     memset(s+end, 0, (TEXT_LIMIT+1-end)*sizeof *s);
     f->cursor[row] = f->anchor[row] = lo+add;
+    return 0;
 }
 
-void fields_event(struct fields *f, struct message m)
+int fields_event(struct fields *f, struct message m)
 {
     if (m.op == PRESS) {
         if (m.y < TOP || (m.y-TOP)%STEP >= HEIGHT || (m.y-TOP)/STEP > 1)
-            return;
+            return 0;
         unsigned row = f->active = (m.y-TOP)/STEP;
         unsigned pos = f->start[row];
         if (m.x > LEFT+INSET)
             pos += (m.x-LEFT-INSET+CELL_W/2)/CELL_W;
         unsigned n = length(f->text.line[row]);
         f->cursor[row] = f->anchor[row] = pos < n ? pos : n;
-        return;
+        return 0;
     }
     if (m.op == ACTIVATE || (m.op == FIELD_KEY && m.x == 15)) {
         f->active ^= 1;
-        return;
+        return 0;
     }
     if (m.op != FIELD_KEY)
-        return;
+        return 0;
     unsigned r = f->active, pos = f->cursor[r], a = f->anchor[r];
     unsigned lo = pos < a ? pos : a, hi = pos < a ? a : pos;
     const uint16_t *s = f->text.line[r];
@@ -123,10 +124,10 @@ void fields_event(struct fields *f, struct message m)
             memcpy(f->clip, s+lo, (hi-lo)*sizeof *s);
             f->clip[hi-lo] = 0;
             if (m.x == 45)
-                replace(f, lo, hi, empty);
+                return replace(f, lo, hi, empty);
         } else if (m.x == 47 && f->clip[0])
-            replace(f, lo, hi, f->clip);
-        return;
+            return replace(f, lo, hi, f->clip);
+        return 0;
     }
     switch (m.x) {
     case 102: pos = 0; break;
@@ -140,21 +141,21 @@ void fields_event(struct fields *f, struct message m)
             if (m.x == 111 && hi < n)
                 hi++;
         }
-        replace(f, lo, hi, empty);
-        return;
+        return replace(f, lo, hi, empty);
     default: {
         uint32_t bytes;
         unsigned size = term_key(m.x, m.y, &bytes);
         char input[] = {(char)bytes, (char)(bytes>>8), 0};
         uint16_t decoded[TEXT_LIMIT+1];
         if (size && size <= 2 && !field_decode(decoded, input))
-            replace(f, lo, hi, decoded);
-        return;
+            return replace(f, lo, hi, decoded);
+        return 0;
     }
     }
     f->cursor[r] = pos;
     if (!shift)
         f->anchor[r] = pos;
+    return 0;
 }
 
 void fields_draw(struct fields *f, struct gfx_surface *s)
