@@ -290,6 +290,8 @@ static int index_checked(struct cg *g, struct node *e, struct lval *lv, int addr
 /* Whether e is an integer constant converted to a pointer type: (T *)0, (T *)(void *)8. */
 static int const_pointer(const struct node *e)
 {
+    while (e->kind == N_GENERIC) /* the selected expression */
+        e = e->c;
     if (e->ety == NULL || !is_pointer(e->ety) ||
         (e->kind != N_CAST && (e->kind != N_CONV || e->op == CV_DECAY || e->op == CV_FUNC)))
         return 0;
@@ -300,7 +302,8 @@ static int const_pointer(const struct node *e)
  * Whether lvalue e designates an object at an address constant (C17 6.6p9) computed from
  * a constant pointer with members and constant indexes only: ((T *)0)->m,
  * (*(T *)0).a[2].b, the offsetof idiom. GCC folds such an address and checks none of
- * its parts; where only its address is taken, slopcc does not either (14k).
+ * its parts; where only its address is taken, slopcc does not either (14k). _Generic
+ * stands for the expression it selects (#398).
  */
 static int address_constant(const struct node *e)
 {
@@ -308,6 +311,9 @@ static int address_constant(const struct node *e)
         const struct node *ptr, *idx;
 
         switch (e->kind) {
+        case N_GENERIC:
+            e = e->c;
+            break;
         case N_MEMBER:
             if (e->op == P_ARROW)
                 return const_pointer(e->a);
@@ -352,6 +358,21 @@ int lower_lvalue(struct cg *g, struct node *e, struct lval *lv)
     return r;
 }
 
+/* Keep an aggregate value across another evaluation that may overwrite it. */
+unsigned lower_snapshot(struct cg *g, unsigned src, const struct type *t)
+{
+    uint64_t size = cg_size(t);
+    struct ir_mem tmp = { .base = MB_FRAME };
+
+    if (src == 0 || size == 0)
+        return src;
+    tmp.v = ir_slot(g, size, type_align(t), NULL);
+    if (tmp.v == 0)
+        return 0;
+    lower_copy_vol(g, &tmp, src, size, lower_is_volatile(t));
+    return ir_addr(g, &tmp);
+}
+
 static int lvalue(struct cg *g, struct node *e, struct lval *lv)
 {
     unsigned p, i;
@@ -378,6 +399,9 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
     case N_COMPOUND:
         return compound_lvalue(g, e, lv);
     case N_GENERIC:
+        /* Only the selected expression inherits & or array decay. */
+        if (addr_only)
+            g->addr_node = e->c;
         return lower_lvalue(g, e->c, lv);
     case N_UNARY:
         if (e->op != P_STAR)
@@ -438,6 +462,10 @@ static int lvalue(struct cg *g, struct node *e, struct lval *lv)
             lv->type = e->ety;
         } else {
             p = lower_struct_value(g, e->a);
+            /* An array member of a non-lvalue aggregate can decay to a
+             * pointer used after the index expression (C17 6.2.4p8). */
+            if (e->ety->kind == TY_ARRAY)
+                p = lower_snapshot(g, p, e->a->ety);
             if (p == 0)
                 return -1;
             mem_of_vreg(&lv->mem, p);

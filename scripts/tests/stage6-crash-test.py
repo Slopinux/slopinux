@@ -218,6 +218,13 @@ def run_command(console, command, expected, timeout=30):
     return console.wait_for(expected, timeout)
 
 
+def probe_root(console, boot):
+    number = str(boot).encode()
+    return run_command(console, b"printf '%s-%s\\n' rw " + number +
+                       b" >/root/rw-probe; cat /root/rw-probe",
+                       b"\r\nrw-" + number + b"\r\n", WRITE_TIMEOUT)
+
+
 def verify_cycle(console, label, tag, acked):
     """Run the verifier for one earlier cycle and check it against what was acked."""
     console.type(b"/bin/stage6-crash-writer verify " + DATA_DIR + b" " + tag + b"\n")
@@ -296,11 +303,7 @@ def boot(accel, image, index, history, kill):
         console.wait_for(SHELL_PROMPT, 15)
         check(f"{label}: id resolves root",
               run_command(console, b"id", b"uid=0(root) gid=0(root)", 15))
-        probe = f"rw-{index + 1}".encode()
-        check(f"{label}: / is writable",
-              run_command(console, b"printf '%s-%s\\n' rw " + str(index + 1).encode() +
-                          b" >/root/rw-probe; cat /root/rw-probe",
-                          b"\r\n" + probe + b"\r\n", 15))
+        check(f"{label}: / is writable", probe_root(console, index + 1))
         for tag, acked in history:
             verify_cycle(console, label, tag, acked)
 
@@ -422,7 +425,7 @@ def main():
         report.write(f"image errors behaviour: {errors}\n")
         report.write(f"accelerator: {accel_line}\n")
         report.write(f"timeout: {TIMEOUT:g}s per boot, login step {LOGIN_TIMEOUT:g}s, "
-                     f"writer acknowledgement {WRITE_TIMEOUT:g}s\n")
+                     f"root probe and writer acknowledgement {WRITE_TIMEOUT:g}s\n")
         report.write("kill pattern: " + ", ".join(
             f"after {lines} durable line(s) + {delay:g}s" for lines, delay in KILLS) +
             "\n")
