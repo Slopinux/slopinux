@@ -37,6 +37,9 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     root = Path(tmp)
     loader = root / "slopboot"
     shutil.copy("Makefile", root)
+    for path in [*Path().glob("*/vars.mk"), *Path().glob("*/rules.mk")]:
+        (root / path.parent).mkdir(exist_ok=True)
+        shutil.copy(path, root / path)
     git(root, "init", "-q")
     git(root, "init", "-q", "slopboot")
     (loader / "Makefile").write_text("check:\n\t@touch built\n")

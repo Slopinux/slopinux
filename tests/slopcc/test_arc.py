@@ -16,6 +16,7 @@
 All runs on sloparc and on its UBSan trap build sloparc-ubsan.
 """
 
+import glob
 import os
 import re
 import shlex
@@ -131,10 +132,12 @@ def build_archives():
             if os.path.basename(words[i]) == os.path.basename(AR) and words[i + 1] == "rcs":
                 cmds.append(words[i:])
                 break
-    with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
-        rules = f.read().count("$(AR) rcs ")
+    rules = 0
+    for path in [os.path.join(ROOT, "Makefile")] + glob.glob(os.path.join(ROOT, "*", "rules.mk")):
+        with open(path, encoding="utf-8") as f:
+            rules += f.read().count("$(AR) rcs ")
     if rules != len(LIBS):
-        fail("build archives", "the Makefile has %d `$(AR) rcs` rules, SLOPARC_LIBS names %d"
+        fail("build archives", "the make files have %d `$(AR) rcs` rules, SLOPARC_LIBS names %d"
              % (rules, len(LIBS)))
     want = {os.path.abspath(os.path.join(ROOT, x)) for x in LIBS}
     got = {os.path.abspath(os.path.join(ROOT, w[2])) for w in cmds}

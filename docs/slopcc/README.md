@@ -1099,7 +1099,7 @@ program an entry in `SLOPB_COMPONENT_PROGRAMS` with its `SLOPB_LINK_<name>`. Whe
 slopcrypto or slopcc's code generation changes, `slopcrypto-test-slopcc` may fail on
 `scripts/tests/slopcrypto-branches-slopcc.txt`: review the named function again before
 changing its entry (choice 4). **Left out** of the unoptimised build's suites: three slopsh
-tests with a 1 MiB stack (open question A; `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile), which
+tests with a 1 MiB stack (open question A; `SLOPSH_SLOPCC_LEFT_OUT` in `slopcc/rules.mk`), which
 14l runs on the `-O1` build. What CI has shown: run 49096622584 on `96bae894` passed `make
 check` (`slopas-diff`, `slopcc-libc`, the slopcc libc-tests, `slopcc-libc-compare`,
 `slopcc-libc-repro` with the components) and `make run-tests` with the seven slopcc QEMU
@@ -5872,7 +5872,7 @@ D-149 choices 1, 2 and 4), and six take their time limits that way ("Time limits
 open question A): `test_deep_recursion_through_nested_bodies`,
 `test_eval_and_dot_nesting_with_a_small_stack` and
 `test_nesting_limits_with_a_small_stack`, which run the shell with a 1 MiB stack; since 14l
-they run on the `-O1` build (`slopcc-slopsh-opt-test`, §18). The list is `SLOPSH_SLOPCC_LEFT_OUT` in the Makefile;
+they run on the `-O1` build (`slopcc-slopsh-opt-test`, §18). The list is `SLOPSH_SLOPCC_LEFT_OUT` in `slopcc/rules.mk`;
 the suite prints each as `LEFT OUT`, and a name that is no test fails it, as do any other
 test, any other build (the GCC build, its UBSan suites and the `-O1` slopcc build) or a
 selection that leaves no test to run (`make slopsh-left-out-test`, in `make check`, #393).

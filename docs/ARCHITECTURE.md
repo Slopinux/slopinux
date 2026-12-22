@@ -723,7 +723,18 @@ unclean power-off suite; neither is part of a production layout.
 
 GNU make drives the build; Python 3 is used for helper scripts (ELF audit, newc writer,
 kernel-version reader, several test drivers) and POSIX sh for wrappers and the QEMU
-runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
+runner (`scripts/run-qemu.sh`).
+
+The rules are split by component (D-235). `<component>/vars.mk` holds a component's
+variables and `<component>/rules.mk` its rules, `.PHONY` names, `-include` lines for `.d`
+files, and what it adds to the main targets: `ALL_TARGETS` (`all`), `CHECK_TARGETS`
+(`check`), `QEMU_SUITES` and `SLOPCC_QEMU_SUITES` (`run-tests`). The top `Makefile` holds
+the flags, shared macros, whole-image rules (Stage 6, `make run`) and the build's own
+tests. It reads every `vars.mk` before any `rules.mk`, because make expands a rule's
+prerequisites when it reads the rule. So a variable that another component's rules use
+belongs in `vars.mk`. A new component is added to `COMPONENTS` in the top `Makefile`.
+
+Targets, created as the stages need them:
 
 | Target | Does | Stage |
 |---|---|---|
@@ -1044,6 +1055,7 @@ Directories are created when first needed (git does not keep empty directories).
 AGENTS.md  README.md  LICENSE  Makefile
 docs/        project documentation; docs/<component>/ holds one component's reference and decisions (D-122)
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
+<component>/vars.mk, rules.mk   the component's part of the build (§8)
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)

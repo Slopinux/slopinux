@@ -450,7 +450,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
   `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
   runs `slopcc-build.py verify`; `slopsh-test-slopcc` runs alone after the others, as in
-  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (Makefile) and printed
+  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (`slopcc/rules.mk`) and printed
   as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
   `test_eval_and_dot_nesting_with_a_small_stack` and
   `test_nesting_limits_with_a_small_stack` (a 1 MiB stack, D-149 open question A).
