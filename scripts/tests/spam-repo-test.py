@@ -575,6 +575,9 @@ def selection(s):
     for command in (["install"], ["info"], ["fetch-recipe"], ["build", "--sign-key", s.c["key"]],
                     ["install", "--build", "--sign-key", s.c["key"]]):
         error = s.error(st, *command, "sourceonly")
+        if os.geteuid() == 0 and "--sign-key" in command:  # D-112: root never builds
+            assert error["code"] == "permission" and "refuses to run as root" in error["message"], error
+            continue
         assert error["code"] == "unsupported" and "no matching binary" in error["message"], error
         assert "a recipe is used only with its binary" in error["message"], error
     s.value(st, "install", "paired@1")

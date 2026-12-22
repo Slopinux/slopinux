@@ -15,6 +15,11 @@ denied-control test (#357) keep open on purpose; both now hold them where the
 analyzer sees it. `slopcc-libc-compare` lists `slopgfx/channel.o`, `slopgfx/pty.o`
 and slopbox's guard. `analyze`, `slopcc-libc-compare`, both slopbox suites (433
 checks) and both graphics suites (330) pass.
+The #434 test of recipe-only names expected the ordinary message from the building
+commands as root too, where SPAM refuses first (D-112), so `spam-core-run`,
+`spam-http-repo-run` and `spam-https-repo-run` failed in `make check (root)`. The test
+now expects that refusal; the three suites pass as root (in a user namespace) and as an
+ordinary user.
 
 **Combined review branch (2026-12-22, Claude Opus 5.6).** `integration/approved-346-463`
 combines all 38 open PRs on e6804ed0: #346, the desktop stack (#348 to #376), #424,
