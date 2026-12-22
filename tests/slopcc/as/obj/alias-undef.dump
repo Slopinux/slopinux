@@ -1,0 +1,54 @@
+section .text PROGBITS AX align=1 entsize=0 size=131
+  0000: e8 00 00 00 00 e8 00 00 00 00 e8 00 00 00 00 e9
+  0010: 00 00 00 00 e9 00 00 00 00 0f 84 00 00 00 00 0f
+  0020: 84 00 00 00 00 e8 00 00 00 00 ff 15 00 00 00 00
+  0030: 48 8b 05 00 00 00 00 48 8b 05 00 00 00 00 48 8d
+  0040: 05 00 00 00 00 48 c7 c0 00 00 00 00 48 b8 00 00
+  0050: 00 00 00 00 00 00 8b 88 00 00 00 00 64 48 8b 04
+  0060: 25 00 00 00 00 64 48 8b 04 25 00 00 00 00 48 c7
+  0070: c0 00 00 00 00 48 8b 05 00 00 00 00 48 03 05 00
+  0080: 00 00 00
+section .data PROGBITS AW align=1 entsize=0 size=53
+  0000: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0020: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0030: 00 00 00 00 00
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: y GLOBAL NOTYPE UNDEF value=0x0 size=0
+symbol 2: t GLOBAL TLS UNDEF value=0x0 size=0
+symbol 3: w WEAK NOTYPE UNDEF value=0x0 size=0
+symbol 4: h GLOBAL NOTYPE HIDDEN UNDEF value=0x0 size=0
+symbol 5: _GLOBAL_OFFSET_TABLE_ GLOBAL NOTYPE UNDEF value=0x0 size=0
+first global: 1
+.rela.data 0x0 R_X86_64_64 y+0
+.rela.data 0x8 R_X86_64_64 y+4
+.rela.data 0x10 R_X86_64_64 y+13
+.rela.data 0x18 R_X86_64_64 w-2
+.rela.data 0x20 R_X86_64_32 y+4
+.rela.data 0x24 R_X86_64_8 y+0
+.rela.data 0x25 R_X86_64_DTPOFF64 t+0
+.rela.data 0x2d R_X86_64_DTPOFF64 t+5
+.rela.text 0x1 R_X86_64_PLT32 y-4
+.rela.text 0x6 R_X86_64_PLT32 y+0
+.rela.text 0xb R_X86_64_PC32 y+1
+.rela.text 0x26 R_X86_64_PLT32 w-6
+.rela.text 0x2c R_X86_64_PC32 y-4
+.rela.text 0x33 R_X86_64_PC32 y-4
+.rela.text 0x3a R_X86_64_PC32 y+8
+.rela.text 0x41 R_X86_64_PC32 h-1
+.rela.text 0x48 R_X86_64_32S y+4
+.rela.text 0x4e R_X86_64_64 y+5
+.rela.text 0x58 R_X86_64_32S w-2
+.rela.text 0x61 R_X86_64_TPOFF32 t+0
+.rela.text 0x6a R_X86_64_TPOFF32 t+12
+.rela.text 0x71 R_X86_64_TPOFF32 t+4
+.rela.text 0x78 R_X86_64_GOTTPOFF t-4
+.rela.text 0x7f R_X86_64_GOTTPOFF t+0
+.rela.text 0x10 R_X86_64_PLT32 y-4
+.rela.text 0x15 R_X86_64_PLT32 y+0
+.rela.text 0x1b R_X86_64_PLT32 y-4
+.rela.text 0x21 R_X86_64_PLT32 y+8

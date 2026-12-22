@@ -42,6 +42,10 @@ int auth_locked(const char *hash);
  * only after authenticating the caller, and root may still reset a disabled
  * account. */
 const char *auth_account_disabled(const struct spwd *sp);
+/* A negative UTC day means the clock failed. A required change still
+ * permits passwd, but login must not start a shell. */
+const char *auth_aging_at(const struct spwd *sp, long today, int *change);
+const char *auth_aging(const struct spwd *sp, int *change);
 
 /* Read one line and a password from `fd` with read(2), never through stdio. A line
  * ends at CR, LF or CRLF (one input stream at a time), so login does not depend on ICRNL being set. The prompt is

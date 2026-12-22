@@ -26,6 +26,18 @@ SUFFIX = "-ubsan" if os.environ.get("SLOPSH_UBSAN") == "1" else ""
 SHELL = BUILD / "bin" / f"slopsh{SUFFIX}"
 BOX = BUILD / "bin" / "slopbox"
 FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
+# The real spam (Rust, built by rustc) for the completion hook test; SLOPSH_SPAM names it
+# when BUILD is a build without Rust programs (the slopcc build, Stage 8 #14j). Resolve it
+# because the test creates the symlink in its work directory below BUILD, not the cwd.
+SPAM = Path(os.environ.get("SLOPSH_SPAM", BUILD / "bin" / "spam")).resolve()
+# The limit of one run of the shell, in seconds. The slopcc build's target passes a longer
+# one: its code is not optimised (Stage 8 #14j, D-149).
+RUN_LIMIT = os.environ.get("SLOPSH_TEST_RUN_LIMIT") or "5"
+if not re.fullmatch(r"[1-9][0-9]*", RUN_LIMIT):
+    print(f"slopsh-test: SLOPSH_TEST_RUN_LIMIT={RUN_LIMIT!r}: expected a positive integer",
+          file=sys.stderr)
+    sys.exit(2)
+RUN_LIMIT = int(RUN_LIMIT)
 SH_ARGUMENT_BYTES = 131072
 NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
 ANSI_SEQUENCE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
@@ -133,7 +145,7 @@ class SlopshTests(unittest.TestCase):
     def run_shell(self, *args, data=b"", env=None, shell=SHELL, cwd=None):
         return subprocess.run([shell, *args], input=data, capture_output=True,
                               env=self.env if env is None else env, cwd=cwd or self.work,
-                              timeout=5)
+                              timeout=RUN_LIMIT)
 
     def command(self, text, *args, data=b"", status=0, output=None, diagnostic=None):
         result = self.run_shell("-c", text, *args, data=data)
@@ -501,7 +513,7 @@ esac
         self.assertIsNone(self.hook_arguments())
 
     def test_completion_hook_with_the_real_spam(self):
-        (self.work / "spam").symlink_to(BUILD / "bin" / "spam")
+        (self.work / "spam").symlink_to(SPAM)
         session = self.editor_terminal(HOME=str(self.work))
         self.assertIn(b"\r\nspam 0.1.0\r\n", session.run(b"spam --vers\t"))
         # --user: as root a bare `spam repo list` would read the host's /var/lib/spam.
@@ -3173,17 +3185,55 @@ getopts a: o -a; printf '[%s|%s]' "$?" "$o" """, output=b"[0|?|unset][0|?]",
         session.send(b"exit 0\n")
         self.assertEqual(session.child.wait(timeout=5), 0)
 
+# The three 1 MiB-stack tests D-149 leaves out of the unoptimised slopcc build
+# (SLOPSH_SLOPCC_LEFT_OUT in the Makefile); no other test may be left out, and only on
+# the plain and UBSan runs of that build (build/slop-run and build/slop-ubsan), not on
+# the GCC build or the -O1 slopcc build (build/slop-O1-*).
+SMALL_STACK_TESTS = frozenset({
+    "test_deep_recursion_through_nested_bodies",
+    "test_eval_and_dot_nesting_with_a_small_stack",
+    "test_nesting_limits_with_a_small_stack",
+})
+
+
+def left_out_tests(names, env, build, suffix):
+    """Validate SLOPSH_LEFT_OUT and return the test names it leaves out (#393)."""
+    left_out = env.get("SLOPSH_LEFT_OUT", "").split()
+    if not left_out:
+        return []
+    unknown = [name for name in left_out if name not in names]
+    if unknown:
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT names no test: "
+                         f"{' '.join(unknown)}")
+    if sys.argv[1:] != ["--unoptimised-slopcc"]:
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT is only for the "
+                         f"unoptimised slopcc build; refused for {build}")
+    if all(name in left_out for name in names):
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT leaves no tests to run")
+    outside = [name for name in left_out if name not in SMALL_STACK_TESTS]
+    if outside:
+        raise SystemExit(f"slopsh-test{suffix}: FAIL: SLOPSH_LEFT_OUT leaves out tests "
+                         f"outside D-149's small-stack tests: {' '.join(outside)}")
+    return left_out
+
+
 if __name__ == "__main__":
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     report = reports / f"slopsh{SUFFIX}-{stamp}-{os.getpid()}.txt"
+    names = unittest.defaultTestLoader.getTestCaseNames(SlopshTests)
+    left_out = left_out_tests(names, os.environ, BUILD, SUFFIX)
+    remaining = [name for name in names if name not in left_out]
     with report.open("w") as stream:
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromTestCase(SlopshTests)
+            unittest.TestSuite(SlopshTests(name) for name in remaining)
         )
     print(f"slopsh-test{SUFFIX}: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")
+    for name in left_out:
+        print(f"slopsh-test{SUFFIX}: LEFT OUT: {name}: "
+              f"{os.environ.get('SLOPSH_LEFT_OUT_REASON', 'no reason given')}")
     # Checks that cannot hold for this user (e.g. mode-0 files as root) are named.
     for test, reason in result.skipped:
         print(f"slopsh-test{SUFFIX}: SKIP: {test}: {reason}")

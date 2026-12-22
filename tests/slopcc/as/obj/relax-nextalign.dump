@@ -1,0 +1,31 @@
+section .text PROGBITS AX align=1 entsize=0 size=0
+section .data PROGBITS AW align=1 entsize=0 size=0
+section .bss NOBITS AW align=1 entsize=0 size=0
+section .text.b PROGBITS AX align=16 entsize=0 size=263
+  0000: 90 90 90 90 90 e9 7d 00 00 00 0f 85 f7 00 00 00
+  0010: e9 00 00 00 00 0f 85 00 00 00 00 0f 8c e6 00 00
+  0020: 00 7f ed 75 62 66 66 2e 0f 1f 84 00 00 00 00 00
+  0030: 0f 8f d1 00 00 00 0f 86 00 00 00 00 90 90 90 90
+  0040: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  0050: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  0060: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  0070: 90 90 90 90 90 90 90 90 b8 01 00 00 00 e9 85 00
+  0080: 00 00 e9 00 00 00 00 90 90 90 90 90 90 90 90 90
+  0090: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  00a0: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  00b0: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  00c0: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  00d0: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  00e0: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  00f0: 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+  0100: 90 90 90 90 90 90 90
+section .note.gnu.property NOTE A align=8 entsize=0 size=48
+  0000: 04 00 00 00 20 00 00 00 05 00 00 00 47 4e 55 00
+  0010: 02 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+  0020: 01 00 01 c0 04 00 00 00 01 00 00 00 00 00 00 00
+symbol 1: [section .text] LOCAL SECTION .text value=0x0 size=0
+first global: 2
+.rela.text.b 0x11 R_X86_64_PC32 [section .text]-4
+.rela.text.b 0x17 R_X86_64_PC32 [section .text]-4
+.rela.text.b 0x38 R_X86_64_PC32 [section .text]-4
+.rela.text.b 0x83 R_X86_64_PC32 [section .text]-4

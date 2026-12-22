@@ -1,0 +1,25 @@
+/* The six __atomic_* builtins on volatile objects (a const volatile one for a load only):
+ * every access of the object is marked volatile, those of *expected are not, and each is
+ * made once, also when its value is not used. */
+int number(volatile int *p, int *seen)
+{
+    __atomic_load_n(p, __ATOMIC_RELAXED);
+    __atomic_store_n(p, 1, __ATOMIC_RELEASE);
+    __atomic_exchange_n(p, 2, __ATOMIC_ACQUIRE);
+    __atomic_add_fetch(p, 3, __ATOMIC_RELAXED);
+    __atomic_sub_fetch(p, 4, __ATOMIC_ACQ_REL);
+    return __atomic_compare_exchange_n(p, seen, 5, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+long large(volatile long *p, const volatile long *q)
+{
+    __atomic_store_n(p, __atomic_load_n(q, __ATOMIC_ACQUIRE), __ATOMIC_RELAXED);
+    return __atomic_add_fetch(p, 1, __ATOMIC_RELEASE);
+}
+
+char *pointer(char *volatile *p, char **seen, char *next)
+{
+    __atomic_store_n(p, next, __ATOMIC_RELEASE);
+    __atomic_compare_exchange_n(p, seen, next, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    return __atomic_exchange_n(p, __atomic_load_n(p, __ATOMIC_ACQUIRE), __ATOMIC_ACQ_REL);
+}

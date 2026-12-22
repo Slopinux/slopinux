@@ -27,6 +27,9 @@ const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
 const SHT_RELA: u32 = 4;
 const SHT_NOBITS: u32 = 8;
+const SHT_REL: u32 = 9;
+const SHT_CREL: u32 = 20;
+const SHT_CREL_LLVM: u32 = 0x40000014;
 
 const SHN_UNDEF: u16 = 0;
 const SHN_ABS: u16 = 0xfff1;
@@ -259,6 +262,7 @@ struct Linker {
     out_path: Option<PathBuf>,
     map_path: Option<PathBuf>,
     entry_name: String,
+    strip_all: bool,
 }
 
 impl Linker {
@@ -296,6 +300,7 @@ impl Linker {
             out_path: None,
             map_path: None,
             entry_name: "_start".to_string(),
+            strip_all: false,
         }
     }
 
@@ -372,6 +377,11 @@ impl Linker {
 
     fn register_global(&mut self, name: &str, def: GlobalDef) -> Result<(), String> {
         if let Some(existing) = self.globals.get_mut(name) {
+            if (matches!(existing.loc, DefLoc::Common { .. }) && def.binding == STB_WEAK)
+                || (matches!(def.loc, DefLoc::Common { .. }) && existing.binding == STB_WEAK)
+            {
+                return Err(format!("unsupported common and weak definitions of `{name}`"));
+            }
             if matches!(existing.loc, DefLoc::Common { .. })
                 && matches!(def.loc, DefLoc::Common { .. })
             {
@@ -791,6 +801,14 @@ fn parse_object(path: &str, b: &[u8]) -> Result<Object, String> {
     let mut secs = Vec::new();
     let mut sec_map = vec![None; shnum];
     for (i, sh) in shdrs.iter().enumerate() {
+        // Relocations usually have no SHF_ALLOC. Never silently skip a
+        // relocation encoding we cannot apply.
+        if matches!(sh.ty, SHT_REL | SHT_CREL | SHT_CREL_LLVM) {
+            return Err(format!("{path}: unsupported relocation section type {}", sh.ty));
+        }
+        if sh.flags & SHF_WRITE != 0 && sh.flags & SHF_EXECINSTR != 0 {
+            return Err(format!("{path}: writable and executable section {i}"));
+        }
         if i == 0 || sh.flags & SHF_ALLOC == 0 {
             continue;
         }
@@ -1145,6 +1163,10 @@ fn parse_args() -> Result<Linker, String> {
             whole = true;
         } else if a == "--no-whole-archive" {
             whole = false;
+        } else if a == "--strip-all" {
+            l.strip_all = true;
+        } else if a == "--strip-debug" {
+            // The emitter already omits debugging sections.
         } else if a == "-z" {
             if need(&args, &mut i, "-z")? != "noexecstack" {
                 return Err(err("only -z noexecstack is supported"));
@@ -1196,7 +1218,13 @@ fn parse_args() -> Result<Linker, String> {
 }
 
 fn find_library(name: &str, dirs: &[PathBuf]) -> Result<String, String> {
-    let fname = format!("lib{name}.a");
+    let fname = match name.strip_prefix(':') {
+        Some(file) if file.is_empty() || file.contains('/') => {
+            return Err(format!("invalid library filename: -l{name}"));
+        }
+        Some(file) => file.to_owned(),
+        None => format!("lib{name}.a"),
+    };
     for d in dirs {
         let p = d.join(&fname);
         if p.is_file() {
@@ -1233,7 +1261,18 @@ fn write_file(path: &PathBuf, data: &[u8], executable: bool) -> Result<(), Strin
         rest = &rest[n as usize..];
     }
     if unsafe { close(fd) } != 0 { result = Err(err("cannot close output")); }
-    let result = result.and_then(|_| fs::rename(&tmp, path).map_err(|e| e.to_string()));
+    let result = result.and_then(|_| {
+        // Inspect the directory entry rename would replace, including
+        // dangling symlinks. As with the temporary, trust the directory.
+        match fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(format!("refusing non-regular output {}", path.display()));
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+        fs::rename(&tmp, path).map_err(|e| e.to_string())
+    });
     if result.is_err() { let _ = fs::remove_file(tmp); }
     result
 }
@@ -1380,11 +1419,15 @@ impl Linker {
         self.apply_relocations(&mut text_buf, &mut ro_buf, &mut data_buf, &mut tdata_buf)?;
 
         // Symbol table content, built before writing file.
-        let (symtab, strtab, first_global) = self.build_symtab()?;
-        let section_names = [
-            "", ".text", ".rodata", ".tdata", ".tbss", ".data", ".bss", ".symtab", ".strtab",
-            ".shstrtab",
-        ];
+        let mut section_names = vec!["", ".text", ".rodata", ".tdata", ".tbss", ".data", ".bss"];
+        let (symtab, strtab, first_global) = if self.strip_all {
+            (Vec::new(), Vec::new(), 0)
+        } else {
+            section_names.extend([".symtab", ".strtab"]);
+            self.build_symtab()?
+        };
+        let shstrtab_index = section_names.len();
+        section_names.push(".shstrtab");
         let mut shstrtab = Vec::new();
         let mut name_offsets = Vec::new();
         for n in section_names {
@@ -1392,7 +1435,6 @@ impl Linker {
             shstrtab.extend_from_slice(n.as_bytes());
             shstrtab.push(0);
         }
-        let shstrtab_index = 9usize;
         let symtab_index = 7usize;
         let strtab_index = 8usize;
         let shtext_index = 1usize;
@@ -1431,7 +1473,7 @@ impl Linker {
         write16(&mut eh, 54, 56); // e_phentsize
         write16(&mut eh, 56, phnum as u16);
         write16(&mut eh, 58, 64); // e_shentsize
-        write16(&mut eh, 60, 10); // e_shnum
+        write16(&mut eh, 60, (shstrtab_index + 1) as u16); // e_shnum
         write16(&mut eh, 62, shstrtab_index as u16);
         file[0..64].copy_from_slice(&eh);
 
@@ -1597,33 +1639,17 @@ impl Linker {
             self.bss_align(),
             0,
         );
-        // 7: .symtab
-        section(
-            name_offsets[symtab_index],
-            SHT_SYMTAB,
-            0,
-            0,
-            symtab_off,
-            symtab.len() as u64,
-            strtab_index as u32,
-            first_global as u32,
-            8,
-            24,
-        );
-        // 8: .strtab
-        section(
-            name_offsets[strtab_index],
-            SHT_STRTAB,
-            0,
-            0,
-            strtab_off,
-            strtab.len() as u64,
-            0,
-            0,
-            1,
-            0,
-        );
-        // 9: .shstrtab
+        if !self.strip_all {
+            section(
+                name_offsets[symtab_index], SHT_SYMTAB, 0, 0, symtab_off, symtab.len() as u64,
+                strtab_index as u32, first_global as u32, 8, 24,
+            );
+            section(
+                name_offsets[strtab_index], SHT_STRTAB, 0, 0, strtab_off, strtab.len() as u64,
+                0, 0, 1, 0,
+            );
+        }
+        // .shstrtab is always last.
         section(
             name_offsets[shstrtab_index],
             SHT_STRTAB,

@@ -1,0 +1,84 @@
+function number [global] params 2 vregs 24
+  slot 1 p: size 8, align 8
+  slot 2 seen: size 8, align 8
+  B0:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    v3:i64 = load.8 [slot1+0]
+    v4:i32 = load.4s volatile relaxed [v3+0]
+    v5:i64 = load.8 [slot1+0]
+    v6:i32 = const 1
+    store.4 volatile release [v5+0], v6
+    v7:i64 = load.8 [slot1+0]
+    v8:i32 = const 2
+    v9:i32 = xchg.4s volatile acquire [v7+0], v8
+    v10:i64 = load.8 [slot1+0]
+    v11:i32 = const 3
+    v12:i32 = xadd.4s volatile relaxed [v10+0], v11
+    v13:i32 = add v12, v11
+    v14:i64 = load.8 [slot1+0]
+    v15:i32 = const 4
+    v16:i32 = neg v15
+    v17:i32 = xadd.4s volatile acq_rel [v14+0], v16
+    v18:i32 = add v17, v16
+    v19:i64 = load.8 [slot1+0]
+    v20:i64 = load.8 [slot2+0]
+    v21:i32 = const 5
+    v22:i32 = load.4s [v20+0]
+    v23:i32 = cmpxchg.4s volatile acq_rel acquire [v19+0], v22, v21
+    v24:i32 = set eq.i32 v23, v22
+    br v24 ? B2 : B1
+  B1:
+    store.4 [v20+0], v23
+    jmp B2
+  B2:
+    ret.i32 v24
+function large [global] params 2 vregs 9
+  slot 1 p: size 8, align 8
+  slot 2 q: size 8, align 8
+  B3:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    v3:i64 = load.8 [slot1+0]
+    v4:i64 = load.8 [slot2+0]
+    v5:i64 = load.8 volatile acquire [v4+0]
+    store.8 volatile relaxed [v3+0], v5
+    v6:i64 = load.8 [slot1+0]
+    v7:i64 = const 1
+    v8:i64 = xadd.8 volatile release [v6+0], v7
+    v9:i64 = add v8, v7
+    ret.i64 v9
+function pointer [global] params 3 vregs 15
+  slot 1 p: size 8, align 8
+  slot 2 seen: size 8, align 8
+  slot 3 next: size 8, align 8
+  B4:
+    v1:i64 = param 0
+    v2:i64 = param 1
+    v3:i64 = param 2
+    store.8 [slot1+0], v1
+    store.8 [slot2+0], v2
+    store.8 [slot3+0], v3
+    v4:i64 = load.8 [slot1+0]
+    v5:i64 = load.8 [slot3+0]
+    store.8 volatile release [v4+0], v5
+    v6:i64 = load.8 [slot1+0]
+    v7:i64 = load.8 [slot2+0]
+    v8:i64 = load.8 [slot3+0]
+    v9:i64 = load.8 [v7+0]
+    v10:i64 = cmpxchg.8 volatile release relaxed [v6+0], v9, v8
+    v11:i32 = set eq.i64 v10, v9
+    br v11 ? B6 : B5
+  B5:
+    store.8 [v7+0], v10
+    jmp B6
+  B6:
+    v12:i64 = load.8 [slot1+0]
+    v13:i64 = load.8 [slot1+0]
+    v14:i64 = load.8 volatile acquire [v13+0]
+    v15:i64 = xchg.8 volatile acq_rel [v12+0], v14
+    ret.i64 v15

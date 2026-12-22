@@ -6,6 +6,25 @@ decision file; the rules and the index of all decisions are in
 
 ---
 
+## D-225 — Non-blocking readiness peer processing in PID 1
+
+**Date:** 2026-12-20 (#133).
+
+- **Problem:** `supervise_notify_event` accepted peers in an unbounded loop and
+  blocked in `read`/`poll` on each peer, so a unit's trickling connect to its
+  private readiness socket could pin PID 1 and delay signals, timers, reaping
+  and shutdown.
+- **Choice:** retain at most one accepted peer and its partial message per
+  service in `struct service` (migrated like `notify_fd` on reload). Each
+  dispatch accepts one connection or does one non-blocking read; the outer
+  poll loop services signals, deadlines and other services. A message crossing
+  `ready_timeout` is never accepted as readiness and partial peers are closed on
+  timeout/close. The 4096-byte bound and credential/session checks are kept.
+- **Tests:** `run-test-slopinit` uses a notify unit sending `REA` then waiting
+  past the one-second deadline before `DY=1`; the old blocking code marked it
+  ready, while the fixed loop fails it at `ready_timeout`. Regular QEMU and host
+  suites plus SIGTERM pass.
+
 ## D-019 — slopinit architecture and Stage 3 scope
 
 - **Date:** 2026-12-03 · **Status:** accepted (owner); readiness, `enable --now` and

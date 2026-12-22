@@ -170,6 +170,141 @@ def check_shadow_metadata(console, when):
     check(f"the shell survives the metadata check {when}", console.wait_for(SHELL_PROMPT))
 
 
+def shell_command(console, command, marker, seconds=15):
+    """Run a shell command and wait for a marker that is not in the echoed input."""
+    start = len(console.output)
+    console.type(command + b"; printf '%s-%s\\n' " + marker + b" end\n")
+    done = console.wait_for(marker + b"-end\r\n", seconds)
+    return done, console.output[start:console.seen]
+
+
+def shell_background(console, command, marker, seconds=15):
+    """Start an asynchronous shell job and wait for the marker after it."""
+    start = len(console.output)
+    console.type(command + b" & printf '%s-%s\\n' " + marker + b" end\n")
+    done = console.wait_for(marker + b"-end\r\n", seconds)
+    return done, console.output[start:console.seen]
+
+
+def parse_probe_output(output):
+    """Parse the key=value lines written by the console probe helper."""
+    fields = {}
+    text = output.decode("utf-8", "replace").replace("\r", "\n")
+    for line in text.split("\n"):
+        line = line.strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if (re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", key) and
+                re.fullmatch(r"[A-Za-z0-9_-]+", value)):
+            fields[key] = value
+    return fields
+
+
+def read_probe_result(console, path, marker):
+    done, output = shell_command(console, b"cat " + path.encode(), marker)
+    return done, parse_probe_output(output)
+
+
+def check_old_descriptor_result(label, data, detached, ok):
+    """Check one surviving descendant after the session leader is gone (D-188)."""
+    kind = "detach" if detached else "same"
+    check(f"the {label} probe finished", ok and data.get("finished") == "1"
+          and data.get("kind") == kind)
+    check(f"the {label} probe ran unprivileged", data.get("uid") == "1000")
+    if detached:
+        check(f"the {label} descendant has its own session",
+              data.get("pid") == data.get("session") and
+              data.get("pid") == data.get("pgrp"))
+    else:
+        check(f"the {label} descendant stayed in the old session",
+              data.get("session") not in (None, "-1") and
+              data.get("session") != data.get("pid"))
+    check(f"the {label} had an open /dev/tty descriptor", data.get("extra_open") == "1")
+    for fd in ("fd0", "fd1", "fd2", "fd10"):
+        check(f"the {label} old {fd} is revoked (not a tty, EOF, EIO)",
+              data.get(f"{fd}_present") == "1" and
+              data.get(f"{fd}_isatty") == "0" and
+              data.get(f"{fd}_read") == "0" and
+              data.get(f"{fd}_write") == "-1" and
+              data.get(f"{fd}_write_errno") == "5")
+    check(f"the {label} descendant cannot reopen the console devices",
+          data.get("open_ttyS0_noctty") == "-1" and
+          data.get("open_ttyS0_noctty_errno") == "13" and
+          data.get("open_ttyS0") == "-1" and
+          data.get("open_ttyS0_errno") == "13" and
+          data.get("open_console") == "-1" and
+          data.get("open_console_errno") == "13" and
+          data.get("open_dev_tty") == "-1" and
+          data.get("open_dev_tty_errno") == "6")
+
+
+def check_current_session_result(label, data, ok, uid):
+    """Check that a new login session has a working controlling terminal."""
+    pgrp = data.get("pgrp", "-1")
+    fg = data.get("tcgetpgrp0", "-2")
+    check(f"the {label} has a controlling terminal and job control",
+          ok and data.get("finished") == "1" and
+          data.get("kind") == "current" and data.get("uid") == uid and
+          data.get("isatty0") == "1" and data.get("tcgetattr0") == "0" and
+          pgrp.isdigit() and int(pgrp) > 0 and fg == pgrp and
+          data.get("open_dev_tty", "-1") != "-1" and
+          data.get("open_dev_tty_isatty") == "1")
+
+
+def run_marked(console, command, marker, timeout=120):
+    """Run a root-shell command and return (output slice, done) through marker-end."""
+    start = len(console.output)
+    console.type(command + b"; printf '%s-%s\\n' " + marker + b" end\n")
+    done = console.wait_for(marker + b"-end\r\n", timeout)
+    return console.output[start:console.seen], done
+
+
+def read_attempts(console, timeout=30):
+    """Return {name: (failures, last)} from /etc/.slopuser.attempts, or None."""
+    out, done = run_marked(console, b"cat /etc/.slopuser.attempts 2>/dev/null",
+                           b"attempts", timeout)
+    if not done or b"slopuser-attempts 1\r\n" not in out:
+        return None
+    entries = {}
+    for line in out.replace(b"\r\n", b"\n").split(b"\n"):
+        match = re.fullmatch(rb"([A-Za-z0-9._-]+) ([0-9]+) ([0-9]+)", line)
+        if match is not None:
+            entries[match.group(1).decode()] = (
+                int(match.group(2)), int(match.group(3)))
+    return entries
+
+
+def login_from_root_shell(console, user, password, label, timeout=120):
+    """Run the real /bin/login with piped input while the root shell stays open.
+
+    Returns (exit status or None, output slice) where the slice includes login's
+    redirected output."""
+    out_file = b"/tmp/login-" + label + b".out"
+    start = len(console.output)
+    console.type(
+        b"printf '" + password + b"\\n' | /bin/login " + user +
+        b" >" + out_file + b" 2>&1; login_status=$?; cat " + out_file +
+        b"; printf 'login-result-%s-%s\\n' " + label + b" \"$login_status\"\n")
+    marker = b"login-result-" + label + b"-"
+    if not console.wait_for(marker, timeout):
+        return None, console.output[start:console.seen]
+    end = console.output.find(b"\r\n", console.seen)
+    while end < 0 and console.read(0.2):
+        end = console.output.find(b"\r\n", console.seen)
+    if end < 0:
+        return None, console.output[start:console.seen]
+    status_bytes = console.output[console.seen:end]
+    console.seen = end + 2
+    status = int(status_bytes) if status_bytes.isdigit() else None
+    return status, console.output[start:end]
+
+
+def write_fixture(console, command, label, timeout=20):
+    _, done = run_marked(console, command, b"fixture-" + label, timeout)
+    return done
+
+
 def accelerator(output):
     """The accelerator line run-qemu.sh printed before starting QEMU."""
     marker = b"run: accelerator: "
@@ -244,8 +379,33 @@ def run(make):
         # A locked account is refused even with the right password.
         failed, _ = login(console, b"locked", b"secret")
         check("a locked account is refused", failed is True)
+        # An account past its shadow expiry date is refused with the right password.
         failed, _ = login(console, b"expired", b"secret")
         check("an expired account is refused", failed is True)
+
+        console.type(b"renew\n")
+        check("renewal starts with authentication", console.wait_for(b"Password: "))
+        time.sleep(0.1)
+        console.type(b"secret\n")
+        prompt = b"Current password: "
+        forced = console.wait_for_any([prompt, SHELL_PROMPT, b"Login incorrect\r\n"],
+                                      LOGIN_TIMEOUT)
+        check("zero last-change day requires passwd before shell", forced == prompt)
+        if forced != prompt:
+            return 1
+        console.type(b"secret\n")
+        check("renewal verifies current password", console.wait_for(b"New password: ", LOGIN_TIMEOUT))
+        console.type(b"renewedsecret\n")
+        check("renewal requests confirmation", console.wait_for(b"Retype new password: "))
+        console.type(b"renewedsecret\n")
+        check("renewal returns to login without a shell",
+              console.wait_for_any([PROMPT, SHELL_PROMPT], LOGIN_TIMEOUT) == PROMPT)
+        failed, _ = login(console, b"renew", b"renewedsecret")
+        check("new password unlocks shell", failed is None)
+        if failed is not None:
+            return 1
+        console.type(b"exit\n")
+        check("renew logs out", console.wait_for(PROMPT, 15))
 
         # Successful login: uid/gid, passwd-backed names, environment and tty.
         failed, _ = login(console, b"alice", b"secret", "successful login")
@@ -284,6 +444,15 @@ def run(make):
               console.wait_for(b"ls-status=1\r\n") and
               b"Permission denied" in console.output[start:console.seen])
 
+        # D-188: start a detached setsid descendant and a same-session background
+        # job that ignore SIGHUP and keep their inherited console descriptors.
+        shell_command(console, b"rm -f /tmp/tty-*.trigger /tmp/tty-*.result "
+                     b"/tmp/tty-current-*.result", b"ttyrm1")
+        shell_command(console, b"/bin/slopinit-test-service tty-detach "
+                     b"/tmp/tty-det.trigger /tmp/tty-det.result", b"ttydetstart")
+        shell_background(console, b"/bin/slopinit-test-service tty-same "
+                         b"/tmp/tty-same.trigger /tmp/tty-same.result", b"ttysamestart")
+
         # passwd is setuid root but only changes the caller's own password.
         console.type(b"passwd root\n")
         check("a user may not change another user's password",
@@ -302,6 +471,8 @@ def run(make):
         check("a wrong old password is refused", refused)
         check("a wrong old password takes at least two seconds to fail (D-083)",
               refused and elapsed >= 1.8)
+        check("passwd does not echo the wrong old password",
+              b"wrong-old" not in console.output)
         check("the shell survives the wrong old password",
               console.wait_for(SHELL_PROMPT))
         console.type(b"passwd\n")
@@ -324,6 +495,8 @@ def run(make):
             timings.append(("passwd new hash and write", time.monotonic() - sent,
                             LOGIN_TIMEOUT))
         check("passwd updates the password", updated)
+        check("passwd does not echo the new password",
+              b"newsecret" not in console.output)
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
@@ -336,19 +509,75 @@ def run(make):
         failed, _ = login(console, b"alice", b"newsecret")
         check("the new password is accepted", failed is None)
         if failed is None:
-            console.type(b"logout\n")
-            check("logout after the password change returns to login",
-                  console.wait_for(PROMPT, 15))
+            # D-188: the descendants from the first alice session are triggered in
+            # this new login session; their old descriptors and opens must be dead.
+            normal_mark = len(console.output)
+            shell_command(console, b"touch /tmp/tty-det.trigger /tmp/tty-same.trigger",
+                          b"ttytrig1")
+            shell_command(console, b"/bin/slopbox sleep 1", b"ttywait1")
+            det_ok, det = read_probe_result(console, "/tmp/tty-det.result", b"ttydetread1")
+            same_ok, same = read_probe_result(console, "/tmp/tty-same.result",
+                                              b"ttysameread1")
+            check_old_descriptor_result("detached descendant after logout", det, True,
+                                        det_ok)
+            check_old_descriptor_result("background descendant after logout", same,
+                                        False, same_ok)
+            cur_ok, cur_out = shell_command(
+                console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+                b"/tmp/tty-current-normal.result", b"ttycur1")
+            _, cur = read_probe_result(console, "/tmp/tty-current-normal.result",
+                                       b"ttycurread1")
+            check_current_session_result("new session after logout", cur, cur_ok, "1000")
+            console.read(0.1)
+            check("PID 1 logs orphan reaping after the new session starts",
+                  b"slopinit: reaped orphan" in console.output[normal_mark:])
+
+            # D-188 abnormal termination: the next alice session is killed with
+            # SIGKILL while its descendants survive into the getty restart.
+            shell_command(console, b"rm -f /tmp/tty-kill-*.trigger "
+                         b"/tmp/tty-kill-*.result", b"ttyrm2")
+            shell_command(console, b"/bin/slopinit-test-service tty-detach "
+                         b"/tmp/tty-kill-det.trigger /tmp/tty-kill-det.result",
+                         b"ttydetstart2")
+            shell_background(console, b"/bin/slopinit-test-service tty-same "
+                             b"/tmp/tty-kill-same.trigger /tmp/tty-kill-same.result",
+                             b"ttysamestart2")
+            console.type(b"/bin/kill -9 $$\n")
+            check("an abnormally terminated session leader returns to the login prompt",
+                  console.wait_for(PROMPT, 20))
 
         # Root can log in and read the failure journal through the root-only socket.
         failed, _ = login(console, b"root", b"rootpw")
         check("root can log in", failed is None)
         if failed is not None:
             return 1
+        # D-188: trigger the descendants left by the SIGKILLed alice session.
+        kill_mark = len(console.output)
+        shell_command(console, b"touch /tmp/tty-kill-det.trigger "
+                     b"/tmp/tty-kill-same.trigger", b"ttytrig2")
+        shell_command(console, b"/bin/slopbox sleep 1", b"ttywait2")
+        det_ok, det = read_probe_result(console, "/tmp/tty-kill-det.result",
+                                        b"ttydetread2")
+        same_ok, same = read_probe_result(console, "/tmp/tty-kill-same.result",
+                                          b"ttysameread2")
+        check_old_descriptor_result("detached descendant after SIGKILL", det, True,
+                                    det_ok)
+        check_old_descriptor_result("background descendant after SIGKILL", same, False,
+                                    same_ok)
+        cur_ok, _ = shell_command(
+            console, b"/bin/slopinit-test-service tty-current /tmp/unused "
+            b"/tmp/tty-current-root.result", b"ttycur2")
+        _, cur = read_probe_result(console, "/tmp/tty-current-root.result",
+                                   b"ttycurread2")
+        check_current_session_result("new session after SIGKILL", cur, cur_ok, "0")
+        console.read(0.1)
+        check("PID 1 logs orphan reaping after the restarted session starts",
+              b"slopinit: reaped orphan" in console.output[kill_mark:])
+
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
-        check("root can read /etc/shadow with root, alice, locked and expired hashes",
-              set(hashes) == {b"root", b"alice", b"locked", b"expired"})
+        check("root can read all five shadow entries",
+              set(hashes) == {b"root", b"alice", b"locked", b"expired", b"renew"})
         check("every stored hash uses 600,000 PBKDF2 iterations",
               bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
                                    for h in hashes.values()))
@@ -367,6 +596,133 @@ def run(make):
         check("the journal records the expired account",
               console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
+
+        # Issue #118 / D-194: the shared per-account failure policy, exercised
+        # through the real root-owned /etc files and real login/passwd binaries.
+        start = len(console.output)
+        console.type(b"stat /etc/.slopuser.attempts; ls -a /etc; "
+                     b"printf '%s-%s\\n' attempts-meta end\n")
+        done = console.wait_for(b"attempts-meta-end\r\n", 15)
+        out = console.output[start:console.seen]
+        check("/etc/.slopuser.attempts is owned root:root",
+              done and b"Uid: 0 Gid: 0\r\n" in out)
+        check("/etc/.slopuser.attempts has mode 0600",
+              done and b"Mode: (0600)" in out)
+        check("/etc/.slopuser.attempts has one link",
+              done and b"Links: 1\r\n" in out)
+        check("no temporary attempts state file is left in /etc",
+              done and b".slopuser.attempts.tmp." not in out)
+        entries = read_attempts(console)
+        check("successful logins and password changes left no attempt records",
+              entries == {})
+
+        # Local login has no budget, even in parallel.
+        parallel_command = (
+            b"rm -f /etc/.slopuser.attempts; "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par1.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par2.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par3.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par4.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par5.out 2>&1) & "
+            b"(printf 'wrong\\n' | /bin/login alice >/tmp/par6.out 2>&1) & "
+            b"wait")
+        par_timeout = min(240, max(120, int(LOGIN_TIMEOUT) * 5))
+        _, parallel_done = run_marked(console, parallel_command, b"parallel",
+                                      par_timeout)
+        check("six parallel wrong logins complete", parallel_done)
+        par_out, par_done = run_marked(
+            console,
+            b"cat /tmp/par1.out /tmp/par2.out /tmp/par3.out "
+            b"/tmp/par4.out /tmp/par5.out /tmp/par6.out",
+            b"parallel-output", 30)
+        check("all six parallel wrong logins say Login incorrect",
+              par_done and par_out.count(b"Login incorrect") == 6)
+        check("console failures create no attempt state", read_attempts(console) is None)
+
+        # A stale record (last failure 15+ minutes ago) no longer blocks: the correct
+        # password logs in without touching the record.
+        ok = write_fixture(
+            console,
+            b"printf 'slopuser-attempts 1\\nalice 5 1\\n' "
+            b"> /etc/.slopuser.attempts; chmod 0600 /etc/.slopuser.attempts",
+            b"old-state")
+        check("the root shell can seed an expired attempts record", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"recovery",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("an expired attempts record allows the correct password",
+              status == 0 and b"Login incorrect" not in out)
+        check("a successful login preserves the expired attempts record",
+              read_attempts(console) == {"alice": (5, 1)})
+
+        # Tampering: symlinked, malformed and non-root-owned state files are
+        # irrelevant to console login and must remain untouched.
+        ok = write_fixture(
+            console,
+            b"rm -f /etc/.slopuser.attempts; "
+            b"printf 'slopuser-attempts 1\\n' > /tmp/attempts.target; "
+            b"chmod 0600 /tmp/attempts.target; "
+            b"ln -s /tmp/attempts.target /etc/.slopuser.attempts",
+            b"symlink-state")
+        check("the root shell can create a symlinked attempts state", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"tamper-link",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("console login ignores a symlinked attempts state",
+              status == 0 and b"Login incorrect" not in out)
+        link_out, link_done = run_marked(
+            console, b"readlink /etc/.slopuser.attempts; "
+                     b"cat /tmp/attempts.target", b"link-check", 15)
+        check("the symlinked attempts state and its target are unchanged",
+              link_done and b"/tmp/attempts.target" in link_out and
+              b"slopuser-attempts 1" in link_out)
+        write_fixture(console,
+                      b"rm -f /etc/.slopuser.attempts /tmp/attempts.target",
+                      b"clean-link")
+
+        ok = write_fixture(
+            console,
+            b"printf 'garbage\\n' > /etc/.slopuser.attempts; "
+            b"chmod 0600 /etc/.slopuser.attempts",
+            b"bad-state")
+        check("the root shell can create a malformed attempts state", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"tamper-bad",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("console login ignores a malformed attempts state",
+              status == 0 and b"Login incorrect" not in out)
+        bad_out, bad_done = run_marked(
+            console, b"cat /etc/.slopuser.attempts", b"bad-check", 15)
+        check("a malformed attempts state is left unchanged",
+              bad_done and b"garbage" in bad_out)
+
+        ok = write_fixture(
+            console,
+            b"printf 'slopuser-attempts 1\\n' > /etc/.slopuser.attempts; "
+            b"chmod 0600 /etc/.slopuser.attempts; "
+            b"chown 1000 /etc/.slopuser.attempts",
+            b"owner-state")
+        check("the root shell can create a non-root-owned attempts state", ok)
+        status, out = login_from_root_shell(
+            console, b"alice", b"newsecret", b"tamper-owner",
+            max(60, int(LOGIN_TIMEOUT)))
+        check("console login ignores an attempts state not owned by root",
+              status == 0 and b"Login incorrect" not in out)
+        owner_out, owner_done = run_marked(
+            console, b"stat /etc/.slopuser.attempts; "
+                     b"cat /etc/.slopuser.attempts", b"owner-check", 15)
+        check("the non-root-owned attempts state is left unchanged",
+              owner_done and b"Uid: 1000" in owner_out and
+              b"slopuser-attempts 1" in owner_out)
+
+        write_fixture(
+            console,
+            b"rm -f /etc/.slopuser.attempts /tmp/login-*.out /tmp/par*.out; "
+            b"printf 'slopuser-attempts 1\\n' > /etc/.slopuser.attempts; "
+            b"chmod 0600 /etc/.slopuser.attempts",
+            b"clean-state")
+        check("the root shell survives the attempt-policy checks",
+              console.wait_for(SHELL_PROMPT))
 
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
@@ -433,10 +789,14 @@ def main():
         "locked account, correct login environment and passwd-backed id/whoami, "
         "home writable by its owner and private from another account, "
         "terminal, setuid passwd and cross-user refusal, two-second wrong-old-password "
-        "delay, password change, root:root 0600 single-link "
-        "shadow after passwd, logout, "
-        "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
-        "failure journal, poweroff\n"
+        "delay, no password echo, password change, root:root 0600 single-link "
+        "shadow after passwd, surviving background and setsid descendants after "
+        "logout and SIGKILL (revoked descriptors, refused console reopens, new "
+        "controlling terminal, PID 1 console logs, D-188), old/new password, root "
+        "login, 600,000-iteration hashes in /etc/shadow, failure journal, root:root 0600 "
+        "/etc/.slopuser.attempts, six parallel "
+        "failures without counting, expired record preserved, "
+        "symlink/malformed/non-root-owned state ignored, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n")
     if result == 0:
