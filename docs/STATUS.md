@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#359 Cut on close (2026-12-22).** Closing a focused field window keeps
+queued edits through Ctrl+X under the existing deadline. Ctrl+A/Ctrl+X/close
+failed before the fix. Normal and UBSan graphics tests passed (293 each),
+as did `decisions-check`. Full checks and QEMU are left to draft CI.
+
 **Clipboard review #359 (2026-12-22).** Queued Ctrl+C survives focus
 changes and drains earlier edits before close within the existing deadline.
 Cut and paste still require focus. A paste in another window can precede

@@ -130,7 +130,7 @@ static int next_request(struct peer *p)
         } else if (fields_copy(&p->text, p->selection, p->owner->clipboard))
             return -1;
     }
-    /* The final queued copy is complete on the compositor. No client
+    /* The final queued copy or cut is complete on the compositor. No client
      * round trip is needed to update its private clipboard before exit. */
     if (p->close_by && p->queued == 1) {
         p->queued = 0;
@@ -171,10 +171,11 @@ int peer_close(struct peer *p, int64_t now)
         return 0;
     p->close_by = now + 1000;
     /* Earlier edits can change the selection. Keep the prefix through
-     * the last Ctrl+C, dropping everything else as on ordinary close. */
+     * the last Ctrl+C or Ctrl+X, dropping later input as on ordinary close. */
     while (p->queued) {
         struct message m = p->queue[p->queued-1];
-        if (p->fields && m.op == FIELD_KEY && m.x == 46 && (m.y & CTRL_MASK))
+        if (p->fields && m.op == FIELD_KEY && (m.x == 45 || m.x == 46) &&
+            (m.y & CTRL_MASK))
             break;
         p->queued--;
     }

@@ -1091,21 +1091,24 @@ static void test_channel(void)
               closing ? "queued copy uses the new frame before close and drops later paste" :
                         "queued copy uses the new frame after focus changes");
     }
-    struct peer src = waiting;
-    src.window = desktop_focus(&d);
-    field_decode(d.clipboard, "OLD");
-    check(!peer_key(&src, 30, LEFT_CTRL) && !peer_key(&src, 46, RIGHT_CTRL) &&
-          !peer_close(&src, 25) &&
-          !channel_write(pair[1], (struct message){FIELD_COMMIT,1,0,0}, &text) &&
-          !peer_dispatch(&src, &d, src.window) && !peer_closing(&src) && src.waiting &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY && m.x == 30 &&
-          d.clipboard[0] == 'O' &&
-          !channel_write(pair[1], (struct message){FIELD_COMMIT,2,1,3<<7}, &text) &&
-          !peer_dispatch(&src, &d, src.window) && peer_closing(&src) && src.close_by == 1025 &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
-          !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CLOSE && m.serial == 3 &&
-          !memcmp(d.clipboard, text.line[0], sizeof d.clipboard),
-          "close waits for queued Ctrl+A before copying without extending the deadline");
+    for (unsigned key = 46; key >= 45; key--) {
+        struct peer src = waiting;
+        src.window = desktop_focus(&d);
+        field_decode(d.clipboard, "OLD");
+        check(!peer_key(&src, 30, LEFT_CTRL) && !peer_key(&src, key, RIGHT_CTRL) &&
+              !peer_close(&src, 25) &&
+              !channel_write(pair[1], (struct message){FIELD_COMMIT,1,0,0}, &text) &&
+              !peer_dispatch(&src, &d, src.window) && !peer_closing(&src) && src.waiting &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == FIELD_KEY && m.x == 30 &&
+              d.clipboard[0] == 'O' &&
+              !channel_write(pair[1], (struct message){FIELD_COMMIT,2,1,3<<7}, &text) &&
+              !peer_dispatch(&src, &d, src.window) && peer_closing(&src) && src.close_by == 1025 &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == RELEASE &&
+              !channel_read(pair[1], &m, MSG_DONTWAIT) && m.op == CLOSE && m.serial == 3 &&
+              !memcmp(d.clipboard, text.line[0], sizeof d.clipboard),
+              key == 45 ? "close waits for queued Ctrl+A before cutting within the deadline" :
+                          "close waits for queued Ctrl+A before copying within the deadline");
+    }
     desktop_destroy(&d);
     {
         const struct application *pal = app_find("palette");
