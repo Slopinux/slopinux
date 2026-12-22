@@ -249,8 +249,13 @@ with Shift to select. Ctrl+A selects the active line; Ctrl+C, Ctrl+X and
 Ctrl+V copy, cut and paste between Text Fields windows. Backspace and Delete
 remove the selection or an adjacent character. Run `slopgfx desktop fields fields`,
 type in the front window, press Ctrl+A, Ctrl+C, Alt+Tab, then Ctrl+V.
-Copied text survives closing the source window. It is cleared on desktop
-exit. The terminal and `slopui` have no direct clipboard commands.
+Copied text survives closing the source window. A queued Ctrl+C waits for
+earlier edits in that window, even after Alt+Tab or Alt+F4. Windows process
+input independently: pasting before the source finishes can still insert
+the previous clipboard. When closing the source, wait for it to disappear
+before pasting. If it stalls past the one-second close deadline, the pending
+copy can be lost. Leaving the desktop clears the clipboard. The terminal
+and `slopui` have no direct clipboard commands.
 
 Each line holds up to 64 cells: printable ASCII, Latin-1 U+00A0–00FF and
 Polish letters (Right Alt on the US layout). Long lines scroll horizontally.
@@ -426,7 +431,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (267 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (271 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

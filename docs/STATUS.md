@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-19. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Clipboard review #359 (2026-12-22).** Queued Ctrl+C survives focus
+changes and drains earlier edits before close within the existing deadline.
+Cut and paste still require focus. A paste in another window can precede
+the source commit (see the slopgfx README). Both regressions failed before
+the fix. `make -j1 slopgfx-test-run decisions-check` passed (271 checks,
+test ELF audit and three gfx-lab groups). Full suites and QEMU left to CI.
 
 **Desktop clipboard (2026-12-19, D-211).** Copy, cut and paste a line
 between Text Fields windows with Ctrl+C/X/V. Copies survive source closure

@@ -14,10 +14,15 @@ file; the rules and the index of all decisions are in
   last accepted text frame when dispatching physical Ctrl+C or Ctrl+X.
   Ctrl+V delivers one bounded FIELD_PASTE packet to the selected client.
 - **Why:** the source can exit without losing copied text. The renderer
-  rechecks keyboard focus when queued shortcuts reach dispatch. A background
+  rechecks keyboard focus when queued cuts and pastes reach dispatch. A background
   client gets neither clipboard contents nor an unintended cut. Validate
   ranges before committing frames. Empty selections preserve the clipboard.
   No new script operations, listener, files or host clipboard bridge.
+- **Review #359 (2026-12-22):** The seat routes Ctrl+C to the focused
+  window. Copy reads its selection without sending clipboard data, so it
+  can finish after focus moves. On close, retain input through the last
+  copy under the existing deadline. Keep queues independent so a stalled
+  source cannot block paste in another window.
 
 ## D-210 — Single-line text fields and atomic script snapshots
 

@@ -105,10 +105,10 @@ static int next_request(struct peer *p)
     if (!p->serial || p->waiting)
         return 0;
     struct message m;
-    if (p->close_by)
-        m = (struct message){CLOSE,0,0,0};
-    else if (p->queued)
+    if (p->queued)
         m = p->queue[0];
+    else if (p->close_by)
+        m = (struct message){CLOSE,0,0,0};
     else if (p->width != p->wanted_w || p->height != p->wanted_h)
         m = (struct message){CONFIGURE,0,p->wanted_w,p->wanted_h};
     else if (p->readable)
@@ -121,7 +121,7 @@ static int next_request(struct peer *p)
         (m.x == 45 || m.x == 46 || m.x == 47)) {
         /* Recheck focus after queued input. Never deliver a later clipboard
          * to a background client, or delete a selection on a skipped cut. */
-        if (!p->owner || desktop_focus(p->owner) != p->window) {
+        if (!p->owner || (m.x != 46 && desktop_focus(p->owner) != p->window)) {
             m.x = m.y = 0;
         } else if (m.x == 47) {
             paste = (struct field_text){0};
@@ -130,9 +130,15 @@ static int next_request(struct peer *p)
         } else if (fields_copy(&p->text, p->selection, p->owner->clipboard))
             return -1;
     }
+    /* The final queued copy is complete on the compositor. No client
+     * round trip is needed to update its private clipboard before exit. */
+    if (p->close_by && p->queued == 1) {
+        p->queued = 0;
+        m = (struct message){CLOSE,m.serial,0,0};
+    }
     if (!m.serial || channel_write(p->fd, m, m.op == FIELD_PASTE ? &paste : NULL))
         return -1;
-    if (p->close_by)
+    if (m.op == CLOSE)
         return 0;
     if (m.op == TERM_READ) {
         p->readable = 0;
@@ -164,7 +170,14 @@ int peer_close(struct peer *p, int64_t now)
     if (p->close_by)
         return 0;
     p->close_by = now + 1000;
-    p->queued = 0;
+    /* Earlier edits can change the selection. Keep the prefix through
+     * the last Ctrl+C, dropping everything else as on ordinary close. */
+    while (p->queued) {
+        struct message m = p->queue[p->queued-1];
+        if (p->fields && m.op == FIELD_KEY && m.x == 46 && (m.y & CTRL_MASK))
+            break;
+        p->queued--;
+    }
     return next_request(p);
 }
 
