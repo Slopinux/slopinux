@@ -133,10 +133,12 @@ exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
 Left Alt-Tab changes windows. In Counter, **Tab** and **Shift+Tab** move
-the white outline between enabled buttons. **Space** or **Enter** presses
+the outline between enabled buttons. It uses the button's text colour:
+dark on **+ Increment**, white on the other buttons. **Space** or **Enter** presses
 the outlined button, defaulting to **+ Increment** when no outline is
 visible. Clicking in the client clears the outline. **Pause** disables
-increment until **Resume**. **Polski**
+increment until **Resume**. If **+ Increment** was selected, pausing
+clears its selection and resuming leaves it unselected. **Polski**
 and **English** switch the labels without changing the count or pause
 state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
 through six colours; the preview shows the selected RGB hex code.
@@ -287,9 +289,13 @@ Up/Down to move between lines. Selection and Ctrl+A apply within the
 current line. Ctrl+C/X/V work between SlopPad and Text Fields.
 
 **Ctrl+S** or **Save copy** writes a new `/tmp/pad-PID-N.txt` in the
-guest. The footer shows the filename. Each save creates a separate copy,
-with up to 100 names per PID. Files are UTF-8 with a newline after every
-line. The note holds 128 lines of 64 cells using the Text Fields alphabet.
+guest. The footer shows the filename. Holding Ctrl+S saves once. Saving
+the same text again reports **No changes**. If all 100 names for the PID
+are taken, the footer says **No free save names**. A failed write or close
+triggers cleanup; **Partial copy left** means cleanup also failed.
+Files are UTF-8 with a newline after every line. The note holds 128 lines
+of 64 cells using the Text Fields alphabet. **Line too long** means the
+entire insertion, paste or join was rejected.
 There is no reopen operation or save prompt. Closing discards unsaved
 edits; `/tmp` is temporary and copies do not survive a fresh boot.
 
@@ -314,10 +320,12 @@ and size in bytes for a regular file.
 | Page Up / Page Down | Move by a screenful |
 | Home / End | Select the first or last item |
 | Enter | Open the selected folder |
-| Backspace | Go to the parent folder |
+| Backspace | Go up to the nearest ancestor that can still be listed |
 | F5 | Read the folder again and select the first item |
 
 This version browses metadata only. It never follows symbolic links.
+Intermediate folders require search permission. If the current folder
+and its parent disappear, Up and Backspace keep trying ancestors through `/`.
 Paths must be absolute, with no `.` or `..` components or extra slashes.
 Names and paths use the Text Fields repertoire and limit of 64 cells.
 `partial` means the folder exceeded 512 entries, a name was unsupported
@@ -351,8 +359,13 @@ with Shift to select. Ctrl+A selects the active line; Ctrl+C, Ctrl+X and
 Ctrl+V copy, cut and paste between Text Fields windows. Backspace and Delete
 remove the selection or an adjacent character. Run `slopgfx desktop fields fields`,
 type in the front window, press Ctrl+A, Ctrl+C, Alt+Tab, then Ctrl+V.
-Copied text survives closing the source window. It is cleared on desktop
-exit. The terminal and `slopui` have no direct clipboard commands.
+Copied text survives closing the source window. A queued Ctrl+C waits for
+earlier edits in that window, even after Alt+Tab or Alt+F4. Windows process
+input independently: pasting before the source finishes can still insert
+the previous clipboard. When closing the source, wait for it to disappear
+before pasting. If it stalls past the one-second close deadline, the pending
+copy can be lost. Leaving the desktop clears the clipboard. The terminal
+and `slopui` have no direct clipboard commands.
 
 Each line holds up to 64 cells: printable ASCII, Latin-1 U+00A0–00FF and
 Polish letters (Right Alt on the US layout). Long lines scroll horizontally.
@@ -378,6 +391,8 @@ slopui get fields/main/second
 `set` supports the same optional generation and timeout as `press`.
 It places the caret at the end of the replaced line without changing the
 active field. `--observe` permits reads of both lines and denies writes.
+Using `get` with a Counter ID on Text Fields or a field ID on Counter
+prints `slopui: denied` on stderr and exits with status 1.
 
 ## Script a Counter
 
@@ -528,7 +543,8 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (283 checks, including wallpaper restoration, application icons, SlopPad, SlopFiles, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (including wallpaper restoration, all seven launcher icon colours, SlopPad, the SlopFiles
+  temporary-directory fixture, field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

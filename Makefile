@@ -381,14 +381,15 @@ SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o 
 SLOPGFX       := $(BIN)/slopgfx
 SLOPGFX_AUDIT := $(BUILD)/.audit-slopgfx
 SLOPGFX_TEST  := $(BIN)/slopgfx-test
+SLOPGFX_TEST_APPS := $(filter-out $(OBJ)/slopgfx/files.o,$(SLOPGFX_APPS)) $(OBJ)/tests/slopgfx/files-test.o
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
                     $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o $(OBJ)/slopgfx/kms.o \
                     $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
-                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/bmp.o $(SLOPGFX_APPS)
+                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/bmp.o $(SLOPGFX_TEST_APPS)
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/automation.o $(OBJ)/ubsan/slopgfx/slopui.o $(OBJ)/ubsan/slopgfx/kms.o \
-                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_APPS)) \
+                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_TEST_APPS)) \
                            $(OBJ)/ubsan/tests/slopgfx/lifecycle.o \
                            $(OBJ)/ubsan/slopgfx/scene.o \
                            $(OBJ)/ubsan/slopgfx/desktop.o \
@@ -2118,6 +2119,7 @@ slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
 slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
+	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
 
 .PHONY: gfx-wayland-test gfx-x11-test
@@ -2151,6 +2153,7 @@ $(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(OBJ)/ubsan/slopuser/auth.o \
 
 slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
 	@$(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST_UBSAN)
 
 $(OBJ)/slopnet/%.o: slopnet/%.c
 	@mkdir -p $(dir $@)

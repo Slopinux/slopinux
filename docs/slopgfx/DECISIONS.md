@@ -37,15 +37,23 @@ file; the rules and the index of all decisions are in
   UTF-8 file under the guest's `/tmp` with `O_EXCL | O_NOFOLLOW`. No
   overwrite, arbitrary destination or script save operation. The client
   writes a newline per line and reports success only after closing the
-  descriptor. A write failure may leave a partial copy. These notes are
-  temporary; all clients share the unprivileged display UID.
+  descriptor. On write or close failure, unlink the newly created file
+  and warn if cleanup fails. These notes are temporary; all clients
+  share the unprivileged display UID.
+- **Review (2026-12-21):** filter Ctrl+S repeats at the seat. Compare
+  the note with the last successful save (up to 16,640 bytes) so even
+  reverted edits preserve the 100 available names. Report exhaustion
+  separately from I/O failures. Show the same capacity warning for
+  typing, pasting and joining lines.
 
 ## D-212 — SlopFiles read-only navigation and scoped selectors
 
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-210.
 - **Choice:** run the browser in the existing unprivileged client, with
   independent listings per process. Walk absolute paths one component at
-  a time using `openat` with `O_DIRECTORY | O_NOFOLLOW`. Reject dot
+  a time using `openat` with `O_DIRECTORY | O_NOFOLLOW`. Use `O_PATH`
+  on intermediate directories so traversal needs only search permission,
+  and request read access for the directory being listed. Reject dot
   components and repeated or trailing separators except the root itself.
   Classify entries with `fstatat` without following links. Never open
   non-directories, execute names or write to the filesystem.
@@ -68,10 +76,15 @@ file; the rules and the index of all decisions are in
   last accepted text frame when dispatching physical Ctrl+C or Ctrl+X.
   Ctrl+V delivers one bounded FIELD_PASTE packet to the selected client.
 - **Why:** the source can exit without losing copied text. The renderer
-  rechecks keyboard focus when queued shortcuts reach dispatch. A background
+  rechecks keyboard focus when queued cuts and pastes reach dispatch. A background
   client gets neither clipboard contents nor an unintended cut. Validate
   ranges before committing frames. Empty selections preserve the clipboard.
   No new script operations, listener, files or host clipboard bridge.
+- **Review #359 (2026-12-22):** The seat routes Ctrl+C to the focused
+  window. Copy reads its selection without sending clipboard data, so it
+  can finish after focus moves. On close, retain input through the last
+  copy under the existing deadline. Keep queues independent so a stalled
+  source cannot block paste in another window.
 
 ## D-210 — Single-line text fields and atomic script snapshots
 

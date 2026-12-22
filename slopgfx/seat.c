@@ -274,6 +274,9 @@ static int interact(struct desktop *d, int parent, int keyboard, int mouse,
                     if (e.value == 1 && panel_key(d, e.code))
                         goto action;
                     unsigned focus = desktop_focus(d);
+                    if (e.value == 2 && focus && peers[focus-1].pad &&
+                        e.code == 31 && (mods & CTRL_MASK))
+                        continue;
                     if (!alt && focus && (peers[focus-1].terminal || peers[focus-1].fields ||
                         peers[focus-1].files ||
                         (peers[focus-1].counter && e.value == 1 && !(mods & (CTRL_MASK|ALTGR)))) &&

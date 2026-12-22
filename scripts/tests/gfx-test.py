@@ -310,6 +310,18 @@ def desktop_test(console, qmp, width, height):
             raise OSError("invalid client pids")
         return clients
 
+    def script_barrier(clients):
+        # Slopsh history suggestions can echo the literal "barrier=$$".
+        if not console.wait_for(b"\nbarrier=", 4):
+            raise OSError("script barrier not reached")
+        offset = console.seen
+        if not console.wait_for(b"\n", 2):
+            raise OSError("missing script pid")
+        script = console.output[offset:console.seen].strip()
+        if not script.isdigit() or int(script) <= 1 or script in clients:
+            raise OSError("invalid script pid")
+        return script
+
     console.type(b"slopgfx view /etc/slop/test.ppm --hold 1; echo bad-view=$?\n")
     check("viewer rejects timed display options", console.wait_for(b"bad-view=2", 5))
     console.type(b"slopgfx view /etc/slop/test.ppm --background 112233 &\n")
@@ -750,11 +762,17 @@ def desktop_test(console, qmp, width, height):
     finish(0)
     start_clients(b" counter", 1)
     check("single counter starts enabled", snapshot(COUNTER, [(x-140, y+40, blue)]))
+    tool = (52, 73, 104)
+    key("tab")
+    key("tab")
+    check("Tab outlines Language before a pointer press",
+          snapshot(COUNTER, [(x+6, y-4, (255, 255, 255))]))
     move(-90, -4)
     button(True)
     button(False)
-    check("Pause disables the increment control",
-          snapshot(COUNTER, [(x-140, y+40, (100, 116, 139))]))
+    check("clicking Pause clears Language focus and disables Increment",
+          snapshot(COUNTER, [(x+6, y-4, tool), (x-154, y-4, tool),
+                             (x-140, y+40, (100, 116, 139))]))
     key("ret")
     move(90, 0)
     move(90, 0)
@@ -782,6 +800,26 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(x-154, y-4, (255,255,255)), (x-140, y+40, green)]))
     key("esc")
     finish(0)
+    # Keep physical input out of the pause/resume sequence and observe
+    # the disabled frame before releasing the script to resume.
+    clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; slopbox kill -19 $$; "
+                            b"slopui click counter/main/pause && echo barrier=$$; slopbox kill -19 $$; "
+                            b"slopui click counter/main/pause && echo focus-resumed' counter", 1)
+    script = script_barrier(clients)
+    key("shift", "tab")
+    check("Shift+Tab outlines Increment in its dark foreground colour",
+          snapshot(COUNTER, [(x-154, y+40, (11, 22, 43)), (x-140, y+40, blue)]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("scripted pause disables the selected Increment",
+          script_barrier(clients) == script and
+          snapshot(COUNTER, [(x-154, y+40, (100, 116, 139)), (x-140, y+40, (100, 116, 139))]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("scripted resume leaves all buttons unselected",
+          console.wait_for(b"focus-resumed", 5) and
+          snapshot(COUNTER, [(x-154, y+40, blue), (x-140, y+40, blue),
+                             (x+6, y-4, tool), (x-154, y-4, tool)]))
+    key("esc")
+    finish(0)
     start_clients(b" --control 1 'slopui wait counter/main/increment --enabled && "
                   b"slopui press counter/main/increment && "
                   b"slopui wait counter/main/value --equals 1 && echo ui-ok; "
@@ -805,14 +843,33 @@ def desktop_test(console, qmp, width, height):
     key("a")
     check("SlopPad moves the caret to the typed second line",
           snapshot(COUNTER, [(x-132, y-20, green)]))
-    key("ctrl", "s")
+    def save_keys(down):
+        names = ("ctrl", "s") if down else ("s", "ctrl")
+        qmp.command("input-send-event", {"events": [
+            {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+            for name in names]})
+
+    save_keys(True)
+    time.sleep(1.4)
+    save_keys(False)
     check("SlopPad reports a saved copy",
+          snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
+    # Some emulated keyboards do not generate typematic events.
+    key("ctrl", "s")
+    key("b")
+    check("SlopPad accepts an edit after holding Ctrl+S",
+          snapshot(COUNTER, [(x-120, y-20, green)]))
+    key("ctrl", "s")
+    check("SlopPad saves the edit",
           snapshot(COUNTER, [(x-168, y+93, (255,255,255))]))
     key("esc")
     finish(0)
     console.type(b"cat /tmp/pad-" + pad + b"-1.txt\n")
     check("SlopPad saved both lines as UTF-8",
           console.wait_for("Łódź\r\na\r\n".encode(), 4))
+    console.type(b"cat /tmp/pad-" + pad + b"-2.txt\n")
+    check("SlopPad reserved the second filename for the edit",
+          console.wait_for("Łódź\r\nab\r\n".encode(), 4))
     start_clients(b" --control 1 'slopsh /etc/slop/files.sl' files", 1)
     check("SlopFiles selects the PNG and clicks Up by stable ID",
           console.wait_for(b"selected=alpha.png", 5) and
@@ -958,14 +1015,7 @@ def desktop_test(console, qmp, width, height):
                             b"slopbox kill -19 $$; slopui press counter/main/increment "
                             b"--timeout-ms 150; echo late=$?; slopui wait counter/main/value "
                             b"--equals 1 && echo recovered' counter", 1)
-    if not console.wait_for(b"barrier=", 4):
-        raise OSError("script barrier not reached")
-    offset = console.seen
-    if not console.wait_for(b"\n", 2):
-        raise OSError("missing script pid")
-    script = console.output[offset:console.seen].strip()
-    if not script.isdigit() or int(script) <= 1 or script in clients:
-        raise OSError("invalid script pid")
+    script = script_barrier(clients)
     console.type(b"slopbox kill -19 " + clients[0] + b" && slopbox kill -18 " + script + b"\n")
     check("press dispatched to stopped client reports unknown outcome",
           console.wait_for(b"slopui: outcome unknown", 4) and console.wait_for(b"late=1", 3))
