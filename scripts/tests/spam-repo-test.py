@@ -571,10 +571,12 @@ def selection(s):
     assert "recipe" not in s.value(st, "info", "paired@2")
     error = s.error(st, "install", "future")
     assert error["code"] == "unsupported" and "kind this version does not read" in error["message"], error
-    for command in ("install", "info"):
-        error = s.error(st, command, "sourceonly")
+    # Building by name needs the paired binary too, so no command may suggest it.
+    for command in (["install"], ["info"], ["fetch-recipe"], ["build", "--sign-key", s.c["key"]],
+                    ["install", "--build", "--sign-key", s.c["key"]]):
+        error = s.error(st, *command, "sourceonly")
         assert error["code"] == "unsupported" and "no matching binary" in error["message"], error
-        assert "installation from source is not implemented yet" in error["message"], error
+        assert "a recipe is used only with its binary" in error["message"], error
     s.value(st, "install", "paired@1")
     assert s.names(st) == {("paired", "1.0.0")}
 

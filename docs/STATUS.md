@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#434 recipe-only names (2026-12-22, Claude Opus 5.6).** The refusal said that
+source installation is not implemented, although this branch adds it. `install`,
+`info`, `fetch-recipe`, `build` and `install --build` now all say that a recipe is
+used only with its binary. The extended `selection` case failed with the old
+message and passes now; full suites are left to CI.
+
 **#433 build fix (2026-12-22, Claude Opus 5.6).** Merging main kept two identical
 `linkat` definitions, one from each side, so sloplibc did not compile. The second
 definition and prototype are removed; both files now match main. `make all` passes.
