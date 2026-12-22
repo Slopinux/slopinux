@@ -3257,7 +3257,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   old key must stay pending), edits of a pending release left by an interruption
   just after `pending-written` (plan roles, base, a removed file, a flipped byte;
   `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
-  fresh client after every step. The host suite adds a failed `key generate` under
+  fresh client after every step. The host publisher test `recipe_preservation`
+  verifies that `repo sign` refuses signed additions, replacements and removals
+  of recipe references without changing the repository. A fresh client reads the
+  recipe and installs the binary after each refusal and after a normal renewal.
+  The host suite adds a failed `key generate` under
   a zero file-size limit (no file left, retry works), a targets key replaced
   without the lost key through the CLI (install afterwards, a fresh client, a
   release signed in a copy with the lost key refused) and `--signing-key` from

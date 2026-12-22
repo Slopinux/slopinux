@@ -7000,6 +7000,14 @@ from #426 and this branch installed and verified the paired binary; only
 the new client returned the recipe. No recipe archive publication or build
 by repository name yet.
 
+**#429 review (2026-12-22).** `install` and `info` explain the missing binary
+and lack of source installation for recognized recipes. The selection regression
+failed on 30739b28 and passed after the fix, including the future-format case.
+`recipe_preservation` passed: signed additions, replacements and removals left
+the repository unchanged and installable; the unchanged renewal committed.
+Focused host checks only (Rust opt-level 0 for SPAM); full CI pending.
+Keep recipe entries out of the live catalog until the website supports them.
+
 ## In progress
 
 | Agent / model | Since | Task |
