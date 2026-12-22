@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**#352 viewer review (2026-12-22).** Redraw fills only the margins. Both
+geometry regressions failed with the old full-screen fill. The host suites
+passed 245 checks each (normal and UBSan), including Q, Esc, F2, arrow
+repeat and SYN_DROPPED recovery. Both graphics ELF audits, decisions-check
+and both simulated capture checks from #351 passed. Viewer renderer SIGKILL,
+restart with Q and F2 VT recovery await guest verification in CI.
+
 **#351 screenshot review (2026-12-22).** Centered PPM and text captures
 now wait for all sampled pixels in one frame. Local simulated QMP replays
 failed on the first frame before the change and passed on the third after it.
@@ -5512,7 +5519,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #352 viewer margins and event-loop review |
 
 
 ## Components
