@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#357 Text Fields review (2026-12-22, D-210).** Resize preserves queued
+field keys and still drops pointer presses. Cross-app `get` reports denial.
+The resize and both diagnostic regressions failed before the fixes.
+`make -j1 slopgfx-test-run` passed 272 checks, the ELF audit and all three
+gfx-lab groups, including the #356 focus checks in the host suite.
+UBSan was interrupted by a server restart. Full suites and QEMU await CI.
 
 **#356 focus review (2026-12-21, D-209).** The focus outline uses the
 button text colour. Both Increment backgrounds failed the new host checks

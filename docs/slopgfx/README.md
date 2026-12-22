@@ -276,6 +276,8 @@ slopui get fields/main/second
 `set` supports the same optional generation and timeout as `press`.
 It places the caret at the end of the replaced line without changing the
 active field. `--observe` permits reads of both lines and denies writes.
+Using `get` with a Counter ID on Text Fields or a field ID on Counter
+prints `slopui: denied` on stderr and exits with status 1.
 
 ## Script a Counter
 
@@ -426,7 +428,7 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` — host tests for colour parsing/packing, fills, rectangles,
   lines, PPM, BMP and PNG decoding, blit clipping, the font table and text metrics/rendering, the
   `--hold` wait with a failing clock and 10,000 mutated seed inputs in normal and UBSan
-  builds (263 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
+  builds (272 checks, including field editing, clipboard, button focus, image alpha, fitting, zoom and panning, the taskbar and menu, terminal, Bars, alternating scanouts, script grants, app selection, 128 deterministic display lifetimes,
   damage, resize tokens and per-window restore).
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,

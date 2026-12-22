@@ -1334,6 +1334,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   libc filesystem suite checks that sealed buffers resist both changes of size.
   WM1–WM3 exercise hidden resize commits, restoration, taskbar clicks at
   640 pixels with a script grant, window limits, menu input and slot reuse.
+  Text Fields checks cover ordered keys and discarded clicks during resize,
+  End/Home caret pixels and mouse placement on a scrolled 64-cell line at
+  356 pixels, stale SET rejection before dispatch and stderr from `slopui get`
+  for controls belonging to the other app.
   Terminal cases cover split and malformed UTF-8, Polish glyph pixels, styled
   soft wraps spanning history, hard breaks, cursor mapping and a one-cell resize.
   Font checks distinguish each visible Latin-1 cell from the fallback and

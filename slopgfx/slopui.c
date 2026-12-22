@@ -148,6 +148,9 @@ int slopui_main(int argc, char **argv)
     }
     if (status == UI_DONE)
         status = exchange(op, arg, timeout, &m);
+    if (status == UI_DONE && get &&
+        ((row < 2) != (m.op == UI_FIELDS || m.op == UI_FIELDS_READ)))
+        status = UI_DENIED;
     if (status != UI_DONE) {
         const char *why = status == UI_DISABLED ? "disabled" :
                           status == UI_STALE ? "stale" :
@@ -158,7 +161,7 @@ int slopui_main(int argc, char **argv)
     }
     if (m.op == UI_FIELDS || m.op == UI_FIELDS_READ) {
         if (get) {
-            if (row == 2 || print_line(visible.line[row]))
+            if (print_line(visible.line[row]))
                 return 1;
         } else {
             for (unsigned i = 0; i < 2; i++)
@@ -167,8 +170,6 @@ int slopui_main(int argc, char **argv)
                     return 1;
         }
     } else if (get) {
-        if (row < 2)
-            return 1;
         if (button == COUNTER_ACTIONS) {
             if (printf("%u\n", m.y & COUNTER_VALUE) < 0)
                 return 1;
