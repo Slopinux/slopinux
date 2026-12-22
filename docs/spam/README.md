@@ -1790,7 +1790,7 @@ an absent or empty cache needs none. Nothing is created, except that a real run 
 an existing state directory without a `.lock` creates it (as `check` and `repo
 update` do); an absent state directory stays absent. A real run takes the
 scope lock (`busy` while an install or another change holds it; every writer of
-the cache holds it); a dry run takes none, so it shows a moment that may already
+the download cache holds it); a dry run takes none, so it shows a moment that may already
 have passed: a name that vanishes between its listing and its inspection is left
 out of a dry run, while in a real run it is an error (`io`) and nothing is removed. Every entry is inspected (`lstat`, never
 opened or followed) before anything is removed: another name, a symbolic link, a
@@ -1811,7 +1811,8 @@ of system-scope changes on this version.
 For cached builds the action is `remove-cached-build`, plan paths start
 with `build-cache/`, and the summary path is the common state directory.
 The scope lock and a nonblocking build-cache directory lock protect removal.
-Builds lock that directory only for lookup and publication. A running script
+Builds wait for that directory lock only for lookup and publication; cleanup
+returns `busy` if it is held. Upgrade older writers before cleaning. A running script
 can populate it again after cleanup. The work area `STATE/build/` stays intact.
 
 ```text

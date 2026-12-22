@@ -4352,9 +4352,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   --install` of a new version (`locked`); with build-dependency store objects,
   cached archives, a build-cache entry, a leftover build directory and a
   `.spam-build-` temporary file, `doctor` (also `--fix --yes`) reports and changes
-  nothing, `clean` leaves them, `cache clean` empties `STATE/cache/` only, and
+  nothing, `clean` leaves them, `cache clean` empties both cache directories, and
   `clean` and `cache clean` during a held build leave its objects and the build
-  finishes. `install_answer()`: `build --install` of a recipe with an optional
+  finishes. `cache_contention()` holds a writer at publication, checks cleanup
+  returns `busy` and a second build waits at lookup or publication, and separately
+  locks the directory after `build-run` to check publication resumes.
+  `cache_replacement()` swaps a file at `checked` and verifies the diagnostic
+  names the retained replacement. `install_answer()`: `build --install` of a recipe with an optional
   dependency gives `install.recommendations` (not installed, then installed),
   `install.tls_warnings == []` and the text recommendation line. Review of the
   joint PR: `dependency_refusals()` checks both damaged-store-object messages in

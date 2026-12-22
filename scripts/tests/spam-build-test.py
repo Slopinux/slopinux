@@ -21,6 +21,7 @@ trust path, hostile dependency content, the scope lock, and an injected error
 and a kill at every checkpoint of a build with dependencies. The sandbox is
 exercised by the QEMU suite run-test-spam-build.
 """
+from contextlib import contextmanager
 import functools
 import gzip
 import hashlib
@@ -30,6 +31,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import select
 import shutil
 import socket
 import ssl
@@ -705,6 +707,109 @@ def hostile_destdir():
         os.symlink("/", a / "tmp" / "root-link")
     held("removal", mess, "$DESTDIR is empty", install=b"")
     check(Path("/").exists() and key.exists(), "removal: nothing outside was followed")
+
+
+@contextmanager
+def cache_process(st, args, hold=None):
+    child_env = dict(env, SPAM_TEST_HOLD=hold) if hold else env
+    with subprocess.Popen([fixture, *args, "--root", st], env=child_env, cwd=scratch,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as p:
+        try:
+            if hold:
+                while select.select([p.stderr], [], [], 10)[0]:
+                    line = p.stderr.readline()
+                    if not line:
+                        raise AssertionError(f"exited before {hold}")
+                    if line.strip() == f"fault-hold: {hold}".encode():
+                        break
+                else:
+                    raise AssertionError(f"did not reach {hold}")
+            yield p
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
+def cache_contention(stage):
+    d, r, out = recipe(stage, [("file", "hello.tar", tar_bytes("hello", SRC), [], None)])
+    st = d / "state"
+    cache = st / "build-cache"
+    package = "hello-1.0-x86_64.slpkg"
+    args = ["build", r, "--sign-key", key, "--json", "--output"]
+
+    def waiting(p, release=None):
+        try:
+            result = p.communicate(release, timeout=0.3)
+        except subprocess.TimeoutExpired:
+            return
+        raise AssertionError(f"{stage}: build did not wait: {result}")
+
+    def finish(p, dest, cached=False, release=None):
+        stdout, stderr = p.communicate(release, timeout=10)
+        check(p.returncode == 0 and (dest / package).is_file() and json.loads(stdout)["cached"] == cached,
+              f"{stage}: missing or unexpected output: {stdout} {stderr}")
+
+    if stage == "publication":
+        with cache_process(st, [*args, out], "build-run") as p:
+            fd = os.open(cache, os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                waiting(p, b"x")
+            finally:
+                os.close(fd)
+            finish(p, out)
+        return
+
+    if stage == "two-writers":
+        other = fresh("concurrent-output")
+        with cache_process(st, [*args, other], "build-run") as second:
+            with cache_process(st, [*args, out], "build-cache-write") as first:
+                waiting(second, b"x")
+                finish(first, out, release=b"x")
+                finish(second, other)
+                check((out / package).read_bytes() == (other / package).read_bytes(), "both writers finish")
+        return
+
+    with cache_process(st, [*args, out], "build-cache-write") as writer:
+        if stage == "lookup":
+            other = fresh("second-output")
+            with cache_process(st, [*args, other]) as reader:
+                waiting(reader)
+                finish(writer, out, release=b"x")
+                finish(reader, other, cached=True)
+                check((out / package).read_bytes() == (other / package).read_bytes(), "same cached bytes")
+        else:
+            downloads = st / "cache"
+            downloads.mkdir(mode=0o700, exist_ok=True)
+            archive = downloads / ("a" * 64 + ".slpkg")
+            archive.write_bytes(b"keep")
+            archive.chmod(0o600)
+            cached = cache / ("b" * 64 + ".slpkg")
+            cached.write_bytes(b"keep build")
+            cached.chmod(0o600)
+            res = spam(["cache", "clean", "--yes", "--json", "--root", st], status=1, root_state=False)
+            check(json.loads(res.stderr.splitlines()[-1])["error"]["code"] == "busy", "writer excludes cleaner")
+            check(archive.read_bytes() == b"keep" and cached.read_bytes() == b"keep build", "both caches unchanged")
+            finish(writer, out, release=b"x")
+            spam(["cache", "clean", "--yes", "--root", st], root_state=False)
+            check(not any(cache.iterdir()) and not any(downloads.iterdir()), "cleanup after publication")
+
+
+def cache_replacement():
+    st = fresh("replacement")
+    cache = st / "build-cache"
+    cache.mkdir(mode=0o700)
+    entry = cache / ("b" * 64 + ".slpkg")
+    entry.write_bytes(b"old")
+    entry.chmod(0o600)
+    with cache_process(st, ["cache", "clean", "--yes"], "checked") as cleaner:
+        new = st / "replacement"
+        new.write_bytes(b"new")
+        new.chmod(0o600)
+        new.replace(entry)
+        _, stderr = cleaner.communicate(b"x", timeout=10)
+        check(cleaner.returncode == 1 and f"{entry} changed while" in stderr.decode(), f"replacement path: {stderr}")
+        check(entry.read_bytes() == b"new", "replacement retained")
 
 
 def faults():
@@ -1841,6 +1946,9 @@ else:
     runs()
     hostile_destdir()
     key_changed()
+    for stage in ("publication", "two-writers", "lookup", "cleanup"):
+        cache_contention(stage)
+    cache_replacement()
     install()
     package_cmd()
     package_recipe()
