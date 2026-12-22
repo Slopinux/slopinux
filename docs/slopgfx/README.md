@@ -132,10 +132,12 @@ exit 0. Setup or restoration failure exits 1. A terminating signal returns
 128 plus its number (including Ctrl-Z, 148) after the supervisor restores
 text mode. Killing the supervisor with SIGKILL prevents that cleanup.
 Left Alt-Tab changes windows. In Counter, **Tab** and **Shift+Tab** move
-the white outline between enabled buttons. **Space** or **Enter** presses
+the outline between enabled buttons. It uses the button's text colour:
+dark on **+ Increment**, white on the other buttons. **Space** or **Enter** presses
 the outlined button, defaulting to **+ Increment** when no outline is
 visible. Clicking in the client clears the outline. **Pause** disables
-increment until **Resume**. **Polski**
+increment until **Resume**. If **+ Increment** was selected, pausing
+clears its selection and resuming leaves it unselected. **Polski**
 and **English** switch the labels without changing the count or pause
 state. The count wraps to zero after 1,073,741,823. In Palette, click a swatch or press Enter to cycle
 through six colours; the preview shows the selected RGB hex code.
@@ -295,8 +297,13 @@ with Shift to select. Ctrl+A selects the active line; Ctrl+C, Ctrl+X and
 Ctrl+V copy, cut and paste between Text Fields windows. Backspace and Delete
 remove the selection or an adjacent character. Run `slopgfx desktop fields fields`,
 type in the front window, press Ctrl+A, Ctrl+C, Alt+Tab, then Ctrl+V.
-Copied text survives closing the source window. It is cleared on desktop
-exit. The terminal and `slopui` have no direct clipboard commands.
+Copied text survives closing the source window. A queued Ctrl+C waits for
+earlier edits in that window, even after Alt+Tab or Alt+F4. Windows process
+input independently: pasting before the source finishes can still insert
+the previous clipboard. When closing the source, wait for it to disappear
+before pasting. If it stalls past the one-second close deadline, the pending
+copy can be lost. Leaving the desktop clears the clipboard. The terminal
+and `slopui` have no direct clipboard commands.
 
 Each line holds up to 64 cells: printable ASCII, Latin-1 U+00A0–00FF and
 Polish letters (Right Alt on the US layout). Long lines scroll horizontally.
@@ -322,6 +329,8 @@ slopui get fields/main/second
 `set` supports the same optional generation and timeout as `press`.
 It places the caret at the end of the replaced line without changing the
 active field. `--observe` permits reads of both lines and denies writes.
+Using `get` with a Counter ID on Text Fields or a field ID on Counter
+prints `slopui: denied` on stderr and exits with status 1.
 
 ## Script a Counter
 
