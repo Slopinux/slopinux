@@ -30,6 +30,11 @@ including replacement of `.lock` during publication; root-only cases skipped),
 `run-test-spam-publish` (46 checks, KVM, including foreign ownership as root),
 `decisions-check`. Redirect restrictions and private file checks remain in #216.
 
+**#429 publisher fixtures (2026-12-22).** Applied the #431 isolated scratch
+directory and repository snapshot regression at the base of the recipe stack.
+Both test scripts match the focused #431 run byte for byte and parse cleanly.
+Full runs are left to CI.
+
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
 Opus 5.5). Implemented, not yet accepted.** `make slopcc-packages` puts together the
@@ -7045,6 +7050,14 @@ The library verifies it against a recipe target. Local PASS: `spam-unit-run`
 signature with OpenSSL. Full check and run-tests left to CI. Repository
 publication, fetching and building by name remain open.
 
+**#429 review (2026-12-22).** `install` and `info` explain the missing binary
+and lack of source installation for recognized recipes. The selection regression
+failed on 30739b28 and passed after the fix, including the future-format case.
+`recipe_preservation` passed: signed additions, replacements and removals left
+the repository unchanged and installable; the unchanged renewal committed.
+Focused host checks only (Rust opt-level 0 for SPAM); full CI pending.
+Keep recipe entries out of the live catalog until the website supports them.
+
 **SPAM paired publication (2026-12-20, D-139 proposal, stacked on #431).**
 `repo publish` accepts `.slrecipe` for an existing or simultaneously
 published binary. `repo sign` rechecks pending additions; `repo unpublish`
@@ -7089,6 +7102,16 @@ and unpublish. Corrected releases commit. Local PASS: focused runner
 (`recipe_cases` and `pending_recipes`, 129 checks twice), ELF audit,
 `clippy-spam-unit`, `decisions-check`. The standard `spam-unit-run` hit
 the local 12-second cap (exit 124); full verification remains with CI.
+After merging #431 (`ffb60ecf`), `recipe_preservation` failed on the
+old generic refusal message. The focused host test passed with separate
+expectations for an unpaired addition and edits to existing recipes
+(SPAM opt-level 0); `decisions-check` passed.
+
+**#431 publish test (2026-12-22).** Job 157250610652 failed before the
+concurrent publishers started: the recipe suite reset `publish/repo`, deleting
+the pinned root. The new repository snapshot assertion failed before giving
+the recipe suite its own scratch directory. The focused host run then passed
+through both concurrency checkpoints (55 client commands). Full suites left to CI.
 
 **SPAM review #434 (2026-12-22).** Merged #433 at `8e0252f0`, keeping
 exclusive publication through `publish_private`. The new HTTP-only named
