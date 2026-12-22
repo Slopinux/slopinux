@@ -303,6 +303,25 @@ struct image_rect gfx_image_rect(const struct gfx_surface *s, const struct gfx_i
     return centred(s, w, h);
 }
 
+unsigned gfx_image_margins(const struct gfx_surface *s, unsigned width, unsigned height,
+                           struct image_rect out[4])
+{
+    struct image_rect d = centred(s, width, height);
+    unsigned right = width < s->width ? d.x + width : s->width;
+    unsigned bottom = height < s->height ? d.y + height : s->height;
+    unsigned n = 0;
+    /* Top and bottom own the corners. Limit the sides to visible rows. */
+    if (d.y)
+        out[n++] = (struct image_rect){0, 0, s->width, d.y};
+    if (bottom < s->height)
+        out[n++] = (struct image_rect){0, bottom, s->width, s->height-bottom};
+    if (d.x && bottom > d.y)
+        out[n++] = (struct image_rect){0, d.y, d.x, bottom-d.y};
+    if (right < s->width && bottom > d.y)
+        out[n++] = (struct image_rect){right, d.y, s->width-right, bottom-d.y};
+    return n;
+}
+
 int gfx_image_crop(struct gfx_surface *s, const struct gfx_image *image,
                    unsigned width, unsigned height, unsigned pan_x, unsigned pan_y)
 {
@@ -310,7 +329,13 @@ int gfx_image_crop(struct gfx_surface *s, const struct gfx_image *image,
         pan_x > (width > s->width ? width-s->width : 0) ||
         pan_y > (height > s->height ? height-s->height : 0))
         return -1;
-    gfx_fill(s, gfx_pack(s, image->background));
+    struct image_rect margins[4];
+    unsigned count = gfx_image_margins(s, width, height, margins);
+    unsigned color = gfx_pack(s, image->background);
+    for (unsigned i = 0; i < count; i++) {
+        struct image_rect r = margins[i];
+        gfx_fill_rect(s, r.x, r.y, r.width, r.height, color);
+    }
     blit(s, image, centred(s, width, height), pan_x, pan_y);
     return 0;
 }
