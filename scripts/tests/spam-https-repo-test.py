@@ -26,7 +26,7 @@ CA file the user gave; update and install over HTTPS with a dependency, 5 parall
 archives, resume and mirrors (all https://), the stop after a failed archive, a
 stale cached archive fetched again; redirects (to another name with a certificate
 for it; https -> http refused on a multi-hop chain, the plain server never
-contacted; an http:// repository sent to https:// has no CA file); a stale first
+contacted; cross-scheme redirects refused with mirror fallback); a stale first
 server moving the update on, and the main server's 404 for the next root being
 final; a server certificate from another CA between two updates; the server dropping
 the connection at each stage; damaged or missing stored CA files (the repository is
@@ -778,22 +778,38 @@ def transfers(digest):
     target.clear()
     second.clear()
     s.value(sr, "repo", "set-mirrors", "mir", "--mirror", mirror)
-    target.rule("/repository.json", "redirect", mirror + "/hop", times=1)
-    second.rule("/hop", "redirect", f"{plain_hop.url}/repository.json", times=1)
+    target.rule("/repository.json", "redirect", mirror + "/hop", times=2)
+    second.rule("/hop", "redirect", f"{plain_hop.url}/repository.json", times=2)
+    # Also refuse a downgrade when trying the configured mirror directly.
+    second.rule("/repository.json", "redirect", f"{plain_hop.url}/repository.json", times=1)
     error = fault_error(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False, status=1))
     row = s.value(sr, "repo", "list")[0]
     assert row["last_update"] == "transport:timestamp:net-tls-downgrade" and row["versions"]["timestamp"] == 2, (error, row)
-    assert plain_hop.accepted == 0 and second.paths() == ["/hop"], (plain_hop.accepted, second.paths())
-    # An http:// repository redirected to https:// has no CA file: refused.
+    assert plain_hop.accepted == 0 and second.paths() == ["/hop", "/repository.json"], (plain_hop.accepted, second.paths())
+    # The next attempt can use the healthy HTTPS mirror, never the HTTP target.
+    second_before = len(second.paths())
+    updated = json.loads(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False).stdout)
+    assert updated[0]["versions"]["timestamp"] == 3, updated
+    assert second.paths()[second_before:second_before + 2] == ["/hop", "/repository.json"], second.paths()
+    assert plain_hop.accepted == 0, plain_hop.accepted
+    # An HTTP repository has no CA file. An unconfigured HTTPS origin
+    # must still fail only this server, before any connection (#216).
     plain = serve(fresh_dir, None)
+    fallback = serve(fresh_dir, None)
+    outside = serve(fresh_dir)
     sp = s.state("http-to-https")
-    s.value(sp, "repo", "add", "mir", plain.url, "--root-sha256", anchor)
-    plain.rule("/repository.json", "redirect", f"{target.url}/repository.json")
+    s.value(sp, "repo", "add", "mir", plain.url, "--root-sha256", anchor, "--mirror", fallback.url)
+    fallback.clear()
+    plain.rule("/repository.json", "redirect", f"{outside.url}/repository.json")
+    s.value(sp, "update")
+    assert fallback.paths() == ["/repository.json"] and outside.accepted == 0, (fallback.paths(), outside.accepted)
+    s.value(sp, "repo", "set-mirrors", "mir")
     s.error(sp, "update")
-    assert s.value(sp, "repo", "list")[0]["last_update"] == "transport:timestamp:net-https"
+    assert s.value(sp, "repo", "list")[0]["last_update"] == "transport:timestamp:net-redirect-origin"
+    assert outside.accepted == 0, outside.accepted
     target.clear()
     matrix.append("redirects: https -> https to another name, https -> http refused on one and on a multi-hop chain "
-                  "(net-tls-downgrade, plain server never contacted), http -> https refused (net-https)")
+                  "(net-tls-downgrade, plain server never contacted), http -> https refused with mirror fallback")
     # Parallel downloads: 10 archives, at most 5 at once.
     d = s.base / "secure-wide"
     if d.exists():

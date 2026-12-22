@@ -213,8 +213,8 @@ fn tls_class(error: &TlsError) -> FetchError {
 /// The repository-result class of a transfer error.
 fn class(error: &HttpError) -> FetchError {
     match error {
-        // An https:// URL without CA certificates: only a redirect from an
-        // http:// repository can lead there (D-120); refused before any connection.
+        // Missing CA certificates (D-120). An unconfigured HTTPS origin
+        // is refused earlier as RedirectOrigin.
         HttpError::NoTrustAnchors => FetchError::Network(Net::Https),
         HttpError::Downgrade => FetchError::Network(Net::Tls(Tls::Downgrade)),
         HttpError::TlsName(_) => FetchError::Network(Net::Tls(Tls::Other)),
@@ -374,8 +374,13 @@ type Failed = (FetchError, String);
 /// (`TooLarge`) are answers; no connection, a timeout, any other HTTP status, a
 /// broken redirect or https:// answer and a local failure are not. A valid
 /// redirect outside the configured origins fails only that server (#216).
+/// A downgrade is always outside the set: mirrors must use the same scheme.
 fn down(error: FetchError) -> bool {
-    !matches!(error, FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge | FetchError::Network(Net::RedirectOrigin))
+    !matches!(
+        error,
+        FetchError::NotFound | FetchError::Mismatch | FetchError::TooLarge
+            | FetchError::Network(Net::RedirectOrigin | Net::Tls(Tls::Downgrade))
+    )
 }
 
 /// The main address's failure, which ends the fetch when it is down.

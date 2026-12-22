@@ -624,7 +624,10 @@ decision file; the rules and the index of all decisions are in
      [#216](https://github.com/Slopinux/slopinux/issues/216), also amends D-118
      and D-120): allow only the origin of this repository and its configured
      mirrors. Check scheme, host and port before resolving each hop; a refusal
-     fails that mirror only. Configure CDNs as mirrors.
+     fails that mirror only. Configure CDNs as mirrors. For cross-scheme
+     redirects (#426), reject an unconfigured HTTPS origin before checking
+     trust anchors. Keep the specific downgrade refusal for HTTPS to HTTP;
+     only another configured HTTPS server may supply the file.
   6. Name lookup is **synchronous** for now (sloplibc has no asynchronous
      resolver); it pauses the other transfers for at most the time it may use.
   7. After a **cut connection**, the next mirror **continues from the bytes already

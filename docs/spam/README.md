@@ -2450,7 +2450,7 @@ a local repository never causes a request. All of them work with the network dow
 `net-resolve`, `net-connect`, `net-connection`, `net-timeout`, `net-status-NNN`,
 `net-protocol`, `net-redirect` (no single `Location`, a loop, more than 5),
 `net-redirect-origin` (unconfigured origin; try the next configured mirror),
-`net-https` (a redirect to `https://`), `mismatch`; `missing:ROLE` when a server
+`net-https` (legacy redirect to `https://` without a CA), `mismatch`; `missing:ROLE` when a server
 answered 404 or 410. Messages name every server tried and the reason
 (`10.0.2.2:8000: connection failed (errno 101)`), only for errors a transfer
 caused. An archive that could not be downloaded is `fetch`; one whose last server
@@ -2711,8 +2711,12 @@ The repository list stays format 2 (owners' answer 175.b): the `ca` member of an
 
 Stored result codes of TLS failures (`repo list`'s `last_update`): `…:net-tls-NAME`
 with NAME `unknown-ca`, `host-name`, `expired`, `not-yet-valid`, `ca-expired`,
-`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`;
-`net-https` is an `http://` repository redirected to `https://` (it has no CA file).
+`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`.
+An HTTPS to HTTP downgrade is always refused. SPAM can then try a configured
+HTTPS mirror.
+Older records may contain `net-https` for an `http://` repository redirected
+to `https://` without a CA file. An unconfigured HTTPS target now gives
+`net-redirect-origin` before the CA check, allowing a configured mirror to answer.
 
 #### Serving a repository over HTTPS
 

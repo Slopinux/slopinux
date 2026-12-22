@@ -1,6 +1,20 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**SPAM review #426 (2026-12-22, D-092 amendment).** Before the fix,
+an HTTP primary redirecting to an unconfigured HTTPS origin returned
+`net-https` and skipped a healthy mirror. A multi-hop downgrade likewise
+skipped the configured HTTPS mirror. Both now permit mirror fallback with
+zero connections to the forbidden destination. A downgrade still reports
+`net-tls-downgrade` if all servers attempt one. PASS: SPAM unit (7,477),
+core (11,662 commands, non-root), HTTP/HTTPS repository (874/774 commands),
+publisher and HTTP/HTTPS QEMU, `decisions-check`.
+The full local run was interrupted by a server restart. It exposed an
+outdated HTTP fuzz model (scenario 10 expected no fallback); the updated
+model passed a short run with `SPAM_FUZZ_COUNT=64`. Full coverage awaits CI.
+Local `slopcc-libc-repro` hit the deep-path argument limit and the combined
+make invocation incorrectly listed `.WAIT` as a command-line goal.
 
 **SPAM repository redirects (#216, 2026-12-20, D-092 amendment).**
 Before the fix a redirect to an unconfigured loopback port succeeded. Check

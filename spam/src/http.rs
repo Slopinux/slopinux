@@ -941,12 +941,13 @@ impl Transfer {
                 if self.url.is_https() && !target.is_https() {
                     return Err(Error::Downgrade);
                 }
-                if target.is_https() && self.anchors.is_none() {
-                    return Err(Error::NoTrustAnchors);
-                }
-                // Check every hop before begin_request can resolve the target.
+                // Check each origin before begin_request checks trust anchors
+                // and resolves the target. An unauthorized HTTPS redirect
+                // must allow mirror fallback even without a CA file.
                 if let Some(servers) = &self.redirect_origins {
-                    if !servers.iter().any(|u| u.scheme() == target.scheme() && u.host() == target.host() && u.port() == target.port()) {
+                    if !servers.iter().any(|u| {
+                        u.scheme() == target.scheme() && u.host() == target.host() && u.port() == target.port()
+                    }) {
                         return Err(Error::RedirectOrigin);
                     }
                 }

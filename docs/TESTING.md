@@ -3659,7 +3659,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   checks metadata and archive refusals without a request to the other port,
   a root probe redirected to a mirror and a second hop refused with fallback.
   The HTTPS suite checks that a trusted certificate cannot authorize an
-  unconfigured server, then accepts it as a mirror and still refuses downgrades. The
+  unconfigured server, then accepts it as a mirror and still refuses downgrades.
+  An HTTP primary redirecting to an unconfigured HTTPS server must fetch the
+  timestamp from a configured mirror with zero connections to the HTTPS server.
+  A multi-hop downgrade still refuses HTTP and permits another attempt over
+  configured HTTPS, including when both attempts refuse a downgrade. The
   existing host-suite cases changed where they encoded answered questions (the
   mirrors are not asked for the next root; a stale first mirror now moves on; at
   most 10 archive requests after a failure); the timestamp misbehaviour cases also
