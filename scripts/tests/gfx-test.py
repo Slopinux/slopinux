@@ -662,20 +662,48 @@ def desktop_test(console, qmp, width, height):
           snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-270, y-24, blue), (x-10, y+128, blue)]))
     key("esc")
     finish(0)
+
+    def stopped_script(clients):
+        if not console.wait_for(b"barrier=", 4):
+            raise OSError("script barrier not reached")
+        offset = console.seen
+        if not console.wait_for(b"\n", 2):
+            raise OSError("missing script pid")
+        script = console.output[offset:console.seen].strip()
+        if not script.isdigit() or int(script) <= 1 or script in clients:
+            raise OSError("invalid script pid")
+        return script
+
+    # Keep the original script alive across a normal close and relaunch.
+    clients = start_clients(
+        b" --control 1 'slopui inspect && echo barrier=$$; slopbox kill -19 $$; "
+        b"slopui inspect; echo readback=$?; slopui press counter/main/increment; "
+        b"echo reused=$?' counter", 1)
+    script = stopped_script(clients)
+    check("script controls slot one before replacement",
+          snapshot(COUNTER, [(4, 4, (125, 64, 23)), (x-140, y+40, blue)]))
+    key("alt", "f4")
+    check("closing the target clears the grant and removes the counter",
+          snapshot(COUNTER, [(4, 4, (25, 38, 64)), (x-140, y+40, (11, 22, 43))]))
+    key("f1")
+    check("launcher is ready to reuse slot one",
+          snapshot(COUNTER, [(8, 80, (8, 127, 133))]))
+    key("ret")
+    check("new counter opens in the script's former slot",
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    console.type(b"slopbox kill -18 " + script + b"\n")
+    check("the old script cannot inspect or press the replacement counter",
+          console.wait_for(b"readback=1", 4) and console.wait_for(b"reused=1", 4) and
+          snapshot(COUNTER, [(126, 33, (118, 235, 206)), (*first, blue)]))
+    key("esc")
+    finish(0)
     # Stop the script itself at a barrier after the first snapshot. The
     # serial shell can then stall the client before releasing the script.
     clients = start_clients(b" --control 1 'slopui inspect; echo barrier=$$; "
                             b"slopbox kill -19 $$; slopui press counter/main/increment "
                             b"--timeout-ms 150; echo late=$?; slopui wait counter/main/value "
                             b"--equals 1 && echo recovered' counter", 1)
-    if not console.wait_for(b"barrier=", 4):
-        raise OSError("script barrier not reached")
-    offset = console.seen
-    if not console.wait_for(b"\n", 2):
-        raise OSError("missing script pid")
-    script = console.output[offset:console.seen].strip()
-    if not script.isdigit() or int(script) <= 1 or script in clients:
-        raise OSError("invalid script pid")
+    script = stopped_script(clients)
     console.type(b"slopbox kill -19 " + clients[0] + b" && slopbox kill -18 " + script + b"\n")
     check("press dispatched to stopped client reports unknown outcome",
           console.wait_for(b"slopui: outcome unknown", 4) and console.wait_for(b"late=1", 3))

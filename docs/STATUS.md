@@ -38,6 +38,16 @@ continuation that previously overwrote the next hard line on resize.
 passed 162 checks (KVM, 64.36 s), including the wrap and rejoin of `Ł2` and
 Shift+AltGr+L through Slopsh. Targeted analysis passed on 27 C sources.
 
+**Display review #348 (2026-12-22, D-199).** Benchmark layers now use IDs
+above the wallpaper and all six window slots. Restore the original scene
+before freeing their shared block. Discard clicks before HELLO establishes
+client bounds. The three new host checks failed before the fixes; normal
+and UBSan now pass 191 checks each. KVM passed 165 graphics checks including
+both benchmarks and denial of inspect and press after relaunch in slot one.
+`decisions-check`, `object-deps-test` and `run-tests` passed. The first
+`run-tests` stopped at two staged-stop assertions in `passwd-lock`; the
+unchanged suite passed all 226 checks on the full rerun.
+
 **Integration of 16 approved PRs (2026-12-21, Codex GPT-6).** Branch
 `integration/approved-2026-12-21` combines #330, #336 (including #338),
 #404, #405, #406, #411, #414, #416, #417, #418, #419, #420, #421, #423

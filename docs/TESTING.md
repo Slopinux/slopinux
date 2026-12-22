@@ -1844,6 +1844,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   Feed decomposed accents across PTY reads and resizes, including when
   the previous letter has moved into scrollback. Verify colour, delayed
   wrap, unsupported combinations and interrupted pairs.
+  Check that pre-HELLO presses are discarded and the six benchmark layers
+  preserve both clients and the full-size wallpaper.
   These tests do not exercise a display device or measure frame times.
 - `make run-test-gfx` (part of `run-tests`) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
@@ -1880,6 +1882,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `┌─┐` is continuous across both character boundaries in the framebuffer.
   In canonical mode, type `ł`, Backspace, `7`, Enter and Ctrl-D into `cat`
   and verify via the serial console that the file contains exactly `7\n`.
+  Close a script's target, relaunch in the same slot, then verify the old
+  script cannot inspect or press the new counter.
   Pause a single counter, try Enter, change language, resume and verify
   both the unchanged value and the next enabled activation.
   G6 runs `slopui` from Slopsh against the partially covered counter and
