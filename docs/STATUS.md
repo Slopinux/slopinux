@@ -1,6 +1,13 @@
 # Status
 
-Last updated: 2026-12-21. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**Slopbox #346 review (2026-12-22).** After merging main at `c3479024`,
+seven new checks failed in each host suite. `xxd` now checks open descriptors
+via `fileno` before truncation, protects stdin and hard links, and rejects
+offset-only records before padding. `tee` reports broken stdout and finishes
+both file copies. Normal and UBSan Slopbox suites passed 424 checks each;
+`decisions-check` passed. Full builds and guest checks await CI.
 
 **Combined review branch (2026-12-21, Codex GPT-6).** `integration/approved-120-449`
 combines #120, #408, #409, #435, #443 and #449 on cb625b87. Only the status
@@ -7670,7 +7677,6 @@ analysis (22 sources), decision and dependency checks passed.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #346 xxd and tee review fixes |
 
 
 ## Components
