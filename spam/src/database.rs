@@ -2,7 +2,8 @@
 //! structurally validated; store auditing compares it with signed package archives.
 //! Format 3 (Stage 8 #7, D-090) keeps several versions per name and a selection
 //! (default version and pin) per name. Format 4 (Stage 8 #9 part 2, D-114) adds
-//! each record's source repository; both are read, only format 4 is written.
+//! each record's source repository. Format 5 also freezes strict requirements
+//! when a generation needs them for reproducible graph reconstruction (D-197).
 use crate::{
     fs::{Error, Result},
     json::{self, Json},
@@ -11,7 +12,7 @@ use crate::{
     version::Version,
 };
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     string::{String, ToString},
     vec::Vec,
 };
@@ -21,6 +22,7 @@ pub const MAX_FILES: usize = 4096;
 /// The database format this build writes (D-114). Format 3 (D-090) is still
 /// read: its records predate repositories and have no source repository.
 pub const FORMAT: u64 = 4;
+const FORMAT_STRICT: u64 = 5;
 const FORMAT_WITHOUT_SOURCES: u64 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -223,6 +225,7 @@ pub struct Database {
     pub id: String,
     pub packages: Vec<Record>,
     pub selections: Vec<Selection>,
+    pub strict: BTreeSet<String>,
 }
 pub fn hex(bytes: &[u8]) -> String {
     let mut s = String::new();
@@ -496,11 +499,13 @@ impl Database {
             id: String::new(),
             packages: Vec::new(),
             selections: Vec::new(),
+            strict: BTreeSet::new(),
         }
     }
     pub fn json(&self) -> Json {
-        object(&[
-            ("format", Json::from_u64(FORMAT)),
+        let format = if self.strict.is_empty() { FORMAT } else { FORMAT_STRICT };
+        let mut value = object(&[
+            ("format", Json::from_u64(format)),
             ("id", s(&self.id)),
             (
                 "packages",
@@ -521,7 +526,13 @@ impl Database {
                         .collect(),
                 ),
             ),
-        ])
+        ]);
+        if let Json::Object(fields) = &mut value {
+            if !self.strict.is_empty() {
+                fields.insert("strict".into(), Json::Array(self.strict.iter().map(|r| s(r)).collect()));
+            }
+        }
+        value
     }
     /// The selection of an installed name.
     pub fn selection(&self, name: &str) -> Option<&Selection> {
@@ -577,13 +588,32 @@ impl Database {
             return Err(Error::Invalid("database object shape"));
         }
         let format = v.get("format").and_then(Json::as_u64);
-        if format != Some(FORMAT) && format != Some(FORMAT_WITHOUT_SOURCES) {
+        if !matches!(format, Some(FORMAT | FORMAT_WITHOUT_SOURCES | FORMAT_STRICT)) {
             return Err(Error::Invalid(
-                "unsupported database format: only formats 3 and 4 are read; older development formats are not converted",
+                "unsupported database format: only formats 3, 4 and 5 are read; older development formats are not converted",
             ));
         }
-        let sources = format == Some(FORMAT);
-        shape(&v, 4)?;
+        let sources = format != Some(FORMAT_WITHOUT_SOURCES);
+        let mut strict = BTreeSet::new();
+        if format == Some(FORMAT_STRICT) {
+            shape(&v, 5)?;
+            let entries = v.get("strict").and_then(Json::as_array)
+                .ok_or(Error::Invalid("strict requirements"))?;
+            if entries.is_empty() || entries.len() > crate::resolver::MAX_EDGES {
+                return Err(Error::Invalid("strict requirement count"));
+            }
+            for entry in entries {
+                let text = entry.as_str().ok_or(Error::Invalid("strict requirement"))?;
+                if strict.last().is_some_and(|last: &String| last.as_str() >= text)
+                    || !crate::resolver::Requirement::parse(text).is_ok_and(|r| r.text() == text)
+                {
+                    return Err(Error::Invalid("strict requirement"));
+                }
+                strict.insert(text.to_string());
+            }
+        } else {
+            shape(&v, 4)?;
+        }
         if !generation(field(&v, "id")?) {
             return Err(Error::Invalid("database format or generation"));
         }
@@ -657,6 +687,7 @@ impl Database {
             id: field(&v, "id")?.to_string(),
             packages,
             selections,
+            strict,
         };
         db.owners()?;
         Ok(db)

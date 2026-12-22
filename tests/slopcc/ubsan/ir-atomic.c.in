@@ -1,0 +1,11 @@
+/* The checks of the __atomic_* builtins (D-150 choice 21): the object's pointer, and the
+ * expected value's of a compare-exchange, before the access; the addition wraps. */
+int add(int *p)
+{
+    return __atomic_add_fetch(p, 1, 4);
+}
+
+int swap(char *p, char *expected)
+{
+    return __atomic_compare_exchange_n(p, expected, 1, 0, 4, 2);
+}

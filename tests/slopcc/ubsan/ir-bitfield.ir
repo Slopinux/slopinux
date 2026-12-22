@@ -1,0 +1,155 @@
+function assign [global] params 1 vregs 29
+  slot 1 d: size 8, align 8
+  slot 2 s: size 4, align 4
+  B0:
+    v1:f64 = param 0
+    store.8 [slot1+0], v1
+    v2:f64 = load.8 [slot1+0]
+    v3:f64 = const -0x1.4p+2
+    brcmp gt.f64 v2, v3 ? B2 : B1
+  B2:
+    v4:f64 = const 0x1p+2
+    brcmp lt.f64 v2, v4 ? B3 : B1
+  B3:
+    v5:i64 = ftoi v2
+    v6:i32 = trunc v5
+    v7:i32 = load.1z [slot2+0]
+    v8:i64 = ext.4z v7
+    v9:i64 = const -8
+    v10:i64 = and v8, v9
+    v11:i64 = ext.4z v6
+    v12:i64 = const 0
+    v13:i64 = shl v11, v12
+    v14:i64 = const 7
+    v15:i64 = and v13, v14
+    v16:i64 = or v10, v15
+    v17:i32 = trunc v16
+    store.1 [slot2+0], v17
+    v18:i64 = const 61
+    v19:i64 = shl v15, v18
+    v20:i64 = const 61
+    v21:i64 = sar v19, v20
+    v22:i32 = trunc v21
+    v23:i32 = load.1z [slot2+0]
+    v24:i64 = ext.4z v23
+    v25:i64 = const 61
+    v26:i64 = shl v24, v25
+    v27:i64 = const 61
+    v28:i64 = sar v26, v27
+    v29:i32 = trunc v28
+    ret.i32 v29
+  B1:
+    trap
+function compound [global] params 1 vregs 56
+  slot 1 d: size 8, align 8
+  slot 2 s: size 4, align 4
+  B4:
+    v1:f64 = param 0
+    store.8 [slot1+0], v1
+    v2:i32 = const 1
+    v3:i32 = load.1z [slot2+0]
+    v4:i64 = ext.4z v3
+    v5:i64 = const -57
+    v6:i64 = and v4, v5
+    v7:i64 = ext.4z v2
+    v8:i64 = const 3
+    v9:i64 = shl v7, v8
+    v10:i64 = const 56
+    v11:i64 = and v9, v10
+    v12:i64 = or v6, v11
+    v13:i32 = trunc v12
+    store.1 [slot2+0], v13
+    v14:i64 = const 58
+    v15:i64 = shl v11, v14
+    v16:i64 = const 61
+    v17:i64 = shr v15, v16
+    v18:i32 = trunc v17
+    v19:i32 = load.1z [slot2+0]
+    v20:i64 = ext.4z v19
+    v21:i64 = const 58
+    v22:i64 = shl v20, v21
+    v23:i64 = const 61
+    v24:i64 = shr v22, v23
+    v25:i32 = trunc v24
+    v26:i64 = ext.4z v25
+    v27:f64 = itof v26
+    v28:f64 = load.8 [slot1+0]
+    v29:f64 = add v27, v28
+    v30:f64 = const -0x1p+0
+    brcmp gt.f64 v29, v30 ? B6 : B5
+  B6:
+    v31:f64 = const 0x1p+3
+    brcmp lt.f64 v29, v31 ? B7 : B5
+  B7:
+    v32:i64 = ftoi v29
+    v33:i32 = trunc v32
+    v34:i32 = load.1z [slot2+0]
+    v35:i64 = ext.4z v34
+    v36:i64 = const -57
+    v37:i64 = and v35, v36
+    v38:i64 = ext.4z v33
+    v39:i64 = const 3
+    v40:i64 = shl v38, v39
+    v41:i64 = const 56
+    v42:i64 = and v40, v41
+    v43:i64 = or v37, v42
+    v44:i32 = trunc v43
+    store.1 [slot2+0], v44
+    v45:i64 = const 58
+    v46:i64 = shl v42, v45
+    v47:i64 = const 61
+    v48:i64 = shr v46, v47
+    v49:i32 = trunc v48
+    v50:i32 = load.1z [slot2+0]
+    v51:i64 = ext.4z v50
+    v52:i64 = const 58
+    v53:i64 = shl v51, v52
+    v54:i64 = const 61
+    v55:i64 = shr v53, v54
+    v56:i32 = trunc v55
+    ret.i32 v56
+  B5:
+    trap
+function init [global] params 1 vregs 29
+  slot 1 f: size 4, align 4
+  slot 2 s: size 4, align 4
+  B8:
+    v1:f32 = param 0
+    store.4 [slot1+0], v1
+    zero [slot2+0], 4
+    v2:f32 = load.4 [slot1+0]
+    v3:f32 = const -0x1p+0
+    brcmp gt.f32 v2, v3 ? B10 : B9
+  B10:
+    v4:f32 = const 0x1p+3
+    brcmp lt.f32 v2, v4 ? B11 : B9
+  B11:
+    v5:i64 = ftoi v2
+    v6:i32 = trunc v5
+    v7:i32 = load.1z [slot2+0]
+    v8:i64 = ext.4z v7
+    v9:i64 = const -57
+    v10:i64 = and v8, v9
+    v11:i64 = ext.4z v6
+    v12:i64 = const 3
+    v13:i64 = shl v11, v12
+    v14:i64 = const 56
+    v15:i64 = and v13, v14
+    v16:i64 = or v10, v15
+    v17:i32 = trunc v16
+    store.1 [slot2+0], v17
+    v18:i64 = const 58
+    v19:i64 = shl v15, v18
+    v20:i64 = const 61
+    v21:i64 = shr v19, v20
+    v22:i32 = trunc v21
+    v23:i32 = load.1z [slot2+0]
+    v24:i64 = ext.4z v23
+    v25:i64 = const 58
+    v26:i64 = shl v24, v25
+    v27:i64 = const 61
+    v28:i64 = shr v26, v27
+    v29:i32 = trunc v28
+    ret.i32 v29
+  B9:
+    trap

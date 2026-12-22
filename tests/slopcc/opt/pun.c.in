@@ -1,0 +1,20 @@
+/* A one-byte object read both as signed char and as unsigned char (through a union):
+ * its loads extend differently, so it is not promoted, and each read keeps its own
+ * extension (-56 and 200). */
+//! ir both -O1 has load\.1s
+//! ir both -O1 has load\.1z
+int both(void)
+{
+    union {
+        signed char s;
+        unsigned char u;
+    } v;
+
+    v.u = 200;
+    return v.s + v.u;
+}
+
+int main(void)
+{
+    return both() == 144 ? 0 : 1;
+}

@@ -447,8 +447,59 @@ static void test_image_scaling(void)
           "a short RGB buffer is rejected before clearing the screen");
 }
 
+static int exact_margins(unsigned w, unsigned h)
+{
+    struct gfx_surface s = {.width = 9, .height = 6};
+    struct image_rect r[4];
+    unsigned n = gfx_image_margins(&s, w, h, r);
+    unsigned left = w < s.width ? (s.width-w)/2 : 0;
+    unsigned top = h < s.height ? (s.height-h)/2 : 0;
+    if (n > 4)
+        return 0;
+    for (unsigned i = 0; i < n; i++)
+        if (!r[i].width || !r[i].height || r[i].x >= s.width || r[i].y >= s.height ||
+            r[i].width > s.width-r[i].x || r[i].height > s.height-r[i].y)
+            return 0;
+    for (unsigned y = 0; y < s.height; y++)
+        for (unsigned x = 0; x < s.width; x++) {
+            unsigned hits = 0;
+            for (unsigned i = 0; i < n; i++)
+                hits += x-r[i].x < r[i].width && y-r[i].y < r[i].height;
+            if (hits != (x < left || y < top || x-left >= w || y-top >= h))
+                return 0;
+        }
+    return 1;
+}
+
 static void test_viewer(void)
 {
+    check(viewer_event(VIEW_IGNORE, 1, 16, 1) == VIEW_EXIT &&
+          viewer_event(VIEW_IGNORE, 1, 1, 1) == VIEW_EXIT &&
+          viewer_event(VIEW_IGNORE, 1, 60, 1) == VIEW_SWITCH,
+          "Q and Esc exit; F2 switches VT");
+    int repeats = 1;
+    for (unsigned code = 0; code < 256; code++) {
+        int arrow = code == 103 || code == 105 || code == 106 || code == 108;
+        if (viewer_event(VIEW_KEY, 1, code, 2) != (arrow ? VIEW_KEY : VIEW_IGNORE))
+            repeats = 0;
+    }
+    check(repeats && viewer_event(VIEW_KEY, 1, 16, 0) == VIEW_IGNORE &&
+          viewer_event(VIEW_KEY, 2, 60, 1) == VIEW_IGNORE,
+          "only arrows repeat; releases and non-key events are ignored");
+    enum viewer_action a = viewer_event(VIEW_KEY, 0, 3, 0);
+    check(a == VIEW_DROPPED && viewer_event(a, 1, 16, 1) == VIEW_DROPPED &&
+          viewer_event(a, 0, 2, 0) == VIEW_DROPPED &&
+          viewer_event(a, 1, 103, 2) == VIEW_DROPPED &&
+          viewer_event(a, 1, 60, 1) == VIEW_DROPPED,
+          "SYN_DROPPED suppresses exits, switches and repeats across batches");
+    a = viewer_event(a, 0, 0, 0);
+    check(a == VIEW_IGNORE && viewer_event(a, 1, 35, 1) == VIEW_KEY,
+          "SYN_REPORT consumes the sync event and resumes key input");
+    check(exact_margins(9, 6) && exact_margins(~0u, ~0u),
+          "full and zoomed frames have no background rectangles");
+    check(exact_margins(4, 3) && exact_margins(8, 5) &&
+          exact_margins(11, 2) && exact_margins(3, 10),
+          "odd and clipped margins cover each background pixel exactly once");
     unsigned char rgb[] = {255,0,0, 0,255,0, 0,0,255, 255,255,0};
     struct gfx_image image = {2, 2, rgb, sizeof rgb, 0x112233};
     unsigned pixels[8][9];
@@ -958,6 +1009,8 @@ static void test_channel(void)
     check(!channel_send(pair[1], (struct message){HELLO,1,2,2}) &&
           peer_dispatch(&p, &d, 1) < 0 && !p.serial,
           "protocol without control snapshots is refused");
+    check(!peer_press(&p, 500, 100) && !peer_press(&p, 5, 6) && !p.queued,
+          "ignore clicks before HELLO establishes the window size");
     check(!channel_send(pair[1], (struct message){HELLO,1,3,3}) &&
           !peer_dispatch(&p, &d, 1) && !channel_read(pair[1], &m, MSG_DONTWAIT) &&
           m.op == CONFIGURE && m.x == CLIENT_W && m.y == CLIENT_H,
@@ -1183,8 +1236,24 @@ static void test_terminal_font(void)
 static void test_terminal(void)
 {
     static struct terminal t;
-    term_resize(&t, 56, 40);
 #define FEED(text) term_feed(&t, (const unsigned char *)(text), sizeof(text)-1)
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    FEED("\033[44m\033[1;10H\033[1K\033[0m");
+    term_resize(&t, CLIENT_W-CELL_W, CLIENT_H);
+    check(t.grid[0][0].bg == 4 && t.grid[0][9].bg == 4 && !t.grid[0][10].bg,
+          "resize keeps the coloured erase up to and including the cursor");
+    FEED("\033[42m\033[2;12H\033[1J\033[0m");
+    term_resize(&t, CLIENT_W, CLIENT_H);
+    check(t.grid[1][11].bg == 2 && !t.grid[1][12].bg,
+          "resize keeps the partially erased last row of a coloured display erase");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
+    FEED("abcde\033[H1234\r\nX");
+    term_resize(&t, 80, 40);
+    check(t.grid[0][3].ch == '4' && t.grid[1][0].ch == 'X' && t.y == 1,
+          "explicit newline replaces a previous automatic wrap on the same row");
+    memset(&t, 0, sizeof t);
+    term_resize(&t, 56, 40);
     FEED("abcd");
     check(t.x == 4 && t.y == 0 && t.grid[0][3].ch == 'd', "terminal delays right-edge wrap");
     FEED("e\r\nf");
@@ -1736,6 +1805,19 @@ static void test_manager(void)
         check(0, "window manager desktop");
         return;
     }
+    struct scene initial = d.scene;
+    void *layers = desktop_bench_layers(&d);
+    struct window *stack = d.scene.stack;
+    check(layers && d.scene.count == 9 && stack[0].id == WINDOWS+1 &&
+          stack[0].image.pixels == initial.stack[0].image.pixels &&
+          stack[0].image.width == 640 && stack[0].image.height == 480 &&
+          stack[1].id == 1 && stack[8].id == 2, "benchmark preserves wallpaper and clients");
+    int separate = d.scene.count == 9;
+    for (unsigned i = 2; i+1 < d.scene.count; i++)
+        separate &= stack[i].id > WINDOWS+1;
+    check(separate, "benchmark layers use no desktop-owned IDs");
+    d.scene = initial;
+    free(layers);
     click_at(&d, 540, 232);
     check(desktop_focus(&d) == 1 && d.hidden[1].id == 2, "title minus minimises front client");
     click_at(&d, 220, 16);
@@ -1915,8 +1997,38 @@ done:
     return result;
 }
 
+/* Host-only bridge for gfx-png.py. Return 1 only for a decoder rejection. */
+static int decoder_fixture(int png)
+{
+    static unsigned char input[400000], output[65537];
+    uint32_t header[2];
+    if (transfer(0, header, sizeof header) || header[0] > sizeof input ||
+        header[1] >= sizeof output || transfer(0, input, header[0]))
+        return 2;
+    if (png) {
+        struct gfx_image image;
+        if (gfx_image_parse_png(input, header[0], 255, &image, NULL, 0))
+            return 1;
+        int failed = transfer(1, image.rgb, image.length);
+        gfx_image_free(&image);
+        return failed ? 2 : 0;
+    }
+    size_t size = header[1];
+    output[size] = 0xa5;
+    int rejected = gfx_inflate(input, header[0], output, size);
+    if (output[size] != 0xa5)
+        return 2;
+    if (rejected)
+        return 1;
+    return transfer(1, output, size) ? 2 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--png"))
+        return decoder_fixture(1);
+    if (argc == 2 && !strcmp(argv[1], "--inflate"))
+        return decoder_fixture(0);
     if (argc == 2 && !strcmp(argv[1], "--window"))
         return window_fixture();
     test_channel();

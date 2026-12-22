@@ -82,6 +82,10 @@ file; the rules and the index of all decisions are in
   dimensions within 32 bits for the D-127 pixel bound. Pan in scaled pixels,
   checking the viewport before sampling. The existing nearest-neighbour
   blitter reads only visible pixels. No zoom buffer or idle refresh.
+  On redraw, paint the top and bottom margins across the screen and the
+  sides only alongside visible image rows. This avoids flashing the
+  background under the image during pan and zoom. A full-screen crop
+  needs no background writes. Direct framebuffer updates can still tear.
 
 ## D-205 — Bounded BMP decoding and image alpha
 

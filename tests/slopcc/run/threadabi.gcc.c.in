@@ -1,0 +1,58 @@
+/* The unit of threadabi.c.in that GCC compiles in both builds. */
+#include <stdarg.h>
+
+#include "threadabi.h"
+
+struct small gcc_small(struct small s, int by)
+{
+    s = slopcc_small(s, by);
+    s.b++;
+    return s;
+}
+
+struct mixed gcc_mixed(struct mixed m)
+{
+    m.d += tl_mixed.d;
+    m.l *= tl_mixed.l;
+    return m;
+}
+
+struct large gcc_large(struct large l)
+{
+    l.v[0] += tl_large.v[4];
+    return l;
+}
+
+struct counted gcc_counted(struct counted s)
+{
+    s = slopcc_counted(s);
+    s.f += tl_counted.f;
+    return s;
+}
+
+long gcc_sum(int n, ...)
+{
+    va_list ap;
+    long total = 0;
+    int i;
+
+    va_start(ap, n);
+    for (i = 0; i < n; i++) {
+        struct small s = va_arg(ap, struct small);
+        struct counted c = va_arg(ap, struct counted);
+
+        total = total * 10 + s.a + s.b + s.c + c.n + (long)c.f;
+    }
+    va_end(ap);
+    return total;
+}
+
+long gcc_reads(void)
+{
+    return tl_small.a + tl_mixed.l + tl_large.v[4] + tl_counted.n;
+}
+
+void *gcc_thread_pointer(void)
+{
+    return __builtin_thread_pointer();
+}
