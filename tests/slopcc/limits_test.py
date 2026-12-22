@@ -5,8 +5,8 @@ D-152 choice 13, docs/slopcc/README.md §19 "Time limits on stage 2").
 Every suite that reads a limit from there is imported with SLOPCC_LIMITS unset and with
 SLOPCC_LIMITS=stage2, its function that starts a program is called with a stand-in for
 subprocess.run that only writes down the limit it is given, and the limit must be the one
-pinned here: for the GCC build of the tools the limits of before, for stage 2 the measured
-ones, which are never shorter. slopcc-ubsan-libc's limits (D-150) hold for both builds and
+pinned here. Stage 2's limits are never shorter than the GCC build's.
+slopcc-ubsan-libc's limits (D-150) hold for both builds and
 are not in the table: they are pinned for both, with the build tags it gives libc-test.sh,
 whose limits make libc-test-limits pins. The two recipes whose `timeout` bounds a whole
 fuzzer must ask limits.py, which must print the pinned value. No tool and no test program
@@ -30,12 +30,13 @@ sys.path.insert(0, HERE)
 PINNED = {
     "slopas-test": (120, 1410),
     "slopcc-codegen-test": (300, 930),
-    "slopcc-codegen-fuzz": (300, 1530),
-    "slopcc-run-test": (120, 150),
-    "slopcc-abi-matrix": (600, 1560),
+    "slopcc-codegen-fuzz": (1530, 1530),
+    "slopcc-run-test": (150, 150),
+    "slopcc-abi-matrix": (1560, 1560),
+    "slopcc-ubsan-test": (210, 210),
     "slopcc-opt-test": (120, 150),
     "slopld-test rescan": (60, 90),
-    "slopld-diff run": (120, 150),
+    "slopld-diff run": (150, 150),
     "slopcc-fuzz": (600, 660),
     "slopas-fuzz": (1200, 2550),
 }
@@ -43,7 +44,7 @@ PINNED = {
 RUN = {"slopas-test": "test_slopas",
        "slopcc-codegen-test": "test_codegen", "slopcc-codegen-fuzz": "codegen_fuzz",
        "slopcc-opt-test": "test_opt", "slopcc-run-test": "test_run",
-       "slopcc-abi-matrix": "abi_matrix"}
+       "slopcc-abi-matrix": "abi_matrix", "slopcc-ubsan-test": "test_ubsan"}
 # slopcc-ubsan-libc with both builds: one command, one libc-test.sh, the script's builds.
 UBSAN_LIBC = (900, 5190, ["ubsan", "slopcc-ubsan", "ubsan-debug", "slopcc-ubsan-debug"])
 # The recipes, by the program their `timeout` starts.
@@ -154,7 +155,7 @@ def main():
         print("slopcc-limits-test: FAIL: " + p)
     if problems:
         return 1
-    print("slopcc-limits-test: PASS (%d limits that depend on the build and "
+    print("slopcc-limits-test: PASS (%d suite limits and "
           "slopcc-ubsan-libc's 2, each for 2 builds)" % len(PINNED))
     return 0
 

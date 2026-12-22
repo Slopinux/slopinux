@@ -8,8 +8,9 @@
 # COMMAND's standard input, output and error pass through and the script exits with
 # its status. The count goes to FILE (the number and a new-line), or else to standard
 # error as "count-insns: N instructions". QEMU_USER names the emulator (default
-# qemu-x86_64), QEMU_INSN_COUNT the plugin (default build/tools/qemu-insn-count.so),
-# BUILD the directory for the emulator's log (default build). The count is
+# qemu-x86_64) and is not passed on to the guest; QEMU_INSN_COUNT the plugin (default
+# build/tools/qemu-insn-count.so), BUILD the directory for the emulator's log (default
+# build). The count is
 # deterministic for a deterministic program run the same way: the same arguments, a
 # fixed environment (env -i; the shell running this script adds PWD, SHLVL and _) and
 # the same files (slopcc runs 74 instructions more when its output file exists).
@@ -18,6 +19,7 @@
 
 set -u
 qemu=${QEMU_USER:-qemu-x86_64}
+unset QEMU_USER
 build=${BUILD:-build}
 plugin=${QEMU_INSN_COUNT:-$build/tools/qemu-insn-count.so}
 out=

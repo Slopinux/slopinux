@@ -54,6 +54,7 @@ int supervise_satisfies(const struct service *svc);
 /* Read a readiness message from a notify unit's socket; sets it RUNNING on READY=1.
  * Returns 1 when the unit became ready, 0 otherwise. */
 int supervise_notify_event(struct service *svc);
+int supervise_notify_fd(const struct service *svc);
 
 /* Stop every active unit that requires NAME (transitively and deepest first) and
  * mark it failed. Used when a required unit fails after starting. */

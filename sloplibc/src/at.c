@@ -41,6 +41,11 @@ int unlinkat(int dirfd, const char *path, int flags)
 {
     return (int)at_result(slop_syscall3(SLOP_SYS_unlinkat, dirfd, (long)path, flags));
 }
+int linkat(int oldfd, const char *oldpath, int newfd, const char *newpath, int flags)
+{
+    return (int)at_result(slop_syscall5(SLOP_SYS_linkat, oldfd, (long)oldpath,
+                                       newfd, (long)newpath, flags));
+}
 int renameat(int oldfd, const char *oldpath, int newfd, const char *newpath)
 {
     return (int)at_result(slop_syscall4(SLOP_SYS_renameat, oldfd, (long)oldpath,

@@ -4,6 +4,40 @@
 # pointer and only compute with the offsets, which do not depend on the layout's
 # addresses; the C programs use sloplibc's start file, which does (static-tls.c).
 
+### tls-before-aligned-empty-data
+=== a.s
+	.text
+	.globl _start, marker
+_start:	.quad marker
+	.section .tdata,"awT",@progbits
+	.byte 1
+	.data
+	.balign 64
+marker:
+	.bss
+	.space 8
+--- slopld -o out a.o
+--- symbols
+--- show _start 8
+>>>
+status 0
+entry 0x401000
+LOAD R-- offset 0x0 vaddr 0x400000 filesz 0x158 memsz 0x158 align 0x1000
+LOAD R-X offset 0x1000 vaddr 0x401000 filesz 0x8 memsz 0x8 align 0x1000
+LOAD RW- offset 0x2000 vaddr 0x402000 filesz 0x1 memsz 0x48 align 0x1000
+TLS R-- offset 0x2000 vaddr 0x402000 filesz 0x1 memsz 0x1 align 0x1
+GNU_STACK RW- offset 0x0 vaddr 0x0 filesz 0x0 memsz 0x0 align 0x10
+.text PROGBITS AX addr 0x401000 offset 0x1000 size 0x8 align 1
+.tdata PROGBITS AWT addr 0x402000 offset 0x2000 size 0x1 align 1
+.data PROGBITS AW addr 0x402040 offset 0x2001 size 0x0 align 64
+.bss NOBITS AW addr 0x402040 offset 0x2040 size 0x8 align 1
+.symtab SYMTAB - addr 0x0 offset 0x2008 size 0x48 align 8 link 6 info 1 entsize 24
+.strtab STRTAB - addr 0x0 offset 0x2050 size 0xf align 1
+.shstrtab STRTAB - addr 0x0 offset 0x205f size 0x33 align 1
+symbol GLOBAL NOTYPE _start .text 0x401000 size 0
+symbol GLOBAL NOTYPE marker .data 0x402040 size 0
+show _start 0x402040
+
 ### tls-basic
 # Both sections, both relocation types, local and global symbols. The segment is 0x15
 # bytes, rounded up to 0x18: t1 is at -0x18, t2 at -0x14, z1 at -0x10, z2 at -8.

@@ -612,7 +612,8 @@ pub(crate) fn finish(mut db: Database, candidates: &[Candidate], selected: &[usi
                 .ok_or(Error::Invalid("planned record without metadata"))
         })
         .collect::<Result<Vec<_>>>()?;
-    aliases::layout(&db, &resolver::graph(&metadata)?)?;
+    let graph = resolver::planned_graph(&metadata, &mut db.strict)?;
+    aliases::layout(&db, &graph)?;
     // Generation is assigned by publish, so use a valid temporary id only for
     // this pure validation.
     let id = core::mem::replace(&mut db.id, "g-00000000000000000000000000000000".to_string());
