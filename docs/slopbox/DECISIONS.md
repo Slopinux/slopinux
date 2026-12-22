@@ -137,8 +137,10 @@ decision file; the rules and the index of all decisions are in
     `-p` is continuous hex, `-u` uppercases hex digits (the offset stays lowercase),
     and `-r` reverses the normal dump or plain hex with `-p`. `-s` and `-l` apply
     only forward. Reverse refuses backwards/overlapping offsets, malformed lines,
-    odd or invalid plain hex, and zero-fills gaps up to 16 MiB. An output file is
-    refused when it is the input file by device/inode.
+    odd or invalid plain hex, and zero-fills gaps up to 16 MiB only after
+    decoding the record's first byte. Compare the open descriptors with
+    `fstat` (including stdin) before truncating a regular output file, so
+    aliases and path changes cannot bypass the device/inode check.
   - `hexdump [-C] [-b] [-x] [-n LEN] [-s OFFSET] [-v] [FILE]`: `-C` is the canonical
     byte/ASCII form, `-x` two-byte little-endian words with wide columns, `-b`
     octal bytes, and the default two-byte little-endian hex form; 16 bytes per line,

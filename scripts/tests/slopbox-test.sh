@@ -624,6 +624,10 @@ printf '00000005: 6869\n' >xxd-gap-dump
 "$BOX" xxd -r xxd-gap-dump >xxd-gap-out 2>>"$log"
 printf '\000\000\000\000\000hi' >xxd-gap-expected
 check_file_equal "xxd -r zero gap" xxd-gap-expected xxd-gap-out
+printf '00000004:\n' >xxd-empty-record
+check_status "xxd rejects offset without data" 1 sh -c '"$1" xxd -r xxd-empty-record >xxd-no-padding' sh "$BOX"
+check_file_equal "xxd emits no padding for empty record" /dev/null xxd-no-padding
+printf 'old contents longer than the dump%80s' '' >xxd-outfile
 "$BOX" xxd -l 4 xxd-input >xxd-outfile-stdout
 "$BOX" xxd -l 4 xxd-input xxd-outfile >/dev/null 2>>"$log"
 check_file_equal "xxd output file" xxd-outfile-stdout xxd-outfile
@@ -638,6 +642,12 @@ check_status "xxd invalid plain hex" 1 sh -c "printf 'zz\\n' | '$BOX' xxd -rp"
 cp xxd-dump xxd-same
 check_status "xxd refuses the same file" 1 "$BOX" xxd -r xxd-same xxd-same
 check_file_equal "xxd same file is unchanged" xxd-dump xxd-same
+check_status "xxd refuses stdin as output" 1 "$BOX" xxd - xxd-same <xxd-same
+check_file_equal "xxd preserves stdin" xxd-dump xxd-same
+cp xxd-dump xxd-source
+ln xxd-source xxd-alias
+check_status "xxd refuses hard link to stdin" 1 "$BOX" xxd -r - xxd-alias <xxd-source
+check_file_equal "xxd preserves hard-linked stdin" xxd-dump xxd-source
 check_full_write "xxd write error" "$BOX" xxd xxd-input
 
 # hexdump.

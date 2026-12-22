@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "common.h"
 
@@ -258,14 +260,9 @@ static int reverse_normal(const char *data, size_t length, FILE *out)
             box_error("line %llu: offset moves backwards", line_number);
             return -1;
         }
-        if (offset > current) {
-            if (offset - current > XXD_MAX_GAP) {
-                box_error("line %llu: offset gap is too large", line_number);
-                return -1;
-            }
-            if (write_zeroes(out, offset - current) != 0)
-                return -2;
-            current = offset;
+        if (offset - current > XXD_MAX_GAP) {
+            box_error("line %llu: offset gap is too large", line_number);
+            return -1;
         }
         p = colon + 1;
         if (p < line + line_length && *p == ' ')
@@ -290,10 +287,20 @@ static int reverse_normal(const char *data, size_t length, FILE *out)
                 box_error("line %llu: malformed hex dump", line_number);
                 return -1;
             }
+            /* Only a complete first byte commits the gap. */
+            if (current < offset) {
+                if (write_zeroes(out, offset - current) != 0)
+                    return -2;
+                current = offset;
+            }
             if (fputc((high << 4) | low, out) == EOF)
                 return -2;
             current++;
             p += 2;
+        }
+        if (current <= offset) {
+            box_error("line %llu: missing hex data", line_number);
+            return -1;
         }
     }
     return 0;
@@ -386,21 +393,29 @@ int cmd_xxd(int argc, char **argv)
         struct stat source_stat;
         struct stat output_stat;
 
-        if (input_path != NULL &&
-            strcmp(input_path, "-") != 0 &&
-            stat(input_path, &source_stat) == 0 &&
-            stat(output_path, &output_stat) == 0 &&
-            source_stat.st_dev == output_stat.st_dev &&
-            source_stat.st_ino == output_stat.st_ino) {
-            box_error("%s and %s are the same file", input_path,
-                      output_path);
+        /* Open once without truncation. Keep the checked descriptor for I/O. */
+        if (fstat(fileno(in), &source_stat) != 0) {
+            box_perror(input_path);
             if (close_in)
                 (void)fclose(in);
             return 1;
         }
-        out = fopen(output_path, "wb");
-        if (out == NULL) {
+        out = fopen(output_path, "ab");
+        if (out == NULL || fstat(fileno(out), &output_stat) != 0) {
             box_perror(output_path);
+            result = 1;
+        } else if (source_stat.st_dev == output_stat.st_dev &&
+                   source_stat.st_ino == output_stat.st_ino) {
+            box_error("%s and %s are the same file", input_path,
+                      output_path);
+            result = 1;
+        } else if (S_ISREG(output_stat.st_mode) && ftruncate(fileno(out), 0) != 0) {
+            box_perror(output_path);
+            result = 1;
+        }
+        if (result) {
+            if (out != NULL)
+                (void)fclose(out);
             if (close_in)
                 (void)fclose(in);
             return 1;

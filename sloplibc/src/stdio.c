@@ -364,6 +364,12 @@ FILE *fopen(const char *path, const char *mode)
     return f;
 }
 
+/* Each live stream owns one immutable descriptor until fclose. */
+int fileno(FILE *stream)
+{
+    return stream->fd;
+}
+
 static int flush_locked(FILE *stream)
 {
     if (stream->state == SLOP_WRITING)
