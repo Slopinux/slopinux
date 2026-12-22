@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
 **SPAM HTTPS recipe sources (2026-12-20, D-133 option a, stacked on #426).**
 `spam build DIR --ca FILE --sign-key FILE` uses explicit source trust and
@@ -7067,6 +7067,13 @@ servers even after connection or certificate failure. Metadata keeps
 170.b. Output requires `O_TMPFILE` and `/proc/self/fd` for exclusive
 publication after sync. Baseline: both mirror cases failed and SIGXFSZ
 left 210 of 420 bytes at the final name. Focused recheck pending.
+
+**SPAM review #432 (2026-12-22).** Two targets signers exercise six
+refusals for changed recipe references on targets renewal, root renewal
+and unpublish. Corrected releases commit. Local PASS: focused runner
+(`recipe_cases` and `pending_recipes`, 129 checks twice), ELF audit,
+`clippy-spam-unit`, `decisions-check`. The standard `spam-unit-run` hit
+the local 12-second cap (exit 124); full verification remains with CI.
 
 ## In progress
 
