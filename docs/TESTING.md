@@ -3007,6 +3007,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make spam-core-run` includes `paired_recipes` in the non-root publisher
   suite: separate publisher keys, a mixed pending release, tamper detection
   before cosigning, client discovery, binary installation and withdrawal.
+  `repo clean` preserves recipes with truncated history, an invalid signature
+  or a signature from a key authorized only for snapshots in this repository.
+  With two published versions, withdrawing 1.0.0 removes only its two files
+  and preserves both 2.0.0 archives byte for byte.
 - `make spam-unit-run` covers `.slrecipe` signature, target binding, framing
   and local source checks. `make spam-build-run` exercises `package --recipe`
   as an ordinary user, including reproducibility, declared inputs, an

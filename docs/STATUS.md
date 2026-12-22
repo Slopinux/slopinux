@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
 
+**SPAM review #439 (2026-12-22, base #438 f47f34ff).** `paired_recipes`
+checks that invalid and snapshot-only signatures cannot authorize recipe
+deletion and that withdrawing 1.0.0 preserves both 2.0.0 archives.
+Targeted non-root PASS: 43 publisher and 11 client commands, including
+the output check for private keys. Four ELF audits passed (incremental
+build with Rust opt-level 0), as did `decisions-check`. Full suites await CI.
+
 **SPAM review #438 (2026-12-22, D-138 question 6 decided).** Builds wait for
 the directory lock at lookup and publication. Cleanup remains nonblocking and
 names the actual cache directory if an entry changes. Reproduced both `busy`
@@ -7097,7 +7104,6 @@ archives and catalog integration remain separate.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| GPT-6.3 Astra | 2026-12-22 | #439 signed history and live recipe regression tests |
 
 
 ## Components

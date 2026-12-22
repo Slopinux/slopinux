@@ -235,17 +235,12 @@ def snapshot(path):
     return out
 
 
-def paired_recipes(p):
-    """A signed recipe and binary share one targets release; cosigners recheck both."""
-    if os.getuid() == 0:
-        return  # spam package refuses root.
-    directory = p.base / "paired"
-    digest = p.create(directory)
-    source = p.base / "recipe"
+def paired_recipe(p, version):
+    source = p.base / f"recipe-{version}"
     source.mkdir()
     (source / "package.toml").write_text(f"""[package]
 name = "paired"
-version = "1.0.0"
+version = "{version}"
 description = "paired"
 license = "MIT"
 maintainer = "m"
@@ -262,7 +257,16 @@ script = "./build.sh"
 """)
     (source / "build.sh").write_text("exit 99\n")
     made = p.value("package", source, "--recipe", "--output", source, "--sign-key", p.key("author"))
-    archive = source / (made["sha256"] + ".slrecipe")
+    return made, source / (made["sha256"] + ".slrecipe")
+
+
+def paired_recipes(p):
+    """A signed recipe and binary share one targets release; cosigners recheck both."""
+    if os.getuid() == 0:
+        return  # spam package refuses root.
+    directory = p.base / "paired"
+    digest = p.create(directory)
+    made, archive = paired_recipe(p, "1.0.0")
     binary = p.archive("paired")
     old = (directory / "repository.json").read_bytes()
     flags = ["--root-sha256", digest, "--publisher-key", p.publisher,
@@ -272,7 +276,7 @@ script = "./build.sh"
     assert p.error("repo", "publish", directory, archive, *flags)["code"] == "invalid"
     for other in (p.archive("paired", "2.0.0"), p.archive("paired", architecture="aarch64")):
         assert p.error("repo", "publish", directory, other, archive, *flags)["code"] == "invalid"
-    broken = source / "broken.slrecipe"
+    broken = archive.with_name("broken.slrecipe")
     broken.write_bytes(archive.read_bytes()[:-1])
     assert p.error("repo", "publish", directory, binary, broken, *flags)["code"] == "untrusted"
     assert p.error("repo", "publish", directory, archive, binary, archive, *flags)["code"] == "exists"
@@ -339,7 +343,36 @@ script = "./build.sh"
     history.write_bytes(original[:-4])
     unrelated = stored.with_name("a" * 64 + ".slrecipe")
     unrelated.write_bytes(b"untracked")
-    assert ref["url"] not in p.value(*clean)["deleted"] and stored.exists()
+    # Current signed metadata independently authorizes binary cleanup.
+    old_package = f"packages/{hashlib.sha256(binary.read_bytes()).hexdigest()}.slpkg"
+    assert p.value(*clean)["deleted"] == [old_package] and stored.read_bytes() == archive.read_bytes()
+
+    # Keep the signed text intact and change just one hex digit of the signature.
+    envelope = json.loads(original)
+    signature, = envelope["signatures"]
+    sig = signature["sig"].encode()
+    assert original.count(sig) == 1
+    invalid = original.replace(sig, (b"1" if sig.startswith(b"0") else b"0") + sig[1:])
+    # Sign the same pair as targets v2 in another "main" repository where
+    # this repository's snapshot key is authorized to sign targets.
+    other = p.base / "other-policy"
+    other_root = p.create(other, prefix="other-", extra=[
+        "--role-key", f"targets={p.pub('snapshot')}", "--threshold", "targets=1"])
+    author = ["--publisher-key", p.pub("author")]
+    assert p.publish(other, other_root, [binary, archive], prefix="other-", targets="snapshot",
+                     extra=author)["committed"]
+    wrong_role = (other / "metadata/targets/2.json").read_bytes()
+    alternate = json.loads(wrong_role)
+    signer, = alternate["signatures"]
+    assert signer["key"] == p.pub("snapshot").read_text().strip()
+    # Only the issuance second can differ between the two targets documents.
+    expected, actual = json.loads(envelope["signed"]), json.loads(alternate["signed"])
+    actual["issued"] = expected["issued"]
+    assert actual == expected
+    for rejected in (invalid, wrong_role):
+        history.write_bytes(rejected)
+        before = snapshot(directory)
+        assert not p.value(*clean)["deleted"] and snapshot(directory) == before
     history.write_bytes(original)
     stored.unlink()
     stored.symlink_to(archive)
@@ -355,6 +388,19 @@ script = "./build.sh"
     p.publish(later, root, [binary])
     result = p.publish(later, root, [archive], extra=["--publisher-key", p.pub("author")])
     assert result["added"] == [] and result["recipes"] == [ref] and result["committed"]
+
+    # The last historical release contains both pairs. Only v1 is withdrawn.
+    _, recipe2 = paired_recipe(p, "2.0.0")
+    binary2 = p.archive("paired", "2.0.0")
+    assert p.publish(later, root, [binary2, recipe2], extra=author)["committed"]
+    unpublish = run_path(str(p.c["root"] / "scripts/tests/spam-unpublish-test.py"))["unpublish_args"]
+    assert p.value(*unpublish(p, later, root, "paired@1.0.0"))["committed"]
+    deleted = p.value("repo", "clean", later, "--root-sha256", root)["deleted"]
+    assert sorted(deleted) == [old_package, ref["url"]], deleted
+    assert all(not (later / path).exists() for path in deleted)
+    live_package = f"packages/{hashlib.sha256(binary2.read_bytes()).hexdigest()}.slpkg"
+    assert (later / live_package).read_bytes() == binary2.read_bytes()
+    assert (later / "recipes" / recipe2.name).read_bytes() == recipe2.read_bytes()
 
 
 def basics(p):
