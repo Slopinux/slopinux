@@ -139,17 +139,17 @@ now reserves descriptor 2 before an applet opens files. Both new content checks
 failed before the fix; normal and UBSan slopbox suites pass 433 checks each.
 Full suites are left to CI.
 
-**Slopbox #346 follow-up (2026-12-22).** `tee` checks stdout before opening
+**slopbox #346 follow-up (2026-12-22).** `tee` checks stdout before opening
 files and stops reading when the last output fails. All five new checks
 failed on `5306b6ba` (three timeouts, wrong status and duplicate data).
-After the fix, the Slopbox ELF audit and all 19 targeted `tee` checks passed.
+After the fix, the slopbox ELF audit and all 19 targeted `tee` checks passed.
 Full suites are left to CI.
 
-**Slopbox #346 review (2026-12-22).** After merging main at `c3479024`,
+**slopbox #346 review (2026-12-22).** After merging main at `c3479024`,
 seven new checks failed in each host suite. `xxd` now checks open descriptors
 via `fileno` before truncation, protects stdin and hard links, and rejects
 offset-only records before padding. `tee` reports broken stdout and finishes
-both file copies. Normal and UBSan Slopbox suites passed 424 checks each;
+both file copies. Normal and UBSan slopbox suites passed 424 checks each;
 `decisions-check` passed. Full builds and guest checks await CI.
 
 **Greeter wipe checks (#376, 2026-12-22).** The authentication suite passed
@@ -218,9 +218,9 @@ reports exhausted names and oversized typing or paste. Five regression
 checks failed before the fixes. Normal and UBSan host graphics suites
 passed 287 checks each. QEMU graphics passed 225 checks including a
 1.4-second Ctrl+S hold, a subsequent edit and both UTF-8 copies.
-Full `make run-tests` passed. The first `make check` missed Slopsh's
+Full `make run-tests` passed. The first `make check` missed slopsh's
 SIGTTIN notification in `test_interactive_job_control`; the unchanged
-standalone Slopsh suite passed all 183 tests on retry.
+standalone slopsh suite passed all 183 tests on retry.
 
 **Alpine wallpaper (2026-12-19, D-215).** Render the sunset and three
 mountain ridges once into the retained desktop background. Graphics
@@ -439,7 +439,7 @@ render as `?`. Both host suites passed 199 checks each, including an erased
 continuation that previously overwrote the next hard line on resize.
 `run-tests` passed before the final keyboard change. Final `run-test-gfx`
 passed 162 checks (KVM, 64.36 s), including the wrap and rejoin of `Ł2` and
-Shift+AltGr+L through Slopsh. Targeted analysis passed on 27 C sources.
+Shift+AltGr+L through slopsh. Targeted analysis passed on 27 C sources.
 
 **Display review #348 (2026-12-22, D-199).** Benchmark layers now use IDs
 above the wallpaper and all six window slots. Restore the original scene
@@ -740,7 +740,7 @@ test-only day now controls both shadow checks and writes. The new fixture
 failed against the old binary (day 20808 instead of 20000, renewal refused).
 It checks refusal without mutation on day 20001 and renewal on day 20000.
 PASS: GCC normal and UBSan passwd suites, auth including hook audit (0 skips),
-KVM console login (74), decisions-check. Slopcc suites started separately;
+KVM console login (74), decisions-check. slopcc suites started separately;
 full check and run-tests left to CI.
 
 **Review #423:** compare one sequence of memory operations, traps and fences
@@ -1689,7 +1689,7 @@ lines), `slopcc-run-test` (31 programs, 490 checks), `slopcc-abi-matrix` (1,595 
 `slopcc-libc-math` links and crashes under Rosetta as before. Not run on this merge: the
 fuzzers, the parser and analysis suites, `slopas-test` and `slopcc-codegen-test`; CI runs them.
 
-**Slopbox data and pipeline applets (branch `slopbox-more-applets`, D-198, 2026-12-19,
+**slopbox data and pipeline applets (branch `slopbox-more-applets`, D-198, 2026-12-19,
 owner request, DeepSeek V4.1 Flash).** `slopbox` gains eight applets: `strings`
 (printable ASCII plus tab, `-n`, `-t d|o|x`), `xxd` (normal and `-p` dumps, `-r`
 reverse of both, `-l`, `-s`, `-c`, `-g`, `-u`, optional output file, same-file

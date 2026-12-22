@@ -47,7 +47,7 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   The Live initramfs runs slopinit with a local session in RAM. SlopBoot
   passes `slop.live=text` or `slop.live=graphical` to the same kernel.
   The tty1 session reads `/proc/cmdline` and starts the desktop once if
-  requested, then hands the console to Slopsh (D-231).
+  requested, then hands the console to slopsh (D-231).
   The installer ISO boots a purpose-built initramfs. The disk boots directly
   into `/dev/vda2` (ext4); one-time account setup hands PID 1 to slopinit.
 

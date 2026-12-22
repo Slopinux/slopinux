@@ -2132,7 +2132,7 @@ static void test_manager(void)
         {3, 1, 0x76ebce}, /* Counter */
         {2, 0, 0xf9a8d4}, /* Palette */
         {6, 0, 0xc4b5fd}, /* Color Bars */
-        {1, 1, 0x93c5fd}, /* Slopsh */
+        {1, 1, 0x93c5fd}, /* slopsh */
         {0, 0, 0xfda4af}, /* Text Fields */
         {1, 0, 0xfcd373}, /* SlopFiles */
         {1, 0, 0xbae6fd}, /* SlopPad */

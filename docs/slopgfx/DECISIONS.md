@@ -123,7 +123,7 @@ file; the rules and the index of all decisions are in
 - **Date:** 2026-12-19 · **Status:** implemented, extends D-180 and D-181.
 - **Choice:** share button drawing and hit testing between Counter and Palette.
   Counter exports stable IDs for increment, pause/resume and language. Derive
-  their labels and enabled state from the committed snapshot. Use Slopsh for
+  their labels and enabled state from the committed snapshot. Use slopsh for
   scripts, `slopui get` for plain output and `click` as a synonym for `press`.
 - **Why:** scripts can loop, wait and read results without parsing screen
   pixels or moving focus. The renderer and client reuse the same state
@@ -215,7 +215,7 @@ file; the rules and the index of all decisions are in
   relative to the cursor after reflow, including a wrapped predecessor
   in history. Do not retain pointers into movable screen storage.
 - **Why:** the existing cell format still suffices. No global normalisation,
-  combining stack or edits to the byte stream delivered to Slopsh. An
+  combining stack or edits to the byte stream delivered to slopsh. An
   unsupported or unattached mark renders as one `?`, as before.
 
 ## D-202 — Terminal bitmaps and full-cell graphics

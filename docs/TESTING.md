@@ -76,7 +76,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
   binaries and checks the partition table, staged file modes under different
-  source and builder umasks, and Slopbox links against the Stage 6 list.
+  source and builder umasks, and slopbox links against the Stage 6 list.
   It also replays Live mount tables and tests detection of a USB tail write.
   `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots

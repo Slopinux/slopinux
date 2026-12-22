@@ -358,7 +358,7 @@ def desktop_test(console, qmp, width, height):
         return clients
 
     def script_barrier(clients):
-        # Slopsh history suggestions can echo the literal "barrier=$$".
+        # slopsh history suggestions can echo the literal "barrier=$$".
         if not console.wait_for(b"\nbarrier=", 4):
             raise OSError("script barrier not reached")
         offset = console.seen
@@ -731,7 +731,7 @@ def desktop_test(console, qmp, width, height):
         check(f"Alt-T creates a live PTY in slot {slot}",
               snapshot(COUNTER, [(task, 33, (118, 235, 206)), (left-1, top-2, (16, 24, 39))]))
     type_keys(*"echo 42", "ret")
-    check("sixth window runs Slopsh", terminal_output(left, top, "42"))
+    check("sixth window runs slopsh", terminal_output(left, top, "42"))
     key("alt", "t")
     check("capacity opens the menu without replacing the active client",
           snapshot(COUNTER, [(8, 80, (8, 127, 133)), (task, 33, (118, 235, 206))]))
@@ -809,7 +809,7 @@ def desktop_test(console, qmp, width, height):
     key("shift", "alt_r", "l")
     time.sleep(0.06)
     type_keys("7", "ret")
-    check("Shift-AltGr-L reaches Slopsh as Ł", terminal_output(6, 76, "Ł7"))
+    check("Shift-AltGr-L reaches slopsh as Ł", terminal_output(6, 76, "Ł7"))
     key("alt", "f4")
     check("closing a live terminal leaves its sibling",
           snapshot(COUNTER, [(x-270, y-24, green), (x+90, y+50, (11, 22, 43))]))

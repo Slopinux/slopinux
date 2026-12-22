@@ -186,7 +186,7 @@ Choose a session at the SlopBoot menu:
 
 | Key | Session |
 |---|---|
-| **G** | Slopgfx desktop with a Slopsh terminal (uid 65534). Esc or F2 closes the desktop and returns to the root console on tty1. |
+| **G** | Slopgfx desktop with a slopsh terminal (uid 65534). Esc or F2 closes the desktop and returns to the root console on tty1. |
 | **T**, **Enter**, or wait 8 seconds | Text console on tty1. |
 | **V** | Text console with verbose kernel messages. |
 

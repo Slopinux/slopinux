@@ -103,13 +103,13 @@ exit 2 before taking the VT. Use Esc between sessions.
 ### Managing windows
 
 Click **Apps** at the top or press **F1**. Choose **Counter**, **Palette**,
-**Color Bars**, **Slopsh**, **Text Fields**, **SlopFiles** or **SlopPad** with the mouse or Up/Down and Enter. Esc or an
+**Color Bars**, **slopsh**, **Text Fields**, **SlopFiles** or **SlopPad** with the mouse or Up/Down and Enter. Esc or an
 outside click dismisses the menu. **Switch to tty2** and **Exit desktop**
 end the session like F2 and Esc. Closing the last client leaves Apps available.
 
 | Action | Mouse | Keyboard (left Alt) |
 |---|---|---|
-| Open another terminal | Apps → Slopsh | Alt+T |
+| Open another terminal | Apps → slopsh | Alt+T |
 | Focus or restore | Click its numbered task | Alt+1 through Alt+6 |
 | Cycle visible windows | Click an exposed window | Alt+Tab |
 | Minimise | Click the title minus or the active task | Alt+F9 |
@@ -409,7 +409,7 @@ prints `slopui: denied` on stderr and exits with status 1.
 
 ## Script a Counter
 
-Run the included Slopsh file at the graphics guest's serial prompt:
+Run the included slopsh file at the graphics guest's serial prompt:
 
 ```sh
 slopgfx desktop --control 1 'slopsh /etc/slop/counter.sl' counter
