@@ -1079,12 +1079,10 @@ pub fn fetch_recipe(target: &Target, spec: &Spec, output: &str) -> Result<Answer
         .map_err(|why| repos::error("untrusted", format!("repository {}: {} failed recipe verification: {:?}", entry.name, path, why)))?;
     let file = format!("{}.slrecipe", crate::repo_metadata::hex(&recipe.sha256));
     let destination = format!("{}/{}", output.trim_end_matches('/'), file);
-    // Same exclusive creation and cleanup on write failure as `spam export`.
-    crate::keyfile::create(&dir, &file, &bytes, 0o600).map_err(|e| match e {
+    dir.publish_private(&file, &bytes).map_err(|e| match e {
         Error::Io(ffi::EEXIST) => repos::error("exists", format!("{} already exists", destination)),
         other => other,
     })?;
-    dir.sync()?;
     let mut human = format!("saved verified recipe for {} {} from {}: {}", t.name, t.version, entry.name, destination);
     for warning in repo.warnings() {
         human.push_str(&format!("\nwarning: {}", crate::display::line(warning)));

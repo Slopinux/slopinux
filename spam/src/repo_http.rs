@@ -344,11 +344,11 @@ pub fn host_port(url: &Url) -> String {
 /// - with `pin_root(Some(digest))` (bootstrap at `repo add`): each server is
 ///   asked in turn for a root file until one's copy has that SHA-256 (review of
 ///   PR #129); else the first copy received is returned, so bootstrap moves on;
-/// - a fetch that asks the main address (server 0) fails when the main address
+/// - a metadata fetch that asks server 0 fails when the main address
 ///   is down: the mirrors are not asked (owners' answer 170.b, 2026-12-11). Down
 ///   is any failure that is no answer about the file (`down`); the rule covers
 ///   every metadata file, the root lookups included (the agent's reading,
-///   awaiting the owners). Archives at install do not use this transport.
+///   awaiting the owners). Recipe archives try all servers in a single job.
 pub struct HttpRepository {
     bases: Vec<Url>,
     anchors: Option<Rc<TrustAnchors>>,
@@ -544,6 +544,9 @@ impl HttpRepository {
                 },
                 other => other,
             },
+            // RecipeTarget::path fixes the archive namespace. Keep all URLs
+            // together for resume, signed-content checks and TLS refusals.
+            _ if path.starts_with("recipes/") => self.over_servers(0, n, path, content, &mut refused),
             // The main address first on its own, so that the mirrors are asked
             // only when it answered (170.b).
             _ if first == 0 && n > 1 => match self.over_servers(0, 1, path, content, &mut refused) {

@@ -1381,9 +1381,11 @@ def https_dependencies(repo):
     fetched = fresh("fetched")
     fetch = ["fetch-recipe", "hello@1.0", "--output", fetched, "--json"]
     server = httpfixture.RepoServer(paired.dir, tls=ctx)
+    mirror = httpfixture.RepoServer(paired.dir, tls=ctx)
     try:
         st = fresh("recipe-https") / "state"
-        run(st, "repo", "add", paired.name, server.url, "--root-sha256", paired.digest, "--ca", certs / "ca.pem")
+        run(st, "repo", "add", paired.name, server.url, "--root-sha256", paired.digest,
+            "--ca", certs / "ca.pem", "--mirror", mirror.url)
         before = server.paths()[:]
         missing = run(st, "fetch-recipe", "hello", "--output", fetched, status=1)
         check("no recipe for hello 2.0" in err(missing), "recipe: missing latest recipe names the selected version")
@@ -1391,12 +1393,41 @@ def https_dependencies(repo):
         result = json.loads(run(st, *fetch).stdout)
         check(server.paths()[len(before):] == ["/recipes/" + signed.name] and Path(result["path"]).read_bytes() == signed.read_bytes(),
               "recipe: one TLS request, signed bytes preserved")
+        refused = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        refused.load_cert_chain(certs / "other.pem", certs / "other.key")
+        refused.set_alpn_protocols(["http/1.1"])
+        server.tls = refused
+        (fetched / signed.name).unlink()
+        result = json.loads(run(st, *fetch).stdout)
+        check(mirror.paths() == ["/recipes/" + signed.name] and len(result["warnings"]) == 1
+              and str(server.port) in result["warnings"][0] and Path(result["path"]).read_bytes() == signed.read_bytes(),
+              f"recipe: refused primary certificate, one verified TLS mirror request: {result}")
     finally:
         server.stop()
+        mirror.stop()
     http = client("recipe-http", [(paired, paired.served("paired"))])
     (fetched / signed.name).unlink()
     run(http, *fetch)
     check((fetched / signed.name).read_bytes() == signed.read_bytes(), "recipe: HTTP signed archive")
+    primary = httpfixture.RepoServer(paired.dir)
+    mirror = httpfixture.RepoServer(paired.dir)
+    try:
+        try:
+            st = fresh("recipe-mirror") / "state"
+            run(st, "repo", "add", paired.name, primary.url, "--root-sha256", paired.digest, "--mirror", mirror.url)
+            primary.clear()
+            primary.rule("/repository.json", "close")
+            run(st, "update", status=1)
+            check("/repository.json" in primary.paths() and not mirror.paths(),
+                  "recipe: timestamp still stops at an unresponsive primary (170.b)")
+        finally:
+            primary.stop()
+        (fetched / signed.name).unlink()
+        run(st, *fetch)
+        check(mirror.paths() == ["/recipes/" + signed.name] and (fetched / signed.name).read_bytes() == signed.read_bytes(),
+              "recipe: one HTTP mirror request after primary stopped")
+    finally:
+        mirror.stop()
     tls = httpfixture.RepoServer(repo.dir.parent, tls=ctx)
     try:
         st = fresh("deps-https") / "state"
