@@ -51,11 +51,6 @@ int renameat(int oldfd, const char *oldpath, int newfd, const char *newpath)
     return (int)at_result(slop_syscall4(SLOP_SYS_renameat, oldfd, (long)oldpath,
                                        newfd, (long)newpath));
 }
-int linkat(int oldfd, const char *oldpath, int newfd, const char *newpath, int flags)
-{
-    return (int)at_result(slop_syscall5(SLOP_SYS_linkat, oldfd, (long)oldpath,
-                                       newfd, (long)newpath, flags));
-}
 int symlinkat(const char *target, int dirfd, const char *path)
 {
     return (int)at_result(slop_syscall3(SLOP_SYS_symlinkat, (long)target, dirfd,

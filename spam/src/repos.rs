@@ -703,7 +703,7 @@ pub fn unsupported(loaded: &Loaded, i: usize, name: &str) -> Error {
         return error(
             "unsupported",
             format!(
-                "repository {} lists a recipe for {} but has no matching binary; installation from source is not implemented yet",
+                "repository {} lists a recipe for {} but has no matching binary; a recipe is used only with its binary",
                 entry.name, name
             ),
         );
