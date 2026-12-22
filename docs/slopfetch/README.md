@@ -5,8 +5,8 @@ neofetch and fastfetch: an ASCII slop-bowl, a column of system facts and optiona
 ANSI color. It is not a clone of either program: the logo, layout and field
 choices are this project's, and it starts no external command.
 
-It is the second test program (after `slophello`) and is packaged and published
-through SPAM. The reference below is the complete user-visible behaviour.
+It is the second test program (after `slophello`). See
+[Package availability](#package-availability) for its SPAM status.
 
 ## Usage
 
@@ -70,41 +70,32 @@ fallback, non-ASCII sanitization, bounded line lengths and the absence of escape
 bytes in plain output. The binary is static and passes the ELF audit; it is
 linked with `-nostdlib` against sloplibc and has no `PT_INTERP` or `DT_NEEDED`.
 
-## Published package
+## Package availability
 
-The live test repository `main` at `https://spam.piwo.ovh` now carries:
+As of 2026-12-22, none of the [current SPAM channels](../spam/LIVE-REPO.md)
+(`core`, `extra`, `community`, `dev`) lists `slopfetch`. To build it from this
+tree, see [Build and tests](#build-and-tests).
+
+### Historical package on `main`
+
+The `main` test repository and its archives were retired on 2026-12-20.
+These details identify the old release. Do not use this root fingerprint
+for any current channel.
 
 | Field | Value |
 |---|---|
-| Package | `slopfetch` 0.1.2, `x86_64` (0.1.0 and 0.1.1 remain as earlier builds; 0.1.2 is the default) |
+| Package | `slopfetch` 0.1.2, `x86_64` (default; earlier builds: 0.1.0 and 0.1.1) |
 | Archive SHA-256 | `c41a025855e8238a640224188d3c876a4925445c922be6b9080866e184f2f9b9` |
 | Repository root SHA-256 | `3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb` |
 | Targets/snapshot/timestamp | version 5, expiring 2027-12-31 |
-| Key | the existing test `packages` key; `hello` 1.0.0 remains published |
+| Key | test `packages` key |
 
 Packaging was done outside this tree with
 `spam package STAGING --sign-key packages --output OUT`, where
 `STAGING/package.toml` is the package metadata and
-`STAGING/payload/bin/slopfetch` is `build/bin/slopfetch`; the live test `packages`
+`STAGING/payload/bin/slopfetch` is `build/bin/slopfetch`; the old test `packages`
 key and the staging tree are not committed, so the 0.1.2 archive cannot be
 rebuilt byte-for-byte from this repository alone.
-
-Install it with the live repository's CA copy:
-
-```sh
-cp -L /etc/ssl/certs/GTS_Root_R4.pem ~/gts-root-r4.pem
-chmod 0444 ~/gts-root-r4.pem
-spam repo add main https://spam.piwo.ovh \
-    --root-sha256 3f787ea82c732012deffe4aba8425709f19231c2b957defa76821b8ef04cd6fb \
-    --ca ~/gts-root-r4.pem
-spam update
-spam install slopfetch
-slopfetch
-```
-
-In the system scope use `spam --system` as root; the program is installed at
-`/var/lib/spam/profiles/default/current/tree/bin/slopfetch` and the login `PATH`
-includes it. The live `hello` 1.0.0 package is unchanged.
 
 ## Limits
 
@@ -118,4 +109,4 @@ includes it. The live `hello` 1.0.0 package is unchanged.
 - The default values (OS, memory, disk, host) are those of the running system,
   not a snapshot of the package's build host.
 - This is test infrastructure: Slopinux crypto has had no independent review; do
-  not treat the live repository as a production trust root.
+  not treat the test repositories as production trust roots.

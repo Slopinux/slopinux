@@ -9,7 +9,6 @@ The original `main` endpoint and its archives were retired on 2026-12-20.
 cp -L /etc/ssl/certs/GTS_Root_R4.pem ~/gts-root-r4.pem
 chmod 0444 ~/gts-root-r4.pem
 spam repo add dev https://spam.piwo.ovh/dev --root-sha256 c0254defa77f37ade7dad314b0b9c920fba4cd34678e47c3a66a501711fb5fc1 --ca ~/gts-root-r4.pem
-# Once GitHub Actions has released the tag and the publisher has imported it:
 spam update
 spam install slophello
 ```

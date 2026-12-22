@@ -1,11 +1,17 @@
 # Status
 
-Last updated: 2026-12-20. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-22. Only verified facts go here (see AGENTS.md §5).
+
+**#424 guide review (2026-12-22).** The SPAM handoff and slopfetch guide
+mark `main` as retired. Checked snapshot and targets lengths and SHA-256
+hashes against their parent metadata for `core`, `extra`, `community` and
+`dev`. None listed `slopfetch`; `dev` listed `slophello` 1.0.0 and 1.0.1.
+Recheck the listings before adding new slopfetch install commands.
 
 **slophello upstream (2026-12-20).** The standalone package now lives in
 `Slopinux/slophello`. The Stage 1 source matches its `v1.0.0` tag byte for byte;
-`make audit-slophello slophello-test` passed. The tag release was queued at
-handoff. Check the [live channel notes](spam/LIVE-REPO.md) before installing.
+`make audit-slophello slophello-test` passed. The [tag release](https://github.com/Slopinux/slophello/actions/runs/50659366304)
+succeeded. Check the [live channel notes](spam/LIVE-REPO.md) before installing.
 
 **slopcc 14n: the compiler as a SPAM package built from source (Stage 8 #14n, branch
 `stage8-14n-slopcc-package`, stacked on 14m, D-219, 2026-12-20, owner request, Claude
