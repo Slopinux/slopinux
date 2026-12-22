@@ -20,31 +20,41 @@ def run(*args):
     subprocess.run(args, check=True, env=dict(os.environ, TZ="UTC", SOURCE_DATE_EPOCH="0"))
 
 
+def copy_file(source, destination, mode):
+    shutil.copyfile(source, destination)
+    destination.chmod(mode)
+
+
 def rootfs(work, binaries):
     tree = work / "root"
     for path in ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root",
                  "etc/slop/services/available", "etc/slop/services/enabled",
                  "var/log/slop", "var/lib/slop"):
         (tree / path).mkdir(parents=True, exist_ok=True)
+    # Only directories exist at this point, including implicit parents.
+    for directory in [tree, *tree.rglob("*")]:
+        directory.chmod(0o755)
     for path in ("root", "var/log/slop", "var/lib/slop"):
         (tree / path).chmod(0o700)
     (tree / "tmp").chmod(0o1777)
     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
                  "passwd slopuser slopnet slopfetch spam").split():
-        shutil.copy(binaries / name, tree / "bin" / name)
-    shutil.copy(binaries / "stage10-firstboot", tree / "init")
+        copy_file(binaries / name, tree / "bin" / name, 0o755)
+    copy_file(binaries / "stage10-firstboot", tree / "init", 0o755)
     for cmd in ("cat chmod chown cp date df dmesg echo env find grep head id kill ln ls "
                 "mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch "
                 "umount uname wc whoami").split():
         (tree / "bin" / cmd).symlink_to("slopbox")
     conf = ROOT / "config/slop"
-    shutil.copy(conf / "sloplog.conf", tree / "etc/slop")
+    copy_file(conf / "sloplog.conf", tree / "etc/slop/sloplog.conf", 0o644)
     services = tree / "etc/slop/services"
     for unit in ("logger.conf", "getty.conf"):
-        shutil.copy(conf / "services-stage6/available" / unit, services / "available")
+        copy_file(conf / "services-stage6/available" / unit, services / "available" / unit, 0o644)
         (services / "enabled" / unit).symlink_to("../available/" + unit)
     (tree / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/slopsh\n")
     (tree / "etc/group").write_text("root:x:0:\n")
+    (tree / "etc/passwd").chmod(0o644)
+    (tree / "etc/group").chmod(0o644)
     (tree / "etc/shadow").write_text("root:!:19000:0:99999:7:::\n")
     (tree / "etc/shadow").chmod(0o600)
     image = work / "root.ext4"
@@ -103,7 +113,8 @@ def disk(work, build, kernel, loader):
 def iso(work, build, kernel, loader):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
-    shutil.copy(build / "bin/stage10-install", tree / "init")
+    (tree / "dev").chmod(0o755)
+    copy_file(build / "bin/stage10-install", tree / "init", 0o755)
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
