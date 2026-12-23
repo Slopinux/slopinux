@@ -17,4 +17,4 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 - `tests/slopfetch/boot.sl`, in a booted Slopinux in QEMU (D-240) — the OS, kernel, shell and
   user lines, and status 2 for an unknown option. `make run-tests` runs it in slopfetch's own
   repository. In `Slopinux/slopinux`, `make run-test-sdk` writes that repository and does the
-  same, and `make split-test` runs `make check` and `make release` there (D-246).
+  same, and `make split-test-slopfetch` runs `make check` and `make release` there (D-246).

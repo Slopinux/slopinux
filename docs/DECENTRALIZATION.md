@@ -103,8 +103,8 @@ the shared CI.
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so
 the test channel needs the `slopcc` packages first. Make two releases and test install,
-build from the recipe, update and rollback. Then use the package in the images. The next
-section has the state and the steps.
+build from the recipe, update and rollback. Then use the package in the images.
+[Moving a component](#moving-a-component) has the state and the steps.
 
 **3C, `slopcc`.** Approved by the owner on 2026-12-23. Move it after `slopfetch`'s second
 release. Its suites also compile the other components, so first decide which of them stay
@@ -113,22 +113,41 @@ here and run against a pinned `slopcc` package. Every suite keeps running in one
 Done when: `slopfetch` builds, tests and makes a trial release without cloning this
 repository, and its second release edits nothing here except the pinned version.
 
-### Moving slopfetch
+### Moving a component
 
-Everything that can be prepared here is done (D-246). `slopfetch/repository/` holds the files
-that only the new repository needs: Makefile, CI, recipe, README and agent rules.
-`scripts/split-component.py` writes that repository with two branches: `main`, the history of
-slopfetch's files, and `build/slopinux-sdk`, one commit that makes it build on its own.
-`make split-test` runs `make check` and `make release` in it, and `make run-test-sdk` boots
-slopfetch from it. Nothing is published yet.
+The steps are the same for every component; `NAME` is its name, and the table below has what
+differs. Everything that can be prepared here is done for `slopfetch` and `slopbox` (D-246,
+D-249). Nothing is published yet.
 
-Only an owner merges, tags, signs and publishes. In this order:
+`NAME/repository/` holds what only the new repository needs and only this component has: the
+recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
+rules and build instructions are the same for all and are in `scripts/component-repository/`.
+`scripts/split-component.py` writes the repository with two branches: `main`, the history of
+the component's files, and `build/slopinux-sdk`, one commit that makes it build on its own.
+`make split-test-NAME` tests and releases it there, and `make run-test-sdk` boots it.
 
-1. **Owner:** merge the pull requests of 3A and 3B. CI on `main` must pass on the merged
-   commit, called `COMMIT` here (its full ID).
+**Prepare (agents), in a pull request here:**
+
+1. Cut the ties that [the last table](#what-still-ties-the-components-to-this-repository)
+   names. The rules in `NAME/rules.mk` must work in both places: `$(SCRIPTS)` is the directory of shared scripts, `scripts` here
+   and `sdk` there. Rules that need other components move to the top `Makefile` or to those
+   components.
+2. Write `NAME/repository/`: `split.toml`, `settings.mk`, `README.md`, `recipe/build.sh.in` and
+   `recipe/package.toml.in`. Copy slopbox's and change them. Comments in `split-component.py`,
+   `split-test.py` and `scripts/component.mk` describe the keys and variables.
+3. Write `tests/NAME/boot.sl`, a script that a booted Slopinux runs as root.
+4. Run `make split-test-NAME` and `make run-test-sdk`. No list has to be edited for that. Then
+   run `make check`, `make run-tests` and `make release` once in
+   `build/test/split/NAME/repository`, where the first test left the SDK.
+5. List the suites that stay here in `docs/NAME/TESTING.md`, and add a row to the table below.
+
+**Move.** Only an owner merges, tags, signs and publishes. In this order:
+
+1. **Owner:** merge the pull requests here. CI on `main` must pass on the merged commit, called
+   `COMMIT` here (its full ID).
 2. **Owner:** publish the SDK that CI built from it. `N` is the number in
    `scripts/sdk-version` of that commit. The release page shows the archive's SHA-256, called
-   `SUM` here.
+   `SUM` here. One SDK serves every component that was ready in that commit.
 
    ```sh
    git fetch origin
@@ -136,51 +155,55 @@ Only an owner merges, tags, signs and publishes. In this order:
    git push origin sdk-N
    ```
 
-3. **Agent:** in a checkout of `COMMIT`, write the repository, push both branches and open a
-   pull request from `build/slopinux-sdk` there.
+3. **Agent**, once the owner has made an empty repository `Slopinux/NAME`: in a checkout of
+   `COMMIT`, write the repository, push both branches and open a pull request from
+   `build/slopinux-sdk` there.
 
    ```sh
-   python3 scripts/split-component.py slopfetch build/split/slopfetch \
+   python3 scripts/split-component.py NAME build/split/NAME \
        --sdk-url https://github.com/Slopinux/slopinux/releases/download/sdk-N/slopinux-sdk-N.tar.gz \
        --sdk-sha256 SUM --workflow COMMIT
-   cd build/split/slopfetch
-   git push https://github.com/Slopinux/slopfetch.git main build/slopinux-sdk
+   cd build/split/NAME
+   git push https://github.com/Slopinux/NAME.git main build/slopinux-sdk
    ```
 
    Both branches can be pushed before steps 1 and 2, but then CI there fails until a commit
    puts the published SDK into `sdk.lock` and a commit of `main` into
-   `.github/workflows/ci.yml`. If slopfetch's files changed here in between, run the script
+   `.github/workflows/ci.yml`. If the component's files changed here in between, run the script
    again: its `main` then has only additional commits, to push and to merge into the pull
    request.
-4. **Owner:** merge that pull request when its CI passes. From then on slopfetch changes only
-   in its own repository, and the copy here stays as it is.
-5. **Agent:** a pull request there with version 0.1.3, as its README describes. 0.1.2 was
-   published in the retired `main` channel, and a version is never used twice. **Owner:**
-   merge it.
-6. **Owner:** tag the release there. CI tests it and keeps the unsigned files as the artifact
-   `release`. Check, sign and publish them to `dev`
-   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipe needs the package `slopcc` in
+4. **Owner:** merge that pull request when its CI passes. From then on the component changes
+   only in its own repository, and the copy here stays as it is.
+5. **Agent:** if the first version in the table is not the one in the files, a pull request
+   there that raises it. **Owner:** merge it.
+6. **Owner:** tag the release there, `X.Y.Z` being the version. CI tests it and keeps the
+   unsigned files as the artifact `release`. Check, sign and publish them to `dev`
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package `slopcc` in
    the same channel; 0.1.1 is there.
 
    ```sh
-   git tag v0.1.3 RELEASE_COMMIT
-   git push origin v0.1.3
+   git tag vX.Y.Z RELEASE_COMMIT
+   git push origin vX.Y.Z
    ```
 
 7. **Agent:** in QEMU, install the package from `dev` and build it from the recipe.
-8. Steps 5 to 7 again for the second release, then update to it and roll back.
+8. Steps 5 to 7 again for a second release, then update to it and roll back.
 9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
-   and removes `slopfetch/`, `tests/slopfetch/` and `scripts/tests/slopfetch-test.py`. It
-   also changes what names them:
-   - `COMPONENTS` in the `Makefile`;
-   - the images: `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py`;
-   - tests that use slopfetch as their example, which then need another component:
-     `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` and `repro-test.sh` in
-     `scripts/tests/`;
-   - the suites that compile it with `slopcc`: `slopcc/vars.mk`, `slopcc/rules.mk`,
-     `scripts/slopcc-libc.mk`, `tests/slopcc/libc_compare.py` (3C decides where they run);
-   - links to `docs/slopfetch/`. Its `DECISIONS.md` stays here too, because the index in
-     [DECISIONS.md](DECISIONS.md) has D-148.
+   and removes the files under `moves` in `split.toml`, except `docs/NAME/DECISIONS.md` if the
+   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay. It also
+   changes what else names the component: `COMPONENTS` in the `Makefile`, its entry in
+   `packages/base.toml`, links to its documents, and what the table says.
+
+| | `slopfetch` | `slopbox` |
+|---|---|---|
+| Version | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` |
+| First version | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 |
+| Copied, also stays here | `LICENSE` | `LICENSE`, `scripts/tests/hostcaps.py` and its test (`slopnet`'s tests use it) |
+| Boot tests there | `boot.sl` | `boot.sl`, the find race |
+| Suites that stay here | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) |
+| Step 9 also changes, for the images | `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py` | every image and initramfs, which take `build/bin/slopbox`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` |
+| ... for tests | `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` (`FULL`) and `repro-test.sh`, which need another example | `sdk-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS` in the `Makefile`, `scripts/analyze.sh` |
+| ... for `slopcc` (3C) | `slopcc/vars.mk`, `slopcc/rules.mk`, `scripts/slopcc-libc.mk`, `tests/slopcc/libc_compare.py` | the same files and `tests/slopcc/diff_gcc.py` |
 
 ## Phase 4 — the other components
 
@@ -191,7 +214,7 @@ not git submodules. It starts after phases 2 and 3. Move one component at a time
 1. `spam`, which changes most often, with `sloptls` before it because `spam` links it.
    Building an image needs a `spam` to install packages with, so a pinned one has to come
    from outside the build.
-2. `slopbox` and `slopsh`.
+2. `slopbox` and `slopsh`. `slopbox` is prepared (D-249).
 3. `slopgfx`. It starts `slopuser`'s `/bin/login-verify`, which stays here (D-239), so the
    two packages must agree on that interface.
 
@@ -200,7 +223,7 @@ so 3A's SDK has to provide `slopcrypto`'s headers and library too. A fix in eith
 static program only when that program is released again, so the first move also defines how
 all users of a library are rebuilt after a security fix.
 
-For each: move its history, tests and docs with `scripts/split-component.py`, make two
+For each: move its history, tests and docs as [above](#moving-a-component), make two
 releases, and use the package in the images before removing the source here. Suites that need
 several components stay here and run against the pinned packages.
 
@@ -216,12 +239,12 @@ In brackets: what removes the tie.
 
 All of them:
 
-- **Build rules:** the SDK has no `all`, `check`, `clippy` or `analyze` (a short Makefile in
-  each repository, and shared CI). `rules.mk` finds the sources below `<component>/` (keep
-  that directory in the new repository).
+- **Build rules:** `rules.mk` finds the sources below `<component>/` (keep that directory in
+  the new repository). The main targets are in the SDK's `component.mk` (D-249). A rule that
+  names a shared script by `scripts/` does not work there (use `$(SCRIPTS)`).
 - **Tests:** they are in `tests/<component>/` and `scripts/tests/`, the documents in
-  `docs/<component>/` (move them too). Their programs, the UBSan builds included, build from
-  the component, its tests and the SDK (D-248). QEMU suites use the image scripts here (move
+  `docs/<component>/` (`split.toml` lists them). Their programs, the UBSan builds
+  included, build from the component, its tests and the SDK (D-248). QEMU suites use the image scripts here (move
   those that need only the base system and the component's programs to the SDK's test image, D-240; the
   others are in the table). The images here take programs from `build/bin` (phase 2).
   `slopcc`'s suites compile the sources of the C components (3C).
@@ -230,7 +253,7 @@ All of them:
 |---|---|---|---|
 | `slophello` | none | its rules also make the Stage 1 image (leave that here) | none |
 | `slopfetch` | none | none | none |
-| `slopbox` | none | none | `scripts/tests/hostcaps.py`, shared with `slopnet` (copy it to the same path, with its test) |
+| `slopbox` | none | none | none; `scripts/tests/hostcaps.py` is copied, because `slopnet` uses it too (D-249) |
 | `slopsh` | none | its rules also make `slopsh-initramfs.cpio` from `slopinit`, `sloplog`, `slopuser` and `slopbox` (leave that here) | the main suite runs `slopbox` and `spam` (pinned packages); the console suite boots the `make run` image (keep it here); one case reads `config/slop/slopsh-root.conf` (copy it) |
 | `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (it is in the SDK's `source/`; the Makefile copies it to `sloplibc/`, as `sdk-test` does for stage 2); the package recipes are in `spam/recipes/` (move them) | several suites build and run `sloplibc`, its tests and every C component (3C decides which stay here); others only name `scripts/elf-audit.py` and `sloplibc/include` (use the SDK's audit and the copied source) |
 | `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | none |

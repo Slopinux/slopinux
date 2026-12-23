@@ -267,8 +267,51 @@ one and mark the old one `Superseded by D-NNN`.
 | D-246 | A component's repository is written by a script and tested here first | project (this file) |
 | D-247 | One function prepares the root tree of every image (amends D-237) | project (this file) |
 | D-248 | The SDK also has what components' tests link and sloplibc's source | project (this file) |
+| D-249 | One way to write and test every component's repository (amends D-246) | project (this file) |
 
 ---
+
+## D-249 — One way to write and test every component's repository (amends D-246)
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 4); the details are proposed for review.
+- **Problem:** D-246 prepared the repository of `slopfetch`. Its tools named that component, and
+  its Makefile, CI and rules would have been copied six times. `slopbox` is the next one, and the
+  others follow at the same time.
+- **Choice:**
+  1. What differs is in files of the component, in `<component>/repository/`. `split.toml` lists
+     what moves, what is copied because others here need it too, and what stays in spite of
+     its name. `settings.mk` has the version, programs, sources and boot tests. So two
+     components can be added at the same time without a conflict in the tools.
+  2. The files that every repository needs are once in `scripts/component-repository/`, and
+     `split-component.py` puts the component's name into them: a Makefile that only fetches the
+     SDK, the CI, the agent rules and the build and release instructions.
+  3. The main targets are in the SDK, in `component.mk`. It uses the scripts of this repository:
+     `analyze.sh`, and `ubsan-check.sh`, which was a part of `ubsan-trap-test.sh`. A correction
+     reaches a component with its next SDK.
+  4. A rule names a shared script as `$(SCRIPTS)/NAME`, which is `scripts` here and `sdk` there.
+     So `slopbox`'s find race test boots in both places from the same rule and the same bytes.
+  5. Every component with a `split.toml` gets a target `split-test-NAME`, and `run-test-sdk`
+     boots it. What is the same for all is tested with `slopfetch` only. For the others the
+     test is short: the same bytes when written again, the ordinary build's programs, one trial
+     release, and the host suite with the program of the recipe.
+  6. The version of `slopbox` is `RELEASE_VERSION` in its `settings.mk`, and only there, because
+     the program does not print one. The first release is 0.1.0.
+- **Alternatives:** a complete set of files per component, as D-246 had it, makes each repository
+  easy to read here, but a correction needs seven edits. A table of all components in
+  `split-component.py` is one place where all branches would meet. A `--version` option for
+  `slopbox` would change the program only for its release. Running the whole `make check` of each
+  new repository here would test the same bytes twice.
+- **Limits:**
+  - The shared files are copies once a repository exists: later changes to
+    `scripts/component-repository/` do not reach it. Changes to `component.mk` need a new SDK.
+  - `hostcaps.py` and its test are in two repositories after the move and can become different.
+  - `packages/base.toml` also names a version of `slopbox`, until its entry is removed (step 9 of
+    the move). No test compares the two.
+  - `component.mk` was written for components in C. A component in Rust brings its library and
+    its Clippy targets through its `rules.mk`, but nobody has tried a whole one yet.
+  - `slopbox`'s commands need links in the images, so a new command is a change in both
+    repositories.
 
 ## D-248 — The SDK also has what components' tests link and sloplibc's source
 
