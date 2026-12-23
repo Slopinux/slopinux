@@ -1,10 +1,10 @@
 # Rules of slopgfx, read by the top Makefile after every vars.mk.
 
-.PHONY: slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run slopgfx-test-ubsan-run \
-    gfx-wayland-test gfx-x11-test
+.PHONY: slopgfx slopgfx-ubsan slopgfx-test slopgfx-test-run slopgfx-test-quick \
+    slopgfx-test-ubsan-run slopgfx-program-test gfx-wayland-test gfx-x11-test
 
 ALL_TARGETS += $(SLOPGFX_AUDIT) $(SLOPGFX_TEST_AUDIT)
-CHECK_TARGETS += slopgfx-test-run slopgfx-test-ubsan-run
+CHECK_TARGETS += slopgfx-test-run slopgfx-test-ubsan-run slopgfx-program-test
 
 $(OBJ)/slopgfx/%.o: slopgfx/%.c
 	@mkdir -p $(dir $@)
@@ -44,12 +44,19 @@ $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
 
 slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
-slopgfx-test-run: $(SLOPGFX_TEST_AUDIT) $(SLOPGFX_AUDIT)
+slopgfx-test-run: slopgfx-test-quick $(SLOPGFX_AUDIT)
+	@$(PYTHON) -B tests/slopgfx/login.py $(BUILD)
+
+# All but the login checks, which wait 20 s for programs that hang.
+slopgfx-test-quick: $(SLOPGFX_TEST_AUDIT)
 	@$(SLOPGFX_TEST)
 	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST)
 	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST)
-	@$(PYTHON) -B tests/slopgfx/login.py $(BUILD)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
+
+# The program itself: what it refuses, and its windows drawn as the UBSan build draws them.
+slopgfx-program-test: $(SLOPGFX_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
+	@$(PYTHON) -B tests/slopgfx/program.py $(SLOPGFX) $(SLOPGFX_UBSAN)
 
 gfx-x11-test: $(SLOPGFX_TEST_AUDIT)
 	@mkdir -p $(GFX_LAB)
