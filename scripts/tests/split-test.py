@@ -14,6 +14,8 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
     gives, built with slopcc on this host
 
+After the first of these, git must find nothing to add in the repository.
+
 A library has no recipe: `make release` builds it from the released archive alone (D-254). The
 package of sloplibc must have exactly its headers, start.o and libsloplibc.a (D-261).
 A component that links one gets its source as such an archive, made here from the library's
@@ -372,6 +374,9 @@ def test_use(work, component, lists):
 
     status, output = make(out, "release")
     check(status == 0, output)
+    # The repository may belong to make's user.
+    left = git(out, "-c", f"safe.directory={out}", "status", "--porcelain")
+    check(not left, f"git would add what the suites and the release left: {left}")
     if any(name.startswith("lib/") for name in results):
         check("release: the archive gives the same" in output
               and len(list((out / "build/release").glob(f"{component}-*.tar.gz"))) == 1, output)
