@@ -678,7 +678,8 @@ session's `PATH` (`login`: `$HOME/.local/bin`, then
 atomically with the generation. `login` leaves the first entry out when the home
 is `/` or is not a directory owned by the account (a no-follow stat at login; a
 missing home counts as not owned; answer d). Services started by slopinit keep
-`PATH=/bin`.
+`PATH=/bin`. An installed program therefore comes before one of the same name in `/bin`. SPAM
+does not check for that; the packages made here must not hide a system command (D-243).
 
 **Permissions.** User scope: D-097 (owner-readable files, owner-readable and
 searchable directories). System scope (decision 10): files readable by everyone

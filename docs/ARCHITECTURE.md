@@ -570,7 +570,8 @@ Common conventions every component follows. Expanded as components appear.
   Services started by slopinit get `PATH=/bin`. Login sessions get
   `PATH=$HOME/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin`: the
   user's SPAM programs, then the system SPAM profile, then `/bin` (D-093; the user
-  entry is left out for a home that is not absolute or contains `:`).
+  entry is left out for a home that is not absolute or contains `:`). So a package
+  must not have another package's command in `bin/`, and none may have `passwd` there (D-243).
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. One documented parser in sloplibc (`slopconfig.h`, D-049) is used by
   slopinit's unit files, `/etc/slop/sloplog.conf` and slopnet's
@@ -749,7 +750,8 @@ release` there (D-242). Its first lines describe what the Makefile has to provid
 
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
-(D-241). Its first lines describe the arguments. Real releases are signed by an owner
+(D-241). It refuses a package that would hide a command of the system (D-243). Its first
+lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
 
 Targets, created as the stages need them:
@@ -810,12 +812,14 @@ Targets, created as the stages need them:
 | `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
+| `make base-commands-test` | Compare the list of base commands, which no other package may have in `bin/`, with `/bin` of the images (D-243, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components from the unpacked archive and require the same bytes (run by `make check`) | — |
 | `make run-test-sdk` | Boot `slopfetch` and `slophello` from the archive, and boots that must fail (D-240) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
 | `make component-ci-test` | Compare the shared workflows with `ci.yml` (D-242, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
+| `make run-test-stage6-packages` | Install, update and roll back the `slopuser` package on the root image; `passwd` must stay the set-user-ID `/bin/passwd` and work (D-243) | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
 | `make image` | Bootable disk image | 10 |

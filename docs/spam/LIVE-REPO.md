@@ -61,6 +61,11 @@ The server refuses a release that is not based on the channel's current metadata
 copy has to be fetched and signed again. Never reuse a published version number, including
 one that was withdrawn.
 
+A package must not have a command of the images' `/bin` in its `bin/`, unless the command is
+its own, and `passwd` is in `bin/` of no package (D-243). `scripts/release.py` refuses to
+write such a package. `spam package` does not check it, so look at a tree made in another way
+yourself.
+
 For a component with its own repository, step 2 starts from a directory that
 `scripts/release.py prepare` wrote (D-241): `tree/` for the package, `recipe/` for the
 recipe, and `SHA256SUMS`. Check it, then sign both with the same key:
