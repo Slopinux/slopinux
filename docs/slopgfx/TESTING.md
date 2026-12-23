@@ -26,6 +26,14 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   also covers `sloplibc`'s `mmap`/`munmap` (anonymous and file mappings, `EINVAL` and
   `EBADF` paths) and `ioctl_int` (`EBADF`, `ENOTTY` for a regular file) in all four
   libc builds.
+- `make slopgfx-program-test` (part of `make check`) — `tests/slopgfx/program.py` runs the
+  `slopgfx` program itself, without a display (slopgfx-001): what it refuses, and Counter,
+  Palette, Bars, Text Fields and SlopPad as clients of a small stand-in for the desktop. Every
+  frame must have the pixels of the UBSan build's, the events must change it, and Counter and
+  Text Fields must report the right value and text. A limit of three open files keeps it away
+  from a display that the host has. The recipe's program, built by `slopcc`, runs the same
+  suite in `make split-test-slopgfx`.
+- `make slopgfx-test-quick` — `slopgfx-test-run` without `login.py`, which takes 20 s.
 - `tests/slopgfx/lifecycle.c` runs 128 deterministic display sessions over
   socket pairs in both host builds. Each seed varies focus, resizes and input,
   ending with close, EOF, a stale serial or invalid commit arguments. It checks
@@ -219,3 +227,34 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   shell; it powers off from `tty1`. Without `tty = tty1` in the unit (the old
   `/dev/tty0` behaviour) three of its checks fail. 8 checks, 44.18 s under KVM against
   the 180 s deadline on 2026-12-10 (D-124).
+- `tests/slopgfx/boot.sl`, as root in a booted Slopinux in QEMU (D-240) — the SDK's test image has no
+  graphics driver, so **nothing is drawn there**. It checks that every command, the desktop and the
+  login say what is missing and fail, that the text console keeps its mode, and that `slopui`
+  is refused outside a desktop. `make run-tests` runs it in slopgfx's own repository, and
+  `make run-test-sdk` in `Slopinux/slopinux` does the same.
+
+## In slopgfx's own repository
+
+`make check` runs `slopgfx-test-run`, `slopgfx-test-ubsan-run`, `slopgfx-program-test`, GCC's
+analyzer for every C source, a second build of `slopgfx` and `slopgfx-ubsan`, and the check that
+`slopgfx-ubsan` has traps and links the UBSan library. `make run-tests` boots `boot.sl`. The
+optional `gfx-wayland-test` and `gfx-x11-test` are there too. No test there shows slopgfx on a
+screen: that is `run-test-gfx`.
+
+## Suites that stay in Slopinux/slopinux
+
+They boot whole images with other components. After the move they run with the pinned `slopgfx`
+package.
+
+| Suite | Needs |
+|---|---|
+| `run-test-gfx` | the graphics image: `slopinit`, `sloplog`, `slopbox`, `slopsh`, `slopuser`, the kernel's graphics and input modules |
+| `run-test-live`, `run-test-locked-media` | Slopinux Live |
+| `run-test-vga`, `run-test-vga-shell`, `vga-login-initramfs-test`, `console-image-test` | the images with a text console on `tty1`, which do not contain `slopgfx` |
+| `slopgfx-test-slopcc`, `slopgfx-test-ubsan-slopcc`, the `slopcc` builds and comparisons | `slopcc`; phase 3C of [DECENTRALIZATION.md](../DECENTRALIZATION.md) decides where they run. They also read `tests/slopgfx/login.py` |
+
+`scripts/tests/gfx-test.py` reads no file of `slopgfx`. It has its own copy of what it expects:
+window positions and sizes, colours, glyphs and messages. The pictures and scripts that it uses
+are in `config/slop/gfx/`, which stays there too. So a release that changes how something looks or
+what it says needs a change of `gfx-test.py` in the pull request that raises the pinned version,
+and `run-test-gfx` first tests a new slopgfx on a screen there.

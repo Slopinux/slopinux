@@ -340,7 +340,7 @@ the file of the component it tests.
   and modes, contain the files and modes the test lists and the ordinary build's `spam`, and
   nowhere name this repository's path. `repro-check` compares the archives of its two builds.
 - `make split-test` (part of `check`) — writes the own repository of each component that has a
-  `repository/split.toml`, now `slopfetch`, `slopbox` and `sloptls`, with `scripts/split-component.py`
+  `repository/split.toml` with `scripts/split-component.py`
   from the files as they are, committed or not, and works in it (D-246, D-249).
   `make split-test-NAME` does it for one. The history must have the commits, authors, dates,
   messages and files it has here, and writing it again must give the same commit IDs. In the
@@ -353,8 +353,8 @@ the file of the component it tests.
   made-up history with merges and renames, and what must fail: each path left out of the
   list, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
-  there only the made-up history has more than one. `slopfetch` takes about 4 s, `slopbox` 5 s
-  and `sloptls` 11 s, side by side with `make -j`. The whole `make check` of a new repository, with the static
+  there only the made-up history has more than one. A component takes about 4 s
+  to 12 s, side by side with `make -j`. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each

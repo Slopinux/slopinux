@@ -272,8 +272,8 @@ at a console login before starting a graphical session.
 Enter moves from user to password, then submits. Tab switches fields
 and clears the password. Backspace removes one character. Use the US
 keyboard layout (printable ASCII, 27 username and 128 password bytes).
-The password is checked by `/bin/login-verify`, a program of `slopuser`
-(D-239); without a valid answer from it, login fails.
+The password is checked by [another program](#the-password-check); without a
+valid answer from it, login fails.
 An invalid login shows a generic error, delays and exits. Run the command
 again to retry. Esc cancels with status 0. Queued mouse and keyboard
 input is discarded before the desktop opens. The greeter accepts no
@@ -553,6 +553,30 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
   graphics mode until a VT switch or `KD_TEXT`; SIGINT/SIGTERM restore `KD_TEXT` first.
 - PNG ignores colour profiles and rejects streams with more than 65,536 DEFLATE blocks.
 
+### The password check
+
+slopgfx never reads `/etc/shadow` and does not decide who may log in. As root it starts
+`/bin/login-verify`, a program of the package `slopuser`, and uses its answer (D-239).
+[slopuser's reference](../slopuser/README.md#login-verify) defines this interface. What slopgfx
+(`login.c`) relies on:
+
+- **Start:** exactly this path, no arguments, an empty environment. Descriptor 0 is the
+  request, 1 the answer, 2 slopgfx's own; all others are closed.
+- **Request:** the name, a zero byte, the password, a zero byte, end of file. The greeter
+  accepts at most 27 and 128 bytes.
+- **Answer:** exactly eight bytes, user ID and group ID as 32-bit little-endian numbers, then
+  end of file. Both are zero for a refusal.
+- **Exit status:** 0 with an accepted login, 1 with a refusal, after the program's own delay.
+- **Time:** 120 seconds for all of it.
+
+Anything else ends in "login failed": a missing program, another status, a byte too few or too
+many. `tests/slopgfx/login.py` checks this with stand-in programs, and `make run-test-gfx` in
+`Slopinux/slopinux` with the real one.
+
+Do not change this side alone: an older or newer `login-verify` would then refuse every
+login. The interface belongs to `Slopinux/slopinux`, and
+[its rules for a change](../slopuser/README.md#changing-the-interface) apply here too.
+
 ## Tests
 
 - `make slopgfx-test-run slopgfx-test-ubsan-run` — host tests for colour parsing/packing, fills, rectangles,
@@ -570,6 +594,8 @@ instead of overflowing; drawing clips every glyph pixel through `gfx_fill_rect`.
 - `make slopgfx-test-run` and `make slopgfx-test-ubsan-run` also run
   `scripts/tests/gfx-png.py` against the corresponding audited binary.
   Python zlib supplies test streams and checksums on the host only.
+- `make slopgfx-program-test` — the program itself without a display: refused arguments, missing
+  devices and five applications, whose pixels must equal those of the UBSan build.
 - `make run-test-gfx` — QEMU integration: bochs-drm, `/dev/fb0`, `slopgfx info`, a red
   1280x800 screenshot, the centred and fitted PPM fixture's colour boundaries,
   the BMP fixture's three opacity levels over blue, a centred

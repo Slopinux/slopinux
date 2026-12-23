@@ -36,5 +36,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ## Next tasks
 
-1. Settings (owner sequence; D-123 to D-128 and D-173 to D-218 cover what exists).
+1. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-249).
+   The files are ready; the first release there is 0.1.0.
+2. Settings (owner sequence; D-123 to D-128 and D-173 to D-218 cover what exists).
    A killed `slopgfx` process can leave the VT in graphics mode.
