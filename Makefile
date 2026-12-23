@@ -115,7 +115,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
-    run-test-stage6-packages base-commands-test sdk sdk-archive \
+    run-test-stage6-packages packages base-commands-test sdk sdk-archive \
     sdk-test run-test-sdk component-ci-test release-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
@@ -261,16 +261,27 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    scripts/make-stage6-root-image.sh $(BIN) $(STAGE6_CONFIG) \
 	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
 
+# The packages of the base system, ready to be signed (D-245).
+BASE_PACKAGES := $(BUILD)/packages
+BASE_PACKAGES_AUDITS := $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) \
+    $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) $(LOGIN_VERIFY_AUDIT) \
+    $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) $(SLOPNET_AUDIT) $(SLOPFETCH_AUDIT) \
+    $(BUILD)/.audit-spam $(SLOPGFX_AUDIT)
+
+packages: $(BASE_PACKAGES_AUDITS) stage10-tools
+	@$(PYTHON) scripts/base_packages.py $(BIN) $(BASE_PACKAGES)
+
 # The same image from the same programs, packed, published, installed and taken from the
 # installed profile (D-237): byte for byte the normal one.
-stage6-packages-test: stage6-root-image $(LOGIN_VERIFY_AUDIT) $(BUILD)/.audit-spam \
-                      $(SLOPHELLO_AUDIT)
+stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) stage10-tools $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" CONFIG="$(STAGE6_CONFIG)" \
 	    OVERLAY="$(STAGE6_OVERLAY)" $(PYTHON) scripts/tests/stage6-packages-test.py
 
-# No package has a command of the images' /bin in its bin/, except its own (D-243).
-base-commands-test: stage6-root-image
-	@BUILD="$(BUILD)" TREE="$(STAGE6_ROOT_TREE)" $(PYTHON) scripts/tests/base-commands-test.py
+# No package has a command of the images' /bin in its bin/, except its own (D-243), and
+# every program of an image is in one package (D-245).
+base-commands-test: stage6-root-image packages
+	@BUILD="$(BUILD)" TREE="$(STAGE6_ROOT_TREE)" PACKAGES="$(BASE_PACKAGES)" \
+	    RUST_SYSROOT="$(RUST_SYSROOT)" $(PYTHON) scripts/tests/base-commands-test.py
 
 $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
                     $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
