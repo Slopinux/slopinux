@@ -567,6 +567,15 @@ CHECKS = [
 ]
 
 
+def audit_without_map(binary):
+    """For the report of an image (D-251): the number of checks that need no linker map, and
+    their findings. A program from a package has no map any more. This is not the audit,
+    which is all of CHECKS and which the build of every program has to pass."""
+    ctx = {"binary": Path(binary)}
+    checks = (check_headers, check_dynamic, check_symbols, check_strings)
+    return len(checks), [finding for check in checks for finding in check(ctx)]
+
+
 def main(argv):
     parser = argparse.ArgumentParser(
         description="Audit a Slopinux binary for external runtime dependencies.",

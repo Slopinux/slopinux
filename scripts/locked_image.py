@@ -6,7 +6,7 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   kernel, its modules, the loader and the tools as they are now. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
-  write the image to DIR. Any difference stops the build and leaves DIR as it was.
+  write the image and its report (D-251) to DIR. Any difference stops the build and leaves DIR as it was.
 
 IMAGE       stage6, disk, installer or live
 REPOSITORY  its directory or URL. NAME and HEX say which repository it must be, HEX being
@@ -16,7 +16,6 @@ INPUTS      --spam PROGRAM, --ca FILE for an https:// repository, and for all bu
 """
 import argparse
 from collections import Counter
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +28,7 @@ from typing import NamedTuple
 import zlib
 
 import base_packages
+from image_report import Profile, Report, digest
 import stage10
 
 ROOT = stage10.ROOT
@@ -98,11 +98,6 @@ def compare(lock, locked, found):
 # ---------------------------------------------------------------------------
 # The inputs. Files are copied first and the copies compared and used, so that a file
 # changed during the build cannot slip in.
-
-def digest(path):
-    with open(path, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
 
 def output(*command):
     """The standard output of a command, which must succeed."""
@@ -229,11 +224,14 @@ def build(options, stage):
     compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
 
     # `stage` has no bin directory, so a program can only come from the profile.
-    profile = stage / "state/profiles/default/current/tree"
+    profile = Profile(stage / "state/profiles/default/current/tree", versions)
     try:
         if image == "stage6":
-            stage10.prepare_tree(stage10.STAGE6, stage / "root", profile, installed=True)
-            stage10.ext4(stage / "root", stage / file, stage / "ext4-work")
+            tree, report = stage / "root", Report(stage, profile)
+            stage10.report_root(report, tree, stage10.prepare_tree(
+                stage10.STAGE6, tree, profile.tree, installed=True))
+            stage10.ext4(tree, stage / file, stage / "ext4-work")
+            report.write(stage / file, file)
         else:
             media = {"disk": [stage10.disk], "installer": [stage10.disk, stage10.iso],
                      "live": [stage10.live_iso]}[image]
@@ -243,7 +241,8 @@ def build(options, stage):
                 make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
     except (OSError, subprocess.CalledProcessError) as error:
         refuse(f"no image was built: {error}")
-    (stage / file).replace(options.out / file)
+    for name in (file, f"{file}.report"):
+        (stage / name).replace(options.out / name)
     print(f"locked_image: built {options.out / file} from {options.lock}")
 
 

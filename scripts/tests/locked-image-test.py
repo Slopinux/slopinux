@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Images built from a lock file (D-250): the bytes of the ordinary build, or no image.
+Their reports (D-251) must be what the images hold, and name the locked packages.
 
 locked-image-test.py [OVMF]
 
@@ -28,6 +29,7 @@ import subprocess
 import sys
 import time
 
+import image_contents
 from package_repository import Repository, run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,6 +54,28 @@ def check(ok, what):
 def digest(path):
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def check_report(file, normal, **versions):
+    """The report of an image built from its lock is right (D-251): it is that of the normal
+    image, but with the package and version of each program."""
+    wrong = image_contents.differences(out / file, out / f"{file}.report")
+    check(not wrong, "\n".join([f"the report of {file} is wrong:", *wrong]))
+    rows, _ = image_contents.read(out / f"{file}.report")
+    others, _ = image_contents.read(f"{normal}.report")
+    owners = {place: name for name, package in base_packages.PACKAGES.items()
+              for place in package["programs"]}
+    check(any(row["AUDIT"] != "-" for row in rows.values()), f"no program in {file}")
+    for path, row in rows.items():
+        if row["AUDIT"] != "-":
+            package = owners[row["SOURCE"]]
+            expected = package, versions.get(package.replace("-", "_"), "1.0.0")
+            check((row["PACKAGE"], row["VERSION"]) == expected and Path(row["SOURCE"]).name
+                  == Path(others[path]["SOURCE"]).name, f"{path} in {file}: {row}")
+            row |= {name: others[path][name] for name in ("PACKAGE", "VERSION", "SOURCE")}
+            check(row["PACKAGE"] == "-", f"{path} of a development image is from a package")
+    if not versions:
+        check(rows == others, f"the reports of {file} differ in more than the packages")
 
 
 def publish(*names):
@@ -123,6 +147,7 @@ def host():
     original = lock.read_text()
     locks.build("stage6")
     check(digest(image) == normal, "the image built from the lock is not the normal one")
+    check_report(image.name, os.environ["IMAGE"])
     locks.write("stage6")
     check(lock.read_text() == original, "a lock of the same inputs is not the same file")
 
@@ -158,6 +183,7 @@ def host():
           f"the new lock differs in {lines}")
     locks.build("stage6")
     check(digest(image) != normal, "the newly locked package is not in the image")
+    check_report(image.name, os.environ["IMAGE"], stage6_tests="2.0.0")
     lock.write_text(original)
     locks.build("stage6")
     check(digest(image) == normal, "the old lock no longer gives the old image")
@@ -273,6 +299,7 @@ def media():
     for file in ("slopinux.img", "slopinux.iso", "slopinux-live.iso"):
         check(digest(out / file) == digest(BUILD / file),
               f"{file} built from its lock is not the normal one")
+        check_report(file, BUILD / file)
     boot(out / "slopinux.img")
 
 

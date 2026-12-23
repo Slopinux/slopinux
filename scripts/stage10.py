@@ -2,6 +2,7 @@
 as output."""
 import errno
 import gzip
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,7 @@ from typing import NamedTuple
 
 import base_packages
 import mkcpio
+from image_report import Profile, Report, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
@@ -174,10 +176,18 @@ def ext4(tree, image, work, epoch="0"):
         "--tree", tree, image, work)
 
 
+def report_root(report, tree, placed):
+    """The entries of an ext4 image made from a tree."""
+    report.tree("root", tree, {file.path: file.source for file in placed})
+    report.add("root/dev/console", "device", 0o600, "5:1", source="scripts/make-disk-image.sh")
+    report.add("root/lost+found", "directory", 0o700, source="mke2fs")
+
+
 def stage6(args):
     """BIN IMAGE TREE, or --installed SPAM STATE IMAGE TREE: the Stage 6 image from the
     programs in BIN, or from the default profile of the SPAM state directory STATE and
-    nowhere else (D-237). The previous image stays as it is until the tree is complete."""
+    nowhere else (D-237). The previous image stays as it is until the tree is complete.
+    The report of the image is IMAGE.report (D-251)."""
     installed = args[:1] == ["--installed"]
     if len(args) != (5 if installed else 3):
         sys.exit("usage: stage10.py stage6 BIN IMAGE TREE\n"
@@ -186,38 +196,57 @@ def stage6(args):
     for path in (image, tree):
         if (ROOT / "build").resolve() not in path.parents:
             sys.exit(f"stage10: the image and its tree must be under {ROOT / 'build'}: {path}")
-    binaries = Path(args[2], "profiles/default/current/tree") if installed else Path(args[0])
+    binaries, profile = Path(args[0]).absolute(), None
+    if installed:
+        binaries = Path(args[2], "profiles/default/current/tree")
+        packages = subprocess.run([args[1], "list", "--json", "--root", args[2]],
+                                  stdout=subprocess.PIPE, check=True).stdout
+        profile = Profile(binaries, {package["name"]: package["version"]
+                                     for package in json.loads(packages) if package["default"]})
     try:
-        prepare_tree(STAGE6, tree, binaries, installed=installed)
+        placed = prepare_tree(STAGE6, tree, binaries, installed=installed)
     except FileNotFoundError as error:
         sys.exit(f"stage10: {error.strerror}: {error.filename}")
     # After the copies, so that a program changed before it was copied is noticed.
     if installed and subprocess.run([args[1], "check", "--root", args[2]]).returncode:
         sys.exit(f"stage10: the packages installed in {args[2]} are not intact; "
                  "no image was built")
+    report = Report(binaries.parent, profile)
+    report_root(report, tree, placed)
     work = Path(f"{tree}.image-work")
     ext4(tree, image, work, os.environ.get("SOURCE_DATE_EPOCH") or "0")
     shutil.rmtree(work)
+    report.write(image, image.name)
 
 
 # The media. Each takes its inputs from `build` and writes its image there. The programs are
-# in build/bin, or in `profile`, the tree of an installed SPAM profile (D-250), and then
-# nowhere else.
+# in build/bin, or in `profile`, an installed SPAM profile (D-250), and then nowhere else.
+# Its report is written beside it (D-251).
 
 def system_tree(work, build, profile=None, *, live=False):
     tree = work / "root"
-    prepare_tree(LIVE if live else DISK, tree, profile or build / "bin",
-                 installed=profile is not None, modules=build / "kmods-gpu")
-    return tree
+    placed = prepare_tree(LIVE if live else DISK, tree, profile.tree if profile else build / "bin",
+                          installed=profile is not None, modules=build / "kmods-gpu")
+    return tree, placed
 
 
-def rootfs(work, build, profile=None):
+def rootfs(work, build, report):
+    tree, placed = system_tree(work, build, report.profile)
+    report_root(report, tree, placed)
     image = work / "root.ext4"
-    ext4(system_tree(work, build, profile), image, work / "ext4-work")
+    ext4(tree, image, work / "ext4-work")
     return image
 
 
-def esp(work, kernel, loader, initrd=None, *, live=False):
+def finish(image, build, report):
+    """Move the finished image and its report into build, the image first: a report that does
+    not belong to its image shows that by the SHA-256 at its top."""
+    report.write(image, image.name)
+    for name in (image.name, f"{image.name}.report"):
+        image.with_name(name).replace(build / name)
+
+
+def esp(work, kernel, loader, report, initrd=None, *, live=False):
     files = work / "fat"
     (files / "EFI/BOOT").mkdir(parents=True)
     shutil.copyfile(loader, files / "EFI/BOOT/BOOTX64.EFI")
@@ -231,6 +260,8 @@ def esp(work, kernel, loader, initrd=None, *, live=False):
     if not initrd:
         entry += " root=/dev/vda2 rw rootfstype=ext4 rootwait init=/init"
     (files / "slopboot.conf").write_text(entry + "\n", encoding="ascii")
+    report.tree("esp", files, {"EFI/BOOT/BOOTX64.EFI": "SlopBoot", "vmlinuz": "the kernel",
+                               "initrd.gz": "initrd/"}, modes=False)
     for path in files.rglob("*"):
         os.utime(path, (FAT_EPOCH, FAT_EPOCH))
     fat = work / "esp.img"
@@ -251,8 +282,9 @@ def mbr():
 
 
 def disk(work, build, kernel, loader, profile=None):
-    fat = esp(work, kernel, loader)
-    root = rootfs(work, build, profile)
+    report = Report(build, profile)
+    fat = esp(work, kernel, loader, report)
+    root = rootfs(work, build, report)
     image = work / "slopinux.img"
     with image.open("xb") as out:
         out.write(mbr())
@@ -260,22 +292,31 @@ def disk(work, build, kernel, loader, profile=None):
         for path in (fat, root):
             with path.open("rb") as src:
                 shutil.copyfileobj(src, out, MIB)
-    image.replace(build / image.name)
+    finish(image, build, report)
 
 
-def write_iso(image, tree, label, *boot):
+def write_iso(image, tree, label, report, *boot):
     """The same bytes at any time and for any builder: fixed dates and owner."""
     run("xorriso", "-as", "mkisofs", "-V", label, *boot,
         "--modification-date=2000010100000000", "--set_all_file_dates", "2000010100000000",
         "-uid", "0", "-gid", "0", "-o", image, tree)
+    catalog = image.with_name("boot.catalog")  # which xorriso adds
+    run("xorriso", "-osirrox", "on", "-indev", image, "-extract", "/boot.catalog", catalog)
+    report.add("iso/boot.catalog", "file", 0o644, digest(catalog), source="xorriso")
 
 
 def iso(work, build, kernel, loader, profile=None):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
     (tree / "dev").chmod(0o755)
-    installer = program("stage10-install", profile or build / "bin", profile is not None)
+    installer = program("stage10-install", profile.tree if profile else build / "bin",
+                        profile is not None)
     copy_file(installer, tree / "init", 0o755)
+    report = Report(build, profile)
+    report.tree("initrd", tree, {"init": installer})
+    report.add("initrd/dev/console", "device", 0o600, "5:1")
+    report.add("initrd/disk.img", "file", 0o400, digest(build / "slopinux.img"),
+               source="slopinux.img, which has its own report")
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
@@ -287,30 +328,36 @@ def iso(work, build, kernel, loader, profile=None):
         shutil.copyfileobj(src, out, MIB)
     cd = work / "cd"
     cd.mkdir()
-    esp(work, kernel, loader, initrd).rename(cd / "esp.img")
+    esp(work, kernel, loader, report, initrd).rename(cd / "esp.img")
+    report.tree("iso", cd, {"esp.img": "esp/"})
     image = work / "slopinux.iso"
-    write_iso(image, cd, "SLOPINUX", "-e", "esp.img", "-no-emul-boot")
-    image.replace(build / image.name)
+    write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
+    finish(image, build, report)
 
 
 def live_iso(work, build, kernel, loader, profile=None):
-    tree = system_tree(work, build, profile, live=True)
+    tree, placed = system_tree(work, build, profile, live=True)
+    report = Report(build, profile)
+    report.tree("initrd", tree, {file.path: file.source for file in placed})
+    report.add("initrd/dev/console", "device", 0o600, "5:1")
     archive = work / "live.cpio"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.write_archive(entries, str(archive), 0)
     initrd = work / "live.gz"
     with archive.open("rb") as src, gzip.GzipFile(str(initrd), "wb", mtime=0) as out:
         shutil.copyfileobj(src, out, MIB)
-    fat = esp(work, kernel, loader, initrd, live=True)
+    fat = esp(work, kernel, loader, report, initrd, live=True)
     cd = work / "cd"
     cd.mkdir()
     fat.rename(cd / "esp.img")
-    copy_file(ROOT / "config/slop/live/motd", cd / "README.TXT", 0o644)
+    readme = ROOT / "config/slop/live/motd"
+    copy_file(readme, cd / "README.TXT", 0o644)
+    report.tree("iso", cd, {"esp.img": "esp/", "README.TXT": readme})
     image = work / "slopinux-live.iso"
     # One ESP, addressed by the optical boot catalog and by GPT on USB.
-    write_iso(image, cd, "SLOPLIVE", "-efi-boot-part", "--efi-boot-image", "-e", "esp.img",
-              "-no-emul-boot")
-    image.replace(build / image.name)
+    write_iso(image, cd, "SLOPLIVE", report, "-efi-boot-part", "--efi-boot-image", "-e",
+              "esp.img", "-no-emul-boot")
+    finish(image, build, report)
 
 
 if __name__ == "__main__":

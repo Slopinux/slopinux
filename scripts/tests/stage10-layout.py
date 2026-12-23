@@ -39,7 +39,7 @@ class Layout(unittest.TestCase):
                 path.write_bytes((stage10.ROOT / "config/slop" / name).read_bytes())
                 path.chmod(0o600)
             with patch.object(stage10, "ROOT", work):
-                tree = stage10.system_tree(work, work, live=True)
+                tree, _ = stage10.system_tree(work, work, live=True)
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
@@ -81,7 +81,7 @@ class Layout(unittest.TestCase):
                         path.touch()
                     os.umask(builder)
                     with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"):
-                        stage10.rootfs(work, work)
+                        stage10.rootfs(work, work, stage10.Report(work))
                 finally:
                     os.umask(previous)
                 tree = work / "root"

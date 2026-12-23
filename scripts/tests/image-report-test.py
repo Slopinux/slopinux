@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""The report of an image says what is in it (D-251), shown with the Stage 6 image.
+
+The report must be exactly what debugfs finds in the image. A copy of the image in which
+files are changed, added and removed must differ from the report in exactly these paths, so
+that the comparison is known to notice them. A program that fails the ELF audit must stop
+the build and leave the previous image and report alone. The reports of the other images are
+compared by locked-image-test.py.
+
+Environment: BUILD, IMAGE.
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import image_contents
+sys.path.insert(0, str(image_contents.ROOT / "scripts"))
+import stage10
+
+BUILD, IMAGE = (Path(os.environ[name]).resolve() for name in ("BUILD", "IMAGE"))
+REPORT = Path(f"{IMAGE}.report")
+scratch = BUILD / "test/image-report"
+
+
+def check(ok, what):
+    if not ok:
+        sys.exit(f"image-report-test: FAIL: {what}")
+
+
+def build(binaries, fails=False):
+    result = subprocess.run([sys.executable, "scripts/stage10.py", "stage6", binaries,
+                             scratch / IMAGE.name, scratch / "tree"],
+                            cwd=image_contents.ROOT, capture_output=True, text=True)
+    check((result.returncode != 0) == fails, f"exit {result.returncode}: {result.stderr}")
+    return result.stderr
+
+
+def main():
+    wrong = image_contents.differences(IMAGE, REPORT)
+    check(not wrong, "\n".join(["the report is wrong:", *wrong]))
+    rows, _ = image_contents.read(REPORT)
+    programs = {"root/init", *(f"root/bin/{name}" for name in stage10.STAGE6.programs.split())}
+    check({path for path, row in rows.items() if row["AUDIT"] == "4/7"} == programs,
+          "not exactly the programs have an audit result")
+
+    # A changed, an additional and a missing file, and so on, are all noticed.
+    changed = scratch / "changed.img"
+    shutil.copyfile(IMAGE, changed)
+    (scratch / "new").write_text("new\n")
+    changes = {
+        "etc/slop/sloplog.conf": f"rm /etc/slop/sloplog.conf\nwrite {scratch}/new etc/slop/x\n"
+                                 "ln etc/slop/x etc/slop/sloplog.conf\nunlink etc/slop/x",
+        "etc/added": f"write {scratch}/new etc/added",
+        "bin/slopctl": "rm /bin/slopctl",
+        "bin/passwd": "sif /bin/passwd mode 0100755",
+        "bin/ls": "rm /bin/ls\nsymlink /bin/ls slopsh",
+        "etc/directory": "mkdir /etc/directory",
+        "home/alice/userdemo.fifo": "rm /home/alice/userdemo.fifo"}
+    script = scratch / "changes"
+    script.write_text("\n".join(changes.values()) + "\n")
+    subprocess.run(["debugfs", "-w", "-f", script, changed], check=True, capture_output=True)
+    wrong = image_contents.differences(changed, REPORT)
+    check([line.split(":")[0] for line in wrong]
+          == ["the image's SHA-256", *sorted(f"root/{path}" for path in changes)],
+          "\n".join(["the changes of the image are not what was found:", *wrong]))
+
+    # The same inputs give the same report; a program of the host stops the build.
+    binaries = scratch / "bin"
+    shutil.copytree(BUILD / "bin", binaries, ignore=shutil.ignore_patterns("*.map"))
+    build(binaries)
+    report = scratch / REPORT.name
+    check(report.read_bytes() == REPORT.read_bytes(), "the same image has another report")
+    before = [path.stat() for path in (scratch / IMAGE.name, report)]
+    shutil.copy(shutil.which("env"), binaries / "slopsh")
+    error = build(binaries, fails=True)
+    for code in ("bin/slopsh does not pass the ELF audit", "E_INTERP", "E_DYNAMIC_SECTION",
+                 "E_UNDEFINED", "E_FOREIGN_STRING"):
+        check(code in error, f"the error does not say {code}:\n{error}")
+    check(before == [path.stat() for path in (scratch / IMAGE.name, report)],
+          "the previous image or report changed")
+    print(f"image-report-test: PASS ({len(rows)} entries)")
+
+
+shutil.rmtree(scratch, ignore_errors=True)
+scratch.mkdir(parents=True)
+os.umask(0o022)
+main()
+shutil.rmtree(scratch)
