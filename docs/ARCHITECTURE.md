@@ -824,6 +824,8 @@ Targets, created as the stages need them:
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
+| `make live-iso` | Bootable ISO that runs in RAM | 10 |
+| `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244) | 10 |
 | `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked

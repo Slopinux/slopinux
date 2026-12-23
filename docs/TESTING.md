@@ -727,7 +727,7 @@ job reports each offending commit by ID and reason. See AGENTS.md §6 for accept
 The regression suite builds disposable Git histories under `BUILD` and also
 runs in `make check`. The job does not edit history or verify signatures.
 
-`.github/workflows/ci.yml` (D-085, D-087, D-149) runs eight parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149) runs nine parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
@@ -743,13 +743,15 @@ A manual TCG run keeps
 | `make check-rest` | `make -j all`, then `make check-rest`: every suite of `make check` that the next job does not run | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-rest-reports` |
 | `make check-slopcc-opt` | `make -j all`, then `make check-slopcc-opt`: the slopcc suites that run without and with `-O1` | ordinary user `slop` (with `slopextra`) | `check-slopcc-opt-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
+| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10` and `run-test-live` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check-rest (root)`, `make check-slopcc-opt (root)` | the same two halves of `make check` | root, Docker's default capabilities | `check-rest-root-reports`, `check-slopcc-opt-root-reports` |
 
 The two halves together are `make check` (D-236): `make check-parts-test` fails if a suite
-is in neither or in both, or if a half has no job for one of the users. A pull request that
-changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`, at the top of the
-repository or a component's `README.md`) skips all eight jobs. The attribution job decides
+is in neither or in both, or if a half has no job for one of the users. It also fails if
+`make run-tests-media` leaves out one of its two suites, has no job, or may run without KVM.
+A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
+at the top of the repository or a component's `README.md`) skips all nine jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
 A push to `main` always runs everything.
 
@@ -760,12 +762,13 @@ expect the kernel to refuse a network or module change are never tried as root,
 `scripts/tests/hostcaps.py`). It is safe only because the container is thrown away:
 do not run `make check` as root on a developer host (AGENTS.md §7). `make run-tests`
 is not repeated as root because the QEMU suites already run as root inside the guest.
-In `make run-tests`, a boot fails instead of falling back to TCG when KVM does not
-start, and each suite keeps its own deadline (D-081); `grep qemu-timing:` over the job
+In `make run-tests` and `make run-tests-media`, a boot fails instead of falling back to
+TCG when KVM does not start, and each suite keeps its own deadline (D-081); `grep qemu-timing:` over the job
 log lists the accelerator and every margin. A manual run can choose TCG instead, which
 is how x86_64 TCG times are measured for the deadline rule (sets D and F above came
 from such runs): `gh workflow run ci.yml --ref BRANCH -f qemu_accel=tcg` (pushes and
-pull requests always use KVM; the input changes only the `make run-tests` job).
+pull requests always use KVM; the input changes only `make run-tests` and
+`make run-tests-media`).
 Each job first copies the repository to a directory below its test user's home,
 `/home/slop/slopinux` or `/root/slopinux`, owned by that user (D-088), and builds and
 tests there, so SPAM's state and signing keys have trusted directory ancestors (the

@@ -262,8 +262,42 @@ one and mark the old one `Superseded by D-NNN`.
 | D-241 | One release generator for every component | project (this file) |
 | D-242 | Shared CI for components in their own repositories | project (this file) |
 | D-243 | A package must not hide a system command (amends D-237) | project (this file) |
+| D-244 | CI boots the disk, the installer and Live through UEFI (amends D-085) | project (this file) |
 
 ---
+
+## D-244 — CI boots the disk, the installer and Live through UEFI (amends D-085)
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 2 item 1); the details are proposed for
+  review. The job runs on GitHub for the first time with its pull request.
+- **Problem:** the next steps change how the disk, the installer and Live are built. CI
+  checked the layout of the disk but booted none of the three, so only an agent who ran
+  `run-test-stage10` and `run-test-live` by hand would have noticed a medium that does not
+  boot.
+- **Choice:**
+  1. One more CI job, `make run-tests-media`, runs both suites side by side. The target is
+     not part of `make run-tests`, so a developer without the media tools can still run that.
+  2. The job is one more entry of the existing job list, so it has the same container,
+     package snapshot, ordinary user, KVM rule, artifact and documentation-only rule as the
+     others. Its entry names what only this job needs: the packages `clang`, `lld`,
+     `dosfstools`, `mtools`, `libisoburn` and `edk2-ovmf`, and the Git submodule `slopboot`.
+  3. It builds `iso` and `live-iso` instead of everything. On four processors of the
+     developer host the build took 33 s and the suites 3.5 minutes.
+  4. Both suites write the console of every boot, and Live its screenshots, to `build/logs/`,
+     which CI keeps for 14 days.
+  5. Live's limit for one boot is 240 s instead of 180 s, which is D-081's rule for the
+     slowest boot measured without KVM.
+  6. `check-parts-test` fails if the job or one of its suites disappears, or if the job may
+     run without KVM.
+- **Alternatives:** putting the suites into the `make run-tests` job needs no ninth machine,
+  but then that job installs a second compiler and gets longer.
+  A separate workflow file would repeat the container and all setup steps. Running it only
+  when a file of the images changed would miss a fault in a program or in the kernel
+  package.
+- **Limits:** the firmware is QEMU's OVMF, not a real machine. The suites have not run on
+  GitHub's slower machines without KVM; a manual run with `tcg` measures that. A change in
+  SlopBoot reaches CI only when the pinned commit here changes.
 
 ## D-243 — A package must not hide a system command (amends D-237)
 

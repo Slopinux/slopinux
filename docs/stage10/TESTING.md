@@ -13,6 +13,11 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   automatic start and USB keyboard selection of verbose mode against
   `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
   installer and installed-disk boot.
+- `make run-tests-media` runs `run-test-stage10` and `run-test-live`, which can run side
+  by side. It is a CI job of its own and not part of `run-tests`, which must not need the
+  media tools (D-244). Both suites write the serial output of every boot to
+  `build/logs/stage10-*.log` and `build/logs/live-*.log`, and `run-test-live` its
+  screenshots to `build/logs/live-*.ppm`; CI keeps them.
 - `make run-test-live` boots the Live ISO six times through OVMF. Optical
   boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
   and PS/2 disabled covers `T`, `V` and `G` with and without a USB mouse.
@@ -28,7 +33,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   every `/dev/` source. After poweroff, SHA-256 must match the pre-boot
   value for the ext4 sentinel and, on USB, the entire writable stick.
   This snapshot cannot detect earlier transient read-only mounts.
-  Default `TIMEOUT`: 180 s.
+  Default `TIMEOUT` of each boot: 240 s, by D-081's rule from the slowest TCG boot,
+  55.2 s on the developer host (2026-12-23; 29 to 49 s with KVM).
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
   binaries and checks the partition table, staged file modes under different
   source and builder umasks, and slopbox links against the Stage 6 list.
@@ -41,4 +47,5 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   prompt to guest poweroff, excluding the initial blank scan. At least 321 MiB
   must reach virtio. Three disk-only boots check resuming provisioning after
   mismatched passwords, both logins and a persistent marker. `TIMEOUT`
-  bounds each boot (default 180 s).
+  bounds each boot (default 180 s; the slowest TCG boot took 12.3 s on the developer
+  host, 2026-12-23).

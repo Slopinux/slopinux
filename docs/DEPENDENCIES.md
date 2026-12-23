@@ -91,11 +91,11 @@ The host compiler below is a separate build dependency.
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080), Stage 10 Live test sentinel, the second disk of `run-test-stage6-packages` (D-243) | yes, from Stage 6 | yes 2026-12-05 |
 | `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076); `stage6-packages-test` reads a program back from an image (D-237) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
-| `mkfs.fat` (dosfstools), `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | installed |
+| `mkfs.fat` (dosfstools), `mcopy` (mtools) | 4.2, 4.0.50 | Stage 10 FAT32 ESP | yes, optional media targets | yes 2026-12-23 |
 | [SlopBoot](https://github.com/Slopinux/slopboot) | Git submodule `slopboot`, c634b51 | Original x86-64 EFI bootloader for `image`, `iso` and `live-iso` (D-230, D-231); Live uses the same kernel modules as `gfx-initramfs` | yes, optional media targets | KVM/OVMF 2026-12-21 |
-| Clang and `lld-link` | LLVM 23.1.7 | Build SlopBoot as freestanding x86-64 PE32+ with no imports, Windows target ABI, no SDK | yes, optional media targets | yes 2026-12-21 |
-| `xorriso` (libisoburn) | 1.5.8.2 | El Torito ISO | yes, `iso` | installed |
-| `OVMF.4m.fd` (edk2-ovmf) | 202611 | QEMU x86-64 UEFI firmware (`OVMF` override) | yes, `run-test-stage10` | installed |
+| Clang and `lld-link` (Arch packages `clang` and `lld`) | LLVM 23.1.7; 23.1.5 gives the same loader | Build SlopBoot as freestanding x86-64 PE32+ with no imports, Windows target ABI, no SDK | yes, optional media targets | yes 2026-12-23 |
+| `xorriso` (libisoburn) | 1.5.8.2 | El Torito ISO | yes, `iso` and `live-iso` | yes 2026-12-23 |
+| `OVMF.4m.fd` (edk2-ovmf) | 202611 | QEMU x86-64 UEFI firmware (`OVMF` override) | yes, `run-tests-media` | yes 2026-12-23 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions; `scripts/check-no-test-hooks.sh` on the slopcc build's `slopuser`, `login` and `passwd`, run outside that build's restricted `PATH` (Stage 8 #14j, D-149) | yes | yes 2026-12-01 |
@@ -106,7 +106,7 @@ The host compiler below is a separate build dependency.
 | `qemu-x86_64` (QEMU user mode, Arch package `qemu-user`) and its TCG plugin interface | 11.1.4 | Counts the user-space instructions a program executes (Stage 8 #14l, D-151): `scripts/count-insns.sh` runs a command under `qemu-x86_64 -plugin build/tools/qemu-insn-count.so`, the plugin being original Slopinux code (`scripts/qemu-insn-count.c`, a build-time tool compiled by GCC with `-shared -nostdlib`, never in an image); used by `make qemu-insn-count-test` and `make slopcc-opt-gain` (part of `make check`; criterion 12.6). `make qemu-insn-count-check` also compiles the plugin against QEMU's own `qemu-plugin.h` (package `qemu-common`, which includes glib's headers: `glib2`, both installed with qemu-system-x86) to check its declarations. CI installs `qemu-user`; the dev container image `slopinux-dev:qemu-user` has it | yes, from Stage 8 #14l | yes 2026-12-13 (dev container `slopinux-dev:qemu-user`: counts deterministic over repeated runs and fresh containers, docs/slopcc/README.md §18) |
 | rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-099). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-099) |
 
-Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
+Clang builds SlopBoot only; everything else is built with GCC (D-009).
 
 ### Stage 9 build host: Docker on an arm64 Mac (D-070)
 
@@ -127,7 +127,7 @@ not on `main`.
 |---|---|---|---|
 | GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in, and `make run-tests` requires QEMU to use it (`QEMU_ACCEL=kvm`, D-081) | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
 | `archlinux` container image | `base-20261129.0.632636` (Docker Hub) | Base of the CI build host | yes 2026-12-05 |
-| Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3 | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
+| Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3. The job `make run-tests-media` alone adds `clang`, `lld`, `dosfstools`, `mtools`, `libisoburn` and `edk2-ovmf` (D-244); its log prints their versions | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
 | `gh` | the runner image's | `sdk-release.yml` publishes the SDK archive that CI tested (D-242) | no: it runs with the first `sdk-N` tag |

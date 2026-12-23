@@ -76,6 +76,9 @@ would hide a command of another; `make run-test-stage6-packages` is the QEMU tes
 4. Each build writes a report outside the image: path, package, version, SHA-256, mode,
    audit result.
 
+Item 1 is done: the CI job `make run-tests-media` boots the disk, the installer and Live
+(D-244).
+
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
 
