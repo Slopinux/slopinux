@@ -53,8 +53,8 @@ $(eval $(call RUST_PROGRAM,sloptls-loopback,tests/sloptls/sloptls-loopback.rs,$(
 # test-only RSA entry, rsa-test-entry.o, D-110, for the trace's 1,024-bit key) and every
 # test of the client against the scripted server; also over the UBSan-trap builds of
 # slopcrypto and sloplibc (crate sloptls_trace, like sloptls-test-ubsan).
-$(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o))
-$(eval $(call RUST_PROGRAM,sloptls-trace-ubsan,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_UBSAN_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_trace))
+$(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY)))
+$(eval $(call RUST_PROGRAM,sloptls-trace-ubsan,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_trace))
 
 # D-117: every item compiled only with --cfg sloptls_test_hooks must be absent from the
 # production rlib: a use of each (listed from the source) must fail to compile against

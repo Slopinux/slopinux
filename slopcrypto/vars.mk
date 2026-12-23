@@ -13,6 +13,8 @@ SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o
                    $(OBJ)/slopcrypto/src/ecp.o $(OBJ)/slopcrypto/src/p256.o \
                    $(OBJ)/slopcrypto/src/ecdsa.o $(OBJ)/slopcrypto/src/rsa.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
+# rsa.c with the test-only entry (D-110), which sloptls-trace links too.
+SLOPCRYPTO_RSA_TEST_ENTRY := $(OBJ)/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
 SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-ed25519.o \
@@ -27,7 +29,7 @@ SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
-                       $(OBJ)/tests/slopcrypto/rsa-test-entry.o
+                       $(SLOPCRYPTO_RSA_TEST_ENTRY)
 SLOPCRYPTO_TEST_AUDIT := $(BUILD)/.audit-slopcrypto-test
 SLOPCRYPTO_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCRYPTO_OBJS))
 SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
