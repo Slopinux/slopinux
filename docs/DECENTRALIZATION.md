@@ -393,7 +393,9 @@ release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`
 `start.o`, `libsloplibc.a`, the UBSan build and the Rust crate from it. The SDK in its repository
 has an older `sloplibc`, which nothing there uses. Any component can be tried with a candidate
 before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Step 9 has to
-wait for [the list below](#what-still-ties-sloplibc).
+wait for [the list below](#what-still-ties-sloplibc). The release also has the SPAM
+package with the headers, `start.o` and `libsloplibc.a`, without a recipe; [D-261](DECISIONS.md) has
+the order in which it and `slopcc` are published.
 
 `spam` moves directly after `sloptls`, because until step 9 a change of the library would have
 to be made in two places. What differs:

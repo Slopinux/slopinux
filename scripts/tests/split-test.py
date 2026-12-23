@@ -14,7 +14,8 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
     gives, built with slopcc on this host
 
-A library has no recipe: `make release` builds it from the released archive alone (D-254).
+A library has no recipe: `make release` builds it from the released archive alone (D-254). The
+package of sloplibc must have exactly its headers, start.o and libsloplibc.a (D-261).
 A component that links one gets its source as such an archive, made here from the library's
 files, and curl serves that too. spam's suites must refuse a sloptls without the files for tests.
 slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
@@ -374,6 +375,8 @@ def test_use(work, component, lists):
     if any(name.startswith("lib/") for name in results):
         check("release: the archive gives the same" in output
               and len(list((out / "build/release").glob(f"{component}-*.tar.gz"))) == 1, output)
+        if component == "sloplibc":
+            test_sloplibc_package(out / "build/release/tree/payload", output)
         return
     check("updated from 0.0.0 and rolled back" in output, output)
     if component == "slopcc":
@@ -386,6 +389,18 @@ def test_use(work, component, lists):
         test_recipe(work, programs, lists["recipe-suite"])
     else:
         check("which has no recipe" in output and "without a recipe" in output, output)
+
+
+def test_sloplibc_package(payload, output):
+    """The package (D-261) has exactly the public headers, start.o and the library, and no UBSan
+    build or rlib."""
+    check("updated from 0.0.0 and rolled back" in output and "without a recipe" in output, output)
+    headers = ROOT / "sloplibc/include"
+    expected = {f"include/{path.relative_to(headers)}": path for path in headers.rglob("*.h")}
+    expected |= {f"lib/{name}": BUILD / "lib" / name for name in ("start.o", "libsloplibc.a")}
+    check(contents(payload) == {name: (0o100644, path.read_bytes())
+                                for name, path in expected.items()},
+          f"the package of sloplibc has {sorted(contents(payload))}")
 
 
 def contents(top):

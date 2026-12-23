@@ -3305,7 +3305,7 @@ one and mark the old one `Superseded by D-NNN`.
   - `slopcc` compiles a candidate as well, but `slopcc`'s package then has its files (D-255).
   - The files cannot be removed here yet
     ([what needs them](DECENTRALIZATION.md#what-still-ties-sloplibc)).
-  - There is no SPAM package of the library yet (D-258).
+  - The SPAM package of the library is part of D-261.
 
 ## D-261 — A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254)
 
@@ -3373,8 +3373,9 @@ one and mark the old one `Superseded by D-NNN`.
   - The library in a release made on Linux is compiled by GCC, the one in `slopcc` 0.1.1 by
     `slopcc`. `slopld` links both (`slopcc-cc-test` uses GCC's). A recipe would give the second. The
     owners should decide which one is published.
-  - The split packages were made from the prepared `slopcc` package for the test. The package
-    of the real `sloplibc` and steps 1 to 5 are not done.
+  - The split packages were made from the prepared `slopcc` package for the test. `make
+    release` in `sloplibc`'s own repository writes and tries the real package, without a recipe,
+    but steps 1 to 5 are not done.
   - `sloptls` still has no package, although D-258 wants one for every library. A compiled Rust
     library works only with the `rustc` that made it, so the owners should decide whether its
     package holds the source or waits.
