@@ -1062,7 +1062,7 @@ $(SLOPCC_SLOPNET_INITRAMFS): $(SLOPB_AUDITS) $(SLOPSH_SMOKE) $(SLOPINIT_IDENTITY
 	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(SLOPNET_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-slopnet
 
-$(SLOPCC_STAGE6_ROOT_IMAGE): $(SLOPB_AUDITS) scripts/make-stage6-root-image.sh \
+$(SLOPCC_STAGE6_ROOT_IMAGE): $(SLOPB_AUDITS) scripts/stage10.py scripts/mkcpio.py \
                              scripts/make-disk-image.sh \
                              $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
                              $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
@@ -1070,8 +1070,8 @@ $(SLOPCC_STAGE6_ROOT_IMAGE): $(SLOPB_AUDITS) scripts/make-stage6-root-image.sh \
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image-slopcc.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    scripts/make-stage6-root-image.sh $(SLOPB)/bin $(STAGE6_CONFIG) \
-	    $(STAGE6_OVERLAY) $@ $(BUILD)/rootfs-stage6-slopcc$(SLOPB_OPT)
+	    $(PYTHON) scripts/stage10.py stage6 $(SLOPB)/bin \
+	    $@ $(BUILD)/rootfs-stage6-slopcc$(SLOPB_OPT)
 
 slopcc-components-images: $(SLOPCC_INITRAMFS) $(SLOPCC_SLOPINIT_INITRAMFS) \
                           $(SLOPCC_LOGIN_INITRAMFS) $(SLOPCC_SLOPNET_INITRAMFS) \
@@ -1124,7 +1124,7 @@ $(SLOPCC_LOGIN_UBSAN_INITRAMFS): $(SLOPB_UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 	    scripts/make-slopinit-initramfs.sh $(SLOPB_UBSAN_BIN) $(LOGIN_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-login-ubsan
 
-$(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN): $(SLOPB_UBSAN_BIN_STAMP) scripts/make-stage6-root-image.sh \
+$(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN): $(SLOPB_UBSAN_BIN_STAMP) scripts/stage10.py scripts/mkcpio.py \
                                    scripts/make-disk-image.sh \
                                    $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
                                    $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
@@ -1132,8 +1132,8 @@ $(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN): $(SLOPB_UBSAN_BIN_STAMP) scripts/make-stage6-
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image-ubsan-slopcc.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    scripts/make-stage6-root-image.sh $(SLOPB_UBSAN_BIN) $(STAGE6_CONFIG) \
-	    $(STAGE6_OVERLAY) $@ $(BUILD)/rootfs-stage6-ubsan-slopcc$(SLOPB_OPT)
+	    $(PYTHON) scripts/stage10.py stage6 $(SLOPB_UBSAN_BIN) \
+	    $@ $(BUILD)/rootfs-stage6-ubsan-slopcc$(SLOPB_OPT)
 
 slopcc-components-ubsan-images: $(SLOPCC_LIBC_TEST_UBSAN_INITRAMFS) \
                                 $(SLOPCC_SLOPINIT_UBSAN_INITRAMFS) \

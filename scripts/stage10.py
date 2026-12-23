@@ -1,4 +1,6 @@
-"""Rootless x86-64 UEFI media builder. Never open a host disk as output."""
+"""Rootless builder of the Stage 6 image and the x86-64 UEFI media. Never open a host disk
+as output."""
+import errno
 import gzip
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import stat
+from typing import NamedTuple
 
 import mkcpio
 
@@ -25,71 +28,184 @@ def copy_file(source, destination, mode):
     destination.chmod(mode)
 
 
-def system_tree(work, binaries, *, live=False):
-    tree = work / "root"
-    for path in ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root",
-                 "etc/slop/services/available", "etc/slop/services/enabled",
-                 "var/log/slop", "var/lib/slop"):
-        (tree / path).mkdir(parents=True, exist_ok=True)
-    # Only directories exist at this point, including implicit parents.
-    for directory in [tree, *tree.rglob("*")]:
-        directory.chmod(0o755)
-    for path in ("root", "var/log/slop", "var/lib/slop"):
-        (tree / path).chmod(0o700)
-    (tree / "tmp").chmod(0o1777)
-    for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                 "passwd slopuser slopnet slopfetch spam").split():
-        copy_file(binaries / name, tree / "bin" / name, 0o755)
-    if live:
-        (tree / "bin/slopinit").rename(tree / "init")
-        # `slopgfx login` starts login-verify (D-239).
-        for name in ("slopgfx", "login-verify"):
-            copy_file(binaries / name, tree / "bin" / name, 0o755)
-    else:
-        copy_file(binaries / "stage10-firstboot", tree / "init", 0o755)
-    for cmd in ("base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump "
-                "id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort "
-                "stat strings tail tee touch umount uname uniq wc whoami xxd").split():
-        (tree / "bin" / cmd).symlink_to("slopbox")
+# ---------------------------------------------------------------------------
+# The root tree of the Stage 6 image, the disk (which the installer carries) and Live
+# (D-247). Paths are those in the image; sources are below config/slop.
+
+class Image(NamedTuple):
+    """What one image has that another has not."""
+    init: str        # the program that is /init
+    programs: str    # in /bin
+    units: tuple     # copied to services/available and enabled
+    overlay: str = ""  # a directory whose files are copied to the same paths
+    files: dict = {}   # path: source
+    text: dict = {}    # path: text after the file's own, or alone if it has none
+    fifos: tuple = ()
+    modes: dict = {}   # path: mode, where it is not that of MODES or the default
+    kernel_modules: bool = False
+    unit_directory_modes: bool = False  # those of the checkout instead of 0755
+
+
+class Placed(NamedTuple):
+    """A regular file of a tree. Its bytes are those of the source plus Image.text."""
+    path: str
+    source: Path | None
+    mode: int
+
+
+UNITS = "etc/slop/services"
+BASE_PROGRAMS = "slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser"
+SLOPBOX_LINKS = """
+    base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump id kill ln ls
+    mkdir mount mv printf ps pwd readlink rm rmdir seq sleep sort stat strings tail tee touch
+    umount uname uniq wc whoami xxd""".split()
+DIRECTORIES = ("bin", "dev", "proc", "sys", "run", "tmp", "home", "root", "var/log/slop",
+               "var/lib/slop", UNITS + "/available", UNITS + "/enabled")
+# Directories and programs are 0755 and other files 0644, except:
+MODES = {"root": 0o700, "tmp": 0o1777, "var/log/slop": 0o700, "var/lib/slop": 0o700,
+         "etc/shadow": 0o600}
+ROOT_ACCOUNT = {"etc/passwd": "root:x:0:0:root:/root:/bin/slopsh\n",
+                "etc/group": "root:x:0:\n",
+                "etc/shadow": "root:!:19000:0:99999:7:::\n"}
+
+STAGE6 = Image(
+    init="slopinit",
+    programs=BASE_PROGRAMS + " stage6-journal-record stage6-crash-writer",  # two test programs
+    units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf",
+           "services-stage6/available/userdemo.conf"),
+    overlay="stage6-overlay",  # the accounts root and alice, with public passwords
+    fifos=("home/alice/userdemo.fifo",),
+    modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600},
+    unit_directory_modes=True)
+DISK = Image(
+    init="stage10-firstboot",  # replaced by slopinit when the accounts are made
+    programs="slopinit " + BASE_PROGRAMS + " slopnet slopfetch spam",
+    units=("services-stage6/available/logger.conf", "services-stage6/available/getty.conf"),
+    text=ROOT_ACCOUNT,
+    modes={"bin/passwd": 0o4755})
+LIVE = Image(
+    init="slopinit",
+    # `slopgfx login` starts login-verify (D-239).
+    programs=BASE_PROGRAMS + " slopnet slopfetch spam slopgfx login-verify",
+    units=("services-vga/available/logger.conf", "services-vga/available/shell.conf",
+           "live/welcome.conf"),
+    files={"etc/motd": "live/motd", "bin/live-session": "live/live-session",
+           "bin/load-gpu-modules": "gfx/bin/load-gpu-modules"},
+    text=ROOT_ACCOUNT | {
+        UNITS + "/available/shell.conf": "\nafter = welcome\narg = /bin/live-session\n"},
+    modes={"bin/live-session": 0o644},  # slopsh reads it
+    kernel_modules=True)
+
+
+def program(name, binaries, installed):
+    """Where a program is: in a bin directory, or in the tree of an installed SPAM profile,
+    which has passwd in libexec/ so that it does not hide /bin/passwd (D-243)."""
+    if installed:
+        return binaries / ("libexec" if name == "passwd" else "bin") / name
+    return binaries / name
+
+
+def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
+    """Replace the directory `tree` by the root tree of an image; returns its files.
+
+    A missing program is a FileNotFoundError, before the old tree is touched. Links,
+    directories and FIFOs are not in the result.
+    """
     conf = ROOT / "config/slop"
-    copy_file(conf / "sloplog.conf", tree / "etc/slop/sloplog.conf", 0o644)
-    services = tree / "etc/slop/services"
-    units = conf / ("services-vga" if live else "services-stage6")
-    for unit in ("logger.conf", "shell.conf" if live else "getty.conf"):
-        copy_file(units / "available" / unit, services / "available" / unit, 0o644)
-        (services / "enabled" / unit).symlink_to("../available/" + unit)
-    if live:
-        copy_file(conf / "live/welcome.conf", services / "available/welcome.conf", 0o644)
-        (services / "enabled/welcome.conf").symlink_to("../available/welcome.conf")
-        with (services / "available/shell.conf").open("a") as f:
-            f.write("\nafter = welcome\narg = /bin/live-session\n")
-        copy_file(conf / "live/motd", tree / "etc/motd", 0o644)
-        copy_file(conf / "live/live-session", tree / "bin/live-session", 0o644)
-        copy_file(conf / "gfx/bin/load-gpu-modules", tree / "bin/load-gpu-modules", 0o755)
-        modules = binaries.parent / "kmods-gpu"
-        target = tree / "lib/modules"
-        target.mkdir(parents=True)
-        target.parent.chmod(0o755)
-        target.chmod(0o755)
-        copy_file(modules / "load-order", target / "load-order", 0o644)
-        for name in (target / "load-order").read_text().splitlines():
+    files = {"init": program(image.init, binaries, installed)}
+    for name in image.programs.split():
+        files[f"bin/{name}"] = program(name, binaries, installed)
+    for source in files.values():
+        if not source.is_file():
+            raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
+    files["etc/slop/sloplog.conf"] = conf / "sloplog.conf"
+    links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
+    for unit in image.units:
+        name = Path(unit).name
+        files[f"{UNITS}/available/{name}"] = conf / unit
+        links[f"{UNITS}/enabled/{name}"] = f"../available/{name}"
+    if image.overlay:
+        overlay = conf / image.overlay
+        files |= {path.relative_to(overlay).as_posix(): path
+                  for path in sorted(overlay.rglob("*")) if path.is_file()}
+    files |= {path: conf / source for path, source in image.files.items()}
+    if image.kernel_modules:
+        files["lib/modules/load-order"] = modules / "load-order"
+        for name in (modules / "load-order").read_text().splitlines():
             if not name.endswith(".ko") or name.startswith(".") or "/" in name:
                 raise ValueError(f"invalid kernel module: {name!r}")
-            copy_file(modules / name, target / name, 0o644)
-    (tree / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/slopsh\n")
-    (tree / "etc/group").write_text("root:x:0:\n")
-    (tree / "etc/passwd").chmod(0o644)
-    (tree / "etc/group").chmod(0o644)
-    (tree / "etc/shadow").write_text("root:!:19000:0:99999:7:::\n")
-    (tree / "etc/shadow").chmod(0o600)
+            files[f"lib/modules/{name}"] = modules / name
+    files |= {path: None for path in image.text if path not in files}
+
+    modes = MODES | image.modes
+    if image.unit_directory_modes:
+        for name in ("available", "enabled"):
+            source = conf / Path(image.units[0]).parents[1] / name
+            modes[f"{UNITS}/{name}"] = stat.S_IMODE(source.stat().st_mode)
+    directories = {Path(path) for path in DIRECTORIES}
+    for path in (*DIRECTORIES, *files, *image.fifos):
+        directories.update(Path(path).parents)  # with "." for the tree itself
+    if tree.exists():
+        shutil.rmtree(tree)
+    for path in sorted(directories):
+        (tree / path).mkdir(parents=True)
+        (tree / path).chmod(modes.get(path.as_posix(), 0o755))
+    placed = []
+    for path, source in files.items():
+        executable = path == "init" or path.startswith("bin/")
+        mode = modes.get(path, 0o755 if executable else 0o644)
+        content = source.read_bytes() if source else b""
+        (tree / path).write_bytes(content + image.text.get(path, "").encode())
+        (tree / path).chmod(mode)
+        placed.append(Placed(path, source, mode))
+    for path, target in links.items():
+        (tree / path).symlink_to(target)
+    for path in image.fifos:
+        os.mkfifo(tree / path)
+        (tree / path).chmod(modes[path])
+    return placed
+
+
+def ext4(tree, image, work, epoch="0"):
+    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M", "scripts/make-disk-image.sh",
+        "--tree", tree, image, work)
+
+
+def stage6(args):
+    """BIN IMAGE TREE, or --installed SPAM STATE IMAGE TREE: the Stage 6 image from the
+    programs in BIN, or from the default profile of the SPAM state directory STATE and
+    nowhere else (D-237). The previous image stays as it is until the tree is complete."""
+    installed = args[:1] == ["--installed"]
+    if len(args) != (5 if installed else 3):
+        sys.exit("usage: stage10.py stage6 BIN IMAGE TREE\n"
+                 "       stage10.py stage6 --installed SPAM STATE IMAGE TREE")
+    image, tree = (Path(path).resolve() for path in args[-2:])
+    for path in (image, tree):
+        if (ROOT / "build").resolve() not in path.parents:
+            sys.exit(f"stage10: the image and its tree must be under {ROOT / 'build'}: {path}")
+    binaries = Path(args[2], "profiles/default/current/tree") if installed else Path(args[0])
+    try:
+        prepare_tree(STAGE6, tree, binaries, installed=installed)
+    except FileNotFoundError as error:
+        sys.exit(f"stage10: {error.strerror}: {error.filename}")
+    # After the copies, so that a program changed before it was copied is noticed.
+    if installed and subprocess.run([args[1], "check", "--root", args[2]]).returncode:
+        sys.exit(f"stage10: the packages installed in {args[2]} are not intact; "
+                 "no image was built")
+    work = Path(f"{tree}.image-work")
+    ext4(tree, image, work, os.environ.get("SOURCE_DATE_EPOCH") or "0")
+    shutil.rmtree(work)
+
+
+def system_tree(work, binaries, *, live=False):
+    tree = work / "root"
+    prepare_tree(LIVE if live else DISK, tree, binaries, modules=binaries.parent / "kmods-gpu")
     return tree
 
 
 def rootfs(work, binaries):
-    tree = system_tree(work, binaries)
     image = work / "root.ext4"
-    run("env", "IMAGE_SIZE=256M", "scripts/make-disk-image.sh", "--tree",
-        tree, image, work / "ext4-work")
+    ext4(system_tree(work, binaries), image, work / "ext4-work")
     return image
 
 
@@ -186,9 +302,13 @@ def live_iso(work, build, kernel, loader):
 
 
 if __name__ == "__main__":
+    os.umask(0o022)
+    if sys.argv[1:2] == ["stage6"]:
+        os.chdir(ROOT)
+        stage6(sys.argv[2:])
+        sys.exit()
     build = Path(sys.argv[1]).resolve()
     build.relative_to(ROOT / "build")
-    os.umask(0o022)
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         {"image": disk, "iso": iso, "live": live_iso}[sys.argv[4]](
             Path(tmp), build, *sys.argv[2:4])
