@@ -272,8 +272,40 @@ one and mark the old one `Superseded by D-NNN`.
 | D-251 | Every image has a report of what is in it | project (this file) |
 | D-252 | A fix in a shared library means a new release of every program that contains it | project (this file) |
 | D-253 | slopcc's own suites move with it; the slopcc build of the components stays | project (this file) |
+| D-254 | A library is released as source, and its user pins the archive (amends D-242, D-249) | project (this file) |
 
 ---
+
+## D-254 — A library is released as source, and its user pins the archive (amends D-242, D-249)
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 4); the details are proposed for review.
+- **Problem:** `sloptls` is a library in Rust without a program, but everything for components
+  in their own repositories was made for programs in C: a release was a package with a recipe,
+  the static analysis refused a repository without C sources, and the shared CI had no Rust.
+- **Choice:**
+  1. A release of `sloptls` is one file, `sloptls-VERSION.tar.gz`: the directory `sloptls/` with
+     the source, the build rule and the licence. `scripts/release.py source` writes it, always
+     with the same bytes. An owner adds it to the release page of the tag. Who uses it pins its
+     address and SHA-256, as components pin the SDK. It is not a SPAM package and not signed.
+  2. `make release` unpacks the archive beside a copy of the SDK, builds the library from
+     these two alone and requires the same bytes.
+  3. What a user needs is in `sloptls/`: the rule in `library.mk`, and in `testing/` the two
+     files that `spam`'s HTTPS test includes. The rules of `sloptls`'s own suites stay in
+     `rules.mk`, which the archive does not have.
+  4. The shared CI installs Rust only in a repository with Rust sources, in the version that
+     `toolchain.mk` of the pinned SDK names. `component-ci-test` compares the commands with
+     those of `ci.yml`.
+  5. `analyze.sh` accepts a repository without C sources if it finds Rust crates and Clippy
+     covers all of them.
+  6. The first release is 0.1.0. The version is only in `sloptls/repository/settings.mk`.
+- **Alternatives:** a compiled library works only with exactly the rustc that made it. The
+  archives that GitHub makes of a tag may change their bytes, and hold tests and documents too.
+  A copy of `sloptls` inside `spam`, or a Git submodule, would hide which version is used.
+- **Limits:**
+  - A correction in `sloptls` reaches `spam` only when `spam` pins the new archive and is
+    released again.
+  - The Rust steps of the shared CI have not run on GitHub yet, only their scripts here.
 
 ## D-253 — slopcc's own suites move with it; the slopcc build of the components stays
 

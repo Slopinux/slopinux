@@ -361,8 +361,19 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
     zero). What this cannot show is in docs/sloptls/README.md §10.9. The loopback has a 13th
     scenario: an anchor file whose first block is not a certificate gives a WARNING
     naming line 1 and the connection still succeeds.
-- No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
+- No further QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115, and for part 4's library D-117;
   the loopback suite uses only local processes). The TLS client gets system tests
   with part 6 (the `spam repo` commands, D-120; Stage 8 criteria 7 and 11); part 5
   (D-119) is the download library and runs on the host like PR #111's.
+- `tests/sloptls/boot.sl`, in a booted Slopinux in QEMU (D-240): `sloptls-test` passes there
+  too. `make run-tests` runs it in sloptls's own repository, and here `make run-test-sdk` does.
+
+## In sloptls's own repository
+
+All suites above move with the library, and none stays in `Slopinux/slopinux`. `make check`
+runs them, Clippy for every crate, a second build of the library and the UBSan programs, and the
+check that these programs have traps and link the UBSan libraries. `make release` writes the
+source archive and builds the library from it (D-254). Here, `make split-test-sloptls` writes
+that repository and runs its quick targets. `spam`'s HTTPS suites also use the library; they are
+in [spam's TESTING.md](../spam/TESTING.md).
