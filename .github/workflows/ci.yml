@@ -171,11 +171,20 @@ jobs:
           set -euo pipefail
           echo "Server = https://archive.archlinux.org/repos/${ARCH_SNAPSHOT}/\$repo/os/\$arch" \
               > /etc/pacman.d/mirrorlist
+          # The archive is slow at times, so try again after a pause (#496).
+          install() {
+              local pause
+              for pause in 15 30 60 120 0; do
+                  pacman "$@" --noconfirm --needed && return
+                  sleep "$pause"
+              done
+              return 1
+          }
           # The image ships without a local signing key; the keyring hook needs one.
           pacman-key --init
           # -uu also downgrades: every package ends up at the snapshot's version.
-          pacman -Syy --noconfirm --needed archlinux-keyring
-          pacman -Suu --noconfirm --needed \
+          install -Syy archlinux-keyring
+          install -Suu \
               gcc binutils make python git cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
               qemu-user linux-zen rustup openssl ${{ matrix.packages }}
