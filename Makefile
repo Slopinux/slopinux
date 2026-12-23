@@ -85,6 +85,11 @@ QEMU_DISPLAY        ?= gtk
 RUN_CONFIG          := config/slop/services-run
 RUN_OVERLAY         := config/slop/run
 
+# The SDK (D-238, D-240), its test image and its archive.
+SDK_IMAGE          := $(BUILD)/sdk-image.cpio
+SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox
+SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
+
 include $(COMPONENTS:%=%/vars.mk)
 
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
@@ -109,7 +114,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
-    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-test
+    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-archive \
+    sdk-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -372,18 +378,30 @@ toolchain-check: $(PROBE) $(PROBE_RUST)
 	@echo "toolchain-check: PASS (clean, audited, runs on host)"
 
 # ---------------------------------------------------------------------------
-# The SDK (D-238): what a component needs to build without this repository. Always written
-# again, so that a header removed here does not stay in it.
+# The SDK (D-238): what a component needs to build and test without this repository. Always
+# written again, so that a header removed here does not stay in it.
 
-sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB)
-	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $^
+sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(BUILD)/.audit-spam $(SDK_IMAGE)
+	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $(SLOPLIBC_START) $(SLOPLIBC_LIB) \
+	    $(SLOPCRYPTO_LIB) $(BIN)/spam $(SDK_IMAGE)
+
+# The SDK as one versioned archive, which the components' repositories pin (D-240).
+sdk-archive: sdk
+	@$(PYTHON) scripts/make-sdk-archive.py $(BUILD)/sdk $(SDK_ARCHIVE)
+
+# The system in which a component's boot test runs (D-240).
+$(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.py \
+              scripts/mkcpio.py $(shell find config/slop/sdk-image | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/sdk-image.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    $(PYTHON) scripts/make-sdk-image.py $(BIN) $@ $(SDK_IMAGE_PROGRAMS)
 
 # One component at a time built from its own directory and the SDK: the same bytes.
-sdk-test: sdk $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
+sdk-test: sdk-archive $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
           $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
           $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
-	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" \
-	    RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
+	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
 
 # ---------------------------------------------------------------------------
 # Interactive boot

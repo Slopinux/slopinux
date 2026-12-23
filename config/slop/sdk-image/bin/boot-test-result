@@ -1,0 +1,28 @@
+#!/bin/slopsh
+# slopsh-version: 1
+# The unit `result` of the SDK's test image (D-240): waits until the unit `test` has ended,
+# prints the result and powers off. How the test ended comes from PID 1, and slopinit starts
+# every line of the test's own output with "[test] ", so no output of the test can pass for
+# the line "[result] boot-test: PASS" that sdk.mk asks for.
+
+field() {
+    slopctl status test | grep -F "$1=" | cut -d = -f 2
+}
+
+pid=$(field pid)
+while [ "${pid:-0}" -ne 0 ] && kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+done
+state=$(field state)
+status=$(field exit)
+
+if [ "$state" = exited ]; then
+    echo "boot-test: PASS"
+elif [ "$state" != failed ]; then
+    echo "boot-test: FAIL (the unit is ${state:-unknown})"
+elif [ $((status % 128)) -ne 0 ]; then
+    echo "boot-test: FAIL (killed by signal $((status % 128)))"
+else
+    echo "boot-test: FAIL (exit status $((status / 256)))"
+fi
+slopctl poweroff
