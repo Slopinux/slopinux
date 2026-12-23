@@ -16,7 +16,7 @@ gets a copy of sloptls/ as well.
 
 sdk-boot-test.py uses repository() and make() of this file.
 
-Environment: BUILD, ARCHIVE, MAKE, CC, LD, PYTHON, RUSTC.
+Environment: BUILD, ARCHIVE, SDK_SPAM, MAKE, CC, LD, PYTHON, RUSTC.
 """
 import hashlib
 import os
@@ -37,6 +37,7 @@ SDK_FILES = {
                      "kernel-version.py", "mkcpio.py", "release.py", "analyze.sh",
                      "ubsan-check.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
+                     "kernel-module.py",
                      "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
                      "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
@@ -209,8 +210,8 @@ def check_archive():
             problems.append(f"{name} is missing or its mode is not {mode:o}")
     if ARCHIVE.name != f"slopinux-sdk-{int(files['VERSION'])}.tar.gz":
         problems.append(f"{ARCHIVE.name} holds version {files['VERSION'].decode().strip()}")
-    if files.get("bin/spam") != (BUILD / "bin/spam").read_bytes():
-        problems.append("bin/spam is not the ordinary build's")
+    if files.get("bin/spam") != Path(os.environ["SDK_SPAM"]).read_bytes():
+        problems.append("bin/spam is not the program that SDK_SPAM names")
     sums = files.pop("SHA256SUMS").decode()
     if sums != "".join(f"{hashlib.sha256(files[n]).hexdigest()}  {n}\n" for n in sorted(files)):
         problems.append("SHA256SUMS does not list exactly the files of the SDK")

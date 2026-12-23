@@ -37,6 +37,17 @@ REPORTS := $(BUILD)/reports
 # report records the version that actually booted.
 KERNEL  ?= /boot/vmlinuz-linux-zen
 
+# D-081: QEMU deadlines are 4x the slowest measured TCG duration of what they bound
+# (the slowest supported host governs: the arm64 Mac of D-070, GitHub's x86_64 CI
+# runners), rounded up to 30 s, at least 60 s (docs/TESTING.md has the measurements
+# and how a multi-boot total maps to one boot). 60 s is the value for
+# the short single-boot suites; a longer suite passes its own value through
+# qemu_timeout. TIMEOUT=N on the command line or in the environment overrides every
+# suite. The accelerator (KVM when usable, else TCG; QEMU_ACCEL forces it) is chosen
+# by scripts/qemu-accel.sh.
+TIMEOUT ?= 60
+qemu_timeout = $(if $(filter file,$(origin TIMEOUT)),$(1),$(TIMEOUT))
+
 # Fixed timestamp for initramfs members (ARCHITECTURE.md §8).
 SOURCE_DATE_EPOCH ?= 0
 

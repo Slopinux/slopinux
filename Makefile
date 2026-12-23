@@ -21,17 +21,6 @@ include scripts/toolchain.mk
 
 ROOTFS  := $(BUILD)/rootfs
 
-# D-081: QEMU deadlines are 4x the slowest measured TCG duration of what they bound
-# (the slowest supported host governs: the arm64 Mac of D-070, GitHub's x86_64 CI
-# runners), rounded up to 30 s, at least 60 s (docs/TESTING.md has the measurements
-# and how a multi-boot total maps to one boot). 60 s is the value for
-# the short single-boot suites; a longer suite passes its own value through
-# qemu_timeout. TIMEOUT=N on the command line or in the environment overrides every
-# suite. The accelerator (KVM when usable, else TCG; QEMU_ACCEL forces it) is chosen
-# by scripts/qemu-accel.sh.
-TIMEOUT ?= 60
-qemu_timeout = $(if $(filter file,$(origin TIMEOUT)),$(1),$(TIMEOUT))
-
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
@@ -117,7 +106,7 @@ SLOPSH_CONFIG        := config/slop/services-shell
 
 # The SDK (D-238, D-240), its test image and its archive.
 SDK_IMAGE          := $(BUILD)/sdk-image.cpio
-SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox
+SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox slopnet
 # Its test part (D-248): recursive, because the components' vars.mk are read below.
 SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY)
 # The test programs that sdk-test.py compares.
@@ -127,6 +116,10 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
     slopld-fuzz sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
     sandbox-probe
+# The spam in it, which tries the components' releases. When spam has moved to its own
+# repository, this is the program of its pinned package (D-254).
+SDK_SPAM           := $(BIN)/spam
+SDK_SPAM_AUDIT     := $(BUILD)/.audit-spam
 SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
 
 # The tests of the components' future repositories (D-249). slopsh's also runs slopsh-test, so
@@ -465,10 +458,10 @@ toolchain-check: $(PROBE) $(PROBE_RUST)
 # The SDK (D-238): what a component needs to build and test without this repository. Always
 # written again, so that a header removed here does not stay in it.
 
-sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(BUILD)/.audit-spam $(SDK_IMAGE) \
+sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(SDK_SPAM_AUDIT) $(SDK_IMAGE) \
      $(SDK_TEST_FILES)
 	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $(SLOPLIBC_START) $(SLOPLIBC_LIB) \
-	    $(SLOPCRYPTO_LIB) $(BIN)/spam $(SDK_IMAGE) $(SDK_TEST_FILES)
+	    $(SLOPCRYPTO_LIB) $(SDK_SPAM) $(SDK_IMAGE) $(SDK_TEST_FILES)
 
 # The SDK as one versioned archive, which the components' repositories pin (D-240).
 sdk-archive: sdk
@@ -476,7 +469,7 @@ sdk-archive: sdk
 
 # The system in which a component's boot test runs (D-240).
 $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.py \
-              scripts/mkcpio.py $(shell find config/slop/sdk-image | LC_ALL=C sort)
+              scripts/mkcpio.py Makefile $(shell find config/slop/sdk-image | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/sdk-image.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    $(PYTHON) scripts/make-sdk-image.py $(BIN) $@ $(SDK_IMAGE_PROGRAMS)
@@ -489,8 +482,8 @@ SDK_TEST_COMPONENTS := $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
           $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%) $(SLOPCC2)-O0/.built
-	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
+	@BUILD="$(BUILD)" SDK_SPAM="$(SDK_SPAM)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" \
+	    CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
 
 # Boot tests as a component's repository runs them, and what must make them fail (D-240).
 run-test-sdk: sdk-archive
