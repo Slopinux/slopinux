@@ -3174,12 +3174,15 @@ one and mark the old one `Superseded by D-NNN`.
   1. **A package that hides a system command** (D-243): SPAM will warn when it installs one, also
      from other publishers. It does not refuse, because an owner of a system may want it. The
      release script still refuses such a package of ours. The warning is not written yet.
-  2. **One repository for all base packages:** everything in the images, `slopfetch` too, comes
-     from one signed repository.
+  2. **One signed SPAM channel for all base packages** of an image, `slopfetch` too. This is about
+     where packages are published: each program and package has its own Git repository
+     (Slopinux/slopinux#522).
   3. **A newer package does not stop the build of an image** (D-250): the lock file decides.
   4. **A change of `login-verify`** starts here, then `slopgfx` follows, and both packages come
      into the images in one pull request ([its README](slopuser/README.md#changing-the-interface)).
-  5. **`sloplibc`'s source stays in the SDK** (D-248). It makes the archive about 0.3 MB larger.
+  5. **`Slopinux/sloplibc` becomes the canonical home of `sloplibc`**, with its own versioned SPAM
+     package. The SDK may include matching, pinned source and build artifacts for those who need
+     them, as the compiler does for its self-build (D-248).
   6. **The kernel:** the images shall not depend on Arch's kernel. The owners want either a kernel
      that the user brings or one from kernel.org. Which of the two, or both, is to be decided
      before the first released image. Until then D-010 applies.
