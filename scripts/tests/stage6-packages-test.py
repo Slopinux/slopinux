@@ -7,8 +7,8 @@ requires it to be byte for byte the normal image (IMAGE). Then, for the packages
 programs of the image, every missing package and every installed program with a changed
 byte, and also a changed stored archive and a changed archive in the repository, must each
 stop the build, name the problem and leave the previous image alone, although build/bin has
-every program. A valid package with another
-program must end up in the image, which shows that the profile is what the build reads.
+every program. A valid package with another program must end up in the image, which shows
+that the profile is what the build reads.
 
 Everything is below BUILD/test/stage6-packages.
 """
