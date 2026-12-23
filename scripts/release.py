@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a component's release and try it (D-241). Run it in the component's directory.
 
-release.py prepare RECIPE VERSION OUT --sources FILE... [--programs PLACE=FILE...]
+release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE...]
                    [--files PLACE=FILE...]
   RECIPE holds package.toml.in and build.sh.in. @VERSION@ in both and @SHA256@, of the
   source archive, in the first are filled in. Below the directory's build/ it writes
@@ -10,6 +10,8 @@ release.py prepare RECIPE VERSION OUT --sources FILE... [--programs PLACE=FILE..
     OUT/recipe/   package.toml, build.sh and sources/NAME-VERSION.tar.gz with the
                   sources, for `spam package --recipe` and `spam build`
     OUT/SHA256SUMS
+  Without --sources it is a package without a recipe, for a program that cannot be built on
+  Slopinux (D-254): there is no OUT/recipe/, and package.toml.in must not promise one.
   The output depends only on the version and the contents of the files.
 
 release.py source NAME VERSION OUT --sources FILE...
@@ -141,10 +143,25 @@ def metadata(text, path):
     return data, name, version
 
 
-def package_name(templates, version):
+def package_name(templates, version, recipe=True):
     check_version(version)
     path = templates / "package.toml.in"
-    return metadata(fill(path, {"VERSION": version, "SHA256": ""}), path)[1]
+    return metadata(fill(path, {"VERSION": version, **({"SHA256": ""} if recipe else {})}),
+                    path)[1]
+
+
+def binary_manifest(templates, version):
+    """The package.toml of a package without a recipe."""
+    path = templates / "package.toml.in"
+    if (templates / "build.sh.in").exists():
+        refuse(f"{templates}: has a recipe, so name its --sources")
+    text = fill(path, {"VERSION": version})
+    data, _, filled = metadata(text, path)
+    if filled != version:
+        refuse(f"{path}: the package's version is {filled!r}, not {version}")
+    if "source" in data or "build" in data or data.get("dependencies", {}).get("build"):
+        refuse(f"{path}: names a recipe, but there are no --sources")
+    return text
 
 
 def check_commands(package, places):
@@ -262,13 +279,16 @@ def prepare(args):
             if str(parent) in places:
                 refuse(f"{parent}: a file and the directory of {place}")
     sources = {name: component_file(name) for name in args.sources}
-    check_commands(package_name(Path(args.recipe), args.version), places)
+    check_commands(package_name(Path(args.recipe), args.version, bool(sources)), places)
+    manifest = None if sources else binary_manifest(Path(args.recipe), args.version)
 
     os.umask(0o022)  # the directories' modes are part of the package
-    manifest = write_recipe(out / "recipe", Path(args.recipe), args.version, sources)
+    if sources:
+        manifest = write_recipe(out / "recipe", Path(args.recipe), args.version, sources)
     write_tree(out / "tree", manifest, programs, files)
     write(out / "SHA256SUMS", sums(out).encode())
-    print(f"release.py: prepared in {out}: the package and the recipe of version {args.version}")
+    print(f"release.py: prepared in {out}: the package {'and the recipe ' if sources else ''}"
+          f"of version {args.version}{'' if sources else ', which has no recipe'}")
 
 
 # ---------------------------------------------------------------------------
@@ -304,8 +324,9 @@ def attempt(args):
     Path("build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="release-try-", dir="build") as directory:
         trial(Path(directory).resolve(), args.spam.resolve(), releases)
+    fetched = "recipe fetched" if (release[0] / "recipe").exists() else "without a recipe"
     print(f"release.py: {release[1]} {release[2]}: signed twice with the same result, "
-          "published, recipe fetched, package installed and verified"
+          f"published, {fetched}, package installed and verified"
           + (f", updated from {releases[0][2]} and rolled back" if args.previous else ""))
 
 
@@ -325,8 +346,11 @@ def trial(scratch, program, releases):
     def sign(release, output):
         output.mkdir(parents=True)
         options = ("--sign-key", keys / "package", "--output", output)
-        return [Path(spam("package", release / "tree", *options)["package"]),
-                Path(spam("package", release / "recipe", "--recipe", *options)["recipe"])]
+        archives = [Path(spam("package", release / "tree", *options)["package"])]
+        if (release / "recipe").exists():
+            archives.append(
+                Path(spam("package", release / "recipe", "--recipe", *options)["recipe"]))
+        return archives
 
     def installed(release, name, version):
         """The client has this release's package, whole and unchanged, and nothing else."""
@@ -365,9 +389,10 @@ def trial(scratch, program, releases):
             spam("repo", "add", "trial", repository, *anchor, *client)
             spam("install", "--binary", name, *client)
         installed(release, name, version)
-        fetched = spam("fetch-recipe", f"{name}@{version}", "--output", scratch, *client)
-        if Path(fetched["path"]).read_bytes() != archives[1].read_bytes():
-            refuse("the fetched recipe is not the published one")
+        if len(archives) == 2:
+            fetched = spam("fetch-recipe", f"{name}@{version}", "--output", scratch, *client)
+            if Path(fetched["path"]).read_bytes() != archives[1].read_bytes():
+                refuse("the fetched recipe is not the published one")
     if len(releases) > 1:
         spam("rollback", *client)
         installed(*releases[0])
@@ -379,10 +404,11 @@ def main():
     actions = parser.add_subparsers(required=True, metavar="prepare|source|try")
     action = actions.add_parser("prepare", allow_abbrev=False)
     action.set_defaults(run=prepare)
-    action.add_argument("recipe", help="directory of package.toml.in and build.sh.in")
+    action.add_argument("recipe",
+                        help="directory of package.toml.in and, for a recipe, build.sh.in")
     action.add_argument("version", help="MAJOR.MINOR.PATCH")
     action.add_argument("out", help="new directory below build/")
-    action.add_argument("--sources", nargs="+", required=True, metavar="FILE")
+    action.add_argument("--sources", nargs="+", default=[], metavar="FILE")
     action.add_argument("--programs", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--files", nargs="+", default=[], metavar="PLACE=FILE")
     action = actions.add_parser("source", allow_abbrev=False)

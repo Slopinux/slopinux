@@ -96,7 +96,8 @@ def release(top, *args, umask=0o022):
 
 def prepare(top, version, out=OUT, sources=("LICENSE", "slophello/slophello.c"),
             programs=("bin/slophello=build/bin/slophello",), files=(), **options):
-    return release(top, "prepare", "recipe", version, out, "--sources", *sources,
+    return release(top, "prepare", "recipe", version, out,
+                   *(("--sources", *sources) if sources else ()),
                    *(("--programs", *programs) if programs else ()),
                    *(("--files", *files) if files else ()), **options)
 
@@ -284,6 +285,43 @@ def test_source():
         check(tree(top) == before, f"{message}: something was written")
 
 
+def test_without_recipe():
+    """A package that cannot be built on Slopinux says so and is released all the same."""
+    top = component("binary")
+    manifest, script = (top / "recipe" / name for name in ("package.toml.in", "build.sh.in"))
+
+    def refused(message):
+        before = tree(top)
+        status, output = prepare(top, "1.0.1", sources=())
+        check(status == 1 and message in output, f"expected {message!r}, exit {status}:\n{output}")
+        check(tree(top) == before, f"{message}: something was written")
+
+    refused("unknown placeholder @SHA256@")
+    text = manifest.read_text().replace("@SHA256@", "0" * 64)
+    manifest.write_text(text)
+    refused("has a recipe, so name its --sources")
+    script.unlink()
+    refused("names a recipe, but there are no --sources")
+    text = text[:text.index("[source]")]
+    manifest.write_text(text)
+    refused("names a recipe, but there are no --sources")  # its build dependency
+    manifest.write_text(text.replace('build = ["slopcc"]', "build = []"))
+    for version, out in (("1.0.0", "build/previous"), ("1.0.1", OUT)):
+        status, output = prepare(top, version, out, sources=())
+        check(status == 0 and "which has no recipe" in output, output)
+    check({name for name, (_, content) in tree(top / OUT).items() if content is not None}
+          == {"SHA256SUMS", "tree/package.toml", "tree/payload/bin/slophello"}, "other files")
+    spy()
+    status, output = release(top, "try", OUT, SPY, "--previous", "build/previous")
+    check(status == 0 and "without a recipe" in output and "rolled back" in output, output)
+    calls = [json.loads(line)[0] for line in LOG.read_text().splitlines()]
+    check(sum(args[0] == "package" for args in calls) == 4
+          and not any(args[0] == "fetch-recipe" or "--recipe" in args for args in calls),
+          f"SPAM ran {calls}")
+    status, output = prepare(top, "1.0.1", "build/new")
+    check(status == 1 and "no placeholder @SHA256@" in output, output)
+
+
 def tree_with_version(prepared, version):
     """A copy with another version in the manifest and a matching SHA256SUMS."""
     copy = prepared.with_name("crafted")
@@ -414,7 +452,8 @@ if args[1] == "create":
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
-    for test in (test_prepare, test_prepare_refusals, test_source, test_try):
+    for test in (test_prepare, test_prepare_refusals, test_source, test_without_recipe,
+                 test_try):
         try:
             test()
         except AssertionError as error:

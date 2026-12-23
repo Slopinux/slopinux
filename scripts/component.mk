@@ -5,7 +5,8 @@
 #
 #   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
 #   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
-#   RELEASE_SOURCES   the files that the recipe builds them from
+#   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
+#                     cannot be built on Slopinux: the package then has no recipe
 #   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
@@ -81,7 +82,7 @@ release: $(LIBDIR)/$(RELEASE_LIBRARY)
 	@cmp $(LIBDIR)/$(RELEASE_LIBRARY) $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
 	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
 else
-RELEASE_FILES = --sources $(sort $(RELEASE_SOURCES)) \
+RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
 	$(CHECK_VERSION)
