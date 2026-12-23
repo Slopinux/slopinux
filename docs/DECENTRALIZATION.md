@@ -120,9 +120,9 @@ all four images pass their QEMU suites from pinned packages.
 
 ## What still ties the components to this repository
 
-`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopcc`, `sloptls` and `spam`
-from their own directory and the SDK, `spam` with `sloptls` beside it, and gets the bytes of
-the ordinary build. In brackets: what removes the tie.
+`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopcc`, `sloptls`
+and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it, and gets
+the bytes of the ordinary build. In brackets: what removes the tie.
 
 All of them:
 
@@ -141,7 +141,7 @@ All of them:
 | `slophello` | none | its rules also make the Stage 1 image (leave that here) | boots that image (test image) |
 | `slopfetch` | none | none | none of its own |
 | `slopbox` | none | none | `hostcaps.py`, shared with `slopnet` (copy it) |
-| `slopsh` | includes the private `slop_syscall.h`, so `sdk-test` leaves it out (phase 0 item 5) | its rules also make `slopsh-initramfs.cpio` from `slopinit`, `sloplog`, `slopuser` and `slopbox` (leave that here) | the main suite runs `slopbox` and `spam` (pinned packages); the console suite boots the `make run` image (keep it here) |
+| `slopsh` | none | its rules also make `slopsh-initramfs.cpio` from `slopinit`, `sloplog`, `slopuser` and `slopbox` (leave that here) | the main suite runs `slopbox` and `spam` (pinned packages); the console suite boots the `make run` image (keep it here) |
 | `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (`sloplibc`'s sources at a pinned version); the package recipes are in `spam/recipes/` (move them) | the suites build and run `sloplibc` and every C component (3C decides which stay here) |
 | `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | `sloptls-trace` links a test build of `slopcrypto`'s `rsa.c` (add the object to a test part of the SDK) |
 | `spam` | links `sloptls` (its source at a pinned version) | none | `slophello`, `slopsh`, `slopbox`, `slopnet` and `slopcc` in its suites and images (pinned packages, or keep those suites here); `https-server.rs` includes files of `tests/sloptls/` (publish them with `sloptls`); `sandbox-probe.c` includes `slop_syscall.h` for raw system calls (a small assembly stub of its own) |
