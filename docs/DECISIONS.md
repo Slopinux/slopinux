@@ -305,11 +305,13 @@ one and mark the old one `Superseded by D-NNN`.
   group B here would let a change in `slopcc` be released without them. Putting the
   components' sources into the SDK for group B would change the SDK with every commit; the
   suites also read this repository's build rules.
-- **Limits:** the default is still the `slopcc` built here. Group B was not run against a
-  separate checkout yet. The compiler in the package is `slopcc` compiled by itself, today's
+- **Limits:** the default is still the `slopcc` built here. Of group B, `slopcc-diff`,
+  `slopcc-parse`, `slopas-diff`, `slopld-diff` and `sloparc-test` ran by hand in a separate
+  checkout with a `slopcc` built from the SDK alone (`SLOPCC_TOOLS`); how slopcc's repository
+  does this is still to be written. The compiler in the package is `slopcc` compiled by itself, today's
   default is compiled by GCC; `slopcc-libc-stage2` requires both to make the same build. In
-  `make check` nine suites of group C now start after `slopcc`'s own; they were before and between them.
-  What is missing for the move is in [DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C.
+  `make check` nine suites of group C now start after `slopcc`'s own; they were before and
+  between them. What is missing for the move is in [DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C.
 
 ## D-252 — A fix in a shared library means a new release of every program that contains it
 
