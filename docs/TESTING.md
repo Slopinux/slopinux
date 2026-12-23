@@ -337,7 +337,7 @@ the file of the component it tests.
   source part, an SDK without each file of the test part, a changed SDK file, and a program
   that differs.
   The archive must have the same bytes when it is made again from a copy with other times
-  and modes, contain the files and modes the test lists and the ordinary build's `spam`, and
+  and modes, contain the files and modes the test lists and the program that `SDK_SPAM` names, and
   nowhere name this repository's path. `repro-check` compares the archives of its two builds.
 - `make split-test` (part of `check`) — writes the own repository of each component that has a
   `repository/split.toml` with `scripts/split-component.py`
@@ -346,22 +346,25 @@ the file of the component it tests.
   messages and files it has here, and writing it again must give the same commit IDs. In the
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
-  suites that `suites` in `split.toml` names must pass. The recipe's commands, run on this host
-  with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there.
+  suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
+  The recipe's commands, run on this host with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
+  `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
+  archive must be refused when it is changed, and the unpacked source when its lock is newer.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, and what must fail: each path left out of the
   list, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
-  to 12 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
+  to 12 s and `spam` 45 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
   `make check` runs it beside that suite, after the first `.WAIT`. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
   component that has a `split.toml` and a `tests/NAME/boot.sl`, and run that script in the
-  SDK's test image. `slophello` must boot as PID 1 from its own directory and the unpacked
-  archive.
+  SDK's test image; for `spam` it is only `make boot-test-spam`, because its other QEMU suites
+  take minutes and run here anyway. `slophello` must boot as PID 1 from its own directory and
+  the unpacked archive.
   Five more boots must fail, each with the line on the console that shows why: a script
   that prints the success line in four ways and exits 1, a script killed by a signal, a
   script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints

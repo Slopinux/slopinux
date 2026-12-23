@@ -299,12 +299,25 @@ one and mark the old one `Superseded by D-NNN`.
   5. `analyze.sh` accepts a repository without C sources if it finds Rust crates and Clippy
      covers all of them.
   6. The first release is 0.1.0. The version is only in `sloptls/repository/settings.mk`.
+  7. A component that links a library names it under `libraries` in `split.toml`.
+     `split-component.py --library` then writes `NAME.lock`, and the shared Makefile fetches,
+     checks and unpacks that archive to `NAME/` with the rule it uses for the SDK.
+  8. `spam` is written in Rust, which Slopinux cannot compile by itself (D-167), so its package
+     has no recipe. With no `RELEASE_SOURCES`, `release.py` makes and tries such a package, and
+     refuses a manifest that names a source or build packages.
+  9. `spam`'s suites take `slopsh`, `slopbox` and `slopnet` from the SDK's test image, which
+     now has `slopnet` for that, and build `slophello` from a copy of its source. The SDK also
+     has `kernel-module.py`, which takes network modules from the kernel that the caller names.
+     The SDK stays version 2, which is not published yet.
+  10. The SDK's own `spam` is the program that `SDK_SPAM` in the `Makefile` names.
 - **Alternatives:** a compiled library works only with exactly the rustc that made it. The
   archives that GitHub makes of a tag may change their bytes, and hold tests and documents too.
   A copy of `sloptls` inside `spam`, or a Git submodule, would hide which version is used.
 - **Limits:**
   - A correction in `sloptls` reaches `spam` only when `spam` pins the new archive and is
     released again.
+  - `make clean` in a component's repository keeps the unpacked library. When its lock changes,
+    make stops and says to delete the directory.
   - The Rust steps of the shared CI have not run on GitHub yet, only their scripts here.
 
 ## D-253 — slopcc's own suites move with it; the slopcc build of the components stays
