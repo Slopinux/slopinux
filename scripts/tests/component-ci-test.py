@@ -6,10 +6,13 @@ component is built with the tools that built its SDK; read only, and use no secr
 archive that sdk-release.yml publishes must be the one that ci.yml keeps. Both workflows
 must try again when the package archive does not answer (#496): their function is run here
 with a pacman that fails. component.yml must install Rust as ci.yml does, in the version of the
-SDK's toolchain.mk, and only for a repository with Rust sources (D-254). The test then breaks each rule itself and must notice it.
+SDK's toolchain.mk, and only for a repository with Rust sources (D-254) or for slopcc's jobs
+in a checkout of this repository, which must run all of its system- targets (D-255). The test
+then breaks each rule itself and must notice it.
 
 Usage: component-ci-test.py
 """
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -18,7 +21,10 @@ import tempfile
 import textwrap
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+SETTINGS = Path(__file__).resolve().parents[2] / "slopcc/repository/settings.mk"
 TOOLCHAIN = Path(__file__).resolve().parents[1] / "toolchain.mk"
+PARTS = ["check, run-tests and release",
+         *re.search(r"^\.PHONY: system (system-.*)$", SETTINGS.read_text(), re.M)[1].split()]
 
 
 def values(text, key):
@@ -61,10 +67,11 @@ def rust_problems(ci, component):
         problems.append("component.yml installs Rust for every component")
     read = commands(component, "Read the Rust version of the SDK")
     version = re.search(r"^RUST_VERSION := (\S+)$", TOOLCHAIN.read_text(), re.M)[1]
-    for source, toolchain, expected in (
-            ("main.c", TOOLCHAIN.read_text(), (0, "")),
-            ("main.rs", TOOLCHAIN.read_text(), (0, f"version={version}\n")),
-            ("main.rs", "RUST_VERSION := new\n", (1, ""))):
+    for part, source, toolchain, expected in (
+            (PARTS[0], "main.c", TOOLCHAIN.read_text(), (0, "")),
+            (PARTS[0], "main.rs", TOOLCHAIN.read_text(), (0, f"version={version}\n")),
+            (PARTS[1], "main.c", TOOLCHAIN.read_text(), (0, f"version={version}\n")),
+            (PARTS[0], "main.rs", "RUST_VERSION := new\n", (1, ""))):
         with tempfile.TemporaryDirectory() as directory:
             top = Path(directory)
             (top / "sdk").mkdir()
@@ -72,18 +79,34 @@ def rust_problems(ci, component):
             (top / source).touch()
             (top / "output").touch()
             result = subprocess.run(["bash", "-c", f"runuser() {{ :; }}\n{read}"], cwd=top,
-                                    env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": "output"},
+                                    env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": "output",
+                                         "PART": part},
                                     capture_output=True, text=True)
             found = result.returncode, (top / "output").read_text()
             if found != expected:
-                problems.append(f"the Rust version for {source} is {found}, not {expected}: "
+                problems.append(f"the Rust version for {source} in {part} is {found}, not {expected}: "
                                 f"{result.stderr}")
+    return problems
+
+
+def part_problems(component):
+    """Every component has the job PARTS[0], and slopcc one for each of its system- targets."""
+    problems = []
+    lists = [json.loads(text) for text in re.findall(r"'(\[\".*\"\])'", component)]
+    if lists != [PARTS, PARTS[:1]] or \
+            "fromJSON(github.event.repository.name == 'slopcc'\n" not in component:
+        problems.append(f"component.yml has the jobs {lists}")
+    for step, start in (("make check", "check"), ("make run-tests", "check"),
+                        ("make release", "check"), ("make ${{ matrix.part }}", "system-")):
+        if f"      - name: {step}\n        if: startsWith(matrix.part, '{start}')\n" \
+                not in component:
+            problems.append(f"component.yml runs {step} in the wrong job")
     return problems
 
 
 def check(ci, component, release):
     problems = retry_problems("ci.yml", ci) + retry_problems("component.yml", component) \
-        + rust_problems(ci, component)
+        + rust_problems(ci, component) + part_problems(component)
     for key in ("image", "ARCH_SNAPSHOT"):
         ours, theirs = values(ci, key), values(component, key)
         if len(ours) != 1 or ours != theirs:
@@ -123,6 +146,10 @@ def main():
         (1, "        if: steps.rust.outputs.version\n", "", "Rust for every component"),
         (1, "sdk/toolchain.mk)", "sdk/sdk.mk)", "the Rust version for main.rs"),
         (1, "-name '*.rs'", "-name '*.c'", "the Rust version for main.c"),
+        (1, '"$PART" != system-* && ', "", "the Rust version for main.c in system-check"),
+        (1, ', "system-stage2"', "", "has the jobs"),
+        (1, "name == 'slopcc'\n", "name != 'slopcc'\n", "has the jobs"),
+        (1, "startsWith(matrix.part, 'system-')", "false", "in the wrong job"),
     )
     for number, old, new, message in breaks:
         changed = list(texts)

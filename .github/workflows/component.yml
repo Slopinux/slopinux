@@ -21,6 +21,10 @@
 # A repository with Rust sources also gets the oldest Rust version that the SDK supports, as
 # this repository's CI does (D-254).
 #
+# slopcc has three more jobs, which run its Makefile's targets system-check, system-stage2 and
+# system-stage2-opt: the suites that compile all of Slopinux, in a checkout of this repository
+# at the commit that slopcc's slopinux.commit names (D-255).
+#
 # This workflow reads no secret, holds no key and publishes nothing. For a tag it keeps
 # build/release in the artifact "release", as release.tar, for an owner to check and sign.
 
@@ -38,9 +42,18 @@ env:
 
 jobs:
   test:
-    name: check, run-tests and release
+    name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event.repository.name == 'slopcc' && 120 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: >-
+          ${{ fromJSON(github.event.repository.name == 'slopcc'
+              && '["check, run-tests and release", "system-check", "system-stage2", "system-stage2-opt"]'
+              || '["check, run-tests and release"]') }}
+    env:
+      PART: ${{ matrix.part }}
     container:
       image: archlinux:base-20261129.0.632636
       options: --init --device /dev/kvm
@@ -74,9 +87,9 @@ jobs:
           install -Suu \
               gcc binutils make python git curl diffutils grep sed gawk findutils \
               coreutils qemu-system-x86 qemu-system-x86-firmware linux-zen \
-              rustup openssl
+              rustup openssl qemu-user
           test -f /boot/vmlinuz-linux-zen
-          pacman -Q gcc binutils make python qemu-system-x86 linux-zen rustup openssl
+          pacman -Q gcc binutils make python qemu-system-x86 linux-zen rustup openssl qemu-user
 
       # The whole history, to see whether a tag is on main.
       - uses: actions/checkout@v7
@@ -111,7 +124,10 @@ jobs:
         working-directory: /home/slop/component
         run: |
           set -euo pipefail
-          if [[ -z "$(find . -name '*.rs' -print -quit)" ]]; then echo "no Rust sources"; exit; fi
+          if [[ "$PART" != system-* && -z "$(find . -name '*.rs' -print -quit)" ]]; then
+              echo "no Rust sources"
+              exit
+          fi
           runuser -u slop -- env HOME=/home/slop make sdk/component.mk
           version=$(sed -n 's/^RUST_VERSION := *//p' sdk/toolchain.mk)
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -138,17 +154,26 @@ jobs:
           echo "/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin" \
               >> "$GITHUB_PATH"
 
+      - name: make ${{ matrix.part }}
+        if: startsWith(matrix.part, 'system-')
+        working-directory: /home/slop/component
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: make -j"$(nproc)" -Otarget "$PART"
+
       - name: make check
+        if: startsWith(matrix.part, 'check')
         working-directory: /home/slop/component
         shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: make -j"$(nproc)" -Otarget check
 
       - name: make run-tests
+        if: startsWith(matrix.part, 'check')
         working-directory: /home/slop/component
         shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: QEMU_ACCEL=kvm make run-tests
 
       - name: make release
+        if: startsWith(matrix.part, 'check')
         working-directory: /home/slop/component
         shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: |
@@ -161,7 +186,7 @@ jobs:
               -C build -cf build/release.tar release
 
       - name: Keep the unsigned release files
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && startsWith(matrix.part, 'check')
         uses: actions/upload-artifact@v7
         with:
           name: release
@@ -172,9 +197,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: reports
+          name: reports-${{ strategy.job-index }}
           path: |
             /home/slop/component/build/reports/
             /home/slop/component/build/logs/
+            /home/slop/component/build/slopinux/build/logs/
           if-no-files-found: ignore
           retention-days: 14
