@@ -29,4 +29,5 @@ stays = [
     "tests/slopcc-build",
     "tests/spam/slopcc-package.rs",
 ]
+generated = ["sloplibc"]
 suites = ["slopcc-parse-test"]
