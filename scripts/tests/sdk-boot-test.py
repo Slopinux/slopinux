@@ -52,12 +52,15 @@ SLOPHELLO = "$(eval $(call BOOT_INIT,slophello,%s))\n"
 # The components whose own repository boots them.
 SPLIT = [name for name in split_test.components()
          if (split_test.ROOT / "tests" / name / "boot.sl").is_file()]
+# spam's other suites take minutes and are in this repository's run-tests anyway.
+RUN = {"spam": "boot-test-spam"}
 # Repository, target, more arguments for make, whether it passes, a whole line of the serial log
 # and a part of what make prints.
 BOOTS = [
     ("slopfetch", "boot-test-hangs", ["TIMEOUT=30"], False,
      "[test] hanging", "did not exit within 30s"),
-    *((f"split/{name}/repository", "run-tests", [], True, PASS, f"boot-test-{name}: PASS")
+    *((f"split/{name}/repository", RUN.get(name, "run-tests"), [], True, PASS,
+       f"boot-test-{name}: PASS")
       for name in SPLIT),
     ("slopfetch", "boot-test-imitates", [], False,
      "[result] boot-test: FAIL (exit status 1)", "FAIL"),
@@ -109,7 +112,8 @@ def main():
         (WORK / "split" / name).mkdir(parents=True)
         split = split_test.write(WORK / "split" / name, name)
         (split / "build").mkdir()
-        shutil.copy(sdk_test.ARCHIVE, split / "build")  # so that make need not download it
+        for archive in (sdk_test.ARCHIVE, *split_test.LIBRARIES):
+            shutil.copy(archive, split / "build")  # so that make need not download it
     for name, text in SCRIPTS.items():
         (WORK / "slopfetch" / f"{name}.sl").write_text(text)
     sdk_test.repository(WORK / "slophello", ["slophello"],

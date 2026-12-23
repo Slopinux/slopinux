@@ -1,0 +1,65 @@
+# What goes from Slopinux/slopinux to spam's own repository: split-component.py describes the
+# first four keys and split-test.py the others.
+moves = [
+    "docs/spam/DECISIONS.md",
+    "docs/spam/HANDOFF.md",
+    "docs/spam/README.md",
+    "docs/spam/STATUS.md",
+    "docs/spam/TESTING.md",
+    "scripts/make-spam-build-initramfs.py",
+    "scripts/make-spam-core-initramfs.py",
+    "scripts/make-spam-repo-initramfs.py",
+    "scripts/make-spam-sandbox-initramfs.py",
+    "scripts/tests/httpfixture-test.py",
+    "scripts/tests/spam-alias-test.py",
+    "scripts/tests/spam-archive-test.py",
+    "scripts/tests/spam-build-test.py",
+    "scripts/tests/spam-cache-clean-test.py",
+    "scripts/tests/spam-codec-test.py",
+    "scripts/tests/spam-completion-test.py",
+    "scripts/tests/spam-config-test.py",
+    "scripts/tests/spam-core-test.py",
+    "scripts/tests/spam-doctor-test.py",
+    "scripts/tests/spam-fuzz-test.sh",
+    "scripts/tests/spam-history-test.py",
+    "scripts/tests/spam-http-qemu-test.py",
+    "scripts/tests/spam-http-repo-servers.py",
+    "scripts/tests/spam-http-repo-test.py",
+    "scripts/tests/spam-http-test.py",
+    "scripts/tests/spam-https-qemu-test.py",
+    "scripts/tests/spam-https-repo-test.py",
+    "scripts/tests/spam-https-test.py",
+    "scripts/tests/spam-lock-test.py",
+    "scripts/tests/spam-meta-test.py",
+    "scripts/tests/spam-package-test.py",
+    "scripts/tests/spam-profiles-test.py",
+    "scripts/tests/spam-publish-test.py",
+    "scripts/tests/spam-repo-rules-test.py",
+    "scripts/tests/spam-repo-test.py",
+    "scripts/tests/spam-resolver-test.py",
+    "scripts/tests/spam-sandbox-test.sh",
+    "scripts/tests/spam-unit-test.sh",
+    "scripts/tests/spam-unpublish-test.py",
+    "scripts/tests/spam-upgrade-test.py",
+    "scripts/tests/spam-versions-test.py",
+    "spam/main.rs",
+    "spam/repository",
+    "spam/rules.mk",
+    "spam/src",
+    "spam/vars.mk",
+    "tests/spam",
+]
+copies = [
+    "LICENSE",
+    "scripts/make-initramfs.sh",
+    "slophello/slophello.c",
+    "tests/sloplibc/dnsserver.py",
+]
+# LIVE-REPO.md describes the repository of all packages, spam/recipes are slopcc's packages, and
+# the path test is one of slopsh.
+stays = ["docs/spam/LIVE-REPO.md", "scripts/tests/slopsh-spam-path-test.py", "spam/recipes"]
+libraries = ["sloptls"]
+# All 22 programs and Clippy for them take too long for split-test. spam-https-test includes the
+# files of sloptls/testing.
+all = false
+suites = ["clippy-spam-https-test", "httpfixture-test", "spam-codec-run", "spam-http-initramfs"]
