@@ -6,7 +6,7 @@
 #include "login-policy.h"
 #include "slopcrypto.h"
 
-int login_read_request(int fd, char request[static LOGIN_REQUEST_SIZE], char **password)
+int login_read_request(int fd, char request[static LOGIN_REQUEST_SIZE], size_t *password)
 {
     size_t used = 0;
     size_t name;
@@ -31,7 +31,7 @@ int login_read_request(int fd, char request[static LOGIN_REQUEST_SIZE], char **p
         strlen(request + name + 1) != used - name - 2 ||
         used - name - 2 > AUTH_PASSWORD_MAX)
         goto refuse;
-    *password = request + name + 1;
+    *password = name + 1;
     return 0;
 refuse:
     slop_wipe(request, LOGIN_REQUEST_SIZE);

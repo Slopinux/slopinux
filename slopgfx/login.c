@@ -65,10 +65,18 @@ static int give_up(struct login_check *c)
 static void run(const char *program, int request, int answer)
 {
     char *args[] = {(char *)program, NULL}, *env[] = {NULL};
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || dup2(request, 0) != 0 ||
-        dup2(answer, 1) != 1 || close_range(3, UINT32_MAX, 0))
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0))
         _exit(127);
-    execve(program, args, env);
+    int in = dup2(request, 0);
+    if (in < 0)
+        _exit(127);
+    int out = dup2(answer, 1);
+    if (out >= 0) {
+        if (!close_range(3, UINT32_MAX, 0))
+            execve(program, args, env);
+        (void)close(out);
+    }
+    (void)close(in);
     _exit(127);
 }
 

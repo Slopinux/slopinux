@@ -22,7 +22,7 @@
 int main(int argc, char **argv)
 {
     char request[LOGIN_REQUEST_SIZE];
-    char *password;
+    size_t password;
     struct passwd account;
     uint32_t answer[2] = { 0, 0 };
     int allowed;
@@ -39,7 +39,7 @@ int main(int argc, char **argv)
         return 2;
     }
     /* Only console login can enforce a mandatory password change, hence NULL. */
-    allowed = login_verify(request, password, &account, NULL);
+    allowed = login_verify(request, request + password, &account, NULL);
     slop_wipe(request, sizeof request);
     if (allowed && (account.pw_uid == 0 || account.pw_uid == 65534 ||
                     account.pw_gid == 0 ||

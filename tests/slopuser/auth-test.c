@@ -971,7 +971,7 @@ static void test_output_restart(int switch_discipline)
 /* Read `length` bytes as a login-verify request, written `step` bytes at a time by a
  * child. -1 refused and wiped, 0 accepted, -2 refused with something left behind. */
 static int request_result(const char *bytes, size_t length, size_t step,
-                          char request[static LOGIN_REQUEST_SIZE], char **password)
+                          char request[static LOGIN_REQUEST_SIZE], size_t *password)
 {
     int ends[2];
     int result;
@@ -1025,7 +1025,7 @@ static void test_login_request(void)
     };
     char request[LOGIN_REQUEST_SIZE];
     char bytes[2 * LOGIN_REQUEST_SIZE];
-    char *password;
+    size_t password = 0;
     size_t i;
 
     for (i = 0; i < sizeof refused / sizeof refused[0]; i++) {
@@ -1037,13 +1037,13 @@ static void test_login_request(void)
                              &password) == -1, what);
     }
     check(request_result("alice\0secret\0", 13, 64, request, &password) == 0 &&
-              strcmp(request, "alice") == 0 && strcmp(password, "secret") == 0,
+              strcmp(request, "alice") == 0 && strcmp(request + password, "secret") == 0,
           "login request: name and password");
     check(request_result("alice\0secret\0", 13, 1, request, &password) == 0 &&
-              strcmp(request, "alice") == 0 && strcmp(password, "secret") == 0,
+              strcmp(request, "alice") == 0 && strcmp(request + password, "secret") == 0,
           "login request: one byte at a time");
     check(request_result("\0\0", 2, 64, request, &password) == 0 &&
-              request[0] == '\0' && password[0] == '\0',
+              request[0] == '\0' && request[password] == '\0',
           "login request: empty strings are for login_verify to refuse");
 
     memset(bytes, 'a', sizeof bytes);
@@ -1051,8 +1051,8 @@ static void test_login_request(void)
     bytes[AUTH_NAME_MAX + 1 + AUTH_PASSWORD_MAX] = '\0';
     check(request_result(bytes, LOGIN_REQUEST_SIZE - 1, 64, request, &password) == 0 &&
               strlen(request) == AUTH_NAME_MAX &&
-              strlen(password) == AUTH_PASSWORD_MAX &&
-              password + AUTH_PASSWORD_MAX + 1 <= request + sizeof request,
+              strlen(request + password) == AUTH_PASSWORD_MAX &&
+              password + AUTH_PASSWORD_MAX + 1 <= sizeof request,
           "login request: the longest name and password");
     check(request_result(bytes, LOGIN_REQUEST_SIZE, 64, request, &password) == -1,
           "login request: refuse and wipe one byte more than the longest");

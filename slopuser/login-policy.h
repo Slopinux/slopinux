@@ -16,9 +16,10 @@ int login_verify(const char *user, char password[static AUTH_PASSWORD_MAX+1],
 /* The longest name and password with their terminators, and one byte more. */
 #define LOGIN_REQUEST_SIZE (AUTH_NAME_MAX + 1 + AUTH_PASSWORD_MAX + 1 + 1)
 /* Read "NAME\0PASSWORD\0" up to end of file into `request`, whose start is then the name.
- * *password points into it with AUTH_PASSWORD_MAX+1 bytes of room, as login_verify needs.
+ * *password is where the password starts in it, with AUTH_PASSWORD_MAX+1 bytes of room
+ * as login_verify needs.
  * Returns 0, or -1 for anything else, with all of `request` wiped. */
-int login_read_request(int fd, char request[static LOGIN_REQUEST_SIZE], char **password);
+int login_read_request(int fd, char request[static LOGIN_REQUEST_SIZE], size_t *password);
 /* After reporting a generic rejection, before accepting another attempt. */
 void login_failure_delay(void);
 
