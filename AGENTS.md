@@ -169,7 +169,8 @@ an ignored directory).
 
 ## 8. Code conventions
 
-- One component per top-level directory (`sloplibc/`, `slopbox/`, `slopinit/`, …).
+- One component per top-level directory (`sloplibc/`, `slopbox/`, `slopinit/`, …), as long as
+  it is here (§8b).
   Small, focused source files; never one giant file. Its build rules and test targets go
   into its own `vars.mk` and `rules.mk`, not the top `Makefile` (ARCHITECTURE.md §8).
 - C: `-std=c17 -Wall -Wextra -Werror`, no implicit declarations, no VLAs.
@@ -197,6 +198,20 @@ Full model in `docs/ARCHITECTURE.md` §9. The rules every agent applies:
   handling) in DECISIONS.md.
 - Crypto: established standards only, tested against official test vectors. Never describe
   Slopinux crypto as secure or production-ready — it has had no independent review.
+
+## 8b. Repositories
+
+Owner decision D-258; the plan, the order and the state are in `docs/DECENTRALIZATION.md`.
+
+- Every program, every library and every package gets its own Git repository, `sloplibc` too.
+  This repository keeps the images, package locks, tests of several components, the SDK and the
+  shared tools. Do not add a new program to an existing component or package.
+- Once a component has moved, change it only in its own repository. A copy in two places is
+  temporary and has a written condition for its removal.
+- If a change needs several repositories, link the pull requests and test the candidate files
+  together, named by their SHA-256. Pins advance in the order of the dependencies.
+- A component's repository contains no script, credential or CI job that publishes to the official
+  SPAM repository. Owners publish with `Slopinux/spam-tools`.
 
 ## 9. Documentation map
 

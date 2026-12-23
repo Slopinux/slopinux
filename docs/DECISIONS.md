@@ -276,6 +276,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-255 | slopcc's repository: two packages in a release, and a pinned checkout for the system's sources | project (this file) |
 | D-256 | The owners' answers to the open questions of the split | project (this file) |
 | D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
+| D-258 | One repository and one package for every program and library (amends D-254, D-256) | project (this file) |
 
 ---
 
@@ -3208,3 +3209,31 @@ one and mark the old one `Superseded by D-NNN`.
   version a few weeks after the next one, so the images then have to move to a newer version.
 - **Until the change:** an owner publishes a release of `Slopinux/kernel`, and the builds here
   take that one by default. D-010 applies until then.
+
+## D-258 — One repository and one package for every program and library (amends D-254, D-256)
+
+- **Date:** 2026-12-23 · **Status:** the target is decided by the owners
+  ([#522](https://github.com/Slopinux/slopinux/issues/522)). The table, the order and the
+  handling of shared code are proposed for review.
+- **Problem:** #479 left `slopinit`, `sloplog`, `slopuser`, `slopnet`, `sloplibc` and `slopcrypto`
+  in this repository, because their changes often span components. D-254 said that a library
+  is not a package. Several packages hold more than one program.
+- **Choice:**
+  1. Every program, every library and every package gets its own Git repository, `sloplibc` and
+     `slopcc-bootstrap` too. There are no permanent exceptions. How often changes span
+     components decides the order and the tests.
+  2. Packages with several programs are split: `slopinit` and `slopctl`, `sloplogd` and `sloplog`,
+     the five account programs, the five compiler programs, the two of Stage 10. A link such as
+     `slopui` or a command of `slopbox` is not a program of its own.
+  3. A library also gets a versioned SPAM package. Its source archive stays: builds pin it, and
+     Rust needs it. The SDK records the version and SHA-256 of what it is made from.
+  4. Code that several programs compile in becomes a library or a public header with one owner
+     before they are separated. It is never copied for good.
+  5. This repository keeps the integration: images, locks, common tests, SDK and shared tools.
+  6. Publishing to the official SPAM repository happens only with the shared tools of the
+     maintainers, never from a component's repository.
+- **Consequences:** about 30 repositories. A fix in `sloplibc` needs a new release of every
+  program, as before (D-252), but the steps are spread over more pull requests.
+- **Limits:** only the plan and the agent rules change here. Which repositories are prepared is in
+  [DECENTRALIZATION.md](DECENTRALIZATION.md#the-repository-of-each-program). `release.py` cannot
+  write a package of a library yet.

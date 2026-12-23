@@ -15,7 +15,7 @@ release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE
   The output depends only on the version and the contents of the files.
 
 release.py source NAME VERSION OUT --sources FILE...
-  For a library, which is not a package: users pin its source (D-254). Below build/ it writes
+  For a library, whose source its users pin (D-254). Below build/ it writes
     OUT/NAME-VERSION.tar.gz  the directory NAME/ with the sources. One from another
                              directory, such as LICENSE, is put into NAME/ itself.
     OUT/SHA256SUMS
