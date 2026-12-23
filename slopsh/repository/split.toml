@@ -1,0 +1,28 @@
+# What goes from Slopinux/slopinux to slopsh's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    "docs/slopsh",
+    "slopsh",
+    "tests/slopsh/bench_slopsh.py",
+    "tests/slopsh/boot.sl",
+    "tests/slopsh/fd-faults.c",
+    "tests/slopsh/fuzz_slopsh.py",
+    "tests/slopsh/test_slopsh.py",
+]
+copies = [
+    "LICENSE",
+    "config/slop/slopsh-root.conf",
+    # Also in the images here, for slopinit's self-test.
+    "tests/slopsh/posix.sl",
+]
+stays = [
+    # The console of `make run`'s image.
+    "scripts/tests/slopsh-console-test.py",
+    # How slopcc's build of slopsh is tested: slopcc/rules.mk.
+    "scripts/tests/slopsh-left-out-test.py",
+    "scripts/tests/slopsh-spam-path-test.py",
+    # Only slopinit's self-test runs it.
+    "tests/slopsh/smoke.sl",
+]
+suites = ["slopsh-fuzz"]
+recipe-suite = "slopsh-test"

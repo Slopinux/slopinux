@@ -1,0 +1,21 @@
+# The slopsh package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "slopsh"
+version = "@VERSION@"
+description = "Shell for scripts and interactive use"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "slopsh-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

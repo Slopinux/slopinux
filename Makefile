@@ -129,6 +129,11 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     sandbox-probe
 SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
 
+# The tests of the components' future repositories (D-249). slopsh's also runs slopsh-test, so
+# it runs beside that one, on a quiet machine (CHECK_LAST).
+SPLIT_TESTS := $(patsubst %/repository/split.toml,split-test-%,$(wildcard */repository/split.toml))
+SPLIT_TESTS_LAST := split-test-slopsh
+
 include $(COMPONENTS:%=%/vars.mk)
 
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
@@ -168,7 +173,8 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
     attribution-test check-parts-test docs-only-test stage6-packages-test base-commands-test \
-    locked-image-test image-report-test sdk-test component-ci-test release-test split-test
+    locked-image-test image-report-test sdk-test component-ci-test release-test \
+    $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS))
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
     run-test-stage6-crash run-test-slopsh \
     run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk \
@@ -185,7 +191,8 @@ all: $(ALL_TARGETS)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
+CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan $(SPLIT_TESTS_LAST) \
+    .WAIT spam-http-run .WAIT spam-https-run
 check: $(CHECK_TARGETS) $(CHECK_LAST)
 	@echo "check: PASS"
 
@@ -499,13 +506,12 @@ release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
 # The future repository of each component that has a split.toml, written by
 # scripts/split-component.py and tested and released there (D-246, D-249). slopsh and slopcc
 # build the release's recipe.
-SPLIT_TESTS := $(patsubst %/repository/split.toml,split-test-%,$(wildcard */repository/split.toml))
 .PHONY: $(SPLIT_TESTS)
 $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
 
-split-test: $(SPLIT_TESTS)
+split-test: $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS)) .WAIT $(SPLIT_TESTS_LAST)
 	@echo "split-test: PASS ($(words $(SPLIT_TESTS)) components)"
 
 # ---------------------------------------------------------------------------
