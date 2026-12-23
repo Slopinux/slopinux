@@ -241,7 +241,8 @@ def test_written(work, component, lists):
 
     # On top: every file is still there, with the shared ones, and only documents differ.
     old, new = split.files(out, "main"), split.files(out, split.BRANCH)
-    moved = {name.removeprefix(f"{component}/repository/"): entry for name, entry in old.items()}
+    origin = {name.removeprefix(f"{component}/repository/"): name for name in old}
+    moved = {name: old[origin[name]] for name in origin}
     del moved["split.toml"]
     shared = {name.removeprefix(f"{split.SHARED}/") for name in split.files(source, "HEAD",
                                                                            split.SHARED)}
@@ -256,7 +257,11 @@ def test_written(work, component, lists):
               if parent.is_relative_to(out)}
     for name in new:
         text = (out / name).read_text()
-        check(str(ROOT) not in text, f"{name} names this repository's directory")
+        # Documents may name a directory that this one happens to be, as CI's root job does.
+        before = git(out, "show", f"main:{origin[name]}") if name in origin and str(ROOT) in text \
+            else ""
+        check(text.count(str(ROOT)) == before.count(str(ROOT)),
+              f"{name} names this repository's directory")
         check(name not in shared or "@COMPONENT@" not in text and "@COMMIT" not in text,
               f"{name} was not filled in")
         for _, link in split.LINK.findall(text) if name.endswith(".md") else ():
