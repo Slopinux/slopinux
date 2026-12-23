@@ -144,7 +144,10 @@ def test_history(work):
                 path.write_text(content)
                 path.chmod(0o755 if name.endswith(".sh") else 0o644)
         git(source, "add", "--all")
-        git(source, "commit", "--quiet", "--message", message, env=env)
+        trace = work / "history-trace"
+        git(source, "commit", "--quiet", "--message", message, env={**env, "GIT_TRACE": trace})
+        check("maintenance" not in trace.read_text(),
+              "git still works on the repository after a commit has returned (#503)")
 
     text = "".join(f"line {n}\n" for n in range(40))
     commit("start", {"tool/a": text, "tool/run.sh": "x\n", "LICENSE": "free\n", "old/b": text})
