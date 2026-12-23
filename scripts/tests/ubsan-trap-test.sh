@@ -72,73 +72,18 @@ else
     done
 fi
 
-# count_traps <file>: sets TRAPS to the number of ud2 instructions, or fails.
-count_traps() {
-    TRAPS=0
-    if ! objdump -d "$1" >"$TMP/objdump.txt" 2>>"$log"; then
-        fail "objdump cannot disassemble $1"
-        return 1
-    fi
-    TRAPS=$(grep -c 'ud2' "$TMP/objdump.txt")
-    echo "$1: $TRAPS ud2 instructions" >>"$log"
-}
-
-# -fsanitize-trap=all must leave no call into a sanitizer runtime. The ELF audit already
-# rejects unresolved and foreign symbols; this names the specific failure. nm's own
-# status is checked, so an nm failure cannot pass as "no symbols". Every binary this build
-# produces with a -ubsan name is checked (Stage 6 criterion 8 adds the runtime
-# components), plus the two probes whose names do not end in -ubsan.
-check_binary() {
-    b=$1
-
-    if [ ! -f "$b" ]; then
-        fail "$b is missing"
-        return
-    fi
-    if ! nm "$b" >"$TMP/nm.txt" 2>>"$log"; then
-        fail "nm cannot read $b"
-    elif [ ! -s "$TMP/nm.txt" ]; then
-        fail "nm listed no symbols for $b"
-    elif grep -qi 'ubsan\|sanitizer' "$TMP/nm.txt"; then
-        fail "$b contains sanitizer runtime symbols"
-    fi
-    if count_traps "$b" && [ "$TRAPS" -eq 0 ]; then
-        fail "$b contains no trap instructions; is it instrumented?"
-    fi
-    if [ ! -f "$b.map" ]; then
-        fail "$b has no linker map"
-    else
-        if ! grep -qE '^LOAD .*/libsloplibc-ubsan(-debug)?\.a$' "$b.map" \
-                >>"$log" 2>&1; then
-            fail "$b was not linked against a UBSan sloplibc"
-        fi
-        if grep -qE '^LOAD .*/libsloplibc(-debug)?\.a$' "$b.map" >>"$log" 2>&1; then
-            fail "$b was linked against an uninstrumented sloplibc"
-        fi
-        if grep -qE '^LOAD .*/libslopcrypto\.a$' "$b.map" >>"$log" 2>&1; then
-            fail "$b was linked against an uninstrumented slopcrypto"
-        fi
-    fi
-}
-
-for b in "$BUILD"/bin/*-ubsan; do
-    check_binary "$b"
-done
-check_binary "$SUITE_DEBUG"
-check_binary "$BIN"
-# The slopnet parser and resolver tests are UBSan builds whose names do not end in -ubsan
-# (Stage 8 #14k, D-150 choice 15).
-check_binary "$BUILD/bin/slopnet-parser-test"
-check_binary "$BUILD/bin/resolv-test"
-
-# The libraries themselves must be instrumented, independent of the test objects.
-for l in "$LIB" "$LIB_DEBUG" "$CRYPTO_LIB"; do
-    if [ ! -f "$l" ]; then
-        fail "$l is missing"
-    elif count_traps "$l" && [ "$TRAPS" -eq 0 ]; then
-        fail "$l contains no trap instructions; the library is not instrumented"
-    fi
-done
+# Every binary this build produces with a -ubsan name (Stage 6 criterion 8 adds the runtime
+# components), the two probes and the slopnet parser and resolver tests, which are UBSan
+# builds whose names do not end in -ubsan (Stage 8 #14k, D-150 choice 15), and the libraries
+# themselves, independent of the test objects. ubsan-check.sh says what must hold.
+if ! scripts/ubsan-check.sh "$TMP" "$BUILD"/bin/*-ubsan "$SUITE_DEBUG" "$BIN" \
+        "$BUILD/bin/slopnet-parser-test" "$BUILD/bin/resolv-test" \
+        "$LIB" "$LIB_DEBUG" "$CRYPTO_LIB" 2>"$TMP/check.err"; then
+    fail "scripts/ubsan-check.sh found a problem"
+fi
+while IFS= read -r line; do
+    fail "$line"
+done <"$TMP/check.err"
 
 # Each UBSan binary must link its UBSan library, not the plain one. The map's LOAD lines
 # name every archive the linker read.
