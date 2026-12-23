@@ -158,9 +158,6 @@ run-test-spam-core: $(SPAM_CORE_INITRAMFS)
 # Stage 8 #11 part 1: the build sandbox (D-112). sandbox-probe is a C helper that runs
 # inside the sandbox; the host suite checks specifications and, where user namespaces
 # are available, real runs (SKIP with the reason elsewhere); the QEMU suite is the proof.
-SANDBOX_PROBE := $(BIN)/sandbox-probe
-SANDBOX_PROBE_OBJ := $(OBJ)/tests/spam/sandbox-probe.o
-SANDBOX_PROBE_AUDIT := $(BUILD)/.audit-sandbox-probe
 $(SANDBOX_PROBE_OBJ): tests/spam/sandbox-probe.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-sandbox-probe.log \

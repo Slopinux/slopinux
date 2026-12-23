@@ -805,7 +805,9 @@ A manual TCG run keeps
 
 The two halves together are `make check` (D-236): `make check-parts-test` fails if a suite
 is in neither or in both, or if a half has no job for one of the users. It also fails if
-`make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM.
+`make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM,
+and if a Makefile uses a variable before its definition, because a target added to a list that
+way is never made (#495).
 A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
 at the top of the repository or a component's `README.md`) skips all nine jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
