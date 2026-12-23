@@ -265,8 +265,49 @@ one and mark the old one `Superseded by D-NNN`.
 | D-244 | CI boots the disk, the installer and Live through UEFI (amends D-085) | project (this file) |
 | D-245 | One file defines the packages of the base system | project (this file) |
 | D-246 | A component's repository is written by a script and tested here first | project (this file) |
+| D-247 | One function prepares the root tree of every image (amends D-237) | project (this file) |
 
 ---
+
+## D-247 — One function prepares the root tree of every image (amends D-237)
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 2 item 2); the details are proposed for
+  review.
+- **Problem:** `make-stage6-root-image.sh` wrote the root tree of the Stage 6 image and
+  `scripts/stage10.py` those of the disk and of Live, each with its own list of programs,
+  slopbox links and modes. The next steps give each image a profile, a lock file and a
+  report of its files, and would have had to do that twice.
+- **Choice:**
+  1. `prepare_tree` in `scripts/stage10.py` writes all three trees. The installer has no
+     system tree of its own: it carries the finished disk image.
+  2. What differs is data: `STAGE6`, `DISK` and `LIVE` name `/init`, the programs, units,
+     accounts, extra files and modes. Slopbox links, directories and common modes are
+     listed once.
+  3. It returns the regular files it placed, with path, source and mode, for the later
+     report. Links, directories and FIFOs are not in that list.
+  4. One small function, `program`, says where a program is: in a `bin` directory or in an
+     installed SPAM profile. It works for all three trees; only the Stage 6 command has
+     the option `--installed` so far.
+  5. `make-stage6-root-image.sh` is gone; `stage10.py stage6` replaces it. As a wrapper it
+     would only have passed its arguments on. The refused paths, the check for missing
+     programs and `spam check` before the image is touched are the same.
+  6. The unit directory and the overlay are no longer arguments, because every caller passed
+     the same ones. Units are named one by one, and `stage10-test` fails if one in
+     `config/slop/services-stage6` is not named.
+  7. The disk's tree already has `passwd` as 4755, so that the list is right. Before, only
+     `make-disk-image.sh` set it. The image is the same.
+- **Evidence:** the Stage 6 image, its UBSan build, both slopcc builds of it, the disk, the
+  installer and Live are byte-identical before and after.
+- **Alternatives:** a separate module for the tree would be one more file, and the plan
+  names `stage10.py`. Reading the slopbox links from `BASE_COMMANDS` in `release.py` would
+  save the second list, but `base-commands-test` compares the two to find a mistake in
+  either.
+- **Limits:**
+  - The Stage 6 image still takes the modes of its two unit directories from the checkout,
+    so a checkout with another umask gives another image. The media set 0755.
+  - The test images made by `make-slopinit-initramfs.sh` and `make-sdk-image.py` keep their
+    own lists.
 
 ## D-246 — A component's repository is written by a script and tested here first
 

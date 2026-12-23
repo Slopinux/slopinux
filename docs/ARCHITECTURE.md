@@ -873,6 +873,11 @@ fingerprints so preserved mtimes do not hide replacements); built-in drivers are
 skipped and both virtio PCI transport and
 network drivers are requested (D-100).
 
+- `prepare_tree` in `scripts/stage10.py` writes the root tree of the Stage 6 image, the disk
+  and Live (D-247). The installer's root has only the installer and the disk image. What an
+  image has that another has not (`/init`, programs, units, accounts, extra files, modes) is
+  in `STAGE6`, `DISK` and `LIVE` at the top of that part of the file; the slopbox links,
+  directories and common modes are there once. A new program or unit has to be added there.
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
 - Every compile/link step goes through `scripts/build-step.sh`, which captures the step's

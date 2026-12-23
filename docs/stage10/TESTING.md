@@ -37,7 +37,13 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   55.2 s on the developer host (2026-12-23; 29 to 49 s with KVM).
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
   binaries and checks the partition table, staged file modes under different
-  source and builder umasks, and slopbox links against the Stage 6 list.
+  source and builder umasks, and slopbox links against `BASE_COMMANDS` in
+  `scripts/release.py`. For the Stage 6 image, the disk and Live, with programs
+  from a `bin` directory and from an installed profile, the list of files that
+  `prepare_tree` returns must match the tree in path, content and mode, and a
+  missing program must leave the old tree alone (D-247). It also checks that the
+  Stage 6 image has every unit of `config/slop/services-stage6` and refuses
+  output outside `build/`.
   It also replays Live mount tables and tests detection of a USB tail write.
   `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots
