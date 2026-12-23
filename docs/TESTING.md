@@ -219,7 +219,7 @@ the file of the component it tests.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   `run-tests` prerequisites from make's database and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
-  default-build suite (all eleven, 14i's `run-test-libc-slopcc` and `-debug` and 14k's four
+  default-build suite (all twelve, 14i's `run-test-libc-slopcc` and `-debug` and 14k's four
   UBSan suites included; D-149 choice 11).
 - `make run-test-images-test` (part of `make check`; Stage 8 #14j) — reads make's
   database (`make -pq`, which runs no recipe) and fails if any `run-*` rule passes an
@@ -244,7 +244,7 @@ the file of the component it tests.
   for a suite the table does not name). 14k's four UBSan suites, whose deadlines are in the
   same table, are compared the same way with
   the GCC UBSan suites (`run-test-login-ubsan-slopcc`: like `run-test-login-ubsan`), and
-  the test needs all eleven slopcc suites. Since #403 it also requires each of the two
+  the test needs at least eleven slopcc suites. Since #403 it also requires each of the two
   suites of `spam-build-selftest` (`run-test-spam-build` and `run-test-slopcc-package`)
   to boot its own image variable and require its own final banner, and fails if either
   is swapped between the two targets.
@@ -378,7 +378,7 @@ the file of the component it tests.
   `run-test-sdk`, `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
-  UBSan images, and last the slopcc build's eleven: `run-test-libc-slopcc` and
+  UBSan images, and last the slopcc build's twelve: `run-test-libc-slopcc` and
   `run-test-libc-slopcc-debug` (D-145 choice 13), 14j's five (D-149 choice 11) and
   14k's four UBSan suites (D-150 choice 17), and 14n's `run-test-slopcc-package`
   (D-219), so that their failure hides no

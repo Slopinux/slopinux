@@ -7216,7 +7216,7 @@ expected paths, file and directory modes, every digest and the exact sorted
 `SHA256SUMS` entries, with missing or unexpected files, directories, symlinks and
 entries refused nonzero and named. `make slopcc-packages-test` (in `make check`;
 `tests/slopcc/slopcc_packages_test.py`) builds a synthetic tree with the real script,
-plants 12 defects and checks four of them through the make target itself (34 checks).
+plants 14 defects and checks six of them through the make target itself (42 checks).
 
 It signs nothing and reads no key. The output depends on the tree only. Even with
 `SLOPB_OPT=-O1`, the package uses the ordinary unoptimized `slophello` to match

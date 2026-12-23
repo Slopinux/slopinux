@@ -12,7 +12,6 @@ Environment: BUILD (default <repo>/build), PYTHON.
 
 import os
 import shlex
-import shlex
 import shutil
 import subprocess
 import sys
