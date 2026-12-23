@@ -1,0 +1,14 @@
+# What goes from Slopinux/slopinux to slopgfx's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    "docs/slopgfx",
+    # Tests of slopgfx without its name in their path.
+    "scripts/tests/gfx-png.py",
+    "scripts/tests/gfx_lab",
+    "slopgfx",
+    "tests/slopgfx",
+]
+copies = ["LICENSE"]
+stays = []
+suites = ["slopgfx-test-quick", "slopgfx-program-test"]
+recipe-suite = "slopgfx-program-test"
