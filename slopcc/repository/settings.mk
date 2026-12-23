@@ -58,7 +58,8 @@ release: slopcc-packages sloplibc-copy-test
 # The suites that compile all of Slopinux (D-253, D-255) run in a checkout of
 # Slopinux/slopinux in build/slopinux, in which this repository's files replace its own.
 # slopinux.commit is one line: the full ID of a commit there, by which git checks what it
-# fetches, and the address. The user's git settings may not turn that into another one.
+# fetches, and the address. The user's global git settings may not turn that into
+# another one. The + of the recipes below shares the jobs of make -j.
 SYSTEM_MAKE = $(MAKE) --no-print-directory -C build/slopinux BUILD=$(CURDIR)/build/slopinux/build
 .PHONY: system system-check system-stage2 system-stage2-opt
 system:
@@ -81,13 +82,13 @@ system:
 # The three fuzzers also run in make check, with fewer sources to change.
 system-check: system $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
               $(BUILD)/.audit-sloparc
-	@SLOPCC_TOOLS=$(BIN) $(SYSTEM_MAKE) slopcc-fuzz slopcc-parse-fuzz slopcc-sema-fuzz \
+	+@SLOPCC_TOOLS=$(BIN) $(SYSTEM_MAKE) slopcc-fuzz slopcc-parse-fuzz slopcc-sema-fuzz \
 	    $(SLOPCC_SYSTEM_SUITES) slopcc-libc-stage2
-	@SLOPCC_TOOLS=$(BIN) $(SYSTEM_MAKE) slopcc-opt-suites \
+	+@SLOPCC_TOOLS=$(BIN) $(SYSTEM_MAKE) slopcc-opt-suites \
 	    SLOPCC_OPT_SUITES="$(filter $(SLOPCC_SYSTEM_SUITES),$(SLOPCC_ALL_OPT_SUITES))"
 	@echo "system-check: PASS"
 
 # All suites of slopcc again on the slopcc that it compiled itself, without and with -O1.
 system-stage2 system-stage2-opt: system
-	@$(SYSTEM_MAKE) slopcc-$(@:system-%=%)-suites
+	+@$(SYSTEM_MAKE) slopcc-$(@:system-%=%)-suites
 	@echo "$@: PASS"
