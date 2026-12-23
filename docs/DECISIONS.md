@@ -263,8 +263,51 @@ one and mark the old one `Superseded by D-NNN`.
 | D-242 | Shared CI for components in their own repositories | project (this file) |
 | D-243 | A package must not hide a system command (amends D-237) | project (this file) |
 | D-244 | CI boots the disk, the installer and Live through UEFI (amends D-085) | project (this file) |
+| D-245 | One file defines the packages of the base system | project (this file) |
 
 ---
+
+## D-245 — One file defines the packages of the base system
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 1 item 4); the details are proposed for
+  review.
+- **Problem:** images are to be built from packages (phase 2), but only the packages of the
+  Stage 6 programs were defined, and only in the code of a test. `slopnet`, `slopfetch`,
+  `spam`, `slopgfx` and the two Stage 10 programs had no package here.
+- **Choice:**
+  1. `packages/base.toml` has the version, the description and the programs of each package,
+     with each program's place in it. Everything else is the same for all of them and is in
+     `packages/package.toml.in`.
+  2. `make packages` writes the trees for `spam package` to `build/packages/NAME/`, with
+     `SHA256SUMS`, from the audited programs in `build/bin`. It signs and publishes nothing.
+  3. The Stage 10 programs are one package, `stage10`, and are in `libexec/`: each is only
+     the `/init` of an image and refuses to run as anything else.
+  4. The two test programs of the Stage 6 image are the package `stage6-tests`, marked
+     `test-only`. `make packages` leaves it out.
+  5. All versions start at 0.1.0. `slopfetch` is 0.1.3, because 0.1.0 to 0.1.2 were
+     published in the retired `main` repository.
+  6. `make base-commands-test` requires every program of the Stage 6 image, the disk, the
+     installer and Live to be in exactly one package, every packaged program to be in an
+     image, and no `test-only` package in the last three. It runs `stage10.py` with files
+     that contain only their own name, so it reads no script. It also compares the written
+     packages with `build/bin` and audits them again.
+  7. `make stage6-packages-test` packs, publishes and installs all packages together, in a
+     version of its own.
+- **Alternatives:** a `package.toml` for each package would repeat the same ten lines eleven
+  times. A definition in each component's directory would move with the component, but the
+  test needs all of them, and a component that moves gets its own `package.toml.in` for
+  `release.py prepare` (D-241) anyway; its entry here is then removed.
+- **Limits:**
+  - These are binary packages only. There are no recipes, so `spam build` cannot build them
+    inside Slopinux.
+  - The images still take their programs from `build/bin`; that changes in phase 2.
+  - No package names a dependency, although `slopgfx login` needs `/bin/login-verify` from
+    the image.
+  - `slopfetch --version` still prints 0.1.2. Its `VERSION` has to be raised before the
+    package is released.
+  - `live-session` and `load-gpu-modules` stay parts of the Live image (D-243), and the
+    configuration, the kernel and its modules are in no package.
 
 ## D-244 — CI boots the disk, the installer and Live through UEFI (amends D-085)
 
