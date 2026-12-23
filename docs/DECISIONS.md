@@ -497,7 +497,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-217 — One-shot graphical login in the dedicated graphics image
 
-- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image. D-238
+- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image. D-239
   moves the password check into `/bin/login-verify`.
 - **Scope:** `slopgfx login` starts from the root serial development shell.
   The normal demo desktop still runs as 65534. Reuse the Stage 6 login
@@ -532,7 +532,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-216 — Share local login verification across front ends
 
 - **Date:** 2026-12-19 · **Status:** implemented for console login;
-  graphical login uses it through `/bin/login-verify` (D-238).
+  graphical login uses it through `/bin/login-verify` (D-239).
 - **Problem:** a second local login front end must apply the same trusted
   database, lock, expiry, failure logging and password lifetime rules.
 - **Choice:** extract the console verifier into `slopuser/login-policy.c`.
