@@ -115,7 +115,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-archive \
-    sdk-test
+    sdk-test run-test-sdk
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -126,7 +126,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     attribution-test check-parts-test docs-only-test stage6-packages-test \
     sdk-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
-    run-test-userdb-recovery run-test-stage6-system-ubsan
+    run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk
 
 include $(COMPONENTS:%=%/rules.mk)
 
@@ -402,6 +402,12 @@ sdk-test: sdk-archive $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(S
           $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
+
+# Boot tests as a component's repository runs them, and what must make them fail (D-240).
+run-test-sdk: sdk-archive
+	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" KERNEL="$(KERNEL)" TIMEOUT="$(TIMEOUT)" \
+	    $(PYTHON) scripts/tests/sdk-boot-test.py
 
 # ---------------------------------------------------------------------------
 # Interactive boot
