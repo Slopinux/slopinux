@@ -254,10 +254,10 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    `packages/base.toml`, links to its documents, and what the table says.
 
 | | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` |
-|---|---|---|---|
-| Version | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` |
-| First version | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 | 0.1.0 |
-| Copied, also stays here | `LICENSE` | `LICENSE`, `scripts/tests/hostcaps.py` and its test (`slopnet`'s tests use it) | `LICENSE` |
+|---|---|---|---|---|
+| Version | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` |
+| First version | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 | 0.1.0 | 0.1.0 |
+| Copied, also stays here | `LICENSE` | `LICENSE`, `scripts/tests/hostcaps.py` and its test (`slopnet`'s tests use it) | `LICENSE` | `LICENSE` |
 | Boot tests there | `boot.sl` | `boot.sl`, the find race | `boot.sl` | `boot.sl`, which can only show that `slopgfx` refuses cleanly: the SDK's test image has no graphics driver |
 | Suites that stay here | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) | none | those listed in [its TESTING.md](slopgfx/TESTING.md#suites-that-stay-in-slopinuxslopinux), `run-test-gfx` above all. Step 9 moves their descriptions from that file to [TESTING.md](TESTING.md) |
 | Step 9 also changes, for the images | `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py` | every image and initramfs, which take `build/bin/slopbox`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | nothing; its files are removed together with `spam`'s | `$(GFX_INITRAMFS)` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `scripts/make-slopinit-initramfs.sh` (the link `slopui`), `scripts/stage10.py`, `stage10/rules.mk`; `config/slop/gfx/` stays |
