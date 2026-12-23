@@ -297,6 +297,19 @@ the file of the component it tests.
   and an object of another component, a header and a command that reach out of the
   directory, `spam` without `sloptls`, a changed SDK file, and a program that differs.
   `repro-check` compares the SDK of its two builds.
+- `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
+  `slophello`, with the recipe files in `tests/release/slophello/` (D-240). The inputs made
+  in two directories, with other modes, times and umask, must be the same and have exactly
+  the expected files, modes and manifest. Then a trial release: signed, published,
+  installed, updated and rolled back. SPAM runs behind a script that notes every key: each
+  must be one of the trial's own, mode 0600 in a directory with mode 0700, and none may be
+  left, also after SIGTERM. The test requires a clear refusal of wrong versions,
+  placeholders, manifests, sources, programs, names and output directories, of changed
+  inputs, and when SPAM signs differently the second time, fails to publish, returns another
+  recipe, does not update, or installs other files or modes. About 15 s. As root it
+  runs `release.py` as user 65534, because `spam package` refuses root. It does not build
+  the recipe: `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox,
+  from the recipe in `spam/recipes/`.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.

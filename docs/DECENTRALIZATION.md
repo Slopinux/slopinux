@@ -78,8 +78,9 @@ image, all pinned), shared CI and one release generator, tried on `slophello`. T
 releases use throwaway keys. Add no signing key to GitHub.
 
 `make sdk` writes the SDK without the test image, and `make sdk-test` builds components
-from it (D-238). Still open: the test image, pinned versions, shared CI and the release
-generator.
+from it (D-238). `scripts/release.py` is the release generator, and `make release-test`
+tries it on `slophello` (D-240). Still open: the test image, pinned versions and shared CI,
+and `slophello`'s own repository has to change to the SDK and this generator.
 
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so
