@@ -10,97 +10,37 @@ last two; run-test-slopcc-package builds both inside Slopinux and requires the c
 the trees above, byte for byte.
 
 Everything comes from spam/recipes/ (the metadata and the scripts), the stage-2 tree and
-the sources named on the command line; nothing is signed and no key is read. The output
-depends on those files only: owners, times and order are fixed, and no path of the host is
-in it. The lists of objects, in link order, are the Makefile's, so the recipe cannot
-drift from the ordinary build.
+the sources named on the command line; nothing is signed and no key is read. release.py
+writes the packages and recipes, so the output depends on those files only. The lists of
+objects, in link order, are the Makefile's, so the recipe cannot drift from the ordinary
+build.
 """
 import argparse
-import gzip
 import hashlib
-import io
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
 import sys
-import tarfile
 import textwrap
-import tomllib
+
+import release
 
 ROOT = Path(__file__).resolve().parents[1]
 RECIPES = ROOT / "spam" / "recipes"
+VERSIONS = {"slopcc": "0.1.1", "slophello": "0.1.0"}  # of the packages with a recipe
 TOOLS = ("slopcc", "slopas", "slopld", "sloparc")   # of the starting package
 PROGRAMS = (*TOOLS, "cc")                           # of the slopcc package
 INCLUDE = "sloplibc/include/"
 
 
-def archive(top, files):
-    """top.tar.gz of {name: bytes}: directories before their files, all sorted."""
-    directories = {""}
-    for name in files:
-        directories.update(str(p) for p in Path(name).parents if str(p) != ".")
-    data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name in sorted(directories | files.keys()):
-            info = tarfile.TarInfo(f"{top}/{name}".rstrip("/"))  # owner, group and time 0
-            if name in files:
-                info.mode, info.size = 0o644, len(files[name])
-                tar.addfile(info, io.BytesIO(files[name]))
-            else:
-                info.mode, info.type = 0o755, tarfile.DIRTYPE
-                tar.addfile(info)
-    return gzip.compress(data.getvalue(), mtime=0)
-
-
-def write(path, content, mode=0o644):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-    path.chmod(mode)
-
-
-def version(metadata):
-    return tomllib.loads(metadata)["package"]["version"]
-
-
-def recipe(out, name, files, lists=None):
-    """OUT/recipes/NAME; returns the recipe's package.toml, which is the package's."""
-    toml = (RECIPES / name / "package.toml.in").read_text()
-    top = f"{name}-{version(toml)}"
-    source = archive(top, files)
-    if toml.count("@SHA256@") != 1:
-        raise SystemExit(f"{name}/package.toml.in: @SHA256@ is not there once")
-    toml = toml.replace("@SHA256@", hashlib.sha256(source).hexdigest())
-    if tomllib.loads(toml)["source"]["file"] != f"{top}.tar.gz":
-        raise SystemExit(f"{name}: the recipe's source is not {top}.tar.gz")
-    if lists is None:
-        script = (RECIPES / name / "build.sh").read_text()
-    else:
-        script = (RECIPES / name / "build.sh.in").read_text()
-        for key, names in lists.items():
-            words = textwrap.fill(" ".join(names), 88, initial_indent="    ",
-                                  subsequent_indent="    ", break_on_hyphens=False,
-                                  break_long_words=False)
-            if script.count(f" @{key}@\n") != 1:
-                raise SystemExit(f"{name}/build.sh.in: @{key}@ is not there once")
-            script = script.replace(f" @{key}@\n",
-                                    " \\\n" + words.replace("\n", " \\\n") + "\n")
-    if f"/build/src/{top}\n" not in script:
-        raise SystemExit(f"{name}: the script does not build in /build/src/{top}")
-    write(out / "recipes" / name / "package.toml", toml.encode())
-    write(out / "recipes" / name / "build.sh", script.encode())
-    write(out / "recipes" / name / "sources" / f"{top}.tar.gz", source)
-    return toml
-
-
-def package(out, name, metadata, programs, files):
-    tree = out / "packages" / name
-    write(tree / "package.toml", metadata.encode())
-    for path, content in programs.items():
-        write(tree / "payload" / path, content, 0o755)
-    for path, content in files.items():
-        write(tree / "payload" / path, content)
+def words(names):
+    """The names as the end of a command in a script, over several lines."""
+    lines = textwrap.fill(" ".join(names), 88, initial_indent="    ",
+                          subsequent_indent="    ", break_on_hyphens=False,
+                          break_long_words=False)
+    return "\\\n" + lines.replace("\n", " \\\n")
 
 
 def expected_files(sources):
@@ -132,11 +72,10 @@ def expected_files(sources):
         add(f"packages/slopcc/payload/include/{header}")
     add("packages/slophello/package.toml")
     add("packages/slophello/payload/bin/slophello", 0o755)
-    for name in ("slopcc", "slophello"):
-        version_number = version((RECIPES / name / "package.toml.in").read_text())
+    for name, version in VERSIONS.items():
         add(f"recipes/{name}/package.toml")
         add(f"recipes/{name}/build.sh")
-        add(f"recipes/{name}/sources/{name}-{version_number}.tar.gz")
+        add(f"recipes/{name}/sources/{name}-{version}.tar.gz")
     return files
 
 
@@ -144,7 +83,7 @@ def verify(out, sources):
     """Return the problems of a prepared tree: paths, modes, checksums and SHA256SUMS."""
     try:
         expected = expected_files(sources)
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except OSError as error:
         return [f"cannot determine expected tree: {error}"]
     if out.is_symlink() or not out.is_dir():
         return [f"{out}: not a prepared-tree directory"]
@@ -291,28 +230,35 @@ def main():
                if name.startswith(INCLUDE)}
     programs = {f"bin/{tool}": (args.stage2 / "bin" / tool).read_bytes() for tool in PROGRAMS}
     tools = {f"bin/{tool}": programs[f"bin/{tool}"] for tool in TOOLS}
-    objects = {"SLOPLIBC": [o.removesuffix(".o") for o in args.sloplibc.split()]}
+    objects = {"SLOPLIBC": words(o.removesuffix(".o") for o in args.sloplibc.split())}
     for tool in PROGRAMS:
-        objects[tool.upper()] = [o.removeprefix("slopcc/").removesuffix(".o")
-                                 for o in getattr(args, tool).split()]
+        objects[tool.upper()] = words(o.removeprefix("slopcc/").removesuffix(".o")
+                                      for o in getattr(args, tool).split())
 
-    package(out, "slopcc-bootstrap",
+    def recipe(name, files, lists=None):
+        return release.write_recipe(out / "recipes" / name, RECIPES / name, VERSIONS[name],
+                                    files, lists)
+
+    def package(name, manifest, programs, files):
+        release.write_tree(out / "packages" / name, manifest, programs, files)
+
+    package("slopcc-bootstrap",
             (RECIPES / "slopcc-bootstrap" / "package.toml").read_text(), tools, {})
-    toml = recipe(out, "slopcc", {"LICENSE": license_text, **sources}, objects)
+    manifest = recipe("slopcc", {"LICENSE": license_text, **sources}, objects)
     library = {"lib/libsloplibc.a": args.stage2 / "lib/libsloplibc.a",
                "lib/start.o": args.stage2 / "obj/sloplibc/arch/x86_64/start.o"}
-    package(out, "slopcc", toml, programs,
+    package("slopcc", manifest, programs,
             {**headers, **{name: path.read_bytes() for name, path in library.items()}})
-    toml = recipe(out, "slophello", {
+    manifest = recipe("slophello", {
         "LICENSE": license_text,
         "slophello.c": (ROOT / "slophello" / "slophello.c").read_bytes()})
-    package(out, "slophello", toml, {"bin/slophello": args.slophello.read_bytes()}, {})
+    package("slophello", manifest, {"bin/slophello": args.slophello.read_bytes()}, {})
 
-    sums = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(out)}\n"
-            for path in sorted(out.rglob("*")) if path.is_file()]
-    write(out / "SHA256SUMS", "".join(sums).encode())
-    print(f"slopcc-packages: {len(sums)} files in {args.out}: the packages slopcc-bootstrap, "
-          f"slopcc and slophello ready for spam package, the last two also as recipes")
+    sums = release.sums(out)
+    release.write(out / "SHA256SUMS", sums.encode())
+    print(f"slopcc-packages: {len(sums.splitlines())} files in {args.out}: the packages "
+          "slopcc-bootstrap, slopcc and slophello ready for spam package, the last two also "
+          "as recipes")
 
 
 if __name__ == "__main__":
