@@ -19,6 +19,13 @@ components themselves (some with the Makefile), 44 involved other shared code an
 the Makefile. Separate repositories could avoid at most the last two groups, about 66.
 So shared files are split first.
 
+Measured again on 2026-12-23, after the documents and the Makefile were split (phase 0): 14
+merges, one with a conflict, only in `docs/DECISIONS.md` (two branches had taken the same
+number) and `docs/STATUS.md`. #475 and #476 changed one component each and edited no shared
+file. Joining the three branches of #484, which all changed the build itself, still gave
+conflicts in the Makefile's target lists and the shared documents. 14 merges are few, so
+measure once more when the components have moved.
+
 Counted on 2026-12-23, commits since 2026-12-08 that change a component's code or tests, and
 how many of them also change another component: slopcc 525 and 2, spam 286 and 10, slopgfx
 77 and 5, sloplibc 50 and 16, slopsh 23 and 4, slopbox 17 and 4, sloptls 6 and 1, slopnet 4
