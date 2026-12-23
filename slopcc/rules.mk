@@ -921,6 +921,7 @@ resolv-host-test-slopcc: $(SLOPB_AUDITS)
 slopgfx-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test
+	@scripts/tests/suite-time.sh $@-login $(PYTHON) -B tests/slopgfx/login.py $(SLOPB_RUN) --slopcc
 
 # The UBSan suites (SLOPCC_UBSAN_HOST_SUITES above).
 ubsan-trap-slopcc: $(SLOPB_AUDITS)
@@ -995,6 +996,7 @@ journal-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 slopgfx-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test-ubsan
+	@scripts/tests/suite-time.sh $@-login $(PYTHON) -B tests/slopgfx/login.py $(SLOPB_RUN) -ubsan --slopcc
 
 # slopsh-fuzz reads $(BUILD)/bin/slopsh-ubsan and $(BUILD)/obj/ubsan/slopsh/ (the
 # slop-ubsan links); userdb-fuzz and config-fuzz run only the UBSan libc-test here

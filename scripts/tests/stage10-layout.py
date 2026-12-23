@@ -19,7 +19,7 @@ class Layout(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=binaries) as tmp:
             work = Path(tmp)
             for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                         "passwd slopuser slopnet slopfetch spam slopgfx").split():
+                         "passwd slopuser slopnet slopfetch spam slopgfx login-verify").split():
                 (work / "bin").mkdir(exist_ok=True)
                 (work / "bin" / name).write_text(name)
             (work / "kmods-gpu").mkdir()
@@ -48,8 +48,8 @@ class Layout(unittest.TestCase):
             self.assertIn("if ! slopgfx desktop --live terminal 2>/run/live-desktop-started/error", session)
             self.assertIn("Retry: slopgfx desktop --live terminal", session)
             self.assertEqual((tree / "lib/modules/psmouse.ko").read_bytes(), b"fixture")
-            for path in [tree / "bin/slopgfx", tree / "bin/load-gpu-modules",
-                         tree / "lib", tree / "lib/modules"]:
+            for path in [tree / "bin/slopgfx", tree / "bin/login-verify",
+                         tree / "bin/load-gpu-modules", tree / "lib", tree / "lib/modules"]:
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755, path)
             for path in [tree / "etc/motd", tree / "bin/live-session",
                          *(tree / "lib/modules").iterdir(), *enabled.iterdir()]:

@@ -42,7 +42,9 @@ def system_tree(work, binaries, *, live=False):
         copy_file(binaries / name, tree / "bin" / name, 0o755)
     if live:
         (tree / "bin/slopinit").rename(tree / "init")
-        copy_file(binaries / "slopgfx", tree / "bin/slopgfx", 0o755)
+        # `slopgfx login` starts login-verify (D-238).
+        for name in ("slopgfx", "login-verify"):
+            copy_file(binaries / name, tree / "bin" / name, 0o755)
     else:
         copy_file(binaries / "stage10-firstboot", tree / "init", 0o755)
     for cmd in ("base64 cat chmod chown cp cut date df dmesg echo env find grep head hexdump "

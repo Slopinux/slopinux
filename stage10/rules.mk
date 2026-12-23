@@ -46,7 +46,7 @@ image: stage10-tools $(STAGE10_BASE)
 iso: image
 	$(STAGE10_BUILD) iso
 
-live-iso: $(STAGE10_BASE) slopgfx $(GPU_KMODS)/load-order
+live-iso: $(STAGE10_BASE) slopgfx login-verify $(GPU_KMODS)/load-order
 	$(STAGE10_BUILD) live
 
 run-test-live: live-iso

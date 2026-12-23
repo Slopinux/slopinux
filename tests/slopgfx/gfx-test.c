@@ -30,6 +30,7 @@
 #include "widgets.h"
 #include "fields.h"
 #include "pad.h"
+#include "greeter.h"
 
 static int failures;
 static int checks;
@@ -2346,8 +2347,51 @@ static int decoder_fixture(int png)
     return transfer(1, output, size) ? 2 : 0;
 }
 
+static unsigned number(const char *text)
+{
+    unsigned value = 0;
+    while (*text >= '0' && *text <= '9')
+        value = value*10 + (unsigned)(*text++ - '0');
+    return value;
+}
+
+/* For login.py: print what login_check concludes about PROGRAM. Descriptor 0 stands
+ * for the supervisor's pipe. */
+static int login_fixture(const char *program, int timeout_ms)
+{
+    char password[129] = "secret";
+    struct login_check c;
+    struct identity id;
+    int failed = login_check(&c, program, timeout_ms, 0, "alice", password,
+                             sizeof password, &id);
+    int wiped = 1;
+    for (size_t i = 0; i < sizeof password; i++)
+        wiped &= !password[i];
+    int denied = !failed && !id.uid && !id.gid;
+    failed = failed || login_check_end(&c, denied);
+    (void)printf("%s ", wiped ? "wiped" : "kept");
+    if (failed || denied)
+        (void)puts(failed ? "failed" : "denied");
+    else
+        (void)printf("%u %u\n", id.uid, id.gid);
+    return 0;
+}
+
+static int path_fixture(const char *home, const char *uid, const char *size)
+{
+    char out[4200];
+    size_t room = size ? number(size) : sizeof out;
+    return room > sizeof out ||
+           terminal_path(home, number(uid), out, room) ||
+           fputs(out, stdout) < 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[1], "--login"))
+        return login_fixture(argv[2], (int)number(argv[3]));
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--path"))
+        return path_fixture(argv[2], argv[3], argv[4]);
     if (argc == 2 && !strcmp(argv[1], "--png"))
         return decoder_fixture(1);
     if (argc == 2 && !strcmp(argv[1], "--inflate"))

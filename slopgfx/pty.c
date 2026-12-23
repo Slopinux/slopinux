@@ -6,20 +6,44 @@
 #include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
 #include "terminal.h"
-#include "auth.h"
 
 static struct terminal screen;
 static int master = -1, child_events = -1, notified;
 static pid_t shell;
 static uint32_t notice;
+
+/* The login PATH of D-093 decision 11, as at a console login. */
+int terminal_path(const char *home, uid_t uid, char *out, size_t size)
+{
+    char dir[4096];
+    struct stat st;
+    size_t n = strlen(home);
+    int own = home[0] == '/' && n < sizeof dir;
+    for (size_t i = 0; own && i <= n; i++) {
+        unsigned char c = (unsigned char)home[i];
+        own = i == n || (c != ':' && c >= ' ' && c != 127);
+        dir[i] = home[i];
+    }
+    if (own) {
+        /* A trailing slash would make lstat follow a link; "/" is nobody's home. */
+        while (n && dir[n-1] == '/')
+            dir[--n] = 0;
+        own = n && !lstat(dir, &st) && S_ISDIR(st.st_mode) && st.st_uid == uid;
+    }
+    int len = snprintf(out, size, "%s%s/var/lib/spam/profiles/default/current/tree/bin:/bin",
+                       own ? dir : "", own ? "/.local/bin:" : "");
+    return len < 0 || (size_t)len >= size ? -1 : 0;
+}
 
 static void run_shell(int slave)
 {
@@ -36,7 +60,7 @@ static void run_shell(int slave)
         int p = snprintf(pwd, sizeof pwd, "PWD=%s", pw->pw_dir);
         if (h < 0 || (size_t)h >= sizeof home || u < 0 || (size_t)u >= sizeof user ||
             l < 0 || (size_t)l >= sizeof logname || p < 0 || (size_t)p >= sizeof pwd ||
-            auth_login_path(pw->pw_dir, getuid(), path+5, sizeof path-5))
+            terminal_path(pw->pw_dir, getuid(), path+5, sizeof path-5))
             _exit(126);
         env[0] = path;
         env[2] = home;
