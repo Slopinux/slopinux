@@ -167,7 +167,11 @@ class SlopshTests(unittest.TestCase):
 
     def test_sources_need_only_public_headers(self):
         # slopsh must build against an installed sloplibc (docs/DECENTRALIZATION.md):
-        # its own headers and sloplibc/include, not sloplibc's internal ones.
+        # its own headers and sloplibc's public ones, not sloplibc's internal ones. In
+        # slopsh's own repository sloplibc is in the SDK; sdk/include also has other headers.
+        sloplibc = ROOT / "sdk" / "source" / "sloplibc"
+        if not sloplibc.is_dir():
+            sloplibc = ROOT / "sloplibc"
         sources = sorted((ROOT / "slopsh").glob("*.[ch]"))
         self.assertGreater(len(sources), 30)
         private = []
@@ -179,7 +183,7 @@ class SlopshTests(unittest.TestCase):
                 own, public = name.groups() if name else (None, None)
                 if not (own and (ROOT / "slopsh" / own).is_file() and "/" not in own or
                         public and ".." not in public and
-                        (ROOT / "sloplibc" / "include" / public).is_file()):
+                        (sloplibc / "include" / public).is_file()):
                     private.append(f"{source.name}: {line.strip()}")
         self.assertEqual(private, [])
 

@@ -18,7 +18,6 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/display.o $(OBJ)/slopsh/prompt.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
-SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
 SLOPSH_FAULT_TEST := $(BIN)/slopsh-fault-test
 SLOPSH_FAULT_OBJ := $(OBJ)/tests/slopsh/fd-faults.o
 # The functions whose failures fd-faults.c injects, in every build of slopsh-fault-test.
@@ -29,6 +28,3 @@ SLOPSH_UBSAN_FAULT_OBJ := $(OBJ)/ubsan/tests/slopsh/fd-faults.o
 SLOPSH_UBSAN := $(BIN)/slopsh-ubsan
 SLOPSH_UBSAN_FAULT := $(BIN)/slopsh-fault-test-ubsan
 SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault-test-ubsan
-SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
-ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
-SLOPSH_CONFIG        := config/slop/services-shell

@@ -108,6 +108,13 @@ ROOTFS_GFX           := $(BUILD)/rootfs-gfx
 GFX_CONFIG           := config/slop/services-gfx
 GFX_OVERLAY          := config/slop/gfx
 
+# slopsh's two scripts in every slopinit image, for slopinit's self-test, and the plain image
+# with an interactive slopsh, which `make run` extends.
+SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
+SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
+ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
+SLOPSH_CONFIG        := config/slop/services-shell
+
 # The SDK (D-238, D-240), its test image and its archive.
 SDK_IMAGE          := $(BUILD)/sdk-image.cpio
 SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox
@@ -141,6 +148,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test \
     component-limits-test component-selectors-test hostcaps-test decisions-check \
     decisions-check-test ubsan-components initramfs-test repro-check run run-slopsh \
+    slopsh-initramfs run-test-slopsh \
     console-image-test run-tests run-test-stage6-system-ubsan run-qemu-test stage6-disk-test \
     stage6-disk-image run-test-stage6-disk stage6-journal-record stage6-crash-writer \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
@@ -162,7 +170,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     attribution-test check-parts-test docs-only-test stage6-packages-test base-commands-test \
     locked-image-test image-report-test sdk-test component-ci-test release-test split-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
-    run-test-stage6-crash \
+    run-test-stage6-crash run-test-slopsh \
     run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk \
     run-test-vga run-test-vga-shell run-test-gfx
 
@@ -503,6 +511,30 @@ split-test: $(SPLIT_TESTS)
 # ---------------------------------------------------------------------------
 # Interactive boot
 
+# slopinit with the journal and an interactive slopsh on the console (make run-slopsh).
+slopsh-initramfs: $(SLOPSH_INITRAMFS)
+
+$(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                     $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                     $(SLOPINIT_SELFTEST_AUDIT) \
+                     $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                     $(SLOPINIT_IDENTITY) \
+                     scripts/mkcpio.py $(wildcard $(SLOPSH_CONFIG)/available/*.conf) \
+                     $(wildcard $(SLOPSH_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopsh.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPSH_CONFIG) $@ $(ROOTFS_SLOPSH)
+
+# Drive the actual default boot over its serial console.
+run-test-slopsh: $(RUN_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(RUN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
+	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
+
 # Interactive development boot, with the selected kernel's virtio driver.
 $(BUILD)/run-initramfs.cpio: $(SLOPSH_INITRAMFS) $(SLOPNET_AUDIT) $(NET_KMODS)/load-order \
                   $(wildcard $(RUN_CONFIG)/available/*.conf) \
@@ -652,6 +684,9 @@ run-test-vga-shell: $(VGA_INITRAMFS)
 
 # ---------------------------------------------------------------------------
 # Tests of the build system and of shared tools
+
+# The programs of other components that slopsh's host suites run.
+slopsh-test-tools: $(SLOPBOX_AUDIT) $(BUILD)/.audit-spam
 
 initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS) $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
