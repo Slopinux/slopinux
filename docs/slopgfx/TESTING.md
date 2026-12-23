@@ -97,7 +97,12 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `/proc/PID/stat` for the shell and both clients. Each client must have a
   different session ID from the shell and `tty_nr` zero. The test checks title
   bars and cursor in a QMP screenshot, drives PS/2 press/drag/release on both windows, checks stacking
-  and exposed pixels. G5a checks both client buffers, Alt-Tab focus and Enter,
+  and exposed pixels. QEMU queues only four mouse packets for the guest. When the queue
+  is full, a click can be lost and a move is delivered with a later event (#477). So
+  after each move the test waits until the pointer is drawn at its new place, and in the
+  greeter, which has no pointer, until the serial shell answers. When a screen never shows
+  the expected pixels, the last screenshot is kept as `logs/gfx-failed-*.ppm`, which CI
+  uploads. G5a checks both client buffers, Alt-Tab focus and Enter,
   stops one counter, clicks the other, kills the stopped client, checks the
   surviving counter and closes it with X. G5b also closes a running and a
   stopped client with Alt-F4, checking focus and Enter on the survivor.
