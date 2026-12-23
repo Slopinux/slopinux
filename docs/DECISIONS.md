@@ -269,8 +269,49 @@ one and mark the old one `Superseded by D-NNN`.
 | D-248 | The SDK also has what components' tests link and sloplibc's source | project (this file) |
 | D-249 | One way to write and test every component's repository (amends D-246) | project (this file) |
 | D-250 | A released image is built from the inputs its lock file names | project (this file) |
+| D-251 | Every image has a report of what is in it | project (this file) |
 
 ---
+
+## D-251 — Every image has a report of what is in it
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 2 item 4); the details are proposed for
+  review.
+- **Problem:** nobody could see from a finished image which package and version a file comes
+  from, or whether a file is in it that should not be.
+- **Choice:**
+  1. The build of each of the four images writes `IMAGE.report` beside it, for development
+     and for releases: a text table with one sorted line for each file, link, directory, FIFO
+     and device. It is not in the image, and the images keep their bytes.
+  2. A line has the path, type, mode, SHA-256, package, version, audit result and source. The
+     SHA-256 is that of the bytes in the image, for example with the text that Live adds to a
+     unit. A file from no package names its file in this repository or in `build/`, or the
+     script that made it.
+  3. The report covers the FAT partition, the ISO files and the root filesystem. The disk
+     inside the installer is one line with its SHA-256, because it has a report of its own.
+     The SHA-256 of the whole image is at the top, so a report of another image is noticed.
+  4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
+     report's `4/7` says that the other four passed on exactly the bytes in the image: static
+     x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
+     no image is built. The same four are run for development images, so `4/7` always means
+     the same.
+  5. The full audit is unchanged and still needs the map. `make` runs it on every program
+     before an image or a package is made from it.
+  6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
+     that writes the report, and require the same entries. They show that a changed, an
+     additional and a missing entry are noticed.
+- **Alternatives:** running all seven checks when a map happens to be in `build/bin` would
+  make the report depend on more than the image. Putting maps into packages would allow the
+  full audit later, but a map names the paths of the build host and would have to be trusted
+  as well. JSON is harder to read and to compare.
+- **Limits:**
+  - `4/7` alone does not prove that a program contains no foreign code. For that, the program
+    has to be packed from an audited build, which only the publisher sees.
+  - Owners of files are not in the report.
+  - The boot sectors, partition tables and other data outside files are covered only by the
+    SHA-256 of the image.
+  - The report is not signed.
 
 ## D-250 — A released image is built from the inputs its lock file names
 

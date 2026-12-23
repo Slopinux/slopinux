@@ -31,7 +31,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 ### Stage 10 media
 
 - **State:** SYSTEM-TESTED
-- **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228); these and Live also from a lock file (D-250)
+- **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228); these and Live also from a lock file (D-250), each with a report of its contents (D-251)
 - **Missing:** stable release; real lock files, which need published packages
 - **Builds:** `image`, `iso`; `image-locks`, `locked-images`
 - **Tests:** `locked-image-test`, `run-test-locked-media` PASS 2026-12-23 (KVM); `stage10-test`, `run-test-stage10` (seven boots, KVM and TCG) PASS 2026-12-23
