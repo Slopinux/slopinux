@@ -170,7 +170,8 @@ the file of the component it tests.
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
-  is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
+  is unit-tested (D-010), the runner works from another repository's `sdk/` with only its
+  helper scripts beside it (D-240), and a fake-QEMU log with passing check lines but a final
   selftest FAIL must fail the run. `UNEXPECTED_PATTERN` (a fixed string) must make a
   fake log fail even when its banner and poweroff are valid, while the other fake
   runs record zero unexpected lines (used by the slopinit suites to reject any
@@ -289,14 +290,25 @@ the file of the component it tests.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make sdk-test` (part of `check`) — builds `slophello`, `slopfetch`, `slopbox`, `slopsh`,
   `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
-  in `build/test/sdk/`, from a copy of the component's directory and of the SDK (D-238).
+  in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
+  `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
   for `sloptls` that is the library, which holds nothing to audit until `spam` links it.
   No command, source or header may lie elsewhere in this repository. `spam` also gets
   `sloptls/`. The test then requires a failure for: a private `sloplibc` header, a header
   and an object of another component, a header and a command that reach out of the
   directory, `spam` without `sloptls`, a changed SDK file, and a program that differs.
-  `repro-check` compares the SDK of its two builds.
+  The archive must have the same bytes when it is made again from a copy with other times
+  and modes, contain the files and modes the test lists and the ordinary build's `spam`, and
+  nowhere name this repository's path. `repro-check` compares the archives of its two builds.
+- `make run-test-sdk` (part of `run-tests`) — boots components from their own directory and
+  the unpacked archive, in `build/test/sdk-boot/` (D-240). `slopfetch` must pass
+  `tests/slopfetch/boot.sl` in the SDK's test image, and `slophello` must boot as PID 1.
+  Five more boots must fail, each with the line on the console that shows why: a script
+  that prints the success line in four ways and exits 1, a script killed by a signal, a
+  script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints
+  the expected text only as part of a longer line. A script file that does not exist must
+  stop make before a boot. Up to three guests run at a time.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.
@@ -339,14 +351,14 @@ the file of the component it tests.
   running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
   exact cut point varies with timing; what the suite does does not. The same scenario
   against an image built without the journal is recorded in D-080.
-- `make run-tests` — runs every QEMU suite (forty-six: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-seven: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
   `run-test-login-termios`, `run-test-passwd-lock`, the two
   slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
+  `run-test-sdk`, `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
   UBSan images, and last the slopcc build's eleven: `run-test-libc-slopcc` and
