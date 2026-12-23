@@ -271,8 +271,45 @@ one and mark the old one `Superseded by D-NNN`.
 | D-250 | A released image is built from the inputs its lock file names | project (this file) |
 | D-251 | Every image has a report of what is in it | project (this file) |
 | D-252 | A fix in a shared library means a new release of every program that contains it | project (this file) |
+| D-253 | slopcc's own suites move with it; the slopcc build of the components stays | project (this file) |
 
 ---
+
+## D-253 — slopcc's own suites move with it; the slopcc build of the components stays
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C); the details are proposed for review.
+- **Problem:** `slopcc` moves to its own repository, but many of its suites compile, run or
+  boot the other components. The rules of all of them were in `slopcc/`.
+- **Choice:**
+  1. What a suite tests decides where it runs. The full list is in
+     [slopcc/TESTING.md](slopcc/TESTING.md#where-each-suite-runs-after-the-move).
+
+     | Group | Tests | Needs | Runs in |
+     |---|---|---|---|
+     | A: 26 targets, such as `slopcc-test`, `slopld-test`, `slopcc-selfhost` | the compiler | the SDK | slopcc's repository |
+     | B: such as `slopcc-diff`, `slopas-diff`, `slopcc-ubsan-libc`, `slopcc-packages` | the compiler, on the components' sources | also a checkout of this repository at a pinned commit | slopcc's repository |
+     | C: `slopcc-libc*`, `*-slopcc`, `run-test-*-slopcc` | the components as compiled by `slopcc` | the components and a `slopcc` | here, with a pinned package |
+
+  2. The rules of group C are in `slopcc-build/`, their scripts in `tests/slopcc-build/`.
+     `slopcc/` uses nothing of them, so it can move with its rules as they are.
+     `slopcc-packages` therefore builds `slophello` itself, as its recipe does.
+  3. Group C takes the compiler from one variable, `SLOPB_TOOLS`, a directory with `slopcc`,
+     `slopas`, `sloparc` and `slopld`. The default is still the one built here.
+  4. The hashes of the tools are kept beside the build (`build/slop.tools`), and other tools
+     make it again. File times are not enough: a package can be older than the build.
+  5. `make slopcc-pinned-test` runs group C with the tools of the prepared package and
+     requires the same bytes, and a failure with missing and wrong tools.
+- **Alternatives:** moving group C too would make `slopcc`'s repository test every component's
+  programs, and a change to a component would be tested with `slopcc` only later. Leaving
+  group B here would let a change in `slopcc` be released without them. Putting the
+  components' sources into the SDK for group B would change the SDK with every commit; the
+  suites also read this repository's build rules.
+- **Limits:** the default is still the `slopcc` built here. Group B was not run against a
+  separate checkout yet. The compiler in the package is `slopcc` compiled by itself, today's
+  default is compiled by GCC; `slopcc-libc-stage2` requires both to make the same build. In
+  `make check` nine suites of group C now start after `slopcc`'s own; they were before and between them.
+  What is missing for the move is in [DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C.
 
 ## D-252 — A fix in a shared library means a new release of every program that contains it
 

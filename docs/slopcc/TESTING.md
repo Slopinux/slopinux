@@ -3,6 +3,36 @@
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
+## Where each suite runs after the move
+
+`slopcc/` moves to its own repository (D-253, [phase 3C](../DECENTRALIZATION.md)). Until then
+every suite runs here.
+
+| Group | Suites | Needs | After the move |
+|---|---|---|---|
+| A | `slopcc-test`, `slopcc-parse-test`, `slopcc-sema-test`, `slopcc-sema-diff`, `slopcc-run-test`, `slopcc-codegen-test`, `slopcc-codegen-fuzz` and `-opt`, `slopcc-float-consts`, `slopcc-abi-matrix`, `slopas-test`, `slopas-fuzz`, `slopld-test`, `slopld-fuzz`, `slopcc-cc-test`, `slopcc-ubsan-test`, `slopcc-ubsan-fuzz`, `slopcc-opt-test`, `slopcc-opt-gain`, `qemu-insn-count-test`, `slopcc-stage2`, `slopcc-stage3`, `slopcc-selfhost`, `slopcc-selfhost-compare-test`, `slopcc-stage-ir`, `slopcc-limits-test` | the SDK, with `sloplibc`'s source | slopcc's repository |
+| B | `slopcc-diff`, `slopcc-parse`, `slopcc-sema`, `slopcc-codegen-sources`, `slopcc-ubsan-sources`, `slopas-diff`, `slopld-diff`, `sloparc-test`, `slopcc-libc-math`, `slopcc-ubsan-libc` | the components' sources, build rules and GCC-built files, as test input: a checkout of this repository at a pinned commit | slopcc's repository |
+| B | `slopcc-fuzz`, `slopcc-parse-fuzz`, `slopcc-sema-fuzz` | the same sources as seeds; they also pass without them, with fewer seeds | slopcc's repository |
+| B | `slopcc-packages`, `slopcc-packages-test` | `scripts/make-slopcc-packages.py`, `spam/recipes/`, `slophello.c` | slopcc's repository |
+| B | `slopcc-libc-stage2`; `slopcc-opt-suites`, the two stage 2 jobs and `slopcc-stage2-suites-check` | the slopcc build in that checkout; the suites they run | slopcc's repository |
+| C | `slopcc-libc`, `slopcc-libc-test`, `slopcc-libc-compare`, `slopcc-libc-compare-test`, `slopcc-build-check-test`, `slopcc-pinned-test`, `slopcc-libc-repro`, `slopcc-libc-opt`, `slopcc-slopsh-opt-test`, `slopcc-components-test` and `-ubsan-test` with every `*-slopcc` host suite, every `run-test-*-slopcc`, `run-test-slopcc-package`, `slopsh-spam-path-test`, `slopsh-left-out-test` | the components, their suites and images, and one slopcc | this repository, with a pinned `slopcc` package |
+
+The rules of group C, and of `slopcc-libc-stage2`, are in `slopcc-build/`, their own scripts in
+`tests/slopcc-build/`. `SLOPB_TOOLS` names the compiler they use: `make
+SLOPB_TOOLS=/path/to/slopcc-package/bin slopcc-components-test`. `slopcc/` and `tests/slopcc/`
+have the rest.
+
+- `make slopcc-pinned-test` (part of `make check`; D-253,
+  `tests/slopcc-build/pinned_test.py`) — group C with a slopcc that this tree did not build.
+  In an empty build directory make gets only copies of the tools in the package that
+  `make slopcc-packages` prepared. The slopcc build, `slophello-test-slopcc` and the image of
+  `run-test-slopcc` must be made without building a slopcc, and the build and the image must
+  have the ordinary bytes. A changed tool with an old file time must cause a new build. Each
+  missing tool, another program in place of `slopas` and a slopcc that writes wrong code must
+  make it fail. About 2.5 minutes.
+
+## The suites
+
 - `make run-test-libc-slopcc`, `make run-test-libc-slopcc-debug` (Stage 8 #14i, D-145)
   — the same inside QEMU for the libc-test built by slopcc, slopas, sloparc and slopld
   (`make slopcc-libc`), default and debug allocator, also with `QEMU_SMP=2`.
@@ -371,8 +401,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   read anywhere else fails (an extra or missing file fails too); the ELF audit of
   the two programs runs outside. Every later use first runs `slopcc-build.py verify`
   against the hashes in `build/slop/.built`. `slopcc-build-check-test`
-  (`tests/slopcc/slopcc_build_check_test.py`) runs 52 small builds of
-  `tests/slopcc/buildcheck/` through the same driver, each in a source tree of its own
+  (`tests/slopcc-build/slopcc_build_check_test.py`) runs 52 small builds of
+  `tests/slopcc-build/buildcheck/` through the same driver, each in a source tree of its own
   below `build/` (the fixtures are `NAME.c.in` and `s.S.in`, copied there as `.c` and
   `.S`): the honest ones must pass, every
   attempt to beat the check (among them each of PR #212's review) must fail with the
@@ -383,7 +413,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   the target succeed and leave a tree `slopcc-build.py verify` accepts.
   `slopcc-libc-test` runs `scripts/tests/libc-test.sh` with `LIBC_TEST_SUITES` naming
   the two slopcc-built programs (every run the GCC builds get).
-  `slopcc-libc-compare` (`tests/slopcc/libc_compare.py`) assembles slopcc's assembly of
+  `slopcc-libc-compare` (`tests/slopcc-build/libc_compare.py`) assembles slopcc's assembly of
   every object again with GNU `as` (`as_elf.py`'s structural comparison with slopas's
   object) and compares each object with the GCC build's: global symbols and their
   kinds, undefined symbols (the one `memset` call GCC adds is listed in `GCC_CALLS`), the
@@ -392,8 +422,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   (`.bss` as zeros, over both sides' names) with relocation targets resolved,
   local functions each accounted for; the archives' members and per-member indexes;
   the programs' linked members and global symbols (README §15 lists what is not
-  compared and why). `slopcc-libc-compare-test` (`tests/slopcc/libc_compare_test.py`)
-  runs it on 23 pairs of small builds of `tests/slopcc/libccompare/NAME.c.in` with one
+  compared and why). `slopcc-libc-compare-test` (`tests/slopcc-build/libc_compare_test.py`)
+  runs it on 23 pairs of small builds of `tests/slopcc-build/libccompare/NAME.c.in` with one
   difference each and requires a FAIL naming it (and no traceback).
   `slopcc-libc-repro` (`scripts/tests/slopcc-repro-test.sh`) builds the slopcc build
   twice from clean directories and compares `start.o`, both libraries, both programs
@@ -414,7 +444,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   program, a link naming a GCC-made archive, a GCC archive and a GCC-linked program
   copied into the tree), `slopcc-libc-compare-test` 37 with 14i's 23 (a test program
   copied into `bin/`; one for each of the comparison's named GCC `-O2` lists, built from
-  `tests/slopcc/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
+  `tests/slopcc-build/libccompare/o2.c.in`: an effect outside its list must fail; and 8 for
   `FOLDED_GLOBAL`, whose statics only in slopcc's object the initial-contents check
   leaves out and counts apart, D-149 choice 8: a listed static passes, counted apart,
   and must fail as an unlisted one on GCC's side only, in another object, of another
@@ -450,7 +480,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `slopnet-unit-slopcc`, `slopnet-fuzz-slopcc`, `resolv-unit-slopcc`,
   `resolv-fuzz-slopcc`, `resolv-host-test-slopcc`, `slopgfx-test-slopcc`. Each first
   runs `slopcc-build.py verify`; `slopsh-test-slopcc` runs alone after the others, as in
-  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (`slopcc/rules.mk`) and printed
+  `make check`. **Left out**, by name in `SLOPSH_SLOPCC_LEFT_OUT` (`slopcc-build/rules.mk`) and printed
   as `LEFT OUT` by the suite: `test_deep_recursion_through_nested_bodies`,
   `test_eval_and_dot_nesting_with_a_small_stack` and
   `test_nesting_limits_with_a_small_stack` (a 1 MiB stack, D-149 open question A).

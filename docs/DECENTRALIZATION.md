@@ -153,8 +153,21 @@ build from the recipe, update and rollback. Then use the package in the images.
 [Moving a component](#moving-a-component) has the state and the steps.
 
 **3C, `slopcc`.** Approved by the owner on 2026-12-23. Move it after `slopfetch`'s second
-release. Its suites also compile the other components, so first decide which of them stay
-here and run against a pinned `slopcc` package. Every suite keeps running in one place.
+release. Every suite keeps running in one place, and it is decided which (D-253): suites that
+test the compiler move, also those that take the components' sources as input, from a pinned
+checkout of this repository. The suites and images of the other components as compiled by
+`slopcc` stay here and run against a pinned `slopcc` package. Their rules are already apart, in
+`slopcc-build/`, and work with the package's tools
+([list of the suites](slopcc/TESTING.md#where-each-suite-runs-after-the-move)). Still open:
+
+- slopcc's own repository: its files, history and CI, and there the checkout for the suites
+  that need it;
+- the build driver (`scripts/slopcc-build.py`, `scripts/slopcc-record.sh`), which both
+  repositories use: it stays here and goes into the SDK;
+- copies here of three modules of `tests/slopcc/` that `libc_compare.py` and
+  `slopcc-libc-compare-test` import: `as_elf.py`, `elfread.py`, `linkmap.py`;
+- a file that pins the `slopcc` package, and its download, for `SLOPB_TOOLS`,
+  `slopcc-pinned-test` and `run-test-slopcc-package`.
 
 Done when: `slopfetch` builds, tests and makes a trial release without cloning this
 repository, and its second release edits nothing here except the pinned version.
@@ -249,7 +262,7 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
 | Suites that stay here | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) |
 | Step 9 also changes, for the images | `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py` | every image and initramfs, which take `build/bin/slopbox`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` |
 | ... for tests | `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` (`FULL`) and `repro-test.sh`, which need another example | `sdk-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS` in the `Makefile`, `scripts/analyze.sh` |
-| ... for `slopcc` (3C) | `slopcc/vars.mk`, `slopcc/rules.mk`, `scripts/slopcc-libc.mk`, `tests/slopcc/libc_compare.py` | the same files and `tests/slopcc/diff_gcc.py` |
+| ... for `slopcc` (3C) | `slopcc-build/vars.mk`, `slopcc-build/rules.mk`, `scripts/slopcc-libc.mk`, `tests/slopcc-build/libc_compare.py` | the same files and `tests/slopcc/diff_gcc.py` |
 
 ## Phase 4 — the other components
 
@@ -332,7 +345,7 @@ All of them:
   included, build from the component, its tests and the SDK (D-248). QEMU suites use the image scripts here (move
   those that need only the base system and the component's programs to the SDK's test image, D-240; the
   others are in the table). The images here take programs from `build/bin` (phase 2).
-  `slopcc`'s suites compile the sources of the C components (3C).
+  Some of `slopcc`'s suites compile the sources of the C components (3C, D-253).
 
 | Component | Production code | Build rules | Tests |
 |---|---|---|---|
@@ -340,7 +353,7 @@ All of them:
 | `slopfetch` | none | none | none |
 | `slopbox` | none | none | none; `scripts/tests/hostcaps.py` is copied, because `slopnet` uses it too (D-249) |
 | `slopsh` | none | its rules also make `slopsh-initramfs.cpio` from `slopinit`, `sloplog`, `slopuser` and `slopbox` (leave that here) | the main suite runs `slopbox` and `spam` (pinned packages); the console suite boots the `make run` image (keep it here); one case reads `config/slop/slopsh-root.conf` (copy it) |
-| `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (it is in the SDK's `source/`; the Makefile copies it to `sloplibc/`, as `sdk-test` does for stage 2); the package recipes are in `spam/recipes/` (move them) | several suites build and run `sloplibc`, its tests and every C component (3C decides which stay here); others only name `scripts/elf-audit.py` and `sloplibc/include` (use the SDK's audit and the copied source) |
+| `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (it is in the SDK's `source/`; the Makefile copies it to `sloplibc/`, as `sdk-test` does for stage 2); the package recipes are in `spam/recipes/` (move them) | some suites read or compile the sources of every C component (a pinned checkout of this repository, D-253); the suites and images of the components as compiled by `slopcc` stay here, in `slopcc-build/`; other suites only name `scripts/elf-audit.py` and `sloplibc/include` (use the SDK's audit and the copied source) |
 | `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | none |
 | `spam` | links `sloptls` (its source at a pinned version) | none | `slophello`, `slopsh`, `slopbox`, `slopnet` and `slopcc` in its suites and images (pinned packages, or keep those suites here); `https-server.rs` includes files of `tests/sloptls/` (publish them with `sloptls`); the HTTP suites use `tests/sloplibc/dnsserver.py`, which `sloplibc` and `slopnet` use too (copy it) |
 | `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; the program is in the `slopuser` package, D-243) | its rules also make images from `slopinit` and others (leave those here) | the QEMU suites boot these images (keep them here) |
