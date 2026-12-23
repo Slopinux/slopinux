@@ -21,14 +21,15 @@ slopcc's release has two packages, which must be those of `make slopcc-packages`
 recipe's result must be the package itself (D-255).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
-history with merges and renames, and what must fail: a file left out of the repository or of
-its list, a wrong archive, SDK, version or commit.
+history with merges and renames, that `make clean` spares the component's sources, and what must
+fail: a file left out of the repository or of its list, a wrong archive, SDK, version or commit.
 
 sdk-boot-test.py boots the programs in such repositories and uses write() of this file.
 
 Environment: that of sdk-test.py.
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -238,7 +239,7 @@ def test_written(work, component, lists):
     check(git(out, "rev-parse", f"{split.BRANCH}^") == git(out, "rev-parse", "main"),
           f"{split.BRANCH} is not one commit on top of main")
 
-    for name in ("sdk", *lists.get("libraries", [])):
+    for name in ("sdk", *lists.get("libraries", []), *lists.get("generated", [])):
         git(out, "check-ignore", f"{name}/file")  # fails if git would commit it
 
     # On top: every file is still there, with the shared ones, and only documents differ.
@@ -268,7 +269,7 @@ def test_written(work, component, lists):
             else ""
         check(text.count(str(ROOT)) == before.count(str(ROOT)),
               f"{name} names this repository's directory")
-        check(name not in shared or "@COMPONENT@" not in text and "@COMMIT" not in text,
+        check(name not in shared or not re.search("@(COMPONENT|GENERATED|COMMIT)", text),
               f"{name} was not filled in")
         for _, link in split.LINK.findall(text) if name.endswith(".md") else ():
             check("://" in link or (out / name).parent.joinpath(link).resolve() in inside,
@@ -397,6 +398,25 @@ def test_slopcc_release(work):
           "the recipe does not build the package")
 
 
+def test_slopcc_copy(work):
+    """slopcc's copy of sloplibc follows the SDK, and make clean deletes it."""
+    out = work / "repository"
+    listed = out / "sdk/source/sloplibc/objects.mk"
+    sums, old = out / "sdk/SHA256SUMS", digest(listed)
+    listed.write_text(listed.read_text() + "# a newer SDK\n")
+    sums.write_text(sums.read_text().replace(old, digest(listed)))
+    check(not (out / "sloplibc/objects.mk").read_text().endswith("# a newer SDK\n"),
+          "the copy is the SDK's own file")
+    status, output = make(out, "sloplibc-copy-test")
+    check(status == 0 and "sloplibc-copy-test: PASS" in output
+          and (out / "sloplibc/objects.mk").read_text().endswith("# a newer SDK\n"),
+          f"the copy of sloplibc is old: {output}")
+    check(git(out, "status", "--porcelain") == "", "git sees a generated file")
+    status, output = make(out, "clean")
+    check(status == 0 and not any((out / name).exists() for name in ("build", "sdk", "sloplibc")),
+          f"make clean left something: {output}")
+
+
 def run_recipe(work, source):
     """slopsh runs the recipe with SPAM's directories replaced by work/recipe, where deps/ is."""
     recipe = work / "recipe"
@@ -494,6 +514,51 @@ def leave_protected(build):
         path.chmod(mode)
 
 
+def test_clean(work):
+    """`make clean` and .gitignore spare the sources of a component that has the name of another
+    one's generated directory, as sloplibc has of slopcc's."""
+    source, out = work / "clean-source", work / "clean"
+    git(work / "source", "clone", "--quiet", ".", source)
+    added = source / "sloplibc/repository"
+    shutil.rmtree(added, ignore_errors=True)
+    added.mkdir()
+    (added / "README.md").write_text("# sloplibc\n")
+    (added / "settings.mk").touch()
+    others = [name for name in split.files(source, "HEAD") if "sloplibc" in name
+              and not name.startswith("sloplibc/")]
+
+    def written(directory, **more):
+        lists = {"moves": ["sloplibc"], "copies": ["LICENSE"], "stays": others, **more}
+        (added / "split.toml").write_text("".join(
+            f"{key} = {json.dumps(value)}\n" for key, value in lists.items()))
+        git(source, "add", "--all")
+        git(source, "commit", "--quiet", "--message", "a repository for sloplibc", env=IDENTITY)
+        return run_script(source, "sloplibc", directory)
+
+    status, output = written(out)
+    check(status == 0, output)
+    edited, new = "sloplibc/src/string.c", "sloplibc/src/new.c"
+    text = (out / edited).read_text() + "/* an edit */\n"
+    (out / edited).write_text(text)
+    (out / new).write_text("/* a new file */\n")
+    for name in ("build", "sdk"):
+        (out / name).mkdir()
+    result = subprocess.run([os.environ["MAKE"], "clean"], cwd=out, env=sdk_test.environment(),
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    check(result.returncode == 0 and not (out / "build").exists()
+          and not (out / "sdk").exists(), result.stdout)
+    check((out / edited).exists() and (out / edited).read_text() == text and (out / new).exists(),
+          "make clean deleted sources of sloplibc")
+    check(git(out, "status", "--porcelain") == f" M {edited}\n?? {new}\n",
+          f"git does not see the changes: {git(out, 'status', '--porcelain')}")
+
+    for name, message in (("sloplibc", "has files of the component"), ("..", "is not the name"),
+                          ("docs/x", "is not the name")):
+        status, output = written(work / "refused", generated=[name])
+        check(status == 1 and message in output and not (work / "refused").exists(),
+              f"generated = {name}: {output}")
+
+
 def test_missed(work):
     out = work / "repository"
     status, output = make(out, "VERSION=9.9.9", "release")
@@ -546,7 +611,10 @@ def main():
         test_full(work)
     test_use(work, component, lists)
     test_library(work)
+    if component == "slopcc":
+        test_slopcc_copy(work)
     if component == FULL:
+        test_clean(work)
         test_missed(work)
     print(f"split-test: {component}: PASS ({checks} checks)")
 
