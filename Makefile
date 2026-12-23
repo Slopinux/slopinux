@@ -114,7 +114,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
-    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-archive \
+    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
+    run-test-stage6-packages base-commands-test sdk sdk-archive \
     sdk-test run-test-sdk component-ci-test release-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
@@ -123,9 +124,10 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
-    attribution-test check-parts-test docs-only-test stage6-packages-test \
+    attribution-test check-parts-test docs-only-test stage6-packages-test base-commands-test \
     sdk-test component-ci-test release-test
-QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
+QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
+    run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk
 
 include $(COMPONENTS:%=%/rules.mk)
@@ -261,9 +263,14 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 
 # The same image from the same programs, packed, published, installed and taken from the
 # installed profile (D-237): byte for byte the normal one.
-stage6-packages-test: stage6-root-image $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT)
+stage6-packages-test: stage6-root-image $(LOGIN_VERIFY_AUDIT) $(BUILD)/.audit-spam \
+                      $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" CONFIG="$(STAGE6_CONFIG)" \
 	    OVERLAY="$(STAGE6_OVERLAY)" $(PYTHON) scripts/tests/stage6-packages-test.py
+
+# No package has a command of the images' /bin in its bin/, except its own (D-243).
+base-commands-test: stage6-root-image
+	@BUILD="$(BUILD)" TREE="$(STAGE6_ROOT_TREE)" $(PYTHON) scripts/tests/base-commands-test.py
 
 $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
                     $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
@@ -309,6 +316,18 @@ run-test-stage6-system: stage6-root-image
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,180)" $(PYTHON) scripts/tests/stage6-system-test.py
+
+# slopuser installed, updated and rolled back with SPAM in that image: `passwd` stays the
+# set-user-ID /bin/passwd (D-243). One boot; its deadline is that of run-test-stage6-system,
+# times the ratio of the two suites' TCG times (docs/TESTING.md).
+run-test-stage6-packages: stage6-root-image $(LOGIN_VERIFY_AUDIT) $(BUILD)/.audit-spam
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-stage6-packages: KERNEL is not set (make run-test-stage6-packages KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    LABEL="slopuser from a package on the Stage 6 image" \
+	    TIMEOUT="$(call qemu_timeout,210)" $(PYTHON) scripts/tests/stage6-packages-boot-test.py
 
 # The account databases on the real root (#61, #62): unsafe files refused by login and a
 # user = unit, a damaged passwd reported as FILE:LINE and repaired from a slop.rescue

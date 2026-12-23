@@ -42,6 +42,24 @@ import tomllib
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}")
 PLACEHOLDER = re.compile(r"@(\w+)@")
 ROLES = ("root", "targets", "snapshot", "timestamp")
+# The commands in /bin of the Slopinux images and the package each belongs to (D-243). The
+# login PATH has installed programs before /bin, so in bin/ of another package they would
+# hide the system's. None: in bin/ of no package. passwd needs the set-user-ID bit, which a
+# package cannot hold, so it goes to libexec/; the other two are parts of the Live image.
+BASE_COMMANDS = {command: package for package, commands in (
+    ("slopinit", "slopinit slopctl"),
+    ("sloplog", "sloplogd sloplog"),
+    ("slopbox", "slopbox base64 cat chmod chown cp cut date df dmesg echo env find grep head "
+                "hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir seq "
+                "sleep sort stat strings tail tee touch umount uname uniq wc whoami xxd"),
+    ("slopsh", "slopsh"),
+    ("slopuser", "getty login login-verify slopuser"),
+    ("slopnet", "slopnet"),
+    ("slopfetch", "slopfetch"),
+    ("spam", "spam"),
+    ("slopgfx", "slopgfx"),
+    (None, "passwd live-session load-gpu-modules"),
+) for command in commands.split()}
 
 
 def refuse(message):
@@ -117,13 +135,26 @@ def metadata(text, path):
     return data, name, version
 
 
+def package_name(templates, version):
+    check_version(version)
+    path = templates / "package.toml.in"
+    return metadata(fill(path, {"VERSION": version, "SHA256": ""}), path)[1]
+
+
+def check_commands(package, places):
+    """Refuse a package that would hide a command of the system."""
+    for place in places:
+        directory, _, command = place.rpartition("/")
+        if directory == "bin" and BASE_COMMANDS.get(command, package) != package:
+            refuse(f"{place} in the package {package} would hide the system's /bin/{command} "
+                   "(D-243)")
+
+
 def write_recipe(out, templates, version, sources, lists=None):
     """Write the recipe of the templates and {name: bytes}, and return its package.toml.
     lists has the values of more placeholders in build.sh.in."""
-    check_version(version)
+    top = f"{package_name(templates, version)}-{version}"
     path = templates / "package.toml.in"
-    name = metadata(fill(path, {"VERSION": version, "SHA256": ""}), path)[1]
-    top = f"{name}-{version}"
     source = archive(top, sources)
     digest = hashlib.sha256(source).hexdigest()
     manifest = fill(path, {"VERSION": version, "SHA256": digest})
@@ -145,6 +176,7 @@ def write_recipe(out, templates, version, sources, lists=None):
 
 
 def write_tree(out, manifest, programs, files):
+    check_commands(metadata(manifest, out / "package.toml")[1], [*programs, *files])
     write(out / "package.toml", manifest.encode())
     for place, content in programs.items():
         write(out / "payload" / place, content, 0o755)
@@ -199,6 +231,7 @@ def prepare(args):
             if str(parent) in places:
                 refuse(f"{parent}: a file and the directory of {place}")
     sources = {name: component_file(name) for name in args.sources}
+    check_commands(package_name(Path(args.recipe), args.version), places)
 
     os.umask(0o022)  # the directories' modes are part of the package
     manifest = write_recipe(out / "recipe", Path(args.recipe), args.version, sources)
