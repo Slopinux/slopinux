@@ -754,20 +754,45 @@ PY
     fi
 done
 
+# The milliseconds run_user alice, given the old password $1, neither computed nor waited
+# for a processor: its run time without the two times the kernel counts in schedstat.
+blocked_ms() {
+    printf '%s\n' "$1" >"$SCRATCH/old-password"
+    python3 - "$log" "$SCRATCH/old-password" "$STEP_LIMIT" \
+        "$BIN" --root "$ETC" --uid 1000 --euid 0 alice <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+
+log, answer, limit, *command = sys.argv[1:]
+signal.alarm(4 * int(limit))
+with open(log, "ab") as out, open(answer, "rb") as stdin:
+    started = time.monotonic_ns()
+    child = subprocess.Popen(command, stdin=stdin, stdout=out, stderr=out)
+    # Not reaped yet, so that its counters can still be read.
+    os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+    elapsed = time.monotonic_ns() - started
+    with open(f"/proc/{child.pid}/schedstat") as counters:
+        running, waiting = map(int, counters.read().split()[:2])
+    child.wait()
+print((elapsed - running - waiting) // 1000000)
+PY
+}
+
 # D-083: a wrong old password is reported only after a fixed two-second delay, as
-# login does. The PBKDF2 check itself can take seconds under emulation, so the delay
-# is measured against a run that verifies the right old password and then stops at the
-# next prompt.
+# login does. The PBKDF2 check itself can take seconds under emulation or on a busy
+# machine, so only blocked time counts, against a run that verifies the right old
+# password and then stops at the next prompt.
 reset_database
-started=$(date +%s%N)
-printf 'secret\n' | run_user alice
-right=$((($(date +%s%N) - started) / 1000000))
-started=$(date +%s%N)
-printf 'wrong\n' | run_user alice
-wrong=$((($(date +%s%N) - started) / 1000000))
-echo "old password: right one checked in $right ms, wrong one refused after $wrong ms" >>"$log"
-if [ $((wrong - right)) -lt 1400 ]; then
-    fail "a wrong old password was refused after $wrong ms, a right one checked in $right ms: no 2 s delay"
+if right=$(blocked_ms secret) && wrong=$(blocked_ms wrong); then
+    echo "old password: blocked $right ms for the right one, $wrong ms for a wrong one" >>"$log"
+    if [ $((wrong - right)) -lt 1400 ]; then
+        fail "passwd was blocked $wrong ms for a wrong old password, $right ms for the right one: no 2 s delay"
+    fi
+else
+    fail "the delay after a wrong old password could not be measured"
 fi
 reset_database
 
