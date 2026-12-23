@@ -18,7 +18,7 @@ copies = [
 stays = [
     # The console of `make run`'s image.
     "scripts/tests/slopsh-console-test.py",
-    # How slopcc's build of slopsh is tested: slopcc/rules.mk.
+    # How slopcc's build of slopsh is tested: slopcc-build/rules.mk.
     "scripts/tests/slopsh-left-out-test.py",
     "scripts/tests/slopsh-spam-path-test.py",
     # Only slopinit's self-test runs it.
