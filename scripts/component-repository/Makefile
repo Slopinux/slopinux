@@ -39,5 +39,7 @@ ifneq ($(MAKECMDGOALS),clean)
 include sdk/component.mk
 endif
 
+# Some tests leave directories that rm may not empty.
 clean:
+	[ ! -d build ] || find build -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
 	rm -rf build sdk

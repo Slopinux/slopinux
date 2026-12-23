@@ -440,6 +440,18 @@ def test_library(work):
         check(status == 0 and (out / name / "library.mk").exists(), output)
 
 
+def leave_protected(build):
+    """Directories as spam's tests leave them: rm alone cannot empty them (#513)."""
+    for name, mode in (("read-only", 0o500), ("closed", 0)):
+        path = build / "test" / name
+        path.mkdir(parents=True)
+        (path / "file").touch()
+        if USER:
+            for made in (build, path.parent, path):
+                os.chown(made, 65534, 0)
+        path.chmod(mode)
+
+
 def test_missed(work):
     out = work / "repository"
     status, output = make(out, "VERSION=9.9.9", "release")
@@ -456,8 +468,17 @@ def test_missed(work):
     os.utime(out / "sdk.lock")
     status, output = make(out, "check")
     check(status != 0 and "run make clean" in output, f"an old SDK was used: {output}")
+    leave_protected(out / "build")
     status, output = make(out, "clean")
     check(status == 0 and not (out / "build").exists() and not (out / "sdk").exists(), output)
+    # The same rule of this repository's Makefile, in a copy of the tree.
+    subprocess.run(["git", "-C", work / "source", "checkout-index", "--all"], env=split.ENV,
+                   check=True, **USER)
+    leave_protected(work / "source/build")
+    result = subprocess.run([os.environ["MAKE"], "clean"], cwd=work / "source",
+                            env=sdk_test.environment(), text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, **USER)
+    check(result.returncode == 0 and not (work / "source/build").exists(), result.stdout)
 
 
 def main():
