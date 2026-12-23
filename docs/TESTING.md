@@ -351,6 +351,7 @@ the file of the component it tests.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer.
+  `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
   slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
   starting package, must give the `slopcc` package byte for byte (D-255).
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
