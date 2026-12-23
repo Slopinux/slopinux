@@ -1,6 +1,5 @@
 #include "editor.h"
 
-#include "slop_syscall.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -11,7 +10,6 @@
 
 /* A snapshot of NUL-delimited commands preserves embedded physical newlines. */
 enum { HISTORY_BYTES = 256 * 1024, PATH_SIZE = 4096 };
-enum { SYS_FLOCK = 73, LOCK_EXCLUSIVE = 2 }; /* Linux x86_64 flock(2) ABI */
 
 static int private_file(int fd, struct stat *info)
 {
@@ -165,10 +163,10 @@ void sh_history_add(struct sh_history *history, const char *text)
         return;
     struct stat info;
     if (private_file(fd, &info)) {
-        long result;
+        int result;
         do {
-            result = slop_syscall2(SYS_FLOCK, fd, LOCK_EXCLUSIVE);
-        } while (result == -EINTR);
+            result = flock(fd, LOCK_EX);
+        } while (result < 0 && errno == EINTR);
         if (result == 0)
             save_locked(history->path, text);
     }

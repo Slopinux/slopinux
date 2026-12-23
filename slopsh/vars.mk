@@ -21,6 +21,8 @@ SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
 SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
 SLOPSH_FAULT_TEST := $(BIN)/slopsh-fault-test
 SLOPSH_FAULT_OBJ := $(OBJ)/tests/slopsh/fd-faults.o
+# The functions whose failures fd-faults.c injects, in every build of slopsh-fault-test.
+SLOPSH_FAULT_WRAPS := close sh_dup setsid fork flock ioctl
 SLOPSH_FAULT_AUDIT := $(BUILD)/.audit-slopsh-fault-test
 SLOPSH_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPSH_OBJS))
 SLOPSH_UBSAN_FAULT_OBJ := $(OBJ)/ubsan/tests/slopsh/fd-faults.o
