@@ -93,8 +93,9 @@ pass their QEMU suites, and a missing package stops the build.
 No base package is published yet, so there is no lock in this repository. Until then every
 image is a development image, built from this tree. Only an owner signs, publishes and merges:
 
-1. **Owner:** decide who signs for `core`, and which repository the images use. All base
-   packages must be in that one repository, `slopfetch` too, which is planned for `dev`.
+1. **Owner:** decide who signs for `core`. All base packages, `slopfetch` too, must be in the
+   one repository that the images use (D-256). `core` is the one meant for that. Decide which
+   kernel the images have.
 2. **Owner:** sign and publish the packages that `make packages` writes
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). First raise `VERSION` in
    `slopfetch/main.c` as described there.
