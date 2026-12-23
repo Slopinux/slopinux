@@ -212,13 +212,16 @@ def test_written(work, component, lists):
     changed = {name for name in moved if moved[name] != new[name]}
     check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
               for name in changed), f"changed: {changed}")
+    inside = {parent for name in new for parent in (out / name, *(out / name).parents)
+              if parent.is_relative_to(out)}
     for name in new:
         text = (out / name).read_text()
         check(str(ROOT) not in text, f"{name} names this repository's directory")
         check(name not in shared or "@COMPONENT@" not in text and "@COMMIT" not in text,
               f"{name} was not filled in")
-        check(not name.endswith(".md") or not re.search(r"\]\(\.\./", text),
-              f"{name} has a link out of the repository")
+        for _, link in split.LINK.findall(text) if name.endswith(".md") else ():
+            check("://" in link or (out / name).parent.joinpath(link).resolve() in inside,
+                  f"{name} has a link out of the repository: {link}")
 
 
 def test_refusals(work, lists):
