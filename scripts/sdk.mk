@@ -19,6 +19,7 @@ ifneq ($(shell cd $(SDK) && sha256sum --check --strict --quiet SHA256SUMS >&2 &&
 $(error $(SDK)/ does not match $(SDK)/SHA256SUMS)
 endif
 
+SCRIPTS    := $(SDK)
 BUILD_STEP := $(CURDIR)/$(SDK)/build-step.sh
 ELF_AUDIT  := $(SDK)/elf-audit.py
 SLOPLIBC_INCLUDE := $(SDK)/include

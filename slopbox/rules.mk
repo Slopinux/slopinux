@@ -102,16 +102,16 @@ $(SLOPBOX_FIND_RACE_TEST_AUDIT): $(SLOPBOX_FIND_RACE_TEST)
 slopbox-find-race-test: $(SLOPBOX_FIND_RACE_TEST_AUDIT)
 
 $(SLOPBOX_FIND_RACE_INITRAMFS): $(SLOPBOX_FIND_RACE_TEST_AUDIT) $(SLOPBOX_AUDIT) \
-                                scripts/tests/slopbox-find-race-test.sh scripts/mkcpio.py
+                                scripts/tests/slopbox-find-race-test.sh $(SCRIPTS)/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopbox-find-race.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/tests/slopbox-find-race-test.sh "$(BUILD)" $@
+	    MKCPIO="$(SCRIPTS)/mkcpio.py" scripts/tests/slopbox-find-race-test.sh "$(BUILD)" $@
 
 run-test-slopbox-find-race: $(SLOPBOX_FIND_RACE_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
 	    INITRAMFS="$(SLOPBOX_FIND_RACE_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
 	    LABEL="QEMU boot (slopbox find race)" BANNER="slopbox-find-race: PASS" \
-	    FAIL_PATTERN="slopbox-find-race: FAIL" scripts/run-qemu.sh test
+	    FAIL_PATTERN="slopbox-find-race: FAIL" $(SCRIPTS)/run-qemu.sh test
 
 slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT) \
               $(SLOPBOX_FIND_RACE_TEST_AUDIT)

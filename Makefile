@@ -10,6 +10,9 @@
 
 CURDIR := $(abspath .)
 
+# Where the shared scripts are. Rules that a component takes along to its own repository use
+# this name, because there they are in sdk/ (scripts/sdk.mk, D-249).
+SCRIPTS    := scripts
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 ELF_AUDIT  := scripts/elf-audit.py
 SLOPLIBC_INCLUDE := sloplibc/include

@@ -3,6 +3,7 @@
 # and slopbox at /bin/slopbox (issue #134).
 #
 # Usage: slopbox-find-race-test.sh <build-dir> <archive>
+# MKCPIO is mkcpio.py where it is not in scripts/, as in slopbox's own repository.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -62,6 +63,6 @@ cp "$box" "$rootfs/bin/slopbox"
 chmod 0755 "$rootfs" "$rootfs/bin" "$rootfs/init" "$rootfs/bin/slopbox"
 find "$rootfs" -exec touch -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
-$python "$root/scripts/mkcpio.py" "$rootfs" "$work"
+$python "${MKCPIO:-scripts/mkcpio.py}" "$rootfs" "$work"
 mv "$work" "$archive"
 trap - 0
