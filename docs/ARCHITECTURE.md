@@ -806,7 +806,7 @@ Targets, created as the stages need them:
 | `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make vga-initramfs` | Assemble the VGA shell image: logger plus slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
-| `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents | display (D-123, D-124) |
+| `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents (part of `make check`) | display (D-123, D-124) |
 | `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
 | `make run-test-vga` | Drive the dual-console image headlessly: serial and VGA login, `/dev/vcs1`, QMP keys and screenshot, poweroff | display (D-123, D-124) |
 | `make run-test-vga-shell` | Drive the `run-vga` image headlessly: commands on `tty1`, its terminal, a restart on `tty1` after a VT switch, poweroff | display (D-124) |

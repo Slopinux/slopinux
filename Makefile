@@ -164,9 +164,10 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     toolchain-check ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
-    console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
-    attribution-test check-parts-test docs-only-test stage6-packages-test base-commands-test \
-    locked-image-test image-report-test sdk-test component-ci-test release-test \
+    console-image-test vga-login-initramfs-test repro-check elf-audit-test decisions-check \
+    decisions-check-test attribution-test check-parts-test docs-only-test stage6-packages-test \
+    base-commands-test locked-image-test image-report-test sdk-test component-ci-test \
+    release-test \
     $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS))
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
     run-test-stage6-crash run-test-slopsh \
