@@ -320,9 +320,9 @@ path from `KERNEL`. Its default is `/boot/vmlinuz-linux-zen`, the stable name th
 survives package upgrades (Stage 2 #7). Because the file behind that name changes, every
 QEMU report records the booted version, read from the bzImage header by
 `scripts/kernel-version.py`. A missing or unset kernel fails with a message naming
-`KERNEL=`. Later, Slopinux builds its own kernel from upstream
-source with a small config stored in `kernel/` (the source itself is never committed;
-fetching it needs owner approval).
+`KERNEL=`. The images are to get Linux 7.4 from kernel.org instead (D-257). Its
+configuration and build scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel);
+the kernel's source is never committed.
 
 ## 4. Toolchain
 

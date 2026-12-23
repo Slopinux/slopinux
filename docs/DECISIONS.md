@@ -275,6 +275,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-254 | A library is released as source, and its user pins the archive (amends D-242, D-249) | project (this file) |
 | D-255 | slopcc's repository: two packages in a release, and a pinned checkout for the system's sources | project (this file) |
 | D-256 | The owners' answers to the open questions of the split | project (this file) |
+| D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
 
 ---
 
@@ -3185,3 +3186,19 @@ one and mark the old one `Superseded by D-NNN`.
      before the first released image. Until then D-010 applies.
 - **Limits:** a build already takes any kernel with `KERNEL=FILE`, if the modules of its release
   are installed. An installed system has no command to change its kernel.
+
+## D-257 — The images get Linux 7.4 from kernel.org (completes D-256)
+
+- **Date:** 2026-12-23 · **Status:** decided by the owners. The images do not use it yet.
+- **Problem:** D-256 left open which kernel replaces Arch's.
+- **Options:** 7.3, which kernel.org lists as longterm until October 2028; 7.4, the mainline
+  release of 2026-12-20; only a kernel that the user brings.
+- **Choice:** mainline 7.4, unpatched, with every driver built in. The configuration and the build
+  scripts are in [Slopinux/kernel](https://github.com/Slopinux/kernel); its `kernel.lock` pins the
+  source archive by SHA-256. `KERNEL=FILE` still takes any other kernel.
+- **Evidence:** `make run-tests` passes completely with it, and `make run-tests-media` passed in
+  the trial. Two machines built the same file. It has not run on real hardware.
+- **Consequences:** 7.4 is not a longterm release. kernel.org normally ends the fixes for such a
+  version a few weeks after the next one, so the images then have to move to a newer version.
+- **Until the change:** an owner publishes a release of `Slopinux/kernel`, and the builds here
+  take that one by default. D-010 applies until then.
