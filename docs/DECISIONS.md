@@ -256,8 +256,72 @@ one and mark the old one `Superseded by D-NNN`.
 | D-235 | Build rules in each component's directory | project (this file) |
 | D-236 | CI runs `make check` in two halves and skips the suites for documentation (amends D-085, D-087) | project (this file) |
 | D-237 | The Stage 6 root image can be built from installed packages | project (this file) |
+| D-238 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
 
 ---
+
+## D-238 — A separate program checks the password for the graphical login (amends D-216, D-217)
+
+- **Date:** 2026-12-23 · **Status:** implemented (#478); the details are proposed for
+  review. Self-review only, like the rest of the login code (D-057, D-059).
+- **Problem:** `slopgfx` moves to its own repository and `slopuser` and `slopcrypto` stay
+  here ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 4), but `slopgfx` compiled and
+  linked their password code.
+- **Options:** a library and headers from `slopuser`: every login fix would need a new
+  `slopgfx` release, which would still contain the password code. A copy in `slopgfx`: two
+  copies drift apart. A separate `slopuser` program: chosen. The greeter already did the
+  check in a child process that returned two IDs through a pipe.
+- **Choice:** `/bin/login-verify` (`slopuser/login-verify.c`), started by the greeter's
+  prompt process (`slopgfx/login.c`) by that fixed path.
+  - Request on descriptor 0: name, NUL, password, NUL, end of file; at most 256 and 128
+    bytes. No arguments, an empty environment.
+  - Answer on descriptor 1: user and group ID, 32 bits each, both zero for a refusal. Exit
+    status 0 accepted, 1 refused, 2 nothing checked and nothing answered.
+  - It is in the images that contain `slopgfx` (the graphics image and Live), and in the
+    console-login images because their suite tests it. Console login does not use it.
+- **Security review:**
+  - *Who may run it.* Mode 0755, never setuid. Unless both real and effective uid are 0 it
+    stops with status 2 before it reads anything, and an ordinary user could not read
+    `/etc/shadow` anyway. So it is no way to guess passwords; `passwd` with its limit
+    (D-194) stays the only program that checks one for an ordinary user. Root gains
+    nothing: it can read the hashes.
+  - *Guessing at the screen.* Unchanged. It is a local login like `login`, which D-194
+    exempts from the per-account limit so that nobody can lock out the console; it neither
+    reads nor changes that state. Every refused password costs one hash, a journal entry
+    and two seconds, and one greeter makes one attempt.
+  - *Same result for every refusal.* `login_verify` still does the check, so unknown,
+    locked, expired and wrong-password accounts take the same work. The answer does not
+    say why; only the root-only journal does. The greeter shows "Login incorrect" when the
+    answer arrives and then waits for the program, whose exit ends the two seconds.
+  - *Hostile input.* The program reads to end of file, at most one byte more than the
+    longest request. A missing terminator, a third string, an extra byte or a string that
+    is too long is refused with status 2 without a check. Short reads are joined.
+  - *What it inherits.* Descriptors 0 and 1 are the pipes and 2 the greeter's; all others
+    are closed, so it holds no framebuffer, keyboard or session pipe. Signals stay blocked
+    as in the greeter. It is killed when the prompt process ends.
+  - *A program that is missing or misbehaves.* The greeter accepts exactly eight bytes, end
+    of file and the matching exit status within 120 s, and nothing earlier counts. For
+    anything else, or if the supervisor ends, it kills the program and reports "login
+    failed". No case opens a session. 120 s is far more than a hash takes on the slowest
+    test machine.
+  - *Password copies.* The greeter writes the password to the pipe and wipes its buffer
+    before it forks, so the new process never has a copy. The program parses the request
+    where it was read, without copying it; `login_verify` wipes the password, and the whole
+    request is wiped before the answer. The kernel's pipe buffer is outside this, as in
+    D-082.
+  - *Account rules.* The program refuses uid 0 and 65534, gid 0 and every shell but
+    `/bin/slopsh` ("desktop account not permitted" in the journal), and accounts that must
+    change their password. The renderer checks the IDs again before it uses them, so a
+    wrong answer cannot open a root session.
+  - *Trust in the path.* Whoever can replace `/bin/login-verify` is root, as for
+    `/bin/passwd`, which `login` starts.
+- **What `slopgfx` has itself:** dropping to the answered IDs and verifying the drop, the
+  D-093 login `PATH`, and a wipe function. None of them decides who may log in. The `PATH`
+  rule now exists twice; both test suites compare it with the same strings.
+- **Kept that way by** `tests/slopgfx/login.py`: `slopgfx`'s sources, build rules,
+  dependency files and linker maps may name only `slopgfx` and `sloplibc`.
+- **Limit:** request and answer are an interface between two packages. A change to either
+  needs a new decision and both released together; a mismatch refuses every login.
 
 ## D-237 — The Stage 6 root image can be built from installed packages
 
@@ -401,7 +465,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-217 — One-shot graphical login in the dedicated graphics image
 
-- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image.
+- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image. D-238
+  moves the password check into `/bin/login-verify`.
 - **Scope:** `slopgfx login` starts from the root serial development shell.
   The normal demo desktop still runs as 65534. Reuse the Stage 6 login
   overlay in this image only; its public test passwords and open serial
@@ -435,7 +500,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-216 — Share local login verification across front ends
 
 - **Date:** 2026-12-19 · **Status:** implemented for console login;
-  graphical input and session launch remain future work.
+  graphical login uses it through `/bin/login-verify` (D-238).
 - **Problem:** a second local login front end must apply the same trusted
   database, lock, expiry, failure logging and password lifetime rules.
 - **Choice:** extract the console verifier into `slopuser/login-policy.c`.

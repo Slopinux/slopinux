@@ -5749,7 +5749,7 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | slopfetch | `bin/slopfetch` |
 | sloplibc | `bin/thread-fault` (the thread library's fault test, linked with `--wrap=slop_thread_clone --wrap=free --wrap=read`, as GCC's); the rest of sloplibc is §15's |
 | slopcrypto | `lib/libslopcrypto.a`, `bin/slopcrypto-test` |
-| slopuser | `bin/slopuser`, `login`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
+| slopuser | `bin/slopuser`, `login`, `login-verify`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
 | stage 6 tests | `bin/stage6-disk-test`, `stage6-journal-record`, `stage6-crash-writer` |
 | slopinit | `bin/slopinit`, `slopctl`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test` |
 | sloplog | `bin/sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-debug` (the debug allocator) |

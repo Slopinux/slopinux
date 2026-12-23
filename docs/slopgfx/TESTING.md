@@ -32,6 +32,16 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   alternating slot ownership, replacement and discard serials, retained
   first/last pixels after slot mutation, incremental versus full
   composition and the surviving window's focus. Failures print the seed.
+- `tests/slopgfx/login.py` runs in both host suites and on both slopcc builds
+  (D-238). It fails if `slopgfx`'s sources, tests, build rules, dependency files or
+  linker maps name anything but its own files and `sloplibc`. It checks with `objdump`
+  that every function holding the password wipes it, and the login PATH for owned,
+  foreign, missing, linked and malformed homes. It then runs the greeter's check
+  against stand-in programs: what they are given (request, empty environment, no
+  arguments, no other descriptors), an answer in parts, a refusal with its delay, and
+  programs that are missing, crash, answer too little, too much or the wrong status,
+  hang at each step, or run when the supervisor ends. Each must be refused, with the
+  password wiped and the program gone.
 - The normal and UBSan `slopgfx` host suites also link G4a's `scene.c`:
   compare 72 incremental moves with a full pixel reference, including stride
   padding; check raise, idle, close, short buffers and damage-list overflow.
@@ -58,7 +68,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   Check that pre-HELLO presses are discarded and the six benchmark layers
   preserve both clients and the full-size wallpaper.
   These tests do not exercise a display device or measure frame times.
-- `make run-test-gfx` (part of `run-tests`, 300 s limit) — boots `gfx-initramfs` through its real
+- `make run-test-gfx` (part of `run-tests`, 360 s limit) — boots `gfx-initramfs` through its real
   target `make run-gfx` with `QEMU_DISPLAY=none` and QMP
   (`scripts/tests/gfx-test.py`). The image loads the booting kernel's `bochs.ko` from
   the D-071 module set; the test checks `/dev/fb0` and `/dev/dri/card0`, runs
@@ -116,6 +126,10 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   restoration. Check diagnostics, masked cells and `/dev/vcs1`. Log in as
   Alice after clicking Apps during login; check the pointer and closed menu,
   `id -u` glyphs, `id`, supplementary groups and the login environment.
+  The journal must have the reason for each refusal. With `login-verify`
+  missing, answering a forbidden ID or one byte too many, Alice's correct
+  password must end in "login failed" without a client; ending the session
+  must end a hanging `login-verify`.
   Kill the supervisor last and verify both descendants exit without input.
   Exercise SlopPad split/join, rejected typing and paste, unchanged saves,
   name exhaustion and cleanup after a one-byte RLIMIT_FSIZE on the host.

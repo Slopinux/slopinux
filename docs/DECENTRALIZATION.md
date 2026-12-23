@@ -99,10 +99,10 @@ not git submodules. It starts after phases 2 and 3. Move one component at a time
    Building an image needs a `spam` to install packages with, so a pinned one has to come
    from outside the build.
 2. `slopbox` and `slopsh`.
-3. `slopgfx`, after [#478](https://github.com/Slopinux/slopinux/issues/478): it compiles
-   sources of `slopuser`, which stays here.
+3. `slopgfx`. It starts `slopuser`'s `/bin/login-verify`, which stays here (D-238), so the
+   two packages must agree on that interface.
 
-They link `sloplibc`, and `sloptls`, `spam` and `slopgfx` also `slopcrypto`. Both stay here,
+They link `sloplibc`, and `sloptls` and `spam` also `slopcrypto`. Both stay here,
 so 3A's SDK has to provide `slopcrypto`'s headers and library too. A fix in either reaches a
 static program only when that program is released again, so the first move also defines how
 all users of a library are rebuilt after a security fix.

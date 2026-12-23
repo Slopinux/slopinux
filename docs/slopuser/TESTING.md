@@ -56,10 +56,14 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
   line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
   check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser`, `slopgfx` and their UBSan builds still calls `slop_wipe` (D-082).
-  It checks `login_verify` in both login paths, `main` on console read failure
-  and both wipes in the graphical `prompt`. The suite also checks
-  `scripts/check-no-test-hooks.sh` on the six regular and UBSan account tools, passing
+  `slopuser`, `login-verify` and their UBSan builds still calls `slop_wipe` (D-082).
+  It checks `login_verify` in both login paths and `main` on console read failure.
+  The request of `login-verify` (D-238) is read from a pipe, whole and byte by byte:
+  the longest name and password are accepted, and every missing terminator, extra byte
+  or string and over-long field is refused with the buffer wiped. Run without root,
+  the program must answer nothing; that case is skipped when the suite runs as root,
+  because the program would read the host's accounts. The suite also checks
+  `scripts/check-no-test-hooks.sh` on the eight regular and UBSan account tools, passing
   on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
   The shared attempt-policy section (D-194) covers the cooldown
   schedule, failed/parallel pending-lock serialization with fork and poll, success
@@ -148,7 +152,10 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `login`/`passwd` binaries: `/etc/.slopuser.attempts` root:root 0600 single-link with
   no temporary file and no leftover records, six parallel login failures with no state,
   successful login despite expired, malformed, symlinked and non-root-owned state,
-  and no mutation by login. The report records the
+  and no mutation by login. The image also has `login-verify` (D-238): as root it
+  must answer with alice's IDs, refuse a wrong password and root's right one after two
+  seconds with a journal entry, and refuse malformed requests and an argument without
+  an answer; for alice it must check nothing. The report records the
   accelerator, the deadlines and the time of each PBKDF2 step (D-081), and the
   requested and booted image; the first check is that they are the same file. Since D-188 it also
   checks surviving same-session and detached `setsid` descendants after normal
@@ -187,7 +194,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 114 login/passwd/console-session checks must pass, including
+  (`RUN_TARGET`); every login/passwd/console-session check must pass, including
   that QEMU got the UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
