@@ -12,9 +12,11 @@ make release
 ```
 
 This needs GCC, binutils, make, Python 3.11, curl and, for `make run-tests`, QEMU and a Linux
-kernel image (`KERNEL=...`). make downloads the Slopinux SDK that `sdk.lock` pins by its
-SHA-256: the C library, the build rules, the ELF audit and `spam`. The recipe in `recipe/`
-builds the same source with the `slopcc` package on Slopinux.
+kernel image (`KERNEL=...`). With Rust sources it also needs `rustc` and `clippy-driver`, at
+least `RUST_VERSION` in `sdk/toolchain.mk`, and `openssl`. make downloads the Slopinux SDK that
+`sdk.lock` pins by its SHA-256: the C library, the build rules, the ELF audit and `spam`. If
+there is a `recipe/build.sh.in`, it builds the same source with the `slopcc` package on
+Slopinux.
 
 CI is `component.yml` of `Slopinux/slopinux`, pinned to a commit. It runs the three commands
 in the container that built the SDK. Another compiler can give a working program with
@@ -32,3 +34,6 @@ To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make c
    publishes them, as
    [LIVE-REPO.md](https://github.com/Slopinux/slopinux/blob/main/docs/spam/LIVE-REPO.md#publishing)
    describes. To build from the recipe, clients need the `slopcc` package on the same channel.
+
+A library is not a package. Its release is one source archive, which programs pin by its
+SHA-256. An owner checks it and adds it to the tag's release page on GitHub.

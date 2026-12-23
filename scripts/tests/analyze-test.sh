@@ -7,6 +7,8 @@
 #    also be discovered by the default whole-repository search and rejected.
 # 3. A root with no C sources must fail cleanly: a named reason, a written report and
 #    no shell error.
+#    A repository of Rust crates only must pass when Clippy covers them, and fail when
+#    there is neither C nor Rust (D-254).
 # 4. An unreadable directory under the search root must make source discovery fail
 #    with the cause named, not silently analyse fewer files, in both the
 #    ANALYZE_ROOTS branch and the default repository search.
@@ -112,6 +114,26 @@ else
         fail "empty-root failure wrote no report"
     fi
 fi
+
+RUST=$BUILD/test/analyze-rust
+rust_log="$LOGS/analyze-test-rust-$stamp.log"
+rm -rf "$RUST"
+mkdir -p "$RUST/sdk" "$RUST/lib" || exit 1
+cp scripts/analyze.sh "$RUST/sdk/analyze.sh" || exit 1
+rust_run() { # rust_run WHAT EXPECTED-STATUS EXPECTED-TEXT CLIPPY_ROOTS
+    status=0
+    BUILD="$RUST/build" CC="$CC" CFLAGS="$CFLAGS" CLIPPY_ROOTS="$4" \
+        "$RUST/sdk/analyze.sh" >"$rust_log" 2>&1 || status=$?
+    if [ "$status" -ne "$2" ] || ! grep -q "$3" "$rust_log"; then
+        fail "$1: status $status, not $2 with '$3'"
+        sed 's/^/    /' "$rust_log" >&2
+    fi
+}
+rust_run "neither C nor Rust" 1 'FAIL: no C sources and no Rust crates found' lib/lib.rs
+echo '#![no_std]' >"$RUST/lib/lib.rs"
+rust_run "Rust only" 0 'PASS (0 C source(s), 1 Rust crate(s))' lib/lib.rs
+rust_run "Rust only, not all covered" 1 'lib/lib.rs is a Rust crate root that no Clippy' other.rs
+rust_run "Rust only, nothing covered" 1 'FAIL: no C sources found' ''
 
 # 4. Unreadable directory: a valid source outside it would let the run pass while
 #    silently skipping the C source inside it unless source search fails.

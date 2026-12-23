@@ -12,6 +12,12 @@ release.py prepare RECIPE VERSION OUT --sources FILE... [--programs PLACE=FILE..
     OUT/SHA256SUMS
   The output depends only on the version and the contents of the files.
 
+release.py source NAME VERSION OUT --sources FILE...
+  For a library, which is not a package: users pin its source (D-254). Below build/ it writes
+    OUT/NAME-VERSION.tar.gz  the directory NAME/ with the sources. One from another
+                             directory, such as LICENSE, is put into NAME/ itself.
+    OUT/SHA256SUMS
+
 release.py try OUT SPAM [--previous OLD]
   Makes a whole release of OUT with the program SPAM, in a directory below build/ that is
   removed at the end: keys, signed archives, a repository, a client that installs the
@@ -208,12 +214,37 @@ def component_file(name):
     return contents(name)
 
 
-def prepare(args):
-    out = Path(args.out)
+def new_directory(name):
+    out = Path(name)
     if os.path.lexists(out):
         refuse(f"{out}: exists already")
     if Path.cwd() / "build" not in Path(os.path.realpath(out)).parents:
         refuse(f"{out}: not below the build/ of this directory")
+    return out
+
+
+def source(args):
+    out = new_directory(args.out)
+    check_version(args.version)
+    if "/" in plain(args.name):
+        refuse(f"{args.name!r} is not a name")
+    files = {}
+    for name in args.sources:
+        content = component_file(name)
+        place = name.removeprefix(f"{args.name}/")
+        if place == name and "/" in name:
+            refuse(f"{name}: not in {args.name}/ or the top directory")
+        if place in files:
+            refuse(f"{args.name}/{place}: named twice")
+        files[place] = content
+    os.umask(0o022)
+    write(out / f"{args.name}-{args.version}.tar.gz", archive(args.name, files))
+    write(out / "SHA256SUMS", sums(out).encode())
+    print(f"release.py: prepared in {out}: the source of {args.name} {args.version}")
+
+
+def prepare(args):
+    out = new_directory(args.out)
     programs, files = {}, {}
     for argument, group in [(a, programs) for a in args.programs] + \
                            [(a, files) for a in args.files]:
@@ -345,7 +376,7 @@ def trial(scratch, program, releases):
 def main():
     parser = argparse.ArgumentParser(description="Prepare a component's release and try it.",
                                      allow_abbrev=False)
-    actions = parser.add_subparsers(required=True, metavar="prepare|try")
+    actions = parser.add_subparsers(required=True, metavar="prepare|source|try")
     action = actions.add_parser("prepare", allow_abbrev=False)
     action.set_defaults(run=prepare)
     action.add_argument("recipe", help="directory of package.toml.in and build.sh.in")
@@ -354,6 +385,12 @@ def main():
     action.add_argument("--sources", nargs="+", required=True, metavar="FILE")
     action.add_argument("--programs", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--files", nargs="+", default=[], metavar="PLACE=FILE")
+    action = actions.add_parser("source", allow_abbrev=False)
+    action.set_defaults(run=source)
+    action.add_argument("name", help="of the library and its directory")
+    action.add_argument("version", help="MAJOR.MINOR.PATCH")
+    action.add_argument("out", help="new directory below build/")
+    action.add_argument("--sources", nargs="+", required=True, metavar="FILE")
     action = actions.add_parser("try", allow_abbrev=False)
     action.set_defaults(run=attempt)
     action.add_argument("out", type=Path, help="what prepare wrote")

@@ -8,6 +8,12 @@
 #   RELEASE_SOURCES   the files that the recipe builds them from
 #   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any
 #
+# or, for a library, instead of RELEASE_PROGRAMS (D-254):
+#
+#   RELEASE_LIBRARY   its file in build/lib. A release is one archive of the RELEASE_SOURCES,
+#                     from which a user builds the library with the component's vars.mk and
+#                     library.mk
+#
 # and adds the boot tests and what else the component needs only there.
 
 .PHONY: all check run-tests release analyze clippy repro-check ubsan-check
@@ -35,15 +41,15 @@ analyze: clippy
 	    $(SDK)/analyze.sh
 
 # A second build in another directory gives the same programs.
-REPRO_PROGRAMS := $(strip $(RELEASE_PROGRAMS) $(UBSAN_PROGRAMS))
-repro-check: $(REPRO_PROGRAMS:%=$(BIN)/%)
+REPRO_FILES := $(RELEASE_LIBRARY:%=lib/%) $(RELEASE_PROGRAMS:%=bin/%) $(UBSAN_PROGRAMS:%=bin/%)
+repro-check: $(REPRO_FILES:%=$(BUILD)/%)
 	@rm -rf $(BUILD)/test/repro
 	@$(MAKE) --no-print-directory BUILD=$(BUILD)/test/repro \
-	    $(REPRO_PROGRAMS:%=$(BUILD)/test/repro/bin/%)
-	@for program in $(REPRO_PROGRAMS); do \
-	    cmp $(BIN)/$$program $(BUILD)/test/repro/bin/$$program || exit 1; \
+	    $(REPRO_FILES:%=$(BUILD)/test/repro/%)
+	@for file in $(REPRO_FILES); do \
+	    cmp $(BUILD)/$$file $(BUILD)/test/repro/$$file || exit 1; \
 	done
-	@echo "repro-check: PASS ($(REPRO_PROGRAMS))"
+	@echo "repro-check: PASS ($(notdir $(REPRO_FILES)))"
 
 ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
 	@$(SDK)/ubsan-check.sh $(BUILD)/test/ubsan-check $(UBSAN_PROGRAMS:%=$(BIN)/%)
@@ -51,12 +57,35 @@ ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
 
 # RELEASE_VERSION may ask the program, so it is expanded only when that is built.
 VERSION ?= $(RELEASE_VERSION)
-RELEASE_FILES = --sources $(sort $(RELEASE_SOURCES)) \
-                --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
-release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+define CHECK_VERSION
 	@if [ "$(VERSION)" != "$(RELEASE_VERSION)" ]; then \
 	    echo "release: VERSION is $(VERSION), but this is version $(RELEASE_VERSION)" >&2; exit 1; \
 	fi
+endef
+
+ifdef RELEASE_LIBRARY
+# The archive alone, with the SDK, must give the same library.
+TRIAL := $(BUILD)/test/release
+release: $(LIBDIR)/$(RELEASE_LIBRARY)
+	$(CHECK_VERSION)
+	@$(PYTHON) $(SDK)/release.py source $(COMPONENT) $(VERSION) build/release \
+	    --sources $(sort $(RELEASE_SOURCES))
+	@rm -rf $(TRIAL)
+	@mkdir -p $(TRIAL)
+	@cp -R $(SDK) $(TRIAL)/sdk
+	@tar -xzmf build/release/$(COMPONENT)-$(VERSION).tar.gz -C $(TRIAL)
+	@printf 'include %s\n' sdk/sdk.mk $(COMPONENT)/vars.mk $(COMPONENT)/library.mk \
+	    >$(TRIAL)/Makefile
+	@$(MAKE) --no-print-directory -C $(TRIAL) BUILD=$(TRIAL)/build \
+	    $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
+	@cmp $(LIBDIR)/$(RELEASE_LIBRARY) $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
+	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
+else
+RELEASE_FILES = --sources $(sort $(RELEASE_SOURCES)) \
+                --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
+release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py prepare recipe $(VERSION) build/release $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py try build/release $(SDK)/bin/spam --previous build/previous
+endif

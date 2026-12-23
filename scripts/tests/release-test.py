@@ -5,7 +5,7 @@ BUILD/test/release/NAME are copies of such a repository: the source, the recipe 
 tests/release/slophello/, the built program and release.py as sdk/release.py.
 Checks what `prepare` writes, that two directories give the same bytes, a whole trial
 release with an update and a rollback, and that wrong inputs and wrong results of SPAM are
-refused with a message that names them. SPAM runs behind a script that notes the keys and
+refused with a message that names them, and the source archive of a library. SPAM runs behind a script that notes the keys and
 directories it is given and can falsify one result. Not checked here: the build of the
 recipe in SPAM's sandbox (run-test-slopcc-package does it for slophello).
 
@@ -242,6 +242,48 @@ def test_prepare_refusals():
     refused("build.sh.in: No such file")
 
 
+def test_source():
+    """A library's release: one archive, which unpacks to the directory with its name."""
+    top, sources = component("library"), ("LICENSE", "slophello/slophello.c")
+
+    def source(name="slophello", version="1.0.1", out=OUT, sources=sources, **options):
+        return release(top, "source", name, version, out, "--sources", *sources, **options)
+
+    for out, umask in ((OUT, 0o077), ("build/again", 0)):
+        status, output = source(out=out, umask=umask)
+        check(status == 0, output)
+        for path in top.glob("slophello/*"):
+            os.utime(path, (1, 1))
+            path.chmod(0o700)
+    check(tree(top / OUT) == tree(top / "build/again"), "made again, the archive is different")
+    check(subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"],
+                         cwd=top / OUT, check=False).returncode == 0, "wrong SHA256SUMS")
+    check(sorted(tree(top / OUT)) == ["SHA256SUMS", "slophello-1.0.1.tar.gz"], "other files")
+    with tarfile.open(top / OUT / "slophello-1.0.1.tar.gz") as tar:
+        members = [(m.name, m.mode, m.mtime, tar.extractfile(m).read() if m.isfile() else None)
+                   for m in tar]
+    check(members == [
+        ("slophello", 0o755, 0, None),
+        ("slophello/LICENSE", 0o644, 0, (ROOT / "LICENSE").read_bytes()),
+        ("slophello/slophello.c", 0o644, 0, (ROOT / "slophello/slophello.c").read_bytes())],
+        f"the archive has {members}")
+
+    (top / "slophello/LICENSE").write_text("another\n")
+    before = tree(top)
+    for message, options in (
+            ("is not MAJOR.MINOR.PATCH", {"version": "1.0"}),
+            ("'a/b' is not a name", {"name": "a/b"}),
+            ("exists already", {}),
+            ("not below the build/ of this directory", {"out": "release"}),
+            ("missing: No such file", {"sources": ("missing",)}),
+            ("not in slophello/ or the top directory", {"sources": ("recipe/build.sh.in",)}),
+            ("slophello/LICENSE: named twice", {"sources": ("LICENSE", "slophello/LICENSE")})):
+        status, output = source(**{"out": OUT if message == "exists already" else "build/new",
+                                   **options})
+        check(status == 1 and message in output, f"expected {message!r}, exit {status}:\n{output}")
+        check(tree(top) == before, f"{message}: something was written")
+
+
 def tree_with_version(prepared, version):
     """A copy with another version in the manifest and a matching SHA256SUMS."""
     copy = prepared.with_name("crafted")
@@ -372,7 +414,7 @@ if args[1] == "create":
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
-    for test in (test_prepare, test_prepare_refusals, test_try):
+    for test in (test_prepare, test_prepare_refusals, test_source, test_try):
         try:
             test()
         except AssertionError as error:
