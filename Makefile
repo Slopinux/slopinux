@@ -174,7 +174,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     stage6-disk-image run-test-stage6-disk stage6-journal-record stage6-crash-writer \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
-    kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test
+    kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
+    check-slopcc-opt check-rest check-parts-test docs-only-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -182,7 +183,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
-    attribution-test
+    attribution-test check-parts-test docs-only-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan
 
@@ -241,9 +242,18 @@ all: $(ALL_TARGETS)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-check: $(CHECK_TARGETS) \
-       .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
+CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT spam-http-run .WAIT spam-https-run
+check: $(CHECK_TARGETS) $(CHECK_LAST)
 	@echo "check: PASS"
+
+# The same suites in two halves of about the same work, which CI runs as separate jobs
+# (D-236): slopcc's suites that run without and with -O1, and everything else.
+CHECK_SLOPCC_OPT := slopcc-opt-suites $(SLOPCC_OPT_SUITES)
+check-slopcc-opt: $(CHECK_SLOPCC_OPT)
+	@echo "check-slopcc-opt: PASS"
+
+check-rest: $(filter-out $(CHECK_SLOPCC_OPT),$(CHECK_TARGETS)) $(CHECK_LAST)
+	@echo "check-rest: PASS"
 
 # Every QEMU suite. Fails if any suite fails; a new suite goes into its component's
 # QEMU_SUITES. The suites are prerequisites, so `make -j4 run-tests` boots several guests
@@ -563,6 +573,12 @@ decisions-check:
 
 attribution-test:
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/attribution-test.py
+
+docs-only-test:
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/docs-only-test.py
+
+check-parts-test:
+	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE)"
 
 decisions-check-test:
 	@$(PYTHON) scripts/tests/decisions-check-test.py
