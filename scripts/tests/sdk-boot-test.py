@@ -3,11 +3,12 @@
 
 `make run-tests` must pass in the future repository of each component that has a boot test
 tests/NAME/boot.sl, and must run that in the SDK's test image; split-test.py writes these
-repositories (D-246, D-249). The other repositories in BUILD/test/sdk-boot/ are as
-sdk-test.py makes them: a component's directory, the unpacked archive and a Makefile. slophello
-must boot as PID 1. The other boots must fail, each for its own reason: a script
-that prints the success line in several ways and exits 1, one that is killed, one that hangs, a
-test image without a script, and a PID 1 that prints the expected text in a longer line.
+repositories (D-246, D-249). sloplibc has no such script: its libc-test must pass there
+as PID 1 (D-260). The other repositories in BUILD/test/sdk-boot/ are as sdk-test.py makes them: a
+component's directory, the unpacked archive and a Makefile. slophello must boot as PID 1. The
+other boots must fail, each for its own reason: a script that prints the success line in several
+ways and exits 1, one that is killed, one that hangs, a test image without a script, and a PID 1
+that prints the expected text in a longer line.
 
 Environment: that of sdk-test.py, and KERNEL, TIMEOUT and optionally QEMU_ACCEL.
 """
@@ -49,19 +50,22 @@ endef
 $(eval $(BASE_ONLY))
 """
 SLOPHELLO = "$(eval $(call BOOT_INIT,slophello,%s))\n"
+# What runs in place of `run-tests`, whose other suites are in this repository's run-tests anyway:
+# the target, a line on the console and a part of what make prints.
+RUN = {
+    "sloplibc": ("run-test-libc", "libc-test: PASS", "QEMU boot (libc-test): PASS"),
+    "spam": ("boot-test-spam", PASS, "boot-test-spam: PASS"),
+}
 # The components whose own repository boots them.
 SPLIT = [name for name in split_test.components()
-         if (split_test.ROOT / "tests" / name / "boot.sl").is_file()]
-# spam's other suites take minutes and are in this repository's run-tests anyway.
-RUN = {"spam": "boot-test-spam"}
+         if name in RUN or (split_test.ROOT / "tests" / name / "boot.sl").is_file()]
 # Repository, target, more arguments for make, whether it passes, a whole line of the serial log
 # and a part of what make prints.
 BOOTS = [
     ("slopfetch", "boot-test-hangs", ["TIMEOUT=30"], False,
      "[test] hanging", "did not exit within 30s"),
-    *((f"split/{name}/repository", RUN.get(name, "run-tests"), [], True, PASS,
-       f"boot-test-{name}: PASS")
-      for name in SPLIT),
+    *((f"split/{name}/repository", target, [], True, line, message) for name in SPLIT
+      for target, line, message in [RUN.get(name, ("run-tests", PASS, f"boot-test-{name}: PASS"))]),
     ("slopfetch", "boot-test-imitates", [], False,
      "[result] boot-test: FAIL (exit status 1)", "FAIL"),
     ("slopfetch", "boot-test-killed", [], False,

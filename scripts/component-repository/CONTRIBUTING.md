@@ -26,6 +26,13 @@ To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make c
 `NAME.lock` pins the source of the library `NAME` in the same way, and make unpacks it to
 `NAME/`: change the lock and delete that directory. Never edit it.
 
+To try this component with a changed library before that is released, run `make release` in the
+library's repository, put its archive into `build/` here and write the lock: the archive's SHA-256
+and an https address that ends with its name. That works for `sloplibc` too, which otherwise comes
+with the SDK: with a `sloplibc.lock` everything built here uses that one, but not the programs in
+the SDK, such as those of its test image (D-260 in Slopinux/slopinux). Afterwards delete
+`sloplibc.lock`, `sloplibc/` and `build/`.
+
 ## Release
 
 1. Raise the version. `settings.mk` says where it is. Never use a version twice.
