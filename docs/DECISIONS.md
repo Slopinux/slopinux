@@ -253,8 +253,34 @@ one and mark the old one `Superseded by D-NNN`.
 | D-232 | Atomic publication of private SPAM exports | [spam](spam/DECISIONS.md) |
 | D-233 | Atomic creation of SPAM signing key pairs | [spam](spam/DECISIONS.md) |
 | D-234 | Status, tests and new decisions in one file per component | project (this file) |
+| D-235 | Build rules in each component's directory | project (this file) |
 
 ---
+
+## D-235 — Build rules in each component's directory
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the split
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 0 item 2); the details are proposed
+  for review.
+- **Problem:** all build rules were in one `Makefile` of 5,082 lines. Unrelated changes met
+  in it, most often in the long lists of `.PHONY`, `all`, `check` and `run-tests`.
+- **Choice:**
+  1. Each component has `<component>/vars.mk` and `<component>/rules.mk`. Rules for the
+     slopcc build of other components are in `slopcc/`, and an image or suite is with the
+     component it tests. What belongs to no single component stays in the `Makefile`.
+  2. Two files, not one: the image rules of slopinit, slopuser, slopsh and others use each
+     other's variables in their prerequisites, which make expands on reading, so no order
+     of single files works. All `vars.mk` are read first.
+  3. Components add to the main targets through `ALL_TARGETS`, `CHECK_TARGETS`,
+     `QEMU_SUITES` and `SLOPCC_QEMU_SUITES`. The suites of `check` that need a quiet
+     machine stay in the `Makefile`, where their `.WAIT` order is visible.
+  4. The slopcc builds depended on `Makefile`; they now depend on all these files
+     (`BUILD_FILES`).
+- **Effect:** target names, commands and outputs are unchanged. The order of the
+  prerequisites of `all`, `check`, `clippy` and `run-tests` changed, which shows only in
+  a build without `-j`; every `.WAIT` barrier separates the same suites as before.
+- **Alternatives:** one file per component with `.SECONDEXPANSION` would change how every
+  prerequisite is written. Recursive make would lose the dependencies between components.
 
 ## D-234 — Status, tests and new decisions in one file per component
 

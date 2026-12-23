@@ -170,7 +170,8 @@ an ignored directory).
 ## 8. Code conventions
 
 - One component per top-level directory (`sloplibc/`, `slopbox/`, `slopinit/`, …).
-  Small, focused source files; never one giant file.
+  Small, focused source files; never one giant file. Its build rules and test targets go
+  into its own `vars.mk` and `rules.mk`, not the top `Makefile` (ARCHITECTURE.md §8).
 - C: `-std=c17 -Wall -Wextra -Werror`, no implicit declarations, no VLAs.
   Check every syscall result. Validate all external input (argv, files, network, env).
 - Errors from the syscall layer are returned as negative errno values; components follow

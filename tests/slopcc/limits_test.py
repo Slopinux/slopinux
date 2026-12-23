@@ -113,7 +113,7 @@ def printed(name):
 
 def main():
     os.environ.pop("RUN_TIMEOUT", None)
-    with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "slopcc", "rules.mk"), encoding="utf-8") as f:
         makefile = f.read()
     for name, program in RECIPES.items():
         if "\t@timeout $$($(PYTHON) tests/slopcc/limits.py %s) %s " % (name, program) \

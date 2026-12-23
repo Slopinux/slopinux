@@ -174,7 +174,8 @@ def main():
     check("SLOPB_OPT=-O1 leaves nothing out in the Makefile",
           make_variable(make, "SLOPSH_SLOPCC_LEFT_OUT", "-O1") == "",
           repr(make_variable(make, "SLOPSH_SLOPCC_LEFT_OUT", "-O1")))
-    source = (ROOT / "Makefile").read_text()
+    source = "".join(path.read_text()
+                     for path in [ROOT / "Makefile", *sorted(ROOT.glob("*/rules.mk"))])
     check("only the two slopcc slopsh targets pass SLOPSH_SLOPCC_LEFT_OUT",
           source.count('SLOPSH_LEFT_OUT="$(SLOPSH_SLOPCC_LEFT_OUT)"') == 2)
     # Clean up before returning; report a reproducible failure above.

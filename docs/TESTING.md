@@ -216,7 +216,7 @@ the file of the component it tests.
   trap instructions, sanitizer-runtime symbols and the UBSan libraries, and rejects a
   link against a plain sloplibc/slopcrypto (D-056).
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
-  Makefile's `run-tests` prerequisites and requires `.WAIT` between the last
+  `run-tests` prerequisites from make's database and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
   default-build suite (all eleven, 14i's `run-test-libc-slopcc` and `-debug` and 14k's four
   UBSan suites included; D-149 choice 11).
