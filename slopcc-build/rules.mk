@@ -232,7 +232,12 @@ slopcc-build-check-test: $(SLOPB_TOOLS_READY)
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" $(PYTHON) tests/slopcc-build/slopcc_libc_target_test.py
 
 # The comparison against pairs of small builds that differ in one property each (14i).
+# The modules that read ELF files are copies of slopcc's (D-255): the same as long as both are
+# here.
 slopcc-libc-compare-test: $(SLOPB_TOOLS_READY)
+	@for name in as_elf elfread linkmap; do \
+	    [ ! -d tests/slopcc ] || cmp tests/slopcc/$$name.py tests/slopcc-build/$$name.py || exit 1; \
+	done
 	@BUILD="$(BUILD)" SLOPCC_TOOLS="$${SLOPCC_TOOLS:-$(SLOPB_TOOLS)}" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc-build/libc_compare_test.py
 
 # The slopcc build made with the tools of the slopcc package instead of this tree's, and
