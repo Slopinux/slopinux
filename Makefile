@@ -113,7 +113,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
-    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-test
+    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-test \
+    component-ci-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -122,6 +123,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
     attribution-test check-parts-test docs-only-test stage6-packages-test \
+    component-ci-test \
     sdk-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan
@@ -492,6 +494,10 @@ attribution-test:
 
 docs-only-test:
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/docs-only-test.py
+
+# The workflows of components in their own repositories, against this repository's CI.
+component-ci-test:
+	@$(PYTHON) -B scripts/tests/component-ci-test.py
 
 check-parts-test:
 	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE)"

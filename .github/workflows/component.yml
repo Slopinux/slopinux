@@ -1,0 +1,134 @@
+# CI of a component that has its own repository. That repository's workflow is only
+#
+#   on:
+#     pull_request:
+#     push:
+#       branches: [main]
+#       tags: ['v*']
+#   jobs:
+#     component:
+#       uses: Slopinux/slopinux/.github/workflows/component.yml@COMMIT
+#
+# with the full SHA of a commit on this repository's main. Everything runs in the container
+# and with the package snapshot of this repository's own CI (component-ci-test compares
+# them). The component's Makefile fetches the SDK that its sdk.lock pins and has the targets
+#
+#   check      build, ELF audit and host tests
+#   run-tests  boot tests in QEMU
+#   release    write the unsigned files of a release to build/release and try the release
+#              with throwaway keys; VERSION is the version without the v
+#
+# This workflow reads no secret, holds no key and publishes nothing. For a tag it keeps
+# build/release in the artifact "release", as release.tar, for an owner to check and sign.
+
+name: Component CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  ARCH_SNAPSHOT: "2026/12/05"
+  LANG: C.UTF-8
+
+jobs:
+  test:
+    name: check, run-tests and release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: archlinux:base-20261129.0.632636
+      options: --init --device /dev/kvm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Restore the package cache
+        uses: actions/cache@v6
+        with:
+          path: /var/cache/pacman/pkg
+          key: component-pacman-${{ env.ARCH_SNAPSHOT }}-v1
+
+      - name: Install the build host tools
+        run: |
+          set -euo pipefail
+          echo "Server = https://archive.archlinux.org/repos/${ARCH_SNAPSHOT}/\$repo/os/\$arch" \
+              > /etc/pacman.d/mirrorlist
+          pacman-key --init
+          # -uu also downgrades: every package ends up at the snapshot's version.
+          pacman -Syy --noconfirm --needed archlinux-keyring
+          pacman -Suu --noconfirm --needed \
+              gcc binutils make python git curl diffutils grep sed gawk findutils \
+              coreutils qemu-system-x86 qemu-system-x86-firmware linux-zen
+          test -f /boot/vmlinuz-linux-zen
+          pacman -Q gcc binutils make python qemu-system-x86 linux-zen
+
+      # The whole history, to see whether a tag is on main.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # spam refuses to package as root and to use directories below one that another
+      # user owns, as GitHub's workspace is (D-088, D-112).
+      - name: Copy the checkout to the home of an ordinary user
+        run: |
+          set -euo pipefail
+          useradd -m -U slop
+          chmod 666 /dev/kvm
+          cp -a "$GITHUB_WORKSPACE" /home/slop/component
+          chown -R slop:slop /home/slop/component
+
+      - name: Require a version tag on main
+        if: github.ref_type == 'tag'
+        working-directory: /home/slop/component
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: |
+          part='(0|[1-9][0-9]{0,8})'
+          [[ "$GITHUB_REF_NAME" =~ ^v$part\.$part\.$part$ ]] ||
+              { echo "$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main ||
+              { echo "$GITHUB_REF_NAME is not on main" >&2; exit 1; }
+
+      - name: make check
+        working-directory: /home/slop/component
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: make -j"$(nproc)" -Otarget check
+
+      - name: make run-tests
+        working-directory: /home/slop/component
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: QEMU_ACCEL=kvm make run-tests
+
+      - name: make release
+        working-directory: /home/slop/component
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: |
+          version=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version=("VERSION=${GITHUB_REF_NAME#v}"); fi
+          make "${version[@]}" release
+          cat build/release/SHA256SUMS
+          # An artifact loses the files' modes, which are part of the package; a tar does not.
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+              -C build -cf build/release.tar release
+
+      - name: Keep the unsigned release files
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: /home/slop/component/build/release.tar
+          if-no-files-found: error
+
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: |
+            /home/slop/component/build/reports/
+            /home/slop/component/build/logs/
+          if-no-files-found: ignore
+          retention-days: 14
