@@ -112,9 +112,10 @@ class Terminal:
     def send(self, data):
         os.write(self.primary, data)
 
-    def notice(self, text):
-        """Presses Enter until slopsh reports `text` about a job before its prompt."""
-        self.test.wait_for(lambda: text in self.run(b""), text)
+    def notice(self, text, output=b""):
+        """Presses Enter until slopsh reports `text` about a job before its prompt. `output` is
+        what the command that started the job printed: slopsh may have reported it there."""
+        self.test.wait_for(lambda: text in output or text in self.run(b""), text)
 
     def foreground(self, count=1):
         """Waits until a job of `count` programs has started and owns the terminal."""
@@ -1977,6 +1978,15 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         with self.assertRaisesRegex(AssertionError, "waiting for"):
             self.wait_for(lambda: False, "nothing", limit=0.1)
 
+    def test_notice_of_a_quick_job(self):
+        """A job that stops before the prompt after its own command is reported there, and only
+        there. On a busy machine that happens to any job."""
+        session = self.terminal()
+        output = session.run(b"cat & slopbox sleep 1")
+        self.assertIn(b"[1] + Stopped (SIGTTIN) cat\r\n", output)
+        session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n", output)
+        self.assertNotIn(b"Stopped", session.run(b""))
+
     def test_background_lists_and_last_pid(self):
         self.command("printf '[%s]' \"$!\"", output=b"[]")
         # The list runs concurrently; `wait` collects it and `$!` names it.
@@ -2202,8 +2212,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
 
         # A background job reading the terminal stops; fg gives it the terminal.
-        session.run(b"cat &")
-        session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n")
+        session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n", session.run(b"cat &"))
         session.send(b"fg %1\n")
         session.read_until(b"fg %1\r\ncat\r\n")
         # slopbox cat writes what it read at end of input (Ctrl-D).
