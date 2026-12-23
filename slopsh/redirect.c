@@ -1,11 +1,10 @@
 #include "shell.h"
 
-#include "slop_syscall.h"
-
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -166,22 +165,15 @@ static int redirect_file(const struct sh_redirect *redirect, const char *operand
     return result;
 }
 
-/* Linux x86_64 memfd_create(2); MFD_CLOEXEC. */
-#define X86_64_SYS_MEMFD_CREATE 319L
-#define X86_64_MFD_CLOEXEC 1L
-
 /* The body goes into an anonymous memory file: no helper process, no pipe
  * capacity limit, and the reader can seek like a regular file. */
 static int redirect_heredoc(const struct sh_redirect *redirect, const char *body,
                             size_t length)
 {
-    long fd = slop_syscall2(X86_64_SYS_MEMFD_CREATE, (long)"slopsh-here-document",
-                            X86_64_MFD_CLOEXEC);
-    if (fd < 0) {
-        errno = (int)-fd;
+    int fd = memfd_create("slopsh-here-document", MFD_CLOEXEC);
+    if (fd < 0)
         return -1;
-    }
-    int memory = sh_move_fd((int)fd, SH_FD_MAX + 1);
+    int memory = sh_move_fd(fd, SH_FD_MAX + 1);
     if (memory < 0)
         return -1;
     for (size_t offset = 0; offset < length;) {

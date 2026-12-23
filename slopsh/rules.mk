@@ -33,7 +33,7 @@ $(SLOPSH_FAULT_OBJ): tests/slopsh/fd-faults.c
 $(SLOPSH_FAULT_TEST): $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopsh-fault-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup,--wrap=setsid,--wrap=fork -o $@ $^
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map $(SLOPSH_FAULT_WRAPS:%=-Wl,--wrap=%) -o $@ $^
 
 $(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-slopsh-fault-test.log \
@@ -50,14 +50,17 @@ $(SLOPSH_UBSAN_FAULT_OBJ): tests/slopsh/fd-faults.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopsh-fd-faults.log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
 
-$(SLOPSH_UBSAN_FAULT): wrap_flags := -Wl,--wrap=close,--wrap=sh_dup,--wrap=setsid,--wrap=fork
+$(SLOPSH_UBSAN_FAULT): wrap_flags := $(SLOPSH_FAULT_WRAPS:%=-Wl,--wrap=%)
+# Before the library in the link: only this object needs sloplibc's flock and ioctl.
+$(SLOPSH_UBSAN_FAULT): fault_obj := $(SLOPSH_UBSAN_FAULT_OBJ)
 $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_FAULT_OBJ)
 
 $(SLOPSH_UBSAN) $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
                                       $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-$(notdir $@).log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map $(wrap_flags) -o $@ $^
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map $(wrap_flags) -o $@ \
+	    $(SLOPSH_UBSAN_OBJS) $(fault_obj) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 
 $(SLOPSH_UBSAN_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<

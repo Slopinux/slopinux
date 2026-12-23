@@ -92,7 +92,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   (D-059), and a missing user or uid reported as "does not exist", not as an `errno`
   text (D-075); that no prompt holds the lock, the lock wait limit, the stored hash
   re-checked under the lock, another edit commits while a changed-hash or attempt-reset
-  diagnostic is blocked on a full stderr pipe, the two-second delay after a wrong old password (measured
+  diagnostic is blocked on a full stderr pipe, the two-second delay after a wrong old password (blocked time measured
   against a right one), stale-temporary-file removal and SIGTERM deferral, and the
   test-only stops of scratch `passwd` at each transaction stage (issue #119, D-083): at
   the first prompt (no lock, another edit succeeds, SIGCONT completes, SIGKILL leaves

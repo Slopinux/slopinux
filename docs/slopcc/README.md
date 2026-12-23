@@ -5756,7 +5756,7 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | slopbox | `bin/slopbox`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopbox-find-race-test` |
 | slopgfx | `bin/slopgfx`, `slopgfx-test` |
 | slopnet | `bin/slopnet`, `slopnet-parser-test`, `resolv-test` (normal builds of the GCC build's UBSan-only tests, linked with the plain `libsloplibc.a`, D-149 choice 3; since 14k the GCC build's UBSan programs, D-150 choice 15) |
-| slopsh | `bin/slopsh`, `slopsh-fault-test` (linked with `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork`, as GCC's) |
+| slopsh | `bin/slopsh`, `slopsh-fault-test` (linked with `--wrap=close --wrap=sh_dup --wrap=setsid --wrap=fork --wrap=flock --wrap=ioctl`, as GCC's) |
 
 38 component programs and 1 archive; with §15's, 40 programs and 3 archives (34 and 36
 before `main`'s `slopfetch`, `slopbox-find-race-test`, `thread-fault` and

@@ -227,7 +227,7 @@ SLOPB_LINK_slopsh_fault_test = $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPB_SL)
 SLOPB_LINK_thread_fault = $(OBJ)/tests/sloplibc/thread-fault.o $(SLOPB_SL)
 # The symbols a link wraps (slopld's --wrap=NAME, which the slopld form of slopcc-build.py
 # takes since 14i's D-145 choice 4): those the GCC links of these two programs wrap.
-SLOPB_WRAP_slopsh_fault_test := close sh_dup setsid fork
+SLOPB_WRAP_slopsh_fault_test := $(SLOPSH_FAULT_WRAPS)
 SLOPB_WRAP_thread_fault := slop_thread_clone free read
 # 14k (D-150, README §16): the UBSan builds of sloplibc and of the components in the same
 # build. Each UBSan object of the GCC build again, from the same source with the same
@@ -270,7 +270,7 @@ SLOPB_LINK_login_ubsan = $(LOGIN_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_login_verify_ubsan = $(LOGIN_VERIFY_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_passwd_ubsan = $(PASSWD_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_passwd_test_ubsan = $(PASSWD_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
-SLOPB_WRAP_slopsh_fault_test_ubsan := close sh_dup setsid fork
+SLOPB_WRAP_slopsh_fault_test_ubsan := $(SLOPSH_FAULT_WRAPS)
 SLOPB_WRAP_libc_test_ubsan := free
 SLOPB_WRAP_libc_test_ubsan_debug := free
 SLOPB_ALL_PROGRAMS = $(SLOPB_COMPONENT_PROGRAMS) $(SLOPB_UBSAN_PROGRAMS)
