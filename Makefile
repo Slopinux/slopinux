@@ -113,7 +113,8 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
-    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-test
+    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test sdk sdk-test \
+    release-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -122,7 +123,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
     attribution-test check-parts-test docs-only-test stage6-packages-test \
-    sdk-test
+    sdk-test release-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan
 
@@ -388,6 +389,11 @@ sdk-test: sdk $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AU
           $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" \
 	    RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
+
+# A trial release of slophello with scripts/release.py, in copies of a repository of its own
+# (D-240).
+release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/release-test.py
 
 # ---------------------------------------------------------------------------
 # Interactive boot
