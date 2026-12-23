@@ -11,9 +11,9 @@
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
 #
-#   RELEASE_LIBRARY   its file in build/lib. A release is one archive of the RELEASE_SOURCES,
-#                     from which a user builds the library with the component's vars.mk and
-#                     library.mk
+#   RELEASE_LIBRARY   its file or files in build/lib. A release is one archive of the
+#                     RELEASE_SOURCES, from which a user builds the library with the
+#                     component's vars.mk and library.mk
 #   RELEASE_PACKAGE   what the library's SPAM package has, each as PLACE=FILE, such as
 #                     lib/start.o=build/lib/start.o. The release then also has the package, as
 #                     recipe/ describes it, and is tried (D-261). Leave it out for a library that
@@ -26,7 +26,8 @@
 #
 # A component that links a library with its own repository has a NAME.lock, which pins the
 # source of the library NAME as sdk.lock pins the SDK (D-254). The Makefile unpacks it to NAME/,
-# and the library's variables and rule are read before the component's rules.
+# and the library's variables and rule are read before the component's rules. With a sloplibc.lock
+# the component links that sloplibc and nothing of the SDK's (D-260).
 
 .PHONY: all check run-tests release analyze clippy repro-check ubsan-check
 
@@ -36,6 +37,12 @@ QEMU_SUITES    :=
 UBSAN_PROGRAMS :=
 LIBRARIES      := $(filter-out sdk,$(basename $(wildcard *.lock)))
 include sdk/sdk.mk
+# Without its lock an unpacked sloplibc/ would still replace the SDK's, but nothing would build it.
+ifneq ($(SLOPLIBC_CANDIDATE),)
+ifeq ($(filter sloplibc,$(COMPONENT) $(LIBRARIES)),)
+$(error sloplibc/ is here without sloplibc.lock: delete it and build/)
+endif
+endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk)
 include settings.mk
@@ -80,7 +87,7 @@ endef
 ifdef RELEASE_LIBRARY
 # The archive alone, with the SDK, must give the same library.
 TRIAL := $(BUILD)/test/release
-release: $(LIBDIR)/$(RELEASE_LIBRARY)
+release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py $(RELEASE_KIND) $(VERSION) build/release \
 	    --sources $(sort $(RELEASE_SOURCES)) $(RELEASE_PLACES)
@@ -91,8 +98,10 @@ release: $(LIBDIR)/$(RELEASE_LIBRARY)
 	@printf 'include %s\n' sdk/sdk.mk $(COMPONENT)/vars.mk $(COMPONENT)/library.mk \
 	    >$(TRIAL)/Makefile
 	@$(MAKE) --no-print-directory -C $(TRIAL) BUILD=$(TRIAL)/build \
-	    $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
-	@cmp $(LIBDIR)/$(RELEASE_LIBRARY) $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
+	    $(RELEASE_LIBRARY:%=$(TRIAL)/build/lib/%)
+	@for file in $(RELEASE_LIBRARY); do \
+	    cmp $(LIBDIR)/$$file $(TRIAL)/build/lib/$$file || exit 1; \
+	done
 	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
 	$(RELEASE_TRY)
 

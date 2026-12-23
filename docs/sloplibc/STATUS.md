@@ -58,6 +58,9 @@ Only verified facts, current state only: replace outdated text, do not add a log
 ## Next tasks
 
 1. Add helpers as later components need them.
+2. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-260).
+   What has to change before the files are removed here is
+   [listed](../DECENTRALIZATION.md#what-still-ties-sloplibc).
 
 ## Functions
 

@@ -278,6 +278,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
 | D-258 | One repository and one package for every program and library (amends D-254, D-256) | project (this file) |
 | D-259 | The released packages are checked for the libraries they contain (amends D-252) | project (this file) |
+| D-260 | sloplibc builds in its own repository, and a component can be tried with a candidate of it | project (this file) |
 | D-261 | A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254) | project (this file) |
 
 ---
@@ -3270,6 +3271,41 @@ one and mark the old one `Superseded by D-NNN`.
   - Any change in the library directories here counts, also one of a comment.
   - It has run only with the test's repositories, and once with `slophello` 1.0.1, which it
     refused because that release is older than the SDK. No base package is published yet.
+
+## D-260 — sloplibc builds in its own repository, and a component can be tried with a candidate of it
+
+- **Date:** 2026-12-23 · **Status:** the target is decided (D-258,
+  [#523](https://github.com/Slopinux/slopinux/issues/523)); the details are proposed for review.
+- **Problem:** every component takes `sloplibc` from the SDK. In `sloplibc`'s own repository the SDK
+  is there too, with an older `sloplibc`. A test that links that one by accident passes and says
+  nothing about the change.
+- **Choice:**
+  1. `sloplibc/library.mk` has the rules of `start.o`, `libsloplibc.a`, its UBSan build and the Rust
+     crate. If that file is beside `sdk/`, `sdk.mk` names no `sloplibc` of its own: headers,
+     libraries and crate all come from `sloplibc/`. There is no mixture and no fallback.
+  2. The same works in every component. A `sloplibc.lock` pins a source archive, as for any library
+     (D-254), and make unpacks it to `sloplibc/`. So a program is tested with a candidate before
+     that is released. An unpacked `sloplibc/` without its lock is an error.
+  3. `slopcrypto.h` has its own directory in the SDK, `slopcrypto/include/`. In one directory with
+     the headers of `sloplibc`, a header that a candidate no longer has would be found in the SDK.
+  4. A release is `sloplibc-VERSION.tar.gz`, the first one 0.1.0. `make release` builds all four files
+     from the archive and the SDK's rules alone and compares them.
+  5. `make split-test-sloplibc` spoils everything in the SDK that is or contains `sloplibc`, and
+     requires the ordinary bytes of the test programs. This also shows that the library needs no
+     `sloplibc` to be built, only GCC, binutils and rustc's `core` and `alloc`.
+  6. `make-initramfs.sh` and the scripted DNS server `dnsserver.py` are shared scripts in the SDK.
+     The server was in `tests/sloplibc/`, but `slopnet` and `spam` test with it too. It stays here
+     with the other shared scripts, and no repository has a copy.
+- **Alternatives:** an SDK without `sloplibc` for this one repository would be a second kind of SDK
+  to publish. A variable that names the library to use can be forgotten; a missing file cannot. A new
+  SDK for each candidate needs a build of the whole system first.
+- **Limits:**
+  - The SDK's `spam`, test image and `libslopcrypto.a` contain the older `sloplibc`, also in a
+    build with a candidate. After a change of an interface they show nothing about it.
+  - `slopcc` compiles a candidate as well, but `slopcc`'s package then has its files (D-255).
+  - The files cannot be removed here yet
+    ([what needs them](DECENTRALIZATION.md#what-still-ties-sloplibc)).
+  - There is no SPAM package of the library yet (D-258).
 
 ## D-261 — A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254)
 

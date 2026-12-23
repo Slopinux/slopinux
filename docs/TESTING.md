@@ -323,12 +323,13 @@ the file of the component it tests.
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
-- `make sdk-test` (part of `check`) — builds `slophello`, `slopfetch`, `slopbox`, `slopsh`,
+- `make sdk-test` (part of `check`) — builds `sloplibc`, `slophello`, `slopfetch`, `slopbox`, `slopsh`,
   `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
   in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
-  for `sloptls` that is the library, which holds nothing to audit until `spam` links it.
+  for `sloptls` and `sloplibc` that is the library, which holds nothing to audit until a program
+  links it.
   No command, source or header may lie elsewhere in this repository. `spam` also gets
   `sloptls/`. No production build may use the SDK's `test/` or `source/`.
   Then the component's directory in `tests/` is added and 25 test programs are compared in
@@ -358,19 +359,27 @@ the file of the component it tests.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
   slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
   starting package, must give the `slopcc` package byte for byte (D-255).
+  `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
+  that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
+  and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the
+  library and its tests. `slopfetch` with a `sloplibc.lock` must equal the ordinary one with the same source,
+  differ with a changed one, and fail for a header that only the SDK has, for a `sloplibc/` without
+  its lock, and without the lock when the SDK is spoiled as above. `slopas` is built with such a
+  lock too.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, and what must fail: each path left out of the
   list, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
-  to 12 s, `spam` 45 s and `slopcc` 50 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
+  to 12 s, `sloplibc` 30 s, `spam` 45 s and `slopcc` 60 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
   `make check` runs it beside that suite, after the first `.WAIT`. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
   component that has a `split.toml` and a `tests/NAME/boot.sl`, and run that script in the
   SDK's test image; for `spam` it is only `make boot-test-spam`, because its other QEMU suites
-  take minutes and run here anyway. `slophello` must boot as PID 1 from its own directory and
+  take minutes and run here anyway. `sloplibc` has no such script and boots `libc-test`
+  with `make run-test-libc`. `slophello` must boot as PID 1 from its own directory and
   the unpacked archive.
   Five more boots must fail, each with the line on the console that shows why: a script
   that prints the success line in four ways and exits 1, a script killed by a signal, a
