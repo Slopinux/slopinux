@@ -7,7 +7,8 @@
 #                    keys, also as an update from version 0.0.0; VERSION=X.Y.Z must be the
 #                    version that settings.mk names, which is the default. A library's
 #                    release is its source archive, which must give the same library
-#   make clean       remove build/ and sdk/; needed before another release or SDK
+#   make clean       remove build/, sdk/ and slopcc's copy of the SDK's sloplibc/; needed before
+#                    another release or SDK
 #
 # The targets are in sdk/component.mk, and what only @COMPONENT@ needs is in settings.mk.
 
@@ -42,4 +43,4 @@ endif
 # Some tests leave directories that rm may not empty.
 clean:
 	[ ! -d build ] || find build -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
-	rm -rf build sdk
+	rm -rf build sdk sloplibc

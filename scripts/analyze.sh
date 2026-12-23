@@ -29,12 +29,15 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/analyze-$stamp.txt"
 failures=0
 checked=0
+copied=
+[ ! -d sdk/source ] || copied=./sloplibc
 
 mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 
 # Discover every C source in the repository, excluding build output, VCS data, fetched
 # external sources and, in a component's own repository, the SDK this script is in (D-249).
 # A new top-level component must never be skipped because nobody edited a list here.
+# There ./sloplibc is a copy of the SDK's source, which is analysed where it comes from.
 # ANALYZE_ROOTS overrides discovery for the self-test.
 search_desc=${ANALYZE_ROOTS:-the repository}
 find_out="$OUT/analyze-sources-$stamp.list"
@@ -71,7 +74,7 @@ if [ -n "${ANALYZE_ROOTS:-}" ]; then
 else
     find_sources . \
         \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \
-           -o -path ./sdk \) -prune -o \
+           -o -path ./sdk ${copied:+-o -path "$copied"} \) -prune -o \
         -type f -name '*.c' -print
     sources=$(sed 's|^\./||' "$find_out" | LC_ALL=C sort)
 fi
@@ -133,7 +136,7 @@ if [ -z "${ANALYZE_ROOTS:-}" ]; then
 fi
 
 # The debug allocator branches are compiled out of the default build.
-if [ -f sloplibc/src/malloc.c ]; then
+if [ -z "$copied" ] && [ -f sloplibc/src/malloc.c ]; then
     log="$LOGS/analyze-malloc-debug-$stamp.log"
     obj="$OUT/malloc-debug.o"
     checked=$((checked + 1))

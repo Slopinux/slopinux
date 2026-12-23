@@ -1,0 +1,32 @@
+# What goes from Slopinux/slopinux to slopcc's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    "docs/slopcc",
+    "scripts/count-insns.sh",
+    "scripts/make-slopcc-packages.py",
+    "scripts/qemu-insn-count.c",
+    "scripts/slopcc-stage2.mk",
+    "slopcc",
+    "spam/recipes/slopcc",
+    "spam/recipes/slopcc-bootstrap",
+    "tests/slopcc",
+]
+copies = [
+    "LICENSE",
+    # make slopcc-packages builds slophello with the package's tools, as a first user of them.
+    "slophello/slophello.c",
+    "spam/recipes/slophello",
+]
+# The other components as compiled by slopcc (D-253). The build driver is in the SDK.
+stays = [
+    "scripts/slopcc-build.py",
+    "scripts/slopcc-libc.mk",
+    "scripts/slopcc-record.sh",
+    "scripts/tests/slopcc-package-order.sh",
+    "scripts/tests/slopcc-repro-test.sh",
+    "scripts/tests/slopcrypto-branches-slopcc.txt",
+    "slopcc-build",
+    "tests/slopcc-build",
+    "tests/spam/slopcc-package.rs",
+]
+suites = ["slopcc-parse-test"]

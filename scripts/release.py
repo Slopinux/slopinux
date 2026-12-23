@@ -24,7 +24,7 @@ release.py try OUT SPAM [--previous OLD]
   Makes a whole release of OUT with the program SPAM, in a directory below build/ that is
   removed at the end: keys, signed archives, a repository, a client that installs the
   package. OLD is prepared like OUT, from an earlier version: the client then updates from
-  it and goes back to it.
+  it and goes back to it. The package slopcc-bootstrap has no recipe (D-219).
 
 It never signs a real release: an owner does that with `spam package`. It uses nothing else
 of its repository, so that the SDK can hold a copy. make-slopcc-packages.py uses the

@@ -17,6 +17,8 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
 A library has no recipe: `make release` builds it from the released archive alone (D-254).
 A component that links one gets its source as such an archive, made here from the library's
 files, and curl serves that too.
+slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
+recipe's result must be the package itself (D-255).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
 history with merges and renames, and what must fail: a file left out of the repository or of
@@ -252,7 +254,11 @@ def test_written(work, component, lists):
           f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
     check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
-              for name in changed), f"changed: {changed}")
+              for name in changed - {"slopinux.commit"}), f"changed: {changed}")
+    if "slopinux.commit" in new:
+        check((out / "slopinux.commit").read_text()
+              == f"{git(source, 'rev-parse', 'HEAD').strip()} {split.SLOPINUX}\n",
+              "slopinux.commit was not filled in")
     inside = {parent for name in new for parent in (out / name, *(out / name).parents)
               if parent.is_relative_to(out)}
     for name in new:
@@ -358,6 +364,9 @@ def test_use(work, component, lists):
               and len(list((out / "build/release").glob(f"{component}-*.tar.gz"))) == 1, output)
         return
     check("updated from 0.0.0 and rolled back" in output, output)
+    if component == "slopcc":
+        test_slopcc_release(work)
+        return
     payload = out / "build/release/tree/payload"
     programs = [path.name for path in payload.glob("bin/*")]
     check(ordinary(payload / "bin", programs), f"the release has other programs: {programs}")
@@ -367,10 +376,47 @@ def test_use(work, component, lists):
         check("which has no recipe" in output and "without a recipe" in output, output)
 
 
+def contents(top):
+    return {path.relative_to(top).as_posix(): (path.stat().st_mode, path.read_bytes())
+            for path in top.rglob("*") if path.is_file()}
+
+
+def test_slopcc_release(work):
+    release = work / "repository/build/release"
+    here = BUILD / "slopcc-packages"
+    for made, ordinary_one in (("slopcc/tree", "packages/slopcc"),
+                               ("slopcc/recipe", "recipes/slopcc"),
+                               ("slopcc-bootstrap/tree", "packages/slopcc-bootstrap")):
+        there = contents(here / ordinary_one)
+        check(there and contents(release / made) == there,
+              f"{made} is not what make slopcc-packages writes here")
+    tools = work / "recipe/deps/slopcc-bootstrap"
+    shutil.copytree(release / "slopcc-bootstrap/tree/payload", tools)
+    run_recipe(work, release / "slopcc/recipe")
+    check(contents(work / "recipe/build") == contents(release / "slopcc/tree/payload"),
+          "the recipe does not build the package")
+
+
+def run_recipe(work, source):
+    """slopsh runs the recipe with SPAM's directories replaced by work/recipe, where deps/ is."""
+    recipe = work / "recipe"
+    for archive in (source / "sources").iterdir():
+        with tarfile.open(archive) as tar:
+            tar.extractall(recipe / "src", filter="data")
+    script = (source / "build.sh").read_text()
+    for name in ("/deps/", "/build/src/", "/build/obj"):
+        script = script.replace(name, f"{recipe}/{name.removeprefix('/build/').strip('/')}"
+                                + "/" * name.endswith("/"))
+    (recipe / "build.sh").write_text(script)
+    result = subprocess.run(
+        [BUILD / "bin/slopsh", recipe / "build.sh"], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, env={**sdk_test.environment(), "DESTDIR": str(recipe / "build")})
+    check(result.returncode == 0, f"the recipe does not build: {result.stdout}")
+
+
 def test_recipe(work, programs, suite):
-    """slopsh builds the recipe with slopcc, with SPAM's directories replaced by work/recipe,
-    and its programs pass the suite in the place of the ordinary ones. The library is GCC's
-    build of it."""
+    """The recipe's programs, built with slopcc, pass the suite in the place of the ordinary
+    ones. The library is GCC's build of it."""
     out, recipe = work / "repository", work / "recipe"
     tools = recipe / "deps/slopcc"
     (tools / "bin").mkdir(parents=True)
@@ -380,16 +426,7 @@ def test_recipe(work, programs, suite):
     for name in ("start.o", "libsloplibc.a"):
         (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
     (tools / "include").symlink_to(BUILD / "sdk/include")
-    for archive in (out / "build/release/recipe/sources").iterdir():
-        with tarfile.open(archive) as tar:
-            tar.extractall(recipe / "src", filter="data")
-    script = (out / "build/release/recipe/build.sh").read_text()
-    script = script.replace("/deps/", f"{recipe}/deps/").replace("/build/src/", f"{recipe}/src/")
-    (recipe / "build.sh").write_text(script)
-    result = subprocess.run(
-        [BUILD / "bin/slopsh", recipe / "build.sh"], text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, env={**sdk_test.environment(), "DESTDIR": str(recipe / "build")})
-    check(result.returncode == 0, f"the recipe does not build: {result.stdout}")
+    run_recipe(work, out / "build/release/recipe")
     check(sorted(path.name for path in (recipe / "build/bin").iterdir()) == sorted(programs),
           f"the recipe and the package do not have the same programs, {programs}")
 

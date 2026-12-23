@@ -193,6 +193,8 @@ def main():
                         help="replaced below the repository's build/, or checked with --verify")
     parser.add_argument("--verify", action="store_true",
                         help="check an existing prepared tree instead of writing it")
+    parser.add_argument("--slopcc-version", metavar="VERSION", default=VERSIONS["slopcc"],
+                        help="of the package slopcc")
     parser.add_argument("--stage2", type=Path, help="the stage-2 tree")
     parser.add_argument("--slophello", type=Path, help="slophello built by stage 2")
     parser.add_argument("--sources", help="the sources and headers of stage 2")
@@ -200,6 +202,8 @@ def main():
         parser.add_argument(f"--{name}",
                             help="its objects below obj/, in link order")
     args = parser.parse_args()
+    release.check_version(args.slopcc_version)
+    VERSIONS["slopcc"] = args.slopcc_version
     if args.out.is_symlink():
         raise SystemExit(f"{args.out}: not a prepared-tree directory")
     out = args.out.resolve()

@@ -15,7 +15,8 @@ OUT is a new directory. It becomes a Git repository with two branches:
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
                        --sdk-sha256, NAME.lock the source of a library that the component
                        links by --library, the CI calls component.yml at --workflow, and links to
-                       documents that stay here become web addresses
+                       documents that stay here become web addresses. A slopinux.commit among the
+                       component's files gets the same commit (D-255)
 
 COMPONENT/repository/split.toml lists files and directories of this repository:
 
@@ -46,6 +47,7 @@ SHARED = "scripts/component-repository"
 BRANCH = "build/slopinux-sdk"
 WORKFLOW = ".github/workflows/component.yml"
 WEB = "https://github.com/Slopinux/slopinux/blob/main/"
+SLOPINUX = "https://github.com/Slopinux/slopinux.git"
 SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
 LIBRARY_URL = re.compile(r"https://\S+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
@@ -150,6 +152,8 @@ def own_files(source, commit, component, out, locks, workflow):
     if ci.read_text().count(f"{WORKFLOW}@COMMIT\n") != 1:
         refuse(f"ci.yml does not call {WORKFLOW}@COMMIT")
     edit(ci, lambda text: text.replace(f"{WORKFLOW}@COMMIT", f"{WORKFLOW}@{workflow}"))
+    if (out / "slopinux.commit").exists():
+        edit(out / "slopinux.commit", lambda text: f"{workflow} {SLOPINUX}\n")
 
     moved = {path.relative_to(out).as_posix() for path in out.rglob("*")}
     here = files(source, commit).keys()
