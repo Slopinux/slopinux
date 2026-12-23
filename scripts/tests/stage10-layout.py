@@ -39,7 +39,7 @@ class Layout(unittest.TestCase):
                 path.write_bytes((stage10.ROOT / "config/slop" / name).read_bytes())
                 path.chmod(0o600)
             with patch.object(stage10, "ROOT", work):
-                tree = stage10.system_tree(work, work / "bin", live=True)
+                tree = stage10.system_tree(work, work, live=True)
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
@@ -81,7 +81,7 @@ class Layout(unittest.TestCase):
                         path.touch()
                     os.umask(builder)
                     with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"):
-                        stage10.rootfs(work, binaries)
+                        stage10.rootfs(work, work)
                 finally:
                     os.umask(previous)
                 tree = work / "root"
@@ -109,7 +109,8 @@ class Layout(unittest.TestCase):
                 sources = {name: work / "programs" / name for name in programs}
                 if installed:
                     sources = {name: work / "programs/bin" / name for name in programs}
-                    sources["passwd"] = work / "programs/libexec/passwd"
+                    for name in programs & {"passwd", "stage10-firstboot"}:
+                        sources[name] = work / "programs/libexec" / name
                 for name, source in sources.items():
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text(name)

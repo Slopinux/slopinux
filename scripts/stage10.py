@@ -12,6 +12,7 @@ import tempfile
 import stat
 from typing import NamedTuple
 
+import base_packages
 import mkcpio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,12 +98,14 @@ LIVE = Image(
     kernel_modules=True)
 
 
+# {program: its place in its package}, for example passwd: libexec/passwd (D-243).
+PLACES = {Path(place).name: place for package in base_packages.PACKAGES.values()
+          for place in package["programs"]}
+
+
 def program(name, binaries, installed):
-    """Where a program is: in a bin directory, or in the tree of an installed SPAM profile,
-    which has passwd in libexec/ so that it does not hide /bin/passwd (D-243)."""
-    if installed:
-        return binaries / ("libexec" if name == "passwd" else "bin") / name
-    return binaries / name
+    """Where a program is: in a bin directory, or in the tree of an installed SPAM profile."""
+    return binaries / (PLACES[name] if installed else name)
 
 
 def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
@@ -197,15 +200,20 @@ def stage6(args):
     shutil.rmtree(work)
 
 
-def system_tree(work, binaries, *, live=False):
+# The media. Each takes its inputs from `build` and writes its image there. The programs are
+# in build/bin, or in `profile`, the tree of an installed SPAM profile (D-250), and then
+# nowhere else.
+
+def system_tree(work, build, profile=None, *, live=False):
     tree = work / "root"
-    prepare_tree(LIVE if live else DISK, tree, binaries, modules=binaries.parent / "kmods-gpu")
+    prepare_tree(LIVE if live else DISK, tree, profile or build / "bin",
+                 installed=profile is not None, modules=build / "kmods-gpu")
     return tree
 
 
-def rootfs(work, binaries):
+def rootfs(work, build, profile=None):
     image = work / "root.ext4"
-    ext4(system_tree(work, binaries), image, work / "ext4-work")
+    ext4(system_tree(work, build, profile), image, work / "ext4-work")
     return image
 
 
@@ -242,9 +250,9 @@ def mbr():
     return sector
 
 
-def disk(work, build, kernel, loader):
+def disk(work, build, kernel, loader, profile=None):
     fat = esp(work, kernel, loader)
-    root = rootfs(work, build / "bin")
+    root = rootfs(work, build, profile)
     image = work / "slopinux.img"
     with image.open("xb") as out:
         out.write(mbr())
@@ -262,11 +270,12 @@ def write_iso(image, tree, label, *boot):
         "-uid", "0", "-gid", "0", "-o", image, tree)
 
 
-def iso(work, build, kernel, loader):
+def iso(work, build, kernel, loader, profile=None):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
     (tree / "dev").chmod(0o755)
-    copy_file(build / "bin/stage10-install", tree / "init", 0o755)
+    installer = program("stage10-install", profile or build / "bin", profile is not None)
+    copy_file(installer, tree / "init", 0o755)
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
@@ -284,8 +293,8 @@ def iso(work, build, kernel, loader):
     image.replace(build / image.name)
 
 
-def live_iso(work, build, kernel, loader):
-    tree = system_tree(work, build / "bin", live=True)
+def live_iso(work, build, kernel, loader, profile=None):
+    tree = system_tree(work, build, profile, live=True)
     archive = work / "live.cpio"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.write_archive(entries, str(archive), 0)

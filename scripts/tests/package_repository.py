@@ -1,5 +1,5 @@
 """A signed package repository with keys made for one test (stage6-packages-test.py,
-stage6-packages-boot-test.py)."""
+stage6-packages-boot-test.py, locked-image-test.py)."""
 import json
 import os
 from pathlib import Path

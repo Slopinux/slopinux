@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Images built from a lock file (D-250): the bytes of the ordinary build, or no image.
+
+locked-image-test.py [OVMF]
+
+All packages of packages/base.toml are published to a repository made here with keys made
+here. Without OVMF (make locked-image-test) the test writes a lock of the Stage 6 image and
+builds the image from it, which must be byte for byte IMAGE. A newer package in the
+repository must change nothing until the lock is written again. Then every input that is
+missing, different or additional must stop the build with a message that names it, and only
+it, and the previous image must stay as it is, although build/bin has every program. The
+media are only refused here: their kernel, loader, modules and tools are stand-ins.
+
+With OVMF (make run-test-locked-media, in the CI job with the media tools) it uses the two
+targets for the owners, `make image-locks` and `make locked-images`, requires the images of
+`make iso live-iso` byte for byte, and boots the disk through firmware to the first question
+of its setup.
+
+Environment: BUILD, IMAGE, and for the media MAKE, KERNEL and optionally QEMU_ACCEL and
+TIMEOUT. Everything is written below BUILD/test/locked-image*.
+"""
+import hashlib
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import sys
+import time
+
+from package_repository import Repository, run
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import base_packages
+
+BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
+BIN = BUILD / "bin"
+FIRMWARE = sys.argv[1] if len(sys.argv) > 1 else None
+scratch = BUILD / "test" / ("locked-image-media" if FIRMWARE else "locked-image")
+out = scratch / "out"
+checks = 0
+
+
+def check(ok, what):
+    global checks
+    checks += 1
+    if not ok:
+        raise AssertionError(what)
+
+
+def digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def publish(*names):
+    """A repository with these packages in version 1.0.0."""
+    repository = Repository(scratch, BIN / "spam", "test")
+    trees = [scratch / "trees" / name for name in names]
+    for tree in trees:
+        base_packages.write(tree, tree.name, BIN, "1.0.0")
+    repository.publish(*trees)
+    return repository
+
+
+class Locks:
+    """The repository, and the program with the inputs of every image."""
+
+    def __init__(self, kernel, loader, modules):
+        self.repository = publish(*base_packages.PACKAGES)
+        self.inputs = {"--kernel": kernel, "--loader": loader, "--modules": modules}
+
+    def run(self, command, image, *more, fails=False, **inputs):
+        arguments = [sys.executable, "scripts/locked_image.py", command, image,
+                     scratch / f"{image}.lock", self.repository.path, "--spam", BIN / "spam"]
+        if image != "stage6":
+            changed = {f"--{name}": path for name, path in inputs.items()}
+            for option, value in (self.inputs | changed).items():
+                arguments += [option, value]
+        return run([*arguments, *more], scratch, fails=fails)
+
+    def write(self, image, **options):
+        return self.run("write", image, "--name", "test", "--root-sha256",
+                        self.repository.fingerprint, **options)
+
+    def build(self, image, **options):
+        return self.run("build", image, "--out", out, **options)
+
+
+# ---------------------------------------------------------------------------
+# The host suite
+
+def stand_ins():
+    """Files that are not what they should be, but enough for a lock; and media tools that
+    only say a version, so that the suite runs without the real ones."""
+    kernel = bytearray(0x2000)  # Documentation/arch/x86/boot.rst: magic, protocol, version
+    kernel[0x202:0x206] = b"HdrS"
+    kernel[0x206:0x208] = (0x20f).to_bytes(2, "little")
+    kernel[0x20e:0x210] = (0xe00).to_bytes(2, "little")
+    kernel[0x1000:0x1010] = b"6.1.0-test (x)\0\0"
+    files = scratch / "inputs"
+    (files / "modules").mkdir(parents=True)
+    (files / "vmlinuz").write_bytes(kernel)
+    (files / "loader").write_bytes(b"loader")
+    (files / "modules/load-order").write_text("psmouse.ko\n")
+    (files / "modules/psmouse.ko").write_bytes(b"module")
+    tools = scratch / "tools"
+    tools.mkdir()
+    for name in ("mkfs.fat", "mcopy", "xorriso"):
+        (tools / name).write_text(f"#!/bin/sh\necho '{name} 1.2.3 (test)'\n")
+        (tools / name).chmod(0o755)
+    os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
+    return files, tools
+
+
+def host():
+    normal = digest(os.environ["IMAGE"])
+    image, lock = out / "stage6-root.img", scratch / "stage6.lock"
+    files, tools = stand_ins()
+    locks = Locks(files / "vmlinuz", files / "loader", files / "modules")
+    locks.write("stage6")
+    original = lock.read_text()
+    locks.build("stage6")
+    check(digest(image) == normal, "the image built from the lock is not the normal one")
+    locks.write("stage6")
+    check(lock.read_text() == original, "a lock of the same inputs is not the same file")
+
+    def refused(name, *expected, **inputs):
+        """No image, and the message has one line for each expected difference."""
+        before = {path.name: path.stat() for path in out.iterdir()}
+        error = locks.build(name, fails=True, **inputs)
+        for text in expected:
+            check(text in error, f"the error does not say {text!r}:\n{error}")
+        check(max(error.count("\n") - 1, 1) == len(expected),
+              f"not only {expected} in the error:\n{error}")
+        check({path.name: path.stat() for path in out.iterdir()} == before,
+              f"something in {out} changed")
+
+    def edited(old, new, *expected):
+        """The same with a lock changed by hand."""
+        check(original.count(old) == 1, f"{old!r} is not once in the lock:\n{original}")
+        lock.write_text(original.replace(old, new))
+        refused("stage6", *expected)
+        lock.write_text(original)
+
+    # A newer version changes nothing, until the lock is written again.
+    changed = scratch / "changed/stage6-tests"
+    base_packages.write(changed, "stage6-tests", BIN, "2.0.0")
+    shutil.copy(BIN / "slophello", changed / "payload/bin/stage6-crash-writer")
+    locks.repository.publish(changed)
+    locks.build("stage6")
+    check(digest(image) == normal, "a newer package changed the image")
+    locks.write("stage6")
+    lines = set(lock.read_text().splitlines()) ^ set(original.splitlines())
+    check(sorted(line.rsplit(" ", 1)[0] for line in lines)
+          == ["package stage6-tests 1.0.0", "package stage6-tests 2.0.0"],
+          f"the new lock differs in {lines}")
+    locks.build("stage6")
+    check(digest(image) != normal, "the newly locked package is not in the image")
+    lock.write_text(original)
+    locks.build("stage6")
+    check(digest(image) == normal, "the old lock no longer gives the old image")
+
+    # Changes in the lock.
+    line = {text.split()[1]: text + "\n" for text in original.splitlines()}
+    slopsh = line["slopsh"].split()[3]
+    edited(line["slopsh"], "", "has no package slopsh")
+    edited("slopsh 1.0.0", "slopsh 3.0.0", "offers no slopsh@3.0.0")
+    edited(slopsh, "0" * 64, f"package slopsh: locked 1.0.0 {'0' * 64}, found 1.0.0 {slopsh}")
+    edited("stage6-tests 1.0.0", "stage6-tests 2.0.0", "package stage6-tests: locked 2.0.0")
+    edited(line["slopsh"], "package slopsh 1.0.0\n", "is not a lock of the image stage6")
+    extra = f"package slopnet 1.0.0 {slopsh}\n"
+    edited(line["slopsh"], line["slopsh"] + extra, "is not a lock of the image stage6")  # order
+    edited(line["slopsh"], extra + line["slopsh"],
+           f"package slopnet: locked 1.0.0 {slopsh}, found nothing")
+    edited(line["mke2fs"], "tool mke2fs 0.1 -\n", "tool mke2fs: locked 0.1 -, found ")
+    edited(line["mke2fs.conf"], f"tool mke2fs.conf - {slopsh}\n",
+           f"tool mke2fs.conf: locked - {slopsh}")
+    edited(line["test"], line["test"] * 2, "is not a lock of the image stage6")
+    edited(line["test"], "", "must name one repository")
+    edited(line["test"], f"repository test - {slopsh}\n", "repository test was not added")
+
+    # Changes in the repository.
+    archive = locks.repository.path / "packages" / f"{slopsh}.slpkg"
+    content = archive.read_bytes()
+    archive.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+    refused("stage6", "slopsh@1.0.0 from repository test is refused")
+    archive.unlink()
+    refused("stage6", "slopsh@1.0.0")
+    archive.write_bytes(content)
+
+    # Changes of the other inputs.
+    for name in ("disk", "installer", "live"):
+        locks.write(name)
+    for name, more in (("disk", []), ("installer", ["xorriso"]),
+                       ("live", ["xorriso", "psmouse.ko", "load-order"])):
+        words = {text.split()[1] for text in (scratch / f"{name}.lock").read_text().splitlines()}
+        check({"vmlinuz", "BOOTX64.EFI", "mcopy", "slopnet", *more} <= words,
+              f"the lock of {name} has only {words}")
+    kernel = (files / "vmlinuz").read_bytes()
+    other = scratch / "other"
+    shutil.copytree(files / "modules", other / "modules")
+    (other / "loader").write_bytes(b"another loader")
+    (other / "vmlinuz").write_bytes(kernel.replace(b"6.1.0", b"6.1.1"))
+    (other / "same-version").write_bytes(kernel + b"\0")
+    refused("disk", "kernel vmlinuz: locked 6.1.0-test ", kernel=other / "same-version")
+    refused("installer", "kernel vmlinuz: locked 6.1.0-test ", kernel=other / "vmlinuz")
+    refused("installer", "loader BOOTX64.EFI: locked - ", loader=other / "loader")
+    refused("live", "--loader: No such file", loader=other / "missing")
+    (other / "modules/psmouse.ko").write_bytes(b"another module")
+    refused("live", "module psmouse.ko: locked - ", modules=other / "modules")
+    shutil.copy(files / "modules/psmouse.ko", other / "modules")
+    (other / "modules/bochs.ko").write_bytes(b"bochs")
+    (other / "modules/load-order").write_text("psmouse.ko\nbochs.ko\n")
+    refused("live", "module bochs.ko: locked nothing, found - ",
+            "module load-order: locked - ", modules=other / "modules")
+    (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.4'\n")
+    refused("live", "tool xorriso: locked 1.2.3 -, found 1.2.4 -")
+
+    # A package that brings one the image does not have.
+    changed = scratch / "changed/slopnet"
+    base_packages.write(changed, "slopnet", BIN, "2.0.0")
+    manifest = changed / "package.toml"
+    text = manifest.read_text()
+    check("runtime = []" in text, "the template names dependencies")
+    manifest.write_text(text.replace("runtime = []", 'runtime = ["stage6-tests"]'))
+    locks.repository.publish(changed)
+    error = locks.write("disk", fails=True)
+    check("stage6-tests: installed as a dependency" in error, error)
+
+
+# ---------------------------------------------------------------------------
+# The media
+
+def boot(image):
+    """The disk asks for the first account, which needs loader, kernel and root filesystem."""
+    accel = subprocess.check_output(["scripts/qemu-accel.sh"], cwd=ROOT, text=True).split()[0]
+    timeout, start = float(os.environ.get("TIMEOUT") or 180), time.monotonic()
+    console = b""
+    with subprocess.Popen(
+            ["qemu-system-x86_64", "-accel", accel, "-m", "1536", "-bios", FIRMWARE, "-display",
+             "none", "-serial", "stdio", "-monitor", "none", "-nic", "none", "-no-reboot",
+             "-snapshot", "-drive", f"file={image},format=raw,if=virtio"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as qemu:
+        try:
+            while b"new username: " not in console:
+                left = timeout - (time.monotonic() - start)
+                ready = left > 0 and select.select([qemu.stdout], [], [], left)[0]
+                chunk = os.read(qemu.stdout.fileno(), 4096) if ready else b""
+                if not chunk:
+                    raise AssertionError(f"no setup prompt: {console[-1500:]!r}")
+                console += chunk
+        finally:
+            qemu.kill()
+            (BUILD / "logs").mkdir(exist_ok=True)
+            (BUILD / "logs/locked-disk.log").write_bytes(console)
+    print(f"qemu-timing: accel={accel} duration={time.monotonic() - start:.2f}s "
+          f"deadline={timeout:g}s disk built from its lock")
+
+
+def media():
+    # The Stage 6 image alone has the test programs, and this job does not build them.
+    repository = publish(*(name for name, package in base_packages.PACKAGES.items()
+                           if not package.get("test-only")))
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):
+        os.environ.pop(name, None)
+    make = [os.environ["MAKE"], f"BUILD={BUILD}", f"KERNEL={os.environ['KERNEL']}",
+            f"LOCKS={scratch}", f"LOCKED_OUT={out}", f"SPAM_REPO={repository.path}"]
+    run([*make, "image-locks", "SPAM_REPO_NAME=test",
+         f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
+    run([*make, "locked-images"], scratch)
+    for file in ("slopinux.img", "slopinux.iso", "slopinux-live.iso"):
+        check(digest(out / file) == digest(BUILD / file),
+              f"{file} built from its lock is not the normal one")
+    boot(out / "slopinux.img")
+
+
+if scratch.exists():
+    shutil.rmtree(scratch)
+os.umask(0o022)
+out.mkdir(parents=True)
+media() if FIRMWARE else host()
+for leftover in out.iterdir():
+    leftover.unlink()
+print(f"locked-image-test: PASS ({checks} checks)")

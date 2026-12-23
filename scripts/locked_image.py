@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Build an image from exactly the inputs that its lock file names (D-250).
+
+locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUTS]
+  Write LOCK: the newest version of each package of IMAGE in the SPAM repository, and the
+  kernel, its modules, the loader and the tools as they are now. Nothing else writes a lock.
+locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
+  Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
+  write the image to DIR. Any difference stops the build and leaves DIR as it was.
+
+IMAGE       stage6, disk, installer or live
+REPOSITORY  its directory or URL. NAME and HEX say which repository it must be, HEX being
+            the SHA-256 of its root metadata. Both are in the lock.
+INPUTS      --spam PROGRAM, --ca FILE for an https:// repository, and for all but stage6
+            --kernel FILE, --loader FILE; for live also --modules DIR (kernel-module.py)
+"""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import NamedTuple
+import zlib
+
+import base_packages
+import stage10
+
+ROOT = stage10.ROOT
+
+
+class Locked(NamedTuple):
+    file: str        # the name of the finished image
+    programs: str    # all programs in it, which decide its packages
+    tools: str       # the programs of the host that write its bytes
+
+
+def programs(image):
+    return f"{image.init} {image.programs}"
+
+
+IMAGES = {
+    "stage6": Locked("stage6-root.img", programs(stage10.STAGE6), "mke2fs"),
+    "disk": Locked("slopinux.img", programs(stage10.DISK), "mke2fs mkfs.fat mcopy"),
+    # It carries the disk, which is built again for it from the same inputs.
+    "installer": Locked("slopinux.iso", programs(stage10.DISK) + " stage10-install",
+                        "mke2fs mkfs.fat mcopy xorriso python zlib"),
+    "live": Locked("slopinux-live.iso", programs(stage10.LIVE),
+                   "mkfs.fat mcopy xorriso python zlib"),
+}
+# What makes a tool print its version; the first one in the output is taken.
+VERSION_OPTIONS = {"mke2fs": ["-V"], "mkfs.fat": [], "mcopy": ["--version"],
+                   "xorriso": ["--version"]}
+
+
+def refuse(message):
+    sys.exit(f"locked_image: {message}")
+
+
+# ---------------------------------------------------------------------------
+# The lock file: one line "KIND NAME VERSION SHA256" for each input, sorted, "-" for a
+# version or sum that an input does not have. In the program: {"KIND NAME": "VERSION SHA256"}.
+
+def render(image, inputs):
+    return (f"# Every input of the image {image} (D-250): KIND NAME VERSION SHA256.\n"
+            "# Written by scripts/locked_image.py, never by hand.\n"
+            + "".join(f"{key} {value}\n" for key, value in sorted(inputs.items())))
+
+
+def read(path, image):
+    try:
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError) as error:
+        refuse(f"cannot read the lock {path}: {error}")
+    inputs = {}
+    for line in text.splitlines():
+        if not line.startswith("#"):
+            fields = line.split(" ")
+            inputs[" ".join(fields[:2])] = " ".join(fields[2:])
+    if render(image, inputs) != text or any(value.count(" ") != 1 for value in inputs.values()):
+        refuse(f"{path} is not a lock of the image {image} as this program writes it")
+    return inputs
+
+
+def compare(lock, locked, found):
+    different = [f"  {key}: locked {locked.get(key, 'nothing')}, found {found.get(key, 'nothing')}"
+                 for key in sorted(locked.keys() | found.keys())
+                 if locked.get(key) != found.get(key)]
+    if different:
+        refuse("\n".join([f"the inputs are not those of {lock}; no image was built", *different]))
+
+
+# ---------------------------------------------------------------------------
+# The inputs. Files are copied first and the copies compared and used, so that a file
+# changed during the build cannot slip in.
+
+def digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def output(*command):
+    """The standard output of a command, which must succeed."""
+    result = subprocess.run([str(part) for part in command], capture_output=True, text=True)
+    if result.returncode:
+        refuse(f"{Path(command[0]).name} {command[1]}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def copy(source, destination, what):
+    if source is None:
+        refuse(f"this image needs {what}")
+    try:
+        shutil.copyfile(source, destination)
+    except OSError as error:
+        refuse(f"{what}: {error.strerror}: {source}")
+    return digest(destination)
+
+
+def boot_files(options, stage):
+    kernel = copy(options.kernel, stage / "vmlinuz", "--kernel")
+    version = output(sys.executable, "scripts/kernel-version.py", stage / "vmlinuz").split()[0]
+    return {"kernel vmlinuz": f"{version} {kernel}",
+            "loader BOOTX64.EFI": f"- {copy(options.loader, stage / 'BOOTX64.EFI', '--loader')}"}
+
+
+def modules(options, stage):
+    target = stage / "kmods-gpu"
+    target.mkdir()
+    names = ["load-order"]
+    found = {}
+    for name in names:
+        source = options.modules and options.modules / name
+        found[f"module {name}"] = f"- {copy(source, target / name, '--modules')}"
+        if name == "load-order":
+            names += (target / name).read_text().splitlines()
+            if any("/" in name for name in names):
+                refuse(f"{source} names a file elsewhere")
+    return found
+
+
+def tools(names):
+    found = {}
+    for name in names:
+        if name == "python":
+            version = sys.version.split()[0]
+        elif name == "zlib":
+            version = zlib.ZLIB_RUNTIME_VERSION
+        elif shutil.which(name) is None:
+            refuse(f"missing tool: {name}")
+        else:
+            result = subprocess.run([name, *VERSION_OPTIONS[name]], text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            match = re.search(r"\d+(\.\w+)+", result.stdout)
+            if match is None:
+                refuse(f"{name} does not say its version: {result.stdout.strip()}")
+            version = match[0]
+        found[f"tool {name}"] = f"{version} -"
+    if "mke2fs" in names:  # the features of a new filesystem
+        config = Path(os.environ.get("MKE2FS_CONFIG", "/etc/mke2fs.conf"))
+        found["tool mke2fs.conf"] = f"- {digest(config) if config.is_file() else '-'}"
+    return found
+
+
+def packages(image):
+    names = IMAGES[image].programs.split()
+    return sorted(package for package, definition in base_packages.PACKAGES.items()
+                  if any(Path(place).name in names for place in definition["programs"]))
+
+
+def install(image, options, stage, repository, versions):
+    """Install the packages of the image into an empty state, in `versions` or, without
+    them, the newest. SPAM checks the signatures from the root metadata on."""
+    state = stage / "state"
+    name, root = repository
+    output(options.spam, "repo", "add", name, options.repository, "--root-sha256", root,
+           *(["--ca", options.ca] if options.ca else []), "--root", state)
+    if versions is None:
+        versions = {package: json.loads(output(options.spam, "info", package, "--json",
+                                               "--root", state))["version"]
+                    for package in packages(image)}
+    wanted = stage / "packages"
+    wanted.write_text("# spam export 1\n" + "".join(
+        f"{package}@{version}\n" for package, version in sorted(versions.items())))
+    output(options.spam, "import", wanted, "--root", state)
+    installed = json.loads(output(options.spam, "lock", "--dry-run", "--json", "--root",
+                                  state))["packages"]
+    more = Counter(package["name"] for package in installed) - Counter(list(versions))
+    if more:
+        refuse(f"{', '.join(sorted(more))}: installed as a dependency, but not a package of "
+               f"the image {image} or a second version of one")
+    return {f"package {package['name']}": f"{package['version']} {package['archive']}"
+            for package in installed} | {f"repository {name}": f"- {root}"}
+
+
+def gather(image, options, stage, repository, versions=None):
+    found = tools(IMAGES[image].tools.split())
+    if image != "stage6":  # which is only a root filesystem, without a kernel
+        found |= boot_files(options, stage)
+    if image == "live":
+        found |= modules(options, stage)
+    return found | install(image, options, stage, repository, versions)
+
+
+# ---------------------------------------------------------------------------
+
+def write(options, stage):
+    found = gather(options.image, options, stage, (options.name, options.root_sha256))
+    options.lock.write_text(render(options.image, found))
+    print(f"locked_image: wrote {options.lock} ({len(found)} inputs)")
+
+
+def build(options, stage):
+    image, file = options.image, IMAGES[options.image].file
+    locked = read(options.lock, image)
+    missing = [name for name in packages(image) if f"package {name}" not in locked]
+    if missing:
+        refuse(f"{options.lock} has no package {', '.join(missing)}")
+    repositories = [(key.split()[1], value.split()[1]) for key, value in locked.items()
+                    if key.startswith("repository ")]
+    if len(repositories) != 1:
+        refuse(f"{options.lock} must name one repository")
+    versions = {name: locked[f"package {name}"].split()[0] for name in packages(image)}
+    compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
+
+    # `stage` has no bin directory, so a program can only come from the profile.
+    profile = stage / "state/profiles/default/current/tree"
+    try:
+        if image == "stage6":
+            stage10.prepare_tree(stage10.STAGE6, stage / "root", profile, installed=True)
+            stage10.ext4(stage / "root", stage / file, stage / "ext4-work")
+        else:
+            media = {"disk": [stage10.disk], "installer": [stage10.disk, stage10.iso],
+                     "live": [stage10.live_iso]}[image]
+            for make in media:
+                work = stage / make.__name__
+                work.mkdir()
+                make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
+    except (OSError, subprocess.CalledProcessError) as error:
+        refuse(f"no image was built: {error}")
+    (stage / file).replace(options.out / file)
+    print(f"locked_image: built {options.out / file} from {options.lock}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("write", "build"):
+        command = commands.add_parser(name)
+        command.add_argument("image", choices=IMAGES)
+        command.add_argument("lock", type=Path)
+        command.add_argument("repository")
+        command.add_argument("--spam", type=Path, required=True)
+        for option in ("--ca", "--kernel", "--loader", "--modules"):
+            command.add_argument(option, type=Path)
+        if name == "write":
+            command.add_argument("--name", required=True)
+            command.add_argument("--root-sha256", required=True)
+        else:
+            command.add_argument("--out", type=Path, required=True)
+    options = parser.parse_args()
+    for name, value in vars(options).items():
+        if isinstance(value, Path):
+            setattr(options, name, value.resolve())
+    if "://" not in options.repository:
+        options.repository = str(Path(options.repository).resolve())
+    os.umask(0o022)
+    os.chdir(ROOT)
+    (ROOT / "build").mkdir(exist_ok=True)
+    # Next to the result, so that the finished image is only renamed.
+    parent = options.out if options.command == "build" else ROOT / "build"
+    if ROOT / "build" not in (parent, *parent.parents):
+        refuse(f"--out must be below {ROOT / 'build'}")
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent, prefix="locked-") as stage:
+        os.environ["HOME"] = stage  # for spam
+        {"write": write, "build": build}[options.command](options, Path(stage))
+
+
+if __name__ == "__main__":
+    main()
