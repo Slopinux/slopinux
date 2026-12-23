@@ -358,7 +358,7 @@ the file of the component it tests.
   list, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
-  to 12 s, `spam` and `slopcc` 45 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
+  to 12 s, `spam` 45 s and `slopcc` 50 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
   `make check` runs it beside that suite, after the first `.WAIT`. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in

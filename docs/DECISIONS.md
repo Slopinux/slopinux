@@ -298,7 +298,7 @@ one and mark the old one `Superseded by D-NNN`.
      package: the result must be the `slopcc` package, byte for byte.
   4. Group B runs in a checkout of this repository, in which slopcc's own files replace those of
      the checkout. `slopinux.commit` has the full commit ID and an https address. Git checks the
-     content by the ID. The user's git settings are not read. Three targets run it:
+     content by the ID. The user's global git settings are not read. Three targets run it:
      `system-check`, `system-stage2` and `system-stage2-opt`.
   5. The shared CI has a job for each of them, only in the repository `slopcc`.
   6. `tests/slopcc-build/` has copies of `as_elf.py`, `elfread.py` and `linkmap.py`.
