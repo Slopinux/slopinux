@@ -748,6 +748,10 @@ A component's own repository pins the archive in `sdk.lock` and calls the reusab
 `.github/workflows/component.yml`, which runs `make check`, `make run-tests` and `make
 release` there (D-242). Its first lines describe what the Makefile has to provide.
 
+`scripts/split-component.py` writes such a repository from this one, with the history of the
+component's files (D-246). `PATHS` in it lists these files. Those that only the new repository
+needs are in `<component>/repository/`; so far `slopfetch` has them.
+
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
 (D-241). It refuses a package that would hide a command of the system (D-243). Its first
@@ -820,7 +824,8 @@ Targets, created as the stages need them:
 | `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components from the unpacked archive and require the same bytes (run by `make check`) | — |
-| `make run-test-sdk` | Boot `slopfetch` and `slophello` from the archive, and boots that must fail (D-240) | — |
+| `make split-test` | Write `slopfetch`'s own repository, then check and release it there (D-246, run by `make check`) | — |
+| `make run-test-sdk` | Boot `slopfetch` in its own repository and `slophello` from the archive, and boots that must fail (D-240, D-246) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
 | `make component-ci-test` | Compare the shared workflows with `ci.yml` (D-242, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |

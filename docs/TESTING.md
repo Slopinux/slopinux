@@ -312,9 +312,22 @@ the file of the component it tests.
   The archive must have the same bytes when it is made again from a copy with other times
   and modes, contain the files and modes the test lists and the ordinary build's `spam`, and
   nowhere name this repository's path. `repro-check` compares the archives of its two builds.
-- `make run-test-sdk` (part of `run-tests`) — boots components from their own directory and
-  the unpacked archive, in `build/test/sdk-boot/` (D-240). `slopfetch` must pass
-  `tests/slopfetch/boot.sl` in the SDK's test image, and `slophello` must boot as PID 1.
+- `make split-test` (part of `check`) — writes `slopfetch`'s own repository with
+  `scripts/split-component.py` from the files as they are, committed or not, and works in it
+  (D-246). The history must have the commits, authors, dates, messages and files it has here,
+  also for a made-up one with merges and renames. Writing it again must give the same commit
+  IDs and leave this repository unchanged. In the new repository, with a stand-in for `curl`
+  that serves the archive of `make sdk-archive`, `make check` must pass with all of
+  slopfetch's tests and the ordinary build's program, and `make release` must make and try a
+  release. The recipe's commands, run on this host with `slopsh` and `slopcc`, must give a
+  program that passes the same tests. What must fail: each path left out of the list, a
+  changed archive, and a wrong SDK, version, commit or output directory. As root it runs make
+  as user 65534, because `spam package` refuses root. About 5 s. CI checks out one commit, so
+  there only the made-up history has more than one.
+- `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
+  `build/test/sdk-boot/` (D-240). `make run-tests` in the repository of `split-test` must run
+  `tests/slopfetch/boot.sl` in the SDK's test image, and `slophello` must boot as PID 1 from
+  its own directory and the unpacked archive.
   Five more boots must fail, each with the line on the console that shows why: a script
   that prints the success line in four ways and exits 1, a script killed by a signal, a
   script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints

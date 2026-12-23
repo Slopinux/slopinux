@@ -264,8 +264,54 @@ one and mark the old one `Superseded by D-NNN`.
 | D-243 | A package must not hide a system command (amends D-237) | project (this file) |
 | D-244 | CI boots the disk, the installer and Live through UEFI (amends D-085) | project (this file) |
 | D-245 | One file defines the packages of the base system | project (this file) |
+| D-246 | A component's repository is written by a script and tested here first | project (this file) |
 
 ---
+
+## D-246 — A component's repository is written by a script and tested here first
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3B); the details are proposed for
+  review.
+- **Problem:** `slopfetch` moves to its own repository with its history, and six more
+  components follow. A move by hand cannot be reviewed or repeated, and a forgotten file or a
+  hidden need for this repository would show only afterwards.
+- **Choice:**
+  1. `scripts/split-component.py` writes the new repository from commits of this one. `PATHS`
+     in it lists what belongs to the component. It refuses a path without files, and a file
+     with the component's name in its path that no entry covers.
+  2. The result has two branches. `main` is the history: every commit that changed these
+     paths, with its author, dates and message. `build/slopinux-sdk` adds one commit that
+     makes the repository build on its own, so that the owner can review it as a pull request.
+  3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
+     unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)
+     is in `<component>/repository/` here, and that one commit moves it to the top.
+  4. The address and SHA-256 of the published SDK and the commit of the shared CI are
+     arguments, because they exist only after an owner's release. The commit also turns links
+     to documents that stay here into web addresses.
+  5. The same commits and arguments give the same commit IDs. When this repository has moved
+     on, another run only adds commits to `main`. The one new commit has the author, date and model credit of the last
+     change to `<component>/repository/`. The script uses no network and pushes nothing.
+  6. `make split-test` writes the repository from the working tree and runs its `make check`
+     and `make release` with the SDK archive of the same build. The program must equal the
+     ordinary build's. `make run-test-sdk` boots it with the new repository's `make run-tests`.
+- **Alternatives:** `git subtree split` moves one directory to the top and cannot take tests
+  and documents along. `git filter-repo` is another tool to install for what `git fast-export`
+  does with a list of paths. A copy without history loses who wrote what and why. Templates
+  outside the component would not be in its history. Writing `sdk.lock` by hand is a step
+  that no test sees.
+- **Limits:**
+  - `#123` in an old message means an issue or pull request of `Slopinux/slopinux`; the new
+    repository's README says so. Signatures of old commits are lost, because their IDs change.
+  - The history starts at the paths as they are now. What a component once had in shared
+    files, such as the old `Makefile` and `docs/TESTING.md`, stays only here.
+  - The check for forgotten files goes by name. A file without the component's name is
+    noticed only if a test needs it.
+  - The recipe's commands run on the host with this build's `slopsh`, `slopcc` and C
+    library, not in SPAM's sandbox and not with the published `slopcc` package.
+  - The new repository's CI does not check the model credit in commits
+    (`check-attribution.py`).
+  - `slopfetch-test-slopcc` stays here until 3C decides where it runs.
 
 ## D-245 — One file defines the packages of the base system
 

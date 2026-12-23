@@ -20,7 +20,7 @@ slopfetch [--color|--no-color] [--no-logo] [--help] [--version]
 | `--no-color` | never emit ANSI escapes (stable for tests and scripts) |
 | `--no-logo` | print only the information lines |
 | `--help`, `-h` | usage |
-| `--version` | `slopfetch 0.1.2` |
+| `--version` | `slopfetch` and the version |
 
 The default uses color only when stdout is a terminal and `NO_COLOR` is unset or
 empty (the NO_COLOR convention disables color only for a non-empty value). An
@@ -58,8 +58,12 @@ through to `NAME`.
 ```sh
 make slopfetch          # build and audit
 make slopfetch-test     # host suite: 47 checks
-make analyze            # C and Rust analysis, including this component
+make analyze            # static analysis
 ```
+
+`tests/slopfetch/boot.sl` runs it in Slopinux in QEMU: with `make run-test-sdk` in
+`Slopinux/slopinux`, with `make run-tests` in slopfetch's own repository. The move there is
+described in [DECENTRALIZATION.md](../DECENTRALIZATION.md#moving-slopfetch).
 
 The host suite covers `--help`, `--version`, an unknown option, plain/color
 output, a pipe defaulting to no color, pseudo-terminal default color,
@@ -74,7 +78,8 @@ linked with `-nostdlib` against sloplibc and has no `PT_INTERP` or `DT_NEEDED`.
 
 As of 2026-12-22, none of the [current SPAM channels](../spam/LIVE-REPO.md)
 (`core`, `extra`, `community`, `dev`) lists `slopfetch`. To build it from this
-tree, see [Build and tests](#build-and-tests).
+tree, see [Build and tests](#build-and-tests). The next release is 0.1.3, from slopfetch's own
+repository.
 
 ### Historical package on `main`
 

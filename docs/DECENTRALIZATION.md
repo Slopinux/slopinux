@@ -96,13 +96,14 @@ components from it (D-238), and `make run-test-sdk` boots `slopfetch` and `sloph
 it. `scripts/release.py` is the release generator, and `make release-test` tries it on
 `slophello` (D-241). Both are in the archive. `.github/workflows/component.yml` is the
 shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-242). Still
-open: publish `sdk-1`, then change `slophello`'s own repository to the SDK, the generator and
+open: publish the first SDK, then change `slophello`'s own repository to the SDK, the generator and
 the shared CI.
 
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so
 the test channel needs the `slopcc` packages first. Make two releases and test install,
-build from the recipe, update and rollback. Then use the package in the images.
+build from the recipe, update and rollback. Then use the package in the images. The next
+section has the state and the steps.
 
 **3C, `slopcc`.** Approved by the owner on 2026-12-23. Move it after `slopfetch`'s second
 release. Its suites also compile the other components, so first decide which of them stay
@@ -110,6 +111,75 @@ here and run against a pinned `slopcc` package. Every suite keeps running in one
 
 Done when: `slopfetch` builds, tests and makes a trial release without cloning this
 repository, and its second release edits nothing here except the pinned version.
+
+### Moving slopfetch
+
+Everything that can be prepared here is done (D-246). `slopfetch/repository/` holds the files
+that only the new repository needs: Makefile, CI, recipe, README and agent rules.
+`scripts/split-component.py` writes that repository with two branches: `main`, the history of
+slopfetch's files, and `build/slopinux-sdk`, one commit that makes it build on its own.
+`make split-test` runs `make check` and `make release` in it, and `make run-test-sdk` boots
+slopfetch from it. Nothing is published yet.
+
+Only an owner merges, tags, signs and publishes. In this order:
+
+1. **Owner:** merge the pull requests of 3A and 3B. CI on `main` must pass on the merged
+   commit, called `COMMIT` here (its full ID).
+2. **Owner:** publish the SDK that CI built from it. `N` is the number in
+   `scripts/sdk-version` of that commit. The release page shows the archive's SHA-256, called
+   `SUM` here.
+
+   ```sh
+   git fetch origin
+   git tag sdk-N COMMIT
+   git push origin sdk-N
+   ```
+
+3. **Agent:** in a checkout of `COMMIT`, write the repository, push both branches and open a
+   pull request from `build/slopinux-sdk` there.
+
+   ```sh
+   python3 scripts/split-component.py slopfetch build/split/slopfetch \
+       --sdk-url https://github.com/Slopinux/slopinux/releases/download/sdk-N/slopinux-sdk-N.tar.gz \
+       --sdk-sha256 SUM --workflow COMMIT
+   cd build/split/slopfetch
+   git push https://github.com/Slopinux/slopfetch.git main build/slopinux-sdk
+   ```
+
+   Both branches can be pushed before steps 1 and 2, but then CI there fails until a commit
+   puts the published SDK into `sdk.lock` and a commit of `main` into
+   `.github/workflows/ci.yml`. If slopfetch's files changed here in between, run the script
+   again: its `main` then has only additional commits, to push and to merge into the pull
+   request.
+4. **Owner:** merge that pull request when its CI passes. From then on slopfetch changes only
+   in its own repository, and the copy here stays as it is.
+5. **Agent:** a pull request there with version 0.1.3, as its README describes. 0.1.2 was
+   published in the retired `main` channel, and a version is never used twice. **Owner:**
+   merge it.
+6. **Owner:** tag the release there. CI tests it and keeps the unsigned files as the artifact
+   `release`. Check, sign and publish them to `dev`
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipe needs the package `slopcc` in
+   the same channel; 0.1.1 is there.
+
+   ```sh
+   git tag v0.1.3 RELEASE_COMMIT
+   git push origin v0.1.3
+   ```
+
+7. **Agent:** in QEMU, install the package from `dev` and build it from the recipe.
+8. Steps 5 to 7 again for the second release, then update to it and roll back.
+9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
+   and removes `slopfetch/`, `tests/slopfetch/` and `scripts/tests/slopfetch-test.py`. It
+   also changes what names them:
+   - `COMPONENTS` in the `Makefile`;
+   - the images: `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py`;
+   - tests that use slopfetch as their example, which then need another component:
+     `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` and `repro-test.sh` in
+     `scripts/tests/`;
+   - the suites that compile it with `slopcc`: `slopcc/vars.mk`, `slopcc/rules.mk`,
+     `scripts/slopcc-libc.mk`, `tests/slopcc/libc_compare.py` (3C decides where they run);
+   - links to `docs/slopfetch/`. Its `DECISIONS.md` stays here too, because the index in
+     [DECISIONS.md](DECISIONS.md) has D-148.
 
 ## Phase 4 — the other components
 
@@ -129,9 +199,9 @@ so 3A's SDK has to provide `slopcrypto`'s headers and library too. A fix in eith
 static program only when that program is released again, so the first move also defines how
 all users of a library are rebuilt after a security fix.
 
-For each: move its history, tests and docs, make two releases, and use the package in the
-images before removing the source here. Suites that need several components stay here and
-run against the pinned packages.
+For each: move its history, tests and docs with `scripts/split-component.py`, make two
+releases, and use the package in the images before removing the source here. Suites that need
+several components stay here and run against the pinned packages.
 
 Done when: every component named here is built and released from its own repository, and
 all four images pass their QEMU suites from pinned packages.
