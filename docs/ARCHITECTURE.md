@@ -740,7 +740,10 @@ sdk-archive` writes `build/slopinux-sdk-N.tar.gz`. Unpacked as `sdk/` beside the
 directory, with a Makefile that includes `sdk/sdk.mk` and the component's `vars.mk` and
 `rules.mk`, it builds and audits the same programs. The C files then find only public
 headers. Two macros in `sdk.mk` add boot tests: `BOOT_TEST` runs a script in the SDK's test
-image, `BOOT_INIT` boots a program as PID 1. `scripts/make-sdk.py` lists the SDK's contents,
+image, `BOOT_INIT` boots a program as PID 1. The SDK's `test/` holds what only test programs
+may link: the UBSan builds of `sloplibc` and `slopcrypto` and one test object of `slopcrypto`.
+Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248).
+`scripts/make-sdk.py` lists the SDK's contents,
 and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
 what the SDK does not cover.
 
@@ -823,7 +826,7 @@ Targets, created as the stages need them:
 | `make packages` | Write the packages of `packages/base.toml` to `build/packages/`, ready to be signed (D-245) | — |
 | `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
-| `make sdk-test` | Build components from the unpacked archive and require the same bytes (run by `make check`) | — |
+| `make sdk-test` | Build components and their test programs from the unpacked archive and require the same bytes (run by `make check`) | — |
 | `make split-test` | Write `slopfetch`'s own repository, then check and release it there (D-246, run by `make check`) | — |
 | `make run-test-sdk` | Boot `slopfetch` in its own repository and `slophello` from the archive, and boots that must fail (D-240, D-246) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |

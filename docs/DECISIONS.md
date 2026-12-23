@@ -266,8 +266,45 @@ one and mark the old one `Superseded by D-NNN`.
 | D-245 | One file defines the packages of the base system | project (this file) |
 | D-246 | A component's repository is written by a script and tested here first | project (this file) |
 | D-247 | One function prepares the root tree of every image (amends D-237) | project (this file) |
+| D-248 | The SDK also has what components' tests link and sloplibc's source | project (this file) |
 
 ---
+
+## D-248 — The SDK also has what components' tests link and sloplibc's source
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phases 3C and 4); the details are proposed for
+  review.
+- **Problem:** with the SDK of D-238 and D-240 a component builds its programs, but not its
+  UBSan builds and one other test program, and `slopcc` cannot compile itself: they need
+  files that stay in this repository.
+- **Choice:**
+  1. The SDK gets `test/`: `libsloplibc-ubsan.a`, `libslopcrypto-ubsan.a` and
+     `rsa-test-entry.o`, `slopcrypto`'s `rsa.c` with its test-only entry (D-110), which
+     `sloptls-trace` links. `sdk.mk` gives them the variable names of the ordinary build, so
+     the components' rules are unchanged. There is no UBSan `start.o`: it is assembly, and
+     both builds make the same bytes.
+  2. `test/` is a directory of its own, and no rule for a production program names it.
+     `make sdk-test` fails if a production build uses it.
+  3. `sdk.mk` has the audit rule for `*-ubsan` programs that is in the top Makefile here.
+     The audit is the same one.
+  4. The SDK gets `source/sloplibc/`: the C and assembly sources, all headers and the build
+     rules of `sloplibc`, without its tests. `slopcc`'s second and third stage and its
+     package need exactly these. A Makefile copies the directory to `sloplibc/`, because the
+     package's build script names the files so. No `-I` option finds the private headers.
+  5. Small ties are cut in the components: `sandbox-probe.c` has its own system call stub, and
+     `slopgfx`'s check of what it is built from knows the SDK's names.
+  6. `make sdk-test` builds 25 test programs and `slopcc`'s stage 2 outside this repository
+     and requires the bytes of the ordinary build.
+- **Alternatives:** a second archive for the source would keep 155 kB out of the other
+  components' SDK, but needs its own version, pin and release, and could be paired with a
+  `libsloplibc.a` made from other source. Compiling the UBSan libraries in each component
+  needs all sources there. Copying `hostcaps.py` and `dnsserver.py` into `slopbox` and `spam`
+  now would only make two copies in one repository; they are copied when the component moves.
+- **Limits:** the archive grows from 1.57 to 1.88 MB. The UBSan and other builds of `sloplibc`
+  with the debug allocator are not in it: only `slopcc`'s suites use them, and phase 3C first
+  decides which of those move. Any change to a source of `sloplibc` now changes the SDK, also
+  one that leaves the library's bytes alone.
 
 ## D-247 — One function prepares the root tree of every image (amends D-237)
 

@@ -308,9 +308,16 @@ the file of the component it tests.
   Every program must pass the audit there and equal the ordinary build's byte for byte;
   for `sloptls` that is the library, which holds nothing to audit until `spam` links it.
   No command, source or header may lie elsewhere in this repository. `spam` also gets
-  `sloptls/`. The test then requires a failure for: a private `sloplibc` header, a header
+  `sloptls/`. No production build may use the SDK's `test/` or `source/`.
+  Then the component's directory in `tests/` is added and 25 test programs are compared in
+  the same way: every one that links the SDK's test part, UBSan builds above all, and the
+  other C ones. `slopcc` also compiles itself with the SDK's source of `sloplibc` (stage 2,
+  `-O0`), and the five tools must equal those of `make slopcc-stage2` (D-248).
+  The test then requires a failure for: a private `sloplibc` header, a header
   and an object of another component, a header and a command that reach out of the
-  directory, `spam` without `sloptls`, a changed SDK file, and a program that differs.
+  directory, `spam` without `sloptls`, a production program that uses the SDK's test or
+  source part, an SDK without each file of the test part, a changed SDK file, and a program
+  that differs.
   The archive must have the same bytes when it is made again from a copy with other times
   and modes, contain the files and modes the test lists and the ordinary build's `spam`, and
   nowhere name this repository's path. `repro-check` compares the archives of its two builds.
