@@ -37,6 +37,24 @@ $(SDK_LIB)/%: $(SDK)/lib/%
 	@mkdir -p $(dir $@)
 	@cp $< $@
 
+# The test part (D-248): only for test programs, so it has its own directory. The UBSan
+# builds use the normal start.o, which is assembly and has nothing to instrument.
+SLOPLIBC_UBSAN_START      := $(SLOPLIBC_START)
+SLOPLIBC_UBSAN_LIB        := $(SDK_LIB)/test/libsloplibc-ubsan.a
+SLOPCRYPTO_UBSAN_LIB      := $(SDK_LIB)/test/libslopcrypto-ubsan.a
+SLOPCRYPTO_RSA_TEST_ENTRY := $(SDK_LIB)/test/rsa-test-entry.o
+
+$(SDK_LIB)/test/%: $(SDK)/test/%
+	@mkdir -p $(dir $@)
+	@cp $< $@
+
+# The audit of a UBSan program without a rule of its own (the top Makefile of the Slopinux
+# repository has these for all components together).
+$(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan $(ELF_AUDIT)
+	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log $(PYTHON) $(ELF_AUDIT) --map $<.map $<
+	@touch $@
+	@echo "$*-ubsan: audited"
+
 # The Rust interface comes as source, because an rlib works only with the rustc that made
 # it. rustc runs in sdk/ and takes it as `.`: a library records the names of its source
 # files, and these are then the same as in the Slopinux repository.
