@@ -87,7 +87,8 @@ def check(ok, what):
 
 
 def git(directory, *args, **options):
-    return split.git(directory, *args, **options)
+    """git also works in a repository that serve() gave to make's user."""
+    return split.git(directory, "-c", "safe.directory=*", *args, **options)
 
 
 def snapshot(directory):
@@ -374,8 +375,7 @@ def test_use(work, component, lists):
 
     status, output = make(out, "release")
     check(status == 0, output)
-    # The repository may belong to make's user.
-    left = git(out, "-c", f"safe.directory={out}", "status", "--porcelain")
+    left = git(out, "status", "--porcelain")
     check(not left, f"git would add what the suites and the release left: {left}")
     if any(name.startswith("lib/") for name in results):
         check("release: the archive gives the same" in output
