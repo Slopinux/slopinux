@@ -1,7 +1,14 @@
 #!/bin/sh
 # Build the real Stage 6 root tree and its ext4 image (Stage 6 #9).
 #
-# Usage: make-stage6-root-image.sh <bin-dir> <config-dir> <overlay> <image> <rootfs>
+# Usage:
+#   make-stage6-root-image.sh <bin-dir> <config-dir> <overlay> <image> <rootfs>
+#   make-stage6-root-image.sh --installed <spam> <state> <config-dir> <overlay> <image> <rootfs>
+#
+# The programs come from <bin-dir>, or with --installed from the default profile of the
+# SPAM state directory <state> and nowhere else; everything after that is the same
+# (D-237). A program that is missing, or packages that <spam> check refuses, stop the
+# build before the image is touched.
 #
 # The tree carries slopinit as /init, the full userspace, the login/persistent-journal
 # units, the fixed test accounts from the overlay and a per-user service. The journal
@@ -15,12 +22,22 @@ export SOURCE_DATE_EPOCH
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root" || exit 1
 
+spam=
+if [ "${1:-}" = --installed ] && [ $# -eq 7 ]; then
+    spam=$2
+    state=$3
+    shift 2
+fi
 if [ $# -ne 5 ]; then
     echo "usage: $0 BIN_DIR CONFIG_DIR OVERLAY IMAGE ROOTFS" >&2
+    echo "       $0 --installed SPAM STATE CONFIG_DIR OVERLAY IMAGE ROOTFS" >&2
     exit 2
 fi
 
 bin=$1
+if [ -n "$spam" ]; then
+    bin=$state/profiles/default/current/tree/bin
+fi
 config=$2
 overlay=$3
 image=$4
@@ -88,6 +105,11 @@ for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser 
             stage6-journal-record stage6-crash-writer; do
     cp "$bin/$file" "$rootfs/bin/$file"
 done
+# After the copies, so that a program changed before it was copied is noticed.
+if [ -n "$spam" ] && ! "$spam" check --root "$state"; then
+    echo "make-stage6-root-image: the packages installed in $state are not intact; no image was built" >&2
+    exit 1
+fi
 for command in base64 cat chmod chown cp cut date df dmesg echo env find grep head \
                hexdump id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir \
                seq sleep sort stat strings tail tee touch umount uname uniq wc whoami \

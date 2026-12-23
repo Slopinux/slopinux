@@ -279,6 +279,14 @@ the file of the component it tests.
   `stage6-crash-writer` programs. It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
+- `make stage6-packages-test` (part of `check`) — packs the programs of that image into
+  six packages, publishes them to a repository with keys made for the run, installs them
+  and builds the image from the installed profile, which must equal the normal image byte
+  for byte (D-237). Each missing package, a changed byte in each installed program and in
+  a stored archive, and an archive changed in the repository must stop the build with a
+  message that names the file and leave the previous image untouched. A valid package with
+  another program must reach the image, so the test fails if the build reads `build/bin`.
+  As root it packs as user 65534, because `spam package` refuses root.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.
