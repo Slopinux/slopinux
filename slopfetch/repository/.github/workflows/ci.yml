@@ -1,0 +1,12 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  component:
+    # A commit on main of Slopinux/slopinux.
+    uses: Slopinux/slopinux/.github/workflows/component.yml@COMMIT

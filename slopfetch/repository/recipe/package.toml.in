@@ -1,0 +1,21 @@
+# The slopfetch package and its recipe. release.py fills in the version and the SHA-256 of
+# the source archive.
+[package]
+name = "slopfetch"
+version = "@VERSION@"
+description = "Prints system information beside an original logo"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = ["slopcc"]
+optional = []
+
+[source]
+file = "slopfetch-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"

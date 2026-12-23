@@ -1,0 +1,11 @@
+#!/bin/slopsh
+# slopsh-version: 1
+set -eu
+
+cd /build/src/slopfetch-@VERSION@
+mkdir -p "$DESTDIR/bin"
+for name in main info; do
+    /deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -o "$name.o" "slopfetch/$name.c"
+done
+/deps/slopcc/bin/slopld -static -o "$DESTDIR/bin/slopfetch" main.o info.o \
+    /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
