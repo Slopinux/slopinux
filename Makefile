@@ -494,8 +494,9 @@ run-test-sdk: sdk-archive
 
 # A trial release of slophello with scripts/release.py, in copies of a repository of its own
 # (D-241).
-release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
-	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/release-test.py
+release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@BUILD="$(BUILD)" SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
+	    $(PYTHON) -B scripts/tests/release-test.py
 
 # The future repository of each component that has a split.toml, written by
 # scripts/split-component.py and tested and released there (D-246, D-249). slopsh and slopcc

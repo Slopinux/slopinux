@@ -2,7 +2,7 @@
 """Prepare a component's release and try it (D-241). Run it in the component's directory.
 
 release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE...]
-                   [--files PLACE=FILE...]
+                   [--files PLACE=FILE...] [--library NAME]
   RECIPE holds package.toml.in and build.sh.in. @VERSION@ in both and @SHA256@, of the
   source archive, in the first are filled in. Below the directory's build/ it writes
     OUT/tree/     package.toml and payload/, for `spam package`: the programs with mode
@@ -12,10 +12,14 @@ release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE
     OUT/SHA256SUMS
   Without --sources it is a package without a recipe, for a program that cannot be built on
   Slopinux (D-254): there is no OUT/recipe/, and package.toml.in must not promise one.
+  With --library it is the package of a library (D-261), and OUT also has the archive
+  NAME-VERSION.tar.gz that `source` writes. The recipe builds from the same archive, in
+  /build/src/NAME. Without a build.sh.in the package has no recipe.
   The output depends only on the version and the contents of the files.
 
 release.py source NAME VERSION OUT --sources FILE...
-  For a library, whose source its users pin (D-254). Below build/ it writes
+  For a library that is not a package, whose source its users pin (D-254). Below build/ it
+  writes
     OUT/NAME-VERSION.tar.gz  the directory NAME/ with the sources. One from another
                              directory, such as LICENSE, is put into NAME/ itself.
     OUT/SHA256SUMS
@@ -150,8 +154,8 @@ def package_name(templates, version, recipe=True):
                     path)[1]
 
 
-def binary_manifest(templates, version):
-    """The package.toml of a package without a recipe."""
+def binary_manifest(templates, version, missing="are no --sources"):
+    """The package.toml of a package without a recipe, for which something is missing."""
     path = templates / "package.toml.in"
     if (templates / "build.sh.in").exists():
         refuse(f"{templates}: has a recipe, so name its --sources")
@@ -160,7 +164,7 @@ def binary_manifest(templates, version):
     if filled != version:
         refuse(f"{path}: the package's version is {filled!r}, not {version}")
     if "source" in data or "build" in data or data.get("dependencies", {}).get("build"):
-        refuse(f"{path}: names a recipe, but there are no --sources")
+        refuse(f"{path}: names a recipe, but there {missing}")
     return text
 
 
@@ -173,12 +177,14 @@ def check_commands(package, places):
                    "(D-243)")
 
 
-def write_recipe(out, templates, version, sources, lists=None):
+def write_recipe(out, templates, version, sources, lists=None, directory=None):
     """Write the recipe of the templates and {name: bytes}, and return its package.toml.
-    lists has the values of more placeholders in build.sh.in."""
+    lists has the values of more placeholders in build.sh.in. directory is the one in the
+    source archive, NAME-VERSION if it is None."""
     top = f"{package_name(templates, version)}-{version}"
     path = templates / "package.toml.in"
-    source = archive(top, sources)
+    directory = directory or top
+    source = archive(directory, sources)
     digest = hashlib.sha256(source).hexdigest()
     manifest = fill(path, {"VERSION": version, "SHA256": digest})
     data, _, filled = metadata(manifest, path)
@@ -189,9 +195,11 @@ def write_recipe(out, templates, version, sources, lists=None):
     if data.get("build") != {"script": "./build.sh"}:
         refuse(f"{path}: [build] is not the script ./build.sh")
     path = templates / "build.sh.in"
-    script = fill(path, {"VERSION": version, **(lists or {})})
-    if f"/build/src/{top}" not in script:
-        refuse(f"{path}: the script does not build in /build/src/{top}")
+    # A library's directory has no version, so its script needs none.
+    named = directory == top or b"@VERSION@" in contents(path)
+    script = fill(path, {**({"VERSION": version} if named else {}), **(lists or {})})
+    if not re.search(rf"/build/src/{re.escape(directory)}(?![\w.+-])", script):
+        refuse(f"{path}: the script does not build in /build/src/{directory}")
     write(out / "package.toml", manifest.encode())
     write(out / "build.sh", script.encode())
     write(out / "sources" / f"{top}.tar.gz", source)
@@ -240,20 +248,26 @@ def new_directory(name):
     return out
 
 
+def library_sources(library, names):
+    """{place in the directory of the library's archive: bytes}"""
+    if "/" in plain(library):
+        refuse(f"{library!r} is not a name")
+    files = {}
+    for name in names:
+        content = component_file(name)
+        place = name.removeprefix(f"{library}/")
+        if place == name and "/" in name:
+            refuse(f"{name}: not in {library}/ or the top directory")
+        if place in files:
+            refuse(f"{library}/{place}: named twice")
+        files[place] = content
+    return files
+
+
 def source(args):
     out = new_directory(args.out)
     check_version(args.version)
-    if "/" in plain(args.name):
-        refuse(f"{args.name!r} is not a name")
-    files = {}
-    for name in args.sources:
-        content = component_file(name)
-        place = name.removeprefix(f"{args.name}/")
-        if place == name and "/" in name:
-            refuse(f"{name}: not in {args.name}/ or the top directory")
-        if place in files:
-            refuse(f"{args.name}/{place}: named twice")
-        files[place] = content
+    files = library_sources(args.name, args.sources)
     os.umask(0o022)
     write(out / f"{args.name}-{args.version}.tar.gz", archive(args.name, files))
     write(out / "SHA256SUMS", sums(out).encode())
@@ -278,17 +292,36 @@ def prepare(args):
         for parent in Path(place).parents:
             if str(parent) in places:
                 refuse(f"{parent}: a file and the directory of {place}")
-    sources = {name: component_file(name) for name in args.sources}
-    check_commands(package_name(Path(args.recipe), args.version, bool(sources)), places)
-    manifest = None if sources else binary_manifest(Path(args.recipe), args.version)
+    templates, library = Path(args.recipe), args.library
+    if library is None:
+        sources = {name: component_file(name) for name in args.sources}
+        recipe = bool(sources)
+    else:
+        sources = library_sources(library, args.sources)
+        if not sources:
+            refuse(f"no sources of the library {library}")
+        recipe = (templates / "build.sh.in").exists()
+    package = package_name(templates, args.version, recipe)
+    if library not in (None, package):
+        refuse(f"{templates}: the package is {package}, not {library}")
+    check_commands(package, places)
+    for place in files:
+        if place.startswith("bin/"):
+            refuse(f"{place}: would not be executable; name it with --programs")
+    manifest = None if recipe else binary_manifest(
+        templates, args.version, "are no --sources" if library is None else "is no build.sh.in")
 
     os.umask(0o022)  # the directories' modes are part of the package
-    if sources:
-        manifest = write_recipe(out / "recipe", Path(args.recipe), args.version, sources)
+    if recipe:
+        manifest = write_recipe(out / "recipe", templates, args.version, sources,
+                                directory=library)
+    if library is not None:
+        write(out / f"{library}-{args.version}.tar.gz", archive(library, sources))
     write_tree(out / "tree", manifest, programs, files)
     write(out / "SHA256SUMS", sums(out).encode())
-    print(f"release.py: prepared in {out}: the package {'and the recipe ' if sources else ''}"
-          f"of version {args.version}{'' if sources else ', which has no recipe'}")
+    print(f"release.py: prepared in {out}: the package {'and the recipe ' if recipe else ''}"
+          f"of version {args.version}{'' if recipe else ', which has no recipe'}"
+          + (f", and the source of {library}" if library else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +444,7 @@ def main():
     action.add_argument("--sources", nargs="+", default=[], metavar="FILE")
     action.add_argument("--programs", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--files", nargs="+", default=[], metavar="PLACE=FILE")
+    action.add_argument("--library", metavar="NAME", help="of the library and its directory")
     action = actions.add_parser("source", allow_abbrev=False)
     action.set_defaults(run=source)
     action.add_argument("name", help="of the library and its directory")

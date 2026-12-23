@@ -6,7 +6,8 @@
 #   make release     write the unsigned release to build/release and try it with throwaway
 #                    keys, also as an update from version 0.0.0; VERSION=X.Y.Z must be the
 #                    version that settings.mk names, which is the default. A library's
-#                    release is its source archive, which must give the same library
+#                    release is its source archive, which must give the same library, and a
+#                    package if settings.mk sets RELEASE_PACKAGE
 #   make clean       remove build/, sdk/ and the directories in GENERATED; needed before another
 #                    release or SDK
 #

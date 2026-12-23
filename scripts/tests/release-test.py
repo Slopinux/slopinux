@@ -5,11 +5,12 @@ BUILD/test/release/NAME are copies of such a repository: the source, the recipe 
 tests/release/slophello/, the built program and release.py as sdk/release.py.
 Checks what `prepare` writes, that two directories give the same bytes, a whole trial
 release with an update and a rollback, and that wrong inputs and wrong results of SPAM are
-refused with a message that names them, and the source archive of a library. SPAM runs behind a script that notes the keys and
-directories it is given and can falsify one result. Not checked here: the build of the
+refused with a message that names them. A library's release is its source archive, and for
+one made from sloplibc's headers, start.o and libsloplibc.a also a package (D-261). SPAM runs
+behind a script that notes the keys and directories it is given and can falsify one result. Not checked here: the build of the
 recipe in SPAM's sandbox (run-test-slopcc-package does it for slophello).
 
-Environment: BUILD.
+Environment: BUILD, SLOPLIBC_START, SLOPLIBC_LIB.
 """
 import hashlib
 import io
@@ -30,6 +31,31 @@ HOME = WORK / "home"
 SPY = WORK / "spam"
 LOG = WORK / "spam.log"
 OUT = "build/release"
+# The files of the library in lib/ of its package.
+LIBRARY = {"start.o": Path(os.environ["SLOPLIBC_START"]),
+           "libsloplibc.a": Path(os.environ["SLOPLIBC_LIB"])}
+LIBRARY_MANIFEST = """[package]
+name = "sloplib"
+version = "@VERSION@"
+description = "A library to try a release with"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []
+"""
+LIBRARY_RECIPE = LIBRARY_MANIFEST.replace("build = []", 'build = ["slopcc-bootstrap"]') + """
+[source]
+file = "sloplib-@VERSION@.tar.gz"
+sha256 = "@SHA256@"
+
+[build]
+script = "./build.sh"
+"""
+LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/sloplib\n"
 # spam package refuses root (D-112), and CI also runs this suite as root: release.py then
 # runs as this user. Group 0 lets it pass a /root that others may not enter.
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
@@ -322,6 +348,211 @@ def test_without_recipe():
     check(status == 1 and "no placeholder @SHA256@" in output, output)
 
 
+def library(name, headers, recipe=True):
+    """A repository of the library sloplib with these headers, {name: bytes}."""
+    top = WORK / name
+    for directory in ("recipe", "sdk", "build/lib", "sloplib"):
+        (top / directory).mkdir(parents=True)
+    shutil.copyfile(ROOT / "LICENSE", top / "LICENSE")
+    shutil.copyfile(ROOT / "scripts/release.py", top / "sdk/release.py")
+    for file, path in LIBRARY.items():
+        shutil.copyfile(path, top / "build/lib" / file)
+    for header, content in headers.items():
+        path = top / "sloplib/include" / header
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (top / "recipe/package.toml.in").write_text(
+        LIBRARY_RECIPE if recipe else LIBRARY_MANIFEST)
+    if recipe:
+        (top / "recipe/build.sh.in").write_text(LIBRARY_SCRIPT)
+    return top
+
+
+def library_files(headers):
+    return [f"lib/{name}=build/lib/{name}" for name in LIBRARY] \
+        + [f"include/{name}=sloplib/include/{name}" for name in headers]
+
+
+def prepare_library(top, version, headers, out=OUT, more=(), name="sloplib", **options):
+    sources = ["LICENSE", *(f"sloplib/include/{header}" for header in headers)]
+    return release(top, "prepare", "recipe", version, out, "--library", name,
+                   "--sources", *sources, "--files", *library_files(headers), *more, **options)
+
+
+def real_headers():
+    top = ROOT / "sloplibc/include"
+    headers = {p.relative_to(top).as_posix(): p.read_bytes() for p in top.rglob("*.h")}
+    check({"stdio.h", "math.h", "sys/stat.h", "netinet/in.h"} <= headers.keys(),
+          f"sloplibc's headers are {sorted(headers)}")
+    return headers
+
+
+def test_library():
+    """The package of a library beside its source archive, with an update that adds, changes
+    and removes headers, and the way back."""
+    new = real_headers()
+    old = {**new, "stdio.h": b"/* an older one */\n", "sys/old.h": b"int old;\n",
+           "gone/only.h": b"int only;\n"}
+    del old["math.h"], old["netinet/in.h"]
+    tops = {}
+    for name, version, headers in (("library-old", "0.1.0", old), ("library-new", "0.1.1", new)):
+        tops[version] = library(name, headers)
+        status, output = prepare_library(tops[version], version, headers)
+        check(status == 0 and "and the source of sloplib" in output, output)
+    top, previous = tops["0.1.1"], ("--previous", tops["0.1.0"] / OUT)
+
+    archive = "sloplib-0.1.1.tar.gz"
+    written = {path: (stat.S_IMODE(mode), content)
+               for path, (mode, content) in tree(top / OUT).items() if content is not None}
+    payload = {**{f"lib/{name}": path.read_bytes() for name, path in LIBRARY.items()},
+               **{f"include/{name}": content for name, content in new.items()}}
+    check({path.removeprefix("tree/payload/"): entry for path, entry in written.items()
+           if path.startswith("tree/payload/")}
+          == {path: (0o644, content) for path, content in payload.items()}, "another package")
+    check({path for path in written if not path.startswith("tree/payload/")}
+          == {"SHA256SUMS", archive, "tree/package.toml", "recipe/package.toml",
+              "recipe/build.sh", f"recipe/sources/{archive}"}, f"other files: {sorted(written)}")
+    # One source archive for those who pin it and for the recipe: the one `source` writes.
+    status, output = release(top, "source", "sloplib", "0.1.1", "build/source", "--sources",
+                             "LICENSE", *(f"sloplib/include/{name}" for name in new))
+    check(status == 0, output)
+    pinned = (top / "build/source" / archive).read_bytes()
+    check(pinned == written[archive][1] == written[f"recipe/sources/{archive}"][1],
+          "two different source archives")
+    data = tomllib.loads(written["tree/package.toml"][1].decode())
+    check(data["source"]["sha256"] == hashlib.sha256(pinned).hexdigest(), "another source")
+
+    def attempt(message, fault="", status=1):
+        spy(fault)
+        before = tree(top)
+        result, output = release(top, "try", OUT, SPY, *previous)
+        check(result == status and message in output,
+              f"expected {message!r}, exit {result}:\n{output}")
+        check(tree(top) == before, "files left behind or changed")
+
+    attempt("updated from 0.1.0 and rolled back", status=0)
+    # What a wrong update or rollback would leave, after SPAM's own check.
+    for command, code, path in (
+            ("upgrade", "write_bytes(b'int old;\\n')", "include/sys/old.h"),
+            ("upgrade", "unlink()", "include/math.h"),
+            ("upgrade", "resolve().write_bytes(b'/* an older one */\\n')", "include/stdio.h"),
+            ("rollback", "write_bytes(b'')", "include/math.h"),
+            ("rollback", "unlink()", "include/sys/old.h")):
+        attempt(f"{path} is not installed as it was prepared", f"""
+if args[0] == "list" and '["{command}"' in pathlib.Path({str(LOG)!r}).read_text():
+    pathlib.Path(args[-2], "profiles/default/current/tree", {path!r}).{code}
+""")
+
+    # Without a recipe: the source archive is there all the same.
+    plain = library("library-plain", new, recipe=False)
+    for version, out in (("0.1.0", "build/previous"), ("0.1.1", OUT)):
+        status, output = prepare_library(plain, version, new, out)
+        check(status == 0 and "which has no recipe, and the source" in output, output)
+    check((plain / OUT / archive).read_bytes() == pinned and not (plain / OUT / "recipe").exists(),
+          "another release without a recipe")
+    spy()
+    status, output = release(plain, "try", OUT, SPY, "--previous", "build/previous")
+    check(status == 0 and "without a recipe" in output, output)
+
+
+def test_library_refusals():
+    headers = {"a.h": b"", "sys/a.h": b""}
+    top = library("library-refusals", headers)
+    (top / "other").mkdir()
+    (top / "other/x.h").write_bytes(b"")
+    (top / "build/lib/tool").write_bytes(b"")
+
+    def refused(message, **options):
+        before = tree(top)
+        status, output = prepare_library(top, "0.1.0", headers, **options)
+        check(status == 1 and output.startswith("release.py: ") and message in output,
+              f"expected {message!r}, exit {status}:\n{output}")
+        check(tree(top) == before, f"{message}: something was written")
+
+    refused("include/a.h: named twice", more=["include/a.h=sloplib/include/sys/a.h"])
+    refused("include: a file and the directory", more=["include=LICENSE"])
+    for place in ("../a.h", "/include/a.h", "include/../../a.h"):
+        refused("not a plain relative path", more=[f"{place}=LICENSE"])
+    refused("sloplib/include/b.h: No such file", more=["include/b.h=sloplib/include/b.h"])
+    refused("bin/tool: would not be executable", more=["bin/tool=build/lib/tool"])
+    refused("not in sloplib/ or the top directory", more=["--sources", "other/x.h"])
+    refused("the package is sloplib, not other", name="other", more=["--sources", "LICENSE"])
+    refused("'a/b' is not a name", name="a/b")
+    status, output = release(top, "prepare", "recipe", "0.1.0", OUT, "--library", "sloplib",
+                             "--files", *library_files(headers))
+    check(status == 1 and "no sources of the library sloplib" in output, output)
+
+    # A program is executable, and the trial notices one that is not any more.
+    status, output = prepare_library(top, "0.1.0", headers, "build/tool",
+                                     more=["--programs", "bin/tool=build/lib/tool"])
+    check(status == 0, output)
+    program = top / "build/tool/tree/payload/bin/tool"
+    check(stat.S_IMODE(program.stat().st_mode) == 0o755, "a program is not 0755")
+    program.chmod(0o644)
+    spy()
+    status, output = release(top, "try", "build/tool", SPY)
+    check(status == 1 and "payload/bin/tool: not executable" in output, output)
+
+    script, manifest = (top / "recipe" / name for name in ("build.sh.in", "package.toml.in"))
+    for wrong in ("sloplib-@VERSION@", "sloplibc", "other"):
+        script.write_text(LIBRARY_SCRIPT.replace("src/sloplib", f"src/{wrong}"))
+        refused("does not build in /build/src/sloplib")
+    # A manifest that promises a recipe which is not there.
+    script.unlink()
+    manifest.write_text(LIBRARY_RECIPE.replace("@SHA256@", "0" * 64))
+    refused("names a recipe, but there is no build.sh.in")
+
+
+def test_component_release():
+    """`make release` in a library's repository, with component.mk as it is in the SDK and the
+    rest of the SDK reduced to what the rule needs."""
+    top = library("library-make", {"a.h": b"int a;\n"}, recipe=False)
+    shutil.rmtree(top / "build")
+    for directory in ("sdk/bin", "sdk/lib"):
+        (top / directory).mkdir()
+    shutil.copyfile(ROOT / "scripts/component.mk", top / "sdk/component.mk")
+    shutil.copy2(BUILD / "bin/spam", top / "sdk/bin/spam")
+    for name, path in LIBRARY.items():
+        shutil.copyfile(path, top / "sdk/lib" / name)
+    (top / "sdk/sdk.mk").write_text(
+        f"SDK := sdk\nBUILD := $(CURDIR)/build\nLIBDIR = $(BUILD)/lib\nPYTHON := {sys.executable} -B\n")
+    (top / "sloplib/vars.mk").write_text("")
+    (top / "sloplib/rules.mk").write_text("include sloplib/library.mk\n")
+    (top / "sloplib/library.mk").write_text(
+        "$(LIBDIR)/%: $(SDK)/lib/%\n\t@mkdir -p $(@D)\n\t@cp $< $@\n")
+    (top / "Makefile").write_text("COMPONENT := sloplib\ninclude sdk/component.mk\n")
+    settings = ("RELEASE_VERSION := 0.1.0\nRELEASE_LIBRARY := libsloplibc.a\n"
+                "RELEASE_SOURCES := LICENSE $(wildcard sloplib/*.mk sloplib/include/*.h)\n")
+
+    def make(text):
+        (top / "settings.mk").write_text(text)
+        shutil.rmtree(top / "build", ignore_errors=True)
+        if USER:
+            for path in (top, *top.rglob("*")):
+                os.chown(path, 65534, 0, follow_symlinks=False)
+        result = subprocess.run(["make", "release"], cwd=top, text=True, timeout=120,
+                                env={"PATH": "/usr/bin:/bin", "HOME": str(HOME)},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, **USER)
+        files = {name for name, (_, content) in tree(top / OUT).items() if content is not None} \
+            if (top / OUT).exists() else set()
+        return result.returncode, result.stdout, files
+
+    archive = {"SHA256SUMS", "sloplib-0.1.0.tar.gz"}
+    status, output, files = make(settings)
+    check(status == 0 and files == archive and "tried" not in output
+          and "the archive gives the same libsloplibc.a" in output, f"{sorted(files)}\n{output}")
+    places = " ".join(library_files(["a.h"]))
+    status, output, files = make(f"{settings}RELEASE_PACKAGE := {places}\n")
+    check(status == 0 and "updated from 0.0.0 and rolled back" in output
+          and "the archive gives the same libsloplibc.a" in output
+          and files == archive | {"tree/package.toml", "tree/payload/include/a.h",
+                                  *(f"tree/payload/lib/{name}" for name in LIBRARY)},
+          f"{sorted(files)}\n{output}")
+    status, output, files = make(f"{settings}RELEASE_PACKAGE := {places} include/b.h=sloplib/b.h\n")
+    check(status != 0 and "sloplib/b.h: No such file" in output and not files, output)
+
+
 def tree_with_version(prepared, version):
     """A copy with another version in the manifest and a matching SHA256SUMS."""
     copy = prepared.with_name("crafted")
@@ -453,7 +684,7 @@ def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
     for test in (test_prepare, test_prepare_refusals, test_source, test_without_recipe,
-                 test_try):
+                 test_library, test_library_refusals, test_component_release, test_try):
         try:
             test()
         except AssertionError as error:

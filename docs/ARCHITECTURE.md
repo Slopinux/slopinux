@@ -767,7 +767,8 @@ both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` th
 
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
-(D-241). For a library it writes the source archive that users pin (D-254).
+(D-241). For a library it writes the source archive that users pin (D-254) and, if
+`settings.mk` lists its files, a package (D-261).
 It refuses a package that would hide a command of the system (D-243). Its first
 lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).

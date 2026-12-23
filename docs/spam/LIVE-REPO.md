@@ -78,7 +78,8 @@ spam package release/recipe --recipe --sign-key KEY --output OUT
 
 `try` compares the files with `SHA256SUMS` and makes a trial release with keys of its own;
 it never reads `KEY`. Copy the directory as a tar archive, because the mode of the programs
-is part of the package.
+is part of the package. A library's directory also has `NAME-VERSION.tar.gz`, its source, which
+an owner adds to the tag's release page on GitHub (D-254, D-261).
 
 `slophello` releases are built and signed with their package key by GitHub Actions in
 [their own repository](https://github.com/Slopinux/slophello). They reach `dev` only when
