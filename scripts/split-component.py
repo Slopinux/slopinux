@@ -3,7 +3,7 @@
 
 usage, in this repository:
   split-component.py COMPONENT OUT --sdk-url URL --sdk-sha256 SUM --workflow COMMIT
-                     [--commit COMMIT]
+                     [--library URL SUM]... [--commit COMMIT]
 
 OUT is a new directory. It becomes a Git repository with two branches:
 
@@ -13,7 +13,8 @@ OUT is a new directory. It becomes a Git repository with two branches:
   build/slopinux-sdk   one commit on top. The files in COMPONENT/repository/ move to the top,
                        those that every component's repository has come from
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
-                       --sdk-sha256, the CI calls component.yml at --workflow, and links to
+                       --sdk-sha256, NAME.lock the source of a library that the component
+                       links by --library, the CI calls component.yml at --workflow, and links to
                        documents that stay here become web addresses
 
 COMPONENT/repository/split.toml lists files and directories of this repository:
@@ -21,6 +22,9 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
   moves    what belongs to the component, and is removed here after the move
   copies   what the component needs and others here do too: it is in both repositories
   stays    what has the component's name in its path, but does not go along
+
+and, if it links any, the libraries with their own repository: libraries = ["NAME"]. Each needs
+one --library with the https address of NAME-VERSION.tar.gz, a release of it (D-254).
 
 The paths stay the same there. Every file with the component's name in its path must be in one
 of the lists. split-test.py uses the other keys.
@@ -43,6 +47,7 @@ BRANCH = "build/slopinux-sdk"
 WORKFLOW = ".github/workflows/component.yml"
 WEB = "https://github.com/Slopinux/slopinux/blob/main/"
 SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
+LIBRARY_URL = re.compile(r"https://\S+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
 # Neither the user's settings nor a calling Git may change the result.
 ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
@@ -120,7 +125,7 @@ def edit(path, change):
         path.write_text(change(text), encoding="utf-8")
 
 
-def own_files(source, commit, component, out, lock, workflow):
+def own_files(source, commit, component, out, locks, workflow):
     """Turn the files of main into those of a repository of its own, and commit them."""
     git(out, "checkout", "--quiet", "-b", BRANCH, "main")
     inside = out / component / "repository"
@@ -136,7 +141,11 @@ def own_files(source, commit, component, out, lock, workflow):
             refuse(f"{path} would replace a file of the component")
         new.parent.mkdir(parents=True, exist_ok=True)
         new.write_text(git(source, "show", f"{commit}:{path}").replace("@COMPONENT@", component))
-    (out / "sdk.lock").write_text(lock)
+    for name, lock in locks.items():
+        (out / f"{name}.lock").write_text(lock)
+    # The Makefile unpacks a library beside the component, as it does the SDK.
+    edit(out / ".gitignore", lambda text: text + "".join(
+        f"/{name}/\n" for name in locks if name != "sdk"))
     ci = out / ".github/workflows/ci.yml"
     if ci.read_text().count(f"{WORKFLOW}@COMMIT\n") != 1:
         refuse(f"ci.yml does not call {WORKFLOW}@COMMIT")
@@ -159,6 +168,7 @@ def own_files(source, commit, component, out, lock, workflow):
     name, mail, date, credit = git(
         source, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
         commit, "--", f"{component}/repository", SHARED).split("\0")
+    pinned = " and ".join(["the SDK", *sorted(locks.keys() - {"sdk"})])
     git(out, "add", "--all")
     git(out, "commit", "--quiet", "--message",
         f"{component}: build in a repository of its own\n\n"
@@ -166,7 +176,7 @@ def own_files(source, commit, component, out, lock, workflow):
         f"up to {commit}.\n"
         f"scripts/split-component.py wrote it and this commit, which moves the files of\n"
         f"{component}/repository/ to the top, adds those that every component's repository has,\n"
-        f"pins the SDK and the shared CI, and turns links to documents that stayed there into web\n"
+        f"pins {pinned} and the shared CI, and turns links to documents that stayed there into web\n"
         f"addresses.\n\n{credit}".rstrip(),
         env={f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
              for what, value in (("NAME", name), ("EMAIL", mail), ("DATE", date))})
@@ -179,6 +189,8 @@ def main():
     parser.add_argument("out", type=Path, help="a new directory")
     parser.add_argument("--sdk-url", required=True, help="of the published SDK archive")
     parser.add_argument("--sdk-sha256", required=True, help="of the same file")
+    parser.add_argument("--library", nargs=2, action="append", default=[],
+                        metavar=("URL", "SHA256"), help="of a library's published source")
     parser.add_argument("--workflow", required=True, metavar="COMMIT",
                         help=f"full ID of a commit on main of Slopinux/slopinux with {WORKFLOW}")
     parser.add_argument("--commit", default="HEAD", help="the last commit to take (HEAD)")
@@ -198,13 +210,21 @@ def main():
                "the SDK of the commit")
     if not re.fullmatch(r"[0-9a-f]{64}", args.sdk_sha256):
         refuse("--sdk-sha256 is not a SHA-256")
+    locks = {"sdk": f"{args.sdk_sha256} {args.sdk_url}\n"}
+    for address, digest in args.library:
+        library = LIBRARY_URL.fullmatch(address)
+        if not library or library[1] in locks or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            refuse(f"--library {address} {digest} is not the https address of a library's "
+                   "NAME-VERSION.tar.gz and its SHA-256, or a second one for the library")
+        locks[library[1]] = f"{digest} {address}\n"
+    if sorted(locks.keys() - {"sdk"}) != sorted(lists.get("libraries", [])):
+        refuse(f"--library is needed for exactly these: {lists.get('libraries', [])}")
     if not re.fullmatch(r"[0-9a-f]{40}", args.workflow) \
             or WORKFLOW not in files(source, args.workflow, WORKFLOW):
         refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")
 
     history(source, commit, paths, out)
-    own_files(source, commit, args.component, out, f"{args.sdk_sha256} {args.sdk_url}\n",
-              args.workflow)
+    own_files(source, commit, args.component, out, locks, args.workflow)
     count = git(out, "rev-list", "--count", "main").strip()
     print(f"split-component.py: {out} has the history of {args.component} ({count} commits) as\n"
           f"main {git(out, 'rev-parse', 'main').strip()}\n"

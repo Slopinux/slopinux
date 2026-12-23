@@ -16,17 +16,24 @@ COMPONENT := @COMPONENT@
 .PHONY: all clean
 all:
 
-# sdk.lock is one line: the SHA-256 and the URL of the archive. make fetches it if there is
-# no sdk/ and then starts again. tar -m: the times in the archive are 0.
-sdk/component.mk: sdk.lock
+# NAME.lock is one line, the SHA-256 and the URL of an archive that holds the directory NAME/:
+# sdk.lock for the SDK, any other for the source of a library. make fetches what is not there
+# and then starts again. tar -m: the times in the archive are 0.
+define FETCH
 	@set -eu; \
-	if [ -e sdk ]; then echo "sdk/ is older than sdk.lock: run make clean" >&2; exit 1; fi; \
-	read -r sum url <sdk.lock; file="build/$${url##*/}"; mkdir -p build; \
+	if [ -e $(@D) ]; then echo "$(@D)/ is older than $<: $(1)" >&2; exit 1; fi; \
+	read -r sum url <$<; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then \
 	    curl --fail --silent --show-error --location --proto '=https' --output "$$file" "$$url"; \
 	fi; \
 	echo "$$sum  $$file" | sha256sum --check --strict --quiet; \
 	tar -xzmf "$$file"
+endef
+
+sdk/component.mk: sdk.lock
+	$(call FETCH,run make clean)
+%/vars.mk %/library.mk: %.lock
+	$(call FETCH,delete it and run make again)
 
 ifneq ($(MAKECMDGOALS),clean)
 include sdk/component.mk

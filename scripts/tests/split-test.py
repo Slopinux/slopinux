@@ -9,11 +9,14 @@ when it is written again, keep every commit's author, dates, message and files, 
 own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the archive of
 `make sdk-archive`. There these must pass, with the ordinary build's programs:
 
-  - the targets that `suites` in split.toml names, and `make release`
+  - `make all`, unless split.toml says all = false, the targets that `suites` in it names, and
+    `make release`
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
     gives, built with slopcc on this host
 
 A library has no recipe: `make release` builds it from the released archive alone (D-254).
+A component that links one gets its source as such an archive, made here from the library's
+files, and curl serves that too.
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
 history with merges and renames, and what must fail: a file left out of the repository or of
@@ -45,18 +48,24 @@ ROOT, BUILD, ARCHIVE = sdk_test.ROOT, sdk_test.BUILD, sdk_test.ARCHIVE
 SCRIPT = ROOT / "scripts/split-component.py"
 split = load("split", SCRIPT)
 FULL = "slopfetch"
-URL = f"https://sdk.invalid/{ARCHIVE.name}"  # a name that no network has
+SITE = "https://sdk.invalid"  # a name that no network has
+URL = f"{SITE}/{ARCHIVE.name}"
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in
             (("NAME", "Test"), ("EMAIL", "test@example.invalid"), ("DATE", "1700000000 +0230"))}
 # spam package refuses root (D-112), and CI also runs this suite as root: make then runs as
 # this user. Group 0 lets it pass a /root that others may not enter.
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
 CURL = """#!/bin/sh
-# Stands for curl: gives the archive to exactly the command the Makefile should run.
-[ "$*" = "--fail --silent --show-error --location --proto =https --output build/{name} {url}" ] ||
-    {{ echo "curl: unexpected: $*" >&2; exit 1; }}
-cp "{served}" "build/{name}"
+# Stands for curl: gives an archive to exactly the command the Makefile should run.
+options="--fail --silent --show-error --location --proto =https --output"
+for name in {names}; do
+    [ "$*" = "$options build/$name {site}/$name" ] &&
+        exec cp "{served}/$name" "build/$name"
+done
+echo "curl: unexpected: $*" >&2
+exit 1
 """
+LIBRARIES = []  # write() sets it
 checks = 0
 
 
@@ -79,12 +88,37 @@ def snapshot(directory):
         env=IDENTITY)
 
 
+def libraries(component):
+    """The source archive that this tree would release of each library the component links."""
+    result = []
+    text = (ROOT / component / "repository/split.toml").read_text()
+    for name in split.tomllib.loads(text).get("libraries", []):
+        settings = f"{name}/repository/settings.mk"
+        rules = f"include {settings}\nall:\n\t@echo $(RELEASE_VERSION) $(sort $(RELEASE_SOURCES))\n"
+        listed = subprocess.run(
+            [os.environ["MAKE"], "--no-print-directory", "-f", "-"], cwd=ROOT, input=rules,
+            text=True, capture_output=True, check=True,
+            env=sdk_test.environment()).stdout.split()
+        out = BUILD / "test/split/libraries" / component / name
+        shutil.rmtree(out, ignore_errors=True)
+        subprocess.run([sys.executable, "-B", ROOT / "scripts/release.py", "source", name,
+                        listed[0], out, "--sources", *listed[1:]], cwd=ROOT, check=True,
+                       stdout=subprocess.DEVNULL)
+        result.append(out / f"{name}-{listed[0]}.tar.gz")
+    return result
+
+
+def digest(path):
+    return sdk_test.hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def run_script(source, component, out, *more, env=None):
     commit = git(source, "rev-parse", "HEAD").strip()
     result = subprocess.run(
         [sys.executable, "-B", SCRIPT, component, out, "--sdk-url", URL,
-         "--sdk-sha256", sdk_test.hashlib.sha256(ARCHIVE.read_bytes()).hexdigest(),
-         "--workflow", commit, *more],
+         "--sdk-sha256", digest(ARCHIVE), "--workflow", commit,
+         *(word for path in LIBRARIES for word in ("--library", f"{SITE}/{path.name}",
+                                                   digest(path))), *more],
         cwd=source, env={**os.environ, **(env or {})}, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT)
     return result.returncode, result.stdout
@@ -92,6 +126,8 @@ def run_script(source, component, out, *more, env=None):
 
 def write(work, component):
     """The component's repository in work/repository, written from a snapshot in work/source."""
+    global LIBRARIES
+    LIBRARIES = libraries(component)
     snapshot(work / "source")
     status, output = run_script(work / "source", component, work / "repository")
     if status != 0:
@@ -200,6 +236,9 @@ def test_written(work, component, lists):
     check(git(out, "rev-parse", f"{split.BRANCH}^") == git(out, "rev-parse", "main"),
           f"{split.BRANCH} is not one commit on top of main")
 
+    for name in ("sdk", *lists.get("libraries", [])):
+        git(out, "check-ignore", f"{name}/file")  # fails if git would commit it
+
     # On top: every file is still there, with the shared ones, and only documents differ.
     old, new = split.files(out, "main"), split.files(out, split.BRANCH)
     moved = {name.removeprefix(f"{component}/repository/"): entry for name, entry in old.items()}
@@ -207,7 +246,8 @@ def test_written(work, component, lists):
     shared = {name.removeprefix(f"{split.SHARED}/") for name in split.files(source, "HEAD",
                                                                            split.SHARED)}
     check(len(shared) >= 6 and not shared & moved.keys()
-          and moved.keys() | shared | {"sdk.lock"} == new.keys(),
+          and moved.keys() | shared | {"sdk.lock"}
+          | {f"{name}.lock" for name in lists.get("libraries", [])} == new.keys(),
           f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
     check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
@@ -236,6 +276,11 @@ def test_refusals(work, lists):
     refused("the SDK of the commit", "--sdk-url", URL.replace("https", "http"))
     refused("is not a SHA-256", "--sdk-sha256", "0" * 63)
     refused("the full ID of a commit with", "--workflow", "main")
+    library = f"{SITE}/sloptls-0.1.0.tar.gz"
+    refused("is not the https address", "--library", library.replace("https", "http"), "0" * 64)
+    refused("is not the https address", "--library", library, "0" * 63)
+    refused("or a second one", "--library", library, "0" * 64, "--library", library, "0" * 64)
+    refused("needed for exactly these: []", "--library", library, "0" * 64)
     refused("git ls-tree failed", "--workflow", "0" * 40)
     refused("git rev-parse failed", "--commit", "nothing")
     refused("scripts/repository/split.toml is not in the commit", component="scripts")
@@ -271,10 +316,13 @@ def serve(work):
     """Put a curl into the PATH that serves work/served, and let make's user write to work."""
     curl = work / "bin/curl"
     curl.parent.mkdir()
-    curl.write_text(CURL.format(name=ARCHIVE.name, url=URL, served=work / "served"))
+    curl.write_text(CURL.format(names=" ".join(path.name for path in (ARCHIVE, *LIBRARIES)),
+                                site=SITE, served=work / "served"))
     curl.chmod(0o755)
     os.environ["PATH"] = f"{curl.parent}:{os.environ['PATH']}"
-    shutil.copyfile(ARCHIVE, work / "served")
+    (work / "served").mkdir()
+    for path in (ARCHIVE, *LIBRARIES):
+        shutil.copy(path, work / "served")
     if USER:
         for path in (work, *work.rglob("*")):
             os.chown(path, 65534, 0, follow_symlinks=False)
@@ -290,7 +338,8 @@ def ordinary(directory, programs):
 def test_use(work, component, lists):
     """What a developer and the CI do in the repository, as far as it is quick."""
     out = work / "repository"
-    status, output = make(out, "-j2", "-Otarget", "all", *lists["suites"])
+    status, output = make(out, "-j2", "-Otarget", *(["all"] if lists.get("all", True) else []),
+                          *lists["suites"])
     check(status == 0, output)
     results = sdk_test.COMPONENTS[component][1]
     for name in results:
@@ -307,7 +356,10 @@ def test_use(work, component, lists):
     payload = out / "build/release/tree/payload"
     programs = [path.name for path in payload.glob("bin/*")]
     check(ordinary(payload / "bin", programs), f"the release has other programs: {programs}")
-    test_recipe(work, programs, lists["recipe-suite"])
+    if (out / "recipe/build.sh.in").exists():
+        test_recipe(work, programs, lists["recipe-suite"])
+    else:
+        check("which has no recipe" in output and "without a recipe" in output, output)
 
 
 def test_recipe(work, programs, suite):
@@ -355,18 +407,37 @@ def test_recipe(work, programs, suite):
 def test_full(work):
     """All of `make check`, and what must fail."""
     out = work / "repository"
-    (work / "served").write_bytes(ARCHIVE.read_bytes() + b"\n")
+    (work / "served" / ARCHIVE.name).write_bytes(ARCHIVE.read_bytes() + b"\n")
     status, output = make(out, "check")
     check(status != 0 and "FAILED" in output and not (out / "sdk").exists(),
           f"a changed archive was used: {output}")
     (out / "build" / ARCHIVE.name).unlink()
-    (work / "served").write_bytes(ARCHIVE.read_bytes())
+    (work / "served" / ARCHIVE.name).write_bytes(ARCHIVE.read_bytes())
 
     status, output = make(out, "-j2", "-Otarget", "check")
     check(status == 0, output)
     for line in (r"slopfetch: audited", r"slopfetch-test: (\d+) of \1 checks passed",
                  r"analyze: PASS \(2 C source.*", r"repro-check: PASS \(slopfetch\)"):
         check(re.search(f"^{line}$", output, re.M), f"make check does not say '{line}':\n{output}")
+
+
+def test_library(work):
+    """A changed archive of a library is refused, and so is a source older than its lock."""
+    out = work / "repository"
+    for path in LIBRARIES:
+        name = path.name.split("-")[0]
+        os.utime(out / f"{name}.lock")
+        status, output = make(out, f"{name}/vars.mk")
+        check(status != 0 and "delete it and run make again" in output,
+              f"an old {name} was used: {output}")
+        shutil.rmtree(out / name)
+        (out / "build" / path.name).write_bytes(path.read_bytes() + b"\n")
+        status, output = make(out, f"{name}/vars.mk")
+        check(status != 0 and "FAILED" in output and not (out / name).exists(),
+              f"a changed {name} was used: {output}")
+        (out / "build" / path.name).unlink()
+        status, output = make(out, f"{name}/vars.mk")
+        check(status == 0 and (out / name / "library.mk").exists(), output)
 
 
 def test_missed(work):
@@ -394,6 +465,10 @@ def main():
         raise SystemExit(f"usage: split-test.py {' | '.join(components())}")
     component = sys.argv[1]
     work = BUILD / "test" / "split" / component
+    for top, directories, _ in os.walk(work):  # spam's suites leave some that cannot be read
+        for name in directories:
+            if not os.path.islink(os.path.join(top, name)):
+                os.chmod(os.path.join(top, name), 0o700)
     shutil.rmtree(work, ignore_errors=True)
     os.umask(0o022)
     work.mkdir(parents=True)
@@ -407,6 +482,7 @@ def main():
     if component == FULL:
         test_full(work)
     test_use(work, component, lists)
+    test_library(work)
     if component == FULL:
         test_missed(work)
     print(f"split-test: {component}: PASS ({checks} checks)")

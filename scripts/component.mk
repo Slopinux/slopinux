@@ -16,6 +16,10 @@
 #                     library.mk
 #
 # and adds the boot tests and what else the component needs only there.
+#
+# A component that links a library with its own repository has a NAME.lock, which pins the
+# source of the library NAME as sdk.lock pins the SDK (D-254). The Makefile unpacks it to NAME/,
+# and the library's variables and rule are read before the component's rules.
 
 .PHONY: all check run-tests release analyze clippy repro-check ubsan-check
 
@@ -23,9 +27,10 @@ ALL_TARGETS    :=
 CHECK_TARGETS  :=
 QEMU_SUITES    :=
 UBSAN_PROGRAMS :=
+LIBRARIES      := $(filter-out sdk,$(basename $(wildcard *.lock)))
 include sdk/sdk.mk
-include $(COMPONENT)/vars.mk
-include $(COMPONENT)/rules.mk
+include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
+include $(LIBRARIES:%=%/library.mk) $(COMPONENT)/rules.mk
 include settings.mk
 
 all: $(ALL_TARGETS)
