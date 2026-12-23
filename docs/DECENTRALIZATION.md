@@ -80,10 +80,51 @@ hold programs only; recipes that build them inside Slopinux are not part of this
 
 Item 1 is done: the CI job `make run-tests-media` boots the disk, the installer and Live
 (D-244). Item 2 is done: `prepare_tree` in `scripts/stage10.py` writes the root tree of the
-Stage 6 image, of the disk, which the installer carries, and of Live (D-247).
+Stage 6 image, of the disk, which the installer carries, and of Live (D-247). The build of
+item 3 exists and is tested with keys made by the test (D-250). The first real lock needs
+published packages; the next section has the steps.
 
 Done when: every program in a released image comes from a verified package, all four images
 pass their QEMU suites, and a missing package stops the build.
+
+### The first released images
+
+No base package is published yet, so there is no lock in this repository. Until then every
+image is a development image, built from this tree. Only an owner signs, publishes and merges:
+
+1. **Owner:** decide who signs for `core`, and which repository the images use. All base
+   packages must be in that one repository, `slopfetch` too, which is planned for `dev`.
+2. **Owner:** sign and publish the packages that `make packages` writes
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). First raise `VERSION` in
+   `slopfetch/main.c` as described there.
+3. **Owner or agent:** on the system that will build the images, best the container and
+   package snapshot of CI, write the locks. `HEX` is the fingerprint a client gives to
+   `spam repo add`, and `FILE` the CA file for `https`.
+
+   ```sh
+   make image-locks SPAM_REPO=https://spam.piwo.ovh/core SPAM_REPO_NAME=core \
+       SPAM_ROOT_SHA256=HEX SPAM_CA=FILE
+   git diff packages/
+   ```
+
+4. **Owner:** compare the versions and sums of the three files with what was published, and
+   merge them in a pull request of their own.
+5. **Owner or agent:** build the images from the locks, on the merged commit and the same
+   system. They are written to `build/locked/`. Any difference stops the build and is named.
+
+   ```sh
+   make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE
+   ```
+
+6. **Agent:** boot exactly these files with the suites of the media:
+
+   ```sh
+   python3 scripts/tests/stage10-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
+   python3 scripts/tests/live-iso-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
+   ```
+
+For an update, publish the new packages and repeat steps 3 to 6. A new kernel, loader or tool
+needs steps 3 to 6 too.
 
 ## Phase 3 — tools for separate projects, and pilots
 

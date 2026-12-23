@@ -291,6 +291,16 @@ the file of the component it tests.
   leave the previous image untouched. A valid package with
   another program must reach the image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
+- `make locked-image-test` (part of `check`) — publishes all packages with keys made for the
+  run, writes a lock of the Stage 6 image and builds the image from it, which must equal the
+  normal one (D-250). A newer package must change nothing until the lock is written again,
+  and then exactly one line of it. A missing package, another version or SHA-256, an
+  additional package or module, a changed or missing archive, another repository, kernel,
+  loader, module, tool version or `mke2fs.conf`, a package that brings an additional one, and
+  a lock changed by hand must each stop the build, with a message that names this input and
+  no other, and leave the previous image alone. The disk, the installer and Live are only
+  refused here, with stand-ins for the kernel, loader, modules and media tools;
+  `run-test-locked-media` builds them ([stage10](stage10/TESTING.md)). About 20 s.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
   test programs), and no set-user-ID program may belong to a package (D-243). Packages with
@@ -777,13 +787,13 @@ A manual TCG run keeps
 | `make check-rest` | `make -j all`, then `make check-rest`: every suite of `make check` that the next job does not run | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-rest-reports` |
 | `make check-slopcc-opt` | `make -j all`, then `make check-slopcc-opt`: the slopcc suites that run without and with `-O1` | ordinary user `slop` (with `slopextra`) | `check-slopcc-opt-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
-| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10` and `run-test-live` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
+| `make run-tests-media` | `make -j iso live-iso`, then `make run-tests-media` with `QEMU_ACCEL=kvm`: `run-test-stage10`, `run-test-live` and `run-test-locked-media` side by side ([stage10](stage10/TESTING.md)). Only this job installs the media tools and checks out SlopBoot (D-244) | ordinary user `slop` (with `slopextra`) | `run-tests-media-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
 | `make check-rest (root)`, `make check-slopcc-opt (root)` | the same two halves of `make check` | root, Docker's default capabilities | `check-rest-root-reports`, `check-slopcc-opt-root-reports` |
 
 The two halves together are `make check` (D-236): `make check-parts-test` fails if a suite
 is in neither or in both, or if a half has no job for one of the users. It also fails if
-`make run-tests-media` leaves out one of its two suites, has no job, or may run without KVM.
+`make run-tests-media` leaves out one of its three suites, has no job, or may run without KVM.
 A pull request that changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`,
 at the top of the repository or a component's `README.md`) skips all nine jobs. The attribution job decides
 this and also runs `scripts/check-decisions.py`, the only check that reads documentation.

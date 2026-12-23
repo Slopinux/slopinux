@@ -268,8 +268,58 @@ one and mark the old one `Superseded by D-NNN`.
 | D-247 | One function prepares the root tree of every image (amends D-237) | project (this file) |
 | D-248 | The SDK also has what components' tests link and sloplibc's source | project (this file) |
 | D-249 | One way to write and test every component's repository (amends D-246) | project (this file) |
+| D-250 | A released image is built from the inputs its lock file names | project (this file) |
 
 ---
+
+## D-250 — A released image is built from the inputs its lock file names
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 2 item 3); the details are proposed for
+  review.
+- **Problem:** an image must say exactly what it is made of, and a build must not take
+  whatever is newest or happens to be in `build/bin`.
+- **Choice:**
+  1. The profile of an image is what D-247 made: `STAGE6`, `DISK` and `LIVE` in
+     `scripts/stage10.py`. Its packages follow from its programs and `packages/base.toml`, so
+     there is no second list. `scripts/locked_image.py` adds only the tools of each image.
+  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
+     `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
+     of its root metadata, the kernel, each kernel module and their load order, the loader,
+     and the versions of the tools that write the image: `mke2fs` and its configuration file,
+     `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A loader and a module have no version
+     of their own; their SHA-256 is enough.
+  3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
+     versions into an empty SPAM state, compares everything with the lock and only then
+     builds, with the same functions as every other image. Whatever is missing, different or
+     additional is listed and stops the build. The previous image stays.
+  4. It works in a directory of its own that has no `bin`, so it cannot fall back to
+     `build/bin`.
+  5. A newer version in the repository does not stop the build and changes nothing: the
+     locked version is still taken. Otherwise every release of a package would make the
+     existing locks useless.
+  6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
+     lock that is not exactly as this command writes it is refused.
+  7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
+     installer and Live together. The installer builds its disk again from its own lock.
+  8. Images for development and CI are built from this tree as before. Every program is
+     static, so a change in sloplibc changes all packages, and no lock could follow that.
+- **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
+  `lock.json` (D-135) has the packages only, and all in one line. Stopping when a newer
+  version exists would find forgotten updates, but `make image-locks` and `git diff` show
+  them too.
+- **Limits:**
+  - There is no lock in the repository yet, because no base package is published. The tests
+    use a repository and keys of their own.
+  - The Stage 6 image contains test programs and public passwords and is never released. Its
+    lock is made in a test only, and names no kernel because the image contains none.
+  - Tools are compared by version, not by content, and only those that write the image. Other
+    settings of the host, for example `/etc/mtools.conf`, are not compared. So the lock and the
+    images belong on the same system, best with the package snapshot of CI.
+  - The configuration in the images comes from the checked out commit, not from a package.
+  - The `spam` that installs the packages is the one built from this tree.
+  - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
+  - A base package that needs another package outside the image is refused.
 
 ## D-249 — One way to write and test every component's repository (amends D-246)
 
