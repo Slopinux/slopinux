@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Boot-test components in QEMU from their own directory and the SDK (D-240).
 
-BUILD/test/sdk-boot/ gets repositories as sdk-test.py makes them: a component's directory, the
-unpacked archive and a Makefile. slopfetch must pass its boot test in the SDK's test image and
-slophello must boot as PID 1. The other boots must fail, each for its own reason: a script
+`make run-tests` must pass in slopfetch's future repository, which split-test.py writes (D-246):
+it boots slopfetch in the SDK's test image. The other repositories in BUILD/test/sdk-boot/ are as
+sdk-test.py makes them: a component's directory, the unpacked archive and a Makefile. slophello
+must boot as PID 1. The other boots must fail, each for its own reason: a script
 that prints the success line in several ways and exits 1, one that is killed, one that hangs, a
 test image without a script, and a PID 1 that prints the expected text in a longer line.
 
@@ -19,9 +20,11 @@ import subprocess
 import sys
 import time
 
-spec = importlib.util.spec_from_file_location("sdk_test", Path(__file__).with_name("sdk-test.py"))
-sdk_test = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sdk_test)
+spec = importlib.util.spec_from_file_location("split_test",
+                                              Path(__file__).with_name("split-test.py"))
+split_test = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(split_test)
+sdk_test = split_test.sdk_test
 
 WORK = sdk_test.BUILD / "test" / "sdk-boot"
 PASS = "[result] boot-test: PASS"
@@ -35,8 +38,8 @@ exit 1
     "killed": "kill -9 $$\n",
     "hangs": "echo hanging\nsleep 1000\n",
 }
-SLOPFETCH = "$(eval $(call BOOT_TEST,slopfetch,tests/slopfetch/boot.sl,slopfetch))\n" + "".join(
-    f"$(eval $(call BOOT_TEST,{name},{name}.sl,slopfetch))\n" for name in (*SCRIPTS, "absent")) + """
+SLOPFETCH = "".join(f"$(eval $(call BOOT_TEST,{name},{name}.sl,slopfetch))\n"
+                    for name in (*SCRIPTS, "absent")) + """
 define BASE_ONLY
 boot-test-base-only: $(BUILD)/.audit-slopfetch
 	@mkdir -p $(BUILD)/boot
@@ -45,16 +48,20 @@ endef
 $(eval $(BASE_ONLY))
 """
 SLOPHELLO = "$(eval $(call BOOT_INIT,slophello,%s))\n"
-# Repository, test, more arguments for make, whether it passes, a whole line of the serial log
+# Repository, target, more arguments for make, whether it passes, a whole line of the serial log
 # and a part of what make prints.
 BOOTS = [
-    ("slopfetch", "hangs", ["TIMEOUT=30"], False, "[test] hanging", "did not exit within 30s"),
-    ("slopfetch", "slopfetch", [], True, PASS, "boot-test-slopfetch: PASS"),
-    ("slopfetch", "imitates", [], False, "[result] boot-test: FAIL (exit status 1)", "FAIL"),
-    ("slopfetch", "killed", [], False, "[result] boot-test: FAIL (killed by signal 9)", "FAIL"),
-    ("slopfetch", "base-only", [], False, "[test] slopsh: /test: No such file or directory", "FAIL"),
-    ("slophello", "slophello", [], True, "Slopinux slophello: boot ok", "PASS"),
-    ("slophello-part", "slophello", [], False, "Slopinux slophello: boot ok", "FAIL"),
+    ("slopfetch", "boot-test-hangs", ["TIMEOUT=30"], False,
+     "[test] hanging", "did not exit within 30s"),
+    ("split/slopfetch", "run-tests", [], True, PASS, "boot-test-slopfetch: PASS"),
+    ("slopfetch", "boot-test-imitates", [], False,
+     "[result] boot-test: FAIL (exit status 1)", "FAIL"),
+    ("slopfetch", "boot-test-killed", [], False,
+     "[result] boot-test: FAIL (killed by signal 9)", "FAIL"),
+    ("slopfetch", "boot-test-base-only", [], False,
+     "[test] slopsh: /test: No such file or directory", "FAIL"),
+    ("slophello", "boot-test-slophello", [], True, "Slopinux slophello: boot ok", "PASS"),
+    ("slophello-part", "boot-test-slophello", [], False, "Slopinux slophello: boot ok", "FAIL"),
 ]
 
 
@@ -65,10 +72,10 @@ def make(repository, *args):
     return sdk_test.make(WORK / repository, "RUSTC=/no/rustc", *settings, *args)
 
 
-def boot(repository, test, args, passes, line, message):
+def boot(repository, target, args, passes, line, message):
     """(name, the problems found, the qemu-timing line)"""
-    status, output = make(repository, f"boot-test-{test}", *args)
-    name = f"{repository}: boot-test-{test}"
+    status, output = make(repository, target, *args)
+    name = f"{repository}: {target}"
     timing = "".join(re.findall(r"^qemu-timing: .*$", output, re.M))
     found = re.search(r"(log|report): (\S+)$", output, re.M)
     log = found and Path(found[2])
@@ -90,7 +97,9 @@ def boot(repository, test, args, passes, line, message):
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     sdk_test.repository(WORK / "slopfetch", ["slopfetch"], SLOPFETCH)
-    shutil.copytree(sdk_test.ROOT / "tests/slopfetch", WORK / "slopfetch/tests/slopfetch")
+    split = split_test.write(WORK / "split")
+    (split / "build").mkdir()
+    shutil.copy(sdk_test.ARCHIVE, split / "build")  # so that make need not download it
     for name, text in SCRIPTS.items():
         (WORK / "slopfetch" / f"{name}.sl").write_text(text)
     sdk_test.repository(WORK / "slophello", ["slophello"],
