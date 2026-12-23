@@ -190,6 +190,10 @@ esac
 if [ -n "${FAKE_QEMU_ARGS:-}" ]; then
     printf '%s\n' "$@" >"$FAKE_QEMU_ARGS"
 fi
+# With -nographic a BIOS writes to the serial console, and its last line may stay open.
+case " $* " in
+    *" -nographic "*) [ -z "${FAKE_QEMU_BIOS:-}" ] || printf 'Booting from ROM..\033c\033[2J' ;;
+esac
 cat "$FAKE_QEMU_LOG"
 exit 0
 FAKEQEMU
@@ -246,6 +250,16 @@ run_fake_qemu() {
 
 run_fake_qemu fail "$fake_fail" 1
 run_fake_qemu pass "$fake_pass" 0
+
+# The banner may be the first line of all, when the kernel prints nothing before it.
+fake_first=$TMP/fake-first.log
+{
+    echo "[selftest] slopinit-selftest: PASS"
+    echo "reboot: Power down"
+} >"$fake_first"
+export FAKE_QEMU_BIOS=1
+run_fake_qemu first-line "$fake_first" 0
+unset FAKE_QEMU_BIOS
 
 # An unexpected log line fails even when the banner and poweroff are present.
 fake_unexpected=$TMP/fake-unexpected.log

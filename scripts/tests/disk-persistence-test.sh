@@ -93,7 +93,7 @@ else
             -accel "$accel" \
             -kernel "$KERNEL" \
             -drive "file=$IMAGE,format=raw,if=virtio,cache=writethrough" \
-            -nographic \
+            -display none -monitor none -serial stdio \
             -no-reboot \
             -m 256 \
             -append "root=/dev/vda rw rootfstype=ext4 rootwait init=/init console=ttyS0 panic=1" \

@@ -93,7 +93,8 @@ interface for text; it never writes the legacy VGA text buffer at `0xB8000` (D-1
   network) with `console=tty0` for the kernel log and requires a QEMU GTK/SDL window
   (`QEMU_DISPLAY=none` is accepted only for its headless test);
   `make run-vga-login` boots the login image with one getty on `ttyS0` and one on
-  `tty1`. The serial suites keep `-nographic` and are unaffected. The plain
+  `tty1`. The test mode of `run-qemu.sh` starts QEMU without a display and without
+  `-nographic`, so the BIOS does not write to the serial console. The plain
   `run`/`run-login`/`run-slophello` recipes clear inherited `QEMU_DISPLAY`,
   `QEMU_QMP` and `APPEND_EXTRA` so a developer's shell cannot change them.
 - `make run-test-vga` uses `-display none` and a QMP socket. It logs in as root on the

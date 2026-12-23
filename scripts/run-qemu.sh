@@ -207,12 +207,14 @@ elif ! accel_line=$("$tools/qemu-accel.sh" 2>"$log"); then
 else
     accel=${accel_line%% *}
     started=$(date +%s)
+    # Not -nographic: with it the BIOS writes to the serial console too, and a program's first
+    # line may follow on the BIOS's last one when the kernel prints nothing before it.
     # shellcheck disable=SC2086
     timeout "$TIMEOUT" qemu-system-x86_64 \
         -accel "$accel" \
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
-        -nographic \
+        -display none -monitor none -serial stdio \
         $smp_args \
         -no-reboot \
         -m "$QEMU_MEM" \
