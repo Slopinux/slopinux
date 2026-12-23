@@ -1,6 +1,8 @@
 /* Linked only into the audited host test shell via ld --wrap. */
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 int __real_close(int fd);
@@ -47,4 +49,34 @@ pid_t __wrap_fork(void)
         return -1;
     }
     return __real_fork();
+}
+
+int __real_flock(int fd, int operation);
+
+/* "EINTR": the first two calls are interrupted; anything else: every call fails. */
+int __wrap_flock(int fd, int operation)
+{
+    static int interrupted;
+    const char *fault = getenv("SLOPSH_TEST_FLOCK_ERROR");
+    if (fault != NULL && strcmp(fault, "EINTR") != 0) {
+        errno = EIO;
+        return -1;
+    }
+    if (fault != NULL && interrupted < 2) {
+        interrupted++;
+        errno = EINTR;
+        return -1;
+    }
+    return __real_flock(fd, operation);
+}
+
+int __real_ioctl(int fd, unsigned long request, void *arg);
+
+int __wrap_ioctl(int fd, unsigned long request, void *arg)
+{
+    if (request == TIOCGWINSZ && getenv("SLOPSH_TEST_WINSIZE_ERROR") != NULL) {
+        errno = ENOTTY;
+        return -1;
+    }
+    return __real_ioctl(fd, request, arg);
 }

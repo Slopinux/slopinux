@@ -165,6 +165,24 @@ class SlopshTests(unittest.TestCase):
         terminal.read_until(b"slopsh$ ")
         return terminal
 
+    def test_sources_need_only_public_headers(self):
+        # slopsh must build against an installed sloplibc (docs/DECENTRALIZATION.md):
+        # its own headers and sloplibc/include, not sloplibc's internal ones.
+        sources = sorted((ROOT / "slopsh").glob("*.[ch]"))
+        self.assertGreater(len(sources), 30)
+        private = []
+        for source in sources:
+            for line in source.read_text().splitlines():
+                if not re.match(r"\s*#\s*include\b", line):
+                    continue
+                name = re.match(r'\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)', line)
+                own, public = name.groups() if name else (None, None)
+                if not (own and (ROOT / "slopsh" / own).is_file() and "/" not in own or
+                        public and ".." not in public and
+                        (ROOT / "sloplibc" / "include" / public).is_file()):
+                    private.append(f"{source.name}: {line.strip()}")
+        self.assertEqual(private, [])
+
     def test_editor_inline_and_multiline(self):
         session = self.editor_terminal()
         # Delete in the middle, insert, append, move to the beginning and restore.
@@ -244,6 +262,22 @@ class SlopshTests(unittest.TestCase):
         self.assertEqual(len(entries), 101)
         self.assertEqual(entries[0], b"printf '%s' item002")
         self.assertCountEqual(entries[-3:], [b"printf '%s' first", b"printf '%s' second", b""])
+
+    def test_editor_history_lock_is_retried_only_when_interrupted(self):
+        history = self.work / ".slopsh_history"
+        for fault, saved in (("EIO", False), ("EINTR", True)):
+            with self.subTest(fault=fault):
+                session = self.editor_terminal(shell=FAULT_SHELL, HOME=str(self.work),
+                                               SLOPSH_TEST_FLOCK_ERROR=fault)
+                self.assertIn(b"\r\n<ok>\r\n", session.run(b"printf '<%s>\\n' ok"))
+                self.assertEqual(history.exists(), saved)
+        self.assertEqual(history.read_bytes(), b"printf '<%s>\\n' ok\0")
+
+    def test_editor_unknown_terminal_size_means_80_columns(self):
+        # One column would select the plain reader, which writes no escape sequences.
+        session = self.editor_terminal(columns=1, shell=FAULT_SHELL,
+                                       SLOPSH_TEST_WINSIZE_ERROR="1")
+        self.assertIn(b"\x1b[", session.run(b"printf ok"))
 
     def test_editor_restores_modes_for_trap_read_and_exit(self):
         session = self.editor_terminal()
@@ -1614,6 +1648,17 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                 self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
         self.command("cat <<EOF\nbody\nEOF more", status=2, output=b"",
                      diagnostic=b"unterminated here-document")
+
+    def test_here_document_without_a_free_descriptor(self):
+        def limit_descriptors():       # only the three standard streams
+            resource.setrlimit(resource.RLIMIT_NOFILE, (3, 3))
+
+        result = subprocess.run([SHELL, "-c", "slopbox cat <<EOF\nbody\nEOF\nprintf '%s' $?"],
+                                cwd=self.work, env=self.env, input=b"", capture_output=True,
+                                preexec_fn=limit_descriptors, timeout=RUN_LIMIT)
+        self.assertEqual((result.returncode, result.stdout), (0, b"1"))
+        self.assertEqual(result.stderr, b"slopsh: redirect fd 0 (here-document): "
+                                        b"Too many open files\n")
 
     def test_nesting_limits_with_a_small_stack(self):
         def small_stack():

@@ -13,7 +13,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   highlighting, explicit history-suggestion acceptance and editor configuration
   (including byte-identical script output and status with and without it, D-042).
   A separately audited host shell uses linker wrappers to inject script-close,
-  backup-close and stderr-restoration failures. It is not in the boot image.
+  backup-close, stderr-restoration, `setsid`, `fork`, history-lock and window-size
+  failures. It is not in the boot image. One test requires that slopsh's sources include
+  only slopsh's own headers and those in `sloplibc/include`.
 - `make slopsh-ubsan` — build and audit slopsh and its fault-injection variant
   with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
