@@ -1,4 +1,4 @@
-# The good build of the slopcc build check's test (tests/slopcc/slopcc_build_check_test.py,
+# The good build of the slopcc build check's test (tests/slopcc-build/slopcc_build_check_test.py,
 # Stage 8 #14i, D-145): a.c and b.c compiled by `slopcc -S` and assembled by slopas,
 # s.S preprocessed by `slopcc -E -P` and assembled by slopas, a.o and s.o archived by
 # sloparc, b.o linked against the archive by slopld, written in the fixed forms of
@@ -17,7 +17,7 @@
 # subdirectory of the objects), BC_OPT (the -S form's optimisation option), EXTRA_CPPFLAGS, AFTER_CC (a recipe line between slopcc
 # and slopas for a.o), AFTER_AS (a recipe line after slopas for a.o), LINK_EXTRA (more
 # link inputs).
-BC          := tests/slopcc/buildcheck
+BC          := tests/slopcc-build/buildcheck
 BC_CPPFLAGS := -I$(BC) -DBC_VALUE=3 $(EXTRA_CPPFLAGS)
 BC_OBJ      := $(D)/obj/$(SUB)
 

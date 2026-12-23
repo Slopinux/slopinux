@@ -1,4 +1,4 @@
-/* A source of the comparison's negative test (tests/slopcc/libc_compare_test.py). GCC
+/* A source of the comparison's negative test (tests/slopcc-build/libc_compare_test.py). GCC
  * compiles it as it is; slopcc compiles it with one MUT_ macro defined per case, which
  * makes one difference the comparison must report. No program links this object. */
 #ifdef MUT_DATA

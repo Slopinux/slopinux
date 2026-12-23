@@ -1,4 +1,4 @@
-# The cases of the slopcc build check's test (tests/slopcc/slopcc_build_check_test.py,
+# The cases of the slopcc build check's test (tests/slopcc-build/slopcc_build_check_test.py,
 # Stage 8 #14i, D-145). CASE selects one. Each case is the good build of common.mk plus
 # an attempt to get code from a tool other than slopcc, slopas, sloparc and slopld into
 # the build (or into its directory) unnoticed; the check must fail every one of them.
@@ -48,10 +48,10 @@ endif
 
 # A command substitution inside an otherwise well-formed option word: the shell runs it.
 ifeq ($(CASE),expansion-in-option)
-EXTRA_CPPFLAGS := -DX=$$(/usr/bin/gcc$${IFS}-S$${IFS}tests/slopcc/buildcheck/c.c$${IFS}-o$${IFS}$(D)/evil-x.s)
+EXTRA_CPPFLAGS := -DX=$$(/usr/bin/gcc$${IFS}-S$${IFS}tests/slopcc-build/buildcheck/c.c$${IFS}-o$${IFS}$(D)/evil-x.s)
 endif
 
-include tests/slopcc/buildcheck/common.mk
+include tests/slopcc-build/buildcheck/common.mk
 
 .PHONY: buildcheck evil
 
@@ -516,7 +516,7 @@ evil: $(BC_OBJ)r.o
 endif
 ifeq ($(CASE),read-outside-changed)
 bc-change-out:
-	@echo '#define BC_OUT_CHANGED 1' >>tests/slopcc/bcout/out.h $(HIDE)
+	@echo '#define BC_OUT_CHANGED 1' >>tests/slopcc-build/bcout/out.h $(HIDE)
 $(BC_OBJ)r.o: bc-change-out
 evil: $(BC_OBJ)r.o
 endif
