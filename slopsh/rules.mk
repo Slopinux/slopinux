@@ -18,9 +18,9 @@ $(SLOPSH): $(SLOPSH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(SLOPSH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
-$(SLOPSH_AUDIT): $(SLOPSH) scripts/elf-audit.py
+$(SLOPSH_AUDIT): $(SLOPSH) $(ELF_AUDIT)
 	@$(BUILD_STEP) $(LOGS)/audit-slopsh.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPSH).map $(SLOPSH)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPSH).map $(SLOPSH)
 	@touch $@
 	@echo "slopsh: audited"
 
@@ -35,9 +35,9 @@ $(SLOPSH_FAULT_TEST): $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPLIBC_START) $(SLO
 	@$(BUILD_STEP) $(LOGS)/link-slopsh-fault-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map $(SLOPSH_FAULT_WRAPS:%=-Wl,--wrap=%) -o $@ $^
 
-$(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
+$(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) $(ELF_AUDIT)
 	@$(BUILD_STEP) $(LOGS)/audit-slopsh-fault-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPSH_FAULT_TEST).map $(SLOPSH_FAULT_TEST)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPSH_FAULT_TEST).map $(SLOPSH_FAULT_TEST)
 	@touch $@
 
 $(OBJ)/ubsan/slopsh/%.o: slopsh/%.c
@@ -62,8 +62,8 @@ $(SLOPSH_UBSAN) $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_OBJS) $(SLOPLIBC_UBSAN_STA
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map $(wrap_flags) -o $@ \
 	    $(SLOPSH_UBSAN_OBJS) $(fault_obj) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 
-$(SLOPSH_UBSAN_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
-	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
+$(SLOPSH_UBSAN_AUDITS): $(BUILD)/.audit-%: $(BIN)/% $(ELF_AUDIT)
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) $(ELF_AUDIT) --map $<.map $<
 	@touch $@
 	@echo "$*: audited"
 

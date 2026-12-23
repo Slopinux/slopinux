@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     root = Path(tmp)
     loader = root / "slopboot"
     shutil.copy("Makefile", root)
+    (root / "scripts").mkdir()
+    shutil.copy("scripts/toolchain.mk", root / "scripts")
     for path in [*Path().glob("*/vars.mk"), *Path().glob("*/rules.mk")]:
         (root / path.parent).mkdir(exist_ok=True)
         shutil.copy(path, root / path)

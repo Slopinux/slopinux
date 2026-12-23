@@ -77,6 +77,10 @@ pass their QEMU suites, and a missing package stops the build.
 image, all pinned), shared CI and one release generator, tried on `slophello`. Trial
 releases use throwaway keys. Add no signing key to GitHub.
 
+`make sdk` writes the SDK without the test image, and `make sdk-test` builds components
+from it (D-238). Still open: the test image, pinned versions, shared CI and the release
+generator.
+
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so
 the test channel needs the `slopcc` packages first. Make two releases and test install,
@@ -113,6 +117,35 @@ run against the pinned packages.
 
 Done when: every component named here is built and released from its own repository, and
 all four images pass their QEMU suites from pinned packages.
+
+## What still ties the components to this repository
+
+`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopcc`, `sloptls`
+and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it, and gets
+the bytes of the ordinary build. In brackets: what removes the tie.
+
+All of them:
+
+- **Build rules:** the SDK has no `all`, `check`, `clippy` or `analyze` (a short Makefile in
+  each repository, and shared CI). `rules.mk` finds the sources below `<component>/` (keep
+  that directory in the new repository).
+- **Tests:** they are in `tests/<component>/` and `scripts/tests/`, the documents in
+  `docs/<component>/` (move them too). UBSan builds link UBSan archives of `sloplibc`,
+  for `sloptls` and `spam` also of `slopcrypto` (add these to the SDK; not needed for
+  `slophello` and `slopfetch`). QEMU suites use `run-qemu.sh`, `mkcpio.py` and the image
+  scripts here (3A's test image). The images here take programs from `build/bin` (phase 2).
+  `slopcc`'s suites compile the sources of the C components (3C).
+
+| Component | Production code | Build rules | Tests |
+|---|---|---|---|
+| `slophello` | none | its rules also make the Stage 1 image (leave that here) | boots that image (test image) |
+| `slopfetch` | none | none | none of its own |
+| `slopbox` | none | none | `hostcaps.py`, shared with `slopnet` (copy it) |
+| `slopsh` | none | its rules also make `slopsh-initramfs.cpio` from `slopinit`, `sloplog`, `slopuser` and `slopbox` (leave that here) | the main suite runs `slopbox` and `spam` (pinned packages); the console suite boots the `make run` image (keep it here) |
+| `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (`sloplibc`'s sources at a pinned version); the package recipes are in `spam/recipes/` (move them) | the suites build and run `sloplibc` and every C component (3C decides which stay here) |
+| `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | `sloptls-trace` links a test build of `slopcrypto`'s `rsa.c` (add the object to a test part of the SDK) |
+| `spam` | links `sloptls` (its source at a pinned version) | none | `slophello`, `slopsh`, `slopbox`, `slopnet` and `slopcc` in its suites and images (pinned packages, or keep those suites here); `https-server.rs` includes files of `tests/sloptls/` (publish them with `sloptls`); `sandbox-probe.c` includes `slop_syscall.h` for raw system calls (a small assembly stub of its own) |
+| `slopgfx` | compiles `slopuser` sources and includes their headers, so `sdk-test` leaves it out ([#478](https://github.com/Slopinux/slopinux/issues/478)) | names `scripts/elf-audit.py` instead of `$(ELF_AUDIT)` (change it after #478); its rules also make images from `slopinit` and others (leave those here) | the QEMU suites boot these images (keep them here) |
 
 ## Rules
 
