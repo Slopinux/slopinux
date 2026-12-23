@@ -54,11 +54,12 @@ def environment():
     return {"LC_ALL": "C", **{n: os.environ[n] for n in names if n in os.environ}}
 
 
-def make(directory, *args):
+def make(directory, *args, **options):
     tools = [f"{n}={os.environ[n]}" for n in ("CC", "LD", "PYTHON", "RUSTC")]
     result = subprocess.run([os.environ["MAKE"], "--no-print-directory", *tools, *args],
                             cwd=directory, env=environment(), text=True, errors="replace",
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+                            **options)
     return result.returncode, result.stdout
 
 
