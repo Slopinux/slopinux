@@ -51,8 +51,8 @@ def list_archive(archive):
 
 
 def main():
-    if len(sys.argv) != 4:
-        print("usage: login-initramfs-test.py ARCHIVE CONFIG_DIR OVERLAY_DIR",
+    if len(sys.argv) < 4:
+        print("usage: login-initramfs-test.py ARCHIVE CONFIG_DIR OVERLAY_DIR [PROGRAM...]",
               file=sys.stderr)
         return 2
     archive = Path(sys.argv[1])
@@ -82,6 +82,8 @@ def main():
         "touch", "umount", "uname", "uniq", "wc", "whoami", "xxd",
     }
     expected.update(f"bin/{command}" for command in commands)
+    extra = [f"bin/{name}" for name in sys.argv[4:]]
+    expected.update(extra)
     for path in (config / "available").glob("*.conf"):
         expected.add(f"etc/slop/services/available/{path.name}")
     for path in (config / "enabled").iterdir():
@@ -99,7 +101,7 @@ def main():
           str(sorted(expected - set(entries))))
 
     check("init is executable", entries.get("init", {}).get("mode") == "100755")
-    for name in ("bin/getty", "bin/login"):
+    for name in ("bin/getty", "bin/login", *extra):
         check(f"{name} is executable", entries.get(name, {}).get("mode") == "100755")
     check("bin/passwd is setuid root mode 4755",
           entries.get("bin/passwd", {}).get("mode") == "104755",

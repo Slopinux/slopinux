@@ -122,7 +122,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
   builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
-  archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
+  archive's exact list of files (with `login-verify`, mode 0755), passwd/group/shadow
+  entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory modes and owners (0700 under 0755 `/home`,
   `.profile` 0644 owned 0:0) and fixed metadata. Report in
   `build/reports/login-initramfs-*.txt` (#5b, issue #140).
