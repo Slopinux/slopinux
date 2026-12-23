@@ -96,7 +96,6 @@ SLOPCC_TOOLS ?= $(BIN)
 # tests of the parser and the semantic analysis take the C sources only.
 SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S \
                                  slopbox/*.c slopsh/*.c slopcc/*.c))
-# Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
 
 # The slopcc build (Stage 8 #14i, D-145, docs/slopcc/README.md §15): sloplibc's
 # start.o and libsloplibc.a (default and debug allocator) and libc-test built by
