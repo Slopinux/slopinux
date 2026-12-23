@@ -7,8 +7,9 @@ directory and of the SDK, and nothing else. Its production programs are built th
 and rules.mk and must pass the ELF audit and equal the ordinary build's, byte for byte.
 No command and no source or header read may name a file of this repository outside that
 directory, and no production build the test part of the SDK. The test programs in TESTS are
-then built in the same way, after the component's directory in tests/ is added (D-248). At
-last the test adds hidden dependencies and must notice each.
+then built in the same way, after the component's directory in tests/ is added (D-248), and
+slopcc's second stage from the source of sloplibc in the SDK. At last the test adds hidden
+dependencies and must notice each.
 
 spam links the library sloptls, which will have its own repository too, so its directory
 gets a copy of sloptls/ as well, and its HTTPS test one of tests/sloptls/.
@@ -148,11 +149,34 @@ def component(name, sources, results, tests=((), ()), change=None):
     commands, problems = build(directory, results)
     if commands and f"{directory}/build/sdk/test/" in commands:
         problems.append("a production program uses the test part of the SDK")
+    if commands and "sdk/source/" in commands:
+        problems.append("a production program uses the source part of the SDK")
     if tests[1] and not problems:
         for path in tests[0]:
             shutil.copytree(ROOT / path, directory / path)
         problems = build(directory, [f"bin/{program}" for program in tests[1]])[1]
     return problems
+
+
+def self_build(directory):
+    """slopcc compiled by itself with all of sloplibc (stage 2, D-152) in the directory in
+    which component() has built it; the problems found."""
+    shutil.copytree(directory / "sdk/source/sloplibc", directory / "sloplibc")
+    (directory / "scripts").mkdir()
+    for name in ("slopcc-build.py", "slopcc-record.sh", "slopcc-stage2.mk"):
+        shutil.copy(ROOT / "scripts" / name, directory / "scripts")
+    (directory / "Makefile").write_text("""include sdk/sdk.mk
+CFLAGS := $(subst $(INCLUDES),-Isloplibc/include -Isloplibc/arch/x86_64,$(CFLAGS))
+include sloplibc/vars.mk slopcc/vars.mk sloplibc/rules.mk slopcc/rules.mk
+SLOPCC2_SOURCE_DIRS := slopcc sloplibc scripts
+""")
+    tree = "slop-stage2-O0"
+    status, output = make(directory, "-j2", f"{directory}/build/{tree}/.built")
+    if status != 0:
+        return [output]
+    return [f"{tree}/bin/{tool} differs from the ordinary build's" for tool in SLOPCC_TOOLS
+            if (directory / "build" / tree / "bin" / tool).read_bytes()
+            != (BUILD / tree / "bin" / tool).read_bytes()]
 
 
 def check_archive():
@@ -236,6 +260,9 @@ HIDDEN = {
     "a production program that links a UBSan library":
         (*FETCH, append("slopfetch/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n"),
          "uses the test part"),
+    "a private header of sloplibc from the SDK's source part":
+        (*FETCH, append("slopfetch/vars.mk", "CFLAGS += -Isdk/source/sloplibc/arch/x86_64\n"),
+         "uses the source part"),
     **{f"an SDK without {part}":
         (["sloptls"], ["bin/sloptls-trace-ubsan"], without(part, "tests/sloptls"), f"{part}'")
        for part in ("test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
@@ -263,12 +290,16 @@ def main():
     for name, (sources, results) in COMPONENTS.items():
         tests = TESTS.get(name, ((), ()))
         problems = component(name, sources, results, tests)
+        if name == "slopcc" and not problems:
+            problems = self_build(WORK / name)
         report(name, problems)
         if not problems:
             print(f"sdk-test: {name}: {', '.join(results)} identical to the ordinary build's, "
                   f"from {' + '.join(sources)} and the SDK")
             if tests[1]:
                 print(f"sdk-test: {name}: {', '.join(tests[1])} too, with {' + '.join(tests[0])}")
+            if name == "slopcc":
+                print("sdk-test: slopcc: stage 2 too, with the source of sloplibc in the SDK")
     for header in ("sloplibc/arch/x86_64/slop_syscall.h", "slopinit/logfwd.h",
                    "slopbox/proc.h"):
         if not (ROOT / header).is_file():

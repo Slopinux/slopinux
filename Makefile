@@ -436,7 +436,7 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 sdk-test: sdk-archive $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
           $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
           $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
-          $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%)
+          $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%) $(SLOPCC2)-O0/.built
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
 

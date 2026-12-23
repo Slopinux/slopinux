@@ -8,6 +8,8 @@ OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary 
 OUT/test/           only for test programs: the UBSan builds of both libraries and slopcrypto's
                     rsa.c with its test-only entry (D-248)
 OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to both libraries
+OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, with the build rules, for
+                    slopcc, which compiles them itself (D-248)
 OUT/bin/spam        the package manager, which also runs on the build host
 OUT/image/base.cpio the test image (make-sdk-image.py)
 OUT/sdk.mk          the rules a component's Makefile includes
@@ -46,6 +48,10 @@ def main():
             files[f"include/{path.relative_to(include)}"] = path
     for path in (ROOT / "sloplibc/rust").glob("*.rs"):
         files[f"sloplibc/rust/{path.name}"] = path
+    sources = [p for part in ("arch", "include", "src")
+               for p in (ROOT / "sloplibc" / part).rglob("*") if p.suffix in (".c", ".h", ".S")]
+    for path in (*sources, ROOT / "sloplibc/vars.mk", ROOT / "sloplibc/rules.mk"):
+        files[f"source/{path.relative_to(ROOT)}"] = path
     for name in SCRIPTS:
         files[name] = ROOT / "scripts" / name
 
