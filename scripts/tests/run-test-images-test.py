@@ -31,15 +31,22 @@ check that only one of them asks for (run-test-slopinit-slopcc had no UNEXPECTED
 so a failed umount passed there) goes unnoticed. TWIN_DEADLINES gives both suites' values,
 so a deadline of either build that changes alone fails here.
 
+Last, every rule that builds a Stage 6 root image must have each configuration file of the
+image as a prerequisite, or make keeps an old image after a change (#492).
+
 Usage: run-test-images-test.py MAKE
 """
 
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import stage10
+
 IMAGE_RE = re.compile(r'\b(?:INITRAMFS|IMAGE)="\$\(([A-Za-z0-9_]+)\)"')
 PROBE = ".run-test-images-probe"
 # What a slopcc suite and its twin may set differently: the image, the report's label and
@@ -298,6 +305,25 @@ def suite_swap_problems(settings):
     return problems
 
 
+def stage6_problems(prereqs, recipes):
+    """The rules of the Stage 6 root images that miss a configuration file of the image."""
+    with tempfile.TemporaryDirectory() as directory:
+        programs = Path(directory)
+        for name in (stage10.STAGE6.init, *stage10.STAGE6.programs.split()):
+            (programs / name).touch()
+        placed = stage10.prepare_tree(stage10.STAGE6, programs / "root", programs)
+    needed = {str(file.source.relative_to(ROOT)) for file in placed
+              if ROOT in file.source.parents}
+    rules = [target for target, recipe in recipes.items()
+             if "scripts/stage10.py stage6 " in "\n".join(recipe)]
+    problems = [f"{target} is not rebuilt when {name} changes"
+                for target in rules for name in sorted(needed - set(prereqs.get(target, [])))]
+    if len(rules) != 4 or not needed:
+        problems.append(f"{len(rules)} rules build a Stage 6 root image from {len(needed)} "
+                        "configuration files; expected 4 rules")
+    return problems
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: run-test-images-test.py MAKE")
@@ -325,6 +351,10 @@ def main():
     for problem in differences:
         print(f"run-test-images-test: FAIL: {problem}")
     failures += len(differences)
+    stale = stage6_problems(prereqs, recipes)
+    for problem in stale:
+        print(f"run-test-images-test: FAIL: {problem}")
+    failures += len(stale)
     settings = suite_settings(recipes)
     suite_diff = suite_problems(settings) + suite_swap_problems(settings)
     for problem in suite_diff:
@@ -342,7 +372,8 @@ def main():
     print(f"run-test-images-test: PASS ({checks} run-* images, each made by a prerequisite; "
           f"{twins} slopcc suites boot as their twins do, {deadlines} deadlines of "
           f"{len(TWIN_DEADLINES)} of them set apart by D-081; the two spam-build suites "
-          f"require their own banners and images; no make warning, no audit stamp with %)")
+          f"require their own banners and images; the Stage 6 images are rebuilt when their "
+          f"configuration changes; no make warning, no audit stamp with %)")
     return 0
 
 

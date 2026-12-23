@@ -62,6 +62,10 @@ STAGE6_DISK_ROOTFS := $(BUILD)/rootfs-stage6-disk
 # Stage 6 #9: the real ext4 root image (login, two users, per-user service, journal).
 STAGE6_CONFIG := config/slop/services-stage6
 STAGE6_OVERLAY := config/slop/stage6-overlay
+# What every rule that builds this image reads beside the programs.
+STAGE6_ROOT_SOURCES := scripts/stage10.py scripts/mkcpio.py scripts/make-disk-image.sh \
+    config/slop/sloplog.conf $(wildcard $(STAGE6_CONFIG)/*/*.conf) \
+    $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
 STAGE6_JOURNAL_RECORD_OBJ := $(OBJ)/tests/stage6/journal-record.o
 STAGE6_JOURNAL_RECORD_AUDIT := $(BUILD)/.audit-stage6-journal-record
@@ -251,11 +255,7 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
                    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
-                   scripts/stage10.py scripts/mkcpio.py \
-                   scripts/make-disk-image.sh \
-                   $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
-                   $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
-                   $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+                   $(STAGE6_ROOT_SOURCES)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    $(PYTHON) scripts/stage10.py stage6 $(BIN) \
@@ -306,11 +306,7 @@ $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
 	@ln -s $(STAGE6_CRASH_WRITER) $(UBSAN_BIN)/stage6-crash-writer
 	@touch $@
 
-stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) scripts/stage10.py scripts/mkcpio.py \
-                         scripts/make-disk-image.sh \
-                         $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
-                         $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
-                         $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) $(STAGE6_ROOT_SOURCES)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    $(PYTHON) scripts/stage10.py stage6 $(UBSAN_BIN) \
