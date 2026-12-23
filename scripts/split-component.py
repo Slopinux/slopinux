@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the repository a component will have, from what is committed in this one (D-246).
+"""Write the repository a component will have, from what is committed in this one (D-246, D-249).
 
 usage, in this repository:
   split-component.py COMPONENT OUT --sdk-url URL --sdk-sha256 SUM --workflow COMMIT
@@ -8,12 +8,22 @@ usage, in this repository:
 OUT is a new directory. It becomes a Git repository with two branches:
 
   main                 every commit up to --commit (default HEAD) that changed one of the
-                       component's PATHS, with only those paths, and with its own author,
+                       component's paths, with only those paths, and with its own author,
                        dates and message
   build/slopinux-sdk   one commit on top. The files in COMPONENT/repository/ move to the top,
-                       sdk.lock pins the SDK by --sdk-url and --sdk-sha256, the CI calls
-                       component.yml at --workflow, and links to documents that stay here
-                       become web addresses
+                       those that every component's repository has come from
+                       scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
+                       --sdk-sha256, the CI calls component.yml at --workflow, and links to
+                       documents that stay here become web addresses
+
+COMPONENT/repository/split.toml lists files and directories of this repository:
+
+  moves    what belongs to the component, and is removed here after the move
+  copies   what the component needs and others here do too: it is in both repositories
+  stays    what has the component's name in its path, but does not go along
+
+The paths stay the same there. Every file with the component's name in its path must be in one
+of the lists. split-test.py uses the other keys.
 
 The same arguments and commits give the same two commit IDs, and a later --commit only adds
 commits to main. It reads no file that is not committed, uses no network, changes nothing here
@@ -26,12 +36,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
-# What belongs to each component, and so to its repository. The paths stay the same there.
-PATHS = {
-    "slopfetch": ("LICENSE", "docs/slopfetch", "scripts/tests/slopfetch-test.py", "slopfetch",
-                  "tests/slopfetch"),
-}
+SHARED = "scripts/component-repository"
 BRANCH = "build/slopinux-sdk"
 WORKFLOW = ".github/workflows/component.yml"
 WEB = "https://github.com/Slopinux/slopinux/blob/main/"
@@ -60,15 +67,26 @@ def files(repository, commit, *paths):
     return {path: entry for entry, path in (line.split("\t") for line in entries)}
 
 
-def check_paths(source, commit, component):
-    """Refuse a path that has no file, and a file named after the component that PATHS lacks."""
-    paths = PATHS[component]
-    for path in paths:
+def settings(source, commit, component):
+    """The component's split.toml."""
+    name = f"{component}/repository/split.toml"
+    if name not in files(source, commit, name):
+        refuse(f"{name} is not in the commit")
+    return tomllib.loads(git(source, "show", f"{commit}:{name}"))
+
+
+def paths_of(source, commit, component, lists):
+    """What the new repository gets. Refuse a listed path that has no file, and a file named
+    after the component that no list has."""
+    paths = sorted(lists["moves"] + lists["copies"])
+    for path in [*paths, *lists["stays"]]:
         if not files(source, commit, path):
-            refuse(f"{path} is in PATHS, but not in the commit")
-    for path in sorted(files(source, commit).keys() - files(source, commit, *paths).keys()):
+            refuse(f"{path} is in split.toml, but not in the commit")
+    known = files(source, commit, *paths, *lists["stays"]).keys()
+    for path in sorted(files(source, commit).keys() - known):
         if component in path:
-            refuse(f"{path} has the component's name, but PATHS leaves it out")
+            refuse(f"{path} has the component's name, but split.toml leaves it out")
+    return paths
 
 
 def history(source, commit, paths, out):
@@ -108,10 +126,17 @@ def own_files(source, commit, component, out, lock, workflow):
             refuse(f"{path.relative_to(out)} would replace a file")
         path.rename(out / path.name)
     inside.rmdir()
+    (out / "split.toml").unlink()
+    for path in files(source, commit, SHARED):
+        new = out / path.removeprefix(f"{SHARED}/")
+        if new.exists():
+            refuse(f"{path} would replace a file of the component")
+        new.parent.mkdir(parents=True, exist_ok=True)
+        new.write_text(git(source, "show", f"{commit}:{path}").replace("@COMPONENT@", component))
     (out / "sdk.lock").write_text(lock)
     ci = out / ".github/workflows/ci.yml"
     if ci.read_text().count(f"{WORKFLOW}@COMMIT\n") != 1:
-        refuse(f"the component's ci.yml does not call {WORKFLOW}@COMMIT")
+        refuse(f"ci.yml does not call {WORKFLOW}@COMMIT")
     edit(ci, lambda text: text.replace(f"{WORKFLOW}@COMMIT", f"{WORKFLOW}@{workflow}"))
 
     moved = {path.relative_to(out).as_posix() for path in out.rglob("*")}
@@ -129,16 +154,17 @@ def own_files(source, commit, component, out, lock, workflow):
 
     # The author, date and model credit are those of the last change to these files here.
     name, mail, date, credit = git(
-        out, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
-        "main", "--", f"{component}/repository").split("\0")
+        source, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
+        commit, "--", f"{component}/repository", SHARED).split("\0")
     git(out, "add", "--all")
     git(out, "commit", "--quiet", "--message",
         f"{component}: build in a repository of its own\n\n"
         f"The history before this commit is that of the component's files in Slopinux/slopinux\n"
         f"up to {commit}.\n"
         f"scripts/split-component.py wrote it and this commit, which moves the files of\n"
-        f"{component}/repository/ to the top, pins the SDK and the shared CI, and turns links to\n"
-        f"documents that stayed there into web addresses.\n\n{credit}".rstrip(),
+        f"{component}/repository/ to the top, adds those that every component's repository has,\n"
+        f"pins the SDK and the shared CI, and turns links to documents that stayed there into web\n"
+        f"addresses.\n\n{credit}".rstrip(),
         env={f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
              for what, value in (("NAME", name), ("EMAIL", mail), ("DATE", date))})
 
@@ -146,7 +172,7 @@ def own_files(source, commit, component, out, lock, workflow):
 def main():
     parser = argparse.ArgumentParser(description="Write the repository a component will have.",
                                      allow_abbrev=False)
-    parser.add_argument("component", choices=sorted(PATHS))
+    parser.add_argument("component", help="with a file repository/split.toml")
     parser.add_argument("out", type=Path, help="a new directory")
     parser.add_argument("--sdk-url", required=True, help="of the published SDK archive")
     parser.add_argument("--sdk-sha256", required=True, help="of the same file")
@@ -160,7 +186,8 @@ def main():
     out = Path(os.path.abspath(args.out))
     if os.path.lexists(out):
         refuse(f"{out} exists already")
-    check_paths(source, commit, args.component)
+    lists = settings(source, commit, args.component)
+    paths = paths_of(source, commit, args.component, lists)
     url = SDK_URL.fullmatch(args.sdk_url)
     version = git(source, "show", f"{commit}:scripts/sdk-version").strip()
     if not url or url[1] != version:
@@ -172,7 +199,7 @@ def main():
             or WORKFLOW not in files(source, args.workflow, WORKFLOW):
         refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")
 
-    history(source, commit, PATHS[args.component], out)
+    history(source, commit, paths, out)
     own_files(source, commit, args.component, out, f"{args.sdk_sha256} {args.sdk_url}\n",
               args.workflow)
     count = git(out, "rev-list", "--count", "main").strip()
@@ -180,6 +207,7 @@ def main():
           f"main {git(out, 'rev-parse', 'main').strip()}\n"
           f"and one commit on top as\n"
           f"{BRANCH} {git(out, 'rev-parse', BRANCH).strip()}\n"
+          f"These files also stay here: {', '.join(lists['copies'])}\n"
           "Nothing was pushed.")
 
 

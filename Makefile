@@ -432,10 +432,13 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    $(PYTHON) scripts/make-sdk-image.py $(BIN) $@ $(SDK_IMAGE_PROGRAMS)
 
+# The ordinary build of the components that build with the SDK.
+SDK_TEST_COMPONENTS := $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+    $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
+    $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
+
 # One component at a time built from its own directory and the SDK: the same bytes.
-sdk-test: sdk-archive $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
-          $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
-          $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
+sdk-test: sdk-archive $(SDK_TEST_COMPONENTS) \
           $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%) $(SLOPCC2)-O0/.built
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
@@ -451,12 +454,17 @@ run-test-sdk: sdk-archive
 release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/release-test.py
 
-# slopfetch's future repository, written by scripts/split-component.py, built, tested and
-# released there (D-246). slopsh and slopcc build the release's recipe.
-split-test: sdk-archive $(SLOPFETCH_AUDIT) $(SLOPSH_AUDIT) $(BUILD)/.audit-slopcc \
-            $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld
+# The future repository of each component that has a split.toml, written by
+# scripts/split-component.py and tested and released there (D-246, D-249). slopsh and slopcc
+# build the release's recipe.
+SPLIT_TESTS := $(patsubst %/repository/split.toml,split-test-%,$(wildcard */repository/split.toml))
+.PHONY: $(SPLIT_TESTS)
+$(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
-	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
+
+split-test: $(SPLIT_TESTS)
+	@echo "split-test: PASS ($(words $(SPLIT_TESTS)) components)"
 
 # ---------------------------------------------------------------------------
 # Interactive boot
