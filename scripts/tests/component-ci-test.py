@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the workflows that components in their own repositories depend on (D-240).
+"""Check the workflows that components in their own repositories depend on (D-242).
 
 component.yml must use the container image and the package snapshot of ci.yml, so that a
 component is built with the tools that built its SDK; read only, and use no secret. The

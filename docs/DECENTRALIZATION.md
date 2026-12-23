@@ -81,8 +81,10 @@ releases use throwaway keys. Add no signing key to GitHub.
 which a component's repository pins by its SHA-256 (D-240). `make sdk-test` builds
 components from it (D-238), and `make run-test-sdk` boots `slopfetch` and `slophello` with
 it. `scripts/release.py` is the release generator, and `make release-test` tries it on
-`slophello` (D-241). Still open: shared CI, and `slophello`'s own repository has to change to
-the SDK and this generator.
+`slophello` (D-241). Both are in the archive. `.github/workflows/component.yml` is the
+shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-242). Still
+open: publish `sdk-1`, then change `slophello`'s own repository to the SDK, the generator and
+the shared CI.
 
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so

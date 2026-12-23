@@ -309,6 +309,10 @@ the file of the component it tests.
   script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints
   the expected text only as part of a longer line. A script file that does not exist must
   stop make before a boot. Up to three guests run at a time.
+- `make component-ci-test` (part of `check`) — the reusable workflow for components names the
+  container image and package snapshot of `ci.yml`, can only read and uses no secret, and
+  `sdk-release.yml` publishes the archive that `ci.yml` keeps (D-242). Nine changes to copies
+  of the three files must be noticed. The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
   `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made
   in two directories, with other modes, times and umask, must be the same and have exactly

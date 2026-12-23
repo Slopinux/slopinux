@@ -130,6 +130,8 @@ not on `main`.
 | Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3 | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
+| `gh` | the runner image's | `sdk-release.yml` publishes the SDK archive that CI tested (D-242) | no: it runs with the first `sdk-N` tag |
+| `curl` | the snapshot's | `component.yml`: a component's Makefile fetches its pinned SDK (D-242) | no: it runs with the first component that calls the workflow |
 
 CI builds/tests a copy of the repository under `/home/slop/slopinux` (D-088),
 using the existing `cp`/`chown` tools. The shared `/__w` ancestors belong to uid

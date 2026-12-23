@@ -260,8 +260,44 @@ one and mark the old one `Superseded by D-NNN`.
 | D-239 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
 | D-240 | SDK releases: a versioned archive with a test image | project (this file) |
 | D-241 | One release generator for every component | project (this file) |
+| D-242 | Shared CI for components in their own repositories | project (this file) |
 
 ---
+
+## D-242 — Shared CI for components in their own repositories
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review. The two new workflows run on GitHub for the first time after they are on `main`.
+- **Problem:** `slophello`'s repository has its own copy of the CI: the container, the
+  package snapshot, the ordinary user, a full build of this repository for the SDK, and a
+  test that the copy still names the same tools. Six more repositories would copy it again.
+- **Choice:**
+  1. `.github/workflows/component.yml` is a reusable workflow. A component's workflow calls
+     it at a full commit SHA of this repository and contains nothing else. It runs `make
+     check`, `make run-tests` and `make release` in the container of `ci.yml`, as an
+     ordinary user.
+  2. It has read access only, takes no secret and publishes nothing. For a tag
+     `vMAJOR.MINOR.PATCH` on `main` it keeps the unsigned release as a tar in the artifact
+     `release`; an owner checks and signs it ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
+  3. A component's repository pins the SDK in `sdk.lock`, one line with the SHA-256 and the
+     URL of the archive. Its Makefile fetches the archive when `sdk/` is missing or older
+     than the lock, and unpacks it only if the SHA-256 is right.
+  4. An owner publishes an SDK with the tag `sdk-N` on a commit of `main`.
+     `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
+     on `main` built and tested, and fails if there is no such run or N is not the archive's
+     version.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows and
+     fails if `component.yml` gets more permissions or a secret.
+- **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
+  each component's CI takes longer than the component itself, needs Rust, and tests an
+  SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
+  key on GitHub, which the owners have ruled out for production.
+- **Limits:** whoever can push a tag here can publish an SDK, but only one that CI built from
+  `main`. GitHub could replace a release's file; every component would then refuse it,
+  because the SHA-256 is in its own repository. An update of `component.yml` or of the SDK
+  reaches a component only when its pin is changed. `component.yml` installs no Rust, so
+  `sloptls` and `spam` need an addition to it when they move.
 
 ## D-241 — One release generator for every component
 

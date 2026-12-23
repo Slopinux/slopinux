@@ -743,6 +743,10 @@ image, `BOOT_INIT` boots a program as PID 1. `scripts/make-sdk.py` lists the SDK
 and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
 what the SDK does not cover.
 
+A component's own repository pins the archive in `sdk.lock` and calls the reusable workflow
+`.github/workflows/component.yml`, which runs `make check`, `make run-tests` and `make
+release` there (D-242). Its first lines describe what the Makefile has to provide.
+
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
 (D-241). Its first lines describe the arguments. Real releases are signed by an owner
@@ -810,6 +814,7 @@ Targets, created as the stages need them:
 | `make sdk-test` | Build components from the unpacked archive and require the same bytes (run by `make check`) | — |
 | `make run-test-sdk` | Boot `slopfetch` and `slophello` from the archive, and boots that must fail (D-240) | — |
 | `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
+| `make component-ci-test` | Compare the shared workflows with `ci.yml` (D-242, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
