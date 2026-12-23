@@ -729,7 +729,7 @@ def desktop_test(console, qmp, width, height):
         key("esc")
         finish(0)
 
-    # Refusals reach the journal from login-verify (D-238), as from a console login.
+    # Refusals reach the journal from login-verify (D-239), as from a console login.
     begin = len(console.output)
     console.type(b"sloplog -u login -n 20; echo journal=$?\n")
     check("read the login journal", console.wait_for(b"journal=0", 5))

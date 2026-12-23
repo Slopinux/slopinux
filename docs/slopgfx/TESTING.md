@@ -33,7 +33,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   first/last pixels after slot mutation, incremental versus full
   composition and the surviving window's focus. Failures print the seed.
 - `tests/slopgfx/login.py` runs in both host suites and on both slopcc builds
-  (D-238). It fails if `slopgfx`'s sources, tests, build rules, dependency files or
+  (D-239). It fails if `slopgfx`'s sources, tests, build rules, dependency files or
   linker maps name anything but its own files and `sloplibc`. It checks with `objdump`
   that every function holding the password wipes it, and the login PATH for owned,
   foreign, missing, linked and malformed homes. It then runs the greeter's check

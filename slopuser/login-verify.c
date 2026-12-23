@@ -1,5 +1,5 @@
 /*
- * login-verify: check one password for a graphical login (D-238). A front end that
+ * login-verify: check one password for a graphical login (D-239). A front end that
  * runs as root starts it with the request on a pipe (login_read_request). It opens no
  * session and changes no account.
  *

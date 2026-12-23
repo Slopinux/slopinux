@@ -431,7 +431,7 @@ built as `build/lib/libsloplibc.rlib`): `ffi` (the C declarations, kept identica
 `sloplibc/include/`), `heap` (the global allocator), `rt` (panic handler, aborting
 `rust_eh_personality`/`_Unwind_Resume`), `io` (`write_all`, `outln!`/`errln!`, which
 return `Result<(), Errno>`), `args` and `entry!`. A program is one `rustc` invocation
-(`RUST_PROGRAM` in the Makefile) that links the crate, sloplibc's `start.o` and
+(`RUST_PROGRAM` in `scripts/toolchain.mk`) that links the crate, sloplibc's `start.o` and
 `libsloplibc.a` with `ld -static -nostdlib --strip-debug`, writes a map and is audited.
 `--remap-path-prefix` maps the repository to `.` and the toolchain's sysroot to
 `/rust-sysroot`, so no host path is baked in. Clippy (`make clippy`, part of
@@ -728,11 +728,18 @@ runner (`scripts/run-qemu.sh`).
 The rules are split by component (D-235). `<component>/vars.mk` holds a component's
 variables and `<component>/rules.mk` its rules, `.PHONY` names, `-include` lines for `.d`
 files, and what it adds to the main targets: `ALL_TARGETS` (`all`), `CHECK_TARGETS`
-(`check`), `QEMU_SUITES` and `SLOPCC_QEMU_SUITES` (`run-tests`). The top `Makefile` holds
-the flags, shared macros, whole-image rules (Stage 6, `make run`) and the build's own
-tests. It reads every `vars.mk` before any `rules.mk`, because make expands a rule's
+(`check`), `QEMU_SUITES` and `SLOPCC_QEMU_SUITES` (`run-tests`). The tools, flags
+and shared macros are in `scripts/toolchain.mk`. The top `Makefile` holds the whole-image
+rules (Stage 6, `make run`) and the build's own tests. It reads every `vars.mk` before any `rules.mk`, because make expands a rule's
 prerequisites when it reads the rule. So a variable that another component's rules use
 belongs in `vars.mk`. A new component is added to `COMPONENTS` in the top `Makefile`.
+
+A component can also be built without this repository (D-238). `make sdk` writes
+`build/sdk/`; a copy of it as `sdk/` beside the component's directory, and a Makefile that
+includes `sdk/sdk.mk` and the component's `vars.mk` and `rules.mk`, build and audit the
+same programs. The C files then find only public headers. `scripts/make-sdk.py` lists the
+SDK's contents, and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
+what the SDK does not cover.
 
 Targets, created as the stages need them:
 
@@ -760,7 +767,7 @@ Targets, created as the stages need them:
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
-| `make getty` / `login` / `login-verify` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, password check for the graphical login (D-238), setuid password tool and hash test binary | 6 |
+| `make getty` / `login` / `login-verify` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, password check for the graphical login (D-239), setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
@@ -792,6 +799,7 @@ Targets, created as the stages need them:
 | `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
+| `make sdk` / `make sdk-test` | Write the SDK to `build/sdk/` / build components from it and require the same bytes (D-238, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
@@ -901,7 +909,7 @@ network drivers are requested (D-100).
   getty nor login is setuid. The VGA text console has no extra privilege path: it is an
   ordinary tty, the device is root-only in the image, and login drops privileges as on
   serial. Login and
-  `slopuser` never become setuid, nor does `login-verify` (D-238). Passwords are read with `read(2)`, never through
+  `slopuser` never become setuid, nor does `login-verify` (D-239). Passwords are read with `read(2)`, never through
   stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
   hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
   or the shell (D-082). The buffers are not `mlock`ed (images have no swap).
@@ -1036,7 +1044,7 @@ network drivers are requested (D-100).
   a short-lived root prompt and then drops to the verified account instead
   of the demo UID (D-216, D-217). The prompt gives the name and password to
   `/bin/login-verify` on a pipe; that program is not setuid, works only for root
-  and answers with the IDs or a refusal (D-238). No SlopUI connection exists
+  and answers with the IDs or a refusal (D-239). No SlopUI connection exists
   during login.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and

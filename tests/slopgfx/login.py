@@ -1,4 +1,4 @@
-"""Check slopgfx's side of the login (D-238): what it is built from, the wipes, the
+"""Check slopgfx's side of the login (D-239): what it is built from, the wipes, the
 login PATH, and what it does with a check program that is missing, breaks or lies.
 
 Usage: login.py BUILD [-ubsan] [--slopcc]

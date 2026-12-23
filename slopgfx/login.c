@@ -1,4 +1,4 @@
-/* Ask the system's login check program about one password (D-238). The program is
+/* Ask the system's login check program about one password (D-239). The program is
  * another package's: accept only exact answers and refuse everything else.
  *
  * It gets "NAME\0PASSWORD\0" and end of file on descriptor 0, no arguments and an

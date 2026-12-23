@@ -20,7 +20,7 @@ $(SLOPFETCH): $(SLOPFETCH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPFETCH_AUDIT): $(SLOPFETCH)
 	@$(BUILD_STEP) $(LOGS)/audit-slopfetch.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPFETCH).map $(SLOPFETCH)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPFETCH).map $(SLOPFETCH)
 	@touch $@
 	@echo "slopfetch: audited"
 

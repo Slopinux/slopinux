@@ -24,8 +24,8 @@
 # request that changes documentation only runs none of these jobs, only the short one
 # that also checks the commit credits.
 #
-# Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in the
-# Makefile, which this workflow reads), then updating docs/DEPENDENCIES.md with the
+# Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in
+# scripts/toolchain.mk, which this workflow reads), then updating docs/DEPENDENCIES.md with the
 # versions the new run prints.
 
 name: CI
@@ -176,14 +176,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # CI pins the minimum supported Rust version from the Makefile's RUST_VERSION.
+      # CI pins the minimum supported Rust version from RUST_VERSION in scripts/toolchain.mk.
       # This exercises the lower bound accepted by make check-env (D-099).
       - name: Read the minimum Rust version
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^RUST_VERSION := *//p' Makefile)
+          version=$(sed -n 's/^RUST_VERSION := *//p' scripts/toolchain.mk)
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "cannot read RUST_VERSION from the Makefile (got '$version')" >&2
+              echo "cannot read RUST_VERSION from scripts/toolchain.mk (got '$version')" >&2
               exit 1
           fi
           echo "RUST_VERSION=$version" >> "$GITHUB_ENV"

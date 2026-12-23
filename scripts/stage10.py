@@ -42,7 +42,7 @@ def system_tree(work, binaries, *, live=False):
         copy_file(binaries / name, tree / "bin" / name, 0o755)
     if live:
         (tree / "bin/slopinit").rename(tree / "init")
-        # `slopgfx login` starts login-verify (D-238).
+        # `slopgfx login` starts login-verify (D-239).
         for name in ("slopgfx", "login-verify"):
             copy_file(binaries / name, tree / "bin" / name, 0o755)
     else:

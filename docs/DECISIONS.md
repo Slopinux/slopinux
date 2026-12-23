@@ -256,11 +256,12 @@ one and mark the old one `Superseded by D-NNN`.
 | D-235 | Build rules in each component's directory | project (this file) |
 | D-236 | CI runs `make check` in two halves and skips the suites for documentation (amends D-085, D-087) | project (this file) |
 | D-237 | The Stage 6 root image can be built from installed packages | project (this file) |
-| D-238 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
+| D-238 | A component builds from its own directory and an SDK | project (this file) |
+| D-239 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
 
 ---
 
-## D-238 — A separate program checks the password for the graphical login (amends D-216, D-217)
+## D-239 — A separate program checks the password for the graphical login (amends D-216, D-217)
 
 - **Date:** 2026-12-23 · **Status:** implemented (#478); the details are proposed for
   review. Self-review only, like the rest of the login code (D-057, D-059).
@@ -322,6 +323,37 @@ one and mark the old one `Superseded by D-NNN`.
   dependency files and linker maps may name only `slopgfx` and `sloplibc`.
 - **Limit:** request and answer are an interface between two packages. A change to either
   needs a new decision and both released together; a mismatch refuses every login.
+
+## D-238 — A component builds from its own directory and an SDK
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review.
+- **Problem:** the components that move to their own repositories have to build without a
+  copy of this one, and nothing showed what each still takes from it. The shared `CFLAGS`
+  even find private headers of `sloplibc`, `slopinit` and `sloplog` for every component.
+- **Choice:**
+  1. `make sdk` writes `build/sdk/`, a plain directory: the public headers of `sloplibc`
+     and `slopcrypto`, `start.o`, `libsloplibc.a`, `libslopcrypto.a`, the source of the
+     Rust interface crate, the build rules, `build-step.sh`, `elf-audit.py` and
+     `SHA256SUMS`. Every file is a copy; `sdk.mk` checks the sums before each build.
+  2. The tools, flags and `RUST_PROGRAM` are in `scripts/toolchain.mk`. The top Makefile
+     and the SDK use the same file, so the two builds cannot drift apart.
+  3. A component is built with its own `vars.mk` and `rules.mk`, unchanged. They name the
+     audit `$(ELF_AUDIT)` and the headers `$(SLOPLIBC_INCLUDE)`.
+  4. The Rust interface is source. An rlib can be read only by the exact `rustc` that made
+     it, so a compiled one would tie every component to this repository's compiler.
+     `rustc` compiles it in `sdk/`, so that the library is the same as here.
+  5. The audit is the same script without a new option. It accepts only linker inputs below
+     `build/` of the directory above its own, so the SDK has to be `sdk/` of the
+     component's repository, and `sdk.mk` copies the objects and archives into `build/`.
+  6. `make sdk-test` builds each component from a copy of its directory and the SDK, and
+     requires the bytes of the ordinary build.
+- **Alternatives:** a Makefile of its own in each component would repeat the lists of
+  objects and could differ from the build that is tested here. An option that names more
+  directories for the audit would weaken it.
+- **Limits:** `spam` also needs the source of `sloptls`. The SDK has no UBSan libraries and
+  no test tools. Versions, pinning and releases of the SDK are a later part of 3A.
 
 ## D-237 — The Stage 6 root image can be built from installed packages
 

@@ -140,7 +140,7 @@ for suffix in $suffixes; do
     check_wipes "$BUILD/bin/slopuser$suffix" $AUTH_WIPES "command_passwd|main:1"
 done
 
-# D-238: without root login-verify checks nothing, answers nothing and is not setuid.
+# D-239: without root login-verify checks nothing, answers nothing and is not setuid.
 # Its answers as root are run-test-login's; it must never read this host's accounts.
 for suffix in $suffixes; do
     [ "$suffix" = regular ] && suffix=

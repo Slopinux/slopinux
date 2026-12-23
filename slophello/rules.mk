@@ -19,7 +19,7 @@ $(SLOPHELLO): $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPHELLO_AUDIT): $(SLOPHELLO)
 	@$(BUILD_STEP) $(LOGS)/audit-slophello.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPHELLO).map $(SLOPHELLO)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPHELLO).map $(SLOPHELLO)
 	@touch $@
 	@echo "slophello: audited"
 

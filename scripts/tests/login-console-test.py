@@ -465,7 +465,7 @@ def run(make):
               console.wait_for(b"ls-status=1\r\n") and
               b"Permission denied" in console.output[start:console.seen])
 
-        # D-238: login-verify is no way for an ordinary user to try passwords.
+        # D-239: login-verify is no way for an ordinary user to try passwords.
         status, answer, _ = login_verify(console, b"alice\0secret\0", b"user")
         check("login-verify checks nothing for an ordinary user",
               status == 2 and answer == b"")
@@ -625,7 +625,7 @@ def run(make):
               console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
 
-        # D-238: login-verify as the graphical login runs it. gfx-test.py covers the
+        # D-239: login-verify as the graphical login runs it. gfx-test.py covers the
         # locked, expired and renewal accounts through it.
         slow = max(LOGIN_TIMEOUT, FAILED_LOGIN_TIMEOUT) + 5
         status, answer, _ = login_verify(console, b"alice\0newsecret\0", b"right",
@@ -856,7 +856,7 @@ def main():
         "controlling terminal, PID 1 console logs, D-188), old/new password, root "
         "login, 600,000-iteration hashes in /etc/shadow, failure journal, root:root 0600 "
         "/etc/.slopuser.attempts, login-verify answers, refusals, malformed requests and "
-        "ordinary users (D-238), six parallel "
+        "ordinary users (D-239), six parallel "
         "failures without counting, expired record preserved, "
         "symlink/malformed/non-root-owned state ignored, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"

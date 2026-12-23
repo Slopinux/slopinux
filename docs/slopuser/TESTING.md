@@ -58,7 +58,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   check that every function holding a password or derived key in `login`, `passwd`,
   `slopuser`, `login-verify` and their UBSan builds still calls `slop_wipe` (D-082).
   It checks `login_verify` in both login paths and `main` on console read failure.
-  The request of `login-verify` (D-238) is read from a pipe, whole and byte by byte:
+  The request of `login-verify` (D-239) is read from a pipe, whole and byte by byte:
   the longest name and password are accepted, and every missing terminator, extra byte
   or string and over-long field is refused with the buffer wiped. Run without root,
   the program must answer nothing; that case is skipped when the suite runs as root,
@@ -153,7 +153,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `login`/`passwd` binaries: `/etc/.slopuser.attempts` root:root 0600 single-link with
   no temporary file and no leftover records, six parallel login failures with no state,
   successful login despite expired, malformed, symlinked and non-root-owned state,
-  and no mutation by login. The image also has `login-verify` (D-238): as root it
+  and no mutation by login. The image also has `login-verify` (D-239): as root it
   must answer with alice's IDs, refuse a wrong password and root's right one after two
   seconds with a journal entry, and refuse malformed requests and an argument without
   an answer; for alice it must check nothing. The report records the

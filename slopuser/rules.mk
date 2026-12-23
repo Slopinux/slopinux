@@ -231,7 +231,7 @@ passwd-test-ubsan-run: $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT) \
 # Console login image (Stage 6 #5b): logger plus the getty unit, with the test
 # passwd/group/shadow databases and home directories from the overlay. login-verify is
 # in it, and in its UBSan and slopcc twins, for run-test-login; console login does not
-# use it (D-238).
+# use it (D-239).
 login-initramfs: $(LOGIN_INITRAMFS)
 
 $(LOGIN_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(LOGIN_VERIFY_AUDIT) \

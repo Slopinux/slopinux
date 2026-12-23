@@ -31,7 +31,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 ### login-verify
 
 - **State:** SYSTEM-TESTED (RAM initramfs)
-- **Implemented:** the password check of the graphical login as its own program, not setuid and for root only; strict request, IDs or a refusal as the answer, journal entry and two-second delay as in `login` (D-238)
+- **Implemented:** the password check of the graphical login as its own program, not setuid and for root only; strict request, IDs or a refusal as the answer, journal entry and two-second delay as in `login` (D-239)
 - **Missing:** independent review
 - **Builds:** ok 2026-12-23 (ELF audits, normal, UBSan and slopcc builds)
 - **Tests:** 2026-12-23, #478: `slopuser-auth-test` in the normal, UBSan and both slopcc builds (hostile requests, wiping, refusal without root); under KVM `run-test-login`, its UBSan build and both slopcc builds, 136 checks each, and `run-test-gfx`, 356 checks (as the graphical login uses it, and with false programs in its place)
