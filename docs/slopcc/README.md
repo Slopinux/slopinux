@@ -7288,7 +7288,8 @@ cc [-c] [-o output] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] file.c|file.S
 
 Every other option (`-l`, `-L`, `-O2`, `-g`, `-shared`, ...) and every other kind of file is
 a usage error. `cc` compiles and links nothing itself (`slopcc/ccmain.c`); it runs the
-tools of its own directory, where ROOT is the directory above that one:
+tools of its own directory, where ROOT is the directory above that one, or another place
+if that has no C library (below):
 
 ```sh
 slopcc -c OPTIONS -I ROOT/include -o OBJECT file.c
@@ -7300,6 +7301,12 @@ slopld -static -o OUTPUT OBJECT... ROOT/lib/start.o ROOT/lib/libsloplibc.a
   a SPAM profile, do not matter. The `slopcc` package has this layout. In the build tree
   `build/bin/cc` finds `build/include` (a link to `sloplibc/include`) and
   `build/lib/start.o`, which `make slopcc` puts there for it.
+- **Without a C library in ROOT** (neither `lib/start.o` nor `lib/libsloplibc.a`) `cc` takes it
+  from the first of two other places that has it: the SPAM profile, found as the directory above
+  that of the last link `cc` was started through, and the package `sloplibc` beside its own, as in
+  `/deps` of a build. The directory must belong to root or to `cc`'s owner, and nobody else may
+  write to it. This is for a later `slopcc` package that depends on `sloplibc` (D-261); the present
+  one has the library itself.
 - **Order:** the caller's `-I` directories are searched before the library's; the linker
   gets the files in the order of the command line, sloplibc last.
 - **Intermediate files** are files in memory, as in `slopcc -c` (§15): nothing is left

@@ -9,7 +9,8 @@
 //! ordinary build and the slopcc build's slophello. The tools of the published starting
 //! package end with one zero byte more than stage 2's, so a recipe that hands them on
 //! instead of compiling cannot pass; a recipe that does so is built too, to show it.
-//! Last, slopcc is installed and its `cc` builds and runs a program (slopcc-001).
+//! Then slopcc is installed and its `cc` builds and runs a program (slopcc-001). Last, the
+//! C library is in a package of its own, on which a newer slopcc depends (D-261).
 use super::*;
 
 const PACKAGES: &str = "/fixtures/packages";
@@ -172,6 +173,84 @@ fn installed_cc(c: &mut Checks) -> Result<(), String> {
     Ok(())
 }
 
+/// A package.toml without a recipe.
+fn manifest(name: &str, version: &str, runtime: &str) -> String {
+    format!("[package]\nname = \"{}\"\nversion = \"{}\"\ndescription = \"a test\"\nlicense = \"MIT\"\nmaintainer = \"tests\"\narchitecture = [\"x86_64\"]\n\n[dependencies]\nruntime = [{}]\nbuild = []\noptional = []\n", name, version, runtime)
+}
+
+/// The files of the prepared slopcc package as two packages, as D-261 plans it: sloplibc has
+/// lib/ and include/, and slopcc 0.2.0 has bin/ and needs sloplibc. `cc` of the unchanged
+/// slopcc finds the library in the sandbox and in a profile, and a user can go back.
+fn split_library(c: &mut Checks, digest: &str) -> Result<(), String> {
+    for (name, version, runtime) in [("sloplibc", "0.1.0", ""), ("slopcc", "0.2.0", "\"sloplibc\"")] {
+        let own = format!("{}/split-{}", HOME, name);
+        mkdir(&own, 0o700, USER)?;
+        mkdir(&format!("{}/payload", own), 0o755, USER)?;
+        write_file(&format!("{}/package.toml", own), manifest(name, version, runtime).as_bytes(), 0o644, USER)?;
+        for (path, mode, content) in tree(&format!("{}/slopcc/payload", PACKAGES)) {
+            let target = format!("{}/payload/{}", own, path);
+            if (path == "bin" || path.starts_with("bin/")) != (name == "slopcc") {
+                continue;
+            }
+            if mode & ffi::S_IFMT == ffi::S_IFDIR {
+                mkdir(&target, mode & 0o777, USER)?;
+            } else {
+                write_file(&target, &content, mode & 0o777, USER)?;
+            }
+        }
+        let r = spam(Some(USER), &["package", &own, "--sign-key", KEY, "--output", "/home/guest/signed"]);
+        expect(c, &r, 0, &format!("{}-{}-x86_64.slpkg", name, version), &format!("split: {} is packaged", name));
+    }
+    publish(c, digest, &["/home/guest/signed/sloplibc-0.1.0-x86_64.slpkg"], "split: sloplibc is published");
+    expect(c, &spam(Some(USER), &["update"]), 0, "", "split: the client sees sloplibc");
+    expect(c, &spam(Some(USER), &["install", "sloplibc", "--yes"]), 1, "file conflict at include/",
+           "split: sloplibc is refused beside a slopcc that has the same files");
+    publish(c, digest, &["/home/guest/signed/slopcc-0.2.0-x86_64.slpkg"], "split: slopcc without the library is published");
+    expect(c, &spam(Some(USER), &["update"]), 0, "", "split: the client sees the new slopcc");
+
+    // slophello with cc, which has the library only as another package in /deps.
+    let recipe = format!("{}/withcc", RECIPES);
+    copy_tree(&format!("{}/slophello", RECIPES), &recipe)?;
+    write_file(&format!("{}/build.sh", recipe),
+               b"# slopsh-version: 1\nset -eu\ncd /build/src/slophello-0.1.0\nmkdir -p \"$DESTDIR/bin\"\n/deps/slopcc/bin/cc -o \"$DESTDIR/bin/slophello\" slophello.c\n",
+               0o644, USER)?;
+    mkdir("/home/guest/split-out", 0o700, USER)?;
+    let r = spam(Some(USER), &["build", &recipe, "--sign-key", KEY, "--output", "/home/guest/split-out"]);
+    expect(c, &r, 0, "build dependency: slopcc@0.2.0 from repository main at /deps/slopcc", "split: a recipe builds with cc");
+    c.check(r.out.contains("build dependency: sloplibc@0.1.0 from repository main at /deps/sloplibc"),
+            "split: the build sees sloplibc, which only slopcc names");
+    let archive = read_file("/home/guest/split-out/slophello-0.1.0-x86_64.slpkg").unwrap_or_default();
+    let package = spam::package::inspect(&archive).map_err(|e| e.text())?;
+    let wanted = read_file(&format!("{}/slophello/payload/bin/slophello", PACKAGES)).unwrap_or_default();
+    c.check(package.entries().iter().any(|e| e.path == "bin/slophello" && matches!(&e.content, spam::package::Content::File(f) if *f == wanted)),
+            "split: cc in the sandbox gives the slophello of the two commands");
+    // The recipe of sloplibc cannot use such a slopcc, only the starting package. Without
+    // the version SPAM would take the older slopcc, as long as the repository has it.
+    let toml = format!("{}/package.toml", recipe);
+    let metadata = String::from_utf8(read_file(&toml).unwrap_or_default()).map_err(|_| "package.toml")?;
+    write_file(&toml, metadata.replace("name = \"slophello\"", "name = \"sloplibc\"")
+               .replace("[\"slopcc\"]", "[\"slopcc@>=0.2.0\"]").as_bytes(), 0o644, USER)?;
+    let r = build(c, "withcc", &[]);
+    expect(c, &r, 1, "slopcc@0.2.0 requires sloplibc, the package this recipe builds",
+           "split: a build of sloplibc is never given a slopcc that needs it");
+
+    // The user's update from the old layout, and back.
+    let cc = format!("{}/profiles/default/current/tree/bin/cc", STATE);
+    let (source, output) = (format!("{}/hello-cc/hello.c", HOME), format!("{}/hello-cc/split", HOME));
+    let one = read_file(&format!("{}/hello-cc/one", HOME)).unwrap_or_default();
+    for (command, listed) in [(["upgrade", "slopcc", "--yes"], true), (["rollback", "--json", "--yes"], false)] {
+        expect(c, &spam(Some(USER), &command), 0, "", &format!("split: {}", command[0]));
+        let r = spam(Some(USER), &["list"]);
+        c.check(r.out.contains("sloplibc 0.1.0") == listed && r.out.contains(if listed { "slopcc 0.2.0" } else { "slopcc 0.1.1" }),
+                &format!("split: {} changes both packages together", command[0]));
+        let r = run(Some(USER), &cc, &["-o", &output, &source]);
+        c.check(r.status == 0 && r.err.is_empty() && !one.is_empty() && read_file(&output).as_deref() == Some(&one[..]),
+                &format!("split: after {} cc gives the same program", command[0]));
+    }
+    expect(c, &spam(Some(USER), &["check"]), 0, "", "split: spam check passes");
+    Ok(())
+}
+
 pub fn checks(c: &mut Checks) -> Result<(), String> {
     let system = children("/bin");
     c.check(!system.is_empty() && TOOLS.iter().all(|t| !system.iter().any(|n| n == t)), "the base system has no compiler");
@@ -229,6 +308,7 @@ pub fn checks(c: &mut Checks) -> Result<(), String> {
     expect(c, &spam(Some(USER), &["check"]), 0, "", "spam check passes");
 
     installed_cc(c)?;
+    split_library(c, &digest)?;
 
     // The comparison must be able to fail: one changed byte in each required file.
     for file in REQUIRED {
