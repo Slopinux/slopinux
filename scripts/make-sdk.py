@@ -3,7 +3,9 @@
 
 OUT/VERSION         the number of this SDK: raise scripts/sdk-version with the first change
                     to the SDK after an archive with the current number was published
-OUT/include/        sloplibc's public headers and slopcrypto.h
+OUT/include/        sloplibc's public headers
+OUT/slopcrypto/include/  slopcrypto.h, apart from sloplibc's: a component that builds a
+                    candidate of sloplibc must not find the SDK's headers of it (D-260)
 OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary build made them
 OUT/test/           only for test programs: the UBSan builds of both libraries and slopcrypto's
                     rsa.c with its test-only entry (D-248)
@@ -47,9 +49,10 @@ def main():
         files[f"lib/{path.name}"] = path
     for path in test:
         files[f"test/{path.name}"] = path
-    for include in (ROOT / "sloplibc/include", ROOT / "slopcrypto/include"):
-        for path in include.rglob("*.h"):
-            files[f"include/{path.relative_to(include)}"] = path
+    for include, place in (("sloplibc/include", "include"),
+                           ("slopcrypto/include", "slopcrypto/include")):
+        for path in (ROOT / include).rglob("*.h"):
+            files[f"{place}/{path.relative_to(ROOT / include)}"] = path
     for path in (ROOT / "sloplibc/rust").glob("*.rs"):
         files[f"sloplibc/rust/{path.name}"] = path
     sources = [p for part in ("arch", "include", "src")

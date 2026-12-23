@@ -37,7 +37,7 @@ SDK_FILES = {
                      "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py", "analyze.sh",
                      "ubsan-check.sh", "slopcc-build.py", "slopcc-record.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
-                     "kernel-module.py", "dnsserver.py",
+                     "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
                      "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
                      "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
@@ -48,6 +48,8 @@ SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
     "slopfetch": (["slopfetch"], ["bin/slopfetch"]),
+    "sloplibc": (["sloplibc"], ["lib/start.o", "lib/libsloplibc.a", "lib/libsloplibc-ubsan.a",
+                                "lib/libsloplibc.rlib"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),
     "slopsh": (["slopsh"], ["bin/slopsh"]),
     "slopgfx": (["slopgfx"], ["bin/slopgfx"]),

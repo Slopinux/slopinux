@@ -5,6 +5,11 @@
 # not only the probe is instrumented. Also checks that no sanitizer runtime is
 # referenced, that every UBSan library contains traps, and that each UBSan binary was
 # linked against a UBSan library.
+#
+# usage: ubsan-trap-test.sh [FILE...]
+#
+# FILE is one more UBSan program or library to check: here those of other components whose names
+# do not end in -ubsan.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -22,7 +27,6 @@ SUITE_DEBUG=$BUILD/bin/libc-test-ubsan-debug
 MALLOC=$BUILD/bin/malloc-debug-ubsan
 LIB=$BUILD/lib/libsloplibc-ubsan.a
 LIB_DEBUG=$BUILD/lib/libsloplibc-ubsan-debug.a
-CRYPTO_LIB=$BUILD/lib/libslopcrypto-ubsan.a
 TMP=$BUILD/test/ubsan-trap
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -73,13 +77,12 @@ else
 fi
 
 # Every binary this build produces with a -ubsan name (Stage 6 criterion 8 adds the runtime
-# components), the two probes and the slopnet parser and resolver tests, which are UBSan
-# builds whose names do not end in -ubsan (Stage 8 #14k, D-150 choice 15), and the libraries
-# themselves, independent of the test objects. ubsan-check.sh says what must hold.
-if ! scripts/ubsan-check.sh "$TMP" "$BUILD"/bin/*-ubsan "$SUITE_DEBUG" "$BIN" \
-        "$BUILD/bin/slopnet-parser-test" "$BUILD/bin/resolv-test" \
-        "$LIB" "$LIB_DEBUG" "$CRYPTO_LIB" 2>"$TMP/check.err"; then
-    fail "scripts/ubsan-check.sh found a problem"
+# components), the two probes and the resolver test, which are UBSan builds whose names do not
+# end in -ubsan (Stage 8 #14k, D-150 choice 15), the libraries themselves, independent of the
+# test objects, and the arguments. ubsan-check.sh says what must hold.
+set -- "$BUILD"/bin/*-ubsan "$SUITE_DEBUG" "$BIN" "$BUILD/bin/resolv-test" "$LIB" "$LIB_DEBUG" "$@"
+if ! "${SCRIPTS:-scripts}/ubsan-check.sh" "$TMP" "$@" 2>"$TMP/check.err"; then
+    fail "ubsan-check.sh found a problem"
 fi
 while IFS= read -r line; do
     fail "$line"
@@ -109,7 +112,7 @@ fi
 {
     echo "test: UBSan trap build"
     echo "when: $stamp"
-    echo "binaries: every $BUILD/bin/*-ubsan, $SUITE_DEBUG, $BIN, slopnet-parser-test and resolv-test; libraries: $LIB, $LIB_DEBUG, $CRYPTO_LIB"
+    echo "programs and libraries: $*"
     echo "checks: probe 'none' passes; $MODES each end with SIGILL (132); no sanitizer runtime symbols (nm status checked); every UBSan binary and library contains ud2 traps; every UBSan binary links a UBSan sloplibc and no plain sloplibc/slopcrypto"
     echo "result: $result"
     echo "log: $log"
@@ -119,5 +122,5 @@ if [ "$failures" -ne 0 ]; then
     echo "ubsan-trap: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "ubsan-trap: PASS (9 probes trap, one inside sloplibc; libraries instrumented and linked; no sanitizer runtime); report: $report"
+echo "ubsan-trap: PASS (9 probes trap, one inside sloplibc; $# programs and libraries instrumented and linked; no sanitizer runtime); report: $report"
 exit 0

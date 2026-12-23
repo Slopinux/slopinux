@@ -2,7 +2,9 @@
 
 # slopcc compiles all of sloplibc. The packages and the build driver name its files by
 # sloplibc/, so make copies the SDK's source there and then starts again.
+# A sloplibc.lock puts a candidate of sloplibc there instead (D-260).
 include sloplibc/objects.mk
+ifeq ($(SLOPLIBC_CANDIDATE),)
 sloplibc/objects.mk: sdk/source/sloplibc/objects.mk
 	@rm -rf sloplibc build/sloplibc
 	@mkdir -p build
@@ -15,11 +17,15 @@ sloplibc-copy-test:
 	@diff -r sdk/source/sloplibc sloplibc
 	@echo "sloplibc-copy-test: PASS"
 
-# build/bin/cc looks for the library beside its own directory.
-CC_ROOT_FILES += $(LIBDIR)/libsloplibc.a
 $(LIBDIR)/libsloplibc.a: $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@cp $< $@
+else
+sloplibc-copy-test:
+endif
+
+# build/bin/cc looks for the library beside its own directory.
+CC_ROOT_FILES += $(LIBDIR)/libsloplibc.a
 
 UBSAN_PROGRAMS := slopcc-ubsan slopas-ubsan slopld-ubsan sloparc-ubsan cc-ubsan
 

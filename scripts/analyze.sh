@@ -25,19 +25,22 @@ CFLAGS=${CFLAGS:-}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 OUT=$BUILD/test/analyze
+# sloplibc's sources and tests use its private headers.
+PRIVATE="-Isloplibc/arch/x86_64 -Isloplibc/src -Islopcrypto/include"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/analyze-$stamp.txt"
 failures=0
 checked=0
 copied=
-[ ! -d sdk/source ] || copied=./sloplibc
+[ ! -d sdk/source ] || [ -f sloplibc/library.mk ] || copied=./sloplibc
 
 mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 
 # Discover every C source in the repository, excluding build output, VCS data, fetched
 # external sources and, in a component's own repository, the SDK this script is in (D-249).
 # A new top-level component must never be skipped because nobody edited a list here.
-# There ./sloplibc is a copy of the SDK's source, which is analysed where it comes from.
+# There a ./sloplibc without library.mk is a copy of the SDK's source, which is analysed where it
+# comes from. With it, it is sloplibc's own repository or a candidate (D-260).
 # ANALYZE_ROOTS overrides discovery for the self-test.
 search_desc=${ANALYZE_ROOTS:-the repository}
 find_out="$OUT/analyze-sources-$stamp.list"
@@ -91,7 +94,7 @@ for src in $sources; do
     checked=$((checked + 1))
     # CFLAGS is intentionally word-split.
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -Isloplibc/src -Islopcrypto/include -Islopbox -Islopuser -Islopnet \
+    if $CC $CFLAGS $PRIVATE -Islopbox -Islopuser -Islopnet \
         -Islopgfx -Islopcc -fanalyzer -c -o "$obj" "$src" >"$log" 2>&1; then
         echo "analyze: PASS $src"
     else
@@ -141,7 +144,7 @@ if [ -z "$copied" ] && [ -f sloplibc/src/malloc.c ]; then
     obj="$OUT/malloc-debug.o"
     checked=$((checked + 1))
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -Islopcrypto/include -Islopuser -fanalyzer \
+    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 $PRIVATE -Islopuser -fanalyzer \
             -c -o "$obj" sloplibc/src/malloc.c >"$log" 2>&1; then
         echo "analyze: PASS sloplibc/src/malloc.c (debug mode)"
     else
@@ -157,7 +160,7 @@ if [ -f tests/sloplibc/libc-test.c ]; then
     obj="$OUT/libc-test-debug.o"
     checked=$((checked + 1))
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -Islopcrypto/include -Islopuser -fanalyzer \
+    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 $PRIVATE -Islopuser -fanalyzer \
             -c -o "$obj" tests/sloplibc/libc-test.c >"$log" 2>&1; then
         echo "analyze: PASS tests/sloplibc/libc-test.c (debug mode)"
     else

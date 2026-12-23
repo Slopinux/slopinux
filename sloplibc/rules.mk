@@ -4,7 +4,7 @@
     libc-test-ubsan libc-test-ubsan-debug malloc-debug-ubsan ubsan-trap ubsan-trap-run \
     malloc-debug malloc-debug-run malloc-test malloc-test-run userdb-fuzz libc-test-initramfs \
     libc-test-ubsan-initramfs run-test-libc run-test-libc-ubsan math-consts-check rust-test \
-    rust-test-run rust-test-initramfs run-test-rust clippy-sloplibc thread-fault-test \
+    rust-test-run rust-test-initramfs run-test-rust thread-fault-test \
     libc-test-parallel libc-test-limits
 
 ALL_TARGETS += $(RUST_TEST_AUDIT)
@@ -14,26 +14,12 @@ CHECK_TARGETS += libc-test-run malloc-debug-run libc-test-parallel libc-test-lim
     rust-test-initramfs
 QEMU_SUITES += run-test-libc run-test-libc-ubsan run-test-rust
 
-$(OBJ)/sloplibc/%.o: sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(OBJ)/sloplibc/%.o: sloplibc/%.S
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(SLOPLIBC_LIB): $(SLOPLIBC_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc.log \
-	    $(AR) rcs $@ $(SLOPLIBC_OBJS)
+include sloplibc/library.mk
 
 $(SLOPLIBC_DEBUG_MALLOC): sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-malloc-debug.o.log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
 
 $(SLOPLIBC_DEBUG_LIB): $(SLOPLIBC_DEBUG_OBJS)
 	@mkdir -p $(dir $@)
@@ -41,57 +27,40 @@ $(SLOPLIBC_DEBUG_LIB): $(SLOPLIBC_DEBUG_OBJS)
 	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-debug.log \
 	    $(AR) rcs $@ $(SLOPLIBC_DEBUG_OBJS)
 
-$(SLOPLIBC_RLIB): $(wildcard sloplibc/rust/*.rs)
-	@mkdir -p $(dir $@) $(RUST_DEPS)
-	@$(BUILD_STEP) $(LOGS)/rustc-sloplibc.log \
-	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name sloplibc \
-	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloplibc.d \
-	    sloplibc/rust/lib.rs
-
 RUST_ABI_OBJ := $(OBJ)/tests/sloplibc/rust-abi.o
 $(RUST_ABI_OBJ): tests/sloplibc/rust-abi.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-rust-abi.o.log \
-	    $(CC) $(CFLAGS) -Islopcrypto/include -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -I$(SLOPCRYPTO_INCLUDE) -Isloplibc/src -c -o $@ $<
 -include $(RUST_ABI_OBJ:.o=.d)
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs,,$(RUST_ABI_OBJ)))
 # The allocator scaling test through Rust's global allocator (D-121), linked against the
 # instrumented allocator object ahead of libsloplibc.a.
 $(eval $(call RUST_PROGRAM,malloc-scale-rust,tests/rust/malloc-scale.rs,,$(OBJ)/malloc-test/malloc.o))
 
-clippy-sloplibc:
-	@mkdir -p $(BUILD)/test/clippy/sloplibc
-	@$(BUILD_STEP) $(LOGS)/clippy-sloplibc.log \
-	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name sloplibc \
-	    --out-dir $(BUILD)/test/clippy/sloplibc --emit=metadata sloplibc/rust/lib.rs
-CLIPPY_TARGETS += clippy-sloplibc
-CLIPPY_ROOTS += sloplibc/rust/lib.rs
-
--include $(RUST_DEPS)/sloplibc.d
-
 rust-test: $(RUST_TEST_AUDIT)
 
 rust-test-run: $(RUST_TEST_AUDIT)
 	@BUILD="$(BUILD)" RUST_SYSROOT="$(RUST_SYSROOT)" scripts/tests/rust-test.sh
 
-$(RUST_TEST_INITRAMFS): $(RUST_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+$(RUST_TEST_INITRAMFS): $(RUST_TEST_AUDIT) $(SCRIPTS)/make-initramfs.sh $(SCRIPTS)/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-rust-test.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-initramfs.sh $(RUST_TEST) $@ $(ROOTFS_RUST_TEST)
+	    $(SCRIPTS)/make-initramfs.sh $(RUST_TEST) $@ $(ROOTFS_RUST_TEST)
 
 rust-test-initramfs: $(RUST_TEST_INITRAMFS)
 
 run-test-rust: $(RUST_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (rust-test)" BANNER="rust-test: PASS" \
-	    scripts/run-qemu.sh test
+	    $(SCRIPTS)/run-qemu.sh test
 
 # sloplibc startup/syscall test (host and QEMU fixture)
 
 $(OBJ)/tests/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -Isloplibc/src -c -o $@ $<
 
 $(LIBC_TEST): $(LIBC_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -101,7 +70,7 @@ $(LIBC_TEST): $(LIBC_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LIBC_TEST_AUDIT): $(LIBC_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-libc-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST).map $(LIBC_TEST)
+	    $(PYTHON) $(ELF_AUDIT) --map $(LIBC_TEST).map $(LIBC_TEST)
 	@touch $@
 	@echo "libc-test: audited"
 
@@ -111,7 +80,7 @@ $(THREAD_FAULT): $(OBJ)/tests/sloplibc/thread-fault.o $(SLOPLIBC_START) $(SLOPLI
 	@$(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=slop_thread_clone,--wrap=free,--wrap=read -o $@ $^
 
 thread-fault-test: $(THREAD_FAULT)
-	@$(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@$(PYTHON) $(ELF_AUDIT) --map $<.map $<
 	@dir=$$(mktemp -d "$(BUILD)/thread-fault.XXXXXX") || exit 1; \
 	    trap 'rm -rf "$$dir"' EXIT; cd "$$dir" && timeout 10 "$<"
 
@@ -130,7 +99,7 @@ libc-test-limits:
 $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-debug-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
 
 $(LIBC_TEST_DEBUG): $(LIBC_TEST_DEBUG_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 	@mkdir -p $(dir $@)
@@ -140,33 +109,17 @@ $(LIBC_TEST_DEBUG): $(LIBC_TEST_DEBUG_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_L
 
 $(LIBC_TEST_DEBUG_AUDIT): $(LIBC_TEST_DEBUG)
 	@$(BUILD_STEP) $(LOGS)/audit-libc-test-debug.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_DEBUG).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(LIBC_TEST_DEBUG).map \
 	    $(LIBC_TEST_DEBUG)
 	@touch $@
 	@echo "libc-test-debug: audited"
 
 # UBSan trap build (criterion 5a): sloplibc, the libc test suite and the trap probes.
 
-$(OBJ)/ubsan/sloplibc/%.o: sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
-
-$(OBJ)/ubsan/sloplibc/%.o: sloplibc/%.S
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
-
-$(SLOPLIBC_UBSAN_LIB): $(SLOPLIBC_UBSAN_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-ubsan.log \
-	    $(AR) rcs $@ $(SLOPLIBC_UBSAN_OBJS)
-
 $(SLOPLIBC_UBSAN_DEBUG_MALLOC): sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-malloc-debug.o.log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
 
 $(SLOPLIBC_UBSAN_DEBUG_LIB): $(SLOPLIBC_UBSAN_DEBUG_OBJS)
 	@mkdir -p $(dir $@)
@@ -177,7 +130,7 @@ $(SLOPLIBC_UBSAN_DEBUG_LIB): $(SLOPLIBC_UBSAN_DEBUG_OBJS)
 $(OBJ)/ubsan/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-debug-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
 
 $(LIBC_TEST_UBSAN_DEBUG): $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) \
                           $(SLOPLIBC_UBSAN_DEBUG_LIB)
@@ -188,7 +141,7 @@ $(LIBC_TEST_UBSAN_DEBUG): $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) 
 
 $(LIBC_TEST_UBSAN_DEBUG_AUDIT): $(LIBC_TEST_UBSAN_DEBUG)
 	@$(BUILD_STEP) $(LOGS)/audit-libc-test-ubsan-debug.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_UBSAN_DEBUG).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(LIBC_TEST_UBSAN_DEBUG).map \
 	    $(LIBC_TEST_UBSAN_DEBUG)
 	@touch $@
 	@echo "libc-test-ubsan-debug: audited"
@@ -202,7 +155,7 @@ $(MALLOC_DEBUG_UBSAN): $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPLIBC_UBSAN_START) \
 
 $(MALLOC_DEBUG_UBSAN_AUDIT): $(MALLOC_DEBUG_UBSAN)
 	@$(BUILD_STEP) $(LOGS)/audit-malloc-debug-ubsan.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(MALLOC_DEBUG_UBSAN).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(MALLOC_DEBUG_UBSAN).map \
 	    $(MALLOC_DEBUG_UBSAN)
 	@touch $@
 	@echo "malloc-debug-ubsan: audited"
@@ -210,7 +163,7 @@ $(MALLOC_DEBUG_UBSAN_AUDIT): $(MALLOC_DEBUG_UBSAN)
 $(OBJ)/ubsan/tests/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) $(UBSAN_FLAGS) -Isloplibc/src -c -o $@ $<
 
 $(LIBC_TEST_UBSAN): $(LIBC_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
@@ -220,7 +173,7 @@ $(LIBC_TEST_UBSAN): $(LIBC_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_U
 
 $(LIBC_TEST_UBSAN_AUDIT): $(LIBC_TEST_UBSAN)
 	@$(BUILD_STEP) $(LOGS)/audit-libc-test-ubsan.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_UBSAN).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(LIBC_TEST_UBSAN).map \
 	    $(LIBC_TEST_UBSAN)
 	@touch $@
 	@echo "libc-test-ubsan: audited"
@@ -233,7 +186,7 @@ $(UBSAN_TRAP): $(UBSAN_TRAP_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 
 $(UBSAN_TRAP_AUDIT): $(UBSAN_TRAP)
 	@$(BUILD_STEP) $(LOGS)/audit-ubsan-trap.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(UBSAN_TRAP).map $(UBSAN_TRAP)
+	    $(PYTHON) $(ELF_AUDIT) --map $(UBSAN_TRAP).map $(UBSAN_TRAP)
 	@touch $@
 	@echo "ubsan-trap: audited"
 
@@ -245,19 +198,17 @@ malloc-debug-ubsan: $(MALLOC_DEBUG_UBSAN_AUDIT)
 
 ubsan-trap: $(UBSAN_TRAP_AUDIT)
 
+# In the Slopinux repository the top Makefile adds the other components' UBSan builds.
 ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
-                $(MALLOC_DEBUG_UBSAN_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
-                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) $(BUILD)/.audit-sloptls-test-ubsan \
-                $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-spam-https-test-ubsan \
-                $(SLOPNET_PARSER_TEST_AUDIT) $(RESOLV_TEST_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
+                $(MALLOC_DEBUG_UBSAN_AUDIT) $(RESOLV_TEST_AUDIT)
+	@BUILD="$(BUILD)" SCRIPTS="$(SCRIPTS)" scripts/tests/ubsan-trap-test.sh $(UBSAN_TRAP_FILES)
 
 # Allocator debug mode (criterion 5b).
 
 $(MALLOC_DEBUG_OBJ): tests/sloplibc/malloc-debug.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-malloc-debug.o.log \
-	    $(CC) $(CFLAGS) -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -Isloplibc/src -c -o $@ $<
 
 $(MALLOC_DEBUG): $(MALLOC_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 	@mkdir -p $(dir $@)
@@ -267,7 +218,7 @@ $(MALLOC_DEBUG): $(MALLOC_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
 
 $(MALLOC_DEBUG_AUDIT): $(MALLOC_DEBUG)
 	@$(BUILD_STEP) $(LOGS)/audit-malloc-debug.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(MALLOC_DEBUG).map $(MALLOC_DEBUG)
+	    $(PYTHON) $(ELF_AUDIT) --map $(MALLOC_DEBUG).map $(MALLOC_DEBUG)
 	@touch $@
 	@echo "malloc-debug: audited"
 
@@ -283,22 +234,22 @@ malloc-debug: $(MALLOC_DEBUG_AUDIT)
 $(OBJ)/malloc-test/malloc.o: sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc.log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -DSLOP_MALLOC_TEST=1 -c -o $@ $<
 
 $(OBJ)/malloc-test/malloc-debug.o: sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc-debug.log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) -DSLOP_MALLOC_DEBUG=1 -DSLOP_MALLOC_TEST=1 -c -o $@ $<
 
 $(OBJ)/malloc-test/malloc-ubsan.o: sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc-ubsan.log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) $(UBSAN_FLAGS) -DSLOP_MALLOC_TEST=1 -c -o $@ $<
 
 $(OBJ)/malloc-test/malloc-ubsan-debug.o: sloplibc/src/malloc.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-malloc-test-malloc-ubsan-debug.log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOP_MALLOC_TEST=1 -c -o $@ $<
+	    $(CC) $(CFLAGS) $(SLOPLIBC_PRIVATE) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOP_MALLOC_TEST=1 -c -o $@ $<
 
 # $(1): program name, $(2): test object, $(3): instrumented allocator object,
 # $(4): start.o, $(5): the library variant whose malloc.o the allocator object replaces.
@@ -308,9 +259,9 @@ $(BIN)/$(1): $(2) $(3) $(4) $(5)
 	@$$(BUILD_STEP) $$(LOGS)/link-$(1).log \
 	    $$(CC) $$(LDFLAGS) -Wl,-Map=$$@.map -o $$@ $(2) $(4) $(3) $(5)
 
-$(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
+$(BUILD)/.audit-$(1): $(BIN)/$(1) $(ELF_AUDIT)
 	@$$(BUILD_STEP) $$(LOGS)/audit-$(1).log \
-	    $$(PYTHON) scripts/elf-audit.py --map $(BIN)/$(1).map $(BIN)/$(1)
+	    $$(PYTHON) $(ELF_AUDIT) --map $(BIN)/$(1).map $(BIN)/$(1)
 	@touch $$@
 	@echo "$(1): audited"
 endef
@@ -331,9 +282,9 @@ $(RESOLV_TEST): $(RESOLV_TEST_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@$(BUILD_STEP) $(LOGS)/link-resolv-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
-$(RESOLV_TEST_AUDIT): $(RESOLV_TEST) scripts/elf-audit.py
+$(RESOLV_TEST_AUDIT): $(RESOLV_TEST) $(ELF_AUDIT)
 	@$(BUILD_STEP) $(LOGS)/audit-resolv-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	    $(PYTHON) $(ELF_AUDIT) --map $<.map $<
 	@touch $@
 	@echo "resolv-test: audited"
 
@@ -341,27 +292,27 @@ resolv-test: $(RESOLV_TEST_AUDIT)
 
 libc-test-initramfs: $(LIBC_TEST_INITRAMFS)
 
-$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) $(SCRIPTS)/make-initramfs.sh $(SCRIPTS)/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
+	    $(SCRIPTS)/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
 
 libc-test-ubsan-initramfs: $(LIBC_TEST_UBSAN_INITRAMFS)
 
-$(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+$(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) $(SCRIPTS)/make-initramfs.sh $(SCRIPTS)/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
+	    $(SCRIPTS)/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
 
 run-test-libc: $(LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
+	    $(SCRIPTS)/run-qemu.sh test
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" QEMU_SMP=2 LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
+	    $(SCRIPTS)/run-qemu.sh test
 
 # The generated maths constants must match their generator (D-018).
 math-consts-check:
@@ -388,16 +339,16 @@ resolv-unit: $(RESOLV_TEST_AUDIT)
 
 # At least 10,000 generated DNS replies (Stage 9 criterion 3); a hang fails by timeout.
 resolv-fuzz: $(RESOLV_TEST_AUDIT)
-	@timeout 600 $(RESOLV_TEST) fuzz $(SLOPNET_FUZZ_CASES)
+	@timeout 600 $(RESOLV_TEST) fuzz $(RESOLV_FUZZ_CASES)
 
 # The resolver and TCP connect against a scripted DNS server and TCP servers on loopback.
 resolv-host-test: $(RESOLV_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/sloplibc/resolv_test.py
 
 # Header dependencies generated by -MMD.
--include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_MALLOC:.o=.d) $(SLOPLIBC_START:.o=.d) \
+-include $(SLOPLIBC_DEBUG_MALLOC:.o=.d) \
     $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) $(OBJ)/tests/sloplibc/thread-fault.d \
-    $(MALLOC_DEBUG_OBJ:.o=.d) $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
+    $(MALLOC_DEBUG_OBJ:.o=.d) \
     $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) $(SLOPLIBC_UBSAN_DEBUG_MALLOC:.o=.d) \
     $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d) \
     $(MALLOC_TEST_IMPLS:.o=.d) $(MALLOC_TEST_OBJS:.o=.d) $(RESOLV_TEST_OBJ:.o=.d)
