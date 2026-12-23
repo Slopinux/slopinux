@@ -178,7 +178,8 @@ if __name__ == "__main__":
     logs.mkdir(exist_ok=True)
     iso = build / "slopinux-live.iso"
     accel = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
-    timeout = float(os.getenv("TIMEOUT") or 180)
+    # Four times the slowest boot under TCG, 55 s, rounded up (D-081).
+    timeout = float(os.getenv("TIMEOUT") or 240)
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         directory = Path(tmp)
         make_sentinel(directory / "sentinel.img")
