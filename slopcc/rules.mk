@@ -330,6 +330,7 @@ slopcc-libc-math: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC
 # Since 14m (D-152, README §19) the trees also hold slopld and sloparc: the whole
 # toolchain, stage 2 of the self-hosting check below.
 SLOPCC2      := $(abspath $(BUILD))/slop-stage2
+SLOPCC2_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))
 SLOPCC2_OBJS := $(sort $(SLOPLIBC_OBJS) $(SLOPLIBC_START) $(SLOPCC_OBJS) $(SLOPAS_OBJS) \
                   $(SLOPLD_OBJS) $(SLOPARC_OBJS) $(CC_COMMAND_OBJS))
 SLOPCC2_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPCC2_OBJS)),\
@@ -344,7 +345,7 @@ SLOPCC2_HEADERS := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h
 SLOPCC2_SOURCE_DIRS := slopcc sloplibc slopinit sloplog scripts
 # The outputs and the make variables of a stage tree: $(call slopcc2_vars,DIR,LEVEL).
 slopcc_tools = $(addprefix $(1)/bin/,slopcc slopas slopld sloparc cc)
-slopcc2_vars = SLOPB=$(1) SLOPB_OPT=-$(2) SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" \
+slopcc2_vars = SLOPB=$(1) SLOPB_OPT=-$(2) SLOPB_CPPFLAGS="$(SLOPCC2_CPPFLAGS)" \
     SLOPB_LIBC_OBJS="$(patsubst $(OBJ)/%,$(1)/obj/%,$(SLOPLIBC_OBJS))" \
     SLOPB_SLOPCC_OBJS="$(patsubst $(OBJ)/%,$(1)/obj/%,$(SLOPCC_OBJS))" \
     SLOPB_SLOPAS_OBJS="$(patsubst $(OBJ)/%,$(1)/obj/%,$(SLOPAS_OBJS))" \
@@ -407,23 +408,24 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built $(ELF_AUDIT)
 # together, below SLOPCC_PACKAGES, the trees a key holder signs with `spam package` (the
 # starting package slopcc-bootstrap, slopcc and slophello) and the recipes of the last two.
 # It signs nothing and reads no key. The tools are stage 2's, without optimisation, and
-# slophello is the slopcc build's; all are audited here or by their own stamps.
+# slophello is built with them as its recipe does it; all are audited here.
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
-ifneq ($(SLOPB_OPT),)
-# The one published recipe has no -O1. Ask the default graph to check its
-# own prerequisites, including when the image requests the manifest directly.
-# Finish the shared stage-2 prerequisite before starting the nested make.
-.PHONY: slopcc-package-default
-$(SLOPCC_PACKAGES)/SHA256SUMS: slopcc-package-default
-slopcc-package-default: $(SLOPCC2)-O0/.built
-	@$(MAKE) --no-print-directory SLOPB_OPT= slopcc-packages
-else
-$(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
+SLOPCC_SLOPHELLO := $(BUILD)/slopcc-slophello/slophello
+$(SLOPCC_SLOPHELLO): $(SLOPCC2)-O0/.built slophello/slophello.c $(ELF_AUDIT)
+	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopcc-slophello.log $(SLOPCC2)-O0/bin/slopcc -c \
+	    -Isloplibc/include -o $@.o slophello/slophello.c
+	@$(BUILD_STEP) $(LOGS)/link-slopcc-slophello.log $(SLOPCC2)-O0/bin/slopld -static \
+	    -Map=$@.map -o $@ $@.o $(SLOPCC2)-O0/obj/sloplibc/arch/x86_64/start.o \
+	    $(SLOPCC2)-O0/lib/libsloplibc.a
+	@$(BUILD_STEP) $(LOGS)/audit-slopcc-slophello.log $(PYTHON) $(ELF_AUDIT) --map $@.map $@
+
+$(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPCC_SLOPHELLO) LICENSE \
         slophello/slophello.c $(ELF_AUDIT) scripts/make-slopcc-packages.py \
         scripts/release.py $(wildcard spam/recipes/*/*)
 	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
-	@$(SLOPB_VERIFY)
 	@mkdir -p $(LOGS)
 	@for t in slopcc slopas slopld sloparc cc; do \
 	    $(BUILD_STEP) $(LOGS)/audit-slopcc-packages-$$t.log \
@@ -431,14 +433,13 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
 	            $(SLOPCC2)-O0/bin/$$t || exit 1; \
 	done
 	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --stage2 $(SLOPCC2)-O0 \
-	    --slophello $(SLOPB)/bin/slophello --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)" \
+	    --slophello $(SLOPCC_SLOPHELLO) --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)" \
 	    --sloplibc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLIBC_OBJS))" \
 	    --slopcc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPCC_OBJS))" \
 	    --slopas "$(call SLOPCC_PACKAGES_OBJS,$(SLOPAS_OBJS))" \
 	    --slopld "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLD_OBJS))" \
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))" \
 	    --cc "$(call SLOPCC_PACKAGES_OBJS,$(CC_COMMAND_OBJS))"
-endif
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
 	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --verify \
 	    --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)"
@@ -469,7 +470,7 @@ slopcc-stage-ir: $(SLOPCC2)-O0/.built
 SLOPCC2_LIBC_C_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPLIBC_OBJS)),$(wildcard $(o).c))
 slopcc-opt-gain: slopcc-stage2 $(QEMU_INSN_COUNT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas
 	@BUILD="$(BUILD)" SLOPCC2="$(SLOPCC2)" LIBC_C_SRCS="$(SLOPCC2_LIBC_C_SRCS)" \
-	    SLOPB_CPPFLAGS="$(SLOPB_CPPFLAGS)" QEMU_INSN_COUNT="$(QEMU_INSN_COUNT)" \
+	    SLOPB_CPPFLAGS="$(SLOPCC2_CPPFLAGS)" QEMU_INSN_COUNT="$(QEMU_INSN_COUNT)" \
 	    $(PYTHON) tests/slopcc/opt_gain.py
 
 # slopld against GNU ld on every C link of the build (14h, D-141): both binaries audited,
