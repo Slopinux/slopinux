@@ -16,7 +16,7 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
 
 A library has no recipe: `make release` builds it from the released archive alone (D-254).
 A component that links one gets its source as such an archive, made here from the library's
-files, and curl serves that too.
+files, and curl serves that too. spam's suites must refuse a sloptls without the files for tests.
 slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
 recipe's result must be the package itself (D-255).
 
@@ -514,6 +514,33 @@ def leave_protected(build):
         path.chmod(mode)
 
 
+def test_candidate(work, suite):
+    """The suite refuses a release of sloptls without a file that only spam's tests need, which
+    sloptls's own `make release` cannot notice. It is tried as before a public release: the
+    archive lies in build/ and its sum in sloptls.lock."""
+    out, path = work / "repository", LIBRARIES[0]
+    lock, archive = out / "sloptls.lock", out / "build" / path.name
+    before = lock.read_text()
+    with tarfile.open(path) as good:
+        needed = [name for name in good.getnames() if name.startswith("sloptls/testing/")]
+        check(len(needed) == 2, f"the files for the tests of programs: {needed}")
+        for missing in needed:
+            with tarfile.open(archive, "w:gz") as bad:
+                for member in good:
+                    if member.name != missing:
+                        bad.addfile(member, good.extractfile(member) if member.isfile() else None)
+            lock.write_text(before.replace(digest(path), digest(archive)))
+            shutil.rmtree(out / "sloptls")
+            status, output = make(out, suite)
+            check(status != 0 and Path(missing).name in output and (out / "sloptls").exists(),
+                  f"a sloptls without {missing} was accepted: {output}")
+    lock.write_text(before)
+    archive.unlink()
+    shutil.rmtree(out / "sloptls")
+    status, output = make(out, suite)
+    check(status == 0, output)
+
+
 def test_clean(work):
     """`make clean` and .gitignore spare the sources of a component that has the name of another
     one's generated directory, as sloplibc has of slopcc's."""
@@ -611,6 +638,8 @@ def main():
         test_full(work)
     test_use(work, component, lists)
     test_library(work)
+    if component == "spam":
+        test_candidate(work, lists["suites"][0])
     if component == "slopcc":
         test_slopcc_copy(work)
     if component == FULL:
