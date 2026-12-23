@@ -255,6 +255,13 @@ def disk(work, build, kernel, loader):
     image.replace(build / image.name)
 
 
+def write_iso(image, tree, label, *boot):
+    """The same bytes at any time and for any builder: fixed dates and owner."""
+    run("xorriso", "-as", "mkisofs", "-V", label, *boot,
+        "--modification-date=2000010100000000", "--set_all_file_dates", "2000010100000000",
+        "-uid", "0", "-gid", "0", "-o", image, tree)
+
+
 def iso(work, build, kernel, loader):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
@@ -273,9 +280,7 @@ def iso(work, build, kernel, loader):
     cd.mkdir()
     esp(work, kernel, loader, initrd).rename(cd / "esp.img")
     image = work / "slopinux.iso"
-    run("xorriso", "-as", "mkisofs", "-V", "SLOPINUX", "-e", "esp.img",
-        "-no-emul-boot", "--modification-date=2000010100000000",
-        "--set_all_file_dates", "2000010100000000", "-o", image, cd)
+    write_iso(image, cd, "SLOPINUX", "-e", "esp.img", "-no-emul-boot")
     image.replace(build / image.name)
 
 
@@ -294,10 +299,8 @@ def live_iso(work, build, kernel, loader):
     copy_file(ROOT / "config/slop/live/motd", cd / "README.TXT", 0o644)
     image = work / "slopinux-live.iso"
     # One ESP, addressed by the optical boot catalog and by GPT on USB.
-    run("xorriso", "-as", "mkisofs", "-V", "SLOPLIVE", "-efi-boot-part",
-        "--efi-boot-image", "-e", "esp.img",
-        "-no-emul-boot", "--modification-date=2000010100000000",
-        "--set_all_file_dates", "2000010100000000", "-o", image, cd)
+    write_iso(image, cd, "SLOPLIVE", "-efi-boot-part", "--efi-boot-image", "-e", "esp.img",
+              "-no-emul-boot")
     image.replace(build / image.name)
 
 

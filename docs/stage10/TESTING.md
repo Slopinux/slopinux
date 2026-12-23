@@ -18,6 +18,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   media tools (D-244). Both suites write the serial output of every boot to
   `build/logs/stage10-*.log` and `build/logs/live-*.log`, and `run-test-live` its
   screenshots to `build/logs/live-*.ppm`; CI keeps them.
+- Both suites first check that the files in their ISO belong to user and group 0, so that
+  the ISO does not depend on who builds it (#491).
 - `make run-test-live` boots the Live ISO six times through OVMF. Optical
   boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
   and PS/2 disabled covers `T`, `V` and `G` with and without a USB mouse.
