@@ -52,6 +52,11 @@ def process_alive(pid):
     return fields.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
 
 
+def asleep(pid):
+    """Whether `pid` waits for something: for input, a child or a signal."""
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
+
+
 def executable_file(path):
     """Whether `path` (followed, also across mount namespaces) is an executable file."""
     status = os.stat(path)
@@ -68,6 +73,7 @@ class Terminal:
 
     def __init__(self, test, env, cwd, columns=0, shell=SHELL):
         self.test = test
+        self.shell = shell
         self.primary, secondary = os.openpty()
         if columns:
             fcntl.ioctl(secondary, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
@@ -105,6 +111,24 @@ class Terminal:
 
     def send(self, data):
         os.write(self.primary, data)
+
+    def notice(self, text):
+        """Presses Enter until slopsh reports `text` about a job before its prompt."""
+        self.test.wait_for(lambda: text in self.run(b""), text)
+
+    def foreground(self, count=1):
+        """Waits until a job of `count` programs has started and owns the terminal."""
+        def started():
+            group = os.tcgetpgrp(self.primary)
+            programs = 0
+            for entry in Path("/proc").glob("[0-9]*"):
+                try:
+                    if os.getpgid(int(entry.name)) == group:
+                        programs += os.readlink(entry / "exe") != str(self.shell)
+                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    pass
+            return group != self.child.pid and programs == count
+        self.test.wait_for(started, f"{count} programs in the foreground")
 
     def read_for(self, seconds):
         """Read what is available for a short while, then return and clear it."""
@@ -146,6 +170,13 @@ class SlopshTests(unittest.TestCase):
         return subprocess.run([shell, *args], input=data, capture_output=True,
                               env=self.env if env is None else env, cwd=cwd or self.work,
                               timeout=RUN_LIMIT)
+
+    def wait_for(self, condition, what, limit=10):
+        """Waits until condition() is true. A fixed time is too short on a busy machine."""
+        deadline = time.monotonic() + limit
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, f"waiting for {what}")
+            time.sleep(0.01)
 
     def command(self, text, *args, data=b"", status=0, output=None, diagnostic=None):
         result = self.run_shell("-c", text, *args, data=data)
@@ -1938,6 +1969,14 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         with self.assertRaisesRegex(AssertionError, "no job reads fifo"):
             self.end_fifo(limit=0.1)
 
+    def test_notice_of_a_late_job(self):
+        # Regression (#519): `notice` waits for a job that stops only after a second.
+        session = self.terminal()
+        session.run(b"{ slopbox sleep 1; cat; } &")
+        session.notice(b"[1] + Stopped (SIGTTIN)")
+        with self.assertRaisesRegex(AssertionError, "waiting for"):
+            self.wait_for(lambda: False, "nothing", limit=0.1)
+
     def test_background_lists_and_last_pid(self):
         self.command("printf '[%s]' \"$!\"", output=b"[]")
         # The list runs concurrently; `wait` collects it and `$!` names it.
@@ -2081,12 +2120,12 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
     def test_wait_is_interrupted_by_a_trapped_signal(self):
         self.fifo()
         child = subprocess.Popen(
-            [SHELL, "-c", "trap 'printf T' USR1; cat fifo >/dev/null & printf w; wait $!; "
+            [SHELL, "-c", "trap 'printf T' USR1; cat fifo >/dev/null & : >started; wait $!; "
              "printf ' %s ' $?; slopbox kill $!; wait $!; printf %s $?"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, cwd=self.work)
         try:
-            self.assertEqual(child.stdout.read(1), b"w")
-            time.sleep(0.3)                    # let `wait` block
+            self.wait_for((self.work / "started").exists, "the line before `wait`")
+            self.wait_for(lambda: asleep(child.pid), "`wait` to block")
             child.send_signal(signal.SIGUSR1)
             output, errors = child.communicate(timeout=5)
         finally:
@@ -2110,14 +2149,14 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # A foreground command ends; the rest of the line is abandoned.
         session.send(b"cat; printf after\n")
         session.read_until(b"cat; printf after\r\n")
-        time.sleep(0.2)                        # until cat owns the terminal
+        session.foreground()
         session.send(b"\x03")
         output = session.read_until(b"slopsh$ ")
         self.assertNotIn(b"after", output)
         self.assertIn(b"130", session.run(b"printf %s $?"))
         # A loop of builtins in the shell itself stops too.
-        session.send(b"while true; do :; done\n")
-        time.sleep(0.2)
+        session.send(b"while true; do : >looping; done\n")
+        self.wait_for((self.work / "looping").exists, "the loop")
         session.send(b"\x03")
         session.read_until(b"slopsh$ ")
         self.assertIn(b"130", session.run(b"printf %s $?"))
@@ -2129,9 +2168,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         session.run(b"trap '' INT")
         session.send(b"cat\n")
         session.read_until(b"cat\r\n")
-        time.sleep(0.2)
+        session.foreground()
         session.send(b"\x03")
-        time.sleep(0.2)
+        session.read_until(b"^C")
         session.send(b"\x04")
         session.read_until(b"slopsh$ ")
         self.assertIn(b"\r\n0", session.run(b"printf %s $?"))
@@ -2146,14 +2185,13 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertRegex(output, rb"\[1\] \d+\r\n")
         self.assertIn(b"[1] + Running cat fifo >/dev/null\r\n", session.run(b"jobs"))
         self.end_fifo()                        # cat reads EOF and ends
-        time.sleep(0.2)
-        self.assertIn(b"[1] + Done cat fifo >/dev/null\r\n", session.run(b""))
+        session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
         self.assertNotIn(b"[1]", session.run(b"jobs"))
 
         # Ctrl-Z stops the foreground job; bg resumes it in the background.
         session.send(b"cat fifo >/dev/null\n")
         session.read_until(b"cat fifo >/dev/null\r\n")
-        time.sleep(0.2)
+        session.foreground()
         session.send(b"\x1a")
         self.assertIn(b"[1] + Stopped (SIGTSTP) cat fifo >/dev/null\r\n",
                       session.read_until(b"slopsh$ "))
@@ -2161,13 +2199,11 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertIn(b"[1] cat fifo >/dev/null &\r\n", session.run(b"bg"))
         self.assertIn(b"[1] + Running", session.run(b"jobs"))
         self.end_fifo()
-        time.sleep(0.2)
-        self.assertIn(b"[1] + Done cat fifo >/dev/null\r\n", session.run(b""))
+        session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
 
         # A background job reading the terminal stops; fg gives it the terminal.
         session.run(b"cat &")
-        time.sleep(0.2)
-        self.assertIn(b"[1] + Stopped (SIGTTIN) cat\r\n", session.run(b""))
+        session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n")
         session.send(b"fg %1\n")
         session.read_until(b"fg %1\r\ncat\r\n")
         # slopbox cat writes what it read at end of input (Ctrl-D).
@@ -2180,7 +2216,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # A pipeline is one job: Ctrl-Z stops both stages, Ctrl-C ends both.
         session.send(b"cat | cat\n")
         session.read_until(b"cat | cat\r\n")
-        time.sleep(0.2)
+        session.foreground(2)
         session.send(b"\x1a")
         self.assertIn(b"Stopped (SIGTSTP) cat | cat", session.read_until(b"slopsh$ "))
         session.send(b"fg\n")
@@ -2205,7 +2241,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         session = self.terminal()
         session.send(b"cat\n")
         session.read_until(b"cat\r\n")
-        time.sleep(0.2)
+        session.foreground()
         modes = termios.tcgetattr(session.primary)
         modes[3] &= ~termios.ECHO               # the job turns echo off
         termios.tcsetattr(session.primary, termios.TCSANOW, modes)
@@ -2215,9 +2251,8 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                         "the shell's modes are back after Ctrl-Z")
         session.send(b"fg\n")
         session.read_until(b"fg\r\ncat\r\n")
-        time.sleep(0.2)
-        self.assertFalse(termios.tcgetattr(session.primary)[3] & termios.ECHO,
-                         "fg restores the job's modes")
+        self.wait_for(lambda: not termios.tcgetattr(session.primary)[3] & termios.ECHO,
+                      "fg to restore the job's modes")
         session.send(b"\x04")
         session.read_until(b"slopsh$ ")
         self.assertTrue(termios.tcgetattr(session.primary)[3] & termios.ECHO,
@@ -3137,8 +3172,9 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                 self.command(f"{text}; printf '%s' \"$?\"", data=b"v\n", output=b"2",
                              diagnostic=message)
         session = self.terminal()
-        session.send(b"read x; printf after\n")
-        time.sleep(0.2)
+        session.send(b": >started; read x; printf after\n")
+        self.wait_for((self.work / "started").exists, "the line before `read`")
+        self.wait_for(lambda: asleep(session.child.pid), "`read` to block")
         session.send(b"\x03")
         self.assertNotIn(b"after", session.read_until(b"slopsh$ ").split(b"^C")[-1])
         self.assertIn(b"130|", session.run(b"printf '%s|' $?"))
@@ -3164,13 +3200,26 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
             finally:
                 os.close(tty)
 
+        def taken():
+            tty = os.open(f"/proc/{session.child.pid}/fd/0", os.O_RDWR | os.O_NOCTTY)
+            try:
+                waiting = fcntl.ioctl(tty, termios.FIONREAD, struct.pack("i", 0))
+            finally:
+                os.close(tty)
+            return struct.unpack("i", waiting)[0] == 0
+
         for typed in (b"a", b"a\\"):
             with self.subTest(typed=typed):
                 byte_at_a_time()
-                session.send(b"read v; printf after\n")
-                time.sleep(0.2)
+                started = self.work / f"started{len(typed)}"
+                session.send(b": >%s; read v; printf after\n" % started.name.encode())
+                self.wait_for(started.exists, "the line before `read`")
+                self.wait_for(lambda: asleep(session.child.pid), "`read` to block")
+                session.read_until(b"after^J")
                 session.send(typed)
-                time.sleep(0.2)
+                session.read_until(typed)
+                self.wait_for(lambda: taken() and asleep(session.child.pid),
+                              "`read` to take the bytes and block again")
                 session.send(b"\x03")
                 session.read_until(b"slopsh$ ")
                 self.assertIn(b"[130]", session.run(b"printf '[%s]' $?"))
