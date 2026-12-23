@@ -130,11 +130,10 @@ spam-fuzz-run: $(BUILD)/.audit-spam-fuzz
 	@BUILD="$(BUILD)" scripts/tests/spam-fuzz-test.sh
 
 SPAM_UNIT_INITRAMFS := $(BUILD)/spam-unit-initramfs.cpio
-$(SPAM_UNIT_INITRAMFS): $(BUILD)/.audit-spam-unit scripts/make-initramfs.sh $(SCRIPTS)/mkcpio.py
+$(SPAM_UNIT_INITRAMFS): $(BUILD)/.audit-spam-unit $(SCRIPTS)/make-initramfs.sh $(SCRIPTS)/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-spam-unit.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    MKCPIO="$(SCRIPTS)/mkcpio.py" \
-	    scripts/make-initramfs.sh $(BIN)/spam-unit $@ $(BUILD)/rootfs-spam-unit
+	    $(SCRIPTS)/make-initramfs.sh $(BIN)/spam-unit $@ $(BUILD)/rootfs-spam-unit
 
 spam-unit-initramfs: $(SPAM_UNIT_INITRAMFS)
 

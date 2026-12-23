@@ -8,7 +8,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   against the host's interfaces; commands that would change the network run only
   where the kernel refuses them, which the `hostcaps` guard below decides (not root
   and no `CAP_NET_ADMIN`; otherwise a SKIP line; AGENTS.md §7). The `lookup` command
-  line runs against the scripted DNS server (`tests/sloplibc/dnsserver.py`); `up -n`
+  line runs against the scripted DNS server (`scripts/dnsserver.py`); `up -n`
   covers the shared parser's limits and diagnostics. The `resolv.conf` writer runs on
   a scratch file through `slopnet-parser-test write-resolv`: mode 0644 under umask
   000, 022, 077 and 777, a name without a directory, a stale or symlinked temporary

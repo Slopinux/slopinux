@@ -21,11 +21,10 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sloplibc"))
 HOSTCAPS = Path(os.environ.get("HOSTCAPS",
                                Path(__file__).resolve().parents[2] / "scripts/hostcaps.py"))
 sys.path.insert(0, str(HOSTCAPS.parent))
-import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
+import dnsserver  # noqa: E402  (beside hostcaps.py)
 import hostcaps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]

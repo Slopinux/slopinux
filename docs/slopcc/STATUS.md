@@ -59,3 +59,5 @@ Stage 8 #14a to #14n are merged ([README.md](README.md) §2, §7).
 3. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-253,
    D-255). Before its files are removed here, the pinned package for `slopcc-build/` must be
    built ([phase 3C](../DECENTRALIZATION.md)).
+4. Take the C library out of the `slopcc` package, in the order of D-261 in
+   [DECISIONS.md](../DECISIONS.md). `cc` already finds it in a package `sloplibc`.

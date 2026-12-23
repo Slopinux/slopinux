@@ -231,3 +231,16 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   sixteen checks (including the Rust worker) as PID 1, prints `rust-test: PASS (16 checks)`
   on `ttyS0` and powers off through `slop_reboot`.
+
+## In sloplibc's own repository
+
+`make check` there runs every suite of this file that `make check` runs here, the static analysis of
+all C and Rust sources and a second build. `ubsan-trap-run` checks only sloplibc's own programs and
+libraries; here the top `Makefile` adds those of the other components. `make run-tests` boots
+`run-test-libc`, `run-test-libc-ubsan` and `run-test-rust`. `make release` writes the source archive
+and builds the library from it. All of them link what is built from `sloplibc/`, never the older
+`sloplibc` in `sdk/` (D-260).
+
+Here, `make split-test-sloplibc` writes that repository and tries it with short suites
+([TESTING.md](../TESTING.md)), and `make run-test-sdk` boots `libc-test` there. The suites of
+`slopcc-build/` that run these tests on the build by `slopcc` stay in Slopinux/slopinux.

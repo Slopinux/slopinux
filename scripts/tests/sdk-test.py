@@ -34,11 +34,11 @@ WORK = BUILD / "test" / "sdk"
 # What the SDK must have beside the headers and the Rust crate, and the modes.
 SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
-                     "kernel-version.py", "mkcpio.py", "release.py", "analyze.sh",
-                     "ubsan-check.sh", "hostcaps.py", "slopcc-build.py",
+                     "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py",
+                     "analyze.sh", "ubsan-check.sh", "hostcaps.py", "slopcc-build.py",
                      "slopcc-record.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
-                     "kernel-module.py",
+                     "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
                      "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
                      "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
@@ -49,6 +49,8 @@ SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
     "slopfetch": (["slopfetch"], ["bin/slopfetch"]),
+    "sloplibc": (["sloplibc"], ["lib/start.o", "lib/libsloplibc.a", "lib/libsloplibc-ubsan.a",
+                                "lib/libsloplibc.rlib"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),
     "slopsh": (["slopsh"], ["bin/slopsh"]),
     "slopnet": (["slopnet"], ["bin/slopnet"]),

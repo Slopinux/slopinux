@@ -1,5 +1,7 @@
 # Variables of sloplibc. The top Makefile reads every vars.mk before any rules.mk.
 
+# Its own sources and tests also use the private headers.
+SLOPLIBC_PRIVATE := -Isloplibc/arch/x86_64
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 include sloplibc/objects.mk
 SLOPLIBC_DEBUG_MALLOC := $(OBJ)/sloplibc/src/malloc-debug.o
@@ -13,11 +15,14 @@ RUST_TEST        := $(BIN)/rust-test
 RUST_TEST_AUDIT  := $(BUILD)/.audit-rust-test
 RUST_TEST_INITRAMFS := $(BUILD)/rust-test-initramfs.cpio
 ROOTFS_RUST_TEST := $(BUILD)/rootfs-rust-test
+
+# The resolver's test (make resolv-*), built with UBSan traps: a `unit` and a `fuzz` mode with
 # hand-made cases and generated inputs, and a `lookup`/`connect` driver for the
 # scripted-DNS-server host suite (tests/sloplibc/resolv_test.py).
 RESOLV_TEST       := $(BIN)/resolv-test
 RESOLV_TEST_OBJ   := $(OBJ)/ubsan/tests/sloplibc/resolv-test.o
 RESOLV_TEST_AUDIT := $(BUILD)/.audit-resolv-test
+RESOLV_FUZZ_CASES := 12000
 
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c \

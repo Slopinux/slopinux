@@ -11,12 +11,13 @@
  * FILE is C source (.c), assembly source to preprocess (.S), an object (.o) or an archive
  * (.a). cc compiles and links nothing itself. It runs the tools of its own directory:
  *
- *   slopcc -c OPTIONS -I ROOT/include -o OBJECT FILE.c
- *   slopcc -E -P OPTIONS -I ROOT/include -o TEXT FILE.S, then slopas -o OBJECT TEXT
- *   slopld -static -o OUTPUT OBJECT... ROOT/lib/start.o ROOT/lib/libsloplibc.a
+ *   slopcc -c OPTIONS -I LIBC/include -o OBJECT FILE.c
+ *   slopcc -E -P OPTIONS -I LIBC/include -o TEXT FILE.S, then slopas -o OBJECT TEXT
+ *   slopld -static -o OUTPUT OBJECT... LIBC/lib/start.o LIBC/lib/libsloplibc.a
  *
- * ROOT is the directory above cc's own, which the kernel names in /proc/self/exe: so the
- * slopcc package works wherever it is installed, whatever link cc was started through.
+ * LIBC is ROOT, the directory above cc's own, which the kernel names in /proc/self/exe: so
+ * the slopcc package works wherever it is installed, whatever link cc was started through.
+ * Only when ROOT has no C library is it looked for in two other places (D-261, find_libc()).
  * slopcc itself keeps having no default include directories. The intermediate files are
  * anonymous files in memory (memfd_create(2)) that the tools open as /proc/self/fd/N, as
  * in slopcc -c (driver.c): they have no name, so nothing is left behind however cc ends.
@@ -29,7 +30,9 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -39,6 +42,8 @@
 #define USAGE "usage: cc [-c] [-o output] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] " \
               "file.c|file.S|file.o|file.a...\n"
 #define EXE_PATH_MAX 4096      /* the longest path a system call takes, with its NUL */
+#define LINKS_MAX 40           /* as many as the kernel follows */
+#define AUX_EXECFN 31UL        /* AT_EXECFN of getauxval(3): the path given to execve */
 #define EXIT_NOT_RUN 127       /* the child's status when it could not run the tool */
 
 enum { KIND_C, KIND_ASM, KIND_LINK };
@@ -54,6 +59,8 @@ struct cc {
     struct tool t;
     const char *tools;     /* cc's own directory, without a final '/' */
     const char *root;      /* the directory above it, the same way */
+    const char *libc;      /* the directory with the C library's include/ and lib/ */
+    int no_libc;           /* none was found, and libc is root */
     char **options;        /* the options for slopcc, in order */
     size_t noptions;
     char **argv;           /* the command being put together */
@@ -117,6 +124,83 @@ static int find_root(struct cc *c)
         *slash = '\0';
     c->root = tool_strdup(&c->t, exe);
     return c->tools != NULL && c->root != NULL;
+}
+
+/* 1 if DIR/lib has a file of the C library. */
+static int has_libc(struct cc *c, const char *dir)
+{
+    const char *start = join(c, dir, "/lib/start.o");
+    const char *library = join(c, dir, "/lib/libsloplibc.a");
+    struct stat st;
+
+    return start != NULL && library != NULL &&
+           (stat(start, &st) == 0 || stat(library, &st) == 0);
+}
+
+/* 1 if DIR has the C library and belongs to root or to the owner of cc itself, and only
+ * they can write there: nobody else may choose what is linked into the program. */
+static int use_libc(struct cc *c, const char *dir)
+{
+    struct stat own, st;
+
+    if (!has_libc(c, dir) || stat("/proc/self/exe", &own) < 0 || stat(dir, &st) < 0 ||
+        (st.st_uid != 0 && st.st_uid != own.st_uid) || (st.st_mode & 022) != 0)
+        return 0;
+    c->libc = dir;
+    return 1;
+}
+
+/* The directory of `path`, which may be relative, followed by `rest`. */
+static char *beside(struct cc *c, const char *path, const char *rest)
+{
+    char *dir = tool_strdup(&c->t, path), *slash;
+
+    if (dir == NULL)
+        return NULL;
+    slash = strrchr(dir, '/');
+    if (slash == NULL)
+        return join(c, "./", rest);
+    slash[1] = '\0';
+    return join(c, dir, rest);
+}
+
+/* The directory above that of the last of the symbolic links cc was started through; NULL
+ * without a link. In a SPAM profile that link is TREE/bin/cc, which points into the store,
+ * and the profile's libraries are in TREE. */
+static const char *linked_root(struct cc *c)
+{
+    static char target[EXE_PATH_MAX];
+    const char *path = (const char *)getauxval(AUX_EXECFN), *link = NULL;
+    int i;
+
+    for (i = 0; path != NULL && i < LINKS_MAX; i++) {
+        ssize_t n = readlink(path, target, sizeof target);
+
+        if (n <= 0 || (size_t)n == sizeof target)
+            break;
+        target[n] = '\0';
+        link = path;
+        path = target[0] == '/' ? tool_strdup(&c->t, target) : beside(c, path, target);
+    }
+    return link != NULL ? beside(c, link, "..") : NULL;
+}
+
+/* Finds c->libc: 1, or 0 after a message. The first of these with the C library, and never
+ * parts of two: ROOT, as the slopcc package has it; the profile cc was started from; the
+ * package sloplibc beside ROOT, as in /deps of a sandboxed build. */
+static int find_libc(struct cc *c)
+{
+    const char *linked, *sibling;
+
+    c->libc = c->root;
+    if (has_libc(c, c->root))
+        return 1;
+    linked = linked_root(c);
+    sibling = join(c, c->root, "/../sloplibc");
+    if (c->t.errors != 0)
+        return 0;
+    c->no_libc = !(linked != NULL && use_libc(c, linked)) && !use_libc(c, sibling);
+    return c->t.errors == 0;
 }
 
 /* Adds a word to the command; run_tool() refuses to run one that lacks a word. */
@@ -188,7 +272,7 @@ static int memory_file(struct cc *c, const char **name)
 /* Runs slopcc on a source file; `mode` is "-c" or "-E". */
 static int run_slopcc(struct cc *c, const char *mode, const char *output, const char *path)
 {
-    char *include = join(c, c->root, "/include");
+    char *include = join(c, c->libc, "/include");
     size_t i;
 
     if (include == NULL)
@@ -234,8 +318,8 @@ static int compile(struct cc *c, const struct input *in)
 
 static int link_program(struct cc *c, const struct input *inputs, size_t n, const char *output)
 {
-    char *start = join(c, c->root, "/lib/start.o");
-    char *library = join(c, c->root, "/lib/libsloplibc.a");
+    char *start = join(c, c->libc, "/lib/start.o");
+    char *library = join(c, c->libc, "/lib/libsloplibc.a");
     size_t i;
     int rc;
 
@@ -324,6 +408,18 @@ static int name_objects(struct cc *c, struct input *inputs, size_t n, const char
     return 1;
 }
 
+/* After a tool failed with `status`: a missing C library may be why. */
+static int failed(const struct cc *c, int status)
+{
+    if (c->no_libc) {
+        (void)fputs("cc: note: found no C library in ", stderr);
+        tool_put_escaped(stderr, c->root);
+        (void)fputs(", in the profile cc was started from or in the package sloplibc beside "
+                    "it\n", stderr);
+    }
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     static struct cc c;
@@ -392,7 +488,7 @@ int main(int argc, char **argv)
         tool_error(&c.t, "cannot set SIGCHLD: %s", strerror(errno));
         return 1;
     }
-    if (!find_root(&c))
+    if (!find_root(&c) || !find_libc(&c))
         return 1;
     if (compile_only ? !name_objects(&c, inputs, n, output) : !check_output(&c, output, inputs, n))
         return 1;
@@ -408,9 +504,11 @@ int main(int argc, char **argv)
         }
         rc = compile(&c, &inputs[i]);
         if (rc != 0)
-            return rc;
+            return failed(&c, rc);
     }
     rc = compile_only ? 0 : link_program(&c, inputs, n, output);
+    if (rc != 0)
+        return failed(&c, rc);
     tool_release(&c.t);
     return rc;
 }

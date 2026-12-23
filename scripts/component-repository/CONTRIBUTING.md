@@ -26,6 +26,13 @@ To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make c
 `NAME.lock` pins the source of the library `NAME` in the same way, and make unpacks it to
 `NAME/`: change the lock and delete that directory. Never edit it.
 
+To try this component with a changed library before that is released, run `make release` in the
+library's repository, put its archive into `build/` here and write the lock: the archive's SHA-256
+and an https address that ends with its name. That works for `sloplibc` too, which otherwise comes
+with the SDK: with a `sloplibc.lock` everything built here uses that one, but not the programs in
+the SDK, such as those of its test image (D-260 in Slopinux/slopinux). Afterwards delete
+`sloplibc.lock`, `sloplibc/` and `build/`.
+
 ## Release
 
 1. Raise the version. `settings.mk` says where it is. Never use a version twice.
@@ -37,6 +44,7 @@ To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make c
    [LIVE-REPO.md](https://github.com/Slopinux/slopinux/blob/main/docs/spam/LIVE-REPO.md#publishing)
    describes. To build from the recipe, clients need the `slopcc` package on the same channel.
 
-The release of a library is one source archive, which programs pin by its SHA-256. An owner
-checks it and adds it to the tag's release page on GitHub. A SPAM package of each library is
-planned (D-258 in Slopinux/slopinux), but the release tools cannot write one yet.
+The release of a library has a source archive, which programs pin by its SHA-256. An owner
+checks it and adds it to the tag's release page on GitHub. If `settings.mk` sets
+`RELEASE_PACKAGE`, the release also has a SPAM package, which an owner signs and publishes like
+that of a program.

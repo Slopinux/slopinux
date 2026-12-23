@@ -1,0 +1,24 @@
+# What goes from Slopinux/slopinux to sloplibc's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    "docs/sloplibc",
+    "scripts/tests/config-fuzz-test.sh",
+    "scripts/tests/libc-test-limits.sh",
+    "scripts/tests/libc-test-parallel.sh",
+    "scripts/tests/libc-test.sh",
+    "scripts/tests/malloc-debug-test.sh",
+    "scripts/tests/malloc-test.sh",
+    "scripts/tests/rust-test.sh",
+    "scripts/tests/ubsan-trap-test.sh",
+    "scripts/tests/userdb-fuzz-test.sh",
+    "sloplibc",
+    "tests/rust/abi.rs",
+    "tests/rust/malloc-scale.rs",
+    "tests/rust/rust-test.rs",
+    "tests/sloplibc",
+]
+copies = ["LICENSE"]
+stays = []
+# libc-test and its three other builds, malloc-test and the fuzzers take minutes: make check there
+# has them.
+suites = ["math-consts-check", "resolv-unit", "rust-test-run"]

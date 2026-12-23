@@ -278,6 +278,8 @@ one and mark the old one `Superseded by D-NNN`.
 | D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
 | D-258 | One repository and one package for every program and library (amends D-254, D-256) | project (this file) |
 | D-259 | The released packages are checked for the libraries they contain (amends D-252) | project (this file) |
+| D-260 | sloplibc builds in its own repository, and a component can be tried with a candidate of it | project (this file) |
+| D-261 | A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254) | project (this file) |
 
 ---
 
@@ -3269,3 +3271,114 @@ one and mark the old one `Superseded by D-NNN`.
   - Any change in the library directories here counts, also one of a comment.
   - It has run only with the test's repositories, and once with `slophello` 1.0.1, which it
     refused because that release is older than the SDK. No base package is published yet.
+
+## D-260 — sloplibc builds in its own repository, and a component can be tried with a candidate of it
+
+- **Date:** 2026-12-23 · **Status:** the target is decided (D-258,
+  [#523](https://github.com/Slopinux/slopinux/issues/523)); the details are proposed for review.
+- **Problem:** every component takes `sloplibc` from the SDK. In `sloplibc`'s own repository the SDK
+  is there too, with an older `sloplibc`. A test that links that one by accident passes and says
+  nothing about the change.
+- **Choice:**
+  1. `sloplibc/library.mk` has the rules of `start.o`, `libsloplibc.a`, its UBSan build and the Rust
+     crate. If that file is beside `sdk/`, `sdk.mk` names no `sloplibc` of its own: headers,
+     libraries and crate all come from `sloplibc/`. There is no mixture and no fallback.
+  2. The same works in every component. A `sloplibc.lock` pins a source archive, as for any library
+     (D-254), and make unpacks it to `sloplibc/`. So a program is tested with a candidate before
+     that is released. An unpacked `sloplibc/` without its lock is an error.
+  3. `slopcrypto.h` has its own directory in the SDK, `slopcrypto/include/`. In one directory with
+     the headers of `sloplibc`, a header that a candidate no longer has would be found in the SDK.
+  4. A release is `sloplibc-VERSION.tar.gz`, the first one 0.1.0. `make release` builds all four files
+     from the archive and the SDK's rules alone and compares them.
+  5. `make split-test-sloplibc` spoils everything in the SDK that is or contains `sloplibc`, and
+     requires the ordinary bytes of the test programs. This also shows that the library needs no
+     `sloplibc` to be built, only GCC, binutils and rustc's `core` and `alloc`.
+  6. `make-initramfs.sh` and the scripted DNS server `dnsserver.py` are shared scripts in the SDK.
+     The server was in `tests/sloplibc/`, but `slopnet` and `spam` test with it too. It stays here
+     with the other shared scripts, and no repository has a copy.
+- **Alternatives:** an SDK without `sloplibc` for this one repository would be a second kind of SDK
+  to publish. A variable that names the library to use can be forgotten; a missing file cannot. A new
+  SDK for each candidate needs a build of the whole system first.
+- **Limits:**
+  - The SDK's `spam`, test image and `libslopcrypto.a` contain the older `sloplibc`, also in a
+    build with a candidate. After a change of an interface they show nothing about it.
+  - `slopcc` compiles a candidate as well, but `slopcc`'s package then has its files (D-255).
+  - The files cannot be removed here yet
+    ([what needs them](DECENTRALIZATION.md#what-still-ties-sloplibc)).
+  - The SPAM package of the library is part of D-261.
+
+## D-261 — A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254)
+
+- **Date:** 2026-12-23 · **Status:** the owners decided that every library gets a package
+  (D-258, [#523](https://github.com/Slopinux/slopinux/issues/523)); how is proposed for review.
+- **Problem:** `release.py` could not write a library's package. The published `slopcc` 0.1.1 has
+  the headers, `start.o` and `libsloplibc.a` in it, at the same paths that a package `sloplibc`
+  will have. `cc` looks only there, and recipes name `/deps/slopcc/lib` and `/deps/slopcc/include`.
+- **Choice, the package of a library:**
+  1. `settings.mk` lists its files in `RELEASE_PACKAGE` as `PLACE=FILE`. The release then has the
+     source archive as before, the package tree and, if there is a `recipe/build.sh.in`, the
+     recipe, all in one `SHA256SUMS`. `make release` also installs it, updates it and goes back.
+     Without that variable, as in `sloptls`, a release is the source archive alone.
+  2. The recipe builds from exactly the archive that others pin, in `/build/src/NAME`.
+  3. A library may have no recipe. Then its `package.toml` must not name one.
+  4. `sloplibc` can have a recipe, with `slopcc-bootstrap` as its build dependency and never
+     `slopcc`, which will itself need `sloplibc`. `slopcc`'s recipe already compiles the whole
+     library with that starting package. As long as `slopcc-bootstrap` is not published in the
+     same channel nobody can use such a recipe, so publish it first or leave the recipe out.
+- **What SPAM does today** (tested with `build/bin/spam` and in `run-test-slopcc-package`):
+
+  | Case | Result |
+  |---|---|
+  | `sloplibc` and the old `slopcc` in one profile, in either order | refused: `file conflict at include/arpa/inet.h`; nothing changes |
+  | `spam upgrade slopcc` from the old one to one without the files that needs `sloplibc` | both change in one step; `sloplibc` is installed as a dependency |
+  | `spam rollback` after it | the old `slopcc` is back and `sloplibc` is gone |
+  | both versions of `slopcc` installed, then `spam use` of the old one | refused: the same file conflict |
+  | `spam remove sloplibc` while the new `slopcc` is there | refused: it is needed |
+  | a recipe with `build = ["slopcc"]`, the new one | it sees `/deps/slopcc` and `/deps/sloplibc`; `/deps/slopcc/lib` is not there |
+  | a recipe of `sloplibc` with `build = ["slopcc"]` | SPAM takes an older `slopcc` that does not need `sloplibc`, and refuses if there is none |
+
+- **Choice, `cc`:** as long as the directory above its own has `lib/start.o` or
+  `lib/libsloplibc.a`, nothing changes. Only if it has neither, `cc` takes the C library from the
+  first of these: the profile, which is the directory above that of the last link it was started
+  through, then `../sloplibc` beside its package, which is `/deps/sloplibc` in a build. It never mixes two
+  places. Such a directory must belong to root or to the owner of `cc`, and group and others may
+  not write to it. If there is none, a failed run ends with a note that says so.
+- **Choice, the order.** Every state in between works. An owner publishes each step:
+  1. `slopcc-bootstrap`, unchanged, and `slopcc` 0.1.2 with the new `cc` and still with the files.
+  2. `sloplibc` 0.1.0 with `include/`, `lib/start.o` and `lib/libsloplibc.a`, the same paths as
+     now. Recipes can use it at once, because every package has its own directory in `/deps`. In a
+     profile it is refused beside the old `slopcc`, which has these files itself.
+  3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
+     (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`): `build = ["slopcc", "sloplibc"]`
+     and `/deps/sloplibc/...`. They work with the old and the new `slopcc`.
+  4. `slopcc` 0.2.0 without `include/` and `lib/`, with `runtime = ["sloplibc"]`. Before it,
+     `release.py try` must be able to publish a dependency beside the package, and
+     `make-slopcc-packages.py` and `run-test-slopcc-package` must expect the new layout. Recipes
+     from before step 3 fail from then on with a missing file, unless they ask for `slopcc@<0.2.0`.
+  5. Then the copy in `slopcc`'s package is gone
+     ([the list of copies](DECENTRALIZATION.md#copies-that-exist-only-for-the-move)).
+
+  `slopcc-bootstrap` stays the four tools. The compiler's self-build does not change in any step:
+  its recipe compiles the pinned source of `sloplibc` and links its own programs with that, but from
+  step 4 on does not put it into the package. So the result stays byte for byte stage 2, and
+  neither recipe needs the other package.
+- **Alternatives:** other paths for `sloplibc`, such as `lib/sloplibc/`, would let both be installed
+  side by side, but then two C libraries would be in a profile and every path would change for
+  good. `conflicts = ["slopcc@<0.2.0"]` in `sloplibc` gives a clearer message in a profile, but the
+  same rule counts for build dependencies and would forbid step 3. Linking `slopcc`'s programs with
+  the package `sloplibc` would make the bytes of the compiler depend on which compiler made
+  that package. Searching `PATH` or an environment variable for the library would let the caller's
+  surroundings choose what is linked.
+- **Limits:**
+  - The library in a release made on Linux is compiled by GCC, the one in `slopcc` 0.1.1 by
+    `slopcc`. `slopld` links both (`slopcc-cc-test` uses GCC's). A recipe would give the second. The
+    owners should decide which one is published.
+  - The split packages were made from the prepared `slopcc` package for the test. `make
+    release` in `sloplibc`'s own repository writes and tries the real package, without a recipe,
+    but steps 1 to 5 are not done.
+  - `sloptls` still has no package, although D-258 wants one for every library. A compiled Rust
+    library works only with the `rustc` that made it, so the owners should decide whether its
+    package holds the source or waits.
+  - No test covers that a directory of another owner is refused, unless it runs as root.
+  - The trial's previous version of a component has the same files. Added, changed and removed
+    headers are tested in `release-test` with a stand-in library.

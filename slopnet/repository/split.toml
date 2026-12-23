@@ -10,11 +10,7 @@ moves = [
     "slopnet",
     "tests/slopnet",
 ]
-copies = [
-    "LICENSE",
-    # sloplibc's and spam's tests use it too.
-    "tests/sloplibc/dnsserver.py",
-]
+copies = ["LICENSE"]
 # The network of the image that `make run` boots.
 stays = ["config/slop/run/etc/slop/slopnet"]
 suites = ["slopnet-unit", "ubsan-check"]

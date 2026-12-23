@@ -744,7 +744,9 @@ sdk-archive` writes `build/slopinux-sdk-N.tar.gz`. Unpacked as `sdk/` beside the
 directory, with a Makefile that includes `sdk/sdk.mk` and the component's `vars.mk` and
 `rules.mk`, it builds and audits the same programs. The C files then find only public
 headers. Two macros in `sdk.mk` add boot tests: `BOOT_TEST` runs a script in the SDK's test
-image, `BOOT_INIT` boots a program as PID 1. The SDK's `test/` holds what only test programs
+image, `BOOT_INIT` boots a program as PID 1. If there is a `sloplibc/` with a `library.mk` beside `sdk/`, as
+in `sloplibc`'s own repository or with a `sloplibc.lock`, that one is built and linked, and nothing
+of the SDK's own is found (D-260). `slopcrypto.h` has its own directory in the SDK for that. The SDK's `test/` holds what only test programs
 may link: the UBSan builds of `sloplibc` and `slopcrypto` and one test object of `slopcrypto`.
 Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248), with the
 list of its objects, `sloplibc/objects.mk`. The driver of such builds is in the SDK too (D-255).
@@ -767,7 +769,8 @@ both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` th
 
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
-(D-241). For a library it writes the source archive that users pin (D-254).
+(D-241). For a library it writes the source archive that users pin (D-254) and, if
+`settings.mk` lists its files, a package (D-261).
 It refuses a package that would hide a command of the system (D-243). Its first
 lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
