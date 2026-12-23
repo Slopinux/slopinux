@@ -25,7 +25,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 
 ## In slopbox's own repository
 
-`make check` runs `slopbox-test`, `slopbox-test-ubsan`, `hostcaps-test`, GCC's analyzer for every
+`make check` runs `slopbox-test`, `slopbox-test-ubsan`, GCC's analyzer for every
 C source, a second build of `slopbox` and `slopbox-ubsan`, and the check that `slopbox-ubsan` has
 traps and links the UBSan library. `make run-tests` boots `run-test-slopbox-find-race` and
 `boot.sl`.
@@ -37,6 +37,7 @@ package.
 
 | Suite | Needs |
 |---|---|
+| `hostcaps-test` | nothing; it tests a program of the SDK |
 | the slopbox checks of `run-test-slopinit` and its variants | `slopinit` and its selftest |
 | `slopsh-test`, `slopsh-test-ubsan`, `run-test-slopsh` | `slopsh` |
 | the `spam` sandbox and build suites | `spam`, `slopsh` |

@@ -12,6 +12,10 @@ now) or CapAmb (what a non-root child keeps across exec) in /proc/self/status. I
 file cannot be read or a field is missing or malformed, the capability counts as
 held: an unknown state must never run a case that could change the host.
 
+The suites of slopbox and slopnet use it. It is scripts/hostcaps.py in the Slopinux
+repository and sdk/hostcaps.py in a component's; the rules pass its absolute path as
+HOSTCAPS.
+
 Usage: hostcaps.py CAPABILITY...   (net_admin, sys_module)
 Exit status: 0 if the process is not root and holds none of them; 1 with the reason
 on stdout otherwise; 2 for a usage error. A caller treats every status but 0 as

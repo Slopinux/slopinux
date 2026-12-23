@@ -75,7 +75,7 @@ edit, so before the move it becomes a library or a public header of one of them.
 | `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | `slopcc` | `slopcc`'s recipe | not prepared |
 | `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | nothing | every program, SDK, `slopcc`'s package | next ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library | `slopcrypto/` | nothing | `sloptls`, `spam`, the account programs, SDK | not prepared |
-| `slopnet` | program | `slopnet/` | nothing | images, SDK | not prepared |
+| `slopnet` | program | `slopnet/` | nothing | images, SDK | prepared |
 | `slopinit` | program | `slopinit/` | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
 | `slopctl` | program | `slopinit/` | see `slopinit` | images, SDK | not prepared |
 | `sloplogd` | program | `sloplog/` | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
@@ -95,7 +95,7 @@ The optional Rust package (`rust-port/`, D-167) gets its repository when it beco
    releases and the images follow [the steps below](#moving-a-component).
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
    from files here. The work can be prepared side by side with item 1.
-3. **`slopnet`**, which shares no code.
+3. **`slopnet`**, which shares no code. It is prepared.
 4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after the shared headers have one owner.
 5. **The account programs**, after their shared code is a library. They check passwords, so each
    step needs a review of its own.
@@ -113,10 +113,9 @@ copy goes when its condition is met:
 
 | Copy | In | Goes when |
 |---|---|---|
-| `scripts/tests/hostcaps.py` and its test | `slopbox`; here for `slopnet` | `slopnet` moves: then it is in the SDK for both |
 | `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package: then both come from its pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
-| `tests/sloplibc/dnsserver.py` | `spam` | `sloplibc` moves: then it is in the SDK |
+| `tests/sloplibc/dnsserver.py` | `spam`, `slopnet` | `sloplibc` moves: then it is in the SDK |
 | `scripts/make-initramfs.sh` | `spam` | the script is in the SDK, as `mkcpio.py` is already |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc` ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
@@ -371,16 +370,16 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    changes what else names the component: `COMPONENTS` in the `Makefile`, its entry in
    `packages/base.toml`, links to its documents, and what the table says.
 
-| | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` |
-|---|---|---|---|---|---|---|---|
-| Version | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `VERSIONS` in `scripts/make-slopcc-packages.py` |
-| First version | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.2; 0.1.1 is in the channel `dev` |
-| Copied, also stays here | `LICENSE` | `LICENSE`, `scripts/tests/hostcaps.py` and its test (`slopnet`'s tests use it) | `LICENSE` | `LICENSE` | `LICENSE`, `config/slop/slopsh-root.conf`, `tests/slopsh/posix.sl` (`slopinit`'s self-test runs it) | `LICENSE`, `scripts/make-initramfs.sh`, `slophello/slophello.c`, `tests/sloplibc/dnsserver.py` | `LICENSE`, `slophello/slophello.c`, `spam/recipes/slophello` |
-| Boot tests there | `boot.sl` | `boot.sl`, the find race | `boot.sl` | `boot.sl`, which can only show that `slopgfx` refuses cleanly: the SDK's test image has no graphics driver | `boot.sl` | `boot.sl` and the eight `run-test-spam-*` | `boot.sl` |
-| Suites that stay here | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) | none | those listed in [its TESTING.md](slopgfx/TESTING.md#suites-that-stay-in-slopinuxslopinux), `run-test-gfx` above all. Step 9 moves their descriptions from that file to [TESTING.md](TESTING.md) | those listed in [its TESTING.md](slopsh/TESTING.md#suites-that-stay-in-slopinuxslopinux) | those listed in [its TESTING.md](spam/TESTING.md#suites-that-stay-in-slopinuxslopinux) | group C in [its TESTING.md](slopcc/TESTING.md#where-each-suite-runs-after-the-move) |
-| Step 9 also changes, for the images | `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py` | every image and initramfs, which take `build/bin/slopbox`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | nothing; its files are removed together with `spam`'s | `$(GFX_INITRAMFS)` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `scripts/make-slopinit-initramfs.sh` (the link `slopui`), `scripts/stage10.py`, `stage10/rules.mk`; `config/slop/gfx/` stays | every image and initramfs, which take `build/bin/slopsh`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | every image that takes `build/bin/spam` (`UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `stage10/`, `rust-port/rules.mk`), and `SDK_SPAM` | nothing; no image has it |
-| ... for tests | `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` (`FULL`) and `repro-test.sh`, which need another example | `sdk-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS` in the `Makefile`, `scripts/analyze.sh` | `sdk-test.py`, `repro-test.sh`, `BUILD_FILES` and `SDK_TEST_PROGRAMS` in the `Makefile` | `sdk-test.py`, `SDK_TEST_PROGRAMS` and `SDK_TEST_COMPONENTS` in the `Makefile`, `scripts/analyze.sh` | `sdk-test.py`, `split-test.py` (it runs recipes with `build/bin/slopsh`), `component-limits-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS`, `CHECK_LAST` and `SPLIT_TESTS_LAST` in the `Makefile` | `sdk-test.py`, `release-test.py`, `repro-test.sh`, `run-test-images-test.py`, `BUILD_FILES`, `CHECK_LAST` and `SDK_TEST_PROGRAMS` in the `Makefile`, `ubsan-trap-run` in `sloplibc/rules.mk`, `slopsh/rules.mk` | what [phase 3C](#phase-3--tools-for-separate-projects-and-pilots) lists |
-| ... for `slopcc` (3C) | `slopcc-build/vars.mk`, `slopcc-build/rules.mk`, `scripts/slopcc-libc.mk`, `tests/slopcc-build/libc_compare.py` | the same files and `tests/slopcc/diff_gcc.py` | nothing | as for `slopfetch` | the same files as for `slopbox`, `slopcc`'s slopsh suites and the two tests of them, `slopsh-left-out-test` and `slopsh-spam-path-test` | `slopcc-build/rules.mk`: `run-test-slopcc-package` boots a test program that links `spam`'s library (see below) | the same list |
+| | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` | `slopnet` |
+|---|---|---|---|---|---|---|---|---|
+| Version | `VERSION` in `slopfetch/main.c` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `RELEASE_VERSION` in `settings.mk` | `VERSIONS` in `scripts/make-slopcc-packages.py` | `RELEASE_VERSION` in `settings.mk` |
+| First version | 0.1.3; 0.1.2 was published in the retired `main` channel | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.0 | 0.1.2; 0.1.1 is in the channel `dev` | 0.1.0 |
+| Copied, also stays here | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE` | `LICENSE`, `config/slop/slopsh-root.conf`, `tests/slopsh/posix.sl` (`slopinit`'s self-test runs it) | `LICENSE`, `scripts/make-initramfs.sh`, `slophello/slophello.c`, `tests/sloplibc/dnsserver.py` | `LICENSE`, `slophello/slophello.c`, `spam/recipes/slophello` | `LICENSE`, `tests/sloplibc/dnsserver.py` |
+| Boot tests there | `boot.sl` | `boot.sl`, the find race | `boot.sl` | `boot.sl`, which can only show that `slopgfx` refuses cleanly: the SDK's test image has no graphics driver | `boot.sl` | `boot.sl` and the eight `run-test-spam-*` | `boot.sl` | `boot.sl`, `run-test-slopnet`, `run-test-slopnet-dhcp` |
+| Suites that stay here | `slopfetch-test-slopcc` (3C) | those listed in [its TESTING.md](slopbox/TESTING.md#suites-that-stay-in-slopinuxslopinux) | none | those listed in [its TESTING.md](slopgfx/TESTING.md#suites-that-stay-in-slopinuxslopinux), `run-test-gfx` above all. Step 9 moves their descriptions from that file to [TESTING.md](TESTING.md) | those listed in [its TESTING.md](slopsh/TESTING.md#suites-that-stay-in-slopinuxslopinux) | those listed in [its TESTING.md](spam/TESTING.md#suites-that-stay-in-slopinuxslopinux) | group C in [its TESTING.md](slopcc/TESTING.md#where-each-suite-runs-after-the-move) | those listed in [its TESTING.md](slopnet/TESTING.md#suites-that-stay-in-slopinuxslopinux) |
+| Step 9 also changes, for the images | `stage10/vars.mk`, `scripts/stage10.py`, `scripts/tests/stage10-layout.py` | every image and initramfs, which take `build/bin/slopbox`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | nothing; its files are removed together with `spam`'s | `$(GFX_INITRAMFS)` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `scripts/make-slopinit-initramfs.sh` (the link `slopui`), `scripts/stage10.py`, `stage10/rules.mk`; `config/slop/gfx/` stays | every image and initramfs, which take `build/bin/slopsh`: the scripts `make-*initramfs*` and `stage10.py` and the rules that call them, `SDK_IMAGE_PROGRAMS` and the `UBSAN` and `BASE_PACKAGES` lists in the `Makefile` | every image that takes `build/bin/spam` (`UBSAN` and `BASE_PACKAGES` lists in the `Makefile`, `stage10/`, `rust-port/rules.mk`), and `SDK_SPAM` | nothing; no image has it | `make run`'s image, `SDK_IMAGE_PROGRAMS` and `BASE_PACKAGES_AUDITS` in the `Makefile`, which also gets the rules and variables of `NET_KMODS`; `stage10/vars.mk`, `scripts/stage10.py`; `spam/rules.mk` as long as it is here. `config/slop/run/` stays |
+| ... for tests | `sdk-test.py`, `sdk-boot-test.py`, `split-test.py` (`FULL`) and `repro-test.sh`, which need another example | `sdk-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS` in the `Makefile`, `scripts/analyze.sh` | `sdk-test.py`, `repro-test.sh`, `BUILD_FILES` and `SDK_TEST_PROGRAMS` in the `Makefile` | `sdk-test.py`, `SDK_TEST_PROGRAMS` and `SDK_TEST_COMPONENTS` in the `Makefile`, `scripts/analyze.sh` | `sdk-test.py`, `split-test.py` (it runs recipes with `build/bin/slopsh`), `component-limits-test.py`, `repro-test.sh`, `SDK_TEST_PROGRAMS`, `CHECK_LAST` and `SPLIT_TESTS_LAST` in the `Makefile` | `sdk-test.py`, `release-test.py`, `repro-test.sh`, `run-test-images-test.py`, `BUILD_FILES`, `CHECK_LAST` and `SDK_TEST_PROGRAMS` in the `Makefile`, `ubsan-trap-run` in `sloplibc/rules.mk`, `slopsh/rules.mk` | what [phase 3C](#phase-3--tools-for-separate-projects-and-pilots) lists | `sdk-test.py`, `repro-test.sh`, `kernel-module-test.py`, `ubsan-trap-test.sh`, `SDK_TEST_PROGRAMS` and `SDK_TEST_COMPONENTS` in the `Makefile`, `scripts/analyze.sh`, and `sloplibc/rules.mk`: `ubsan-trap-run`, and `resolv-fuzz`, which takes its number of cases from `SLOPNET_FUZZ_CASES` |
+| ... for `slopcc` (3C) | `slopcc-build/vars.mk`, `slopcc-build/rules.mk`, `scripts/slopcc-libc.mk`, `tests/slopcc-build/libc_compare.py` | the same files and `tests/slopcc/diff_gcc.py` | nothing | as for `slopfetch` | the same files as for `slopbox`, `slopcc`'s slopsh suites and the two tests of them, `slopsh-left-out-test` and `slopsh-spam-path-test` | `slopcc-build/rules.mk`: `run-test-slopcc-package` boots a test program that links `spam`'s library (see below) | the same list | the same files as for `slopbox`; `run-test-slopnet-slopcc` reads the units and guest scripts that move |
 
 `sloptls` is a library. Programs are built with its source archive, which they pin (D-254). In
 step 6 an owner checks the archive in CI's artifact and adds it to the tag's release page on
@@ -415,7 +414,7 @@ of `main` here must be in `slopinux.commit` too; the script puts `COMMIT` there.
 
 Every component gets its own repository (D-258), and this one uses their signed packages at
 pinned versions, not git submodules. It starts after phases 2 and 3. [The order](#the-order) has
-all of them; `sloptls`, `spam`, `slopbox`, `slopsh` and `slopgfx` are prepared:
+all of them; `sloptls`, `spam`, `slopbox`, `slopsh`, `slopgfx` and `slopnet` are prepared:
 
 1. `spam`, which changes most often, with `sloptls` before it because `spam` links it.
    Building an image needs a `spam` to install packages with, so a pinned one has to come
@@ -423,6 +422,7 @@ all of them; `sloptls`, `spam`, `slopbox`, `slopsh` and `slopgfx` are prepared:
 2. `slopbox` and `slopsh` (D-249).
 3. `slopgfx` (slopgfx-001). It starts `/bin/login-verify` (D-239), so the two packages must agree
    on [that interface](slopuser/README.md#login-verify), wherever each of them is.
+4. `slopnet` (slopnet-001).
 
 They link `sloplibc`, and `sloptls` and `spam` also `slopcrypto`. Until these two have their
 own repositories, the SDK is made from the files here; after that from their pinned releases. A
@@ -465,7 +465,7 @@ where again only an owner merges, tags, signs and publishes:
    today; whether it was also released is checked in step 6. Each line must name the new SDK:
 
    ```sh
-   for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
+   for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx slopnet; do
        echo "$name $(curl -fsSL https://raw.githubusercontent.com/Slopinux/$name/main/sdk.lock)"
    done
    ```
@@ -481,8 +481,8 @@ where again only an owner merges, tags, signs and publishes:
 
 ## What still ties the components to this repository
 
-`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopcc`,
-`sloptls` and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it,
+`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`, `slopgfx`,
+`slopcc`, `sloptls` and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it,
 and gets the bytes of the ordinary build. It also builds test programs that way.
 In brackets: what removes the tie.
 
@@ -502,11 +502,12 @@ All of them:
 |---|---|---|---|
 | `slophello` | none | its rules also make the Stage 1 image (leave that here) | none |
 | `slopfetch` | none | none | none |
-| `slopbox` | none | none | none; `scripts/tests/hostcaps.py` is copied, because `slopnet` uses it too (D-249) |
+| `slopbox` | none | none | none; the guard `hostcaps.py` is in the SDK (slopnet-001) |
 | `slopsh` | none | none | the main suite runs `slopbox` and `spam` (it takes both from the SDK, slopsh-001); the console suite boots the `make run` image (it stays here) |
 | `slopcc` | none | none; the self-build and the package compile all of `sloplibc` from the SDK's `source/`, which `settings.mk` copies to `sloplibc/` (D-255) | group B compiles the sources of every C component (a pinned checkout of this repository, `slopinux.commit`); the suites and images of the components as compiled by `slopcc` stay here, in `slopcc-build/` |
 | `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | none |
 | `spam` | links `sloptls` (its source at a pinned version, D-254) | none | its suites use `slopsh`, `slopbox` and `slopnet` from the SDK's test image and copies of `slophello`'s source and `dnsserver.py`; the suite of the `slopcc` package stays here and links `spam`'s library (3C) |
+| `slopnet` | none | none; the rule for the network modules (`NET_KMODS`) is also used by `make run`'s image, `spam` and `slopcc-build/` here (step 9 moves it) | a copy of `dnsserver.py`; the network images are the SDK's test image with slopnet's units, here and there (slopnet-001) |
 | `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; [the interface](slopuser/README.md#login-verify) and who may change it are written down) | none | none; the QEMU suites that show it on a screen boot images of other components and stay here |
 
 ## Rules

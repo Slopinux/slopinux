@@ -8,12 +8,7 @@ moves = [
     "slopbox",
     "tests/slopbox",
 ]
-copies = [
-    "LICENSE",
-    # slopnet's tests use it too.
-    "scripts/tests/hostcaps-test.py",
-    "scripts/tests/hostcaps.py",
-]
+copies = ["LICENSE"]
 stays = []
-suites = ["hostcaps-test"]
+suites = []
 recipe-suite = "slopbox-test"

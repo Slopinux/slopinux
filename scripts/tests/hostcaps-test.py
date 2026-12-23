@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/tests/hostcaps.py (issue #84).
+"""Unit tests for scripts/hostcaps.py (issue #84).
 
 Feeds the guard made-up /proc/PID/status texts: every capability bit alone in the
 effective and in the ambient set, the other sets, root, and missing, repeated and
@@ -11,11 +11,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+SCRIPT = Path(__file__).resolve().parents[1] / "hostcaps.py"
+sys.path.insert(0, str(SCRIPT.parent))
 import hostcaps  # noqa: E402
 
 NAME = "hostcaps-test"
-SCRIPT = Path(__file__).resolve().parent / "hostcaps.py"
 failures = 0
 checks = 0
 

@@ -29,7 +29,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("sdk.mk", "component.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
-           "analyze.sh", "ubsan-check.sh",
+           "analyze.sh", "ubsan-check.sh", "hostcaps.py",
            "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "kernel-module.py",
            "mkcpio.py", "release.py", "slopcc-build.py", "slopcc-record.sh")
 

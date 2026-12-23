@@ -1085,14 +1085,17 @@ check_status "dmesg extra argument" 2 "$BOX" dmesg extra
 check_status "dmesg unknown option" 2 "$BOX" dmesg -x
 
 # insmod: usage and file errors everywhere; the permission check only where the kernel
-# refuses it (not root and no CAP_SYS_MODULE, scripts/tests/hostcaps.py), so the host
+# refuses it (not root and no CAP_SYS_MODULE, hostcaps.py), so the host
 # kernel is never asked to load anything (D-071, issue #84). QEMU loads a real module.
 check_status "insmod without a file" 2 "$BOX" insmod
 check_status "insmod of a missing file" 1 "$BOX" insmod "$WORK/no-such-module.ko"
 long_param=$(printf '%01100d' 0)
 check_status "insmod with over-long parameters" 2 "$BOX" insmod /dev/null "$long_param"
-# Any status but 0 (privileged, or the guard itself could not run) skips the case.
-if privilege=$("$PYTHON" "$root/scripts/tests/hostcaps.py" sys_module 2>>"$log"); then
+# Any status but 0 (privileged, or the guard itself could not run) skips the case. The guard
+# must be there, or the case would be skipped everywhere without a failure.
+hostcaps=${HOSTCAPS:-$root/scripts/hostcaps.py}
+if [ -f "$hostcaps" ]; then pass; else fail "$hostcaps is missing"; fi
+if privilege=$("$PYTHON" "$hostcaps" sys_module 2>>"$log"); then
     printf 'not a module\n' > "$WORK/fake.ko"
     check_status "insmod without privilege" 1 "$BOX" insmod "$WORK/fake.ko"
     if "$BOX" insmod "$WORK/fake.ko" 2>&1 | grep -q "Operation not permitted"; then

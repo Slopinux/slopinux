@@ -3,12 +3,13 @@
 
 Starts a TCP server on 127.0.0.1 (an unused port) that answers every connection with
 "slopnet-host-ok" and the scripted DNS server of tests/sloplibc/dnsserver.py (UDP and
-TCP on another port), then boots the slopnet test image through scripts/run-qemu.sh
+TCP on another port), then boots the slopnet test image through run-qemu.sh
 with a virtio card on QEMU user networking. The guest reaches both as 10.0.2.2; the
 ports are passed as slopnet.port=PORT and slopnet.dns=PORT on the kernel command
 line. Nothing needs internet.
 
-Environment: BUILD, KERNEL, PYTHON, INITRAMFS, TIMEOUT as for run-qemu.sh; LABEL.
+Environment: BUILD, KERNEL, PYTHON, INITRAMFS, TIMEOUT as for run-qemu.sh; LABEL;
+RUN_QEMU, the path of run-qemu.sh (default scripts/run-qemu.sh).
 Exit status: run-qemu.sh's, or 1 if the guest never reached the TCP server or did not
 query the DNS server over both UDP and TCP.
 """
@@ -73,7 +74,7 @@ def main() -> int:
         "EXPECT": "poweroff",
     })
     env.setdefault("LABEL", "QEMU boot (slopnet network)")
-    status = subprocess.run(["sh", str(ROOT / "scripts" / "run-qemu.sh"), "test"],
+    status = subprocess.run(["sh", os.environ.get("RUN_QEMU", ROOT / "scripts/run-qemu.sh"), "test"],
                             env=env).returncode
     server.close()
     dns.close()

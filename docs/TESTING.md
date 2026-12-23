@@ -261,8 +261,8 @@ the file of the component it tests.
   `build/rust-native-toolchain/`, including the distinction between old R6
   inputs and ordinary `build/r6/obj` files (ARCHITECTURE.md §4.1).
 - `make hostcaps-test` (part of `make check`) — unit tests of
-  `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
-  kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
+  `scripts/hostcaps.py`, which is also in the SDK, the guard for host cases that expect
+  `EPERM` from the kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
   reads `CapEff` and `CapAmb` from `/proc/self/status`. The tests feed it made-up
   status texts: each of the 64 bits alone in either set, the other sets, root, and
   missing, repeated or malformed fields, which count as "held" so that an unknown
@@ -828,7 +828,7 @@ The ordinary-user jobs run as on a developer host: root-only checks report SKIP.
 root job runs those root-only branches (D-087) and in turn reports SKIP for the checks
 that only hold for an ordinary user (a mode-0 file is readable by root; the cases that
 expect the kernel to refuse a network or module change are never tried as root,
-`scripts/tests/hostcaps.py`). It is safe only because the container is thrown away:
+`scripts/hostcaps.py`). It is safe only because the container is thrown away:
 do not run `make check` as root on a developer host (AGENTS.md §7). `make run-tests`
 is not repeated as root because the QEMU suites already run as root inside the guest.
 In `make run-tests` and `make run-tests-media`, a boot fails instead of falling back to

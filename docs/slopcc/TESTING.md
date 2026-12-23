@@ -43,7 +43,8 @@ have the rest.
 - `make run-test-slopcc`, `make run-test-slopinit-slopcc`, `make run-test-login-slopcc`,
   `make run-test-slopnet-slopcc`, `make run-test-stage6-system-slopcc` (part of `make
   run-tests`; Stage 8 #14j, D-149) — `run-test`, `run-test-slopinit`, `run-test-login`,
-  `run-test-slopnet` and `run-test-stage6-system` on images made by the same scripts from
+  `run-test-slopnet` and `run-test-stage6-system` on images made by the same scripts
+  (for slopnet an image of `make-slopinit-initramfs.sh` with the same units, slopnet-001) from
   the slopcc-built programs in `build/slop/bin`. They run after
   every default-build suite of `make run-tests` (D-149 choice 11), so a slopcc failure
   cannot hide a GCC result.

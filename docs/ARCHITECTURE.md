@@ -828,7 +828,7 @@ Targets, created as the stages need them:
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, notify readiness, reload, required-unit failure, `enable --now`, journal, poweroff/reboot, signal and no-journal paths | 3, 6 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
-| `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the slopinit image plus slopnet, the virtio network modules of the booting kernel (D-071) and a static or `method = dhcp` configuration | 9 |
+| `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the SDK's test image plus slopnet and its units (slopnet-001), the virtio network modules of the booting kernel (D-071) and a static or `method = dhcp` configuration | 9 |
 | `make run-test-slopnet` / `run-test-slopnet-dhcp` | Boot a network image with a virtio card on QEMU user networking; check addresses, routes, ping, TCP to a host server, DNS and `/etc/hosts` (static), or the DHCP lease and the same checks | 9 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |

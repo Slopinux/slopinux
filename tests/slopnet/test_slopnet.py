@@ -3,7 +3,7 @@
 
 Read-only commands run against the host's own interfaces. Commands that would change
 the network are tried only where the kernel refuses them: not as root and not with
-CAP_NET_ADMIN (scripts/tests/hostcaps.py; AGENTS.md §7: the host's network
+CAP_NET_ADMIN (hostcaps.py, which HOSTCAPS names; AGENTS.md §7: the host's network
 configuration is never changed). Changing interfaces, addresses and routes is tested
 in QEMU (run-test-slopnet).
 """
@@ -22,9 +22,11 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sloplibc"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "tests"))
+HOSTCAPS = Path(os.environ.get("HOSTCAPS",
+                               Path(__file__).resolve().parents[2] / "scripts/hostcaps.py"))
+sys.path.insert(0, str(HOSTCAPS.parent))
 import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
-import hostcaps  # noqa: E402  (scripts/tests/hostcaps.py)
+import hostcaps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
