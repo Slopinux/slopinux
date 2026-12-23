@@ -791,6 +791,7 @@ Targets, created as the stages need them:
 | `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
 | `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
+| `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |

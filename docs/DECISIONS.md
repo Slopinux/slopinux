@@ -255,8 +255,37 @@ one and mark the old one `Superseded by D-NNN`.
 | D-234 | Status, tests and new decisions in one file per component | project (this file) |
 | D-235 | Build rules in each component's directory | project (this file) |
 | D-236 | CI runs `make check` in two halves and skips the suites for documentation (amends D-085, D-087) | project (this file) |
+| D-237 | The Stage 6 root image can be built from installed packages | project (this file) |
 
 ---
+
+## D-237 — The Stage 6 root image can be built from installed packages
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 1 items 1 and 2); the details are
+  proposed for review.
+- **Problem:** images take their programs from `build/bin`. Before images are built from
+  packages, a test has to show that packing, publishing and installing change nothing.
+- **Choice:**
+  1. `make-stage6-root-image.sh --installed SPAM STATE …` takes the programs from the
+     default profile of a SPAM state directory instead of a `bin` directory. Everything
+     else in the script is shared, and the normal target still passes `build/bin`.
+  2. The script runs `spam check` on that state after it has copied the programs, so a
+     program changed before its copy is noticed. This and the check for missing programs
+     come before the image is touched.
+  3. Every program is in `bin/` of its package, `slopinit` and `passwd` too, with mode
+     0755. The image build alone puts `slopinit` at `/init`, makes `/bin/passwd` 4755 and
+     adds slopbox's command links. A package cannot hold a set-user-ID file (D-096).
+  4. `stage6-packages-test` makes the packages, keys and repository in its own directory.
+     The package metadata exists only there, so no real package is defined yet.
+  5. `spam package` refuses root (D-112). When the suite runs as root, as in CI, it packs
+     as user 65534 and does the rest as root; nothing is skipped.
+- **Alternatives:** a second image script would let the two builds drift apart. Copying
+  the profile into a `bin` directory first would leave the script unchanged, but its
+  programs would then be unchecked. Checking each file against its own list of hashes
+  would repeat what `spam check` does.
+- **Limits:** where `passwd` goes in a published package is phase 1 item 3. A valid
+  package with other programs is accepted; fixed versions and hashes are phase 2.
 
 ## D-236 — CI runs `make check` in two halves and skips the suites for documentation (amends D-085, D-087)
 

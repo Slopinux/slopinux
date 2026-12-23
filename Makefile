@@ -175,7 +175,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     run-test-stage6-crash stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
     run-test-userdb-recovery clean elf-audit-test clippy-toolchain-probe-rust clippy \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
-    check-slopcc-opt check-rest check-parts-test docs-only-test
+    check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -183,7 +183,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
-    attribution-test check-parts-test docs-only-test
+    attribution-test check-parts-test docs-only-test stage6-packages-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan
 
@@ -361,6 +361,12 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    scripts/make-stage6-root-image.sh $(BIN) $(STAGE6_CONFIG) \
 	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
+
+# The same image from the same programs, packed, published, installed and taken from the
+# installed profile (D-237): byte for byte the normal one.
+stage6-packages-test: stage6-root-image $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" CONFIG="$(STAGE6_CONFIG)" \
+	    OVERLAY="$(STAGE6_OVERLAY)" $(PYTHON) scripts/tests/stage6-packages-test.py
 
 $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
                     $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
