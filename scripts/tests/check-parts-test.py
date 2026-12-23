@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Check that CI's two halves of `make check` leave no suite out (D-236).
+"""Check that CI leaves no suite of `make check` and no boot medium out (D-236, D-244).
 
 CI runs `make check-rest` and `make check-slopcc-opt` instead of `make check`. From make's
 database: together the two have exactly the prerequisites of check, none twice; neither
 half starts a suite of the other through a prerequisite; and the suites that need a quiet
 machine keep their place after .WAIT. From .github/workflows/ci.yml: each half has a job
-as the ordinary user and one as root. The test then breaks each rule itself and must
-notice it.
+as the ordinary user and one as root. `make run-tests-media` runs every suite that boots
+a medium through UEFI and has a job as the ordinary user, which requires KVM. The test then
+breaks each rule itself and must notice it.
 
 Usage: check-parts-test.py MAKE
 """
@@ -18,7 +19,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REST, OPT = "check-rest", "check-slopcc-opt"
+REST, OPT, MEDIA = "check-rest", "check-slopcc-opt", "run-tests-media"
+JOBS = ((REST, "slop"), (REST, "root"), (OPT, "slop"), (OPT, "root"), (MEDIA, "slop"))
+MEDIA_SUITES = {"run-test-stage10", "run-test-live"}
+# How the step that runs a target decides that QEMU_ACCEL applies to it.
+ACCEL = 'if [[ "${{ matrix.target }}" = run-tests* ]]; then'
 
 
 def database(make):
@@ -66,10 +71,13 @@ def check(rules, workflow):
             problems.append(f"{half} also starts {p}, a suite of the other half")
     if not last(whole) or last(whole) != last(rest):
         problems.append(f"{REST} does not end with the suites check runs after .WAIT")
-    for target in (REST, OPT):
-        for user in ("slop", "root"):
-            if not re.search(rf"^ *- target: {target}\n *user: {user}$", workflow, re.M):
-                problems.append(f"ci.yml has no job for {target} as {user}")
+    if not MEDIA_SUITES <= set(rules.get(MEDIA, [])):
+        problems.append(f"{MEDIA} does not run {' and '.join(sorted(MEDIA_SUITES))}")
+    if ACCEL not in workflow:
+        problems.append(f"ci.yml does not force the accelerator of {MEDIA}")
+    for target, user in JOBS:
+        if not re.search(rf"^ *- target: {target}\n *user: {user}$", workflow, re.M):
+            problems.append(f"ci.yml has no job for {target} as {user}")
     return problems
 
 
@@ -82,13 +90,16 @@ def self_test(rules, workflow):
         "a suite started by the other half": {rest[0]: rules.get(rest[0], []) + opt[:1]},
         "a missing .WAIT": {REST: [p for p in rest if p != ".WAIT"]},
         "a new suite in check only": {"check": ["new-test"] + rules["check"]},
+        "no Live boot": {MEDIA: ["run-test-stage10"]},
+        "no installer boot": {MEDIA: ["run-test-live"]},
     }
     missed = [name for name, change in broken.items() if not check({**rules, **change}, workflow)]
-    for target in (REST, OPT):
-        for user in ("slop", "root"):
-            text = re.sub(rf"- target: {target}\n( *user: {user}\n)", r"- target: x\n\1", workflow)
-            if not check(rules, text):
-                missed.append(f"no job for {target} as {user}")
+    for target, user in JOBS:
+        text = re.sub(rf"- target: {target}\n( *user: {user}\n)", r"- target: x\n\1", workflow)
+        if not check(rules, text):
+            missed.append(f"no job for {target} as {user}")
+    if not check(rules, workflow.replace(ACCEL, ACCEL.replace("run-tests*", "run-tests"))):
+        missed.append("media suites that may fall back to TCG")
     return [f"not noticed: {m}" for m in missed]
 
 
