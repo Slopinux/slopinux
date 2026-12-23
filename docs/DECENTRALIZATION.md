@@ -120,9 +120,9 @@ all four images pass their QEMU suites from pinned packages.
 
 ## What still ties the components to this repository
 
-`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopcc`, `sloptls`
-and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it, and gets
-the bytes of the ordinary build. In brackets: what removes the tie.
+`make sdk-test` builds `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopcc`,
+`sloptls` and `spam` from their own directory and the SDK, `spam` with `sloptls` beside it,
+and gets the bytes of the ordinary build. In brackets: what removes the tie.
 
 All of them:
 
@@ -145,7 +145,7 @@ All of them:
 | `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (`sloplibc`'s sources at a pinned version); the package recipes are in `spam/recipes/` (move them) | the suites build and run `sloplibc` and every C component (3C decides which stay here) |
 | `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | `sloptls-trace` links a test build of `slopcrypto`'s `rsa.c` (add the object to a test part of the SDK) |
 | `spam` | links `sloptls` (its source at a pinned version) | none | `slophello`, `slopsh`, `slopbox`, `slopnet` and `slopcc` in its suites and images (pinned packages, or keep those suites here); `https-server.rs` includes files of `tests/sloptls/` (publish them with `sloptls`); `sandbox-probe.c` includes `slop_syscall.h` for raw system calls (a small assembly stub of its own) |
-| `slopgfx` | compiles `slopuser` sources and includes their headers, so `sdk-test` leaves it out ([#478](https://github.com/Slopinux/slopinux/issues/478)) | names `scripts/elf-audit.py` instead of `$(ELF_AUDIT)` (change it after #478); its rules also make images from `slopinit` and others (leave those here) | the QEMU suites boot these images (keep them here) |
+| `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; the `slopuser` package has to contain that program) | its rules also make images from `slopinit` and others (leave those here) | the QEMU suites boot these images (keep them here) |
 
 ## Rules
 

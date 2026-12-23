@@ -383,7 +383,7 @@ sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB)
 	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $^
 
 # One component at a time built from its own directory and the SDK: the same bytes.
-sdk-test: sdk $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+sdk-test: sdk $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
           $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
           $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" \

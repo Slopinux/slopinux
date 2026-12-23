@@ -22,7 +22,7 @@ $(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_AUDIT): $(SLOPGFX)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPGFX).map $(SLOPGFX)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPGFX).map $(SLOPGFX)
 	@touch $@
 	@echo "slopgfx: audited"
 
@@ -41,7 +41,7 @@ $(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
 
 $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPGFX_TEST).map $(SLOPGFX_TEST)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPGFX_TEST).map $(SLOPGFX_TEST)
 	@touch $@
 	@echo "slopgfx-test: audited"
 
