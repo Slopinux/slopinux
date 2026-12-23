@@ -1,6 +1,7 @@
 #ifndef SLOPGFX_TERMINAL_H
 #define SLOPGFX_TERMINAL_H
 
+#include <sys/types.h>
 #include "app.h"
 
 enum { CELL_W = 12, CELL_H = 16, PAD = 4, HISTORY = 256,
@@ -28,5 +29,6 @@ unsigned term_key(unsigned code, unsigned mods, uint32_t *bytes);
 int terminal_frame(struct gfx_surface *s, struct message m, unsigned *state);
 int terminal_next(void);
 void terminal_stop(void);
+int terminal_path(const char *home, uid_t uid, char *out, size_t size);
 
 #endif

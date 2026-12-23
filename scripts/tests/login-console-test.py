@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Drive the Stage 6 #5b console login on the QEMU serial console."""
 
+import base64
 import os
 import re
 import select
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -300,6 +302,25 @@ def login_from_root_shell(console, user, password, label, timeout=120):
     return status, console.output[start:end]
 
 
+def login_verify(console, request, label, arguments=b"", timeout=30):
+    """Run login-verify as the current user with `request` on descriptor 0. Returns
+    (exit status, answer bytes, seconds); the status is None without a result."""
+    path = b"/tmp/verify-" + label
+    encoded = base64.b64encode(request)
+    write_fixture(console, b"echo " + encoded + b" | base64 -d >" + path, label)
+    started = time.monotonic()
+    out, done = run_marked(
+        console, b"/bin/login-verify" + arguments + b" <" + path + b" >" + path +
+        b".out; echo verify-status=$?; echo verify-answer=$(xxd -p " + path + b".out)=",
+        b"verify-" + label, timeout)
+    elapsed = time.monotonic() - started
+    status = re.search(rb"verify-status=([0-9]+)\r\n", out)
+    answer = re.search(rb"verify-answer=([0-9a-f]*)=\r\n", out)
+    if not done or status is None or answer is None:
+        return None, None, elapsed
+    return int(status.group(1)), bytes.fromhex(answer.group(1).decode()), elapsed
+
+
 def write_fixture(console, command, label, timeout=20):
     _, done = run_marked(console, command, b"fixture-" + label, timeout)
     return done
@@ -443,6 +464,13 @@ def run(make):
         check("alice cannot list another account's home",
               console.wait_for(b"ls-status=1\r\n") and
               b"Permission denied" in console.output[start:console.seen])
+
+        # D-239: login-verify is no way for an ordinary user to try passwords.
+        status, answer, _ = login_verify(console, b"alice\0secret\0", b"user")
+        check("login-verify checks nothing for an ordinary user",
+              status == 2 and answer == b"")
+        console.type(b"stat /bin/login-verify\n")
+        check("login-verify is not setuid", console.wait_for(b"Mode: (0755)"))
 
         # D-188: start a detached setsid descendant and a same-session background
         # job that ignore SIGHUP and keep their inherited console descriptors.
@@ -596,6 +624,39 @@ def run(make):
         check("the journal records the expired account",
               console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
+
+        # D-239: login-verify as the graphical login runs it. gfx-test.py covers the
+        # locked, expired and renewal accounts through it.
+        slow = max(LOGIN_TIMEOUT, FAILED_LOGIN_TIMEOUT) + 5
+        status, answer, _ = login_verify(console, b"alice\0newsecret\0", b"right",
+                                         timeout=slow)
+        check("login-verify answers with alice's IDs",
+              status == 0 and answer == struct.pack("=II", 1000, 1000))
+        status, answer, elapsed = login_verify(console, b"alice\0wrong\0", b"wrong",
+                                               timeout=slow)
+        check("login-verify refuses a wrong password",
+              status == 1 and answer == bytes(8))
+        check("login-verify takes at least two seconds to refuse", elapsed >= 1.8)
+        status, answer, elapsed = login_verify(console, b"root\0rootpw\0", b"root",
+                                               timeout=slow)
+        check("login-verify refuses root with the right password",
+              status == 1 and answer == bytes(8) and elapsed >= 1.8)
+        for name, request in ((b"empty", b""), (b"name", b"alice\0"),
+                              (b"open", b"alice\0newsecret"),
+                              (b"extra", b"alice\0newsecret\0x"),
+                              (b"third", b"alice\0newsecret\0\0"),
+                              (b"long", b"a" * 387)):
+            status, answer, _ = login_verify(console, request, name)
+            check(f"login-verify refuses a malformed request ({name.decode()})",
+                  status == 2 and answer == b"")
+        status, answer, _ = login_verify(console, b"alice\0newsecret\0", b"argument",
+                                         b" alice")
+        check("login-verify refuses an argument", status == 2 and answer == b"")
+        console.type(b"sloplog -u login -n 3\n")
+        check("login-verify journals its refusals",
+              console.wait_for(b"authentication failure for 'alice'", 10) and
+              console.wait_for(b"desktop account not permitted for 'root'", 10))
+        check("the shell survives the login-verify checks", console.wait_for(SHELL_PROMPT))
 
         # Issue #118 / D-194: the shared per-account failure policy, exercised
         # through the real root-owned /etc files and real login/passwd binaries.
@@ -794,7 +855,8 @@ def main():
         "logout and SIGKILL (revoked descriptors, refused console reopens, new "
         "controlling terminal, PID 1 console logs, D-188), old/new password, root "
         "login, 600,000-iteration hashes in /etc/shadow, failure journal, root:root 0600 "
-        "/etc/.slopuser.attempts, six parallel "
+        "/etc/.slopuser.attempts, login-verify answers, refusals, malformed requests and "
+        "ordinary users (D-239), six parallel "
         "failures without counting, expired record preserved, "
         "symlink/malformed/non-root-owned state ignored, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"

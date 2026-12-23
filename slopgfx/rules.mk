@@ -14,18 +14,15 @@ $(OBJ)/slopgfx/%.o: slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -Islopgfx -c -o $@ $<
 
-$(OBJ)/slopgfx/greeter.o $(OBJ)/ubsan/slopgfx/greeter.o: CFLAGS += -Islopuser -Islopcrypto/include
-$(OBJ)/slopgfx/pty.o $(OBJ)/ubsan/slopgfx/pty.o: CFLAGS += -Islopuser
-
-$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(SLOPGFX): $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPGFX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_AUDIT): $(SLOPGFX)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPGFX).map $(SLOPGFX)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPGFX).map $(SLOPGFX)
 	@touch $@
 	@echo "slopgfx: audited"
 
@@ -33,27 +30,28 @@ slopgfx: $(SLOPGFX_AUDIT)
 
 slopgfx-ubsan: $(SLOPGFX_UBSAN_AUDIT)
 
-$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) $(OBJ)/slopgfx/draw.o \
+$(SLOPGFX_TEST): $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o \
                  $(OBJ)/slopgfx/font.o $(OBJ)/slopgfx/hold.o \
                  $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPGFX_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
+	    $(SLOPGFX_TEST_OBJ) $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/font.o \
 	    $(OBJ)/slopgfx/hold.o $(OBJ)/slopgfx/image.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPGFX_TEST_AUDIT): $(SLOPGFX_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopgfx-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPGFX_TEST).map $(SLOPGFX_TEST)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPGFX_TEST).map $(SLOPGFX_TEST)
 	@touch $@
 	@echo "slopgfx-test: audited"
 
 slopgfx-test: $(SLOPGFX_TEST_AUDIT)
 
-slopgfx-test-run: $(SLOPGFX_TEST_AUDIT)
+slopgfx-test-run: $(SLOPGFX_TEST_AUDIT) $(SLOPGFX_AUDIT)
 	@$(SLOPGFX_TEST)
 	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST)
 	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST)
+	@$(PYTHON) -B tests/slopgfx/login.py $(BUILD)
 	@$(PYTHON) -B scripts/tests/gfx_lab/test.py $(SLOPGFX_TEST)
 
 gfx-x11-test: $(SLOPGFX_TEST_AUDIT)
@@ -77,24 +75,24 @@ $(OBJ)/ubsan/tests/slopgfx/%.o: tests/slopgfx/%.c
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(OBJ)/ubsan/slopuser/auth.o \
-                       $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
+$(SLOPGFX_TEST_UBSAN): $(SLOPGFX_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
                        $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-test-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
-slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT)
+slopgfx-test-ubsan-run: $(SLOPGFX_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
 	@$(SLOPGFX_TEST_UBSAN)
 	@$(PYTHON) -B tests/slopgfx/files.py $(SLOPGFX_TEST_UBSAN)
 	@$(PYTHON) scripts/tests/gfx-png.py $(SLOPGFX_TEST_UBSAN)
+	@$(PYTHON) -B tests/slopgfx/login.py $(BUILD) -ubsan
 
 $(OBJ)/ubsan/slopgfx/%.o: slopgfx/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopgfx-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopgfx -c -o $@ $<
 
-$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+$(SLOPGFX_UBSAN): $(SLOPGFX_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopgfx-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
@@ -179,7 +177,7 @@ gfx-initramfs: $(GFX_INITRAMFS)
 $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                   $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                   $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPSH_SMOKE) \
-                  $(SLOPGFX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                  $(SLOPGFX_AUDIT) $(LOGIN_VERIFY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
                   $(SLOPINIT_SERVICE_AUDIT) $(GPU_KMODS)/load-order \
                   scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
                   $(wildcard $(GFX_CONFIG)/available/*.conf) \
@@ -187,7 +185,7 @@ $(GFX_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                   $(shell find $(GFX_OVERLAY) $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-gfx.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_EXTRA_BINS=slopgfx SLOPINIT_OVERLAY="$(LOGIN_OVERLAY) $(GFX_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS="slopgfx login-verify" SLOPINIT_OVERLAY="$(LOGIN_OVERLAY) $(GFX_OVERLAY)" \
 	    SLOPINIT_KMODS=$(GPU_KMODS) \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(GFX_CONFIG) $@ $(ROOTFS_GFX)
 
@@ -213,7 +211,7 @@ run-test-gfx: $(GFX_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(GFX_INITRAMFS)" \
-	    TIMEOUT="$(call qemu_timeout,300)" $(PYTHON) scripts/tests/gfx-test.py \
+	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/gfx-test.py \
 	    "$(MAKE_COMMAND)"
 
 # The make run-vga image: commands typed on tty1 through QMP answer on the serial

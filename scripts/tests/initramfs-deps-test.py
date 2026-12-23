@@ -81,8 +81,8 @@ def main():
                       f"the image recipe (exit {result.returncode})\n"
                       f"{result.stderr.strip()}")
                 continue
-            extra = re.search(r"SLOPINIT_EXTRA_BINS=(\S+)", result.stdout)
-            wanted = base + (extra.group(1).split() if extra else [])
+            extra = re.search(r"SLOPINIT_EXTRA_BINS=(?:\"([^\"]*)\"|(\S+))", result.stdout)
+            wanted = base + ((extra.group(1) or extra.group(2)).split() if extra else [])
             built = set(re.findall(
                 rf"-o {re.escape(str(probe))}/bin/([A-Za-z0-9_-]+)(?=\s)",
                 result.stdout))

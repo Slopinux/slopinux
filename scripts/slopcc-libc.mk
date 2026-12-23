@@ -134,7 +134,7 @@ $(O)/tests/slopbox/%.o: tests/slopbox/%.c
 	$(call COMPILE,-S,-Islopbox)
 
 $(O)/slopgfx/%.o: slopgfx/%.c
-	$(call COMPILE,-S,-Islopgfx $(GFX_LOGIN_FLAGS))
+	$(call COMPILE,-S,-Islopgfx)
 
 $(O)/tests/slopgfx/%.o: tests/slopgfx/%.c
 	$(call COMPILE,-S,-Islopgfx)
@@ -172,9 +172,6 @@ $(foreach p,$(SLOPB_PROGRAMS),$(eval $(call PROGRAM,$(p))))
 UB := $(O)/ubsan
 UBS := -S $(SLOPB_UBSAN_FLAGS)
 
-$(O)/slopgfx/greeter.o $(UB)/slopgfx/greeter.o: GFX_LOGIN_FLAGS := -Islopuser -Islopcrypto/include
-$(O)/slopgfx/pty.o $(UB)/slopgfx/pty.o: GFX_LOGIN_FLAGS := -Islopuser
-
 $(UB)/sloplibc/%.o: sloplibc/%.c
 	$(call COMPILE,$(UBS),)
 
@@ -206,7 +203,7 @@ $(UB)/tests/sloplog/journal-test-impl.o: sloplog/journal.c
 	$(call COMPILE,$(UBS),-DSLOPLOG_TEST -Isloplog)
 
 $(UB)/slopgfx/%.o: slopgfx/%.c
-	$(call COMPILE,$(UBS),-Islopgfx $(GFX_LOGIN_FLAGS))
+	$(call COMPILE,$(UBS),-Islopgfx)
 
 $(UB)/tests/slopgfx/%.o: tests/slopgfx/%.c
 	$(call COMPILE,$(UBS),-Islopgfx)

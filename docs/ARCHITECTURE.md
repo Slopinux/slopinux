@@ -767,7 +767,7 @@ Targets, created as the stages need them:
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
-| `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
+| `make getty` / `login` / `login-verify` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, password check for the graphical login (D-239), setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
@@ -909,7 +909,7 @@ network drivers are requested (D-100).
   getty nor login is setuid. The VGA text console has no extra privilege path: it is an
   ordinary tty, the device is root-only in the image, and login drops privileges as on
   serial. Login and
-  `slopuser` never become setuid. Passwords are read with `read(2)`, never through
+  `slopuser` never become setuid, nor does `login-verify` (D-239). Passwords are read with `read(2)`, never through
   stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
   hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
   or the shell (D-082). The buffers are not `mlock`ed (images have no swap).
@@ -1042,7 +1042,10 @@ network drivers are requested (D-100).
   renderer credentials after device setup (D-174); only the supervisor retains root
   during the desktop session. The optional `slopgfx login` path first runs
   a short-lived root prompt and then drops to the verified account instead
-  of the demo UID (D-216, D-217). No SlopUI connection exists during login.
+  of the demo UID (D-216, D-217). The prompt gives the name and password to
+  `/bin/login-verify` on a pipe; that program is not setuid, works only for root
+  and answers with the IDs or a refusal (D-239). No SlopUI connection exists
+  during login.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
@@ -1068,7 +1071,7 @@ scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
-slopuser/    account tool, getty, login and passwd (Stage 6)
+slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)

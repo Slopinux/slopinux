@@ -5,11 +5,12 @@
     passwd-test-ubsan-run slopuser-auth-test-run passwd-test-run passwd-lock-probe \
     passwd-lock-initramfs login-initramfs login-initramfs-test login-ubsan-initramfs run-login \
     run-login-ubsan login-tty-survivor login-survivor-initramfs run-login-survivor \
-    run-test-login run-test-login-termios run-test-passwd-lock run-test-login-ubsan
+    run-test-login run-test-login-termios run-test-passwd-lock run-test-login-ubsan \
+    login-verify login-verify-ubsan
 
 ALL_TARGETS += $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
     $(LOGIN_SURVIVOR_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
-    $(PASSWD_LOCK_PROBE_AUDIT)
+    $(PASSWD_LOCK_PROBE_AUDIT) $(LOGIN_VERIFY_AUDIT)
 CHECK_TARGETS += slopuser-test-run slopuser-test-ubsan-run slopuser-auth-test-run \
     passwd-test-run passwd-test-ubsan-run login-initramfs login-initramfs-test
 QEMU_SUITES += run-test-login-termios run-test-passwd-lock run-test-login run-test-login-ubsan
@@ -73,6 +74,11 @@ $(LOGIN): $(LOGIN_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(LOGIN_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
+$(LOGIN_VERIFY): $(LOGIN_VERIFY_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-login-verify.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
 $(PASSWD): $(PASSWD_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-passwd.log \
@@ -102,13 +108,13 @@ $(OBJ)/tests/login/%.o: tests/login/%.c
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
-                        $(SLOPUSER_ATTEMPTS_OBJ) \
+                        $(SLOPUSER_ATTEMPTS_OBJ) $(LOGIN_REQUEST_OBJ) \
                         $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopuser-auth-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ) \
-	    $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(LOGIN_REQUEST_OBJ) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LOGIN_SURVIVOR): $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -117,7 +123,8 @@ $(LOGIN_SURVIVOR): $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	    $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
-$(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_SURVIVOR_AUDIT) $(PASSWD_LOCK_PROBE_AUDIT): \
+$(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_SURVIVOR_AUDIT) $(PASSWD_LOCK_PROBE_AUDIT) \
+$(LOGIN_VERIFY_AUDIT): \
     $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
@@ -133,6 +140,7 @@ $(PASSWD_LOCK_PROBE): $(PASSWD_LOCK_PROBE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 getty: $(GETTY_AUDIT)
 login: $(LOGIN_AUDIT)
+login-verify: $(LOGIN_VERIFY_AUDIT)
 login-tty-survivor: $(LOGIN_SURVIVOR_AUDIT)
 passwd: $(PASSWD_AUDIT)
 passwd-test: $(PASSWD_TEST_AUDIT)
@@ -144,7 +152,8 @@ slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDI
                         $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                         $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_AUDIT) \
                         $(PASSWD_TEST_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                        $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_AUDIT) $(SLOPGFX_UBSAN_AUDIT)
+                        $(PASSWD_TEST_UBSAN_AUDIT) $(LOGIN_VERIFY_AUDIT) \
+                        $(LOGIN_VERIFY_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
@@ -185,6 +194,12 @@ $(LOGIN_UBSAN): $(LOGIN_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
 	@$(BUILD_STEP) $(LOGS)/link-login-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
+$(LOGIN_VERIFY_UBSAN): $(LOGIN_VERIFY_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
+                       $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-login-verify-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
 $(PASSWD_UBSAN): $(PASSWD_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
                  $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
@@ -200,6 +215,7 @@ $(PASSWD_TEST_UBSAN): $(PASSWD_TEST_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
 slopuser-ubsan: $(SLOPUSER_UBSAN_AUDIT)
 slopuser-test-ubsan: $(SLOPUSER_TEST_UBSAN_AUDIT)
 login-ubsan: $(LOGIN_UBSAN_AUDIT)
+login-verify-ubsan: $(LOGIN_VERIFY_UBSAN_AUDIT)
 passwd-ubsan: $(PASSWD_UBSAN_AUDIT)
 passwd-test-ubsan: $(PASSWD_TEST_UBSAN_AUDIT)
 
@@ -213,10 +229,12 @@ passwd-test-ubsan-run: $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT) \
 	    PASSWD_TEST_BIN="$(PASSWD_TEST_UBSAN)" scripts/tests/passwd-test.sh
 
 # Console login image (Stage 6 #5b): logger plus the getty unit, with the test
-# passwd/group/shadow databases and home directories from the overlay.
+# passwd/group/shadow databases and home directories from the overlay. login-verify is
+# in it, and in its UBSan and slopcc twins, for run-test-login; console login does not
+# use it (D-239).
 login-initramfs: $(LOGIN_INITRAMFS)
 
-$(LOGIN_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+$(LOGIN_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) $(LOGIN_VERIFY_AUDIT) \
                     $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                     $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                     $(SLOPSH_SMOKE) $(SLOPINIT_SELFTEST_AUDIT) \
@@ -226,12 +244,12 @@ $(LOGIN_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                     $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-login.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS=login-verify SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(LOGIN_CONFIG) $@ $(ROOTFS_LOGIN)
 
 login-initramfs-test: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/login-initramfs-test.py \
-	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY)
+	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY) login-verify
 
 # Termios-survival regression image (issue #135): the console-login image plus the
 # test-only helper that leaves a corrupted terminal state behind.
@@ -279,7 +297,7 @@ $(LOGIN_UBSAN_INITRAMFS): $(UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
                           $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/initramfs-login-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS=login-verify SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(UBSAN_BIN) $(LOGIN_CONFIG) \
 	    $@ $(ROOTFS_LOGIN_UBSAN)
 
@@ -348,7 +366,8 @@ run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 
 # Header dependencies generated by -MMD.
 -include $(SLOPUSER_OBJS:.o=.d) $(SLOPUSER_TEST_OBJS:.o=.d) $(GETTY_OBJS:.o=.d) \
-    $(LOGIN_OBJS:.o=.d) $(PASSWD_OBJS:.o=.d) $(PASSWD_TEST_OBJS:.o=.d) \
+    $(LOGIN_OBJS:.o=.d) $(LOGIN_VERIFY_OBJS:.o=.d) $(LOGIN_VERIFY_UBSAN_OBJS:.o=.d) \
+    $(PASSWD_OBJS:.o=.d) $(PASSWD_TEST_OBJS:.o=.d) \
     $(SLOPUSER_AUTH_TEST_OBJ:.o=.d) $(SLOPUSER_UBSAN_OBJS:.o=.d) \
     $(SLOPUSER_TEST_UBSAN_OBJS:.o=.d) $(LOGIN_UBSAN_OBJS:.o=.d) $(PASSWD_UBSAN_OBJS:.o=.d) \
     $(PASSWD_TEST_UBSAN_OBJS:.o=.d) $(LOGIN_SURVIVOR_OBJ:.o=.d) $(PASSWD_LOCK_PROBE_OBJ:.o=.d)

@@ -8,7 +8,7 @@ SLOPGFX_APPS := $(OBJ)/slopgfx/app.o $(OBJ)/slopgfx/counter.o $(OBJ)/slopgfx/pal
                 $(OBJ)/slopgfx/png.o $(OBJ)/slopgfx/inflate.o $(OBJ)/slopgfx/widgets.o \
                 $(OBJ)/slopgfx/fields.o $(OBJ)/slopgfx/files.o $(OBJ)/slopgfx/pad.o
 SLOPGFX_OBJS := $(OBJ)/slopgfx/main.o $(OBJ)/slopgfx/draw.o $(OBJ)/slopgfx/fb.o \
-                $(OBJ)/slopgfx/greeter.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ) \
+                $(OBJ)/slopgfx/greeter.o $(OBJ)/slopgfx/login.o $(OBJ)/slopgfx/wipe.o \
                 $(OBJ)/slopgfx/bench.o $(OBJ)/slopgfx/kms.o \
                 $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o \
                 $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/client.o $(SLOPGFX_APPS) \
@@ -22,7 +22,8 @@ SLOPGFX_TEST_APPS := $(filter-out $(OBJ)/slopgfx/files.o,$(SLOPGFX_APPS)) $(OBJ)
 SLOPGFX_TEST_OBJ := $(OBJ)/tests/slopgfx/gfx-test.o $(OBJ)/tests/slopgfx/lifecycle.o \
                     $(OBJ)/slopgfx/automation.o $(OBJ)/slopgfx/slopui.o $(OBJ)/slopgfx/kms.o \
                     $(OBJ)/slopgfx/scene.o $(OBJ)/slopgfx/desktop.o \
-                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/bmp.o $(SLOPGFX_TEST_APPS)
+                     $(OBJ)/slopgfx/channel.o $(OBJ)/slopgfx/peer.o $(OBJ)/slopgfx/bmp.o \
+                    $(OBJ)/slopgfx/login.o $(OBJ)/slopgfx/wipe.o $(SLOPGFX_TEST_APPS)
 SLOPGFX_TEST_AUDIT := $(BUILD)/.audit-slopgfx-test
 SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/automation.o $(OBJ)/ubsan/slopgfx/slopui.o $(OBJ)/ubsan/slopgfx/kms.o \
@@ -34,7 +35,8 @@ SLOPGFX_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/slopgfx/gfx-test.o \
                            $(OBJ)/ubsan/slopgfx/draw.o \
                            $(OBJ)/ubsan/slopgfx/font.o \
                            $(OBJ)/ubsan/slopgfx/hold.o \
-                           $(OBJ)/ubsan/slopgfx/image.o $(OBJ)/ubsan/slopgfx/bmp.o
+                           $(OBJ)/ubsan/slopgfx/image.o $(OBJ)/ubsan/slopgfx/bmp.o \
+                           $(OBJ)/ubsan/slopgfx/login.o $(OBJ)/ubsan/slopgfx/wipe.o
 SLOPGFX_TEST_UBSAN := $(BIN)/slopgfx-test-ubsan
 SLOPGFX_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopgfx-test-ubsan
 SLOPGFX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPGFX_OBJS))

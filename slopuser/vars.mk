@@ -17,6 +17,11 @@ GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
 LOGIN_OBJS := $(OBJ)/slopuser/login.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ)
 LOGIN_AUDIT := $(BUILD)/.audit-login
+LOGIN_REQUEST_OBJ := $(OBJ)/slopuser/login-request.o
+LOGIN_VERIFY := $(BIN)/login-verify
+LOGIN_VERIFY_OBJS := $(OBJ)/slopuser/login-verify.o $(LOGIN_REQUEST_OBJ) \
+                     $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_VERIFY_AUDIT := $(BUILD)/.audit-login-verify
 LOGIN_SURVIVOR := $(BIN)/login-tty-survivor
 LOGIN_SURVIVOR_OBJ := $(OBJ)/tests/login/tty-survivor.o
 LOGIN_SURVIVOR_AUDIT := $(BUILD)/.audit-login-tty-survivor
@@ -45,6 +50,9 @@ SLOPUSER_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopuser-test-ubsan
 LOGIN_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(LOGIN_OBJS))
 LOGIN_UBSAN := $(BIN)/login-ubsan
 LOGIN_UBSAN_AUDIT := $(BUILD)/.audit-login-ubsan
+LOGIN_VERIFY_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(LOGIN_VERIFY_OBJS))
+LOGIN_VERIFY_UBSAN := $(BIN)/login-verify-ubsan
+LOGIN_VERIFY_UBSAN_AUDIT := $(BUILD)/.audit-login-verify-ubsan
 PASSWD_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(PASSWD_OBJS))
 PASSWD_UBSAN := $(BIN)/passwd-ubsan
 PASSWD_UBSAN_AUDIT := $(BUILD)/.audit-passwd-ubsan
@@ -56,7 +64,8 @@ PASSWD_TEST_UBSAN_AUDIT := $(BUILD)/.audit-passwd-test-ubsan
 # scripts/check-no-test-hooks.sh, so a build that would ship one fails;
 # slopuser-auth-test requires the check to fail on the test builds.
 ACCOUNT_TOOL_AUDITS := $(SLOPUSER_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
-                       $(SLOPUSER_UBSAN_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT)
+                       $(SLOPUSER_UBSAN_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
+                       $(LOGIN_VERIFY_AUDIT) $(LOGIN_VERIFY_UBSAN_AUDIT)
 no_test_hooks = $(if $(filter $@,$(ACCOUNT_TOOL_AUDITS)),@$(BUILD_STEP) \
                 $(LOGS)/test-hooks-$(notdir $<).log scripts/check-no-test-hooks.sh $<)
 LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio

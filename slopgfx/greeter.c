@@ -1,5 +1,5 @@
-/* One attempt per process. Passwords and shadow storage never enter the
- * renderer, client IPC, clipboard or SlopUI. Only numeric IDs return. */
+/* One attempt per process. Passwords never enter the renderer, client IPC,
+ * clipboard or SlopUI. LOGIN_CHECK decides (login.c); only numeric IDs return. */
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -13,10 +13,11 @@
 #include "greeter.h"
 #include "font.h"
 #include "terminal.h"
-#include "login-policy.h"
-#include "slopcrypto.h"
 
-struct identity { uid_t uid; gid_t gid; };
+#define LOGIN_CHECK "/bin/login-verify"
+#define PASSWORD_MAX 128
+/* Far more than one password hash takes on the slowest test machine. */
+#define LOGIN_CHECK_MS 120000
 
 static void draw(struct gfx_surface *s, const char *name, unsigned active,
                  unsigned length, int denied)
@@ -42,7 +43,7 @@ static void draw(struct gfx_surface *s, const char *name, unsigned active,
 
 static int prompt(struct gfx_surface *s, int keyboard, int channel, int parent)
 {
-    char name[28] = {0}, password[AUTH_PASSWORD_MAX+1] = {0};
+    char name[28] = {0}, password[PASSWORD_MAX+1] = {0};
     unsigned active = 0, shift = 0;
     int result = LOGIN_FAILED;
     gfx_fill(s, 0x0b162b);
@@ -70,22 +71,23 @@ static int prompt(struct gfx_surface *s, int keyboard, int channel, int parent)
         size_t n = strlen(line);
         if (e.code == 15) {
             active ^= 1;
-            slop_wipe(password, sizeof password);
+            gfx_wipe(password, sizeof password);
         } else if (e.code == 28 || e.code == 96) {
             if (active && name[0]) {
-                struct passwd account;
-                /* Only console login can enforce a mandatory password change. */
-                if (login_verify(name, password, &account, NULL)) {
-                    if (account.pw_uid && account.pw_uid != 65534 && account.pw_gid &&
-                        !strcmp(account.pw_shell, "/bin/slopsh")) {
-                        struct identity id = {account.pw_uid, account.pw_gid};
-                        return write(channel, &id, sizeof id) == sizeof id ? 0 : 1;
-                    }
-                    (void)auth_journal_failure(name, "desktop account not permitted");
-                }
-                draw(s, name, active, 0, 1);
-                login_failure_delay();
-                return LOGIN_DENIED;
+                struct login_check c;
+                struct identity id;
+                if (login_check(&c, LOGIN_CHECK, LOGIN_CHECK_MS, parent, name,
+                                password, sizeof password, &id))
+                    return LOGIN_FAILED;
+                int denied = !id.uid && !id.gid;
+                if (denied)
+                    draw(s, name, active, 0, 1);
+                /* The program ends a refusal with the two-second delay. */
+                if (login_check_end(&c, denied))
+                    return LOGIN_FAILED;
+                if (denied)
+                    return LOGIN_DENIED;
+                return write(channel, &id, sizeof id) == sizeof id ? 0 : 1;
             }
             active = !!name[0];
         } else if (e.code == 14) {
@@ -103,8 +105,15 @@ static int prompt(struct gfx_surface *s, int keyboard, int channel, int parent)
         }
         draw(s, name, active, strlen(password), 0);
     }
-    slop_wipe(password, sizeof password);
+    gfx_wipe(password, sizeof password);
     return result;
+}
+
+static int become(struct identity id)
+{
+    return setgroups(0, NULL) || setgid(id.gid) || setuid(id.uid) ||
+           getuid() != id.uid || geteuid() != id.uid || getgid() != id.gid ||
+           getegid() != id.gid || getgroups(0, NULL);
 }
 
 int greeter_login(struct gfx_surface *s, int keyboard, int parent)
@@ -141,7 +150,7 @@ int greeter_login(struct gfx_surface *s, int keyboard, int parent)
     if (!got && (result == LOGIN_DENIED || result == LOGIN_CANCELLED))
         return result;
     if (result || got != sizeof id || !id.uid || !id.gid || id.uid == 65534 ||
-        auth_drop_privileges(id.uid, id.gid) || chdir("/"))
+        become(id) || chdir("/"))
         return LOGIN_FAILED;
     return 0;
 }

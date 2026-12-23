@@ -28,6 +28,15 @@ Only verified facts, current state only: replace outdated text, do not add a log
 - **Tests:** `slopuser-auth-test` 158 checks (including the D-194 attempt policy, Ctrl-S with and without N_NULL, CR and CRLF regressions, 13 aging-rule boundary cases and the 14 login `PATH` checks, D-093); `run-test-login-termios` 37 QEMU checks (2026-12-19, issue #135: Ctrl-S, Ctrl-C at `Password:`, ECHO, `no-icrnl`, `verase-a`, `iuclc`, `tcooff`, complete baseline after all fields changed, `no-cread`, clean poweroff; before the fix 11 of 19 failed); `run-test-login` 74 QEMU checks including the D-194 console exemption (2026-12-17, 2026-12-16, 2026-12-05: unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats them with the UBSan login/passwd/shell (2026-12-17 PASS 51; it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see STATUS-ARCHIVE.md); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot; `run-test-vga` 11 checks on the dual-console image (2026-12-10): serial root login, VGA tty1 prompt in `/dev/vcs1`, alice login and command on tty1 through QMP keys, screenshot, clean poweroff (D-123/D-124)
 - **Known problems:** test accounts/salts are public test data; no `su`, PAM or session accounting; a Ctrl-S blocking the previous session from exiting or a leftover tty descriptor (#117) is outside this reset
 
+### login-verify
+
+- **State:** SYSTEM-TESTED (RAM initramfs)
+- **Implemented:** the password check of the graphical login as its own program, not setuid and for root only; strict request, IDs or a refusal as the answer, journal entry and two-second delay as in `login` (D-239)
+- **Missing:** independent review
+- **Builds:** ok 2026-12-23 (ELF audits, normal, UBSan and slopcc builds)
+- **Tests:** 2026-12-23, #478: `slopuser-auth-test` in the normal, UBSan and both slopcc builds (hostile requests, wiping, refusal without root); under KVM `run-test-login`, its UBSan build and both slopcc builds, 136 checks each, and `run-test-gfx`, 356 checks (as the graphical login uses it, and with false programs in its place)
+- **Known problems:** none known
+
 ### passwd
 
 - **State:** SYSTEM-TESTED (RAM initramfs and ext4 root)

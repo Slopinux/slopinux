@@ -288,7 +288,7 @@ the file of the component it tests.
   another program must reach the image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make sdk-test` (part of `check`) — builds `slophello`, `slopfetch`, `slopbox`, `slopsh`,
-  `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
+  `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
   in `build/test/sdk/`, from a copy of the component's directory and of the SDK (D-238).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
   for `sloptls` that is the library, which holds nothing to audit until `spam` links it.
@@ -296,8 +296,7 @@ the file of the component it tests.
   `sloptls/`. The test then requires a failure for: a private `sloplibc` header, a header
   and an object of another component, a header and a command that reach out of the
   directory, `spam` without `sloptls`, a changed SDK file, and a program that differs.
-  `slopgfx` is not covered; DECENTRALIZATION.md says why. `repro-check` compares
-  the SDK of its two builds.
+  `repro-check` compares the SDK of its two builds.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing
   or refused connections for up to 30 seconds within the boot deadline.

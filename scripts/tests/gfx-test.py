@@ -6,6 +6,7 @@ checks /dev/fb0, runs `slopgfx info`, fills the screen red with `slopgfx clear`,
 captures a QMP screendump and asserts the pixels, then powers off. No window is needed.
 """
 
+import base64
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import select
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -726,6 +728,60 @@ def desktop_test(console, qmp, width, height):
             check(f"login environment {field!r}", field in lines)
         key("esc")
         finish(0)
+
+    # Refusals reach the journal from login-verify (D-239), as from a console login.
+    begin = len(console.output)
+    console.type(b"sloplog -u login -n 20; echo journal=$?\n")
+    check("read the login journal", console.wait_for(b"journal=0", 5))
+    for entry in (b"authentication failure for 'alice'", b"account is locked for 'locked'",
+                  b"account expired for 'expired'", b"password change required for 'renew'",
+                  b"desktop account not permitted for 'root'"):
+        check(f"journal entry {entry!r}", entry in console.output[begin:console.seen])
+
+    # A check program that is missing or lies opens no session, even for the right
+    # password. tests/slopgfx/login.py has the other wrong answers.
+    def alice_login():
+        start_login(console, qmp, x, y)
+        type_keys(*"alice", "ret", *"secret", "ret")
+
+    def fake_check(body):
+        console.type(b"printf '#!/bin/slopsh\\n" + body + b"\\n' >/bin/login-verify; "
+                     b"chmod 755 /bin/login-verify; echo fake=$?\n")
+        if not console.wait_for(b"fake=0", 5):
+            raise OSError("cannot replace login-verify")
+
+    console.type(b"mv /bin/login-verify /bin/verify-real; echo moved=$?\n")
+    check("remove login-verify", console.wait_for(b"moved=0", 5))
+    for name, answer in (("missing", None), ("claims uid 0", (0, 1000)),
+                         ("claims gid 0", (1000, 0)), ("claims the demo uid", (65534, 1000)),
+                         ("answers one byte too many", (1000, 1000, b"x"))):
+        if answer:
+            data = struct.pack("=II", *answer[:2]) + b"".join(answer[2:])
+            console.type(b"echo " + base64.b64encode(data) +
+                         b" | base64 -d >/tmp/answer; echo answer=$?\n")
+            check("write a false answer", console.wait_for(b"answer=0", 5))
+            fake_check(b"/bin/cat /tmp/answer")
+        mark = len(console.output)
+        alice_login()
+        login_exit(mark, 1, b"slopgfx: login failed")
+        check(f"no session when login-verify is {name}" if not answer else
+              f"no session when login-verify {name}",
+              b"clients=" not in console.output[mark:])
+    # Ending the session while the program hangs ends the program too.
+    fake_check(b"echo checking=$$ >/dev/ttyS0; exec /bin/sleep 100")
+    alice_login()
+    if not console.wait_for(b"checking=", 6):
+        raise OSError("the hanging login-verify did not start")
+    begin = console.seen
+    console.wait_for(b"\n", 2)
+    checker = console.output[begin:console.seen].strip()
+    console.type(b"slopbox kill -TERM $!\n")
+    finish(143)
+    console.type(b"slopbox kill -0 " + checker + b"; echo checker-gone=$?\n")
+    check("a hanging login-verify ends with the session",
+          checker.isdigit() and console.wait_for(b"checker-gone=1", 5))
+    console.type(b"mv /bin/verify-real /bin/login-verify; echo restored=$?\n")
+    check("restore login-verify", console.wait_for(b"restored=0", 5))
     start_clients(b" counter palette")
     for slot in range(3, 7):
         key("alt", "t")

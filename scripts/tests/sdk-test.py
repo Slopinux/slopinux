@@ -30,6 +30,7 @@ COMPONENTS = {
     "slopfetch": (["slopfetch"], ["bin/slopfetch"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),
     "slopsh": (["slopsh"], ["bin/slopsh"]),
+    "slopgfx": (["slopgfx"], ["bin/slopgfx"]),
     "slopcc": (["slopcc"], [f"bin/{t}" for t in ("slopcc", "slopas", "slopld", "sloparc", "cc")]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),

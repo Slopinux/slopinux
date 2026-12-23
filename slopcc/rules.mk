@@ -921,6 +921,7 @@ resolv-host-test-slopcc: $(SLOPB_AUDITS)
 slopgfx-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test
+	@scripts/tests/suite-time.sh $@-login $(PYTHON) -B tests/slopgfx/login.py $(SLOPB_RUN) --slopcc
 
 # The UBSan suites (SLOPCC_UBSAN_HOST_SUITES above).
 ubsan-trap-slopcc: $(SLOPB_AUDITS)
@@ -995,6 +996,7 @@ journal-fuzz-ubsan-slopcc: $(SLOPB_AUDITS)
 slopgfx-test-ubsan-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@scripts/tests/suite-time.sh $@ $(SLOPB_RUN)/bin/slopgfx-test-ubsan
+	@scripts/tests/suite-time.sh $@-login $(PYTHON) -B tests/slopgfx/login.py $(SLOPB_RUN) -ubsan --slopcc
 
 # slopsh-fuzz reads $(BUILD)/bin/slopsh-ubsan and $(BUILD)/obj/ubsan/slopsh/ (the
 # slop-ubsan links); userdb-fuzz and config-fuzz run only the UBSan libc-test here
@@ -1042,7 +1044,7 @@ $(SLOPCC_LOGIN_INITRAMFS): $(SLOPB_AUDITS) $(SLOPSH_SMOKE) scripts/make-slopinit
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-login.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS=login-verify SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(LOGIN_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-login
 
@@ -1083,7 +1085,7 @@ $(SLOPB_UBSAN_BIN_STAMP): $(SLOPB_AUDITS)
 	@$(SLOPB_VERIFY)
 	@rm -rf $(SLOPB_UBSAN_BIN)
 	@mkdir -p $(SLOPB_UBSAN_BIN)
-	@for p in slopinit slopctl sloplogd slopbox slopsh login passwd slopuser; do \
+	@for p in slopinit slopctl sloplogd slopbox slopsh login login-verify passwd slopuser; do \
 	    ln -s $(SLOPB)/bin/$$p-ubsan $(SLOPB_UBSAN_BIN)/$$p || exit 1; \
 	done
 	@for p in sloplog getty slopinit-selftest slopinit-test-service stage6-journal-record \
@@ -1118,7 +1120,7 @@ $(SLOPCC_LOGIN_UBSAN_INITRAMFS): $(SLOPB_UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-login-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS=login-verify SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(SLOPB_UBSAN_BIN) $(LOGIN_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-login-ubsan
 

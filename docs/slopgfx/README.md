@@ -272,6 +272,8 @@ at a console login before starting a graphical session.
 Enter moves from user to password, then submits. Tab switches fields
 and clears the password. Backspace removes one character. Use the US
 keyboard layout (printable ASCII, 27 username and 128 password bytes).
+The password is checked by `/bin/login-verify`, a program of `slopuser`
+(D-239); without a valid answer from it, login fails.
 An invalid login shows a generic error, delays and exits. Run the command
 again to retry. Esc cancels with status 0. Queued mouse and keyboard
 input is discarded before the desktop opens. The greeter accepts no

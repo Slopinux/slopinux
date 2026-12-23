@@ -131,7 +131,8 @@ for suffix in $suffixes; do
     # shellcheck disable=SC2086
     check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "login_verify:1" "main:1"
     # shellcheck disable=SC2086
-    check_wipes "$BUILD/bin/slopgfx$suffix" $AUTH_WIPES "login_verify:1" "prompt:2"
+    check_wipes "$BUILD/bin/login-verify$suffix" $AUTH_WIPES "login_verify:1" \
+        "login_read_request:1" "main:1"
     # shellcheck disable=SC2086
     check_wipes "$BUILD/bin/passwd$suffix" $AUTH_WIPES "verify_old_password|main:1" \
         "main:1"
@@ -139,11 +140,28 @@ for suffix in $suffixes; do
     check_wipes "$BUILD/bin/slopuser$suffix" $AUTH_WIPES "command_passwd|main:1"
 done
 
+# D-239: without root login-verify checks nothing, answers nothing and is not setuid.
+# Its answers as root are run-test-login's; it must never read this host's accounts.
+for suffix in $suffixes; do
+    [ "$suffix" = regular ] && suffix=
+    if [ "$(id -u)" -eq 0 ]; then
+        skip "login-verify$suffix without root: this suite runs as root (run-test-login checks it as alice)"
+        continue
+    fi
+    out=$(printf 'root\000guess\000' | "$BUILD/bin/login-verify$suffix" 2>>"$log" | wc -c)
+    printf 'root\000guess\000' | "$BUILD/bin/login-verify$suffix" >/dev/null 2>>"$log"
+    status=$?
+    if [ "$status" -ne 2 ] || [ "$out" -ne 0 ]; then
+        fail "login-verify$suffix without root: status $status, $out byte(s) of answer"
+    fi
+    [ -u "$BUILD/bin/login-verify$suffix" ] && fail "login-verify$suffix is setuid"
+done
+
 # D-083: the installed account tools carry no test-only hook; the check the build runs
 # on them must also find the hooks in the test builds, or it proves nothing.
 for suffix in $suffixes; do
     [ "$suffix" = regular ] && suffix=
-    for name in login$suffix passwd$suffix slopuser$suffix; do
+    for name in login$suffix login-verify$suffix passwd$suffix slopuser$suffix; do
         if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
             fail "$name contains a test-only hook (or is missing)"
         fi
@@ -261,7 +279,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/slopgfx/passwd/slopuser (builds: $builds), no test-only hooks in login/passwd/slopuser and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), the login-verify request, no test-only hooks in login/login-verify/passwd/slopuser and the hooks found in the test builds, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"

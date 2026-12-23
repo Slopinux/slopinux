@@ -5319,13 +5319,13 @@ source, the same `-I`/`-D` options, and the project's `UBSAN_FLAGS` as the Makef
 passes them to GCC (`SLOPB_UBSAN_FLAGS="$(UBSAN_FLAGS)"`), under `build/slop/obj/ubsan/`.
 From them it archives `libsloplibc-ubsan.a`, `libsloplibc-ubsan-debug.a` and
 `libslopcrypto-ubsan.a` and links, with the GCC build's link inputs in its order, the
-20 UBSan programs `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`,
+21 UBSan programs `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`,
 `ubsan-trap`, `slopcrypto-test-ubsan`, `ratelimit-test-ubsan`, `journal-fuzz-ubsan`,
 `slopgfx-ubsan`, `slopgfx-test-ubsan`, `slopsh-ubsan`, `slopsh-fault-test-ubsan` (with
 the four `--wrap` symbols), `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`,
-`slopbox-ubsan`, `slopuser-ubsan`, `slopuser-test-ubsan`, `login-ubsan`, `passwd-ubsan`
-and `passwd-test-ubsan`; `slopnet-parser-test` and `resolv-test` are now the GCC build's
-UBSan programs too (choice 15). Each gets the ELF audit, the three account tools also
+`slopbox-ubsan`, `slopuser-ubsan`, `slopuser-test-ubsan`, `login-ubsan`,
+`login-verify-ubsan`, `passwd-ubsan` and `passwd-test-ubsan`; `slopnet-parser-test` and `resolv-test` are now the GCC build's
+UBSan programs too (choice 15). Each gets the ELF audit, the four account tools also
 the test-hook check. On 2026-12-13: 1,585 recorded commands (230 of them `slopcc -S`
 with `UBSAN_FLAGS`; 849 before 14k), all 1,092 files reproduced by the replay, 172 s
 for the build in the dev container.
@@ -5749,7 +5749,7 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | slopfetch | `bin/slopfetch` |
 | sloplibc | `bin/thread-fault` (the thread library's fault test, linked with `--wrap=slop_thread_clone --wrap=free --wrap=read`, as GCC's); the rest of sloplibc is §15's |
 | slopcrypto | `lib/libslopcrypto.a`, `bin/slopcrypto-test` |
-| slopuser | `bin/slopuser`, `login`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
+| slopuser | `bin/slopuser`, `login`, `login-verify`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
 | stage 6 tests | `bin/stage6-disk-test`, `stage6-journal-record`, `stage6-crash-writer` |
 | slopinit | `bin/slopinit`, `slopctl`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test` |
 | sloplog | `bin/sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-debug` (the debug allocator) |

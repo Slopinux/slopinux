@@ -100,7 +100,7 @@ include $(COMPONENTS:%=%/vars.mk)
 UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
                           $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
-                          $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
+                          $(LOGIN_UBSAN_AUDIT) $(LOGIN_VERIFY_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                           $(PASSWD_TEST_UBSAN_AUDIT) $(SLOPGFX_UBSAN_AUDIT) \
                           $(SLOPGFX_TEST_UBSAN_AUDIT)
 
@@ -169,7 +169,7 @@ clippy: $(CLIPPY_TARGETS)
 
 # ---------------------------------------------------------------------------
 # Stage 6 criterion 8: UBSan trap builds of slopinit, slopctl, sloplogd, slopbox,
-# slopuser, login and passwd (plus the passwd/slopuser test builds so the full code runs
+# slopuser, login, login-verify and passwd (plus the passwd/slopuser test builds so the full code runs
 # on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
 # for a UBSan library in its linker map.
 
@@ -277,6 +277,7 @@ $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
 	@ln -s $(SLOPSH_UBSAN) $(UBSAN_BIN)/slopsh
 	@ln -s $(GETTY) $(UBSAN_BIN)/getty
 	@ln -s $(LOGIN_UBSAN) $(UBSAN_BIN)/login
+	@ln -s $(LOGIN_VERIFY_UBSAN) $(UBSAN_BIN)/login-verify
 	@ln -s $(PASSWD_UBSAN) $(UBSAN_BIN)/passwd
 	@ln -s $(SLOPUSER_UBSAN) $(UBSAN_BIN)/slopuser
 	@ln -s $(SLOPINIT_SELFTEST) $(UBSAN_BIN)/slopinit-selftest
@@ -382,7 +383,7 @@ sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB)
 	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $^
 
 # One component at a time built from its own directory and the SDK: the same bytes.
-sdk-test: sdk $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+sdk-test: sdk $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
           $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
           $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" PYTHON="$(PYTHON)" \
