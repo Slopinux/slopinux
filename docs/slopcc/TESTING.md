@@ -5,8 +5,12 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 
 ## Where each suite runs after the move
 
-`slopcc/` moves to its own repository (D-253, [phase 3C](../DECENTRALIZATION.md)). Until then
-every suite runs here.
+`slopcc/` moves to its own repository (D-253, D-255, [phase 3C](../DECENTRALIZATION.md)). Until
+then every suite runs here. There, group A is `make check`, and group B `make system-check`,
+`make system-stage2` and `make system-stage2-opt`, in a checkout of this repository at the commit
+in `slopinux.commit` (`slopcc/repository/settings.mk`). The three fuzzers and the two
+`slopcc-packages` suites, which need little of the rest, run in `make check` there; the fuzzers
+once more in `make system-check`, with all seeds.
 
 | Group | Suites | Needs | After the move |
 |---|---|---|---|

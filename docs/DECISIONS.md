@@ -273,8 +273,47 @@ one and mark the old one `Superseded by D-NNN`.
 | D-252 | A fix in a shared library means a new release of every program that contains it | project (this file) |
 | D-253 | slopcc's own suites move with it; the slopcc build of the components stays | project (this file) |
 | D-254 | A library is released as source, and its user pins the archive (amends D-242, D-249) | project (this file) |
+| D-255 | slopcc's repository: two packages in a release, and a pinned checkout for the system's sources | project (this file) |
 
 ---
+
+## D-255 — slopcc's repository: two packages in a release, and a pinned checkout for the system's sources
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C); the details are proposed for review.
+- **Problem:** `slopcc` does not fit the general way for components (D-249). It compiles all of
+  `sloplibc` from source, a release has two packages, of which one has no recipe, and some of its
+  suites compile all of Slopinux (D-253, group B).
+- **Choice:**
+  1. `slopcc/repository/settings.mk` copies the SDK's `source/sloplibc` to `sloplibc/`, where the
+     packages and the recorded builds name it, and `make check` compares the two. The list of
+     sloplibc's objects is its own file for that, `sloplibc/objects.mk`. The build driver
+     (`slopcc-build.py`, `slopcc-record.sh`) stays here and is in the SDK.
+  2. `component.mk` reads `settings.mk` before the component's `rules.mk`, so that it can set
+     what the rules use. A `settings.mk` that names neither programs nor a library for the release
+     has its own target `release`.
+  3. slopcc's `release` writes what `make slopcc-packages` prepares, to `build/release/slopcc` and
+     `build/release/slopcc-bootstrap`, and tries both, `slopcc` also as an update. `split-test`
+     requires the bytes of `make slopcc-packages` here, and builds the recipe with the starting
+     package: the result must be the `slopcc` package, byte for byte.
+  4. Group B runs in a checkout of this repository, in which slopcc's own files replace those of
+     the checkout. `slopinux.commit` has the full commit ID and an https address. Git checks the
+     content by the ID. The user's git settings are not read. Three targets run it:
+     `system-check`, `system-stage2` and `system-stage2-opt`.
+  5. The shared CI has a job for each of them, only in the repository `slopcc`.
+  6. `tests/slopcc-build/` has copies of `as_elf.py`, `elfread.py` and `linkmap.py`.
+     `slopcc-libc-compare-test` requires them to equal slopcc's as long as both are here.
+- **Alternatives:** a Git submodule would be fetched by everybody who only builds `slopcc`, and
+  hides the commit. A symbolic link to the SDK's source is refused by the build driver, rightly:
+  a source has to be a file below the build's own directories. Two repositories or two tags for
+  the two packages would separate a recipe from the package that builds it.
+- **Limits:**
+  - A change to a component here meets a new `slopcc` only when `slopinux.commit` there is raised.
+    Nothing reminds of that.
+  - Git gets the commit over the network. The tests here use a local copy of this repository.
+  - The jobs of the shared CI have not run on GitHub yet.
+  - After `slopcc/` is removed here, the checkout needs a change
+    ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3C).
 
 ## D-254 — A library is released as source, and its user pins the archive (amends D-242, D-249)
 

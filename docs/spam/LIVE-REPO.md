@@ -89,6 +89,8 @@ For `slopcc`, `make slopcc-packages` writes the prepared trees to
 `make run-test-slopcc-package` passing, and give `slopcc` there to `spam package`. A package
 signed this way has the same files as one made by `spam build`, but is not marked as built
 locally (`[local-build]`, D-133).
+Once `slopcc` has its own repository, its releases have such a directory for each of its two
+packages, `release/slopcc` and `release/slopcc-bootstrap`; the second has no `recipe/` (D-255).
 
 For the programs of the base system, `make packages` writes one tree for each package of
 `packages/base.toml` to `build/packages/` (D-245), without recipes. None is published yet, and

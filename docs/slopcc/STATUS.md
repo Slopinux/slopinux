@@ -56,3 +56,6 @@ Stage 8 #14a to #14n are merged ([README.md](README.md) §2, §7).
 1. Owner acceptance of 14k, 14l, 14m and 14n (D-150, D-151, D-152, D-219).
 2. Choices marked "awaiting the owners" in D-095, D-111, D-113, D-140, D-142 to D-145,
    D-149, D-150 and D-151.
+3. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-253,
+   D-255). Before its files are removed here, the pinned package for `slopcc-build/` must be
+   built ([phase 3C](../DECENTRALIZATION.md)).
