@@ -666,7 +666,7 @@ slopcc-package-default: $(SLOPCC2)-O0/.built
 else
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
         slophello/slophello.c $(ELF_AUDIT) scripts/make-slopcc-packages.py \
-        $(wildcard spam/recipes/*/*)
+        scripts/release.py $(wildcard spam/recipes/*/*)
 	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
 	@$(SLOPB_VERIFY)
 	@mkdir -p $(LOGS)

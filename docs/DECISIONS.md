@@ -258,8 +258,44 @@ one and mark the old one `Superseded by D-NNN`.
 | D-237 | The Stage 6 root image can be built from installed packages | project (this file) |
 | D-238 | A component builds from its own directory and an SDK | project (this file) |
 | D-239 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
+| D-240 | One release generator for every component | project (this file) |
 
 ---
+
+## D-240 — One release generator for every component
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review.
+- **Problem:** two programs wrote source archives, recipes and package trees: one here for
+  `slopcc`, one in `slophello`'s repository. Each new repository would have added a copy,
+  with its own trial release.
+- **Choice:** `scripts/release.py`, one file that needs only Python 3.11, so that the SDK can
+  hold a copy.
+  1. `prepare` fills in a component's `package.toml.in` and `build.sh.in` and writes the
+     inputs of `spam package` for the package and for the recipe, with `SHA256SUMS`. Both
+     have the same `package.toml`, so the package has the metadata that `spam build` gives
+     it, except `[local-build]` (D-219).
+  2. The version is an argument, `MAJOR.MINOR.PATCH`, and appears in the templates only as
+     `@VERSION@`. The versions of the recipes in `spam/recipes/` are in
+     `make-slopcc-packages.py`, which uses the same functions.
+  3. Sources keep their path in the archive. Only regular files are read, by plain relative
+     names; modes, owners, times and order are fixed.
+  4. `try` makes a complete release with keys of its own in a directory below `build/` that
+     it removes. With `--previous` the client also updates from an earlier version and goes
+     back to it.
+  5. It has no way to sign a real release and reads no key but its own. An owner signs the
+     prepared inputs with `spam package` ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
+- **Alternatives:** a generator in each repository drifts apart. A list of sources and
+  programs in a file would be a second format beside `package.toml`; the component's
+  Makefile has these lists already. Building the package with `spam build` needs Slopinux,
+  so it stays a QEMU test.
+- **Limits:** the bytes of the source archive can differ with another Python or zlib, so
+  prepare a release once, in the pinned container. `SHA256SUMS` has no modes; `try` refuses
+  a program in `bin/` that lost its own. The trial repository holds one component, so a
+  package with runtime dependencies cannot be tried. The previous version is prepared
+  again, not downloaded. `prepare` fills in no list of objects, which `slopcc`'s recipe
+  needs when it moves.
 
 ## D-239 — A separate program checks the password for the graphical login (amends D-216, D-217)
 

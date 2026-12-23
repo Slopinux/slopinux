@@ -61,6 +61,20 @@ The server refuses a release that is not based on the channel's current metadata
 copy has to be fetched and signed again. Never reuse a published version number, including
 one that was withdrawn.
 
+For a component with its own repository, step 2 starts from a directory that
+`scripts/release.py prepare` wrote (D-240): `tree/` for the package, `recipe/` for the
+recipe, and `SHA256SUMS`. Check it, then sign both with the same key:
+
+```sh
+python3 release.py try release build/bin/spam
+spam package release/tree --sign-key KEY --output OUT
+spam package release/recipe --recipe --sign-key KEY --output OUT
+```
+
+`try` compares the files with `SHA256SUMS` and makes a trial release with keys of its own;
+it never reads `KEY`. Copy the directory as a tar archive, because the mode of the programs
+is part of the package.
+
 `slophello` releases are built and signed with their package key by GitHub Actions in
 [their own repository](https://github.com/Slopinux/slophello). They reach `dev` only when
 an owner signs the `targets` metadata; the server no longer imports them by itself.

@@ -7191,7 +7191,7 @@ choices of D-219 await the owners.
 ### Using the compiler in a recipe
 
 Name it in `package.toml` (`[dependencies]` with `build = ["slopcc"]`) and write full
-paths in the script, as `spam/recipes/slophello/build.sh` does:
+paths in the script, as `spam/recipes/slophello/build.sh.in` does:
 
 ```sh
 /deps/slopcc/bin/slopcc -c -I/deps/slopcc/include -o hello.o hello.c
@@ -7221,8 +7221,10 @@ plants 12 defects and checks four of them through the make target itself (34 che
 It signs nothing and reads no key. The output depends on the tree only. Even with
 `SLOPB_OPT=-O1`, the package uses the ordinary unoptimized `slophello` to match
 its recipe. The recipes'
-fixed parts are in `spam/recipes/`; the checksum of the source archive and the lists of
-objects, in link order, are filled in. How a key holder publishes the packages is in
+fixed parts are in `spam/recipes/`; the version, the checksum of the source archive and the
+lists of objects, in link order, are filled in. The versions are in
+`make-slopcc-packages.py`, which writes packages and recipes with the functions of
+`scripts/release.py` (D-240). How a key holder publishes the packages is in
 [LIVE-REPO.md](../spam/LIVE-REPO.md).
 
 ### The test

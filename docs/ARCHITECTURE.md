@@ -741,6 +741,11 @@ same programs. The C files then find only public headers. `scripts/make-sdk.py` 
 SDK's contents, and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
 what the SDK does not cover.
 
+`scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
+in any other from a copy of the file, and tries the release with keys it makes and removes
+(D-240). Its first lines describe the arguments. Real releases are signed by an owner
+([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
+
 Targets, created as the stages need them:
 
 | Target | Does | Stage |
@@ -800,6 +805,7 @@ Targets, created as the stages need them:
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
 | `make sdk` / `make sdk-test` | Write the SDK to `build/sdk/` / build components from it and require the same bytes (D-238, run by `make check`) | — |
+| `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-240, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
