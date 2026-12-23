@@ -12,8 +12,17 @@
     slopcc-ubsan-sources slopcc-ubsan-libc slopcc-packages slopcc-stage-ir \
     slopcc-limits-test
 
+# The suites that read the sources and the build of the whole system (D-253, group B). In
+# slopcc's own repository, where sdk.mk sets SDK, make check leaves them out: they run in a
+# checkout of Slopinux/slopinux there (slopcc/repository/settings.mk).
+SLOPCC_SYSTEM_SUITES := slopcc-diff slopcc-parse slopcc-sema slopcc-codegen-sources \
+    slopcc-ubsan-sources slopas-diff slopld-diff sloparc-test slopcc-libc-math \
+    slopcc-ubsan-libc slopcc-stage2-suites-check
+SLOPCC_NOT_HERE := $(if $(filter file,$(origin SDK)),$(SLOPCC_SYSTEM_SUITES))
+
 ALL_TARGETS += $(SLOPCC_AUDITS) $(SLOPAS_AUDITS)
-CHECK_TARGETS += slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
+CHECK_TARGETS += $(filter-out $(SLOPCC_NOT_HERE), \
+    slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
     slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz \
     slopcc-run-test slopcc-codegen-test slopcc-codegen-fuzz slopcc-codegen-sources \
     slopcc-float-consts slopcc-abi-matrix slopcc-libc-math slopas-test slopas-diff \
@@ -21,7 +30,7 @@ CHECK_TARGETS += slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-pa
     slopcc-packages-test slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
     slopcc-ubsan-libc slopcc-opt-test slopcc-codegen-fuzz-opt slopcc-opt-suites \
     qemu-insn-count-test slopcc-opt-gain slopcc-stage3 slopcc-selfhost \
-    slopcc-selfhost-compare-test slopcc-stage2-suites-check slopcc-limits-test
+    slopcc-selfhost-compare-test slopcc-stage2-suites-check slopcc-limits-test)
 
 $(OBJ)/slopcc/%.o: slopcc/%.c
 	@mkdir -p $(dir $@)
@@ -213,10 +222,11 @@ slopcc-opt-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(BUILD)/.a
 # Every slopcc suite again with -O1 (14l, README §18): SLOPCC_OPT adds the option to
 # each slopcc compile the suites make, except those that pin unoptimised output. The
 # plain runs are prerequisites, so the two never share a scratch directory under -j.
-SLOPCC_OPT_SUITES := slopcc-run-test slopcc-abi-matrix slopcc-codegen-test \
+SLOPCC_ALL_OPT_SUITES := slopcc-run-test slopcc-abi-matrix slopcc-codegen-test \
                      slopcc-codegen-sources slopcc-float-consts slopcc-codegen-fuzz \
                      slopcc-ubsan-test slopcc-ubsan-fuzz slopcc-ubsan-sources \
                      slopcc-libc-math slopcc-ubsan-libc
+SLOPCC_OPT_SUITES := $(filter-out $(SLOPCC_NOT_HERE),$(SLOPCC_ALL_OPT_SUITES))
 slopcc-opt-suites: $(SLOPCC_OPT_SUITES)
 	@for t in $(SLOPCC_OPT_SUITES); do \
 	    echo "slopcc-opt-suites: $$t with SLOPCC_OPT=-O1"; \
@@ -263,7 +273,7 @@ slopcc-float-consts: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 slopcc-run-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" \
 	    SLOPLIBC_START="$(SLOPLIBC_START)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" \
-	    $(PYTHON) tests/slopcc/test_run.py
+	    ELF_AUDIT="$(ELF_AUDIT)" $(PYTHON) tests/slopcc/test_run.py
 	@$(PYTHON) tests/slopcc/test_run_selftest.py
 
 # The ABI matrix (14f, README §14): generated calls covering every argument and
@@ -279,7 +289,8 @@ slopcc-abi-matrix: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIB
 slopcc-cc-test: $(BUILD)/.audit-cc $(BUILD)/.audit-cc-ubsan $(BUILD)/.audit-slopcc \
                 $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld $(BUILD)/.audit-sloparc \
                 $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_cc.py
+	@BUILD="$(BUILD)" ELF_AUDIT="$(ELF_AUDIT)" SLOPLIBC_START="$(SLOPLIBC_START)" \
+	    SLOPLIBC_LIB="$(SLOPLIBC_LIB)" $(PYTHON) tests/slopcc/test_cc.py
 
 # 14k (README §16): the trap-on-undefined-behaviour instrumentation. The options, IR
 # dumps, and one case program per check, built by slopcc with and without UBSAN_FLAGS
@@ -330,19 +341,17 @@ slopcc-libc-math: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan $(SLOPLIBC
 # Since 14m (D-152, README §19) the trees also hold slopld and sloparc: the whole
 # toolchain, stage 2 of the self-hosting check below.
 SLOPCC2      := $(abspath $(BUILD))/slop-stage2
-SLOPCC2_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))
-SLOPCC2_OBJS := $(sort $(SLOPLIBC_OBJS) $(SLOPLIBC_START) $(SLOPCC_OBJS) $(SLOPAS_OBJS) \
-                  $(SLOPLD_OBJS) $(SLOPARC_OBJS) $(CC_COMMAND_OBJS))
+SLOPCC2_CPPFLAGS := -Isloplibc/include -Isloplibc/arch/x86_64 $(filter -D% -U%,$(CFLAGS))
+SLOPCC2_OBJS := $(sort $(SLOPLIBC_OBJS) $(OBJ)/sloplibc/arch/x86_64/start.o \
+                  $(SLOPCC_OBJS) $(SLOPAS_OBJS) $(SLOPLD_OBJS) $(SLOPARC_OBJS) $(CC_COMMAND_OBJS))
 SLOPCC2_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPCC2_OBJS)),\
                   $(firstword $(wildcard $(o).c $(o).S)))
 SLOPCC2_HEADERS := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
                      sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopcc/*.h))
 # The directories the stage-2 builds read (D-151 choice 24), by 14j's rule: the top
-# directories of their sources (slopcc, sloplibc) and of their -I options (sloplibc,
-# slopinit, sloplog; no stage-2 source reads a header of the last two), and scripts
-# for the makefile. The driver replays from a copy of them, so one left out fails the
-# replay.
-SLOPCC2_SOURCE_DIRS := slopcc sloplibc slopinit sloplog scripts
+# directories of their sources and -I options, and scripts for the makefile. The driver
+# replays from a copy of them, so one left out fails the replay.
+SLOPCC2_SOURCE_DIRS := slopcc sloplibc scripts
 # The outputs and the make variables of a stage tree: $(call slopcc2_vars,DIR,LEVEL).
 slopcc_tools = $(addprefix $(1)/bin/,slopcc slopas slopld sloparc cc)
 slopcc2_vars = SLOPB=$(1) SLOPB_OPT=-$(2) SLOPB_CPPFLAGS="$(SLOPCC2_CPPFLAGS)" \
@@ -355,8 +364,8 @@ slopcc2_vars = SLOPB=$(1) SLOPB_OPT=-$(2) SLOPB_CPPFLAGS="$(SLOPCC2_CPPFLAGS)" \
 
 $(SLOPCC2)-%/.built: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
                      $(BUILD)/.audit-sloparc $(SLOPCC2_SRCS) $(SLOPCC2_HEADERS) $(BUILD_FILES) \
-                     scripts/slopcc-stage2.mk scripts/slopcc-build.py scripts/slopcc-record.sh
-	@$(PYTHON) scripts/slopcc-build.py build $(SLOPCC2)-$* scripts/slopcc-stage2.mk all \
+                     scripts/slopcc-stage2.mk $(SCRIPTS)/slopcc-build.py $(SCRIPTS)/slopcc-record.sh
+	@$(PYTHON) $(SCRIPTS)/slopcc-build.py build $(SLOPCC2)-$* scripts/slopcc-stage2.mk all \
 	    --name slopcc-stage2-$* --sources "$(SLOPCC2_SRCS)" \
 	    --source-dirs "$(SLOPCC2_SOURCE_DIRS)" \
 	    --outputs "$(call slopcc_tools,$(SLOPCC2)-$*)" \
@@ -375,9 +384,9 @@ slopcc-stage2: $(SLOPCC2)-O0/.built $(SLOPCC2)-O1/.built
 # and -O1.
 SLOPCC3 := $(abspath $(BUILD))/slop-stage3
 $(SLOPCC3)-%/.built: $(SLOPCC2)-%/.built $(SLOPCC2_SRCS) $(SLOPCC2_HEADERS) $(BUILD_FILES) \
-                     scripts/slopcc-stage2.mk scripts/slopcc-build.py scripts/slopcc-record.sh
-	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-$* --name slopcc-stage3-$*
-	@$(PYTHON) scripts/slopcc-build.py build $(SLOPCC3)-$* scripts/slopcc-stage2.mk all \
+                     scripts/slopcc-stage2.mk $(SCRIPTS)/slopcc-build.py $(SCRIPTS)/slopcc-record.sh
+	@$(PYTHON) $(SCRIPTS)/slopcc-build.py verify $(SLOPCC2)-$* --name slopcc-stage3-$*
+	@$(PYTHON) $(SCRIPTS)/slopcc-build.py build $(SLOPCC3)-$* scripts/slopcc-stage2.mk all \
 	    --name slopcc-stage3-$* --sources "$(SLOPCC2_SRCS)" \
 	    --source-dirs "$(SLOPCC2_SOURCE_DIRS)" \
 	    --outputs "$(call slopcc_tools,$(SLOPCC3)-$*)" \
@@ -389,7 +398,7 @@ slopcc-stage3: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built
 slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built $(ELF_AUDIT)
 	@mkdir -p $(LOGS)
 	@for d in $(foreach l,O0 O1,$(SLOPCC2)-$(l) $(SLOPCC3)-$(l)); do \
-	    $(PYTHON) scripts/slopcc-build.py verify $$d --name slopcc-selfhost || exit 1; \
+	    $(PYTHON) $(SCRIPTS)/slopcc-build.py verify $$d --name slopcc-selfhost || exit 1; \
 	    for t in slopcc slopas slopld sloparc cc; do \
 	        $(PYTHON) $(ELF_AUDIT) --map $$d/bin/$$t.map $$d/bin/$$t \
 	            > $(LOGS)/audit-selfhost-$$(basename $$d)-$$t.log 2>&1 || \
@@ -399,7 +408,7 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built $(ELF_AUDIT)
 	done
 	@echo "slopcc-selfhost: ELF audit passed on the 20 tool binaries of stages 2 and 3"
 	@for l in O0 O1; do \
-	    $(PYTHON) scripts/slopcc-build.py compare $(SLOPCC2)-$$l $(SLOPCC3)-$$l \
+	    $(PYTHON) $(SCRIPTS)/slopcc-build.py compare $(SLOPCC2)-$$l $(SLOPCC3)-$$l \
 	        --b-tools $(SLOPCC2)-$$l/bin --name slopcc-selfhost-$$l || exit 1; \
 	done
 	@echo "slopcc-selfhost: PASS (stage 2 = stage 3 byte for byte, -O0 and -O1)"
@@ -411,9 +420,12 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built $(ELF_AUDIT)
 # slophello is built with them as its recipe does it; all are audited here.
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
+# SLOPCC_VERSION names another version than the script's, for the trial of a release.
+SLOPCC_MAKE_PACKAGES = PYTHONPATH=$(SCRIPTS) $(PYTHON) scripts/make-slopcc-packages.py \
+    $(SLOPCC_PACKAGES) $(if $(SLOPCC_VERSION),--slopcc-version $(SLOPCC_VERSION))
 SLOPCC_SLOPHELLO := $(BUILD)/slopcc-slophello/slophello
 $(SLOPCC_SLOPHELLO): $(SLOPCC2)-O0/.built slophello/slophello.c $(ELF_AUDIT)
-	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
+	@$(PYTHON) $(SCRIPTS)/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopcc-slophello.log $(SLOPCC2)-O0/bin/slopcc -c \
 	    -Isloplibc/include -o $@.o slophello/slophello.c
@@ -424,15 +436,15 @@ $(SLOPCC_SLOPHELLO): $(SLOPCC2)-O0/.built slophello/slophello.c $(ELF_AUDIT)
 
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPCC_SLOPHELLO) LICENSE \
         slophello/slophello.c $(ELF_AUDIT) scripts/make-slopcc-packages.py \
-        scripts/release.py $(wildcard spam/recipes/*/*)
-	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
+        $(SCRIPTS)/release.py $(wildcard spam/recipes/*/*)
+	@$(PYTHON) $(SCRIPTS)/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
 	@mkdir -p $(LOGS)
 	@for t in slopcc slopas slopld sloparc cc; do \
 	    $(BUILD_STEP) $(LOGS)/audit-slopcc-packages-$$t.log \
 	        $(PYTHON) $(ELF_AUDIT) --map $(SLOPCC2)-O0/bin/$$t.map \
 	            $(SLOPCC2)-O0/bin/$$t || exit 1; \
 	done
-	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --stage2 $(SLOPCC2)-O0 \
+	@$(SLOPCC_MAKE_PACKAGES) --stage2 $(SLOPCC2)-O0 \
 	    --slophello $(SLOPCC_SLOPHELLO) --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)" \
 	    --sloplibc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPLIBC_OBJS))" \
 	    --slopcc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPCC_OBJS))" \
@@ -441,19 +453,20 @@ $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPCC_SLOPHELLO) LICENSE 
 	    --sloparc "$(call SLOPCC_PACKAGES_OBJS,$(SLOPARC_OBJS))" \
 	    --cc "$(call SLOPCC_PACKAGES_OBJS,$(CC_COMMAND_OBJS))"
 slopcc-packages: $(SLOPCC_PACKAGES)/SHA256SUMS
-	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --verify \
+	@$(SLOPCC_MAKE_PACKAGES) --verify \
 	    --sources "$(SLOPCC2_SRCS) $(SLOPCC2_HEADERS)"
 
 # Regression test for #402: the prepared-tree verifier must reject missing or changed
 # payloads, unexpected paths and wrong modes, and pass again when they are restored.
 slopcc-packages-test:
-	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" MAKE="$(MAKE)" \
+	@PYTHONPATH=$(SCRIPTS) BUILD="$(BUILD)" PYTHON="$(PYTHON)" MAKE="$(MAKE)" \
 	    $(PYTHON) tests/slopcc/slopcc_packages_test.py
 
 # The comparison of slopcc-selfhost against planted differences in copies of the -O0
 # trees (14m): each must fail it, and pass again once taken out.
 slopcc-selfhost-compare-test: $(SLOPCC3)-O0/.built
 	@BUILD="$(BUILD)" SLOPCC2="$(SLOPCC2)" SLOPCC3="$(SLOPCC3)" PYTHON="$(PYTHON)" \
+	    SLOPCC_DRIVER="$(SCRIPTS)/slopcc-build.py" \
 	    $(PYTHON) tests/slopcc/selfhost_compare_test.py
 
 # A part of slopcc-libc-stage2 (14m): the IR of stage 1 and stage 2 is the same.
@@ -471,6 +484,7 @@ SLOPCC2_LIBC_C_SRCS := $(foreach o,$(patsubst $(OBJ)/%.o,%,$(SLOPLIBC_OBJS)),$(w
 slopcc-opt-gain: slopcc-stage2 $(QEMU_INSN_COUNT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas
 	@BUILD="$(BUILD)" SLOPCC2="$(SLOPCC2)" LIBC_C_SRCS="$(SLOPCC2_LIBC_C_SRCS)" \
 	    SLOPB_CPPFLAGS="$(SLOPCC2_CPPFLAGS)" QEMU_INSN_COUNT="$(QEMU_INSN_COUNT)" \
+	    SLOPCC_DRIVER="$(SCRIPTS)/slopcc-build.py" \
 	    $(PYTHON) tests/slopcc/opt_gain.py
 
 # slopld against GNU ld on every C link of the build (14h, D-141): both binaries audited,
@@ -486,7 +500,9 @@ slopld-diff: all $(PROBE) \
 # objects and archives, the command line, files and limits; on slopld and slopld-ubsan.
 slopld-test: $(BUILD)/.audit-slopld $(BUILD)/.audit-slopld-ubsan $(BUILD)/.audit-sloparc \
              $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/test_ld.py
+	@BUILD="$(BUILD)" CC="$(CC)" SLOPLIBC_START="$(SLOPLIBC_START)" \
+	    SLOPLIBC_LIB="$(SLOPLIBC_LIB)" ELF_AUDIT="$(ELF_AUDIT)" \
+	    $(PYTHON) tests/slopcc/test_ld.py
 
 # Generated, mutated and garbage objects and archives through the UBSan builds of
 # slopld's and sloparc's code (14h, D-141; tests/slopcc/ld-fuzz.c); the accepted links
@@ -497,7 +513,8 @@ slopld-fuzz: $(BUILD)/.audit-slopld-fuzz $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLO
 	@mkdir -p $(BUILD)/test/slopld/fuzz
 	@timeout 900 $(SLOPLD_FUZZ) $(SLOPLD_FUZZ_CASES) -w$(BUILD)/test/slopld/fuzz \
 	    $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(SLOPLD_OBJS)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/ld_fuzz_check.py $(BUILD)/test/slopld/fuzz
+	@BUILD="$(BUILD)" ELF_AUDIT="$(ELF_AUDIT)" \
+	    $(PYTHON) tests/slopcc/ld_fuzz_check.py $(BUILD)/test/slopld/fuzz
 
 # sloparc (14h, D-141): every archive of the build made again by sloparc and compared
 # with `ar rcsD`; hand-made archives read by ar t, nm -s, GNU ld and slopld;

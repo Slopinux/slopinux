@@ -25,10 +25,10 @@ BUILD = os.path.abspath(os.environ.get("BUILD", os.path.join(ROOT, "build")))
 # slopcc-stage2-suites); the UBSan build of cc stays build/bin's.
 TOOLS_DIR = os.environ.get("SLOPCC_TOOLS") or os.path.join(BUILD, "bin")
 CC_UBSAN = os.path.join(BUILD, "bin", "cc-ubsan")
-START = os.path.join(BUILD, "obj/sloplibc/arch/x86_64/start.o")
-LIBC = os.path.join(BUILD, "lib/libsloplibc.a")
+START = os.environ.get("SLOPLIBC_START", os.path.join(BUILD, "obj/sloplibc/arch/x86_64/start.o"))
+LIBC = os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib/libsloplibc.a"))
 WORK = os.path.join(BUILD, "test", "slopcc", "cc")
-AUDIT = os.path.join(ROOT, "scripts", "elf-audit.py")
+AUDIT = os.path.join(ROOT, os.environ.get("ELF_AUDIT", "scripts/elf-audit.py"))
 TIMEOUT = 120
 
 HELLO = '#include <stdio.h>\n\nint main(void)\n{\n    printf("hello, %d\\n", 42);\n    return 0;\n}\n'

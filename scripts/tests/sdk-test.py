@@ -35,7 +35,7 @@ WORK = BUILD / "test" / "sdk"
 SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
                      "kernel-version.py", "mkcpio.py", "release.py", "analyze.sh",
-                     "ubsan-check.sh"), 0o755),
+                     "ubsan-check.sh", "slopcc-build.py", "slopcc-record.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
                      "kernel-module.py",
                      "image/base.cpio",
@@ -166,12 +166,9 @@ def self_build(directory):
     which component() has built it; the problems found."""
     shutil.copytree(directory / "sdk/source/sloplibc", directory / "sloplibc")
     (directory / "scripts").mkdir()
-    for name in ("slopcc-build.py", "slopcc-record.sh", "slopcc-stage2.mk"):
-        shutil.copy(ROOT / "scripts" / name, directory / "scripts")
+    shutil.copy(ROOT / "scripts/slopcc-stage2.mk", directory / "scripts")
     (directory / "Makefile").write_text("""include sdk/sdk.mk
-CFLAGS := $(subst $(INCLUDES),-Isloplibc/include -Isloplibc/arch/x86_64,$(CFLAGS))
-include sloplibc/vars.mk slopcc/vars.mk sloplibc/rules.mk slopcc/rules.mk
-SLOPCC2_SOURCE_DIRS := slopcc sloplibc scripts
+include sloplibc/objects.mk slopcc/vars.mk slopcc/rules.mk
 """)
     tree = "slop-stage2-O0"
     status, output = make(directory, "-j2", f"{directory}/build/{tree}/.built")
