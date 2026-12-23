@@ -314,7 +314,7 @@ are exported to another window. No network transport.
 
 *Decided in Stage 0 (D-010):* development boots use the build host's installed Arch
 `linux-zen` kernel, loaded by QEMU with `-kernel -initrd`. It was verified to boot a cpio
-initramfs to `/init` with a serial console and without modules. The Makefile takes the
+initramfs to `/init` with a serial console and without modules. The build takes the
 path from `KERNEL`. Its default is `/boot/vmlinuz-linux-zen`, the stable name that
 survives package upgrades (Stage 2 #7). Because the file behind that name changes, every
 QEMU report records the booted version, read from the bzImage header by
@@ -734,16 +734,18 @@ rules (Stage 6, `make run`) and the build's own tests. It reads every `vars.mk` 
 prerequisites when it reads the rule. So a variable that another component's rules use
 belongs in `vars.mk`. A new component is added to `COMPONENTS` in the top `Makefile`.
 
-A component can also be built without this repository (D-238). `make sdk` writes
-`build/sdk/`; a copy of it as `sdk/` beside the component's directory, and a Makefile that
-includes `sdk/sdk.mk` and the component's `vars.mk` and `rules.mk`, build and audit the
-same programs. The C files then find only public headers. `scripts/make-sdk.py` lists the
-SDK's contents, and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
+A component can also be built and tested without this repository (D-238, D-240). `make
+sdk-archive` writes `build/slopinux-sdk-N.tar.gz`. Unpacked as `sdk/` beside the component's
+directory, with a Makefile that includes `sdk/sdk.mk` and the component's `vars.mk` and
+`rules.mk`, it builds and audits the same programs. The C files then find only public
+headers. Two macros in `sdk.mk` add boot tests: `BOOT_TEST` runs a script in the SDK's test
+image, `BOOT_INIT` boots a program as PID 1. `scripts/make-sdk.py` lists the SDK's contents,
+and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
 what the SDK does not cover.
 
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
-(D-240). Its first lines describe the arguments. Real releases are signed by an owner
+(D-241). Its first lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
 
 Targets, created as the stages need them:
@@ -804,8 +806,10 @@ Targets, created as the stages need them:
 | `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
-| `make sdk` / `make sdk-test` | Write the SDK to `build/sdk/` / build components from it and require the same bytes (D-238, run by `make check`) | — |
-| `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-240, run by `make check`) | — |
+| `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
+| `make sdk-test` | Build components from the unpacked archive and require the same bytes (run by `make check`) | — |
+| `make run-test-sdk` | Boot `slopfetch` and `slophello` from the archive, and boots that must fail (D-240) | — |
+| `make release-test` | Make `slophello`'s release inputs with `scripts/release.py` and try the release (D-241, run by `make check`) | — |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |

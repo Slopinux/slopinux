@@ -1,5 +1,5 @@
 # The slophello package and its recipe. release.py fills in the version and the SHA-256 of
-# the source archive (D-240).
+# the source archive (D-241).
 [package]
 name = "slophello"
 version = "@VERSION@"

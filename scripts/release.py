@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a component's release and try it (D-240). Run it in the component's directory.
+"""Prepare a component's release and try it (D-241). Run it in the component's directory.
 
 release.py prepare RECIPE VERSION OUT --sources FILE... [--programs PLACE=FILE...]
                    [--files PLACE=FILE...]

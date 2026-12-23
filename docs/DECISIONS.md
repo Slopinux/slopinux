@@ -258,11 +258,12 @@ one and mark the old one `Superseded by D-NNN`.
 | D-237 | The Stage 6 root image can be built from installed packages | project (this file) |
 | D-238 | A component builds from its own directory and an SDK | project (this file) |
 | D-239 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
-| D-240 | One release generator for every component | project (this file) |
+| D-240 | SDK releases: a versioned archive with a test image | project (this file) |
+| D-241 | One release generator for every component | project (this file) |
 
 ---
 
-## D-240 — One release generator for every component
+## D-241 — One release generator for every component
 
 - **Date:** 2026-12-23 · **Status:** the owner approved the step
   ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
@@ -296,6 +297,51 @@ one and mark the old one `Superseded by D-NNN`.
   package with runtime dependencies cannot be tried. The previous version is prepared
   again, not downloaded. `prepare` fills in no list of objects, which `slopcc`'s recipe
   needs when it moves.
+
+## D-240 — SDK releases: a versioned archive with a test image
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review.
+- **Problem:** a component in its own repository needs a fixed SDK that it can name and
+  check, a way to boot its program in Slopinux, and `spam` to package it, all without this
+  repository.
+- **Choice:**
+  1. `make sdk-archive` packs `build/sdk/` as `build/slopinux-sdk-N.tar.gz` and prints its
+     SHA-256. The archive depends only on the files: sorted, owner, group and times 0,
+     modes 0755 or 0644, everything in `sdk/`. A component's repository pins the address and
+     the SHA-256 of the archive.
+  2. N is the integer in `scripts/sdk-version`, in the SDK as `VERSION`. It is raised with
+     the first change to the SDK after an archive with the current number was published.
+  3. The SDK has unchanged copies of `run-qemu.sh`, `qemu-accel.sh`, `kernel-version.py`
+     and `mkcpio.py`. The runner finds the others beside itself. The kernel is not in the
+     SDK; `KERNEL` names the host's, with the one default in `toolchain.mk` (D-010).
+  4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
+     with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
+     audited programs and its script `/test`. The kernel unpacks both in order, so a program
+     also replaces the image's own of the same name.
+  5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
+     ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
+     passes only if the console has the whole line `[result] boot-test: PASS`. slopinit
+     puts the unit's name before every line of output, so the script cannot print that line,
+     and a script that fails, is killed, is missing or hangs never leads to it.
+  6. `BOOT_INIT` boots an initramfs with only the program as `/init`. It must print a given
+     whole line and power off.
+  7. `bin/spam` is the audited program of the ordinary build. It is static and runs on the
+     build host, so only a component written in Rust needs a Rust toolchain.
+- **Alternatives:** one image for each component, built here, would need a new SDK for
+  every new test. Running the script and printing its status in one unit would let the
+  script print the success line itself. A kernel in the SDK would be a second one to keep
+  up to date, and tests here use the host's.
+- **Limits:**
+  - The script runs as root and could write to `/dev/console` itself. The check is against
+    mistakes, not against a script that wants to deceive.
+  - The test image has no network, disk, login or second user. Suites that need several
+    components stay here.
+  - The bytes also depend on the compilers and on Python's zlib, so another host can get
+    another SHA-256 from the same source. The published archive is the reference.
+  - All times in the archive are 0. Unpack it with `tar -xzm`, or make does not see that a
+    new SDK's headers are newer than old objects.
 
 ## D-239 — A separate program checks the password for the graphical login (amends D-216, D-217)
 
@@ -388,8 +434,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Alternatives:** a Makefile of its own in each component would repeat the lists of
   objects and could differ from the build that is tested here. An option that names more
   directories for the audit would weaken it.
-- **Limits:** `spam` also needs the source of `sloptls`. The SDK has no UBSan libraries and
-  no test tools. Versions, pinning and releases of the SDK are a later part of 3A.
+- **Limits:** `spam` also needs the source of `sloptls`. The SDK has no UBSan libraries.
+  Its test tools, version and archive are D-240.
 
 ## D-237 — The Stage 6 root image can be built from installed packages
 

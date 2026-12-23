@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/release.py makes slophello's release as slophello's own repository will (D-240).
+"""scripts/release.py makes slophello's release as slophello's own repository will (D-241).
 
 BUILD/test/release/NAME are copies of such a repository: the source, the recipe files of
 tests/release/slophello/, the built program and release.py as sdk/release.py.

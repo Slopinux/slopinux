@@ -5,9 +5,13 @@
 #   run   interactive serial console
 #   test  boot with a timeout, verify the banner and a clean power-off, write a report
 #
+# The same file is scripts/run-qemu.sh in the Slopinux repository and sdk/run-qemu.sh in a
+# component's (D-240). It runs in the directory above its own, and finds qemu-accel.sh and
+# kernel-version.py beside itself.
+#
 # BUILD, KERNEL, INITRAMFS, TIMEOUT and PYTHON come from the Makefile. KERNEL has no
-# default here: the Makefile holds the only one (D-010). The accelerator comes from
-# scripts/qemu-accel.sh (KVM when usable, TCG otherwise, QEMU_ACCEL forces it;
+# default here: toolchain.mk holds the only one (D-010). The accelerator comes from
+# qemu-accel.sh (KVM when usable, TCG otherwise, QEMU_ACCEL forces it;
 # D-081) and is printed in run mode and recorded in the test-mode report. Test mode
 # also prints and records one "qemu-timing: accel=A duration=Ns deadline=Ns LABEL"
 # line per boot, so a run's accelerator and its margin to the deadline can be
@@ -16,7 +20,8 @@
 set -u
 
 mode=${1:-test}
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+tools=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(dirname -- "$tools")
 cd "$root" || exit 1
 
 BUILD=${BUILD:-build}
@@ -95,7 +100,7 @@ if [ "$mode" = run ]; then
         echo "run: qemu-system-x86_64 not found" >&2
         exit 127
     fi
-    if ! accel_line=$(scripts/qemu-accel.sh); then
+    if ! accel_line=$("$tools/qemu-accel.sh"); then
         exit 2
     fi
     accel=${accel_line%% *}
@@ -169,7 +174,7 @@ timing_line=""
 kernel_version=unknown
 if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
     # shellcheck disable=SC2086
-    if v=$($PYTHON -I scripts/kernel-version.py "$KERNEL" 2>&1); then
+    if v=$($PYTHON -I "$tools/kernel-version.py" "$KERNEL" 2>&1); then
         kernel_version=$v
     else
         kernel_version="unknown ($v)"
@@ -195,7 +200,7 @@ elif [ ! -f "$INITRAMFS" ]; then
 elif ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
     result=FAIL
     reason="qemu-system-x86_64 not found"
-elif ! accel_line=$(scripts/qemu-accel.sh 2>"$log"); then
+elif ! accel_line=$("$tools/qemu-accel.sh" 2>"$log"); then
     result=FAIL
     reason="no usable accelerator: $(cat "$log")"
     accel_line="not chosen"

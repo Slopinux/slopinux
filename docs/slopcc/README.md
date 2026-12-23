@@ -7224,7 +7224,7 @@ its recipe. The recipes'
 fixed parts are in `spam/recipes/`; the version, the checksum of the source archive and the
 lists of objects, in link order, are filled in. The versions are in
 `make-slopcc-packages.py`, which writes packages and recipes with the functions of
-`scripts/release.py` (D-240). How a key holder publishes the packages is in
+`scripts/release.py` (D-241). How a key holder publishes the packages is in
 [LIVE-REPO.md](../spam/LIVE-REPO.md).
 
 ### The test

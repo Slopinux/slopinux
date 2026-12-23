@@ -62,7 +62,7 @@ copy has to be fetched and signed again. Never reuse a published version number,
 one that was withdrawn.
 
 For a component with its own repository, step 2 starts from a directory that
-`scripts/release.py prepare` wrote (D-240): `tree/` for the package, `recipe/` for the
+`scripts/release.py prepare` wrote (D-241): `tree/` for the package, `recipe/` for the
 recipe, and `SHA256SUMS`. Check it, then sign both with the same key:
 
 ```sh
