@@ -86,7 +86,8 @@ def check(ok, what):
 
 
 def git(directory, *args, **options):
-    return split.git(directory, *args, **options)
+    """git also works in a repository that serve() gave to make's user."""
+    return split.git(directory, "-c", "safe.directory=*", *args, **options)
 
 
 def snapshot(directory):
