@@ -31,7 +31,7 @@ WORK = BUILD / "test" / "sdk"
 # What the SDK must have beside the headers and the Rust crate, and the modes.
 SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
-                     "kernel-version.py", "mkcpio.py"), 0o755),
+                     "kernel-version.py", "mkcpio.py", "release.py"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "toolchain.mk", "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a"), 0o644),
 }

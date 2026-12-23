@@ -23,7 +23,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("sdk.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
-           "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "mkcpio.py")
+           "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "mkcpio.py", "release.py")
 
 
 def main():
