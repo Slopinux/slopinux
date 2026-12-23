@@ -197,8 +197,18 @@ image is a development image, built from this tree. Only an owner signs, publish
    git diff packages/
    ```
 
-4. **Owner:** compare the versions and sums of the three files with what was published, and
-   merge them in a pull request of their own.
+4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
+   was made from, and check what the packages contain (D-259). `SUM` is the SHA-256 of the SDK
+   archive and `COMMIT` the commit of its tag. Name every library that has a `NAME.lock`
+   somewhere, today only `sloptls`:
+
+   ```sh
+   python3 scripts/released_inputs.py packages/{disk,installer,live}.lock \
+       --sdk SUM --sdk-commit COMMIT --library sloptls=SHA256
+   ```
+
+   **Owner:** compare the versions and sums of the three locks and the new lines with what was
+   published, and merge them in a pull request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
    system. They are written to `build/locked/`, each with its report. Any difference stops
    the build and is named.
@@ -377,7 +387,8 @@ step 6 an owner checks the archive in CI's artifact and adds it to the tag's rel
 GitHub. `make release` builds the library from the archive. A SPAM package of a library is
 decided (D-258) but not prepared yet, so steps 7 and 8 wait for it. Before `sloptls.lock` in
 `spam` advances, `spam`'s own suites have to pass with exactly that archive: they need the files
-in `sloptls/testing/`, which the build of the library does not.
+in `sloptls/testing/`, which the build of the library does not. A candidate can be tried before its
+release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`.
 
 `spam` moves directly after `sloptls`, because until step 9 a change of the library would have
 to be made in two places. What differs:
@@ -450,11 +461,8 @@ where again only an owner merges, tags, signs and publishes:
 3. **Agent:** in each affected component repository a pull request with the new `sdk.lock` and
    a higher version. `slopcc` comes first, because the recipes of the others build with it.
    **Owner:** merge, tag, sign and publish each.
-4. **Agent:** look for a component that was forgotten. The loop shows only what would be built
-   today: a released package can be older than the lock on `main`, and `spam` can pin an old
-   `sloptls` with a new SDK. So also compare, for every package in the image locks, the SDK and the
-   library pins of the commit that it was released from. A shared check for that is planned
-   ([#522](https://github.com/Slopinux/slopinux/issues/522)) and not written yet.
+4. **Agent:** look for a component that was forgotten. This shows only what would be built
+   today; whether it was also released is checked in step 6. Each line must name the new SDK:
 
    ```sh
    for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
@@ -465,7 +473,8 @@ where again only an owner merges, tags, signs and publishes:
 5. **Owner:** withdraw the faulty versions with `spam repo unpublish` and a reason, so that
    `spam check` warns whoever still has them ([README](spam/README.md)).
 6. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   6). An installed system gets the new packages for logins with `spam upgrade`, but its
+   6). The check in step 4 there names every package that still contains the old library. An
+   installed system gets the new packages for logins with `spam upgrade`, but its
    services and `/init` still run the programs of the image (D-243).
 7. Say in the announcement that programs which users compiled themselves must be compiled again
    with the new `slopcc`.

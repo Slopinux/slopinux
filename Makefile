@@ -154,7 +154,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
     locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
-    sdk-test run-test-sdk component-ci-test release-test split-test \
+    sdk-test run-test-sdk component-ci-test release-test split-test released-inputs-test \
     vga-initramfs vga-login-initramfs vga-login-initramfs-test gfx-initramfs run-vga \
     run-vga-login run-gfx run-test-vga run-test-vga-shell run-test-gfx \
     gpu-kernel-selection-force
@@ -167,7 +167,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     console-image-test vga-login-initramfs-test repro-check elf-audit-test decisions-check \
     decisions-check-test attribution-test check-parts-test docs-only-test stage6-packages-test \
     base-commands-test locked-image-test image-report-test sdk-test component-ci-test \
-    release-test \
+    release-test released-inputs-test \
     $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS))
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
     run-test-stage6-crash run-test-slopsh \
@@ -775,6 +775,9 @@ component-ci-test:
 
 check-parts-test:
 	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE)"
+
+released-inputs-test:
+	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/released-inputs-test.py
 
 decisions-check-test:
 	@$(PYTHON) scripts/tests/decisions-check-test.py

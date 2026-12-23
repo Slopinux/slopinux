@@ -277,6 +277,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-256 | The owners' answers to the open questions of the split | project (this file) |
 | D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
 | D-258 | One repository and one package for every program and library (amends D-254, D-256) | project (this file) |
+| D-259 | The released packages are checked for the libraries they contain (amends D-252) | project (this file) |
 
 ---
 
@@ -3237,3 +3238,34 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:** only the plan and the agent rules change here. Which repositories are prepared is in
   [DECENTRALIZATION.md](DECENTRALIZATION.md#the-repository-of-each-program). `release.py` cannot
   write a package of a library yet.
+
+## D-259 — The released packages are checked for the libraries they contain (amends D-252)
+
+- **Date:** 2026-12-23 · **Status:** asked for in the review of #502
+  ([#522](https://github.com/Slopinux/slopinux/issues/522)); the details are proposed for review.
+- **Problem:** D-252 looks for a forgotten component by reading `sdk.lock` on every `main`. That
+  shows what would be built today. If the lock was changed but no release followed, everything
+  looks right and the image still has the faulty code. `spam` can also pin an old `sloptls`
+  while its SDK is new.
+- **Choice:**
+  1. `packages/released.txt` has one line for each published archive: name, version, SHA-256,
+     repository and commit.
+  2. `scripts/released_inputs.py` takes the archives from the image locks and reads `sdk.lock` and
+     every other `NAME.lock` at the recorded commit, not on `main`. It names each package that
+     has another SDK or library than it is told to expect. The commit must be the one of the
+     release's tag.
+  3. A package made in this repository has no `sdk.lock`. For it, `sloplibc/` and `slopcrypto/`
+     must be the same as in the SDK's commit, for `spam` also `sloptls/`.
+  4. It only reads, and it is one program for all components. It runs before new image locks
+     are merged.
+- **Alternatives:** the package could name its SDK itself, which would need no records. But a
+  package built from the recipe on Slopinux is linked with the library of the `slopcc` package,
+  not with the SDK, so the same field would mean two things.
+- **Limits:**
+  - The record connects an archive and a commit, and an owner has to compare it. The archive
+    contains a signature, so nobody else can make it again from the commit.
+  - The expected versions are given by hand. Which program uses the faulty function is not
+    known, so all of them are reported.
+  - Any change in the library directories here counts, also one of a comment.
+  - It has run only with the test's repositories, and once with `slophello` 1.0.1, which it
+    refused because that release is older than the SDK. No base package is published yet.

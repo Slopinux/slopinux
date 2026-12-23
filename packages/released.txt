@@ -1,0 +1,2 @@
+# The published packages of the images and what they were made from (D-259), one line each, sorted:
+# NAME VERSION SHA256 REPOSITORY COMMIT, SHA256 being that of the signed archive.
