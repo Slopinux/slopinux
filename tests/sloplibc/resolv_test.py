@@ -3,7 +3,7 @@
 
 `resolv-test lookup` and `resolv-test connect` call slop_resolve() and
 slop_tcp_connect() directly. They run against a scripted DNS server
-(tests/sloplibc/dnsserver.py) on 127.0.0.1 and 127.0.0.2 and TCP servers on loopback:
+(dnsserver.py of the shared scripts) on 127.0.0.1 and 127.0.0.2 and TCP servers on loopback:
 answers, CNAME chains, NXDOMAIN, SERVFAIL, wrong ID, source or question (ignored),
 compression loops, timeouts with retry to the next server, TC completed over TCP,
 /etc/hosts first, the overall time limit, refused hosts and resolv.conf files, and
@@ -19,8 +19,9 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
+# In sloplibc's own repository the shared scripts are in sdk/.
+sys.path += [str(Path(__file__).resolve().parents[2] / name) for name in ("sdk", "scripts")]
+import dnsserver  # noqa: E402  (scripts/dnsserver.py)
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))

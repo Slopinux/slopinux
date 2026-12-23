@@ -310,7 +310,7 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
 
 - `make slopnet-test`: host suite for every subcommand's success, usage-error and
   failure paths, including the `lookup` command line against the scripted DNS server
-  (`tests/sloplibc/dnsserver.py`), the `resolv.conf` writer on a scratch file and the
+  (`scripts/dnsserver.py`), the `resolv.conf` writer on a scratch file and the
   configured nameservers that DHCP restores (`net_config_nameservers_dir`, through
   `slopnet-parser-test config-nameservers`). Commands that would change the network
   run only where the kernel refuses them (not root, no `CAP_NET_ADMIN`).

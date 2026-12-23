@@ -2,11 +2,14 @@
 # Build a reproducible newc initramfs with one file: /init.
 #
 # Usage: make-initramfs.sh <binary> <archive> <rootfs-workdir>
-# MKCPIO is the archive writer if it is not the one beside this script.
+# The same file is scripts/make-initramfs.sh in the Slopinux repository and
+# sdk/make-initramfs.sh in a component's. It runs in the directory above its own, and finds
+# mkcpio.py beside itself.
 # SOURCE_DATE_EPOCH (default 0) fixes every mtime before packing.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+tools=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(dirname -- "$tools")
 cd "$root" || exit 1
 
 if [ $# -ne 3 ]; then
@@ -56,6 +59,6 @@ chmod 0755 "$rootfs" "$rootfs/init"
 # reproducible for humans and for the writer's own tests.
 find "$rootfs" -exec touch -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
-$python "${MKCPIO:-$root/scripts/mkcpio.py}" "$rootfs" "$work"
+$python "$tools/mkcpio.py" "$rootfs" "$work"
 mv "$work" "$archive"
 trap - 0

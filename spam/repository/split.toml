@@ -51,9 +51,7 @@ moves = [
 ]
 copies = [
     "LICENSE",
-    "scripts/make-initramfs.sh",
     "slophello/slophello.c",
-    "tests/sloplibc/dnsserver.py",
 ]
 # LIVE-REPO.md describes the repository of all packages, spam/recipes are slopcc's packages, and
 # the path test is one of slopsh.

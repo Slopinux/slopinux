@@ -21,9 +21,9 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sloplibc"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "tests"))
-import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
+sys.path += [str(Path(__file__).resolve().parents[2] / "scripts")]
+import dnsserver  # noqa: E402  (scripts/dnsserver.py)
 import hostcaps  # noqa: E402  (scripts/tests/hostcaps.py)
 
 ROOT = Path(__file__).resolve().parents[2]
