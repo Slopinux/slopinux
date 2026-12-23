@@ -40,7 +40,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan malloc-test ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service journal-fuzz \
-        slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
+        sdk slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
         stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs spam-publish-initramfs spam-http-initramfs spam-https-initramfs slopnet-parser-test resolv-test spam-sandbox-initramfs spam-build-initramfs \
@@ -51,7 +51,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan malloc-test ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service journal-fuzz \
-        slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
+        sdk slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
         stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs spam-publish-initramfs spam-http-initramfs spam-https-initramfs slopnet-parser-test resolv-test spam-sandbox-initramfs spam-build-initramfs \
@@ -72,6 +72,7 @@ compare_pair() {
     fi
 }
 
+compare_pair "SDK" "$B1/sdk/SHA256SUMS" "$B2/sdk/SHA256SUMS"
 compare_pair "slophello" "$B1/bin/slophello" "$B2/bin/slophello"
 compare_pair "slopfetch" "$B1/bin/slopfetch" "$B2/bin/slopfetch"
 compare_pair "libc-test" "$B1/bin/libc-test" "$B2/bin/libc-test"
