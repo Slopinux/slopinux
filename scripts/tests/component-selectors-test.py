@@ -30,8 +30,8 @@ BRANCH_LIST = WORK / "branches.txt"
 JOURNAL_BINS = ["journal-fuzz-debug", "journal-fuzz-ubsan", "journal-fuzz"]
 CRYPTO_BINS = ["slopcrypto-test", "slopcrypto-test-ubsan"]
 CRYPTO_ARCHIVES = ["libslopcrypto.a", "libslopcrypto-ubsan.a"]
-AUTH_BINARIES = ["login", "slopgfx", "passwd", "slopuser",
-                 "login-ubsan", "slopgfx-ubsan", "passwd-ubsan", "slopuser-ubsan"]
+AUTH_BINARIES = ["login", "login-verify", "passwd", "slopuser",
+                 "login-ubsan", "login-verify-ubsan", "passwd-ubsan", "slopuser-ubsan"]
 SELECTORS = ("JOURNAL_FUZZ_BINS", "SLOPCRYPTO_TEST_BINS",
              "SLOPCRYPTO_TEST_ARCHIVES", "SLOPUSER_AUTH_TEST_BUILDS")
 
@@ -77,7 +77,9 @@ fi
 exit 0
 """)
     for name in AUTH_BINARIES:
-        write_exec(build / "bin" / name, "#!/bin/sh\nexit 0\n")
+        # login-verify refuses to run without root.
+        status = 2 if name.startswith("login-verify") else 0
+        write_exec(build / "bin" / name, f"#!/bin/sh\nexit {status}\n")
     for name in ("slopuser-test", "passwd-test",
                  "slopuser-test-ubsan", "passwd-test-ubsan"):
         write_exec(build / "bin" / name, "#!/bin/sh\n# SLOPUSER_TEST_KILL_AT\n")
@@ -100,7 +102,8 @@ if [ "$name" = dummy.o ]; then
     echo '0000000000000000 <dummy>:'
 else
     for func in auth_verify_password auth_waste_time auth_hash_password \
-            auth_read_line auth_read_new_password login_verify prompt main; do
+            auth_read_line auth_read_new_password login_verify login_read_request \
+            main; do
         echo "0000000000000000 <$func>:"
         n=0
         while [ "$n" -lt 5 ]; do
@@ -213,11 +216,12 @@ def main():
     check_runs("slopuser-auth explicit slopcc regular subset",
                "slopuser-auth-test.sh",
                {"SLOPUSER_AUTH_TEST_BUILDS": "regular"},
-               objdump=["login", "slopgfx", "passwd", "slopuser"])
+               objdump=["login", "login-verify", "passwd", "slopuser"])
     check_runs("slopuser-auth explicit slopcc UBSan subset",
                "slopuser-auth-test.sh",
                {"SLOPUSER_AUTH_TEST_BUILDS": "ubsan"},
-               objdump=["login-ubsan", "slopgfx-ubsan", "passwd-ubsan", "slopuser-ubsan"])
+               objdump=["login-ubsan", "login-verify-ubsan", "passwd-ubsan",
+                        "slopuser-ubsan"])
 
     shutil.rmtree(WORK, ignore_errors=True)
     if failures:

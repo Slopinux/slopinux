@@ -170,7 +170,7 @@ SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # $(BUILD)/.audit-NAME; thread-fault has the twin without a stamp), and for each its link
 # inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: some of the lists they name are defined later.
-SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login \
+SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login login-verify \
     login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
@@ -186,12 +186,13 @@ SLOPB_LINK_slopuser = $(SLOPUSER_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_slopuser_test = $(SLOPUSER_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_getty = $(GETTY_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_login_verify = $(LOGIN_VERIFY_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_login_tty_survivor = $(LOGIN_SURVIVOR_OBJ) $(SLOPB_SL)
 SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_lock_probe = $(PASSWD_LOCK_PROBE_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
-                                $(SLOPUSER_ATTEMPTS_OBJ) $(SLOPB_CSL)
+                                $(SLOPUSER_ATTEMPTS_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPB_CSL)
 SLOPB_LINK_stage6_disk_test = $(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_journal_record = $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_crash_writer = $(STAGE6_CRASH_WRITER_OBJ) $(SLOPB_SL)
@@ -243,7 +244,7 @@ SLOPB_UBSAN_LIBS      := $(SLOPB)/lib/libsloplibc-ubsan.a $(SLOPB)/lib/libslopli
 SLOPB_UBSAN_PROGRAMS  := libc-test-ubsan libc-test-ubsan-debug malloc-debug-ubsan ubsan-trap \
     slopcrypto-test-ubsan ratelimit-test-ubsan journal-fuzz-ubsan slopgfx-ubsan \
     slopgfx-test-ubsan slopsh-ubsan slopsh-fault-test-ubsan slopinit-ubsan slopctl-ubsan \
-    sloplogd-ubsan slopbox-ubsan slopuser-ubsan slopuser-test-ubsan login-ubsan \
+    sloplogd-ubsan slopbox-ubsan slopuser-ubsan slopuser-test-ubsan login-ubsan login-verify-ubsan \
     passwd-ubsan passwd-test-ubsan
 SLOPB_USL  = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 SLOPB_UDSL = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
@@ -266,6 +267,7 @@ SLOPB_LINK_slopbox_ubsan = $(SLOPBOX_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopuser_ubsan = $(SLOPUSER_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_slopuser_test_ubsan = $(SLOPUSER_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_login_ubsan = $(LOGIN_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_login_verify_ubsan = $(LOGIN_VERIFY_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_passwd_ubsan = $(PASSWD_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_LINK_passwd_test_ubsan = $(PASSWD_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_WRAP_slopsh_fault_test_ubsan := close sh_dup setsid fork
@@ -285,7 +287,7 @@ SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_ALL_PROGRAMS)" \
     SLOPB_CRYPTO_UBSAN_OBJS='$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))'
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,$(SLOPB_ALL_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,slopuser login passwd \
-                          slopuser-ubsan login-ubsan passwd-ubsan)
+                          slopuser-ubsan login-ubsan passwd-ubsan login-verify login-verify-ubsan)
 # Where the components' suites run: BUILD for them, whose bin/, lib/ and obj/ are links
 # into SLOPB. The suites write their reports, logs and work files below their BUILD;
 # below SLOPB they would be files the replay does not make, and verify would fail.

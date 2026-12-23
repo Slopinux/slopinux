@@ -1042,7 +1042,7 @@ $(SLOPCC_LOGIN_INITRAMFS): $(SLOPB_AUDITS) $(SLOPSH_SMOKE) scripts/make-slopinit
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-login.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS=login-verify SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(LOGIN_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-login
 
@@ -1083,7 +1083,7 @@ $(SLOPB_UBSAN_BIN_STAMP): $(SLOPB_AUDITS)
 	@$(SLOPB_VERIFY)
 	@rm -rf $(SLOPB_UBSAN_BIN)
 	@mkdir -p $(SLOPB_UBSAN_BIN)
-	@for p in slopinit slopctl sloplogd slopbox slopsh login passwd slopuser; do \
+	@for p in slopinit slopctl sloplogd slopbox slopsh login login-verify passwd slopuser; do \
 	    ln -s $(SLOPB)/bin/$$p-ubsan $(SLOPB_UBSAN_BIN)/$$p || exit 1; \
 	done
 	@for p in sloplog getty slopinit-selftest slopinit-test-service stage6-journal-record \
@@ -1118,7 +1118,7 @@ $(SLOPCC_LOGIN_UBSAN_INITRAMFS): $(SLOPB_UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopcc-login-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    SLOPINIT_EXTRA_BINS=login-verify SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
 	    scripts/make-slopinit-initramfs.sh $(SLOPB_UBSAN_BIN) $(LOGIN_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-login-ubsan
 

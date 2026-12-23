@@ -5,9 +5,9 @@
 # fault-injection variables (SLOPUSER_TEST_KILL_AT, _TERM_AT, _LOCK_WAIT, _FAIL_WRITE,
 # _FAIL_SYNC) and passwd-test accepts --euid and --fail-drop to simulate identities and
 # failed privilege drops. None of that may reach an installed binary. The Makefile runs
-# this on slopuser, passwd and login (and their UBSan builds) as part of their audit
-# step, so a build that would ship a hook fails; the auth suite runs it on the test
-# builds and requires it to fail there.
+# this on slopuser, passwd, login and login-verify (and their UBSan builds) as part of
+# their audit step, so a build that would ship a hook fails; the auth suite runs it on the
+# test builds and requires it to fail there.
 #
 # usage: check-no-test-hooks.sh BINARY...   exit 0 clean, 1 hook found, 2 usage/IO error
 # (an unreadable file, or grep, sort or tr missing or failing: the check fails closed)
