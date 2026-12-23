@@ -1,7 +1,8 @@
 # The build rules of the SDK (D-238, D-240): what a component needs from the Slopinux
 # repository to build and boot-test its programs without a copy of it. `make sdk-archive`
-# there writes the SDK; it must be the directory sdk/ of the component's repository, whose
-# Makefile then is, for slopfetch:
+# there writes the SDK; it must be the directory sdk/ beside the component's. A component's
+# own repository includes component.mk, which reads this file and adds the main targets
+# (D-249). The shortest Makefile is, for slopfetch:
 #
 #   include sdk/sdk.mk
 #   include slopfetch/vars.mk
@@ -80,8 +81,10 @@ endef
 # `make boot-test-NAME` runs a script as root in a booted Slopinux: slopsh runs it as a
 # service of slopinit, and it passes only if it ends with status 0. The programs are audited
 # and put into /bin, where they replace the image's own of the same name.
+# `make run-tests` includes it.
 # $(1): NAME, $(2): the script, $(3): the names of the programs in build/bin.
 define BOOT_TEST
+QEMU_SUITES += boot-test-$(1)
 .PHONY: boot-test-$(1)
 boot-test-$(1): $(2) $(3:%=$(BUILD)/.audit-%)
 	@rm -rf $(BUILD)/boot/$(1)
@@ -94,8 +97,10 @@ $(call BOOT,$(1),[result] boot-test: PASS,$(SDK)/image/base.cpio $(BUILD)/boot/$
 endef
 
 # `make boot-test-PROGRAM` boots an initramfs that holds only the program, as /init (PID 1).
+# `make run-tests` includes it.
 # $(1): PROGRAM, in build/bin, $(2): the line it must print before it powers off.
 define BOOT_INIT
+QEMU_SUITES += boot-test-$(1)
 .PHONY: boot-test-$(1)
 boot-test-$(1): $(BUILD)/.audit-$(1)
 	@rm -rf $(BUILD)/boot/$(1)

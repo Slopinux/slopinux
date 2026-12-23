@@ -37,6 +37,9 @@ REPORTS := $(BUILD)/reports
 # report records the version that actually booted.
 KERNEL  ?= /boot/vmlinuz-linux-zen
 
+# Fixed timestamp for initramfs members (ARCHITECTURE.md §8).
+SOURCE_DATE_EPOCH ?= 0
+
 # Keep Python from writing __pycache__ into the source tree.
 export PYTHONDONTWRITEBYTECODE := 1
 

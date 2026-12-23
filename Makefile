@@ -21,9 +21,6 @@ include scripts/toolchain.mk
 
 ROOTFS  := $(BUILD)/rootfs
 
-# Fixed timestamp for initramfs members (ARCHITECTURE.md §8).
-SOURCE_DATE_EPOCH ?= 0
-
 # D-081: QEMU deadlines are 4x the slowest measured TCG duration of what they bound
 # (the slowest supported host governs: the arm64 Mac of D-070, GitHub's x86_64 CI
 # runners), rounded up to 30 s, at least 60 s (docs/TESTING.md has the measurements
