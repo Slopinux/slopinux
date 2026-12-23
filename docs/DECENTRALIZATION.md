@@ -266,8 +266,8 @@ not git submodules. It starts after phases 2 and 3. Move one component at a time
 
 They link `sloplibc`, and `sloptls` and `spam` also `slopcrypto`. Both stay here,
 so 3A's SDK has to provide `slopcrypto`'s headers and library too. A fix in either reaches a
-static program only when that program is released again, so the first move also defines how
-all users of a library are rebuilt after a security fix.
+static program only when that program is released again:
+[After a fix in a shared library](#after-a-fix-in-a-shared-library).
 
 For each: move its history, tests and docs as [above](#moving-a-component), make two
 releases, and use the package in the images before removing the source here. Suites that need
@@ -275,6 +275,45 @@ several components stay here and run against the pinned packages.
 
 Done when: every component named here is built and released from its own repository, and
 all four images pass their QEMU suites from pinned packages.
+
+### After a fix in a shared library
+
+Every program contains its own copy of `sloplibc`, and some of `slopcrypto` and `sloptls`. An
+installed program keeps the old code until its package is released again with the new library
+(D-252). What has to be released again:
+
+| Fix in | Packages of this repository | Packages with a repository of their own |
+|---|---|---|
+| `sloplibc` | all in `packages/base.toml` | all; `slopcc` also carries the library for the programs it builds |
+| `slopcrypto` | `slopuser`, and `spam` as long as it is here | `spam` |
+| `sloptls` | `spam` as long as it is here | `spam` |
+
+If it is not certain which programs use the faulty function, release all of them. In this order,
+where again only an owner merges, tags, signs and publishes:
+
+1. **Agent:** the fix here with a regression test, a higher number in `scripts/sdk-version`, and
+   higher versions of the affected packages in `packages/base.toml`, in one pull request. A fix
+   in `sloptls` starts in its own repository with a release, once it has one.
+2. **Owner:** merge it, publish the SDK (the tag `sdk-N`), then sign and publish the packages
+   that `make packages` writes.
+3. **Agent:** in each affected component repository a pull request with the new `sdk.lock` and
+   a higher version. `slopcc` comes first, because the recipes of the others build with it.
+   **Owner:** merge, tag, sign and publish each.
+4. **Agent:** look for a component that was forgotten. Each line must name the new SDK:
+
+   ```sh
+   for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
+       echo "$name $(curl -fsSL https://raw.githubusercontent.com/Slopinux/$name/main/sdk.lock)"
+   done
+   ```
+
+5. **Owner:** withdraw the faulty versions with `spam repo unpublish` and a reason, so that
+   `spam check` warns whoever still has them ([README](spam/README.md)).
+6. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
+   6). An installed system gets the new packages for logins with `spam upgrade`, but its
+   services and `/init` still run the programs of the image (D-243).
+7. Say in the announcement that programs which users compiled themselves must be compiled again
+   with the new `slopcc`.
 
 ## What still ties the components to this repository
 
