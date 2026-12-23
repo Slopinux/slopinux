@@ -289,6 +289,9 @@ one and mark the old one `Superseded by D-NNN`.
      packages and the recorded builds name it, and `make check` compares the two. The list of
      sloplibc's objects is its own file for that, `sloplibc/objects.mk`. The build driver
      (`slopcc-build.py`, `slopcc-record.sh`) stays here and is in the SDK.
+     `split.toml` names the copy as `generated`: Git ignores it and `make clean` deletes it in
+     slopcc's repository only, and the script refuses the name of a directory with the component's
+     own files.
   2. `component.mk` reads `settings.mk` before the component's `rules.mk`, so that it can set
      what the rules use. A `settings.mk` that names neither programs nor a library for the release
      has its own target `release`.
