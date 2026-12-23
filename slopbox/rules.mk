@@ -20,7 +20,7 @@ $(SLOPBOX): $(SLOPBOX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SLOPBOX_AUDIT): $(SLOPBOX)
 	@$(BUILD_STEP) $(LOGS)/audit-slopbox.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX).map $(SLOPBOX)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPBOX).map $(SLOPBOX)
 	@touch $@
 	@echo "slopbox: audited"
 
@@ -61,7 +61,7 @@ $(SLOPBOX_GUARD_TEST): $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o \
 
 $(SLOPBOX_GUARD_TEST_AUDIT): $(SLOPBOX_GUARD_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopbox-guard-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_GUARD_TEST).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPBOX_GUARD_TEST).map \
 	    $(SLOPBOX_GUARD_TEST)
 	@touch $@
 	@echo "slopbox-guard-test: audited"
@@ -78,7 +78,7 @@ $(SLOPBOX_PS_RACE_TEST): $(SLOPBOX_PS_RACE_TEST_OBJ) $(OBJ)/slopbox/proc.o \
 
 $(SLOPBOX_PS_RACE_TEST_AUDIT): $(SLOPBOX_PS_RACE_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopbox-ps-race-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_PS_RACE_TEST).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPBOX_PS_RACE_TEST).map \
 	    $(SLOPBOX_PS_RACE_TEST)
 	@touch $@
 	@echo "slopbox-ps-race-test: audited"
@@ -94,7 +94,7 @@ $(SLOPBOX_FIND_RACE_TEST): $(SLOPBOX_FIND_RACE_TEST_OBJ) $(SLOPLIBC_START) \
 
 $(SLOPBOX_FIND_RACE_TEST_AUDIT): $(SLOPBOX_FIND_RACE_TEST)
 	@$(BUILD_STEP) $(LOGS)/audit-slopbox-find-race-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_FIND_RACE_TEST).map \
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPBOX_FIND_RACE_TEST).map \
 	    $(SLOPBOX_FIND_RACE_TEST)
 	@touch $@
 	@echo "slopbox-find-race-test: audited"

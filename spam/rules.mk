@@ -174,7 +174,7 @@ $(SANDBOX_PROBE): $(SANDBOX_PROBE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(SANDBOX_PROBE_AUDIT): $(SANDBOX_PROBE)
 	@$(BUILD_STEP) $(LOGS)/audit-sandbox-probe.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SANDBOX_PROBE).map $(SANDBOX_PROBE)
+	    $(PYTHON) $(ELF_AUDIT) --map $(SANDBOX_PROBE).map $(SANDBOX_PROBE)
 	@touch $@
 	@echo "sandbox-probe: audited"
 

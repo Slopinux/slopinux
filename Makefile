@@ -1,7 +1,8 @@
 # Slopinux build system. See docs/ARCHITECTURE.md §8.
 #
-# This file holds what belongs to no single component: the tools and flags, the shared
-# macros, the whole-image rules and the tests of the build itself. Each component keeps
+# This file holds what belongs to no single component: the whole-image rules and the
+# tests of the build itself. The tools, the flags and the rule for Rust programs are in
+# scripts/toolchain.mk, which builds with the SDK share (D-238). Each component keeps
 # its variables in <component>/vars.mk and its rules in <component>/rules.mk. Make expands
 # a rule's prerequisites when it reads the rule, so every vars.mk is read before the first
 # rules.mk; the order within COMPONENTS matters only to variables defined with := from
@@ -9,76 +10,16 @@
 
 CURDIR := $(abspath .)
 
-ifeq ($(origin CC),default)
-CC := gcc
-endif
-AR      ?= ar
-PYTHON  ?= python3
-RUSTC   ?= rustc
-CLIPPY  ?= clippy-driver
-LD      ?= ld
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
+ELF_AUDIT  := scripts/elf-audit.py
+SLOPLIBC_INCLUDE := sloplibc/include
+INCLUDES   := -I$(SLOPLIBC_INCLUDE) -Isloplibc/arch/x86_64 -Islopinit -Isloplog
+include scripts/toolchain.mk
 
-# The build tree must stay inside the repository's build/ directory. This rejects an
-# empty BUILD (which would turn paths like $(BUILD)/bin into /bin) and anything outside.
-BUILD   ?= $(CURDIR)/build
-BUILD_ABS := $(abspath $(BUILD))
-ifeq ($(filter $(CURDIR)/build $(CURDIR)/build/%,$(BUILD_ABS)),)
-$(error BUILD must be $(CURDIR)/build or a subdirectory, got '$(BUILD)')
-endif
-BUILD   := $(BUILD_ABS)
-OBJ     := $(BUILD)/obj
-BIN     := $(BUILD)/bin
-LIBDIR  := $(BUILD)/lib
-LOGS    := $(BUILD)/logs
-REPORTS := $(BUILD)/reports
 ROOTFS  := $(BUILD)/rootfs
 
 # Fixed timestamp for initramfs members (ARCHITECTURE.md §8).
 SOURCE_DATE_EPOCH ?= 0
-
-# Keep Python from writing __pycache__ into the source tree.
-export PYTHONDONTWRITEBYTECODE := 1
-
-# Production flags, ARCHITECTURE.md §4. Verified against this host in DECISIONS.md D-009.
-CFLAGS  := -std=c17 -O2 -ffreestanding -fno-builtin -nostdinc \
-           -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
-           -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables \
-           -U_FORTIFY_SOURCE -Wall -Wextra -Werror -MMD -MP \
-           -ffile-prefix-map=$(CURDIR)=.
-LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
-
-# Undefined-behaviour checks that trap (ud2) instead of calling a sanitizer runtime
-# (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
-UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
-
-# Base Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
-# toolchain's ordinary x86_64 Linux target used freestanding: every crate is
-# #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
-# is called directly so that no compiler driver adds CRT objects or libraries.
-# Overflow checks stay on in every build: an overflow is a bug and ends the process.
-# check-env requires this stable release or newer (RUST_VERSION, D-099).
-RUST_VERSION := 1.96.0
-RUST_TARGET  := x86_64-unknown-linux-gnu
-RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)
-# Panic locations inside the toolchain's library sources name files under the sysroot
-# (the rust-src component); they are remapped so that no host path is baked in.
-RUSTFLAGS := --edition 2021 --target $(RUST_TARGET) \
-             -C opt-level=2 -C panic=abort -C relocation-model=static \
-             -C codegen-units=1 -C overflow-checks=on -C debuginfo=0 \
-             -C force-unwind-tables=no --remap-path-prefix=$(CURDIR)=. \
-             --remap-path-prefix=$(RUST_SYSROOT)=/rust-sysroot -D warnings
-# Clippy: warnings are errors, and every unsafe block needs a SAFETY comment.
-CLIPPYFLAGS := $(RUSTFLAGS) -D clippy::undocumented_unsafe_blocks
-# --undefined: the prebuilt core and alloc refer to a personality routine that the
-# sloplibc crate defines (sloplibc/rust/rt.rs); they come after it on the link line.
-# --strip-debug drops the debug sections the prebuilt libraries carry.
-RUSTLINK  := -C linker=$(LD) -C linker-flavor=ld -C link-arg=-static \
-             -C link-arg=-nostdlib -C link-arg=--undefined=rust_eh_personality \
-             -C link-arg=--strip-debug
-# The only inputs a binary may take from outside build/ are the toolchain's core,
-# alloc and compiler_builtins (D-003, D-065); the audit is told where they are.
-RUST_AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
 
 # D-010: the build host's kernel image, overridable with KERNEL=... The default is the
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
@@ -95,16 +36,13 @@ KERNEL  ?= /boot/vmlinuz-linux-zen
 TIMEOUT ?= 60
 qemu_timeout = $(if $(filter file,$(origin TIMEOUT)),$(1),$(TIMEOUT))
 
-# The dependency files rustc writes.
-RUST_DEPS := $(BUILD)/deps
-
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
 COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog slopbox \
               slopgfx slopnet slopsh sloptls spam slopcc stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
-BUILD_FILES := Makefile $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk)
+BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk)
 
 # What the main targets run. Each rules.mk adds its component's own: ALL_TARGETS for
 # all, CHECK_TARGETS for check, QEMU_SUITES and SLOPCC_QEMU_SUITES (the suites of the
@@ -186,50 +124,6 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     attribution-test check-parts-test docs-only-test stage6-packages-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan
-
-# ---------------------------------------------------------------------------
-# Rust (Stage 8 #1, D-065). The sloplibc crate is the Rust interface to the C library;
-# every Rust program links it, sloplibc's start.o and libsloplibc.a, and writes a linker
-# map that the audit reads. `make clippy` checks every Rust crate.
-
-# $(1): binary name, $(2): crate root, $(3): further rlibs it links (each also given
-# to rustc with --extern NAME=PATH, NAME taken from the file name libNAME.rlib).
-# $(4): additional C archives, linked before sloplibc (for example slopcrypto).
-# $(5), $(6): sloplibc's start object and archive (default: the normal build; a UBSan
-# test variant passes the UBSan-trap ones, which ubsan-trap-test.sh requires).
-# $(7): the Rust crate name (default: $(1) with '-' as '_'). A variant built from the
-# same crate root keeps that crate's name: the name is part of every mangled symbol,
-# and one containing "ubsan" reads as a sanitizer runtime to ubsan-trap-test.sh.
-define RUST_PROGRAM
-$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(or $(5),$(SLOPLIBC_START)) $(or $(6),$(SLOPLIBC_LIB)) $(3) $(4)
-	@mkdir -p $$(dir $$@) $(RUST_DEPS) $(OBJ)/rust/$(1)
-	@$$(BUILD_STEP) $$(LOGS)/rustc-$(1).log \
-	    $$(RUSTC) $$(RUSTFLAGS) $$(RUSTLINK) --crate-type bin \
-	    --crate-name $(or $(7),$(subst -,_,$(1))) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
-	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
-	    --out-dir $(OBJ)/rust/$(1) \
-	    -C link-arg=$(or $(5),$(SLOPLIBC_START)) $(foreach lib,$(4),-C link-arg=$(lib)) -C link-arg=$(or $(6),$(SLOPLIBC_LIB)) \
-	    -C link-arg=-Map=$$@.map \
-	    --emit=link=$$@,dep-info=$(RUST_DEPS)/$(1).d $(2)
-
-$(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
-	@$$(BUILD_STEP) $$(LOGS)/audit-$(1).log \
-	    $$(RUST_AUDIT) --map $(BIN)/$(1).map $(BIN)/$(1)
-	@touch $$@
-	@echo "$(1): audited"
-
-.PHONY: clippy-$(1)
-clippy-$(1): $(SLOPLIBC_RLIB) $(3)
-	@mkdir -p $(BUILD)/test/clippy/$(1)
-	@$$(BUILD_STEP) $$(LOGS)/clippy-$(1).log \
-	    $$(CLIPPY) $$(CLIPPYFLAGS) --crate-type bin \
-	    --crate-name $(or $(7),$(subst -,_,$(1))) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
-	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
-	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
-CLIPPY_TARGETS += clippy-$(1)
-CLIPPY_ROOTS += $(2)
--include $(RUST_DEPS)/$(1).d
-endef
 
 include $(COMPONENTS:%=%/rules.mk)
 

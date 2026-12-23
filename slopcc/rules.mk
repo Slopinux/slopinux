@@ -119,7 +119,7 @@ $(CC_COMMAND_UBSAN): $(CC_COMMAND_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC
 
 $(BUILD)/include:
 	@mkdir -p $(dir $@)
-	@ln -sfn $(abspath sloplibc/include) $@
+	@ln -sfn $(abspath $(SLOPLIBC_INCLUDE)) $@
 
 $(LIBDIR)/start.o: $(SLOPLIBC_START)
 	@mkdir -p $(dir $@)
@@ -140,8 +140,8 @@ $(SLOPAS_UBSAN): $(SLOPAS_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_L
 	@$(BUILD_STEP) $(LOGS)/link-slopas-ubsan.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
-$(SLOPAS_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
-	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
+$(SLOPAS_AUDITS): $(BUILD)/.audit-%: $(BIN)/% $(ELF_AUDIT)
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) $(ELF_AUDIT) --map $<.map $<
 	@touch $@
 	@echo "$*: audited"
 
@@ -152,8 +152,8 @@ $(SLOPAS_FUZZ): $(SLOPAS_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB
 
 slopas: $(SLOPAS_AUDITS)
 
-$(SLOPCC_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
-	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
+$(SLOPCC_AUDITS): $(BUILD)/.audit-%: $(BIN)/% $(ELF_AUDIT)
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) $(ELF_AUDIT) --map $<.map $<
 	@touch $@
 	@echo "$*: audited"
 
@@ -492,20 +492,20 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
 # slopld-diff take every `.audit-*` target of `make -pq` as a stamp to build. The account
 # tools' stamps have the rule below (14j), so they are left out here.
 $(filter-out $(SLOPB_ACCOUNT_AUDITS),$(SLOPB_AUDITS)): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: \
-        $(SLOPB_STAMP) scripts/elf-audit.py
+        $(SLOPB_STAMP) $(ELF_AUDIT)
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/audit-slopb$(SLOPB_OPT)-$*.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
 	@touch $@
 	@echo "slopcc-libc: $*: audited"
 
 # The account tools that go into images (14j): the audit and, as in the GCC build, no
 # test-only hook (D-083); both outside the restricted build (they compile nothing).
-$(SLOPB_ACCOUNT_AUDITS): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: $(SLOPB_STAMP) scripts/elf-audit.py \
+$(SLOPB_ACCOUNT_AUDITS): $(BUILD)/.audit-slopb$(SLOPB_OPT)-%: $(SLOPB_STAMP) $(ELF_AUDIT) \
                          scripts/check-no-test-hooks.sh
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/audit-slopb$(SLOPB_OPT)-$*.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
+	    $(PYTHON) $(ELF_AUDIT) --map $(SLOPB)/bin/$*.map $(SLOPB)/bin/$*
 	@$(BUILD_STEP) $(LOGS)/test-hooks-slopb$(SLOPB_OPT)-$*.log \
 	    scripts/check-no-test-hooks.sh $(SLOPB)/bin/$*
 	@touch $@
@@ -630,12 +630,12 @@ $(SLOPCC3)-%/.built: $(SLOPCC2)-%/.built $(SLOPCC2_SRCS) $(SLOPCC2_HEADERS) $(BU
 
 slopcc-stage3: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built
 
-slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built scripts/elf-audit.py
+slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built $(ELF_AUDIT)
 	@mkdir -p $(LOGS)
 	@for d in $(foreach l,O0 O1,$(SLOPCC2)-$(l) $(SLOPCC3)-$(l)); do \
 	    $(PYTHON) scripts/slopcc-build.py verify $$d --name slopcc-selfhost || exit 1; \
 	    for t in slopcc slopas slopld sloparc cc; do \
-	        $(PYTHON) scripts/elf-audit.py --map $$d/bin/$$t.map $$d/bin/$$t \
+	        $(PYTHON) $(ELF_AUDIT) --map $$d/bin/$$t.map $$d/bin/$$t \
 	            > $(LOGS)/audit-selfhost-$$(basename $$d)-$$t.log 2>&1 || \
 	            { cat $(LOGS)/audit-selfhost-$$(basename $$d)-$$t.log; \
 	              echo "slopcc-selfhost: FAIL: ELF audit of $$d/bin/$$t"; exit 1; }; \
@@ -665,14 +665,14 @@ slopcc-package-default: $(SLOPCC2)-O0/.built
 	@$(MAKE) --no-print-directory SLOPB_OPT= slopcc-packages
 else
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPB_AUDITS) LICENSE \
-        slophello/slophello.c scripts/elf-audit.py scripts/make-slopcc-packages.py \
+        slophello/slophello.c $(ELF_AUDIT) scripts/make-slopcc-packages.py \
         $(wildcard spam/recipes/*/*)
 	@$(PYTHON) scripts/slopcc-build.py verify $(SLOPCC2)-O0 --name slopcc-packages
 	@$(SLOPB_VERIFY)
 	@mkdir -p $(LOGS)
 	@for t in slopcc slopas slopld sloparc cc; do \
 	    $(BUILD_STEP) $(LOGS)/audit-slopcc-packages-$$t.log \
-	        $(PYTHON) scripts/elf-audit.py --map $(SLOPCC2)-O0/bin/$$t.map \
+	        $(PYTHON) $(ELF_AUDIT) --map $(SLOPCC2)-O0/bin/$$t.map \
 	            $(SLOPCC2)-O0/bin/$$t || exit 1; \
 	done
 	@$(PYTHON) scripts/make-slopcc-packages.py $(SLOPCC_PACKAGES) --stage2 $(SLOPCC2)-O0 \
