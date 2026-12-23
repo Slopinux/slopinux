@@ -4114,7 +4114,7 @@ raised, its exit status and its class are unchanged. Host case
   (part 6, D-120).
 - **Tests:** `make spam-https-run` (in `make check`): `spam-https-test unit` and its
   UBSan-trap twin (the transport over a fake socket against the scripted TLS server of
-  `tests/spam/https-server.rs`, built from `tests/sloptls/tls-proto.rs`), `spam-https-test
+  `tests/spam/https-server.rs`, built from `sloptls/testing/tls-proto.rs`), `spam-https-test
   fuzz` (the real `Transfer` over loopback TCP against that server under random
   schedules), and `scripts/tests/spam-https-test.py` (against `openssl s_server` and
   Python's `ssl`); `spam-unit` checks URL parsing, the error classes and every row of

@@ -184,7 +184,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
     transcript hashes and verify_data, the decrypted data, the negotiated parameters);
     the sequence-number and AES-GCM usage limits; and every test against the scripted
     server of `tls-server.rs` (its own constants, key schedule and record protection in
-    `tls-proto.rs`, written from the RFC, so a wrong library constant is not mirrored;
+    `sloptls/testing/tls-proto.rs`, written from the RFC, so a wrong library constant is not mirrored;
     Ed25519 chain from `gen/gen-tls-certs.py`; clients with fixed random bytes through
     `hooks::Random`): `tls-cases.rs` (successful handshakes for each suite × group,
     cookie echo and the second ClientHello's unchanged fields, the first ClientHello's

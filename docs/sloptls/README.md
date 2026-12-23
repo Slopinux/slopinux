@@ -713,7 +713,7 @@ record_size_limit (T-5).
   `Client::new`; that is why the replay sends the trace's ClientHello. Also the
   sequence and AES-GCM limits, and every test against the scripted server of
   `tls-server.rs` (its own constants, key schedule and record protection in
-  `tls-proto.rs`; Ed25519 chain of `tls-certs.rs`, made by `gen/gen-tls-certs.py`;
+  `sloptls/testing/tls-proto.rs`; Ed25519 chain of `tls-certs.rs` there, made by `gen/gen-tls-certs.py`;
   clients with fixed random bytes): `tls-cases.rs` (every suite × group, HRR with
   cookie, CertificateRequest, IP hosts, re-fragmentation, KeyUpdate both ways, large
   and 1-byte writes and reads, backpressure, close_notify, legacy_version, every failure

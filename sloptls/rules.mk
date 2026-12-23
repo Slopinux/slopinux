@@ -1,6 +1,6 @@
 # Rules of sloptls, read by the top Makefile after every vars.mk.
 
-.PHONY: clippy-sloptls-library clippy-sloptls-hooks-library sloptls-hooks-probe \
+.PHONY: clippy-sloptls-hooks-library sloptls-hooks-probe \
     sloptls-test-run sloptls-fuzz-run sloptls-loopback-run
 
 ALL_TARGETS += $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan \
@@ -8,24 +8,8 @@ ALL_TARGETS += $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan \
     $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-sloptls-loopback
 CHECK_TARGETS += sloptls-test-run sloptls-fuzz-run sloptls-loopback-run
 
-# sloptls (Stage 8 #13 part 3, D-115): X.509 parsing, chain validation and host names.
-# The test programs link slopcrypto; sloptls-test-ubsan is the same suite (crate
-# sloptls_test) over the UBSan-trap builds of slopcrypto and sloplibc, with sloplibc's
-# UBSan start object (Rust's own overflow checks cover the Rust side).
-$(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
-	@mkdir -p $(dir $@) $(RUST_DEPS)
-	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-library.log \
-	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
-	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloptls-library.d sloptls/src/lib.rs
--include $(RUST_DEPS)/sloptls-library.d
+include sloptls/library.mk
 
-clippy-sloptls-library: $(SLOPLIBC_RLIB)
-	@mkdir -p $(BUILD)/test/clippy/sloptls-library
-	@$(BUILD_STEP) $(LOGS)/clippy-sloptls-library.log \
-	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
-	    --out-dir $(BUILD)/test/clippy/sloptls-library --emit=metadata sloptls/src/lib.rs
-CLIPPY_TARGETS += clippy-sloptls-library
-CLIPPY_ROOTS += sloptls/src/lib.rs
 $(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-hooks-library.log \
@@ -42,6 +26,9 @@ clippy-sloptls-hooks-library: $(SLOPLIBC_RLIB)
 	    --out-dir $(BUILD)/test/clippy/sloptls-hooks-library --emit=metadata sloptls/src/lib.rs
 CLIPPY_TARGETS += clippy-sloptls-hooks-library
 
+# sloptls-test-ubsan is the same suite as sloptls-test (crate sloptls_test) over the
+# UBSan-trap builds of slopcrypto and sloplibc, with sloplibc's UBSan start object (Rust's own
+# overflow checks cover the Rust side).
 $(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_test))
 # Part 4 (D-117): the TLS families of the fuzz test drive the client against the

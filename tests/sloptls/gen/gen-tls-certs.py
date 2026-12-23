@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the test certificates of the sloptls TLS 1.3 suites as Rust source.
 
-Usage: gen-tls-certs.py > tests/sloptls/tls-certs.rs
+Usage: gen-tls-certs.py > sloptls/testing/tls-certs.rs
 
 Build-time tool only (Stage 8 #13 part 4, D-117); needs the `openssl` command. It makes,
 in a temporary directory:

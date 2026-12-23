@@ -458,7 +458,7 @@ decision file; the rules and the index of all decisions are in
     client never offers it.
   - **Scripted server** (fix round 1): the test server of the scripted-server tests and
     the fuzz has its own copy of every protocol constant, its own key schedule and its
-    own record protection (`tests/sloptls/tls-proto.rs`, written from the RFC); only the
+    own record protection (`sloptls/testing/tls-proto.rs`, written from the RFC); only the
     slopcrypto primitives are shared. Reason: a wrong constant in the library (the
     CertificateVerify context string, say) was mirrored by a server that used the
     library's, and no scripted-server test could catch it.

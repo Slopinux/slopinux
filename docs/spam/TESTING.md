@@ -1139,7 +1139,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   - `spam-https-test unit` and `spam-https-test-ubsan unit` (42 checks each):
     `spam::transport::TlsStream` over a fake socket against the scripted TLS 1.3
     server of `tests/spam/https-server.rs` (built only from the sloptls test server's
-    independent `tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
+    independent `sloptls/testing/tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
     the production `Client` with kernel randomness). The reference exchange, ALPN
     confirmed, a server without ALPN refused in the handshake with
     no_application_protocol and no request sent (D-117 T-3 as answered on 2026-12-11;
