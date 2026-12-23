@@ -5,7 +5,7 @@
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. Six jobs run in parallel:
+# exact tool versions and does not change when Arch updates. Eight jobs run in parallel:
 # `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
 # where suites that need root or extra capabilities report SKIP exactly as they do
 # locally; and `make check` again as root (D-087), with Docker's default capability
@@ -18,6 +18,11 @@
 # `make slopcc-stage2-opt-suites` run slopcc's own suites once more, on the slopcc, slopas,
 # slopld and sloparc that slopcc's tools built (D-152 choices 7 and 12): two jobs, because
 # one would come close to the time limit on a slow runner.
+#
+# Each `make check` above is two jobs, `make check-rest` and `make check-slopcc-opt`,
+# which together run every suite of `make check` (D-236; make check-parts-test). A pull
+# request that changes documentation only runs none of these jobs, only the short one
+# that also checks the commit credits.
 #
 # Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in the
 # Makefile, which this workflow reads), then updating docs/DEPENDENCIES.md with the
@@ -58,11 +63,26 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # every branch, so origin/main and a stacked PR's base exist
           persist-credentials: false
+      # First, so that a failure below does not decide whether the suites run.
+      - name: See whether this PR changes documentation only
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/tests/docs-only-test.py
+          python3 -B scripts/docs-only.py "$BASE_SHA" "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
+      # The only suite of make check that reads documentation.
+      - name: Check the decision records
+        run: python3 -B scripts/check-decisions.py docs
       - name: Test the attribution checker
         run: python3 -B scripts/tests/attribution-test.py
       - name: Check commits introduced by this PR
@@ -72,7 +92,12 @@ jobs:
         run: python3 -B scripts/check-attribution.py "$BASE_SHA" "$HEAD_SHA"
 
   test:
-    # The ordinary-user jobs are named after their target ("make check", "make run-tests",
+    # A pull request that changes documentation only skips these jobs (D-236). Without a
+    # clear "true" they run: on a push, and when the first job failed or was skipped.
+    needs: attribution
+    if: ${{ !cancelled() && needs.attribution.outputs.docs_only != 'true' }}
+    # The ordinary-user jobs are named after their target ("make check-rest", "make
+    # check-slopcc-opt", "make run-tests",
     # "make slopcc-components-test", "make slopcc-stage2-suites",
     # "make slopcc-stage2-opt-suites").
     name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
@@ -85,7 +110,10 @@ jobs:
         # dir: that account's private copy of the checkout, where everything is built
         # and tested (D-088).
         include:
-          - target: check
+          - target: check-rest
+            user: slop
+            dir: /home/slop/slopinux
+          - target: check-slopcc-opt
             user: slop
             dir: /home/slop/slopinux
           - target: run-tests
@@ -100,7 +128,10 @@ jobs:
           - target: slopcc-stage2-opt-suites
             user: slop
             dir: /home/slop/slopinux
-          - target: check
+          - target: check-rest
+            user: root
+            dir: /root/slopinux
+          - target: check-slopcc-opt
             user: root
             dir: /root/slopinux
     container:
@@ -265,9 +296,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          # check-reports, run-tests-reports, slopcc-components-test-reports,
+          # check-rest-reports, check-slopcc-opt-reports, run-tests-reports, slopcc-components-test-reports,
           # slopcc-stage2-suites-reports, slopcc-stage2-opt-suites-reports and
-          # check-root-reports.
+          # check-rest-root-reports and check-slopcc-opt-root-reports.
           name: ${{ matrix.target }}${{ matrix.user == 'root' && '-root' || '' }}-reports
           path: |
             ${{ matrix.dir }}/build/reports/

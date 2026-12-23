@@ -662,7 +662,7 @@ job reports each offending commit by ID and reason. See AGENTS.md §6 for accept
 The regression suite builds disposable Git histories under `BUILD` and also
 runs in `make check`. The job does not edit history or verify signatures.
 
-`.github/workflows/ci.yml` (D-085, D-087, D-149) runs four parallel jobs on every pull
+`.github/workflows/ci.yml` (D-085, D-087, D-149) runs eight parallel jobs on every pull
 request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
 container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md).
 Within each job the suites run side by side, `make -j$(nproc) -k -Otarget` (D-189): every
@@ -675,10 +675,18 @@ A manual TCG run keeps
 
 | Job | Runs | As | Artifact |
 |---|---|---|---|
-| `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
+| `make check-rest` | `make -j all`, then `make check-rest`: every suite of `make check` that the next job does not run | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-rest-reports` |
+| `make check-slopcc-opt` | `make -j all`, then `make check-slopcc-opt`: the slopcc suites that run without and with `-O1` | ordinary user `slop` (with `slopextra`) | `check-slopcc-opt-reports` |
 | `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
 | `make slopcc-components-test` | `make -j all`, then `make slopcc-components-test`: the slopcc build, then every component's host suite on it and slopsh's on the `-O1` build (D-151 choice 28), each with a `suite-time:` line (D-149 choice 1); six suites have longer time limits than on GCC's build (D-149 question C) | ordinary user `slop` (with `slopextra`) | `slopcc-components-test-reports` (with `reports/` and `logs/` of `build/slop-run`, `slop-ubsan`, `slop-O1-run` and `slop-O1-ubsan`) |
-| `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
+| `make check-rest (root)`, `make check-slopcc-opt (root)` | the same two halves of `make check` | root, Docker's default capabilities | `check-rest-root-reports`, `check-slopcc-opt-root-reports` |
+
+The two halves together are `make check` (D-236): `make check-parts-test` fails if a suite
+is in neither or in both, or if a half has no job for one of the users. A pull request that
+changes documentation only (`scripts/docs-only.py`: Markdown in `docs/`, at the top of the
+repository or a component's `README.md`) skips all eight jobs. The attribution job decides
+this and also runs `scripts/check-decisions.py`, the only check that reads documentation.
+A push to `main` always runs everything.
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
 root job runs those root-only branches (D-087) and in turn reports SKIP for the checks
@@ -703,8 +711,8 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 - A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
   cite it by its run URL. Read the reports for SKIP lines before claiming a test ran;
-  a check skipped in one job may run in the other (`check-reports` and
-  `check-root-reports` together cover both users).
+  a check skipped in one job may run in the other (the `check-*-reports` and
+  `check-*-root-reports` together cover both users).
 - A red run is a failing test (AGENTS.md §5): find the cause, do not re-run until it
   passes. A failure that only happens in CI is still a failure; record it in STATUS.md
   if it is not fixed in the same PR.

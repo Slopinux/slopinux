@@ -254,8 +254,42 @@ one and mark the old one `Superseded by D-NNN`.
 | D-233 | Atomic creation of SPAM signing key pairs | [spam](spam/DECISIONS.md) |
 | D-234 | Status, tests and new decisions in one file per component | project (this file) |
 | D-235 | Build rules in each component's directory | project (this file) |
+| D-236 | CI runs `make check` in two halves and skips the suites for documentation (amends D-085, D-087) | project (this file) |
 
 ---
+
+## D-236 — CI runs `make check` in two halves and skips the suites for documentation (amends D-085, D-087)
+
+- **Date:** 2026-12-23 · **Status:** implemented (owner request). The users, tools,
+  accelerator and `make` options of D-081, D-085, D-087, D-088 and D-189 are unchanged.
+- **Problem:** a CI run takes about 1.5 hours. In the last three successful runs before
+  this change `make check` took 62 to 101 min and `make check (root)` 77 to 91 min, every
+  other job 49 min or less. About a quarter of the commits since 2026-12-08 change
+  documentation only, and waited as long.
+- **Measured** (each suite of `make check` started by itself, eight at a time): slopcc's
+  suites use most of the processor time. `slopcc-opt-suites` with the eleven plain suites
+  it needs first is a little over half of all the work.
+- **Options considered:**
+  - Run only the suites of the changed component and what uses it. Not now: a fault in a
+    skipped suite would appear only on `main`, and nearly everything uses sloplibc.
+  - Three or more parts of `make check`. Not now: `slopcc-stage2-opt-suites` takes 37 to
+    49 min by itself, so a third part would not shorten the run.
+  - Drop slopcc's suites from the root job. Rejected: fewer tests.
+  - Two halves, and no suites for documentation. Chosen.
+- **Choices:**
+  - `check-slopcc-opt` is `slopcc-opt-suites` and its eleven plain suites, which must stay
+    together because the two runs share scratch directories. `check-rest` is everything
+    else in `check`, so a new suite is in it without further work. `make check` itself is
+    unchanged. `check-parts-test` compares the three and CI's job list.
+  - A pull request whose every changed path is Markdown in `docs/`, at the top of the
+    repository or a component's `README.md` skips the suites (`scripts/docs-only.py`). A
+    rename counts under both names; a link or an executable file is not documentation. An
+    error or a missing answer runs everything, and so does every push to `main`.
+  - The attribution job makes that decision, because it already has the full history, and
+    checks the decision records, the only documentation a suite reads.
+- **Consequence:** a full run uses eight machines instead of six, so many runs at once
+  can wait longer for a machine. A suite that starts to read a document must be added to
+  the attribution job.
 
 ## D-235 — Build rules in each component's directory
 
