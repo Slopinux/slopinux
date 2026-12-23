@@ -14,10 +14,15 @@ SLOPCC_STAGE2_SUITES += slopcc-build-check-test slopcc-libc-compare-test
 # replay of the recorded commands). The same -I/-D/-U options as the GCC build.
 # SLOPB_OPT=-O1 (14l, D-151) makes the same build with slopcc -O1 in its own tree
 # build/slop-O1, with its own run tree, audit stamps and images (each name gets -O1);
-# empty, the default, is the unoptimised build of 14i and 14j. SLOPB_TOOLS is the
-# directory of the four tools that make it: BIN's (the GCC build), or stage 2's for
-# slopcc-libc-stage2 (14m, D-152), which also sets SLOPB to a tree of its own.
+# empty, the default, is the unoptimised build of 14i and 14j.
+# SLOPB_TOOLS is the slopcc to use: the directory of slopcc, slopas, sloparc and slopld. It
+# is the only place where these files name the compiler (D-253): BIN's by default, bin/ of
+# an installed slopcc package, or stage 2's for slopcc-libc-stage2 (14m, D-152), which also
+# sets SLOPB to a tree of its own. This tree's tools must have passed their ELF audit.
 SLOPB_TOOLS    ?= $(BIN)
+SLOPB_TOOLS_READY := $(addprefix $(SLOPB_TOOLS)/,slopcc slopas sloparc slopld) \
+    $(if $(filter $(BIN),$(abspath $(SLOPB_TOOLS))),\
+        $(addprefix $(BUILD)/.audit-,slopcc slopas slopld sloparc))
 SLOPB_OPT      ?=
 ifneq ($(filter-out -O1,$(SLOPB_OPT)),)
 $(error SLOPB_OPT is empty or -O1, not $(SLOPB_OPT))
@@ -25,6 +30,9 @@ endif
 SLOPB          := $(abspath $(BUILD))/slop$(SLOPB_OPT)
 SLOPB_OBJ      := $(SLOPB)/obj
 SLOPB_STAMP    := $(SLOPB)/.built
+# The SHA-256 of the tools SLOPB was made with. An installed package's files can be older
+# than SLOPB, so their times do not show that the compiler is another one.
+SLOPB_TOOLS_RECORD := $(SLOPB).tools
 SLOPB_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))
 # The directories the slopcc build reads (its sources, headers and makefile); the check
 # hashes them before and after the build and fails on a read anywhere else (D-145).

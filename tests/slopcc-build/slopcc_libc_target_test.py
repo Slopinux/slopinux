@@ -60,7 +60,7 @@ def make_variables():
     write(query, b".PHONY: print-paths\n"
                   b"print-paths:\n"
                   b"\t@printf 'stamp %s\\n' \"$(SLOPB_STAMP)\"\n"
-                  b"\t@printf 'audit %s\\n' $(SLOPB_AUDITS)\n"
+                  b"\t@printf 'audit %s\\n' $(SLOPB_AUDITS) $(SLOPB_TOOLS_RECORD)\n"
                   b"\t@printf 'audit %s\\n' $(BUILD)/.audit-slopcc "
                   b"$(BUILD)/.audit-slopas $(BUILD)/.audit-slopld "
                   b"$(BUILD)/.audit-sloparc\n"

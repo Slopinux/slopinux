@@ -1,6 +1,6 @@
 # Rules of the slopcc build (vars.mk), read by the top Makefile after every vars.mk.
 
-.PHONY: slopsh-spam-path-test slopsh-left-out-test slopcc-libc-stage2 slopcc-libc \
+.PHONY: slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc-stage2 slopcc-libc \
     slopcc-libc-test slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test \
     slopcc-libc-repro slopcc-libc-initramfs run-test-libc-slopcc \
     run-test-libc-slopcc-debug slopcc-components slopcc-components-test \
@@ -21,7 +21,7 @@
     slopgfx-test-ubsan-slopcc slopsh-fuzz-ubsan-slopcc userdb-fuzz-ubsan-slopcc \
     config-fuzz-ubsan-slopcc slopcc-package-initramfs run-test-slopcc-package
 
-CHECK_TARGETS += slopsh-spam-path-test slopsh-left-out-test slopcc-libc slopcc-libc-test \
+CHECK_TARGETS += slopcc-pinned-test slopsh-spam-path-test slopsh-left-out-test slopcc-libc slopcc-libc-test \
     slopcc-libc-compare slopcc-build-check-test slopcc-libc-compare-test slopcc-libc-repro \
     slopcc-libc-stage2
 SLOPCC_QEMU_SUITES += run-test-libc-slopcc run-test-libc-slopcc-debug run-test-slopcc \
@@ -157,8 +157,7 @@ slopsh-spam-path-test:
 # C component (14j, D-149, README §17; variables SLOPB_*):
 # scripts/slopcc-libc.mk run and checked by scripts/slopcc-build.py, which writes
 # SLOPB_STAMP (SLOPB/.built, the hashes of the checked files) only when the check passes.
-$(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
-                $(BUILD)/.audit-sloparc $(addprefix $(SLOPB_TOOLS)/,slopcc slopas sloparc slopld) \
+$(SLOPB_STAMP): $(SLOPB_TOOLS_READY) $(SLOPB_TOOLS_RECORD) \
                 $(SLOPB_SRCS) $(SLOPB_HEADERS) $(BUILD_FILES) \
                 scripts/slopcc-libc.mk scripts/slopcc-build.py scripts/slopcc-record.sh
 	@$(PYTHON) scripts/slopcc-build.py build $(SLOPB) scripts/slopcc-libc.mk all \
@@ -170,6 +169,14 @@ $(SLOPB_STAMP): $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-sl
 	    SLOPB_LIBC_DEBUG_OBJS="$(SLOPB_LIBC_DEBUG_OBJS)" \
 	    SLOPB_LIBC_TEST_OBJS="$(SLOPB_LIBC_TEST_OBJS)" \
 	    SLOPB_LIBC_TEST_DEBUG_OBJS="$(SLOPB_LIBC_TEST_DEBUG_OBJS)" $(SLOPB_COMPONENT_VARS)
+
+# Every make that uses SLOPB looks at the tools, but writes the record, and so makes SLOPB
+# again, only when they have changed.
+.PHONY: slopb-tools
+$(SLOPB_TOOLS_RECORD): $(SLOPB_TOOLS_READY) slopb-tools
+	@mkdir -p $(dir $@)
+	@sums=$$(cd $(SLOPB_TOOLS) && sha256sum slopcc slopas sloparc slopld) && \
+	    { [ "$$sums" = "$$(cat $@ 2>/dev/null)" ] || echo "$$sums" >$@; }
 
 # The ELF audit of the two programs, outside the restricted build (it compiles nothing).
 # A static pattern rule over the stamps, not a pattern rule: slopcc-diff and
@@ -219,15 +226,21 @@ slopcc-libc-compare: $(SLOPB_AUDITS) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPLIB
 	@BUILD="$(BUILD)" SLOPB="$(SLOPB)" $(PYTHON) tests/slopcc-build/libc_compare.py
 
 # The build check against small builds that try to get other tools' code in (14i).
-slopcc-build-check-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
-                         $(BUILD)/.audit-sloparc
-	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc-build/slopcc_build_check_test.py
+# SLOPCC_TOOLS in the environment names stage 2's tools (slopcc/rules.mk).
+slopcc-build-check-test: $(SLOPB_TOOLS_READY)
+	@BUILD="$(BUILD)" SLOPCC_TOOLS="$${SLOPCC_TOOLS:-$(SLOPB_TOOLS)}" CC="$(CC)" $(PYTHON) tests/slopcc-build/slopcc_build_check_test.py
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" $(PYTHON) tests/slopcc-build/slopcc_libc_target_test.py
 
 # The comparison against pairs of small builds that differ in one property each (14i).
-slopcc-libc-compare-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
-                          $(BUILD)/.audit-sloparc
-	@BUILD="$(BUILD)" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc-build/libc_compare_test.py
+slopcc-libc-compare-test: $(SLOPB_TOOLS_READY)
+	@BUILD="$(BUILD)" SLOPCC_TOOLS="$${SLOPCC_TOOLS:-$(SLOPB_TOOLS)}" CC="$(CC)" AR="$(AR)" $(PYTHON) tests/slopcc-build/libc_compare_test.py
+
+# The slopcc build made with the tools of the slopcc package instead of this tree's, and
+# with missing and wrong ones (D-253).
+slopcc-pinned-test: $(SLOPB_AUDITS) $(SLOPCC_INITRAMFS) $(SLOPCC_PACKAGES)/SHA256SUMS
+	@$(SLOPB_VERIFY)
+	@BUILD="$(BUILD)" IMAGE="$(SLOPCC_INITRAMFS)" MAKE="$(MAKE_COMMAND)" \
+	    $(PYTHON) -B tests/slopcc-build/pinned_test.py
 
 # Two clean slopcc builds of sloplibc byte-identical; apart from repro-check and last in
 # make check, so that a failure of the slopcc build hides no default-build result (14i,
@@ -349,8 +362,7 @@ slopcc-components-test: $(filter-out $(SLOPCC_LAST_SUITES),$(SLOPCC_HOST_SUITES)
 # slopcc-libc-opt makes that build beside the other suites; the tools are prerequisites
 # here so that the sub-make finds them built and shares no target with this make. (With
 # SLOPB_OPT=-O1 slopcc-components-test already runs these suites on the -O1 build.)
-slopcc-libc-opt: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
-                 $(BUILD)/.audit-sloparc
+slopcc-libc-opt: $(SLOPB_TOOLS_READY)
 	@$(MAKE) --no-print-directory SLOPB_OPT=-O1 slopcc-libc
 
 slopcc-slopsh-opt-test: slopcc-libc-opt $(BUILD)/.audit-spam
