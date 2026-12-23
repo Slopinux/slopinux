@@ -12,6 +12,7 @@ import time
 
 BUILD = Path(sys.argv[1]).resolve()
 BUILD.relative_to(Path(__file__).resolve().parents[2] / "build")
+LOGS = BUILD / "logs"
 ACCEL = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
 TIMEOUT = float(os.getenv("TIMEOUT") or 180)
 SIZE = 321 * 1024 * 1024
@@ -46,7 +47,9 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
         args += ["-cdrom", str(BUILD / "slopinux.iso"), "-boot", "order=d,strict=on"]
     start = time.monotonic()
     pending = b""
-    with socket.socket(socket.AF_UNIX) as sock, sock.makefile("rwb") as stream, \
+    log = LOGS / f"stage10-{label.replace(' ', '-')}.log"
+    with log.open("wb") as console, \
+         socket.socket(socket.AF_UNIX) as sock, sock.makefile("rwb") as stream, \
          subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
@@ -60,6 +63,7 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
                     chunk = os.read(proc.stdout.fileno(), 4096)
                     if not chunk:
                         raise RuntimeError(f"boot ended before {prompt!r}")
+                    console.write(chunk)
                     pending = (pending + chunk)[-65536:]
                 pending = pending.split(prompt, 1)[1]
                 if verify_reads and reply == b"INSTALL vda":
@@ -83,7 +87,8 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
                 if volume < SIZE:
                     raise RuntimeError("less than one full virtio read-back")
                 qmp(stream, "quit")
-            proc.communicate(timeout=max(0, TIMEOUT - (time.monotonic() - start)))
+            console.write(proc.communicate(
+                timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0])
             if proc.returncode:
                 raise RuntimeError(proc.returncode)
         except BaseException:
@@ -135,6 +140,7 @@ def test(disk):
         (login, b"root"), (b"Password: ", root), (shell, b"/bin/slopctl poweroff")])
 
 
+LOGS.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=BUILD) as directory:
     test(Path(directory) / "target.img")
 print("Stage 10 installation PASS")
