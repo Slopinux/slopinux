@@ -24,7 +24,8 @@ different bytes.
 
 To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make clean`. Another
 `NAME.lock` pins the source of the library `NAME` in the same way, and make unpacks it to
-`NAME/`: change the lock and delete that directory. Never edit it.
+`NAME/`: change the lock and delete that directory. make refuses a directory that
+was edited.
 
 To try this component with a changed library before that is released, run `make release` in the
 library's repository, put its archive into `build/` here and write the lock: the archive's SHA-256

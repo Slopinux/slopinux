@@ -4,6 +4,7 @@
 # sloplibc/, so make copies the SDK's source there and then starts again.
 # A sloplibc.lock puts a candidate of sloplibc there instead (D-260).
 include sloplibc/objects.mk
+BUILD_FILES += sloplibc/objects.mk
 ifeq ($(SLOPLIBC_CANDIDATE),)
 sloplibc/objects.mk: sdk/source/sloplibc/objects.mk
 	@rm -rf sloplibc build/sloplibc
