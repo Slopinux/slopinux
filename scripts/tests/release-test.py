@@ -492,6 +492,18 @@ def test_library_refusals():
     spy()
     status, output = release(top, "try", "build/tool", SPY)
     check(status == 1 and "payload/bin/tool: not executable" in output, output)
+    program.chmod(0o755)
+    payload = top / "build/tool/tree/payload"  # as after unpacking with another umask
+    for path, mode in ((payload / "include/a.h", 0o600), (payload / "lib/start.o", 0o664),
+                       (payload / "include/sys", 0o700), (payload, 0o775)):
+        right = stat.S_IMODE(path.stat().st_mode)
+        path.chmod(mode)
+        status, output = release(top, "try", "build/tool", SPY)
+        check(status == 1 and f"{path.relative_to(top)}: its mode is {mode:04o}, not {right:04o}"
+              in output, output)
+        path.chmod(right)
+    status, output = release(top, "try", "build/tool", SPY)
+    check(status == 0, output)
 
     script, manifest = (top / "recipe" / name for name in ("build.sh.in", "package.toml.in"))
     for wrong in ("sloplib-@VERSION@", "sloplibc", "other"):

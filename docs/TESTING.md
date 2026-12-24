@@ -297,15 +297,21 @@ the file of the component it tests.
   another program must reach the image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make released-inputs-test` (part of `check`) — `scripts/released_inputs.py` (D-259) with small
-  repositories made by the test, about 3 s. After a fix in a library it must name each package
+  repositories made by the test, about 5 s. After a fix in a library it must name each package
   whose release is older, although every `sdk.lock` on `main` is new, and `spam` when only its
-  `sloptls.lock` is old. It must also refuse a missing or wrong record, tag, commit or library.
+  `sloptls.lock` is old. `slopcc`, which is in no image, must be named too. The command without
+  arguments must accept a first release that is made here. It must also refuse a missing or
+  wrong record, repository, tag, commit, version or library, and an SDK that is not published.
+- `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
+  line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
+  the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.
 - `make locked-image-test` (part of `check`) — publishes all packages with keys made for the
   run, writes a lock of the Stage 6 image and builds the image from it, which must equal the
   normal one (D-250). A newer package must change nothing until the lock is written again,
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
-  loader, module, tool version or `mke2fs.conf`, a package that brings an additional one, and
+  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` (in a copy of the
+  checkout, before and during the build), a package that brings an additional one, and
   a lock changed by hand must each stop the build, with a message that names this input and
   no other, and leave the previous image alone. The disk, the installer and Live are only
   refused here, with stand-ins for the kernel, loader, modules and media tools;
@@ -314,8 +320,8 @@ the file of the component it tests.
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
-  program of the host in place of `slopsh` must stop the build and leave the previous image
-  and report alone. `locked-image-test` and `run-test-locked-media` compare the reports of
+  program of the host in place of `slopsh`, or a file that is no ELF file in the place of any
+  program, must stop the build and leave the previous image and report alone. `locked-image-test` and `run-test-locked-media` compare the reports of
   the other images and check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
@@ -356,7 +362,9 @@ the file of the component it tests.
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
-  The recipe's commands, run on this host with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there.
+  The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
+  the package with their modes and no others, so that a recipe cannot hide a command of the
+  system either (D-243), and its programs must pass the suite `recipe-suite` there.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer.
@@ -412,7 +420,8 @@ the file of the component it tests.
   library's package is tried with a stand-in made from `sloplibc`'s headers, `start.o` and
   `libsloplibc.a` (D-261): an update adds, changes and removes headers, and one that is left,
   missing or old after the update or the rollback must be noticed. Two files at one place, a place
-  outside, a missing file, a program that is not executable and a manifest that promises a missing recipe
+  outside, a missing file, a program that is not executable,
+  prepared files or directories with other modes and a manifest that promises a missing recipe
   must be refused. `make release` runs in the stand-in with the real `component.mk`, with
   and without `RELEASE_PACKAGE`. About 40 s. As root it
   runs `release.py` as user 65534, because `spam package` refuses root. It does not build
