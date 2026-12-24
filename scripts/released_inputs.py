@@ -7,24 +7,34 @@ released_inputs.py [LOCK...] --records-only [--records FILE]
 
 LOCK          default packages/*.lock: the locks of the images (D-250), which name the archives of
               their packages
---sdk         the number of the SDK that every package should contain. Default: the one that
-              scripts/sdk-version has now on the main branch of Slopinux/slopinux
---library     the release that packages should contain of a library that they pin themselves.
-              Default: the newest one in its repository
+--sdk         the number of the SDK whose libraries every package should contain. Default: the
+              one that scripts/sdk-version has now on the main branch of Slopinux/slopinux. Then
+              it must also have the libraries of the main branch: a fix without a higher number
+              would not be noticed otherwise.
+--library     the release that packages should contain of a library with its own repository.
+              Default: the newest one there
 FILE          default packages/released.txt: "NAME VERSION SHA256 REPOSITORY COMMIT" for each
               published archive, sorted. COMMIT of REPOSITORY is what it was made from.
 PREFIX        default https://github.com/Slopinux: PREFIX/REPOSITORY is fetched
 
 A program is static, so it keeps the library of its own release, whatever the lock on main
 says by now. This looks up the commit of every archive in the image locks, and of the newest
-release of each recorded package that is in no image, such as slopcc. It reports a package if
+recorded release of each package, also of those in no image, such as slopcc. It reports a
+package if
 
   - no record has the archive in the lock
   - it has a repository of its own, and COMMIT is not what the tag vVERSION there names, or a
-    NAME.lock at COMMIT does not name the wanted release of the SDK or library
+    NAME.lock at COMMIT does not name the wanted release of the library
   - it was made in slopinux itself, and packages/base.toml at COMMIT does not have this version
-    of it, or sloplibc/, slopcrypto/ or scripts/toolchain.mk there are not those of the SDK, or
-    for spam sloptls/ is not the one of the main branch
+    of it, or for spam sloptls/ is not that of the wanted release, or of the main branch as
+    long as there is no release
+  - sloplibc/, scripts/toolchain.mk or, if it links it, slopcrypto/ are not those of the wanted
+    SDK, in the SDK that it pins or at COMMIT in slopinux. Another number of the SDK alone is
+    no reason to release a package again.
+
+It also reports an SDK whose sloplibc/ is not that of the wanted release of sloplibc: as long as
+slopinux has a copy, the SDK and the packages made here contain the copy and not the release.
+slopcrypto has no repository yet, so there is no release to compare its copy with.
 
 --records-only needs no network and is part of `make check`: it checks
 the form of the records and the first of these.
@@ -44,6 +54,7 @@ import tomllib
 import locked_image
 
 ROOT = locked_image.ROOT
+SITE = "https://github.com/Slopinux"
 RECORD = re.compile(r"([a-z0-9][a-z0-9-]*) ([0-9]+\.[0-9]+\.[0-9]+) ([0-9a-f]{64}) "
                     r"([a-z0-9][a-z0-9-]*) ([0-9a-f]{40})")
 HERE = "slopinux"
@@ -51,6 +62,10 @@ HERE = "slopinux"
 BOOTSTRAP = "slopcc-bootstrap"
 # The SDK is made from these, so they are older than the SDK that has them.
 IN_SDK = ("sloplibc", "slopcrypto")
+TOOLCHAIN = "scripts/toolchain.mk"
+# These do not link slopcrypto. Any other package is compared, also one that is new.
+WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopfetch", "slopgfx", "slophello",
+                      "slopinit", "sloplog", "slopnet", "slopsh", "stage10"}
 
 
 def refuse(message):
@@ -92,24 +107,26 @@ def git(directory, *args):
 class Sources:
     """The commits, fetched without history into one repository."""
     def __init__(self, directory, prefix):
-        self.directory, self.prefix = directory, prefix
+        self.directory, self.prefix, self.fetched = directory, prefix, {}
         if git(directory, "init", "--quiet", "--bare") is None:
             refuse("git init failed")
 
     def fetch(self, repository, name):
         """The commit that `name`, a tag or commit of the repository, stands for, or None."""
-        if git(self.directory, "fetch", "--quiet", "--depth=1", "--no-tags",
-               f"{self.prefix}/{repository}", name) is None:
-            return None
-        return git(self.directory, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+        if (repository, name) not in self.fetched:
+            done = git(self.directory, "fetch", "--quiet", "--depth=1", "--no-tags",
+                       f"{self.prefix}/{repository}", name) is not None
+            self.fetched[repository, name] = done and git(
+                self.directory, "rev-parse", "--verify", "FETCH_HEAD^{commit}") or None
+        return self.fetched[repository, name]
 
     def newest(self, repository):
-        """The version of the newest release of a repository."""
+        """The version of the newest release of a repository, or None if it has none."""
         tags = git(self.directory, "ls-remote", "--tags", f"{self.prefix}/{repository}")
-        versions = re.findall(r"\trefs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$", tags or "", re.M)
-        if not versions:
-            refuse(f"{self.prefix}/{repository} has no release, or cannot be read")
-        return max(versions, key=number)
+        if tags is None:
+            refuse(f"cannot read {self.prefix}/{repository}")
+        versions = re.findall(r"\trefs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$", tags, re.M)
+        return max(versions, key=number, default=None)
 
     def show(self, commit, path):
         """The text of a file, or None."""
@@ -121,15 +138,21 @@ class Sources:
                                       commit).splitlines() if name.endswith(".lock")]
         return {name.removesuffix(".lock"): self.show(commit, name) for name in names}
 
-    def object(self, commit, path):
-        """The ID of a file or directory, or None."""
-        return git(self.directory, "rev-parse", "--verify", "--quiet", f"{commit}:{path}")
+    def content(self, commit, path):
+        """What stands for the content of a library's directory or of the build options, or None.
+        Two things in them get into no program: PATH/repository/, which a repository of its own
+        does not have (D-246), and the kernel that QEMU boots."""
+        if path == TOOLCHAIN:
+            lines = (self.show(commit, path) or "").splitlines()
+            return [line for line in lines if not line.startswith("KERNEL")] or None
+        lines = (git(self.directory, "ls-tree", commit, f"{path}/") or "").splitlines()
+        return [line for line in lines if not line.endswith(f"\t{path}/repository")] or None
 
 
 class Wanted:
-    """The releases that the packages should contain."""
+    """The libraries that the packages should contain."""
     def __init__(self, options, sources):
-        self.sources, self.versions = sources, dict(options.library)
+        self.sources, self.versions, self.used = sources, dict(options.library), set()
         self.main = sources.fetch(HERE, "HEAD")
         if self.main is None:
             refuse(f"cannot read {sources.prefix}/{HERE}")
@@ -140,26 +163,68 @@ class Wanted:
         if self.commit is None:
             refuse(f"{HERE} has no tag sdk-{self.sdk}: this SDK is not published yet. "
                    "--sdk names an older one")
-        self.pins = {}  # {NAME: (its lock, the first package that has it)}
+        newer = [] if options.sdk else self.others(self.main, (*IN_SDK, TOOLCHAIN))
+        if newer:
+            refuse(f"the main branch of {HERE} has a newer {' and '.join(newer)} than sdk-"
+                   f"{self.sdk}: raise scripts/sdk-version and publish the SDK. If no package "
+                   f"needs the change: --sdk {self.sdk}")
+        self.pins = {}  # {the URL in a lock: (that lock, the first package that has it)}
 
-    def url(self, name):
-        if name == "sdk":
-            place = f"{HERE}/releases/download/sdk-{self.sdk}/slopinux-sdk-{self.sdk}.tar.gz"
-        else:
-            if name not in self.versions:
-                self.versions[name] = self.sources.newest(name)
-            version = self.versions[name]
-            place = f"{name}/releases/download/v{version}/{name}-{version}.tar.gz"
-        return f"https://github.com/Slopinux/{place}"
+    def others(self, commit, paths):
+        """Those of the paths that are missing at the commit or are not those of the SDK."""
+        return [path for path in paths
+                if (content := self.sources.content(commit, path)) is None
+                or content != self.sources.content(self.commit, path)]
 
-    def problem(self, package, name, pin):
-        """What is wrong with the NAME.lock of a package. Its SHA-256 was compared when the
-        package was built, so all have the same one for the same release."""
-        _, _, url = pin.partition(" ")
-        if url != self.url(name):
-            return f"built with {url}, not {self.url(name)}"
-        first, other = self.pins.setdefault(name, (pin, package))
-        return None if first == pin else f"{name}.lock has another SHA-256 than that of {other}"
+    def version(self, name):
+        """The wanted release of a library, or None if it has none."""
+        self.used.add(name)
+        if name not in self.versions:
+            self.versions[name] = self.sources.newest(name)
+        return self.versions[name]
+
+    def is_release(self, name, commit):
+        """Whether NAME/ here at a commit is that of the wanted release, or None without one."""
+        version = self.version(name)
+        if version is None:
+            return None
+        released = self.sources.fetch(name, f"refs/tags/v{version}")
+        content = released and self.sources.content(released, name)
+        return bool(content) and content == self.sources.content(commit, name)
+
+    def problems(self, name, version, pins):
+        """What is wrong with the NAME.lock files of a package."""
+        found = []
+        for library, pin in sorted(pins.items()):
+            _, _, url = pin.partition(" ")
+            # Its SHA-256 was compared when the package was built, so all have the same one.
+            first, other = self.pins.setdefault(url, (pin, f"{name} {version}"))
+            if first != pin:
+                found.append(f"{library}.lock has another SHA-256 than that of {other}")
+            if library == "sdk":
+                found += self.sdk_problems(name, url, pins)
+            else:
+                wanted = self.version(library)
+                right = f"{SITE}/{library}/releases/download/v{wanted}/{library}-{wanted}.tar.gz"
+                if url != right:
+                    found.append(f"built with {url}, not {right}" if wanted else
+                                 f"built with {url}, but {library} has no release")
+        return found
+
+    def sdk_problems(self, name, url, pins):
+        match = re.fullmatch(re.escape(f"{SITE}/{HERE}/releases/download/")
+                             + r"sdk-([1-9][0-9]*)/slopinux-sdk-\1\.tar\.gz", url)
+        commit = match and self.sources.fetch(HERE, f"refs/tags/sdk-{match[1]}")
+        if not commit:
+            return [f"built with {url}, which is no published SDK"]
+        # A library with a lock of its own is used instead of the SDK's (D-260).
+        return [f"{path} of its sdk-{match[1]} is not that of sdk-{self.sdk}"
+                for path in self.others(commit, parts(name)) if path not in pins]
+
+
+def parts(name):
+    """What a package contains of the SDK, or of the same directories here."""
+    return ("sloplibc", *(() if name in WITHOUT_SLOPCRYPTO else ("slopcrypto",)), TOOLCHAIN)
 
 
 def own_problems(name, version, commit, wanted, sources):
@@ -170,12 +235,15 @@ def own_problems(name, version, commit, wanted, sources):
     found = []
     if packages.get(name, {}).get("version") != version:
         found.append(f"packages/base.toml of {HERE} does not have this version at {commit}")
-    parts = [(path, wanted.commit, "the SDK") for path in (*IN_SDK, "scripts/toolchain.mk")]
+    found += [f"{path} is not that of sdk-{wanted.sdk}"
+              for path in wanted.others(commit, parts(name))]
     if name == "spam":  # sloptls is not in the SDK
-        parts.append(("sloptls", wanted.main, f"the main branch of {HERE}"))
-    return found + [f"{path} is not that of {what}" for path, right, what in parts
-                    if (there := sources.object(commit, path)) is None
-                    or there != sources.object(right, path)]
+        content, right = sources.content(commit, "sloptls"), wanted.is_release("sloptls", commit)
+        if right is None and (not content or content != sources.content(wanted.main, "sloptls")):
+            found.append(f"sloptls is not that of the main branch of {HERE}")
+        elif right is False:
+            found.append(f"sloptls is not that of its release {wanted.version('sloptls')}")
+    return found
 
 
 def problems(name, version, record, wanted, sources):
@@ -196,9 +264,8 @@ def problems(name, version, record, wanted, sources):
         newest = sources.newest(name)
         return [] if newest == version else [f"{newest} is released, but has no record"]
     pins = sources.pins(commit)
-    found = [] if "sdk" in pins else ["its commit has no sdk.lock"]
-    return found + [problem for library, pin in sorted(pins.items())
-                    if (problem := wanted.problem(f"{name} {version}", library, pin))]
+    return ([] if "sdk" in pins else ["its commit has no sdk.lock"]) + \
+        wanted.problems(name, version, pins)
 
 
 def report(found):
@@ -221,20 +288,22 @@ def check(options):
     newest = {}
     for key in sorted(records, key=lambda key: number(key[1])):
         newest[key[0]] = key
-    others = sorted(newest[name] for name in newest.keys() - {name for name, _, _ in locked})
+    others = sorted(set(newest.values()) - locked)
     with tempfile.TemporaryDirectory(prefix="released-inputs-") as directory:
         sources = Sources(directory, options.repositories)
         wanted = Wanted(options, sources)
-        report([f"{key[0]} {key[1]}: {problem}" for key in [*sorted(locked), *others]
-                for problem in problems(*key[:2], records[key], wanted, sources)])
+        stale = [] if wanted.is_release("sloplibc", wanted.commit) in (True, None) else [
+            f"sdk-{wanted.sdk}: sloplibc is not that of its release {wanted.version('sloplibc')}"]
+        report(stale + [f"{key[0]} {key[1]}: {problem}" for key in [*sorted(locked), *others]
+                        for problem in problems(*key[:2], records[key], wanted, sources)])
     # A misspelt name would otherwise look like a library that everybody has.
-    report([f"no package pins the library {name}"
-            for name in sorted(options.library.keys() - wanted.pins.keys())])
-    print(f"released_inputs: PASS ({len(locked)} packages in the images; in no image: "
-          f"{', '.join(f'{name} {version}' for name, version, _ in others) or 'none recorded'})")
-    print(f"  SDK {wanted.sdk}, commit {wanted.commit}")
-    for name, (pin, _) in sorted(wanted.pins.items()):
-        print(f"  {name}: {pin}")
+    report([f"no package contains the library {name}"
+            for name in sorted(options.library.keys() - wanted.used)])
+    print(f"released_inputs: PASS ({len(locked)} packages in the images; newest records in no "
+          f"image: {', '.join(f'{name} {version}' for name, version, _ in others) or 'none'})")
+    print(f"  the libraries of sdk-{wanted.sdk}, commit {wanted.commit}")
+    for pin, _ in sorted(wanted.pins.values(), key=lambda value: value[0].split()[1]):
+        print(f"  {pin}")
 
 
 def library(text):
@@ -261,7 +330,7 @@ def main():
                         metavar="NAME=VERSION")
     parser.add_argument("--records-only", action="store_true")
     parser.add_argument("--records", type=Path, default=ROOT / "packages/released.txt")
-    parser.add_argument("--repositories", default="https://github.com/Slopinux")
+    parser.add_argument("--repositories", default=SITE)
     options = parser.parse_intermixed_args()
     options.library = dict(options.library)
     check(options)
