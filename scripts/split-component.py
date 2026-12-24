@@ -31,7 +31,9 @@ and, if it links any, the libraries with their own repository: libraries = ["NAM
 one --library with the https address of NAME-VERSION.tar.gz, a release of it (D-254).
 
 and, if its files were at other paths before, those: former = ["OLD/PATH"]. The history then
-begins there and not with the commit that moved them (D-264). None of them may still exist here.
+begins there and not with the commit that moved them (D-264). None of them may still exist here, be
+there twice or belong to another component's split.toml. The script cannot know whose any other old
+path was: whoever writes the list looks at the files in the history that it wrote.
 
 and, if its settings.mk makes copies at the top of the repository, their directories:
 generated = ["NAME"]. Git ignores these there, and `make clean` deletes them. So none may hold a
@@ -84,6 +86,8 @@ LIBRARY_URL = re.compile(r"https://\S+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.
 LINK = re.compile(r"(\]\()([^)#\s]+)")
 # Neither the user's settings nor a calling Git may change the result.
 ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+       # A path is only that path: `*` or `:(glob)` in a list is no pattern.
+       "GIT_LITERAL_PATHSPECS": "1",
        "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
        # After a commit git tidies up in the background, with a lock file in the repository.
        "GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "maintenance.auto",
@@ -125,19 +129,27 @@ def settings(source, commit, component):
     return tomllib.loads(git(source, "show", f"{commit}:{name}"))
 
 
+def plain(path):
+    """Whether a path in split.toml is written in the one way that names it."""
+    return path == os.path.normpath(path) and path.split("/")[0] not in ("", ".", "..")
+
+
+def below(path, top):
+    return path == top or path.startswith(f"{top}/")
+
+
 def paths_of(source, commit, component, lists):
     """What the new repository gets. Refuse a listed path that has no file or that another list
     has too, and a file named after the component that no list has."""
     paths = sorted(lists["moves"] + lists["copies"])
     for path in [*paths, *lists["stays"]]:
-        if path != os.path.normpath(path) or path == ".":
-            refuse(f"{path} is in split.toml: write it without ./, .. or a slash at the end")
+        if not plain(path):
+            refuse(f"{path} is in split.toml: write it without ./, .. or a slash at an end")
         if not files(source, commit, path):
             refuse(f"{path} is in split.toml, but not in the commit")
     listed = [(name, path) for name in ("moves", "copies", "stays") for path in lists[name]]
     for name, path in listed:
-        if any(name != other and (path == top or path.startswith(f"{top}/"))
-               for other, top in listed):
+        if any(name != other and below(path, top) for other, top in listed):
             refuse(f"{path} is in more than one list of split.toml, or below a path of another")
     known = files(source, commit, *paths, *lists["stays"]).keys()
     for path in sorted(files(source, commit).keys() - known):
@@ -157,11 +169,26 @@ def generated_of(source, commit, paths, lists):
     return names
 
 
-def former_of(source, commit, lists, shallow):
+def former_of(source, commit, component, lists, shallow):
     """The paths that the component's files had before. Refuse one that is still there or never
-    was. A shallow clone may not know that."""
+    was, which a shallow clone may not know, one that is there twice, and one of another component.
+    An old path that no split.toml names can belong to anybody, which nothing here can notice."""
     former = lists.get("former", [])
-    for path in former:
+    others = []
+    for name in files(source, commit) if former else ():
+        other = name.removesuffix("/repository/split.toml")
+        if other != name and "/" not in other and other != component:
+            theirs = settings(source, commit, other)
+            others += [(other, path) for key in ("moves", "copies", "former")
+                       for path in theirs.get(key, [])]
+    for number, path in enumerate(former):
+        if not plain(path):
+            refuse(f"former: {path!r}: write it without ./, .. or a slash at an end")
+        if any(below(path, top) for top in former[:number] + former[number + 1:]):
+            refuse(f"former: {path} is there twice, or below another one")
+        for other, theirs in others:
+            if below(path, theirs) or below(theirs, path):
+                refuse(f"former: {path} belongs to {other}: its split.toml has {theirs}")
         if files(source, commit, path):
             refuse(f"former: {path} still exists")
         if not shallow and not git(source, "log", "-1", "--format=%H", commit, "--", path):
@@ -363,7 +390,7 @@ def main():
         refuse(f"{out} exists already")
     lists = settings(source, commit, args.component)
     paths = paths_of(source, commit, args.component, lists)
-    former = former_of(source, commit, lists, shallow)
+    former = former_of(source, commit, args.component, lists, shallow)
     generated = generated_of(source, commit, paths, lists)
     url = SDK_URL.fullmatch(args.sdk_url)
     version = git(source, "show", f"{commit}:scripts/sdk-version").strip()

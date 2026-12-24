@@ -426,7 +426,8 @@ def test_written(work, component, lists):
           f"{split.BRANCH} is not one commit on top of main")
 
     for name in ("sdk", *lists.get("libraries", []), *lists.get("generated", [])):
-        git(out, "check-ignore", f"{name}/file")  # fails if git would commit it
+        # Fails if git would commit it. This command knows no literal paths.
+        git(out, "check-ignore", f"{name}/file", env={"GIT_LITERAL_PATHSPECS": "0"})
 
     # On top: every file is still there, with the shared ones, and only documents differ.
     old, new = split.files(out, "main"), split.files(out, split.BRANCH)
@@ -514,6 +515,52 @@ def test_refusals(work, lists):
         for path in (f"{FULL}/", f"./{FULL}", f"docs/../{FULL}", "."):
             found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [path]})
             check(f"{path} is in split.toml: write it" in found, f"{name}: {found}")
+
+    # The former paths, in a made-up repository: old/a.c went to tool/, old/b.c to other/.
+    made = work / "former-made"
+    git(work, "init", "--quiet", "--initial-branch=main", made)
+    empty = "moves = []\ncopies = []\nstays = []\n"
+
+    def save(changes):
+        for name, content in changes.items():
+            (made / name).parent.mkdir(parents=True, exist_ok=True)
+            (made / name).unlink() if content is None else (made / name).write_text(content)
+        git(made, "add", "--all")
+        git(made, "commit", "--quiet", "--message", "x", env=IDENTITY)
+
+    save({f"{top}/{name}.c": name for top in ("old", "lost", "past", "theirs")
+          for name in "ab"})
+    save({**{f"{top}/{name}.c": None for top in ("old", "lost", "past", "theirs")
+             for name in "ab"},
+          "tool/a.c": "a", "other/b.c": "b", "tool/repository/split.toml": empty,
+          "other/repository/split.toml":
+              "moves = ['other', 'theirs/new']\ncopies = ['shared']\nstays = []\n"
+              "former = ['old/b.c', 'lost']\n", "theirs/new": "x", "shared": "x"})
+
+    def former_of(*former):
+        try:
+            return split.former_of(made, "HEAD", "tool", {"former": list(former)}, False)
+        except SystemExit as error:
+            return str(error)
+
+    check(former_of("old/a.c") == ["old/a.c"] and former_of() == [], former_of("old/a.c"))
+    for path in ("./old/a.c", "old/../old/a.c", "old//a.c", "old/a.c/", "/old/a.c", "../old/a.c",
+                 "", ".", ".."):
+        check("write it without" in former_of(path), f"former {path!r}: {former_of(path)}")
+    for path in ("old/*.c", "old/?.c", "old/[a].c", ":(glob)old/*.c", ":/old/a.c", "*"):
+        check(f"{path} was never here" in former_of(path), f"former {path}: {former_of(path)}")
+    for paths in (("old/a.c", "old/a.c"), ("past/a.c", "past"), ("past", "past/a.c")):
+        check("is there twice, or below" in former_of(*paths), f"{paths}: {former_of(*paths)}")
+    for path, theirs in (("old/b.c", "old/b.c"), ("lost/a.c", "lost"), ("other/old.c", "other"),
+                         ("shared/x", "shared"), ("lost", "lost"), ("theirs", "theirs/new")):
+        check(f"{path} belongs to other: its split.toml has {theirs}" in former_of(path),
+              f"former {path}: {former_of(path)}")
+    # A pattern takes nothing else along either where Git itself reads the list.
+    split.history(made, git(made, "rev-parse", "HEAD").strip(), ["tool", "old/a.c", "old/*"],
+                  work / "former-out")
+    listed = set(git(work / "former-out", "log", "--format=", "--name-only", "main").split())
+    check(listed == {"old/a.c", "tool/a.c", "tool/repository/split.toml"},
+          f"the history has {listed}")
 
 
 def make(out, *args):

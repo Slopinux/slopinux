@@ -338,7 +338,8 @@ build on its own.
    components.
 2. Write `NAME/repository/`: `split.toml`, `settings.mk`, `README.md`, `recipe/build.sh.in` and
    `recipe/package.toml.in`. Copy slopbox's and change them. Comments in `split-component.py`,
-   `split-test.py` and `scripts/component.mk` describe the keys and variables.
+   `split-test.py` and `scripts/component.mk` describe the keys and variables. With `former`, look
+   at the files in the exported history: no script can tell whose an old path was.
 3. Write `tests/NAME/boot.sl`, a script that a booted Slopinux runs as root.
 4. Run `make split-test-NAME` and `make run-test-sdk`. No list has to be edited for that. Then
    run `make check` and `make run-tests` once in `build/test/split/NAME/repository`, where the
