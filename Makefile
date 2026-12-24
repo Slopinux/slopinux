@@ -187,9 +187,9 @@ include $(COMPONENTS:%=%/rules.mk)
 all: $(ALL_TARGETS)
 
 # Every suite may run beside the others (make -j4 check, D-189), except those after the
-# first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
-# job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
-# example 1.4 to 2.0 s). Add new suites before the first .WAIT.
+# first .WAIT, which depend on timing and need a quiet machine: each test of the slopsh
+# suites has a time limit for what it waits for, and the HTTP suites bound wall-clock times
+# tightly (for example 1.4 to 2.0 s). Add new suites before the first .WAIT.
 CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT $(SPLIT_TESTS_LAST) \
     .WAIT spam-http-run .WAIT spam-https-run
 check: $(CHECK_TARGETS) $(CHECK_LAST)

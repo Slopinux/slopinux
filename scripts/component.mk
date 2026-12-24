@@ -45,12 +45,14 @@ $(error sloplibc/ is here without sloplibc.lock: delete it and build/)
 endif
 endif
 # An object depends only on the headers that it was compiled with. So build/ may not have been made
-# with the other one of the SDK's sloplibc and sloplibc/.
-SLOPLIBC_ORIGIN := $(if $(filter sloplibc,$(COMPONENT) $(LIBRARIES)),sloplibc,$(SDK))/
-SLOPLIBC_BUILT  := $(shell mkdir -p $(BUILD); cd $(BUILD); \
-                       [ -e .sloplibc ] || echo $(SLOPLIBC_ORIGIN) >.sloplibc; cat .sloplibc)
+# with the other one of the SDK's sloplibc and sloplibc/. Nor in another directory: the lists of
+# headers have the full path of each object, so after a move nothing would be compiled again for
+# another sloplibc/.
+SLOPLIBC_ORIGIN := $(CURDIR)/$(if $(filter sloplibc,$(COMPONENT) $(LIBRARIES)),sloplibc,$(SDK))
+SLOPLIBC_BUILT  := $(shell mkdir -p $(BUILD); cd $(BUILD); [ -e sloplibc-origin ] || \
+                       echo $(SLOPLIBC_ORIGIN) >sloplibc-origin; cat sloplibc-origin)
 ifneq ($(SLOPLIBC_BUILT),$(SLOPLIBC_ORIGIN))
-$(error $(BUILD)/ was built with the sloplibc of $(SLOPLIBC_BUILT), not of $(SLOPLIBC_ORIGIN): \
+$(error $(BUILD) was built with the sloplibc of $(SLOPLIBC_BUILT), not of $(SLOPLIBC_ORIGIN): \
     delete everything in it but an archive that a lock needs)
 endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk

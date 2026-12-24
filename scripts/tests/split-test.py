@@ -384,6 +384,9 @@ def test_refusals(work, lists):
                 found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [FULL],
                                     other: [path]})
                 check(f"{path} is in more than one list" in found, f"{name}, {other}: {found}")
+        for path in (f"{FULL}/", f"./{FULL}", f"docs/../{FULL}", "."):
+            found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [path]})
+            check(f"{path} is in split.toml: write it" in found, f"{name}: {found}")
 
 
 def make(out, *args):
@@ -634,9 +637,10 @@ def test_consumer(work):
     check(status == 0, output)
     candidate(out, release)
     status, output = make(out, "-j2", audit)
-    check(status != 0 and "was built with the sloplibc of sdk/, not of sloplibc/" in output,
+    check(status != 0 and f"the sloplibc of {out}/sdk, not of {out}/sloplibc: delete" in output,
           f"a build has the SDK's headers and another library: {output}")
-    shutil.rmtree(out / "build")
+    for path in (out / "build").glob("*"):  # as rm does, which leaves the names with a dot
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
 
     candidate(out, release)
     status, output = make(out, "-j2", audit)
@@ -651,6 +655,13 @@ def test_consumer(work):
     check(status == 0 and not ordinary(out / "build/bin", ["slopfetch"]),
           f"slopfetch does not link the changed sloplibc: {output}")
     links_candidate(out, "slopfetch")
+    # In a moved checkout make would not notice the headers of another candidate.
+    moved = out.with_name("moved")
+    out.rename(moved)
+    status, output = make(moved, f"{moved}/build/.audit-slopfetch")
+    check(status != 0 and f"of {out}/sloplibc, not of {moved}/sloplibc: delete" in output,
+          f"a build of another directory was used: {output}")
+    moved.rename(out)
 
     header = "include/stdio.h"
     candidate(out, release, lambda name, content:
@@ -665,7 +676,7 @@ def test_consumer(work):
           f"a sloplibc without its lock was used: {output}")
     shutil.rmtree(out / "sloplibc")
     status, output = make(out, audit)
-    check(status != 0 and "was built with the sloplibc of sloplibc/, not of sdk/" in output,
+    check(status != 0 and f"the sloplibc of {out}/sloplibc, not of {out}/sdk: delete" in output,
           f"a build has the headers of a candidate and the SDK's library: {output}")
     shutil.rmtree(out / "build")
     status, output = make(out, audit)
@@ -927,7 +938,14 @@ def test_missed(work):
         check(status != 0 and Path(name).name in output, f"not missed: {name}: {output}")
         (work / "away").rename(out / name)
 
-    os.utime(out / "sdk.lock")
+    # Another lock counts even if its file is not newer than sdk/, for example after mv.
+    lock, times = (out / "sdk.lock").read_text(), (out / "sdk.lock").stat()
+    (out / "sdk.lock").write_text(lock.replace(lock[:64], "0" * 64))
+    os.utime(out / "sdk.lock", ns=(times.st_atime_ns, times.st_mtime_ns))
+    status, output = make(out, "check")
+    check(status != 0 and "sdk/ is not what sdk.lock pins: run make clean" in output,
+          f"the SDK of another lock was used: {output}")
+    (out / "sdk.lock").write_text(lock)
     status, output = make(out, "check")
     check(status != 0 and "run make clean" in output, f"an old SDK was used: {output}")
     leave_protected(out / "build")
