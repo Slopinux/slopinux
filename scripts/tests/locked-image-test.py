@@ -247,7 +247,7 @@ def host():
     (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.4'\n")
     refused("live", "tool xorriso: locked 1.2.3 -, found 1.2.4 -")
 
-    # Changes in the checkout: the configuration comes from there, not from a package. This is
+    # Changes in the checkout: the configuration and the scripts come from there. This is
     # a copy of what the program uses, with no commit that it could be compared with.
     checkout = scratch / "checkout"
     for name in ("config", "packages", "scripts"):
@@ -266,6 +266,17 @@ def host():
         for name in names:
             refused(name, f"file config/slop/{path}: locked - ")
         file.write_bytes(content)
+    # The set-user-ID bit goes to another program, and the disk gets another size.
+    for name, path, old, new in (
+            ("stage6", "stage10.py", '"bin/passwd": 0o4755', '"bin/slopsh": 0o4755'),
+            ("disk", "make-disk-image.sh", "#!/bin/sh\n", "#!/bin/sh\nIMAGE_SIZE=1M\n"),
+            ("live", "mkcpio.py", "import ", "# changed\nimport ")):
+        file = checkout / "scripts" / path
+        content = file.read_text()
+        check(old in content, f"{path} has no {old}")
+        file.write_text(content.replace(old, new, 1))
+        refused(name, f"file scripts/{path}: locked - ")
+        file.write_text(content)
     # Also one that is made during the build.
     file = checkout / config
     (tools / "mke2fs").write_text(f"#!/bin/sh\n[ \"$1\" = -V ] || echo >>'{file}'\n"
