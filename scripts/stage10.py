@@ -309,7 +309,8 @@ def write_iso(image, tree, label, report, *boot):
         "-uid", "0", "-gid", "0", "-o", image, tree)
     catalog = image.with_name("boot.catalog")  # which xorriso adds
     run("xorriso", "-osirrox", "on", "-indev", image, "-extract", "/boot.catalog", catalog)
-    report.add("iso/boot.catalog", "file", 0o644, digest(catalog), source="xorriso")
+    report.add("iso/boot.catalog", "file", stat.S_IMODE(catalog.stat().st_mode), digest(catalog),
+               source="xorriso")
 
 
 def iso(work, build, kernel, loader, profile=None):
