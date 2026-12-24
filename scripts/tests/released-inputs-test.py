@@ -232,6 +232,15 @@ VERSIONS["spam"] = "0.1.4"
 SPAM = record("spam", "0.1.4", commit("spam", pins(NEW, NEW_TLS), "v0.1.4"))
 GOOD = [FETCH, INIT, SPAM]
 passed(run(VERSIONS, GOOD), "PASS (3 packages", f"  {NEW}\n  {NEW_TLS}\n")
+# A spam that pins no sloptls at all. A later one that does must not hide that.
+(WORK / "spam/sloptls.lock").unlink()
+UNPINNED = record("spam", "0.1.6", commit("spam", pins(NEW), "v0.1.6"))
+PINNED = record("spam", "0.1.7", commit("spam", pins(NEW, NEW_TLS), "v0.1.7"))
+for more in ((), ("--library", "sloptls=0.1.10")):
+    for listed in ([UNPINNED], [UNPINNED, PINNED]):
+        status, output = run({"spam": "0.1.6"}, listed, *more)
+        check(status == 1 and "spam 0.1.6: its commit has no sloptls.lock" in output
+              and "spam 0.1.7" not in output, output)
 # Records of older releases stay, and a second image counts.
 passed(run(VERSIONS, sorted([*OLD_RECORDS, STALE, *GOOD]), WORK / "disk.lock"))
 # A newer release than the one in the image counts too: spam upgrade would install it.
@@ -308,6 +317,11 @@ for name in released_inputs.WITHOUT_SLOPCRYPTO - {"slopcc", released_inputs.BOOT
     rules = [ROOT / name / file for file in ("vars.mk", "rules.mk")]
     check(not any("SLOPCRYPTO" in path.read_text() for path in rules if path.exists()),
           f"{name} links slopcrypto")
+# Those that must pin a library: as split.toml has it, as long as the component is here.
+for path in ROOT.glob("*/repository/split.toml"):
+    name, libraries = path.parts[-3], tomllib.loads(path.read_text()).get("libraries", [])
+    check(released_inputs.LIBRARIES_OF.get(name, ()) == tuple(libraries),
+          f"{name} needs the locks of {libraries}")
 base = tomllib.loads((ROOT / "packages/base.toml").read_text())
 check({"spam", "slopuser"} <= base.keys() - released_inputs.WITHOUT_SLOPCRYPTO, "spam, slopuser")
 

@@ -218,7 +218,8 @@ the file of the component it tests.
   link against a plain sloplibc/slopcrypto (D-056).
 - `make checkout-path-test` (part of `make check`) — runs the real `make clean` in small copies
   of the make files, in paths such as `R&D/slopinux`, `slopinux[1]` and `my projects/slopinux`,
-  each beside a directory that an unquoted path would hit, and in an ordinary checkout with values
+  each beside a directory that an unquoted path would hit, and in an ordinary checkout with
+  `build/bench$1`, which make expands to `build/bench`, and other values
   of `BUILD` such as `build/bench[1]`. make must refuse the path and delete nothing; with ordinary
   paths it must delete `BUILD` and nothing else, also when `find` may not open a directory there.
   `make clean` of the components' repositories is tried for the last too. `make -n` must not run
@@ -296,13 +297,15 @@ the file of the component it tests.
   for byte (D-237). `passwd` comes from `libexec/` of its package (D-243). Each missing
   package of the image, a changed byte in each of its installed programs and in a stored archive, and an archive
   changed in the repository must stop the build with a message that names the file and
-  leave the previous image untouched. A valid package with
-  another program must reach the image, so the test fails if the build reads `build/bin`.
+  leave the previous image untouched. So must two valid packages of which another one than
+  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. A
+  valid package with another program must reach the image, so the test fails if the build reads
+  `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make released-inputs-test` (part of `check`) — `scripts/released_inputs.py` (D-259) with small
   repositories made by the test, about 10 s. After a fix in a library it must name each package
   whose release is older, although every `sdk.lock` on `main` is new, and `spam` when only its
-  `sloptls.lock` is old. `slopcc`, which is in no image, must be named too, and a fix that the
+  `sloptls.lock` is old or missing. `slopcc`, which is in no image, must be named too, and a fix that the
   SDK or the copy of a library here did not get. An SDK that changes nothing in a package must
   pass with it, also if only `slopcrypto` changed and the package does not link it. The command
   without arguments must accept a first release that is made here. It must also refuse a missing
@@ -316,9 +319,10 @@ the file of the component it tests.
   normal one (D-250). A newer package must change nothing until the lock is written again,
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
-  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` or script that writes
-  the image (in a copy of the checkout, before and during the build), a package that brings an additional one, and
-  a lock changed by hand must each stop the build, with a message that names this input and
+  loader, module, tool version or `mke2fs.conf`, a list of modules that names itself, a module twice
+  or no module, another place of a program in `packages/base.toml` with the same packages, a changed
+  file of `config/slop` or script that writes the image (in a copy of the checkout, before and during
+  the build), a package that brings an additional one, and a lock changed by hand must each stop the build, with a message that names this input and
   no other, and leave the previous image alone. The disk, the installer and Live are only
   refused here, with stand-ins for the kernel, loader, modules and media tools;
   `run-test-locked-media` builds them ([stage10](stage10/TESTING.md)). About 20 s.
@@ -391,8 +395,8 @@ the file of the component it tests.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what
   must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
-  name, a release with the SDK's test or source part, a shallow clone, a broken download, a changed
-  archive, and a wrong SDK, version, commit or output directory. As root it
+  name, a release with the SDK's test or source part or with another `BUILD`, a shallow clone, a
+  broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
   to 12 s, `sloplibc` 30 s, `spam` 45 s and `slopcc` 60 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
