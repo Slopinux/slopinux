@@ -548,7 +548,7 @@ def test_component_release():
     for name, path in LIBRARY.items():
         shutil.copyfile(path, top / "sdk/lib" / name)
     (top / "sdk/sdk.mk").write_text(
-        f"SDK := sdk\nBUILD := $(CURDIR)/build\nLIBDIR = $(BUILD)/lib\nPYTHON := {sys.executable} -B\n")
+        f"SDK := sdk\nBUILD ?= $(CURDIR)/build\nLIBDIR = $(BUILD)/lib\nPYTHON := {sys.executable} -B\n")
     (top / "sloplib/vars.mk").write_text("")
     (top / "sloplib/rules.mk").write_text("include sloplib/library.mk\n")
     (top / "sloplib/library.mk").write_text(
@@ -557,13 +557,15 @@ def test_component_release():
     settings = ("RELEASE_VERSION := 0.1.0\nRELEASE_LIBRARY := libsloplibc.a\n"
                 "RELEASE_SOURCES := LICENSE $(wildcard sloplib/*.mk sloplib/include/*.h)\n")
 
-    def make(text):
+    def make(text, *args):
+        """Into an empty build/, or with arguments into the one that is there."""
         (top / "settings.mk").write_text(text)
-        shutil.rmtree(top / "build", ignore_errors=True)
+        if not args:
+            shutil.rmtree(top / "build", ignore_errors=True)
         if USER:
             for path in (top, *top.rglob("*")):
                 os.chown(path, 65534, 0, follow_symlinks=False)
-        result = subprocess.run(["make", "release"], cwd=top, text=True, timeout=120,
+        result = subprocess.run(["make", "release", *args], cwd=top, text=True, timeout=120,
                                 env={"PATH": "/usr/bin:/bin", "HOME": str(HOME)},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, **USER)
@@ -582,6 +584,18 @@ def test_component_release():
           and files == archive | {"tree/package.toml", "tree/payload/include/a.h",
                                   *(f"tree/payload/lib/{name}" for name in LIBRARY)},
           f"{sorted(files)}\n{output}")
+    # With another BUILD the archive would be compared with the library there, and the package would
+    # get that of build/. The source has changed since that was built, so they would differ.
+    source, built = top / "sdk/lib/libsloplibc.a", top / "build/lib/libsloplibc.a"
+    before = source.read_bytes()
+    source.write_bytes(before + b"\n")
+    for name in ("release", "previous"):
+        shutil.rmtree(top / "build" / name)
+    status, output, files = make(f"{settings}RELEASE_PACKAGE := {places}\n",
+                                 f"BUILD={top}/build/candidate")
+    check(status != 0 and "make release works only with" in output and not files
+          and not (top / "build/candidate").exists() and built.read_bytes() == before, output)
+    source.write_bytes(before)
     status, output, files = make(f"{settings}RELEASE_PACKAGE := {places} include/b.h=sloplib/b.h\n")
     check(status != 0 and "sloplib/b.h: No such file" in output and not files, output)
 
