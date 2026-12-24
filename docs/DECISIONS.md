@@ -3357,7 +3357,9 @@ one and mark the old one `Superseded by D-NNN`.
      that is released. An unpacked `sloplibc/` without its lock is an error. An object depends only
      on the headers that it was compiled with, so `build/` belongs to one `sloplibc`: after a
      `sloplibc.lock` is added or removed, or the checkout was moved, make stops until `build/`
-     is deleted.
+     is deleted. The UBSan build of a candidate is in `build/`, not in `sdk/test/`, so
+     `sdk-parts-check` (D-248) also refuses a released program that links a `*-ubsan` library or an
+     object of a test.
   3. `slopcrypto.h` has its own directory in the SDK, `slopcrypto/include/`. In one directory with
      the headers of `sloplibc`, a header that a candidate no longer has would be found in the SDK.
   4. A release is `sloplibc-VERSION.tar.gz`, the first one 0.1.0. `make release` builds all four files
