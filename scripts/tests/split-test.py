@@ -648,6 +648,19 @@ def test_consumer(work):
           f"slopfetch with this sloplibc differs: {output}")
     links_candidate(out, "slopfetch")
 
+    # Its UBSan build and the objects of tests are not in sdk/test/, and are for no release either.
+    lines = (out / "slopfetch/vars.mk").read_text()
+    for line, part in (("SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n", "lib/libsloplibc-ubsan.a"),
+                       ("SLOPFETCH_OBJS += $(OBJ)/tests/extra.o\n$(OBJ)/tests/extra.o:\n"
+                        "\t@mkdir -p $(@D) && $(CC) $(CFLAGS) -x c -c -o $@ /dev/null\n",
+                        "obj/tests/")):
+        (out / "slopfetch/vars.mk").write_text(lines + line)
+        (out / "build/bin/slopfetch").unlink(missing_ok=True)
+        status, output = make(out, "-j2", "sdk-parts-check")
+        check(status != 0 and "slopfetch uses a part that no" in output and part in output,
+              f"a released program may link {part}: {output}")
+    (out / "slopfetch/vars.mk").write_text(lines)
+
     source = "sloplibc/src/startup.c"
     candidate(out, release, lambda name, content:
               content + b"\nconst int candidate = 1;\n" * (name == source))
@@ -950,7 +963,7 @@ def test_missed(work):
         for target in ("check", "release"):
             (out / "build/bin/slopfetch").unlink(missing_ok=True)
             status, output = make(out, target)
-            check(status != 0 and "slopfetch uses a part of the SDK" in output and part in output,
+            check(status != 0 and "slopfetch uses a part that no" in output and part in output,
                   f"make {target} accepts a program with {part}: {output}")
         (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")
