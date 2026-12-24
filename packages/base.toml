@@ -53,10 +53,15 @@ version = "0.1.0"
 description = "Graphical desktop, terminal and login"
 programs = ["bin/slopgfx"]
 
-[stage10]
+[stage10-firstboot]
 version = "0.1.0"
-description = "First boot setup of the disk image and the installer's program"
-programs = ["libexec/stage10-firstboot", "libexec/stage10-install"]
+description = "First boot setup of an installed system"
+programs = ["libexec/stage10-firstboot"]
+
+[stage10-install]
+version = "0.1.0"
+description = "Installer that writes Slopinux to a blank disk"
+programs = ["libexec/stage10-install"]
 
 [stage6-tests]
 version = "0.1.0"
