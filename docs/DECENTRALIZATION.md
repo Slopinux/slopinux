@@ -87,12 +87,14 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
 | `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot`, `stage10-install` | one program each | `stage10/` | here | nothing | disk, installer | not prepared |
+| `stage6-journal-record`, `stage6-crash-writer` | one test program each, today both in the package `stage6-tests`; never published in an official channel | `tests/stage6/` | here | nothing | Stage 6 image, its tests | not prepared |
 | `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
-Two packages are not programs of the system. `stage6-tests` has the test programs of the Stage 6
-image and is never published: proposed is to keep it here with the tests of the whole system.
-The optional Rust package (`rust-port/`, D-167) gets its repository when it becomes a package.
+`stage6-tests` is a package too, so its two test programs get a repository each. `test-only` stays
+in their metadata: an owner never publishes them officially, and the tests here install the pinned
+packages from a temporary channel. The suites that boot the Stage 6 image stay here. The optional
+Rust package (`rust-port/`, D-167) gets its repository when it becomes a package.
 
 ### The order
 
@@ -107,7 +109,8 @@ The optional Rust package (`rust-port/`, D-167) gets its repository when it beco
    owner.
 5. **The account programs**, after their shared code is a library. They check passwords, so each
    step needs a review of its own.
-6. **`stage10-firstboot` and `stage10-install`.**
+6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
+   `stage6-crash-writer`.** None of the four shares code.
 7. **`slopas`, `slopld`, `sloparc`, `cc` and `slopcc-bootstrap`** out of `slopcc`'s package. The
    compiler looks for its tools, headers and libraries beside itself, and recipes name
    `/deps/slopcc/`, so lookup, recipes and packages change together. Their shared code has to
