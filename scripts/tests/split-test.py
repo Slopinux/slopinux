@@ -26,8 +26,9 @@ bytes when everything in the SDK that is or contains it is spoiled. slopfetch an
 sloplibc.lock must link that sloplibc, and may not find the SDK's headers (D-260).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
-history with merges and renames, that `make clean` spares the component's sources, and what must
-fail: a file left out of the repository or of its list, a wrong archive, SDK, version or commit.
+history with merges and renames, one with the same change on two branches, that `make clean` spares
+the component's sources, and what must fail: a file left out of the repository or of its list, a
+shallow clone, a broken download, a wrong archive, SDK, version or commit.
 
 sdk-boot-test.py boots the programs in such repositories and uses write() of this file.
 
@@ -69,8 +70,10 @@ CURL = """#!/bin/sh
 # Stands for curl: gives an archive to exactly the command the Makefile should run.
 options="--fail --silent --show-error --location --proto =https --output"
 for name in {names}; do
-    [ "$*" = "$options build/$name {site}/$name" ] &&
-        exec cp "{served}/$name" "build/$name"
+    new=build/$name.part
+    [ "$*" = "$options $new {site}/$name" ] || continue
+    [ -e "{served}/$name" ] || {{ echo half >"$new"; echo "curl: broken" >&2; exit 18; }}
+    exec cp "{served}/$name" "$new"
 done
 echo "curl: unexpected: $*" >&2
 exit 1
@@ -125,13 +128,15 @@ def digest(path):
     return sdk_test.hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_script(source, component, out, *more, env=None):
+def run_script(source, component, out, *more, env=None, full=False):
+    """CI checks out one commit, which the script refuses if full is set."""
     commit = git(source, "rev-parse", "HEAD").strip()
     result = subprocess.run(
         [sys.executable, "-B", SCRIPT, component, out, "--sdk-url", URL,
          "--sdk-sha256", digest(ARCHIVE), "--workflow", commit,
          *(word for path in LIBRARIES for word in ("--library", f"{SITE}/{path.name}",
-                                                   digest(path))), *more],
+                                                   digest(path))),
+         *([] if full else ["--allow-shallow"]), *more],
         cwd=source, env={**os.environ, **(env or {})}, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT)
     return result.returncode, result.stdout
@@ -230,13 +235,56 @@ def test_history(work):
           "made-up history: an earlier commit gives another history")
 
 
+def test_same_change(work):
+    """Of the same change on two merged branches the history has one commit, the first
+    parent's. So a later main need not contain an earlier one, and the check before a push that the
+    script's help names must notice it."""
+    source = work / "same"
+    git(work, "init", "--quiet", "--initial-branch=main", source)
+
+    def commit(message, content):
+        (source / "tool").write_text(content)
+        git(source, "add", "--all")
+        git(source, "commit", "--quiet", "--message", message, env=IDENTITY)
+
+    def written(name, expected):
+        split.history(source, git(source, "rev-parse", "HEAD").strip(), ("tool",), work / name)
+        found = git(work / name, "log", "--reverse", "--format=%s", "main").splitlines()
+        check(found == expected, f"the same change twice, {name}: {found}")
+
+    def contained(earlier, later):
+        git(work / later, "fetch", "--quiet", work / earlier, "main")
+        return subprocess.run(["git", "-C", work / later, "merge-base", "--is-ancestor",
+                               "FETCH_HEAD", "main"], env=split.ENV).returncode == 0
+
+    commit("start", "1\n")
+    git(source, "branch", "side")
+    commit("change", "2\n")
+    written("same-1", ["start", "change"])
+    git(source, "checkout", "--quiet", "side")
+    commit("the same change", "2\n")
+    git(source, "checkout", "--quiet", "main")
+    git(source, "merge", "--quiet", "--no-edit", "side", env=IDENTITY)
+    commit("another change", "3\n")
+    written("same-2", ["start", "change", "another change"])
+    check(contained("same-1", "same-2"), "the later main does not contain the earlier one")
+    git(source, "checkout", "--quiet", "side")
+    git(source, "merge", "--quiet", "--no-edit", "--no-ff", "main~2", env=IDENTITY)
+    commit("another change", "3\n")
+    written("same-3", ["start", "the same change", "another change"])
+    check(not contained("same-1", "same-3"), "a main without the earlier one is not noticed")
+
+
 def test_written(work, component, lists):
     """The branches, and that nothing else decides what they are."""
     source, out = work / "source", work / "repository"
+    (work / "settings/git").mkdir(parents=True)
+    (work / "settings/git/ignore").write_text("CLAUDE.md\n*.lock\n")
+    (work / "settings/git/attributes").write_text("*.md ident eol=crlf\n")
     os.umask(0o077)
     status, output = run_script(source, component, work / "again", env={
         "TZ": "Asia/Tokyo", "GIT_AUTHOR_NAME": "Somebody", "GIT_COMMITTER_DATE": "1 +0000",
-        "GIT_DIR": "/nowhere"})
+        "GIT_DIR": "/nowhere", "XDG_CONFIG_HOME": str(work / "settings")})
     os.umask(0o022)
     check(status == 0, output)
     check(git(out, "for-each-ref") == git(work / "again", "for-each-ref"),
@@ -308,6 +356,10 @@ def test_refusals(work, lists):
     refused("scripts/repository/split.toml is not in the commit", component="scripts")
     status, output = run_script(source, FULL, source)
     check(status == 1 and "exists already" in output, output)
+    git(work, "clone", "--quiet", "--depth", "1", source.as_uri(), work / "shallow")
+    status, output = run_script(work / "shallow", FULL, work / "refused", full=True)
+    check(status == 1 and "has not the whole history" in output
+          and not (work / "refused").exists(), f"a shallow repository: {output}")
 
     # Each path left out of the lists. LICENSE does not have the component's name: test_full.
     def paths_of(**changes):
@@ -326,6 +378,11 @@ def test_refusals(work, lists):
     for name in ("moves", "copies", "stays"):
         found = paths_of(**{name: [*lists[name], "docs/no"]})
         check("docs/no is in split.toml, but not in the commit" in found, f"{name}: {found}")
+        for path in (FULL, f"{FULL}/main.c"):
+            for other in {"moves", "copies", "stays"} - {name}:
+                found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [FULL],
+                                    other: [path]})
+                check(f"{path} is in more than one list" in found, f"{name}, {other}: {found}")
 
 
 def make(out, *args):
@@ -372,6 +429,14 @@ def test_use(work, component, lists):
     for name in results:
         check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
               f"{name} differs from the ordinary build's")
+    # What make knows: the audit of every UBSan program, and the list of those to check.
+    status, output = make(out, "-pq", "--eval=nothing: ;", "nothing")
+    listed = re.search(r"^UBSAN_PROGRAMS :=(.*)$", output, re.M)
+    audited = set(re.findall(r"^\S*/\.audit-([^%\s]+-ubsan):", output, re.M))
+    check(listed and audited >= {name for name in sdk_test.TESTS.get(component, ((), ()))[1]
+                                 if name.endswith("-ubsan")}, f"no list of audits: {output}")
+    check(audited <= set(listed[1].split()),
+          f"UBSAN_PROGRAMS lacks {audited - set(listed[1].split())}")
 
     status, output = make(out, "release")
     check(status == 0, output)
@@ -419,6 +484,21 @@ def test_slopcc_release(work):
           "the recipe does not build the package")
 
 
+def test_slopcc_rules(work):
+    """A change of the build rules gives new programs of the release, here only asked with -q."""
+    out = work / "repository"
+    built = f"{out}/build/slop-stage2-O0/.built"
+    status, output = make(out, "-q", built)
+    check(status == 0, f"after make release stage 2 is old: {output}")
+    for name in ("Makefile", "settings.mk", "sdk/SHA256SUMS", "slopcc/vars.mk", "slopcc/rules.mk",
+                 "sloplibc/objects.mk"):
+        times = (out / name).stat()
+        os.utime(out / name)
+        status, output = make(out, "-q", built)
+        check(status == 1, f"a newer {name} does not make stage 2 again: {output}")
+        os.utime(out / name, ns=(times.st_atime_ns, times.st_mtime_ns))
+
+
 def test_slopcc_copy(work):
     """slopcc's copy of sloplibc follows the SDK, and make clean deletes it."""
     out = work / "repository"
@@ -438,7 +518,14 @@ def test_slopcc_copy(work):
           f"make clean left something: {output}")
 
     # With a sloplibc.lock that sloplibc is compiled and linked instead.
-    candidate(out, source_archive("slopcc", "sloplibc"))
+    archive = source_archive("slopcc", "sloplibc")
+    candidate(out, archive)
+    status, output = make(out, "sloplibc-copy-test")  # without -j the order is always the same
+    with tarfile.open(archive) as tar:
+        listed = {member.name for member in tar if member.isfile()}
+    found = {path.relative_to(out).as_posix() for path in (out / "sloplibc").rglob("*")
+             if path.is_file()} - {"sloplibc/.unpacked"}
+    check(status == 0 and found == listed, f"sloplibc/ is not the candidate: {output}")
     status, output = make(out, "-j2", "sloplibc-copy-test", f"{out}/build/.audit-slopas")
     check(status == 0 and "sloplibc-copy-test: PASS" not in output
           and (out / "sloplibc/library.mk").exists() and ordinary(out / "build/bin", ["slopas"]),
@@ -505,6 +592,20 @@ def test_sloplibc_alone(work):
               f"{path} is not analysed: {output}")
 
 
+def test_library_release(work):
+    """The trial of a library's release uses the sloplibc.lock too. The Rust crate of this
+    candidate differs, and so does every library compiled with it."""
+    out = work / "repository"
+    built = (out / "build/lib/libsloptls.rlib").read_bytes()
+    shutil.rmtree(out / "build")
+    candidate(out, source_archive("sloptls", "sloplibc"), lambda name, content:
+              content + b"\npub const CANDIDATE: u32 = 1;\n" * (name == "sloplibc/rust/lib.rs"))
+    status, output = make(out, "-j2", "release")
+    check(status == 0 and "release: the archive gives the same" in output, output)
+    check((out / "build/lib/libsloptls.rlib").read_bytes() != built,
+          "sloptls was not built with its sloplibc.lock")
+
+
 def test_consumer(work):
     """slopfetch's repository with a sloplibc.lock."""
     release, = (work / "repository/build/release").glob("sloplibc-*.tar.gz")
@@ -512,6 +613,15 @@ def test_consumer(work):
     out = write(work / "consumer", "slopfetch")
     give(work / "consumer")
     audit = f"{out}/build/.audit-slopfetch"
+
+    # Objects compiled with the SDK's headers must not be linked with a candidate.
+    status, output = make(out, "-j2", audit)
+    check(status == 0, output)
+    candidate(out, release)
+    status, output = make(out, "-j2", audit)
+    check(status != 0 and "was built with the sloplibc of sdk/, not of sloplibc/" in output,
+          f"a build has the SDK's headers and another library: {output}")
+    shutil.rmtree(out / "build")
 
     candidate(out, release)
     status, output = make(out, "-j2", audit)
@@ -540,6 +650,10 @@ def test_consumer(work):
           f"a sloplibc without its lock was used: {output}")
     shutil.rmtree(out / "sloplibc")
     status, output = make(out, audit)
+    check(status != 0 and "was built with the sloplibc of sloplibc/, not of sdk/" in output,
+          f"a build has the headers of a candidate and the SDK's library: {output}")
+    shutil.rmtree(out / "build")
+    status, output = make(out, audit)
     check(status == 0 and ordinary(out / "build/bin", ["slopfetch"]),
           f"without the lock slopfetch does not link the SDK's sloplibc: {output}")
     # And what test_sloplibc_alone does to the SDK is noticed by a program that uses it.
@@ -549,12 +663,16 @@ def test_consumer(work):
           f"the SDK's sloplibc was not spoiled: {output}")
 
 
-def run_recipe(work, source):
-    """slopsh runs the recipe with SPAM's directories replaced by work/recipe, where deps/ is."""
+def run_recipe(work, source, added=None):
+    """slopsh runs the recipe with SPAM's directories replaced by work/recipe, where deps/ is.
+    The source has one more file, added, if that is given."""
     recipe = work / "recipe"
     for archive in (source / "sources").iterdir():
         with tarfile.open(archive) as tar:
             tar.extractall(recipe / "src", filter="data")
+    if added:
+        parent, = (recipe / "src").glob(f"*/{Path(added).parent}")
+        (parent / Path(added).name).write_text('const char added[] = "a file added later";\n')
     script = (source / "build.sh").read_text()
     for name in ("/deps/", "/build/src/", "/build/obj"):
         script = script.replace(name, f"{recipe}/{name.removeprefix('/build/').strip('/')}"
@@ -568,7 +686,8 @@ def run_recipe(work, source):
 
 def test_recipe(work, programs, suite):
     """The recipe's programs, built with slopcc, pass the suite in the place of the ordinary
-    ones. The library is GCC's build of it."""
+    ones. The library is GCC's build of it. A source file that the recipe does not name must
+    be in the program too."""
     out, recipe = work / "repository", work / "recipe"
     tools = recipe / "deps/slopcc"
     (tools / "bin").mkdir(parents=True)
@@ -578,10 +697,14 @@ def test_recipe(work, programs, suite):
     for name in ("start.o", "libsloplibc.a"):
         (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
     (tools / "include").symlink_to(BUILD / "sdk/include")
-    run_recipe(work, out / "build/release/recipe")
+    run_recipe(work, out / "build/release/recipe", f"{work.name}/added.c")
     payload = modes(out / "build/release/tree/payload")
     check(modes(recipe / "build") == payload,
           f"the recipe installs {modes(recipe / 'build')}, the package has {payload}")
+
+    check(any(b"a file added later" in path.read_bytes()
+              for path in (recipe / "build/bin").iterdir()),
+          "the recipe does not compile every source file")
 
     # make must take these programs as they are: -o names their audits, which it then neither
     # makes again nor compares with anything.
@@ -609,13 +732,20 @@ def test_recipe(work, programs, suite):
 
 def test_full(work):
     """All of `make check`, and what must fail."""
-    out = work / "repository"
-    (work / "served" / ARCHIVE.name).write_bytes(ARCHIVE.read_bytes() + b"\n")
+    out, served = work / "repository", work / "served" / ARCHIVE.name
+    # After each of these the next make must download again without a make clean.
+    lock = (out / "sdk.lock").read_text()
+    (out / "sdk.lock").write_text(lock.rstrip("\n"))
+    served.unlink()
+    status, output = make(out, "check")
+    check(status != 0 and "curl: broken" in output and not (out / "sdk").exists(),
+          f"a broken download was used: {output}")
+    (out / "sdk.lock").write_text(lock)
+    served.write_bytes(ARCHIVE.read_bytes() + b"\n")
     status, output = make(out, "check")
     check(status != 0 and "FAILED" in output and not (out / "sdk").exists(),
           f"a changed archive was used: {output}")
-    (out / "build" / ARCHIVE.name).unlink()
-    (work / "served" / ARCHIVE.name).write_bytes(ARCHIVE.read_bytes())
+    served.write_bytes(ARCHIVE.read_bytes())
 
     status, output = make(out, "-j2", "-Otarget", "check")
     check(status == 0, output)
@@ -625,10 +755,32 @@ def test_full(work):
 
 
 def test_library(work):
-    """A changed archive of a library is refused, and so is a source older than its lock."""
+    """A changed archive of a library is refused, and so is a source that is older than its lock
+    or is not what the lock pins."""
     out = work / "repository"
     for path in LIBRARIES:
         name = path.name.split("-")[0]
+
+        def refused(what):
+            status, output = make(out, f"{name}/vars.mk")
+            check(status != 0 and f"{name}/ is not what {name}.lock pins" in output,
+                  f"{name} was used with {what}: {output}")
+
+        source, lock = out / name / "library.mk", out / f"{name}.lock"
+        text, pinned, times = source.read_text(), lock.read_text(), lock.stat()
+        source.write_text(text + "# an edit\n")
+        refused("an edited file")
+        source.write_text(text)
+        (out / name / "new.rs").touch()
+        refused("a new file")
+        (out / name / "new.rs").unlink()
+        lock.write_text(pinned.replace(digest(path), "0" * 64))
+        os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
+        refused("a changed lock that has its old time")
+        lock.write_text(pinned)
+        os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
+        status, output = make(out, f"{name}/vars.mk")
+        check(status == 0, output)
         os.utime(out / f"{name}.lock")
         status, output = make(out, f"{name}/vars.mk")
         check(status != 0 and "delete it and run make again" in output,
@@ -729,6 +881,26 @@ def test_clean(work):
 
 def test_missed(work):
     out = work / "repository"
+    # A program for tests that settings.mk does not name.
+    forgotten = out / "build/bin/forgotten-ubsan"
+    forgotten.touch()
+    status, output = make(out, "check")
+    check(status != 0 and "forgotten-ubsan is not in UBSAN_PROGRAMS" in output,
+          f"a UBSan program without a check: {output}")
+    forgotten.unlink()
+    # The parts of the SDK that no released program may use.
+    for name, line, part in (
+            ("slopfetch/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n", "sdk/test/"),
+            ("slopfetch/main.c", '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n',
+             "sdk/source/")):
+        text = (out / name).read_text()
+        (out / name).write_text(text + line)
+        for target in ("check", "release"):
+            (out / "build/bin/slopfetch").unlink(missing_ok=True)
+            status, output = make(out, target)
+            check(status != 0 and "slopfetch uses a part of the SDK" in output and part in output,
+                  f"make {target} accepts a program with {part}: {output}")
+        (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")
     check(status != 0 and "but this is version" in output, f"a wrong version: {output}")
     for name, target in (("LICENSE", "release"), ("scripts/tests/slopfetch-test.py", "check"),
@@ -773,6 +945,7 @@ def main():
     test_written(work, component, lists)
     if component == FULL:
         test_history(work)
+        test_same_change(work)
         test_refusals(work, lists)
     serve(work)
     if component == FULL:
@@ -782,7 +955,10 @@ def main():
     if component == "spam":
         test_candidate(work, lists["suites"][0])
     if component == "slopcc":
+        test_slopcc_rules(work)
         test_slopcc_copy(work)
+    if component == "sloptls":
+        test_library_release(work)
     if component == "sloplibc":
         test_sloplibc_alone(work)
         test_consumer(work)

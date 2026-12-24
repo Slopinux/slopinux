@@ -8,7 +8,7 @@ RELEASE_VERSION := 0.1.0
 RELEASE_LIBRARY := start.o libsloplibc.a libsloplibc-ubsan.a libsloplibc.rlib
 RELEASE_SOURCES := LICENSE sloplibc/vars.mk sloplibc/library.mk sloplibc/objects.mk \
                    $(shell find sloplibc/arch sloplibc/include sloplibc/src sloplibc/rust -type f)
-UBSAN_PROGRAMS  := libc-test-ubsan malloc-debug-ubsan
+UBSAN_PROGRAMS  := libc-test-ubsan malloc-debug-ubsan malloc-test-ubsan
 
 # `make` builds the whole library, not only what the audited programs link.
 ALL_TARGETS += $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
