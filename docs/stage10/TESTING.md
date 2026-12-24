@@ -21,7 +21,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 - `make run-test-locked-media` publishes the base packages with keys made for the run and
   uses the owners' targets `make image-locks` and `make locked-images` (D-250). The disk, the
   installer and Live must be byte for byte those of `make iso live-iso`, which the other two
-  suites boot, and the reports must be what these images hold (D-251). It boots the disk built from its lock to the first question of the setup. What
+  suites boot, and the reports must be what these images hold (D-251). When one of the three is
+  refused, the images and locks of before must all stay. It boots the disk built from its lock
+  to the first question of the setup. What
   must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
   as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite 20 s. The console
   is in `build/logs/locked-disk.log`.
@@ -53,7 +55,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   missing program must leave the old tree alone (D-247). It also checks that the
   Stage 6 image has every unit of `config/slop/services-stage6` and refuses
   output outside `build/`.
-  It also replays Live mount tables and tests detection of a USB tail write.
+  It also replays Live mount tables and tests detection of a USB tail write. With a fake
+  QEMU that hangs at power-off it checks that `run-test-stage10` keeps the last output.
   `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots
   OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels

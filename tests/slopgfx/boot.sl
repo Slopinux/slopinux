@@ -45,7 +45,7 @@ printf 'P6\n1 1\n255\nabc' >pixel.ppm
 refused 1 "$none" slopgfx image pixel.ppm --fit
 refused 1 "slopgfx: viewer requires free active tty1" slopgfx view pixel.ppm
 printf 'P6\n1 1\n255\nab' >short.ppm
-refused 1 "slopgfx: " slopgfx image short.ppm
+refused 1 "slopgfx: truncated PPM pixel data" slopgfx image short.ppm
 
 # These first take the console over and start a process that looks for the devices.
 desktop="slopgfx: desktop requires free active tty1"
