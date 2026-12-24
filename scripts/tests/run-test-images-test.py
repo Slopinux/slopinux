@@ -307,20 +307,33 @@ def suite_swap_problems(settings):
 
 def stage6_problems(prereqs, recipes):
     """The rules of the Stage 6 root images that miss a configuration file of the image."""
-    with tempfile.TemporaryDirectory() as directory:
+    # In the checkout, as they are with a TMPDIR there: they must not count as configuration.
+    (ROOT / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         programs = Path(directory)
         for name in (stage10.STAGE6.init, *stage10.STAGE6.programs.split()):
             (programs / name).touch()
         placed = stage10.prepare_tree(stage10.STAGE6, programs / "root", programs)
     needed = {str(file.source.relative_to(ROOT)) for file in placed
-              if ROOT in file.source.parents}
+              if ROOT / "config/slop" in file.source.parents}
     rules = [target for target, recipe in recipes.items()
              if "scripts/stage10.py stage6 " in "\n".join(recipe)]
-    problems = [f"{target} is not rebuilt when {name} changes"
-                for target in rules for name in sorted(needed - set(prereqs.get(target, [])))]
+
+    def stale(have):
+        return [f"{target} is not rebuilt when {name} changes"
+                for target in rules for name in sorted(needed - set(have.get(target, [])))]
+
+    problems = stale(prereqs)
     if len(rules) != 4 or not needed:
         problems.append(f"{len(rules)} rules build a Stage 6 root image from {len(needed)} "
                         "configuration files; expected 4 rules")
+    # A rule that loses one of its files is noticed.
+    lost = "config/slop/sloplog.conf"
+    without = {target: [name for name in prereqs.get(target, []) if name != lost]
+               for target in rules}
+    if not problems and stale(without) != [f"{target} is not rebuilt when {lost} changes"
+                                           for target in rules]:
+        problems.append(f"rules without {lost} were not noticed: {stale(without)}")
     return problems
 
 

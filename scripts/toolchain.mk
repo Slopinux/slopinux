@@ -28,6 +28,11 @@ $(error the path of the checkout, $(CURDIR), has white space or one of $(UNSAFE_
     move it to a path without them)
 endif
 
+# make expands a dollar sign when it reads BUILD: build/a$1 becomes build/a, which path_check
+# accepts. So look for one in the text as it was given, before the default, which has one itself.
+ifneq ($(findstring $$,$(value BUILD)),)
+$(error BUILD, $(value BUILD), has a dollar sign: use a path without it)
+endif
 # The build tree must stay inside the repository's build/ directory. This rejects an
 # empty BUILD (which would turn paths like $(BUILD)/bin into /bin) and anything outside.
 BUILD   ?= $(CURDIR)/build
