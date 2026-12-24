@@ -352,13 +352,14 @@ one and mark the old one `Superseded by D-NNN`.
   1. The profile of an image is what D-247 made: `STAGE6`, `DISK` and `LIVE` in
      `scripts/stage10.py`. Its packages follow from its programs and `packages/base.toml`, so
      there is no second list. `scripts/locked_image.py` adds only the tools of each image.
-  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
-     `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
-     of its root metadata, the kernel, each kernel module and their load order, the loader,
-     each file of `config/slop` that is in the image, the scripts that write it, which decide
-     modes, links and accounts, and the versions of the tools that write
-     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
-     loader, a module and a file have no version of their own; their SHA-256 is enough.
+  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input: `KIND NAME
+     VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256 of its root
+     metadata, the kernel, each kernel module and their load order, the loader, each file of
+     `config/slop` that is in the image, the scripts that write it, which decide modes, links and
+     accounts, the ELF audit, whose results are in the report about it, and the versions of the
+     tools that write it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`,
+     Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
+     enough.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
