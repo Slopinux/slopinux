@@ -3,8 +3,8 @@
 
 The report must be exactly what debugfs finds in the image. A copy of the image in which
 files are changed, added and removed must differ from the report in exactly these paths, so
-that the comparison is known to notice them. A program that fails the ELF audit must stop
-the build and leave the previous image and report alone. The reports of the other images are
+that the comparison is known to notice them. A program that fails the ELF audit, or is no
+ELF file, must stop the build and leave the previous image and report alone. The reports of the other images are
 compared by locked-image-test.py.
 
 Environment: BUILD, IMAGE.
@@ -78,6 +78,15 @@ def main():
     for code in ("bin/slopsh does not pass the ELF audit", "E_INTERP", "E_DYNAMIC_SECTION",
                  "E_UNDEFINED", "E_FOREIGN_STRING"):
         check(code in error, f"the error does not say {code}:\n{error}")
+    # So does what is no ELF file at all, wherever a program should be.
+    shutil.copy(BUILD / "bin/slopsh", binaries)
+    for name, place, content in (("slopsh", "bin/slopsh", b"#!/bin/sh\n"),
+                                 ("slopinit", "init", b""),
+                                 ("login", "bin/login", (BUILD / "bin/login").read_bytes()[1:])):
+        (binaries / name).write_bytes(content)
+        error = build(binaries, fails=True)
+        check(f"/{place} does not pass the ELF audit" in error, f"{name}: {error}")
+        shutil.copy(BUILD / "bin" / name, binaries)
     check(before == [path.stat() for path in (scratch / IMAGE.name, report)],
           "the previous image or report changed")
     print(f"image-report-test: PASS ({len(rows)} entries)")
