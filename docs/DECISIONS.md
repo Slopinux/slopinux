@@ -274,7 +274,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-253 | slopcc's own suites move with it; the slopcc build of the components stays | project (this file) |
 | D-254 | A library is released as source, and its user pins the archive (amends D-242, D-249) | project (this file) |
 | D-255 | slopcc's repository: two packages in a release, and a pinned checkout for the system's sources | project (this file) |
-| D-256 | The owners' answers to the open questions of the split | project (this file) |
+| D-256 | The owners' answers to the open questions of the split (amends D-243, D-250) | project (this file) |
 | D-257 | The images get Linux 7.4 from kernel.org (completes D-256) | project (this file) |
 | D-258 | One repository and one package for every program and library (amends D-254, D-256) | project (this file) |
 | D-259 | The released packages are checked for the libraries they contain (amends D-252) | project (this file) |
@@ -414,9 +414,9 @@ one and mark the old one `Superseded by D-NNN`.
   ships the faulty code.
 - **Choice:** every package that contains the library is released again with a higher version, in
   a fixed order: the fix and the SDK, the packages of this repository, `slopcc`, the other
-  components, then the locks and images. The faulty versions are withdrawn. "After a fix in a
+  components, then the locks and images. Then the faulty versions are withdrawn. "After a fix in a
   shared library" in DECENTRALIZATION.md has the steps and the table of who uses which library.
-  One loop over the `sdk.lock` files shows a component that was forgotten.
+  One loop over the lock files shows a component that was forgotten.
 - **Alternatives:** shared libraries would need one fix only, but the audit allows no
   interpreter and no `DT_NEEDED`, and that rule is not up for discussion here. Releasing only
   the programs that call the faulty function saves work, but needs a call graph of each release,
@@ -424,8 +424,11 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:**
   - The steps are written down, not automated, and were not tried: no SDK and no base package is
     published yet.
-  - An installed system uses new packages for logins only. Its services and `/init` change with
-    a new image (D-243).
+  - The programs of an installed image are not installed packages. `spam upgrade` does not change
+    them and `spam check` does not warn about them. They change with a new image, or for logins
+    with `spam install NAME` (D-243).
+  - A faulty `slopcc` cannot be withdrawn yet, because `admin.py` in `spam-tools` has no
+    `--ignore-dependents` and recipes need `slopcc`.
   - Programs that users compiled themselves are not found by any of this.
 
 ## D-251 — Every image has a report of what is in it
@@ -449,8 +452,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
-     no image is built. The same four are run for development images, so `4/7` always means
-     the same.
+     no image is built. They run on every file that is placed as a program, whatever it
+     contains, and also for development images, so `4/7` always means the same.
   5. The full audit is unchanged and still needs the map. `make` runs it on every program
      before an image or a package is made from it.
   6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
@@ -482,13 +485,14 @@ one and mark the old one `Superseded by D-NNN`.
   2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
      `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
      of its root metadata, the kernel, each kernel module and their load order, the loader,
-     and the versions of the tools that write the image: `mke2fs` and its configuration file,
-     `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A loader and a module have no version
-     of their own; their SHA-256 is enough.
+     each file of `config/slop` that is in the image, and the versions of the tools that write
+     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
+     loader, a module and a file have no version of their own; their SHA-256 is enough.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
-     additional is listed and stops the build. The previous image stays.
+     additional is listed and stops the build. The previous image stays. The files of
+     `config/slop` are not copied, so they are compared again after the build.
   4. It works in a directory of its own that has no `bin`, so it cannot fall back to
      `build/bin`.
   5. A newer version in the repository does not stop the build and changes nothing: the
@@ -497,7 +501,8 @@ one and mark the old one `Superseded by D-NNN`.
   6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
      lock that is not exactly as this command writes it is refused.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
-     installer and Live together. The installer builds its disk again from its own lock.
+     installer and Live together. Each replaces all three files or none. The installer builds
+     its disk again from its own lock.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
 - **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
@@ -512,7 +517,9 @@ one and mark the old one `Superseded by D-NNN`.
   - Tools are compared by version, not by content, and only those that write the image. Other
     settings of the host, for example `/etc/mtools.conf`, are not compared. So the lock and the
     images belong on the same system, best with the package snapshot of CI.
-  - The configuration in the images comes from the checked out commit, not from a package.
+  - The configuration comes from the checkout, not from a package, and must be as locked. Text
+    written by `scripts/stage10.py` itself (root's account, the additions to a unit,
+    `slopboot.conf`) is not in the lock.
   - The `spam` that installs the packages is the one built from this tree.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
@@ -558,6 +565,9 @@ one and mark the old one `Superseded by D-NNN`.
     its Clippy targets through its `rules.mk`, but nobody has tried a whole one yet.
   - `slopbox`'s commands need links in the images, so a new command is a change in both
     repositories.
+  - A package has no UBSan build. When a component has moved, `run-test-slopinit-ubsan`,
+    `run-test-login-ubsan` and `run-test-stage6-system-ubsan` boot its ordinary program. Its
+    UBSan build is then tested only by the suites of its own repository, not in a whole image.
 
 ## D-248 — The SDK also has what components' tests link and sloplibc's source
 
@@ -609,7 +619,7 @@ one and mark the old one `Superseded by D-NNN`.
      system tree of its own: it carries the finished disk image.
   2. What differs is data: `STAGE6`, `DISK` and `LIVE` name `/init`, the programs, units,
      accounts, extra files and modes. Slopbox links, directories and common modes are
-     listed once.
+     listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
      report. Links, directories and FIFOs are not in that list.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
@@ -795,6 +805,9 @@ one and mark the old one `Superseded by D-NNN`.
     scope only root can do that; in the user scope it affects that user alone.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
+  - `release.py prepare` checks the files of the package, not what its recipe installs. Here
+    `run-test-slopcc-package` compares the two for the recipes it builds.
+  - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
     in the profile.
@@ -822,8 +835,10 @@ one and mark the old one `Superseded by D-NNN`.
      `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
      on `main` built and tested, and fails if there is no such run or N is not the archive's
      version.
-  5. `make component-ci-test` compares the image and the snapshot of the two workflows and
-     fails if `component.yml` gets more permissions or a secret.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows. It
+     fails if `component.yml` gets more permissions or a secret, and if `sdk-release.yml` could
+     publish anything but the archive that a successful run of `ci.yml` on `main` kept for the
+     tagged commit.
 - **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
   each component's CI takes longer than the component itself, needs Rust, and tests an
   SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
@@ -3172,9 +3187,9 @@ one and mark the old one `Superseded by D-NNN`.
   failure-injection images remain under ignored `build/`; full check results are
   recorded in STATUS.md. No dependency was added.
 
-## D-256 — The owners' answers to the open questions of the split
+## D-256 — The owners' answers to the open questions of the split (amends D-243, D-250)
 
-- **Date:** 2026-12-23 · **Status:** decided by the owners. The details of the kernel are open.
+- **Date:** 2026-12-23 · **Status:** decided by the owners.
 - **Problem:** D-243 to D-255 left some questions to the owners.
 - **Choice:**
   1. **A package that hides a system command** (D-243): SPAM will warn when it installs one, also
@@ -3190,8 +3205,8 @@ one and mark the old one `Superseded by D-NNN`.
      package. The SDK may include matching, pinned source and build artifacts for those who need
      them, as the compiler does for its self-build (D-248).
   6. **The kernel:** the images shall not depend on Arch's kernel. The owners want either a kernel
-     that the user brings or one from kernel.org. Which of the two, or both, is to be decided
-     before the first released image. Until then D-010 applies.
+     that the user brings or one from kernel.org. D-257 has the choice. Until the images have
+     that kernel D-010 applies.
 - **Limits:** a build already takes any kernel with `KERNEL=FILE`, if the modules of its release
   are installed. An installed system has no command to change its kernel.
 
@@ -3208,6 +3223,8 @@ one and mark the old one `Superseded by D-NNN`.
   the trial. Two machines built the same file. It has not run on real hardware.
 - **Consequences:** 7.4 is not a longterm release. kernel.org normally ends the fixes for such a
   version a few weeks after the next one, so the images then have to move to a newer version.
+- **Open:** the owners still have to decide who watches for the fixes of 7.4 (7.4.1 and later).
+  `Slopinux/kernel` pins exactly 7.4, and nothing there looks for a newer version.
 - **Until the change:** an owner publishes a release of `Slopinux/kernel`, and the builds here
   take that one by default. D-010 applies until then.
 
