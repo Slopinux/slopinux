@@ -24,7 +24,8 @@ package if
 
   - no record has the archive in the lock
   - it has a repository of its own, and COMMIT is not what the tag vVERSION there names, or a
-    NAME.lock at COMMIT does not name the wanted release of the library
+    NAME.lock at COMMIT does not name the wanted release of the library or, like that of sloptls
+    for spam, is missing
   - it was made in slopinux itself, and packages/base.toml at COMMIT does not have this version
     of it, or for spam sloptls/ is not that of the wanted release, or of the main branch as
     long as there is no release
@@ -63,6 +64,8 @@ BOOTSTRAP = "slopcc-bootstrap"
 # The SDK is made from these, so they are older than the SDK that has them.
 IN_SDK = ("sloplibc", "slopcrypto")
 TOOLCHAIN = "scripts/toolchain.mk"
+# The library locks that a package made in its own repository must have, besides sdk.lock.
+LIBRARIES_OF = {"spam": ("sloptls",)}
 # These do not link slopcrypto. Any other package is compared, also one that is new.
 WITHOUT_SLOPCRYPTO = {"slopbox", "slopcc", BOOTSTRAP, "slopfetch", "slopgfx", "slophello",
                       "slopinit", "sloplog", "slopnet", "slopsh", "stage10"}
@@ -279,7 +282,8 @@ def problems(name, version, record, wanted, sources):
         newest = sources.newest(name)
         return [] if newest == version else [f"{newest} is released, but has no record"]
     pins = sources.pins(commit)
-    return ([] if "sdk" in pins else ["its commit has no sdk.lock"]) + \
+    missing = [library for library in ("sdk", *LIBRARIES_OF.get(name, ())) if library not in pins]
+    return [f"its commit has no {library}.lock" for library in missing] + \
         wanted.problems(name, version, pins)
 
 
