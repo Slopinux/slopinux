@@ -315,6 +315,9 @@ def test_refusals(work, lists):
                 found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [FULL],
                                     other: [path]})
                 check(f"{path} is in more than one list" in found, f"{name}, {other}: {found}")
+        for path in (f"{FULL}/", f"./{FULL}", f"docs/../{FULL}", "."):
+            found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [path]})
+            check(f"{path} is in split.toml: write it" in found, f"{name}: {found}")
 
 
 def make(out, *args):

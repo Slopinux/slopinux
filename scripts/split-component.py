@@ -9,8 +9,9 @@ OUT is a new directory. It becomes a Git repository with two branches:
 
   main                 the commits up to --commit (default HEAD) that `git log -- PATHS` lists
                        for the component's paths, with only those paths, and with their own
-                       author, dates and message. Those are the commits that changed one of
-                       them, but of the same change on two merged branches only one
+                       author, dates and message. Git leaves out commits of a merged branch if
+                       the merge has the other side's version of these paths: of the same change
+                       on two branches one is listed, and a change that a merge dropped is not
   build/slopinux-sdk   one commit on top. The files in COMPONENT/repository/ move to the top,
                        those that every component's repository has come from
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
@@ -24,7 +25,8 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
   stays    what has the component's name in its path, but does not go along
 
 The paths stay the same there. Every file with the component's name in its path must be in one
-of the lists, and no listed path may be, or be below, one of another list. split-test.py uses the other keys.
+of the lists, and no listed path may be, or be below, one of another list. So each is written in
+one way only: no `./`, `..` or slash at the end. split-test.py uses the other keys.
 
 The same arguments and commits give the same two commit IDs. A later --commit usually only adds
 commits to main. But if a merge since then brought a change that was here already, main can have
@@ -94,6 +96,8 @@ def paths_of(source, commit, component, lists):
     has too, and a file named after the component that no list has."""
     paths = sorted(lists["moves"] + lists["copies"])
     for path in [*paths, *lists["stays"]]:
+        if path != os.path.normpath(path) or path == ".":
+            refuse(f"{path} is in split.toml: write it without ./, .. or a slash at the end")
         if not files(source, commit, path):
             refuse(f"{path} is in split.toml, but not in the commit")
     listed = [(name, path) for name in ("moves", "copies", "stays") for path in lists[name]]
