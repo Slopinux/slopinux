@@ -30,6 +30,13 @@ QEMU_SUITES    :=
 UBSAN_PROGRAMS :=
 LIBRARIES      := $(filter-out sdk,$(basename $(wildcard *.lock)))
 include sdk/sdk.mk
+# A release takes its files from build/. With another BUILD the audit would read one program and the
+# package would get another, maybe an older one.
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
+$(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
+endif
+endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk) $(COMPONENT)/rules.mk
 include settings.mk
