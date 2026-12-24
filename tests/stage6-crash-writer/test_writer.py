@@ -7,12 +7,15 @@ nothing that was written.
 
 usage: test_writer.py PROGRAM DIRECTORY, which is replaced
 """
+import contextlib
 import fcntl
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 RECORD, BATCH = 64, 16
@@ -35,6 +38,49 @@ def run(*arguments):
     return result.returncode, result.stdout, result.stderr
 
 
+@contextlib.contextmanager
+def started(*command, limit=30):
+    """The running program and its output, a pipe that holds only 4 KiB. It is killed at the end,
+    after `limit` seconds, which ends every wait for its output, and when this test is stopped."""
+    reading, writing = os.pipe()
+    with os.fdopen(reading) as output:
+        try:
+            # Before it starts: with more than that in the pipe already the kernel refuses it.
+            fcntl.fcntl(writing, fcntl.F_SETPIPE_SZ, 4096)
+            process = subprocess.Popen(command, stdout=writing)
+        finally:
+            os.close(writing)
+        timer = threading.Timer(limit, process.kill)
+        try:
+            timer.start()
+            yield process, output
+        finally:
+            timer.cancel()
+            process.kill()
+            process.wait()
+
+
+def test_started():
+    """With a program that says how much its output holds, and then nothing for a minute."""
+    command = (sys.executable, "-c", "import fcntl, time\n"
+               "print(fcntl.fcntl(1, fcntl.F_GETPIPE_SZ), flush=True)\ntime.sleep(60)")
+    begin = time.monotonic()
+    with started(*command, limit=1) as (process, output):
+        lines = [output.readline() for _ in range(3)]
+    check(lines == ["4096\n", "", ""] and process.returncode == -signal.SIGKILL
+          and time.monotonic() - begin < 30, f"a silent program: {lines}, {process.returncode}")
+    try:  # SIGTERM while this test waits for a line
+        with started(*command) as (process, output):
+            output.readline()
+            threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM)).start()
+            output.readline()
+        stopped = None
+    except SystemExit as error:
+        stopped = error.code
+    check(stopped == 128 + signal.SIGTERM and process.returncode == -signal.SIGKILL
+          and time.monotonic() - begin < 30, f"SIGTERM: {stopped}, {process.returncode}")
+
+
 def record(tag, index):
     """TAG INDEX SUM and dots; SUM is FNV-1a of the tag and the index as 8 bytes."""
     total = 2166136261
@@ -48,13 +94,15 @@ def log(tag, count):
 
 
 def main():
+    # An exit runs what `started` does at the end; the default action would leave the program there.
+    signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
+    test_started()
     data = TOP / "data"
     for tag, batches in (("boot-1", 3), ("sixteen-letters0", 1)):
         path, state = data / f"{tag}.log", data / f"{tag}.state"
-        with subprocess.Popen([PROGRAM, "write", data, tag], stdout=subprocess.PIPE,
-                              text=True) as process:
-            fcntl.fcntl(process.stdout, fcntl.F_SETPIPE_SZ, 4096)
-            lines = [process.stdout.readline() for _ in range(batches + 1)]
+        with started(PROGRAM, "write", data, tag) as (process, output):
+            lines = [output.readline() for _ in range(batches + 1)]
+            check(process.poll() is None, f"{tag}: it ended, or was too slow, after {lines}")
             # What it calls durable must be there at once.
             held, claimed = path.read_bytes(), int(state.read_text())
             # Nobody reads its output now, so it soon stops in the middle of a line. The state may
@@ -64,8 +112,6 @@ def main():
                 time.sleep(0.3)
             check(int(state.read_text()) * RECORD <= path.stat().st_size,
                   f"{tag}: the state is ahead of {size} bytes")
-            process.kill()
-            process.stdout.read()
         check(lines == [f"crash-writer: {tag} started\n",
                         *(f"crash-writer: {tag} durable {BATCH * (n + 1)}\n"
                           for n in range(batches))], f"{tag}: it says {lines}")
