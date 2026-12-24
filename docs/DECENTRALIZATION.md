@@ -392,7 +392,9 @@ build on its own.
    index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay until
    [their condition](#copies-that-exist-only-for-the-move) is met. It also changes what else names
    the component: `COMPONENTS` in the `Makefile`, its entry in `packages/base.toml`, links to its
-   documents, and what the tables say.
+   documents, and what the tables say. Before the first of these pull requests `locked_image.py`
+   and `stage10.py` need another list of the images' packages and programs: today they read it from
+   `packages/base.toml`.
 
 | | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` |
 |---|---|---|---|---|---|---|---|
