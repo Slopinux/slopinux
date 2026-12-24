@@ -300,8 +300,8 @@ the file of the component it tests.
   normal one (D-250). A newer package must change nothing until the lock is written again,
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
-  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` (in a copy of the
-  checkout, before and during the build), a package that brings an additional one, and
+  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` or script that writes
+  the image (in a copy of the checkout, before and during the build), a package that brings an additional one, and
   a lock changed by hand must each stop the build, with a message that names this input and
   no other, and leave the previous image alone. The disk, the installer and Live are only
   refused here, with stand-ins for the kernel, loader, modules and media tools;
