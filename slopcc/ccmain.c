@@ -55,12 +55,19 @@ struct input {
     int in_memory;         /* the object is a file in memory */
 };
 
+/* A directory whose C library cc did not use: `part` of it fails the test `why`. */
+struct refused {
+    const char *dir, *part, *why;
+};
+
 struct cc {
     struct tool t;
     const char *tools;     /* cc's own directory, without a final '/' */
     const char *root;      /* the directory above it, the same way */
     const char *libc;      /* the directory with the C library's include/ and lib/ */
     int no_libc;           /* none was found, and libc is root */
+    struct refused refused[2];     /* at most the two places outside root */
+    size_t nrefused;
     char **options;        /* the options for slopcc, in order */
     size_t noptions;
     char **argv;           /* the command being put together */
@@ -137,15 +144,37 @@ static int has_libc(struct cc *c, const char *dir)
            (stat(start, &st) == 0 || stat(library, &st) == 0);
 }
 
-/* 1 if DIR has the C library and belongs to root or to the owner of cc itself, and only
- * they can write there: nobody else may choose what is linked into the program. */
+/* 1 if DIR has the C library, and DIR, DIR/lib and DIR/include belong to root or to the owner
+ * of cc itself and only they can write there: nobody else may replace a file that goes into
+ * the program. What is below these three is not checked. */
 static int use_libc(struct cc *c, const char *dir)
 {
+    static const char *const parts[] = { "", "/lib", "/include" };
+    static const char *const names[] = { "the directory", "its lib/", "its include/" };
     struct stat own, st;
+    size_t i;
 
-    if (!has_libc(c, dir) || stat("/proc/self/exe", &own) < 0 || stat(dir, &st) < 0 ||
-        (st.st_uid != 0 && st.st_uid != own.st_uid) || (st.st_mode & 022) != 0)
+    if (!has_libc(c, dir) || stat("/proc/self/exe", &own) < 0)
         return 0;
+    for (i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        const char *path = join(c, dir, parts[i]), *why = NULL;
+
+        if (path == NULL)
+            return 0;
+        if (stat(path, &st) < 0) {
+            if (errno == ENOENT)       /* the tools report what they miss there */
+                continue;
+            why = "cannot be checked";
+        } else if (st.st_uid != 0 && st.st_uid != own.st_uid) {
+            why = "belongs to neither root nor the owner of cc";
+        } else if ((st.st_mode & 022) != 0) {
+            why = "can be written to by its group or by others";
+        }
+        if (why != NULL) {
+            c->refused[c->nrefused++] = (struct refused){ dir, names[i], why };
+            return 0;
+        }
+    }
     c->libc = dir;
     return 1;
 }
@@ -408,10 +437,17 @@ static int name_objects(struct cc *c, struct input *inputs, size_t n, const char
     return 1;
 }
 
-/* After a tool failed with `status`: a missing C library may be why. */
+/* After a tool failed with `status`: a missing C library may be why, or one not used. */
 static int failed(const struct cc *c, int status)
 {
-    if (c->no_libc) {
+    size_t i;
+
+    for (i = 0; c->no_libc && i < c->nrefused; i++) {
+        (void)fputs("cc: note: did not use the C library in ", stderr);
+        tool_put_escaped(stderr, c->refused[i].dir);
+        (void)fprintf(stderr, ": %s %s\n", c->refused[i].part, c->refused[i].why);
+    }
+    if (c->no_libc && c->nrefused == 0) {
         (void)fputs("cc: note: found no C library in ", stderr);
         tool_put_escaped(stderr, c->root);
         (void)fputs(", in the profile cc was started from or in the package sloplibc beside "

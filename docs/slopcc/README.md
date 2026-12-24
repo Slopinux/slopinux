@@ -7304,9 +7304,11 @@ slopld -static -o OUTPUT OBJECT... ROOT/lib/start.o ROOT/lib/libsloplibc.a
 - **Without a C library in ROOT** (neither `lib/start.o` nor `lib/libsloplibc.a`) `cc` takes it
   from the first of two other places that has it: the SPAM profile, found as the directory above
   that of the last link `cc` was started through, and the package `sloplibc` beside its own, as in
-  `/deps` of a build. The directory must belong to root or to `cc`'s owner, and nobody else may
-  write to it. This is for a later `slopcc` package that depends on `sloplibc` (D-261); the present
-  one has the library itself.
+  `/deps` of a build. The directory, its `lib/` and its `include/` must belong to root or to
+  `cc`'s owner, and nobody else may write to them; `cc` does not check what is below. If it finds
+  no library that it may use, a failed run ends with a note: no C library was found, or which
+  directory was not used and why. This is for a later `slopcc` package that depends on
+  `sloplibc` (D-261); the present one has the library itself.
 - **Order:** the caller's `-I` directories are searched before the library's; the linker
   gets the files in the order of the command line, sloplibc last.
 - **Intermediate files** are files in memory, as in `slopcc -c` (§15): nothing is left
