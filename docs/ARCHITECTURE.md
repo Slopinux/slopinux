@@ -370,7 +370,8 @@ images or base binaries and has a separate package audit
    repository and is reviewed as source, because a script can inject bytes with
    `BYTE`/`FILL`.
 2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
-   is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
+   is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision). Every segment and
+   the section headers end within the file, so a program that was cut off is refused.
 3. **Dynamic and relocation sections:** none present — no `.interp`, `.dynamic`, `.dynsym`,
    `.dynstr`, `.gnu.hash`/`.hash`, and no relocation section (any `.rel.*`, `.rela.*`,
    `.relr.*`); therefore no `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`. A relocation section in a
