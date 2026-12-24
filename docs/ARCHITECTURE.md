@@ -898,7 +898,8 @@ network drivers are requested (D-100).
   fixture.
 - Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 adds slophello, the
   initramfs and the QEMU runners. `BUILD=` may point at `build/` or a subdirectory of it
-  (used by the reproducibility test); anything else is rejected.
+  (used by the reproducibility test); anything else is rejected. So is a `BUILD=` or a checkout
+  whose path has white space or a character that the shell or make reads as something else.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
   mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0 unless `--owner` sets an entry's
