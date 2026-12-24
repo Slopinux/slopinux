@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The Stage 6 root image built from installed packages (D-237).
 
-Packs the programs of the image into six packages, publishes them to a repository made
-here with keys made here, installs them, builds the image from the installed profile and
-requires it to be byte for byte the normal image (IMAGE). Then every missing package,
-every installed program with a changed byte, a changed stored archive and a changed
-archive in the repository must each stop the build, name the problem and leave the
-previous image alone, although build/bin has every program. A valid package with another
-program must end up in the image, which shows that the profile is what the build reads.
+Packs all packages of packages/base.toml (D-245), publishes them to a repository made here
+with keys made here, installs them, builds the image from the installed profile and
+requires it to be byte for byte the normal image (IMAGE). Then, for the packages with
+programs of the image, every missing package and every installed program with a changed
+byte, and also a changed stored archive and a changed archive in the repository, must each
+stop the build, name the problem and leave the previous image alone, although build/bin has
+every program. A valid package with another program must end up in the image, which shows
+that the profile is what the build reads.
 
 Everything is below BUILD/test/stage6-packages.
 """
@@ -16,11 +17,18 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 
-from package_repository import PACKAGES, PACKER, Repository, place, run, write_package
+from package_repository import PACKER, Repository, run
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import base_packages
+
+PACKAGES = {name: package["programs"] for name, package in base_packages.PACKAGES.items()}
+IN_IMAGE = (  # the packages with programs of the Stage 6 image
+    "slopinit", "sloplog", "slopbox", "slopsh", "slopuser", "stage6-tests")
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img")).resolve()
 CONFIG = os.environ.get("CONFIG", "config/slop/services-stage6")
@@ -81,9 +89,9 @@ def test():
         return state
 
     trees = []
-    for name, programs in PACKAGES.items():
+    for name in PACKAGES:
         trees.append(scratch / "trees" / name)
-        write_package(trees[-1], name, "1.0.0", {p: BIN / p for p in programs})
+        base_packages.write(trees[-1], name, BIN, "1.0.0")
     repository.publish(*trees)
     state = client("state")
     for name in PACKAGES:
@@ -95,14 +103,16 @@ def test():
     check(digest(image) == normal, f"the image from packages differs from {IMAGE}")
 
     active = state / "profiles/default/current/tree"
-    for name, names in PACKAGES.items():
+    for name in IN_IMAGE:
+        places = PACKAGES[name]
         spam("remove", name, "--root", state)
-        check(all((BIN / p).is_file() for p in names), f"{BIN} lacks a program of {name}")
-        refused(state, f"missing binary: {active / place(names[0])}")
+        check(all((BIN / Path(p).name).is_file() for p in places),
+              f"{BIN} lacks a program of {name}")
+        refused(state, f"missing binary: {active / places[0]}")
         spam("install", name, "--root", state)
-    for name, names in PACKAGES.items():
-        for program in names:
-            stored = (active / place(program)).resolve()
+    for name in IN_IMAGE:
+        for place in PACKAGES[name]:
+            stored = (active / place).resolve()
             restore = flip(stored)
             refused(state, str(stored), "are not intact")
             restore()
@@ -117,15 +127,14 @@ def test():
     published = repository.path / "packages" / f"{digest(archive)}.slpkg"
     restore = flip(published)
     other = client("state-changed")
-    for name in PACKAGES:
+    for name in IN_IMAGE:
         spam("install", name, "--root", other, fails=name == "slopsh")
     refused(other, f"missing binary: {other}/profiles/default/current/tree/bin/slopsh")
     restore()
 
     # Another program in a valid package reaches the image.
-    write_package(scratch / "changed", "stage6-tests", "2.0.0", {
-        "stage6-journal-record": BIN / "stage6-journal-record",
-        "stage6-crash-writer": BIN / "slophello"})
+    base_packages.write(scratch / "changed", "stage6-tests", BIN, "2.0.0")
+    shutil.copy(BIN / "slophello", scratch / "changed/payload/bin/stage6-crash-writer")
     repository.publish(scratch / "changed")
     spam("repo", "update", "--root", state)
     spam("install", "stage6-tests@2.0.0", "--root", state)

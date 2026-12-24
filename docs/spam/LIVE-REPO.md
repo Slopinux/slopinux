@@ -90,6 +90,20 @@ For `slopcc`, `make slopcc-packages` writes the prepared trees to
 signed this way has the same files as one made by `spam build`, but is not marked as built
 locally (`[local-build]`, D-133).
 
+For the programs of the base system, `make packages` writes one tree for each package of
+`packages/base.toml` to `build/packages/` (D-245), without recipes. None is published yet, and
+the owners first decide who signs for `core`. On the commit to publish, with `make check`
+passing and the version in `packages/base.toml` never published before:
+
+```sh
+make packages
+(cd build/packages && sha256sum -c SHA256SUMS)
+spam package build/packages/slopnet --sign-key KEY --output OUT
+```
+
+Then continue with step 3. For `slopfetch`, first raise `VERSION` in `slopfetch/main.c` to the
+version in `packages/base.toml`.
+
 ## Historical `main` repository (retired)
 
 The following record describes the old test setup. Its commands, fingerprints,

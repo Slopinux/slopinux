@@ -1,53 +1,17 @@
-"""The packages of the Stage 6 programs and a signed repository with keys made for one test
-(stage6-packages-test.py, stage6-packages-boot-test.py)."""
+"""A signed package repository with keys made for one test (stage6-packages-test.py,
+stage6-packages-boot-test.py)."""
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-import release
-
-PACKAGES = {
-    "slopinit": ("slopinit", "slopctl"),
-    "sloplog": ("sloplogd", "sloplog"),
-    "slopbox": ("slopbox",),
-    "slopsh": ("slopsh",),
-    "slopuser": ("getty", "login", "login-verify", "passwd", "slopuser"),
-    "stage6-tests": ("stage6-journal-record", "stage6-crash-writer"),
-}
-METADATA = """[package]
-name = "{name}"
-version = "{version}"
-description = "Stage 6 image test package"
-license = "MIT"
-maintainer = "The Slopinux contributors"
-architecture = ["x86_64"]
-
-[dependencies]
-runtime = []
-build = []
-optional = []
-"""
 ROLES = ("root", "targets", "snapshot", "timestamp")
 # spam package refuses root (D-112), and CI also runs the suites as root: there only the
 # packing runs as this user. Group 0 lets it pass a /root that others may not enter.
 PACKER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
-
-
-def place(program):
-    """Where a program is in its package (D-243)."""
-    return "libexec/passwd" if program == "passwd" else f"bin/{program}"
-
-
-def write_package(tree, name, version, programs):
-    """A tree for `spam package` with {program: file}."""
-    release.write_tree(tree, METADATA.format(name=name, version=version),
-                       {place(p): Path(file).read_bytes() for p, file in programs.items()}, {})
 
 
 def run(command, home, *, fails=False, **options):

@@ -1,0 +1,65 @@
+# The packages of the base system (D-245): `make packages` writes them to build/packages/.
+#
+# programs: where each program of build/bin is in the package. In bin/ it is on the login
+# PATH, before /bin. libexec/ is for passwd, which a package may not have in bin/ (D-243),
+# and for programs that run only as /init of an image.
+# version: raise it for every release; a published number is never used again.
+# test-only: `make packages` leaves the package out, and only the Stage 6 image may use it.
+
+[slopinit]
+version = "0.1.0"
+description = "Init system and service manager, with slopctl to control it"
+programs = ["bin/slopinit", "bin/slopctl"]
+
+[sloplog]
+version = "0.1.0"
+description = "Log daemon and the reader of its journal"
+programs = ["bin/sloplogd", "bin/sloplog"]
+
+[slopbox]
+version = "0.1.0"
+description = "File, text, process and system commands in one program"
+programs = ["bin/slopbox"]
+
+[slopsh]
+version = "0.1.0"
+description = "Shell for scripts and interactive use"
+programs = ["bin/slopsh"]
+
+[slopuser]
+version = "0.1.0"
+description = "User accounts, passwords and login"
+programs = ["bin/getty", "bin/login", "bin/login-verify", "bin/slopuser", "libexec/passwd"]
+
+[slopnet]
+version = "0.1.0"
+description = "Network configuration and diagnosis"
+programs = ["bin/slopnet"]
+
+# 0.1.0 to 0.1.2 were published in the retired main repository. The program still prints
+# 0.1.2: raise VERSION in slopfetch/main.c before this package is released.
+[slopfetch]
+version = "0.1.3"
+description = "System information beside the Slopinux logo"
+programs = ["bin/slopfetch"]
+
+[spam]
+version = "0.1.0"
+description = "Package manager"
+programs = ["bin/spam"]
+
+[slopgfx]
+version = "0.1.0"
+description = "Graphical desktop, terminal and login"
+programs = ["bin/slopgfx"]
+
+[stage10]
+version = "0.1.0"
+description = "First boot setup of the disk image and the installer's program"
+programs = ["libexec/stage10-firstboot", "libexec/stage10-install"]
+
+[stage6-tests]
+version = "0.1.0"
+description = "Test programs of the Stage 6 image"
+programs = ["bin/stage6-journal-record", "bin/stage6-crash-writer"]
+test-only = true

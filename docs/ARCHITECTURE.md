@@ -754,6 +754,10 @@ in any other from a copy of the file, and tries the release with keys it makes a
 lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
 
+`packages/base.toml` defines the packages of the programs in the images: version,
+description and programs (D-245). A program added to an image needs a place there, or `make
+check` fails. `scripts/base_packages.py` writes the packages.
+
 Targets, created as the stages need them:
 
 | Target | Does | Stage |
@@ -816,7 +820,8 @@ Targets, created as the stages need them:
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-root-image-ubsan` | Build the same image with the UBSan trap builds, for `run-test-stage6-system-ubsan` | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
-| `make base-commands-test` | Compare the list of base commands, which no other package may have in `bin/`, with `/bin` of the images (D-243, run by `make check`) | — |
+| `make packages` | Write the packages of `packages/base.toml` to `build/packages/`, ready to be signed (D-245) | — |
+| `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components from the unpacked archive and require the same bytes (run by `make check`) | — |
 | `make run-test-sdk` | Boot `slopfetch` and `slophello` from the archive, and boots that must fail (D-240) | — |

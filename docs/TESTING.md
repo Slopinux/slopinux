@@ -286,11 +286,11 @@ the file of the component it tests.
   `stage6-crash-writer` programs. It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
-- `make stage6-packages-test` (part of `check`) — packs the programs of that image into
-  six packages, publishes them to a repository with keys made for the run, installs them
-  and builds the image from the installed profile, which must equal the normal image byte
+- `make stage6-packages-test` (part of `check`) — packs all packages of
+  `packages/base.toml` (D-245), publishes them to a repository with keys made for the run,
+  installs them and builds the image from the installed profile, which must equal the normal image byte
   for byte (D-237). `passwd` comes from `libexec/` of its package (D-243). Each missing
-  package, a changed byte in each installed program and in a stored archive, and an archive
+  package of the image, a changed byte in each of its installed programs and in a stored archive, and an archive
   changed in the repository must stop the build with a message that names the file and
   leave the previous image untouched. A valid package with
   another program must reach the image, so the test fails if the build reads `build/bin`.
@@ -299,7 +299,12 @@ the file of the component it tests.
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
   test programs), and no set-user-ID program may belong to a package (D-243). Packages with
   `bin/passwd`, or with a command of another package, must be refused before anything is
-  written.
+  written. Every program of the Stage 6 image, the disk, the installer and Live must be in
+  exactly one package of `packages/base.toml`, every packaged program in an image, and the
+  `test-only` package in Stage 6 alone (D-245). `stage10.py` builds the last three for this from
+  files that contain only their own name, without the tools that make filesystems. What `make
+  packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
+  `SHA256SUMS`, and pass the ELF audit.
 - `make sdk-test` (part of `check`) — builds `slophello`, `slopfetch`, `slopbox`, `slopsh`,
   `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
   in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of

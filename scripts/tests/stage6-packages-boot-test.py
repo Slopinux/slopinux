@@ -17,13 +17,17 @@ import re
 import shutil
 import sys
 
-from package_repository import PACKAGES, Repository, run, write_package
+from package_repository import Repository, run
 
 spec = importlib.util.spec_from_file_location("stage6_system_test",
                                               Path(__file__).with_name("stage6-system-test.py"))
 system = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(system)
 check = system.check
+
+sys.path.insert(0, str(system.ROOT / "scripts"))
+import base_packages
+import release
 
 BIN = system.BUILD / "bin"
 WORK = system.BUILD / "test/stage6-packages-boot"
@@ -35,8 +39,9 @@ def second_disk():
     repository = Repository(WORK, BIN / "spam", "test")
     trees = [WORK / "trees" / name for name in ("1.0.0", "2.0.0", "passwd-in-bin")]
     for tree in trees[:2]:
-        write_package(tree, "slopuser", tree.name, {p: BIN / p for p in PACKAGES["slopuser"]})
-    write_package(trees[2], "passwd-in-bin", "1.0.0", {"passwd": BIN / "passwd"})
+        base_packages.write(tree, "slopuser", BIN, tree.name)
+    wrong = base_packages.manifest("passwd-in-bin", "1.0.0", "A package that breaks D-243")
+    release.write_tree(trees[2], wrong, {"libexec/passwd": (BIN / "passwd").read_bytes()}, {})
     (trees[2] / "payload/libexec").rename(trees[2] / "payload/bin")
     repository.publish(*trees)
 

@@ -63,8 +63,10 @@ and the new measurement is recorded.
    update and rollback.
 4. Package the remaining programs, including the Stage 10 tools.
 
-Items 1 to 3 are done (D-237, D-243). `scripts/release.py` refuses to write a package that
-would hide a command of another; `make run-test-stage6-packages` is the QEMU test of item 3.
+Phase 1 is complete (D-237, D-243, D-245). `scripts/release.py` refuses to write a package
+that would hide a command of another; `make run-test-stage6-packages` is the QEMU test of item
+3. `packages/base.toml` defines the packages, and `make packages` writes them unsigned. They
+hold programs only; recipes that build them inside Slopinux are not part of this phase.
 
 ## Phase 2 — images from pinned packages
 

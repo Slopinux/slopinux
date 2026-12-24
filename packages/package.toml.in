@@ -1,0 +1,12 @@
+[package]
+name = "@NAME@"
+version = "@VERSION@"
+description = "@DESCRIPTION@"
+license = "MIT"
+maintainer = "The Slopinux contributors"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []
