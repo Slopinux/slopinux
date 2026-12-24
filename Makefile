@@ -107,6 +107,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
 
 .PHONY: all check check-env toolchain-check analyze analyze-test mkcpio-test \
     initramfs-deps-test object-deps-test run-test-images-test run-tests-order-test \
+    checkout-path-test \
     component-limits-test component-selectors-test hostcaps-test decisions-check \
     decisions-check-test ubsan-components initramfs-test repro-check run run-slopsh \
     console-image-test run-tests run-test-stage6-system-ubsan run-qemu-test stage6-disk-test \
@@ -120,6 +121,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
     toolchain-check ubsan-components analyze analyze-test mkcpio-test initramfs-deps-test \
+    checkout-path-test \
     object-deps-test run-test-images-test run-tests-order-test component-limits-test \
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
@@ -498,6 +500,10 @@ component-selectors-test:
 # run-tests runs the slopcc build's QEMU suites after the default build's (Stage 8 #14j).
 run-tests-order-test:
 	@$(PYTHON) scripts/tests/run-tests-order-test.py "$(MAKE)"
+
+# make refuses a checkout whose path the shell would split or expand, before it deletes anything.
+checkout-path-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/checkout-path-test.py "$(MAKE)"
 
 # Every C and assembly object's dependency file must be read, or a header change
 # leaves the object stale (make's own database and a dry run; builds nothing).
