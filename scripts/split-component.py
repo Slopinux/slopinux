@@ -24,7 +24,8 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
   stays    what has the component's name in its path, but does not go along
 
 The paths stay the same there. Every file with the component's name in its path must be in one
-of the lists, and no listed path may be, or be below, one of another list. split-test.py uses the other keys.
+of the lists, and no listed path may be, or be below, one of another list. So each is written in
+one way only: no `./`, `..` or slash at the end. split-test.py uses the other keys.
 
 The same arguments and commits give the same two commit IDs. A later --commit usually only adds
 commits to main. But if a merge since then brought a change that was here already, main can have
@@ -92,6 +93,8 @@ def paths_of(source, commit, component, lists):
     has too, and a file named after the component that no list has."""
     paths = sorted(lists["moves"] + lists["copies"])
     for path in [*paths, *lists["stays"]]:
+        if path != os.path.normpath(path) or path == ".":
+            refuse(f"{path} is in split.toml: write it without ./, .. or a slash at the end")
         if not files(source, commit, path):
             refuse(f"{path} is in split.toml, but not in the commit")
     listed = [(name, path) for name in ("moves", "copies", "stays") for path in lists[name]]
