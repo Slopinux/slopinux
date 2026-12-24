@@ -310,8 +310,8 @@ the file of the component it tests.
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
-  program of the host in place of `slopsh` must stop the build and leave the previous image
-  and report alone. `locked-image-test` and `run-test-locked-media` compare the reports of
+  program of the host in place of `slopsh`, or a file that is no ELF file in the place of any
+  program, must stop the build and leave the previous image and report alone. `locked-image-test` and `run-test-locked-media` compare the reports of
   the other images and check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two

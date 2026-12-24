@@ -54,6 +54,7 @@ class Placed(NamedTuple):
     path: str
     source: Path | None
     mode: int
+    program: bool
 
 
 UNITS = "etc/slop/services"
@@ -134,6 +135,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     for source in files.values():
         if not source.is_file():
             raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
+    programs = set(files)
     files |= configuration(image)
     links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
     for name in (Path(unit).name for unit in image.units):
@@ -169,7 +171,7 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
         content = source.read_bytes() if source else b""
         (tree / path).write_bytes(content + image.text.get(path, "").encode())
         (tree / path).chmod(mode)
-        placed.append(Placed(path, source, mode))
+        placed.append(Placed(path, source, mode, path in programs))
     for path, target in links.items():
         (tree / path).symlink_to(target)
     for path in image.fifos:
@@ -183,9 +185,14 @@ def ext4(tree, image, work, epoch="0"):
         "--tree", tree, image, work)
 
 
+def report_tree(report, prefix, tree, placed):
+    report.tree(prefix, tree, {file.path: file.source for file in placed},
+                programs={file.path for file in placed if file.program})
+
+
 def report_root(report, tree, placed):
     """The entries of an ext4 image made from a tree."""
-    report.tree("root", tree, {file.path: file.source for file in placed})
+    report_tree(report, "root", tree, placed)
     report.add("root/dev/console", "device", 0o600, "5:1", source="scripts/make-disk-image.sh")
     report.add("root/lost+found", "directory", 0o700, source="mke2fs")
 
@@ -321,7 +328,7 @@ def iso(work, build, kernel, loader, profile=None):
                         profile is not None)
     copy_file(installer, tree / "init", 0o755)
     report = Report(build, profile)
-    report.tree("initrd", tree, {"init": installer})
+    report.tree("initrd", tree, {"init": installer}, programs={"init"})
     report.add("initrd/dev/console", "device", 0o600, "5:1")
     report.add("initrd/disk.img", "file", 0o400, digest(build / "slopinux.img"),
                source="slopinux.img, which has its own report")
@@ -346,7 +353,7 @@ def iso(work, build, kernel, loader, profile=None):
 def live_iso(work, build, kernel, loader, profile=None):
     tree, placed = system_tree(work, build, profile, live=True)
     report = Report(build, profile)
-    report.tree("initrd", tree, {file.path: file.source for file in placed})
+    report_tree(report, "initrd", tree, placed)
     report.add("initrd/dev/console", "device", 0o600, "5:1")
     archive = work / "live.cpio"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
