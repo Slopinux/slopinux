@@ -3313,7 +3313,9 @@ one and mark the old one `Superseded by D-NNN`.
      libraries and crate all come from `sloplibc/`. There is no mixture and no fallback.
   2. The same works in every component. A `sloplibc.lock` pins a source archive, as for any library
      (D-254), and make unpacks it to `sloplibc/`. So a program is tested with a candidate before
-     that is released. An unpacked `sloplibc/` without its lock is an error.
+     that is released. An unpacked `sloplibc/` without its lock is an error. An object depends only
+     on the headers that it was compiled with, so `build/` belongs to one `sloplibc`: after a
+     `sloplibc.lock` is added or removed, make stops until `build/` is deleted.
   3. `slopcrypto.h` has its own directory in the SDK, `slopcrypto/include/`. In one directory with
      the headers of `sloplibc`, a header that a candidate no longer has would be found in the SDK.
   4. A release is `sloplibc-VERSION.tar.gz`, the first one 0.1.0. `make release` builds all four files

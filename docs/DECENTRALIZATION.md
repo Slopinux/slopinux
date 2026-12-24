@@ -417,8 +417,9 @@ release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`
 `sloplibc` is a library too (D-260). Its archive has the C and Rust source; `make release` builds
 `start.o`, `libsloplibc.a`, the UBSan build and the Rust crate from it. The SDK in its repository
 has an older `sloplibc`, which nothing there uses. Any component can be tried with a candidate
-before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Step 9 has to
-wait for [the list below](#what-still-ties-sloplibc).
+before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Delete
+`build/` before the lock is added or removed. Step 9 has to wait for
+[the list below](#what-still-ties-sloplibc).
 
 `spam` moves directly after `sloptls`, because until step 9 a change of the library would have
 to be made in two places. What differs:
@@ -590,8 +591,9 @@ change before they are removed (step 9):
   `sdk-test.py`, `analyze.sh` and `analyze-test.sh` name `sloplibc`'s programs or files, and
   `ubsan-trap-run`, which also checks the other components' UBSan builds, is a script of
   `sloplibc`. `ubsan-check.sh` does that check without it.
-- **`released_inputs.py`** compares `sloplibc/` here with the SDK's commit for each package made
-  here (D-259). Then it has to compare the pin.
+- **`released_inputs.py`** compares `sloplibc/`, `slopcrypto/` and `scripts/toolchain.mk` here with
+  the SDK's commit for each package made here (D-259). Then it has to compare the pin of
+  `sloplibc` instead of its directory.
 
 ## Rules
 
