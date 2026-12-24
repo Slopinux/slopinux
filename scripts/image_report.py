@@ -5,10 +5,11 @@ the same image and inputs. The columns are explained at its top.
 """
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
-from typing import NamedTuple
 
 import base_packages
 
@@ -38,10 +39,30 @@ elf_audit = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(elf_audit)
 
 
-class Profile(NamedTuple):
-    """An installed SPAM profile."""
-    tree: Path
-    versions: dict  # {package: version}
+class Profile:
+    """The default profile of a SPAM state directory."""
+
+    def __init__(self, spam, state):
+        self.spam, self.state = spam, state
+        self.tree = Path(state, "profiles/default/current/tree")
+        self.versions = {package["name"]: package["version"]
+                         for package in self.ask("list") if package["default"]}
+
+    def ask(self, *command):
+        result = subprocess.run([self.spam, *command, "--json", "--root", self.state],
+                                stdout=subprocess.PIPE)
+        if result.returncode:
+            sys.exit(f"image_report: spam {' '.join(command)} failed")
+        return json.loads(result.stdout)
+
+    def package(self, place):
+        """The package that has the program at this place in the profile. It must be the one that
+        packages/base.toml names: another one could have taken the program over."""
+        owners = self.ask("owns", place)
+        if owners != [OWNER[place]]:
+            sys.exit(f"image_report: {place} is from the package {' and '.join(owners)}, but "
+                     f"packages/base.toml has it in {OWNER[place]}")
+        return owners[0]
 
 
 def digest(path):
@@ -92,7 +113,7 @@ class Report:
         if isinstance(source, Path):
             if self.profile and source.is_relative_to(self.profile.tree):
                 row["source"] = source.relative_to(self.profile.tree).as_posix()
-                row["package"] = OWNER[row["source"]]
+                row["package"] = self.profile.package(row["source"])
                 row["version"] = self.profile.versions[row["package"]]
             else:
                 top = self.build if source.is_relative_to(self.build) else ROOT
