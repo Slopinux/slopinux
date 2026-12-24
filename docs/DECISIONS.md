@@ -294,8 +294,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
-     no image is built. The same four are run for development images, so `4/7` always means
-     the same.
+     no image is built. They run on every file that is placed as a program, whatever it
+     contains, and also for development images, so `4/7` always means the same.
   5. The full audit is unchanged and still needs the map. `make` runs it on every program
      before an image or a package is made from it.
   6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
