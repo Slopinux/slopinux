@@ -4,6 +4,6 @@
 RELEASE_VERSION  := 0.1.0
 RELEASE_PROGRAMS := slopgfx
 RELEASE_SOURCES  := LICENSE $(wildcard slopgfx/*.[ch])
-UBSAN_PROGRAMS   := slopgfx-ubsan
+UBSAN_PROGRAMS   := slopgfx-ubsan slopgfx-test-ubsan
 
 $(eval $(call BOOT_TEST,slopgfx,tests/slopgfx/boot.sl,slopgfx))
