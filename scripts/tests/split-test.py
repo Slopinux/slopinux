@@ -559,23 +559,8 @@ def test_use(work, component, lists):
     check(audited <= set(listed[1].split()),
           f"UBSAN_PROGRAMS lacks {audited - set(listed[1].split())}")
 
-    # A file that an editor or a merge left must not get into the archive.
-    strays = [out / component / part / "notes.orig" for part in ("include", "src", "rust")
-              if component == "slopcrypto"]
-    for path in strays:
-        path.write_text("left over\n")
     status, output = make(out, "release")
     check(status == 0, output)
-    for path in strays:
-        path.unlink()
-    if strays:
-        archive, = (out / "build/release").glob(f"{component}-*.tar.gz")
-        with tarfile.open(archive) as tar:
-            names = {member.name for member in tar if member.isfile()}
-        tracked = git(out, "ls-files", *(path.parent for path in strays)).split()
-        check(tracked and names == {f"{component}/{name}" for name in
-                                    ("LICENSE", "vars.mk", "library.mk")} | set(tracked),
-              f"{archive.name} has {sorted(names)}")
     left = git(out, "status", "--porcelain")
     check(not left, f"git would add what the suites and the release left: {left}")
     if any(name.startswith("lib/") for name in results):
@@ -739,9 +724,9 @@ def test_alone(work, component):
     (work / "sdk").rename(out / "sdk")
 
     # What an editor or a merge leaves behind is not released.
-    release, = (out / "build/release").glob("sloplibc-*.tar.gz")
-    old, strays = digest(release), [out / "sloplibc" / name for name in (
-        "src/notes.orig", "include/stdio.h.orig", "rust/lib.rs.rej")]
+    release, = (out / "build/release").glob(f"{component}-*.tar.gz")
+    old, strays = digest(release), [out / component / name for name in (
+        "src/notes.orig", "include/notes.orig", "rust/lib.rs.rej")]
     for path in strays:
         path.write_text("not a source file\n")
     for name in ("release", "previous"):
