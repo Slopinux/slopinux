@@ -285,7 +285,8 @@ one and mark the old one `Superseded by D-NNN`.
      the components' rules are unchanged. There is no UBSan `start.o`: it is assembly, and
      both builds make the same bytes.
   2. `test/` is a directory of its own, and no rule for a production program names it.
-     `make sdk-test` fails if a production build uses it.
+     `make sdk-test` fails if a production build uses it: it reads the commands and the
+     dependency files.
   3. `sdk.mk` has the audit rule for `*-ubsan` programs that is in the top Makefile here.
      The audit is the same one.
   4. The SDK gets `source/sloplibc/`: the C and assembly sources, all headers and the build
