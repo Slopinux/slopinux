@@ -22,9 +22,12 @@ all:
 define FETCH
 	@set -eu; \
 	if [ -e $(@D) ]; then echo "$(@D)/ is older than $<: $(1)" >&2; exit 1; fi; \
-	read -r sum url <$<; file="build/$${url##*/}"; mkdir -p build; \
+	read -r sum url <$< || [ -n "$$url" ]; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then \
-	    curl --fail --silent --show-error --location --proto '=https' --output "$$file" "$$url"; \
+	    curl --fail --silent --show-error --location --proto '=https' \
+	        --output "$$file.part" "$$url"; \
+	    echo "$$sum  $$file.part" | sha256sum --check --strict --quiet; \
+	    mv "$$file.part" "$$file"; \
 	fi; \
 	echo "$$sum  $$file" | sha256sum --check --strict --quiet; \
 	tar -xzmf "$$file"
@@ -34,8 +37,18 @@ sdk/component.mk: sdk.lock
 	$(call FETCH,run make clean)
 %/vars.mk %/library.mk: %.lock
 	$(call FETCH,delete it and run make again)
+	@$(call CONTENTS,$*) >$*/.unpacked
+
+# An unpacked library must stay what its lock pins, without a changed or a new file. sdk/ has its
+# own list of its files.
+CONTENTS = { cat $(1).lock; \
+    find $(1) ! -type d ! -path $(1)/.unpacked -exec sha256sum {} + | LC_ALL=C sort; }
+UNPACKED = $(patsubst %/,%,$(wildcard $(patsubst %.lock,%/,$(filter-out sdk.lock,$(wildcard *.lock)))))
 
 ifneq ($(MAKECMDGOALS),clean)
+$(foreach name,$(UNPACKED),$(if \
+    $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
+    $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
 include sdk/component.mk
 endif
 

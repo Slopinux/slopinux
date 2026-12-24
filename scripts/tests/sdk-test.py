@@ -150,10 +150,11 @@ def component(name, sources, results, tests=((), ()), change=None):
     if change:
         change(directory)
     commands, problems = build(directory, results)
-    if commands and f"{directory}/build/sdk/test/" in commands:
-        problems.append("a production program uses the test part of the SDK")
-    if commands and "sdk/source/" in commands:
-        problems.append("a production program uses the source part of the SDK")
+    if commands:
+        used = commands + "".join(path.read_text() for path in (directory / "build").rglob("*.d"))
+        for part in ("test", "source"):
+            if f"sdk/{part}/" in used:
+                problems.append(f"a production program uses the {part} part of the SDK")
     if tests[1] and not problems:
         for path in tests[0]:
             shutil.copytree(ROOT / path, directory / path)
@@ -265,6 +266,10 @@ HIDDEN = {
          "uses the test part"),
     "a private header of sloplibc from the SDK's source part":
         (*FETCH, append("slopfetch/vars.mk", "CFLAGS += -Isdk/source/sloplibc/arch/x86_64\n"),
+         "uses the source part"),
+    "a private header of sloplibc included by its path in the SDK's source part":
+        (*FETCH, append("slopfetch/main.c",
+                        '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n'),
          "uses the source part"),
     **{f"an SDK without {part}":
         (["sloptls"], ["bin/sloptls-trace-ubsan"], without(part, "tests/sloptls"), f"{part}'")
