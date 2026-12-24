@@ -95,9 +95,9 @@ def contents(image, name):
         parts = {}
         if name.endswith(".iso"):
             run("xorriso", "-osirrox", "on", "-indev", image, "-extract", "/", work / "iso")
+            parts["iso"] = directory(work / "iso")
             for path in (work / "iso").rglob("*"):
                 path.chmod(path.stat().st_mode | stat.S_IWUSR)  # so that it can be removed
-            parts["iso"] = directory(work / "iso")
             fat = work / "iso/esp.img"
         else:
             offset = 65 * MIB if name == "slopinux.img" else 0

@@ -850,7 +850,7 @@ Targets, created as the stages need them:
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
-| `make image-locks` / `make locked-images` | For a release: write `packages/IMAGE.lock` for the disk, the installer and Live from a SPAM repository / build them from these locks into `build/locked/` (D-250) | 10 |
+| `make image-locks` / `make locked-images` | For a release: write `packages/IMAGE.lock` for the disk, the installer and Live from a SPAM repository / build them from these locks into `build/locked/`. Either all three are replaced or none (D-250) | 10 |
 | `make run-test-locked-media` | The same two targets with a repository and keys of the test: the same bytes as `make iso live-iso`, and one boot of the disk (D-250) | 10 |
 | `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244), and `run-test-locked-media` | 10 |
 | `make clean` | Remove `build/` | 0 |

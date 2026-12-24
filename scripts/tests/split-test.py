@@ -34,6 +34,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -383,6 +384,10 @@ def contents(top):
             for path in top.rglob("*") if path.is_file()}
 
 
+def modes(top):
+    return {name: f"{stat.S_IMODE(mode):04o}" for name, (mode, _) in contents(top).items()}
+
+
 def test_slopcc_release(work):
     release = work / "repository/build/release"
     here = BUILD / "slopcc-packages"
@@ -448,8 +453,9 @@ def test_recipe(work, programs, suite):
         (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
     (tools / "include").symlink_to(BUILD / "sdk/include")
     run_recipe(work, out / "build/release/recipe")
-    check(sorted(path.name for path in (recipe / "build/bin").iterdir()) == sorted(programs),
-          f"the recipe and the package do not have the same programs, {programs}")
+    payload = modes(out / "build/release/tree/payload")
+    check(modes(recipe / "build") == payload,
+          f"the recipe installs {modes(recipe / 'build')}, the package has {payload}")
 
     # make must take these programs as they are: -o names their audits, which it then neither
     # makes again nor compares with anything.
@@ -465,6 +471,14 @@ def test_recipe(work, programs, suite):
               f"the suite ran with another {name} than the recipe's")
         shutil.copyfile(recipe / name, built / name)
         shutil.copystat(recipe / name, built / name)
+
+    if work.name == FULL:  # a recipe that hides a command of the system (D-243)
+        hiding = shutil.copytree(out / "build/release/recipe", work / "hiding")
+        with open(hiding / "build.sh", "a") as script:
+            script.write(f'\ncp "$DESTDIR/bin/{programs[0]}" "$DESTDIR/bin/ls"\n')
+        run_recipe(work, hiding)
+        found = modes(recipe / "build")
+        check(found.pop("bin/ls", None) and found == payload, f"bin/ls is not noticed: {found}")
 
 
 def test_full(work):
