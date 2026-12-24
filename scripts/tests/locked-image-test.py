@@ -270,7 +270,9 @@ def host():
     for name, path, old, new in (
             ("stage6", "stage10.py", '"bin/passwd": 0o4755', '"bin/slopsh": 0o4755'),
             ("disk", "make-disk-image.sh", "#!/bin/sh\n", "#!/bin/sh\nIMAGE_SIZE=1M\n"),
-            ("live", "mkcpio.py", "import ", "# changed\nimport ")):
+            ("live", "mkcpio.py", "import ", "# changed\nimport "),
+            # Its results are in the report about the image.
+            ("installer", "elf-audit.py", "import ", "# changed\nimport ")):
         file = checkout / "scripts" / path
         content = file.read_text()
         check(old in content, f"{path} has no {old}")
