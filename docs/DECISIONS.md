@@ -3562,14 +3562,22 @@ one and mark the old one `Superseded by D-NNN`.
      rules of the media, SlopBoot and Live. The source files keep their names, so the programs have
      the same bytes as before.
   2. `former` in `split.toml` names the paths that files had before, and the history of the new
-     repository begins there. The script refuses a path that still exists or never did.
+     repository begins there. The script refuses a path that still exists or never did, that is
+     written in another way than Git's own, that is there twice, or that belongs to another
+     component's `split.toml`. A path is never a pattern. The script cannot recognise in general that
+     an old path was somebody else's: the agent who writes the list checks the files in the exported
+     history (`git log --name-only main`).
   3. The package `stage10` becomes `stage10-firstboot` and `stage10-install`, both 0.1.0. It was never
-     published. The programs stay in `libexec/`: `RELEASE_DIRECTORY` in `settings.mk` says so, and
+     published. The programs stay in `libexec/`: `RELEASE_DIRECTORY` in `settings.mk` says so
+     (`bin` or `libexec`, never from the environment or the command line), `make release` refuses a
+     recipe that does not name the same place, and
      `split-test.py` compares each component's package with `packages/base.toml`.
   4. A host test of each program compiles its source together with replacements for every function
      that would change the system. Before that program runs, the test reads its object file and
-     refuses any function of the C library that is not in a short list. So a new system call in the
-     program stops the test instead of reaching the host.
+     refuses any function of the C library that is not in a short list, and the instructions
+     `syscall`, `sysenter` and `int $0x80`. So a new system call in the program stops the test
+     instead of reaching the host. This is a guard against mistakes: code that hides such an
+     instruction from `objdump`, for example inside another one or in data, would get through.
   5. In QEMU the new repository boots each program alone as `/init`, where it must give up and
      power off, and starts it as root in a running system, where it must do nothing.
   6. They are prepared before the components of items 4 and 5 of

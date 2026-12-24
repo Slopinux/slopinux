@@ -354,7 +354,7 @@ the file of the component it tests.
   links it.
   No command, source or header may lie elsewhere in this repository. `spam` also gets
   `sloptls/`. No production build may use the SDK's `test/` or `source/`.
-  Then the component's directory in `tests/` is added and 27 test programs are compared in
+  Then the component's directory in `tests/` is added and its test programs are compared in
   the same way: every one that links the SDK's test part, UBSan builds above all, and the
   other C ones. `slopcc` also compiles itself with the SDK's source of `sloplibc` (stage 2,
   `-O0`) and the SDK's copy of the build driver, and the five tools must equal those of `make slopcc-stage2` (D-248).
