@@ -248,8 +248,11 @@ image is a development image, built from this tree. Only an owner signs, publish
    python3 scripts/tests/live-iso-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    ```
 
-For an update, publish the new packages and repeat steps 3 to 6. A new kernel, loader or tool
-and a changed file of `config/slop` need steps 3 to 6 too.
+7. **Open:** nobody has decided yet who publishes the images, where, and how a user checks
+   them. An owner does it, after the two reviews that [stage10](stage10/STATUS.md) still names.
+
+For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
+and a changed file of `config/slop` or of the scripts in the locks need them too.
 
 ## Phase 3 — tools for separate projects, and pilots
 
@@ -380,8 +383,10 @@ build on its own.
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
    with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
-   only in its own repository, and the copy here stays as it is. **Agent:** a pull request here
-   that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
+   only in its own repository, and the copy here stays as it is. Only the copy of a library
+   follows its releases: until step 9 the SDK and the packages made here contain the copy, so
+   each release is copied here, exactly as it is, and never edited here. **Agent:** a pull request
+   here that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
    there that raises it. If a package with that version was already published from here, take the
    next one. **Owner:** merge it.
@@ -427,8 +432,8 @@ decided (D-258) but not prepared yet, so steps 7 and 8 wait for it. Before `slop
 in `sloptls/testing/`, which the build of the library does not. A candidate can be tried before its
 release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`.
 
-`spam` moves directly after `sloptls`, because until step 9 a change of the library would have
-to be made in two places. What differs:
+`spam` moves directly after `sloptls`, because until step 9 each release of the library has to
+be copied here for it. What differs:
 
 - Step 3 also needs the release of `sloptls`, `X.Y.Z` with the SHA-256 `LIBRARY_SUM`:
   `--library https://github.com/Slopinux/sloptls/releases/download/vX.Y.Z/sloptls-X.Y.Z.tar.gz
@@ -482,20 +487,25 @@ released again:
 
 | Fix in | Packages of this repository | Packages with a repository of their own |
 |---|---|---|
-| `sloplibc` | all in `packages/base.toml`, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
+| `sloplibc` | all in `packages/base.toml` that have not moved, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
 | `slopcrypto` | `slopuser`, and `spam` as long as it is here | `spam` |
 | `sloptls` | `spam` as long as it is here | `spam` |
 
-The optional Rust package (`rust-port/`) contains `sloplibc` too, but is not published.
+A component that has moved is released from its own repository only, although `packages/base.toml`
+has it until the last step of its move. The versions of the others are in `packages/base.toml`,
+that of `slopcc` in `scripts/make-slopcc-packages.py`, and that of `slopcc-bootstrap` in
+`spam/recipes/slopcc-bootstrap/package.toml`. The optional Rust package (`rust-port/`) contains
+`sloplibc` too, but is not published.
 
 If it is not certain which programs use the faulty function, release all of them. In this order,
 where again only an owner merges, tags, signs and publishes:
 
 1. **Agent:** the fix with a regression test in the library's own repository and a release of it,
    once that is where it is edited ([the table](#the-repository-of-each-program)); until then the
-   fix is made here. Then here one pull request: for `sloplibc` and `slopcrypto` the new pin of the
-   library, if it has a release, and a higher number in `scripts/sdk-version`; for every library
-   higher versions of the affected packages in `packages/base.toml`.
+   fix is made here. Then here one pull request: the directory of the library as it is in that
+   release, without which the SDK and the packages made here keep the faulty code (after step 9 of
+   its move the new pin instead); for `sloplibc` and `slopcrypto` a higher number in
+   `scripts/sdk-version`; and higher versions of the affected packages of this repository.
 2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
    packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
    those with a new version.
@@ -514,8 +524,9 @@ where again only an owner merges, tags, signs and publishes:
    ```
 
 5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   6). The check in step 4 there names every package in a lock or in `packages/released.txt` that
-   still contains the old library.
+   7). The check in step 4 there names every package in a lock or in `packages/released.txt` that
+   still contains the old library. The fixed images have to be out before the next two steps, which
+   tell users to take them.
 6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
    so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
    `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the

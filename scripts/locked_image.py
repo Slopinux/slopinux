@@ -4,7 +4,7 @@
 locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUTS]
   Write LOCK: the newest version of each package of IMAGE in the SPAM repository, and the
   kernel, its modules, the loader, the tools and the files of this repository that are in
-  the image, as they are now. Nothing else writes a lock.
+  the image or write it, as they are now. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
   write the image and its report (D-251) to DIR. Any difference stops the build and leaves DIR as it was.
@@ -166,11 +166,20 @@ def tools(names):
     return found
 
 
+def scripts():
+    """What writes the image: this program, the ones it imports, and what stage10.py runs."""
+    loaded = [Path(module.__file__).resolve() for module in list(sys.modules.values())
+              if getattr(module, "__file__", None)]
+    return [ROOT / "scripts/make-disk-image.sh",
+            *(path for path in loaded if path.parent == ROOT / "scripts")]
+
+
 def repository_files(image):
-    """The configuration comes from the checkout, where anybody may have changed it."""
+    """The configuration and the scripts come from the checkout, where anybody may have changed
+    them. The scripts decide modes, links and accounts."""
     try:
         return {f"file {source.relative_to(ROOT)}": f"- {digest(source)}"
-                for source in stage10.configuration(IMAGES[image].root).values()}
+                for source in [*stage10.configuration(IMAGES[image].root).values(), *scripts()]}
     except OSError as error:
         refuse(f"{error.strerror}: {error.filename}")
 
