@@ -185,8 +185,9 @@ D-249). Nothing is published yet.
 `NAME/repository/` holds what only the new repository needs and only this component has: the
 recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
 rules and build instructions are the same for all and are in `scripts/component-repository/`.
-`scripts/split-component.py` writes the repository with two branches: `main`, the history of
-the component's files, and `build/slopinux-sdk`, one commit that makes it build on its own.
+`scripts/split-component.py` writes the repository with two branches: `main`, the commits that
+`git log` lists for the component's files, and `build/slopinux-sdk`, one commit that makes it
+build on its own.
 `make split-test-NAME` tests and releases it there, and `make run-test-sdk` boots it.
 
 **Prepare (agents), in a pull request here:**
@@ -233,8 +234,15 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    Both branches can be pushed before steps 1 and 2, but then CI there fails until a commit
    puts the published SDK into `sdk.lock` and a commit of `main` into
    `.github/workflows/ci.yml`. If the component's files changed here in between, run the script
-   again: its `main` then has only additional commits, to push and to merge into the pull
-   request.
+   again with a new directory. Its `main` then usually has only additional commits. Push it only if
+   this succeeds, never with force, and merge it into the pull request:
+
+   ```sh
+   git fetch https://github.com/Slopinux/NAME.git main
+   git merge-base --is-ancestor FETCH_HEAD main
+   ```
+
+   If it fails, commit the changes there by hand instead.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
    only in its own repository, and the copy here stays as it is.
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
