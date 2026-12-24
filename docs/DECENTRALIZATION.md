@@ -140,8 +140,8 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    `split-test.py` and `scripts/component.mk` describe the keys and variables.
 3. Write `tests/NAME/boot.sl`, a script that a booted Slopinux runs as root.
 4. Run `make split-test-NAME` and `make run-test-sdk`. No list has to be edited for that. Then
-   run `make check`, `make run-tests` and `make release` once in
-   `build/test/split/NAME/repository`, where the first test left the SDK.
+   run `make check` and `make run-tests` once in `build/test/split/NAME/repository`, where the
+   first test left the SDK and has already run `make release`.
 5. List the suites that stay here in `docs/NAME/TESTING.md`, and add a row to the table below.
 
 **Move.** Only an owner merges, tags, signs and publishes. In this order:

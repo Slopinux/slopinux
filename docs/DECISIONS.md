@@ -312,6 +312,9 @@ one and mark the old one `Superseded by D-NNN`.
     its Clippy targets through its `rules.mk`, but nobody has tried a whole one yet.
   - `slopbox`'s commands need links in the images, so a new command is a change in both
     repositories.
+  - A package has no UBSan build. When a component has moved, `run-test-slopinit-ubsan`,
+    `run-test-login-ubsan` and `run-test-stage6-system-ubsan` boot its ordinary program. Its
+    UBSan build is then tested only by the suites of its own repository, not in a whole image.
 
 ## D-248 — The SDK also has what components' tests link and sloplibc's source
 
