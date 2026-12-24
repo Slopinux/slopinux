@@ -562,7 +562,7 @@ run-tests-order-test:
 
 # make refuses a checkout whose path the shell would split or expand, before it deletes anything.
 checkout-path-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/checkout-path-test.py "$(MAKE)"
+	@BUILD="$(BUILD_ABS)" $(PYTHON) scripts/tests/checkout-path-test.py "$(MAKE_COMMAND)"
 
 # Every C and assembly object's dependency file must be read, or a header change
 # leaves the object stale (make's own database and a dry run; builds nothing).
