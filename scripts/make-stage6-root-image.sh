@@ -7,8 +7,10 @@
 #
 # The programs come from <bin-dir>, or with --installed from the default profile of the
 # SPAM state directory <state> and nowhere else; everything after that is the same
-# (D-237). A program that is missing, or packages that <spam> check refuses, stop the
-# build before the image is touched.
+# (D-237). There passwd is libexec/passwd, not in bin/, where it would come before
+# /bin/passwd on the login PATH, but without the set-user-ID bit (D-243). A program that
+# is missing, or packages that <spam> check refuses, stop the build before the image is
+# touched.
 #
 # The tree carries slopinit as /init, the full userspace, the login/persistent-journal
 # units, the fixed test accounts from the overlay and a per-user service. The journal
@@ -35,8 +37,10 @@ if [ $# -ne 5 ]; then
 fi
 
 bin=$1
+passwd=$bin/passwd
 if [ -n "$spam" ]; then
     bin=$state/profiles/default/current/tree/bin
+    passwd=$state/profiles/default/current/tree/libexec/passwd
 fi
 config=$2
 overlay=$3
@@ -79,10 +83,11 @@ rootfs=$rootfs_abs
 image=$image_abs
 overlay=$overlay_abs
 
-for file in slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd \
-            slopuser stage6-journal-record stage6-crash-writer; do
-    if [ ! -f "$bin/$file" ]; then
-        echo "make-stage6-root-image: missing binary: $bin/$file" >&2
+for file in "$bin/slopinit" "$bin/slopctl" "$bin/sloplogd" "$bin/sloplog" "$bin/slopbox" \
+            "$bin/slopsh" "$bin/getty" "$bin/login" "$passwd" "$bin/slopuser" \
+            "$bin/stage6-journal-record" "$bin/stage6-crash-writer"; do
+    if [ ! -f "$file" ]; then
+        echo "make-stage6-root-image: missing binary: $file" >&2
         exit 2
     fi
 done
@@ -101,10 +106,11 @@ mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
     "$rootfs/var/log/slop" "$rootfs/var/lib/slop" "$rootfs/home"
 
 cp "$bin/slopinit" "$rootfs/init"
-for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser \
+for file in slopctl sloplogd sloplog slopbox slopsh getty login slopuser \
             stage6-journal-record stage6-crash-writer; do
     cp "$bin/$file" "$rootfs/bin/$file"
 done
+cp "$passwd" "$rootfs/bin/passwd"
 # After the copies, so that a program changed before it was copied is noticed.
 if [ -n "$spam" ] && ! "$spam" check --root "$state"; then
     echo "make-stage6-root-image: the packages installed in $state are not intact; no image was built" >&2

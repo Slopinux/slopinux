@@ -5,6 +5,8 @@ Boot 1 logs in as root, creates the second user and a journal record, then power
 Boot 2 requires a login (no root shell at the prompt), logs in as the created user and
 as the baked-in user, checks passwd-backed id/whoami, a service running as a user, and
 the boot-1 journal record through sloplog, then powers off.
+
+stage6-packages-boot-test.py uses the console, check and QEMU functions of this file.
 """
 
 import hashlib
@@ -46,6 +48,7 @@ MARKER = b"boot1-persistence-marker"
 # The shipped PBKDF2 cost (D-045): every stored hash must carry it.
 SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
 
+NAME = Path(sys.argv[0]).stem
 checks = 0
 failures = 0
 # (what, seconds, deadline): each boot, and each PBKDF2 step from sending the
@@ -57,10 +60,10 @@ def check(name, condition):
     global checks, failures
     checks += 1
     if condition:
-        print(f"stage6-system-test: PASS: {name}")
+        print(f"{NAME}: PASS: {name}")
     else:
         failures += 1
-        print(f"stage6-system-test: FAIL: {name}", file=sys.stderr)
+        print(f"{NAME}: FAIL: {name}", file=sys.stderr)
 
 
 class Console:
@@ -125,7 +128,7 @@ def choose_accelerator():
     result = subprocess.run([ROOT / "scripts" / "qemu-accel.sh"], capture_output=True,
                             text=True, check=False)
     if result.returncode != 0:
-        print(f"stage6-system-test: {result.stderr.strip()}", file=sys.stderr)
+        print(f"{NAME}: {result.stderr.strip()}", file=sys.stderr)
         return None
     return result.stdout.strip()
 
@@ -139,7 +142,7 @@ def timing_line(accel, what, seconds, deadline):
             f"{LABEL}, {what}")
 
 
-def start_qemu(image, log_path, boot):
+def start_qemu(image, log_path, *options):
     log = open(log_path, "wb")
     process = subprocess.Popen(
         [
@@ -150,6 +153,7 @@ def start_qemu(image, log_path, boot):
             "-nographic",
             "-no-reboot",
             "-m", "256",
+            *options,
             "-append",
             "root=/dev/vda rw rootfstype=ext4 rootwait init=/init "
             "console=ttyS0 panic=1",
@@ -228,7 +232,7 @@ def shadow_hashes(console):
 
 
 def boot_one(image, log_path):
-    process, log, console = start_qemu(image, log_path, 1)
+    process, log, console = start_qemu(image, log_path)
     check("boot 1 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 90))
     check("boot 1 does not give a shell before login",
           SHELL_PROMPT not in console.output)
@@ -291,7 +295,7 @@ def boot_one(image, log_path):
 
 
 def boot_two(image, log_path):
-    process, log, console = start_qemu(image, log_path, 2)
+    process, log, console = start_qemu(image, log_path)
     check("boot 2 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 90))
     check("boot 2 does not give a shell before login",
           SHELL_PROMPT not in console.output)

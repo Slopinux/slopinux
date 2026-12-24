@@ -261,8 +261,56 @@ one and mark the old one `Superseded by D-NNN`.
 | D-240 | SDK releases: a versioned archive with a test image | project (this file) |
 | D-241 | One release generator for every component | project (this file) |
 | D-242 | Shared CI for components in their own repositories | project (this file) |
+| D-243 | A package must not hide a system command (amends D-237) | project (this file) |
 
 ---
+
+## D-243 — A package must not hide a system command (amends D-237)
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 1 item 3); the details are proposed for
+  review.
+- **Problem:** the login `PATH` has the programs installed with SPAM before `/bin` (D-093).
+  A package with `bin/passwd` would therefore replace `/bin/passwd` for every user, and
+  could not work: `passwd` needs the set-user-ID bit, which a package cannot hold (D-096).
+  Any package with `bin/ls` would replace `ls`.
+- **Choice:**
+  1. The base commands are the names in `/bin` of the Stage 6 image, the disk and Live,
+     `slopbox`'s links included, without the two test programs of the Stage 6 image. Each
+     belongs to one package, and only that package may have it in `bin/`. So a newer
+     `slopsh` package may replace `slopsh`, which is what an update is for.
+  2. `passwd` is in `bin/` of no package. The `slopuser` package has it as `libexec/passwd`,
+     which is on no `PATH`. The image build alone copies it to `/bin/passwd`, mode 4755.
+     `live-session` and `load-gpu-modules` are in no package either: they are parts of the
+     Live image.
+  3. The list is `BASE_COMMANDS` in `scripts/release.py`, and the function that writes a
+     package's tree refuses a package that breaks the rule. The packages of `spam/recipes/`
+     and of the Stage 6 test are written by it, and through the SDK those of components
+     with a repository of their own.
+  4. `make base-commands-test` compares the list with `/bin` of the images in both
+     directions and requires that no set-user-ID program has a package.
+  5. `make run-test-stage6-packages` installs `slopuser`, updates it and goes back, and an
+     ordinary user changes her password after each step. It also installs a package with
+     `bin/passwd` and requires the same check to fail.
+  6. `login-verify` (D-239) is `bin/login-verify` in the `slopuser` package, because
+     `slopgfx` needs it from there. It hides nothing: `slopgfx` starts `/bin/login-verify`
+     by its path, and for anybody but root it stops at once. The Stage 6 image still does
+     not contain it, because nothing there uses it.
+- **Alternatives:** `/bin` first in `PATH` would hide every update of a base program that
+  SPAM installs. Forbidding all base commands in packages would do the same. A check in SPAM
+  at install time would also cover packages of others; it changes SPAM for its users and is
+  left to the owner.
+- **Limits:**
+  - SPAM installs a package that breaks the rule, if somebody else made it. In the system
+    scope only root can do that; in the user scope it affects that user alone.
+  - The list is written by hand. The test fails when an image gets a command that is not
+    in it.
+  - `release.py prepare` checks the files of the package, not what its recipe installs. Here
+    `run-test-slopcc-package` compares the two for the recipes it builds.
+  - The list comes with the SDK. A component with an older SDK does not know newer commands.
+  - An installed base program is used by logins only. Services, `init` and programs started
+    by a fixed path still use `/bin`, and a new image does not replace an older version
+    in the profile.
 
 ## D-242 — Shared CI for components in their own repositories
 

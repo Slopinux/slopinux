@@ -206,6 +206,9 @@ def test_prepare_refusals():
     refused("bin/x: named twice", programs=("bin/x=LICENSE",), files=("bin/x=LICENSE",))
     refused("bin: a file and the directory", programs=("bin/x=LICENSE", "bin=LICENSE"))
     refused("no programs and no files", programs=())
+    for place in ("bin/passwd", "bin/ls", "bin/slopsh"):  # D-243
+        refused(f"{place} in the package slophello would hide", programs=(f"{place}=LICENSE",))
+        refused(f"{place} in the package slophello would hide", files=(f"{place}=LICENSE",))
 
     for out in ("build/exists", "build/dangling", "data", "LICENSE"):
         refused("exists already", out=out)

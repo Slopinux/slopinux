@@ -289,11 +289,17 @@ the file of the component it tests.
 - `make stage6-packages-test` (part of `check`) — packs the programs of that image into
   six packages, publishes them to a repository with keys made for the run, installs them
   and builds the image from the installed profile, which must equal the normal image byte
-  for byte (D-237). Each missing package, a changed byte in each installed program and in
-  a stored archive, and an archive changed in the repository must stop the build with a
-  message that names the file and leave the previous image untouched. A valid package with
+  for byte (D-237). `passwd` comes from `libexec/` of its package (D-243). Each missing
+  package, a changed byte in each installed program and in a stored archive, and an archive
+  changed in the repository must stop the build with a message that names the file and
+  leave the previous image untouched. A valid package with
   another program must reach the image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
+- `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
+  be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
+  test programs), and no set-user-ID program may belong to a package (D-243). Packages with
+  `bin/passwd`, or with a command of another package, must be refused before anything is
+  written.
 - `make sdk-test` (part of `check`) — builds `slophello`, `slopfetch`, `slopbox`, `slopsh`,
   `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
   in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
@@ -353,6 +359,14 @@ the file of the component it tests.
   in `/etc` (D-083). It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
+- `make run-test-stage6-packages` (part of `run-tests`) — boots a copy of the root image
+  with a second disk that holds `spam` and a repository with keys made for the run
+  (`scripts/tests/stage6-packages-boot-test.py`, D-243). Root installs `slopuser` 1.0.0 in
+  the system profile, upgrades to 2.0.0 and rolls back (`tests/stage6/packages.sl`). After
+  each step alice logs in with `/bin/login`, fed through a pipe: `login` must be found in
+  the profile, `passwd` must be `/bin/passwd`, root's and mode 4755, and must change her hash;
+  her next login needs the new password. Then root installs a package with `bin/passwd`, and
+  the same check must fail with `passwd: must be setuid root`.
 - `make run-test-stage6-crash` (part of `run-tests`) — unclean power-off on the real
   root (`scripts/tests/stage6-crash-test.py`, D-080). It reads the image's ext4
   superblock (journal present, error behaviour `remount-ro`), copies the image and boots
@@ -376,14 +390,14 @@ the file of the component it tests.
   running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
   exact cut point varies with timing; what the suite does does not. The same scenario
   against an image built without the journal is recorded in D-080.
-- `make run-tests` — runs every QEMU suite (forty-seven: `run-test`,
+- `make run-tests` — runs every QEMU suite (forty-eight: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-slopbox-find-race`,
   `run-test-vga`, `run-test-vga-shell`, `run-test-gfx`, `run-test-login`,
   `run-test-login-termios`, `run-test-passwd-lock`, the two
   slopnet suites, `run-test-stage6-disk`,
-  `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-sdk`, `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
+  `run-test-stage6-system`, `run-test-stage6-packages`, `run-test-stage6-crash`,
+  `run-test-userdb-recovery`, `run-test-sdk`, `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
   `run-test-spam-sandbox`, `run-test-spam-build`, `run-test-spam-repo`,
   `run-test-spam-http`, `run-test-spam-https`, `run-test-spam-publish`, the three
   UBSan images, and last the slopcc build's twelve: `run-test-libc-slopcc` and
@@ -397,7 +411,7 @@ the file of the component it tests.
 
 - Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
   that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py`,
-  `stage6-crash-test.py` and `userdb-recovery-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
+  `stage6-packages-boot-test.py`, `stage6-crash-test.py` and `userdb-recovery-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
   `/dev/kvm` is a character device the current user can read and write and a probe QEMU
   (`-machine none -accel kvm`, which runs nothing) starts KVM, `tcg` otherwise, passed
   as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a host without KVM
@@ -629,6 +643,10 @@ the file of the component it tests.
   - Per boot, `run-test-stage6-system`: A 66 s for two boots x 67 % = 44.4 s → 180
     (F 30.6 s → 150; D 22.2 s → 90). 180 s since the previous change; the earlier
     150 s came from A's even split (33 s a boot) and was too short by the rule.
+  - 210 s `run-test-stage6-packages` (one boot): 26 s under TCG on an x86_64 host
+    (2026-12-23), where boot 2 of `run-test-stage6-system` takes 22.2 s. The rule alone gives
+    120, but no slow host has run it yet, so it is the 180 s above x 26 / 22.2 = 211. 8 s
+    under KVM.
   - Per boot, `run-test-stage6-system-ubsan`: F 66.3 s → 270 (4 x 66.3 = 265), and B
     102 s x 65 % = 66.4 s → 270 (A 73 s x 65 % → 210). Holds narrowly; the earlier
     210 s came from B's even split (51 s a boot).

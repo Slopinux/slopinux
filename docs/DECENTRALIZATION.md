@@ -63,7 +63,8 @@ and the new measurement is recorded.
    update and rollback.
 4. Package the remaining programs, including the Stage 10 tools.
 
-Do not publish a package whose commands collide with base commands until item 3 is done.
+Items 1 to 3 are done (D-237, D-243). `scripts/release.py` refuses to write a package that
+would hide a command of another; `make run-test-stage6-packages` is the QEMU test of item 3.
 
 ## Phase 2 — images from pinned packages
 
@@ -161,7 +162,7 @@ All of them:
 | `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (`sloplibc`'s sources at a pinned version); the package recipes are in `spam/recipes/` (move them) | the suites build and run `sloplibc` and every C component (3C decides which stay here) |
 | `sloptls` | its `slopcrypto` declarations are in the SDK's Rust crate (stays so; a new function needs a new SDK) | none | `sloptls-trace` links a test build of `slopcrypto`'s `rsa.c` (add the object to a test part of the SDK) |
 | `spam` | links `sloptls` (its source at a pinned version) | none | `slophello`, `slopsh`, `slopbox`, `slopnet` and `slopcc` in its suites and images (pinned packages, or keep those suites here); `https-server.rs` includes files of `tests/sloptls/` (publish them with `sloptls`); `sandbox-probe.c` includes `slop_syscall.h` for raw system calls (a small assembly stub of its own) |
-| `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; the `slopuser` package has to contain that program) | its rules also make images from `slopinit` and others (leave those here) | the QEMU suites boot these images (keep them here) |
+| `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; the program is in the `slopuser` package, D-243) | its rules also make images from `slopinit` and others (leave those here) | the QEMU suites boot these images (keep them here) |
 
 ## Rules
 

@@ -16,8 +16,9 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import time
+
+from package_repository import PACKAGES, PACKER, Repository, place, run, write_package
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
@@ -26,39 +27,10 @@ CONFIG = os.environ.get("CONFIG", "config/slop/services-stage6")
 OVERLAY = os.environ.get("OVERLAY", "config/slop/stage6-overlay")
 BIN = BUILD / "bin"
 SPAM = BIN / "spam"
-PACKAGES = {
-    "slopinit": ("slopinit", "slopctl"),
-    "sloplog": ("sloplogd", "sloplog"),
-    "slopbox": ("slopbox",),
-    "slopsh": ("slopsh",),
-    "slopuser": ("getty", "login", "passwd", "slopuser"),
-    "stage6-tests": ("stage6-journal-record", "stage6-crash-writer"),
-}
-METADATA = """[package]
-name = "{name}"
-version = "{version}"
-description = "Stage 6 image test package"
-license = "MIT"
-maintainer = "The Slopinux contributors"
-architecture = ["x86_64"]
-
-[dependencies]
-runtime = []
-build = []
-optional = []
-"""
-ROLES = ("root", "targets", "snapshot", "timestamp")
-EXPIRES = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 30 * 86400))
 
 scratch = BUILD / "test/stage6-packages"
-keys = scratch / "keys"
-packing = scratch / "packing"
-repository = scratch / "repository"
 image = scratch / "stage6-root.img"
 checks = 0
-# spam package refuses root (D-112), and CI also runs this suite as root: there only the
-# packing runs as this user. Group 0 lets it pass a /root that others may not enter.
-PACKER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
 
 
 def check(ok, what):
@@ -68,71 +40,9 @@ def check(ok, what):
         raise AssertionError(what)
 
 
-def run(command, *, fails=False, **options):
-    result = subprocess.run([str(c) for c in command], cwd=ROOT, text=True, timeout=120,
-                            env=dict(os.environ, HOME=str(scratch)), stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, **options)
-    check((result.returncode != 0) == fails,
-          f"{command}: exit {result.returncode}\n{result.stdout}{result.stderr}")
-    return result.stderr if fails else result.stdout
-
-
-def spam(*args, **options):
-    return run([SPAM, *args], **options)
-
-
-def own(path, uid):
-    if PACKER:
-        for item in (path, *path.rglob("*")):
-            os.chown(item, uid, 0, follow_symlinks=False)
-
-
-def pack(version, packages):
-    """{name: {program: file}} as signed archives, made by an ordinary user."""
-    for name, programs in packages.items():
-        tree = packing / f"{name}-{version}"
-        (tree / "payload/bin").mkdir(parents=True)
-        (tree / "package.toml").write_text(METADATA.format(name=name, version=version))
-        for program, source in programs.items():
-            shutil.copyfile(source, tree / "payload/bin" / program)
-            (tree / "payload/bin" / program).chmod(0o755)
-    own(packing, 65534)
-    if not (packing / "key").exists():
-        spam("key", "generate", packing / "key", **PACKER)
-    archives = [json.loads(spam("package", packing / f"{name}-{version}", "--sign-key",
-                                packing / "key", "--output", packing, "--json",
-                                **PACKER))["package"] for name in packages]
-    own(packing, 0)
-    return archives
-
-
-def create():
-    keys.mkdir(mode=0o700)
-    command = ["repo", "create", repository, "--name", "stage6", "--json"]
-    for role in ROLES:
-        spam("key", "generate", keys / role)
-        command += ["--role-key", f"{role}={keys / role}.pub", "--expires",
-                    f"{role}={EXPIRES}", "--signing-key", keys / role]
-    return json.loads(spam(*command))["root_sha256"]
-
-
-def publish(fingerprint, archives):
-    command = ["repo", "publish", repository, *archives, "--root-sha256", fingerprint,
-               "--publisher-key", packing / "key.pub"]
-    for role in ROLES[1:]:
-        command += ["--expires", f"{role}={EXPIRES}", "--signing-key", keys / role]
-    spam(*command)
-
-
-def client(name, fingerprint):
-    state = scratch / name
-    spam("repo", "add", "stage6", repository, "--root-sha256", fingerprint, "--root", state)
-    return state
-
-
-def build(state, output=image, **options):
+def build(state, output=image, fails=False):
     return run(["scripts/make-stage6-root-image.sh", "--installed", SPAM, state, CONFIG,
-                OVERLAY, output, scratch / "tree"], **options)
+                OVERLAY, output, scratch / "tree"], scratch, fails=fails)
 
 
 def digest(path):
@@ -161,10 +71,21 @@ def refused(state, *expected):
 
 
 def test():
-    fingerprint = create()
-    programs = {name: {p: BIN / p for p in names} for name, names in PACKAGES.items()}
-    publish(fingerprint, pack("1.0.0", programs))
-    state = client("state", fingerprint)
+    repository = Repository(scratch, SPAM, "stage6")
+    spam = repository.spam
+
+    def client(name):
+        state = scratch / name
+        spam("repo", "add", "stage6", repository.path, "--root-sha256", repository.fingerprint,
+             "--root", state)
+        return state
+
+    trees = []
+    for name, programs in PACKAGES.items():
+        trees.append(scratch / "trees" / name)
+        write_package(trees[-1], name, "1.0.0", {p: BIN / p for p in programs})
+    repository.publish(*trees)
+    state = client("state")
     for name in PACKAGES:
         spam("install", name, "--root", state)
     installed = {p["name"] for p in json.loads(spam("list", "--json", "--root", state))}
@@ -173,19 +94,19 @@ def test():
     build(state)
     check(digest(image) == normal, f"the image from packages differs from {IMAGE}")
 
-    active = state / "profiles/default/current/tree/bin"
+    active = state / "profiles/default/current/tree"
     for name, names in PACKAGES.items():
         spam("remove", name, "--root", state)
         check(all((BIN / p).is_file() for p in names), f"{BIN} lacks a program of {name}")
-        refused(state, f"missing binary: {active / names[0]}")
+        refused(state, f"missing binary: {active / place(names[0])}")
         spam("install", name, "--root", state)
     for name, names in PACKAGES.items():
         for program in names:
-            stored = (active / program).resolve()
+            stored = (active / place(program)).resolve()
             restore = flip(stored)
             refused(state, str(stored), "are not intact")
             restore()
-    archive = (active / "slopsh").resolve().parents[2] / "package.slpkg"
+    archive = (active / "bin/slopsh").resolve().parents[2] / "package.slpkg"
     restore = flip(archive)
     refused(state, str(archive), "are not intact")
     restore()
@@ -193,24 +114,26 @@ def test():
     check(digest(image) == normal, "the image differs after everything was put back")
 
     # An archive changed in the repository is not installed, so its programs are missing.
-    published = repository / "packages" / f"{digest(archive)}.slpkg"
+    published = repository.path / "packages" / f"{digest(archive)}.slpkg"
     restore = flip(published)
-    other = client("state-changed", fingerprint)
+    other = client("state-changed")
     for name in PACKAGES:
         spam("install", name, "--root", other, fails=name == "slopsh")
     refused(other, f"missing binary: {other}/profiles/default/current/tree/bin/slopsh")
     restore()
 
     # Another program in a valid package reaches the image.
-    publish(fingerprint, pack("2.0.0", {"stage6-tests": {
+    write_package(scratch / "changed", "stage6-tests", "2.0.0", {
         "stage6-journal-record": BIN / "stage6-journal-record",
-        "stage6-crash-writer": BIN / "slophello"}}))
+        "stage6-crash-writer": BIN / "slophello"})
+    repository.publish(scratch / "changed")
     spam("repo", "update", "--root", state)
     spam("install", "stage6-tests@2.0.0", "--root", state)
     changed = scratch / "changed.img"
     build(state, changed)
     check(digest(changed) != normal, "the image ignores the installed programs")
-    run(["debugfs", "-R", f"dump /bin/stage6-crash-writer {scratch / 'dumped'}", changed])
+    run(["debugfs", "-R", f"dump /bin/stage6-crash-writer {scratch / 'dumped'}", changed],
+        scratch)
     check(digest(scratch / "dumped") == digest(BIN / "slophello"),
           "the image does not hold the installed program")
 
@@ -218,7 +141,7 @@ def test():
 if scratch.exists():
     shutil.rmtree(scratch)
 os.umask(0o022)
-packing.mkdir(parents=True)
+scratch.mkdir(parents=True)
 normal = digest(IMAGE)
 reports = BUILD / "reports"
 reports.mkdir(parents=True, exist_ok=True)
