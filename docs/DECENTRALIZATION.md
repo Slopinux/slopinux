@@ -132,8 +132,11 @@ image is a development image, built from this tree. Only an owner signs, publish
    python3 scripts/tests/live-iso-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    ```
 
-For an update, publish the new packages and repeat steps 3 to 6. A new kernel, loader or tool
-and a changed file of `config/slop` need steps 3 to 6 too.
+7. **Open:** nobody has decided yet who publishes the images, where, and how a user checks
+   them. An owner does it, after the two reviews that [stage10](stage10/STATUS.md) still names.
+
+For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
+and a changed file of `config/slop` or of the scripts in the locks need them too.
 
 ## Phase 3 — tools for separate projects, and pilots
 
