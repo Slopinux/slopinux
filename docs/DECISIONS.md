@@ -3262,8 +3262,9 @@ one and mark the old one `Superseded by D-NNN`.
      `slopcc-bootstrap` too. There are no permanent exceptions. How often changes span
      components decides the order and the tests.
   2. Packages with several programs are split: `slopinit` and `slopctl`, `sloplogd` and `sloplog`,
-     the five account programs, the five compiler programs, the two of Stage 10. A link such as
-     `slopui` or a command of `slopbox` is not a program of its own.
+     the five account programs, the five compiler programs, the two of Stage 10 and the two test
+     programs of Stage 6. A link such as `slopui` or a command of `slopbox` is not a program of
+     its own.
   3. A library also gets a versioned SPAM package. Its source archive stays: builds pin it, and
      Rust needs it. The SDK records the version and SHA-256 of what it is made from.
   4. Code that several programs compile in becomes a library or a public header with one owner
@@ -3439,9 +3440,10 @@ one and mark the old one `Superseded by D-NNN`.
   - The library in a release made on Linux is compiled by GCC, the one in `slopcc` 0.1.1 by
     `slopcc`. `slopld` links both (`slopcc-cc-test` uses GCC's). A recipe would give the second. The
     owners should decide which one is published.
-  - The split packages were made from the prepared `slopcc` package for the test. `make
-    release` in `sloplibc`'s own repository writes and tries the real package, without a recipe,
-    but steps 1 to 5 are not done.
+  - `run-test-slopcc-package` tries the change twice: with the library that `slopcc`'s package has
+    now, and with the package that `sloplibc`'s own repository prepares. So the library compiled by
+    GCC works in recipes and profiles, and the rollback too. It uses `slophello` and a small
+    program. Steps 1 to 5 are not done.
   - `sloptls` still has no package, although D-258 wants one for every library. A compiled Rust
     library works only with the `rustc` that made it, so the owners should decide whether its
     package holds the source or waits.
