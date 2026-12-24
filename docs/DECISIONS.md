@@ -285,7 +285,8 @@ one and mark the old one `Superseded by D-NNN`.
      the components' rules are unchanged. There is no UBSan `start.o`: it is assembly, and
      both builds make the same bytes.
   2. `test/` is a directory of its own, and no rule for a production program names it.
-     `make sdk-test` fails if a production build uses it.
+     `make sdk-test` fails if a production build uses it: it reads the commands and the
+     dependency files.
   3. `sdk.mk` has the audit rule for `*-ubsan` programs that is in the top Makefile here.
      The audit is the same one.
   4. The SDK gets `source/sloplibc/`: the C and assembly sources, all headers and the build
@@ -320,7 +321,7 @@ one and mark the old one `Superseded by D-NNN`.
      system tree of its own: it carries the finished disk image.
   2. What differs is data: `STAGE6`, `DISK` and `LIVE` name `/init`, the programs, units,
      accounts, extra files and modes. Slopbox links, directories and common modes are
-     listed once.
+     listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
      report. Links, directories and FIFOs are not in that list.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
@@ -358,8 +359,9 @@ one and mark the old one `Superseded by D-NNN`.
   1. `scripts/split-component.py` writes the new repository from commits of this one. `PATHS`
      in it lists what belongs to the component. It refuses a path without files, and a file
      with the component's name in its path that no entry covers.
-  2. The result has two branches. `main` is the history: every commit that changed these
-     paths, with its author, dates and message. `build/slopinux-sdk` adds one commit that
+  2. The result has two branches. `main` is the history: the commits that `git log -- PATHS`
+     lists, with their author, dates and message. Of the same change on two merged branches
+     that is only one. `build/slopinux-sdk` adds one commit that
      makes the repository build on its own, so that the owner can review it as a pull request.
   3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
      unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)
@@ -368,11 +370,16 @@ one and mark the old one `Superseded by D-NNN`.
      arguments, because they exist only after an owner's release. The commit also turns links
      to documents that stay here into web addresses.
   5. The same commits and arguments give the same commit IDs. When this repository has moved
-     on, another run only adds commits to `main`. The one new commit has the author, date and model credit of the last
-     change to `<component>/repository/`. The script uses no network and pushes nothing.
+     on, another run usually only adds commits to `main`. But if a merge brought a change that was
+     here already, `main` can have the other of the two commits. So before a push to a repository
+     that has a `main`, that one must be an ancestor of the new one, and a push is never forced. The
+     one new commit has the author, date and model credit of the last change to
+     `<component>/repository/`. The script uses no network, pushes nothing and refuses a shallow
+     clone.
   6. `make split-test` writes the repository from the working tree and runs its `make check`
      and `make release` with the SDK archive of the same build. The program must equal the
-     ordinary build's. `make run-test-sdk` boots it with the new repository's `make run-tests`.
+     ordinary build's, and the recipe must also compile a source file that is added.
+     `make run-test-sdk` boots it with the new repository's `make run-tests`.
 - **Alternatives:** `git subtree split` moves one directory to the top and cannot take tests
   and documents along. `git filter-repo` is another tool to install for what `git fast-export`
   does with a list of paths. A copy without history loses who wrote what and why. Templates
@@ -506,6 +513,9 @@ one and mark the old one `Superseded by D-NNN`.
     scope only root can do that; in the user scope it affects that user alone.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
+  - `release.py prepare` checks the files of the package, not what its recipe installs. Here
+    `run-test-slopcc-package` compares the two for the recipes it builds.
+  - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
     in the profile.
@@ -533,8 +543,10 @@ one and mark the old one `Superseded by D-NNN`.
      `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
      on `main` built and tested, and fails if there is no such run or N is not the archive's
      version.
-  5. `make component-ci-test` compares the image and the snapshot of the two workflows and
-     fails if `component.yml` gets more permissions or a secret.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows. It
+     fails if `component.yml` gets more permissions or a secret, and if `sdk-release.yml` could
+     publish anything but the archive that a successful run of `ci.yml` on `main` kept for the
+     tagged commit.
 - **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
   each component's CI takes longer than the component itself, needs Rust, and tests an
   SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
@@ -601,7 +613,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
      with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
      audited programs and its script `/test`. The kernel unpacks both in order, so a program
-     also replaces the image's own of the same name.
+     also replaces the image's own of the same name. One named `slopinit` is put in as `/init`, the
+     others in `/bin`.
   5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
      ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
      passes only if the console has the whole line `[result] boot-test: PASS`. slopinit

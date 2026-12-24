@@ -19,11 +19,14 @@ components themselves (some with the Makefile), 44 involved other shared code an
 the Makefile. Separate repositories could avoid at most the last two groups, about 66.
 So shared files are split first.
 
-Measured again on 2026-12-23, after the documents and the Makefile were split (phase 0): 14
-merges, one with a conflict, only in `docs/DECISIONS.md` (two branches had taken the same
-number) and `docs/STATUS.md`. #475 and #476 changed one component each and edited no shared
-file. Joining the three branches of #484, which all changed the build itself, still gave
-conflicts in the Makefile's target lists and the shared documents. 14 merges are few, so
+Measured again on 2026-12-23: the 14 merges from #468 to #483, after the documents were split
+(phase 0); 10 of them came after the split of the Makefile (#472). GitHub made 11 of the 14, and
+those never conflict, so only the merges made locally can be compared: about 480 of 611 had
+conflicts before and 1 of 3 after, only in `docs/DECISIONS.md` (two branches had taken the same
+number) and `docs/STATUS.md`. #475 and #476 edited no shared file. #476, a change of `slopsh`,
+also edited `slopcc/vars.mk`, because `slopcc`'s build repeats how `slopsh`'s fault test is
+linked. Joining the three branches of #484, which all changed the build itself, still gave
+conflicts in the Makefile's target lists and the shared documents. Three merges are few, so
 measure once more when the components have moved.
 
 Counted on 2026-12-23, commits since 2026-12-08 that change a component's code or tests, and
@@ -150,8 +153,15 @@ Only an owner merges, tags, signs and publishes. In this order:
    Both branches can be pushed before steps 1 and 2, but then CI there fails until a commit
    puts the published SDK into `sdk.lock` and a commit of `main` into
    `.github/workflows/ci.yml`. If slopfetch's files changed here in between, run the script
-   again: its `main` then has only additional commits, to push and to merge into the pull
-   request.
+   again with a new directory. Its `main` then usually has only additional commits. Push it only if
+   this succeeds, never with force, and merge it into the pull request:
+
+   ```sh
+   git fetch https://github.com/Slopinux/slopfetch.git main
+   git merge-base --is-ancestor FETCH_HEAD main
+   ```
+
+   If it fails, commit the changes there by hand instead.
 4. **Owner:** merge that pull request when its CI passes. From then on slopfetch changes only
    in its own repository, and the copy here stays as it is.
 5. **Agent:** a pull request there with version 0.1.3, as its README describes. 0.1.2 was
