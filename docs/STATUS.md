@@ -25,6 +25,8 @@ Edit a row only when a component's state changes.
 | SlopBoot | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | Slopinux Live | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
 | Stage 10 media | SYSTEM-TESTED | [stage10](stage10/STATUS.md) |
+| stage10-firstboot | SYSTEM-TESTED | [stage10-firstboot](stage10-firstboot/STATUS.md) |
+| stage10-install | SYSTEM-TESTED | [stage10-install](stage10-install/STATUS.md) |
 | build system | UNIT-TESTED | below |
 | Stage 6 root image | SYSTEM-TESTED | below |
 | ELF audit | UNIT-TESTED | below |

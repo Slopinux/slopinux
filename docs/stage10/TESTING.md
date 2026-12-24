@@ -1,5 +1,9 @@
 # stage10 tests
 
+The programs of the first boot and of the installer have tests of their own:
+[stage10-firstboot](../stage10-firstboot/TESTING.md) and
+[stage10-install](../stage10-install/TESTING.md).
+
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
@@ -46,8 +50,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   This snapshot cannot detect earlier transient read-only mounts.
   Default `TIMEOUT` of each boot: 240 s, by D-081's rule from the slowest TCG boot,
   55.2 s on the developer host (2026-12-23; 29 to 49 s with KVM).
-- `make stage10-test` (in `check`) audits the installer and first-boot ELF
-  binaries and checks the partition table, staged file modes under different
+- `make stage10-test` (in `check`) needs the audited installer and first-boot
+  programs and checks the partition table, staged file modes under different
   source and builder umasks, and slopbox links against `BASE_COMMANDS` in
   `scripts/release.py`. For the Stage 6 image, the disk and Live, with programs
   from a `bin` directory and from an installed profile, the list of files that

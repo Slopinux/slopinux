@@ -764,7 +764,7 @@ These targets are the same for all components, in the SDK's
 
 `scripts/split-component.py` writes such a repository from this one, with the history of the
 component's files (D-246). `<component>/repository/` has what only that repository needs, and
-`split.toml` in it lists the component's files. Files that
+`split.toml` in it lists the component's files and the paths they had before (D-264). Files that
 every component's repository gets are in `scripts/component-repository/`. A rule that works in
 both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` there.
 
@@ -858,6 +858,8 @@ Targets, created as the stages need them:
 | `make run-test-stage6-packages` | Install, update and roll back the `slopuser` package on the root image; `passwd` must stay the set-user-ID `/bin/passwd` and work (D-243) | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
+| `make stage10-firstboot` / `stage10-install` | Build/audit the program of the first boot / the installer | 10 |
+| `make stage10-firstboot-test` / `stage10-install-test` | Run their source without its effects: the input checks and the order of the steps (D-264, run by `make check`) | 10 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
@@ -1146,6 +1148,7 @@ slopcc-build/  rules for the other components as compiled by slopcc (D-253)
 slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
+stage10/     rules of the bootable media; stage10-firstboot/ and stage10-install/ are their two programs
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

@@ -281,6 +281,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-260 | sloplibc builds in its own repository, and a component can be tried with a candidate of it | project (this file) |
 | D-261 | A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254) | project (this file) |
 | D-262 | A component's repository that exists already is written again without a new history (amends D-246) | project (this file) |
+| D-264 | The first boot program and the installer get a repository each (amends D-245, D-246, D-249) | project (this file) |
 
 ---
 
@@ -706,7 +707,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:**
   - `#123` in an old message means an issue or pull request of `Slopinux/slopinux`; the new
     repository's README says so. Signatures of old commits are lost, because their IDs change.
-  - The history starts at the paths as they are now. What a component once had in shared
+  - The history starts at the paths as they are now, unless `split.toml` names former ones
+    (D-264). What a component once had in shared
     files, such as the old `Makefile` and `docs/TESTING.md`, stays only here.
   - The check for forgotten files goes by name. A file without the component's name is
     noticed only if a test needs it.
@@ -730,7 +732,7 @@ one and mark the old one `Superseded by D-NNN`.
      `packages/package.toml.in`.
   2. `make packages` writes the trees for `spam package` to `build/packages/NAME/`, with
      `SHA256SUMS`, from the audited programs in `build/bin`. It signs and publishes nothing.
-  3. The Stage 10 programs are one package, `stage10`, and are in `libexec/`: each is only
+  3. The Stage 10 programs are one package each (D-264), and are in `libexec/`: each is only
      the `/init` of an image and refuses to run as anything else.
   4. The two test programs of the Stage 6 image are the package `stage6-tests`, marked
      `test-only`. `make packages` leaves it out.
@@ -3497,3 +3499,40 @@ one and mark the old one `Superseded by D-NNN`.
   second list no longer has, and pushes without force. On copies of the published repositories of
   `spam`, `slopbox`, `slopfetch`, `slopcc` and `slopnet` both branches contained the published ones and
   had the same files as a new export (2026-12-24, nothing pushed).
+
+## D-264 — The first boot program and the installer get a repository each (amends D-245, D-246, D-249)
+
+- **Date:** 2026-12-24 · **Status:** the target is decided by the owners (D-258); the details are
+  proposed for review.
+- **Problem:** `stage10-firstboot` and `stage10-install` were two files in `stage10/`, beside the rules
+  that make the media, and one package. A repository keeps the directory of its component and has
+  one package. Both programs refuse to run except as `/init` and one writes to a disk, so no host
+  test ran them: they would have had no test in their own repository.
+- **Choice:**
+  1. Each program has its own directory with the source, rules and `repository/`. `stage10/` keeps the
+     rules of the media, SlopBoot and Live. The source files keep their names, so the programs have
+     the same bytes as before.
+  2. `former` in `split.toml` names the paths that files had before, and the history of the new
+     repository begins there. The script refuses a path that still exists or never did.
+  3. The package `stage10` becomes `stage10-firstboot` and `stage10-install`, both 0.1.0. It was never
+     published. The programs stay in `libexec/`: `RELEASE_DIRECTORY` in `settings.mk` says so, and
+     `split-test.py` compares each component's package with `packages/base.toml`.
+  4. A host test of each program compiles its source together with replacements for every function
+     that would change the system. Before that program runs, the test reads its object file and
+     refuses any function of the C library that is not in a short list. So a new system call in the
+     program stops the test instead of reaching the host.
+  5. In QEMU the new repository boots each program alone as `/init`, where it must give up and
+     power off, and starts it as root in a running system, where it must do nothing.
+  6. They are prepared before the components of items 4 and 5 of
+     [the order](DECENTRALIZATION.md#the-order), because they share no code with anything.
+- **Alternatives:** a history that begins with the move would lose who wrote the programs and why.
+  Test hooks in the programs would put test code into something that writes to disks. Splitting the
+  checks into files of their own would change both programs only for the test. Running the real
+  programs on the host in a namespace is what AGENTS.md §7 forbids.
+- **Limits:**
+  - A whole installation and a whole first boot are tested only here, by `run-test-stage10`, which
+    needs SlopBoot, the other programs and the media tools.
+  - The host tests run the source as GCC compiles it for the test, not the released file.
+  - `split.toml` of these two has no `recipe-suite`: the program built by the recipe is only built, not
+    run. An agent tries it in QEMU in step 7 of the move.
+  - The new repositories do not exist yet.
