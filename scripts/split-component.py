@@ -3,13 +3,14 @@
 
 usage, in this repository:
   split-component.py COMPONENT OUT --sdk-url URL --sdk-sha256 SUM --workflow COMMIT
-                     [--commit COMMIT]
+                     [--commit COMMIT] [--allow-shallow]
 
 OUT is a new directory. It becomes a Git repository with two branches:
 
-  main                 every commit up to --commit (default HEAD) that changed one of the
-                       component's paths, with only those paths, and with its own author,
-                       dates and message
+  main                 the commits up to --commit (default HEAD) that `git log -- PATHS` lists
+                       for the component's paths, with only those paths, and with their own
+                       author, dates and message. Those are the commits that changed one of
+                       them, but of the same change on two merged branches only one
   build/slopinux-sdk   one commit on top. The files in COMPONENT/repository/ move to the top,
                        those that every component's repository has come from
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
@@ -23,11 +24,18 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
   stays    what has the component's name in its path, but does not go along
 
 The paths stay the same there. Every file with the component's name in its path must be in one
-of the lists. split-test.py uses the other keys.
+of the lists, and no listed path may be, or be below, one of another list. split-test.py uses the other keys.
 
-The same arguments and commits give the same two commit IDs, and a later --commit only adds
-commits to main. It reads no file that is not committed, uses no network, changes nothing here
-and pushes nothing.
+The same arguments and commits give the same two commit IDs. A later --commit usually only adds
+commits to main. But if a merge since then brought a change that was here already, main can have
+the other one of the two commits and no longer contain the earlier main. So before a push to a
+repository that has a main, this must succeed, and it must never be forced:
+
+  git -C OUT fetch URL main && git -C OUT merge-base --is-ancestor FETCH_HEAD main
+
+The script reads no file that is not committed, uses no network, changes nothing here and
+pushes nothing. It refuses a shallow clone, which would give a history that is cut off;
+--allow-shallow is for tests in CI, which has no other.
 """
 import argparse
 import os
@@ -46,7 +54,11 @@ SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
 # Neither the user's settings nor a calling Git may change the result.
 ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
-       "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+       "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+       # Git reads these two of the user without any setting.
+       "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.excludesFile",
+       "GIT_CONFIG_VALUE_0": os.devnull, "GIT_CONFIG_KEY_1": "core.attributesFile",
+       "GIT_CONFIG_VALUE_1": os.devnull}
 
 
 def refuse(message):
@@ -76,12 +88,17 @@ def settings(source, commit, component):
 
 
 def paths_of(source, commit, component, lists):
-    """What the new repository gets. Refuse a listed path that has no file, and a file named
-    after the component that no list has."""
+    """What the new repository gets. Refuse a listed path that has no file or that another list
+    has too, and a file named after the component that no list has."""
     paths = sorted(lists["moves"] + lists["copies"])
     for path in [*paths, *lists["stays"]]:
         if not files(source, commit, path):
             refuse(f"{path} is in split.toml, but not in the commit")
+    listed = [(name, path) for name in ("moves", "copies", "stays") for path in lists[name]]
+    for name, path in listed:
+        if any(name != other and (path == top or path.startswith(f"{top}/"))
+               for other, top in listed):
+            refuse(f"{path} is in more than one list of split.toml, or below a path of another")
     known = files(source, commit, *paths, *lists["stays"]).keys()
     for path in sorted(files(source, commit).keys() - known):
         if component in path:
@@ -179,10 +196,14 @@ def main():
     parser.add_argument("--workflow", required=True, metavar="COMMIT",
                         help=f"full ID of a commit on main of Slopinux/slopinux with {WORKFLOW}")
     parser.add_argument("--commit", default="HEAD", help="the last commit to take (HEAD)")
+    parser.add_argument("--allow-shallow", action="store_true",
+                        help="take a history that is cut off, only for tests")
     args = parser.parse_args()
 
     source = Path(git(".", "rev-parse", "--show-toplevel").removesuffix("\n"))
     commit = git(source, "rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
+    if git(source, "rev-parse", "--is-shallow-repository") != "false\n" and not args.allow_shallow:
+        refuse("this clone is shallow and has not the whole history: run git fetch --unshallow")
     out = Path(os.path.abspath(args.out))
     if os.path.lexists(out):
         refuse(f"{out} exists already")
