@@ -287,8 +287,10 @@ one and mark the old one `Superseded by D-NNN`.
      `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
      on `main` built and tested, and fails if there is no such run or N is not the archive's
      version.
-  5. `make component-ci-test` compares the image and the snapshot of the two workflows and
-     fails if `component.yml` gets more permissions or a secret.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows. It
+     fails if `component.yml` gets more permissions or a secret, and if `sdk-release.yml` could
+     publish anything but the archive that a successful run of `ci.yml` on `main` kept for the
+     tagged commit.
 - **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
   each component's CI takes longer than the component itself, needs Rust, and tests an
   SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
