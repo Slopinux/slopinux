@@ -1091,11 +1091,24 @@ check_status "insmod without a file" 2 "$BOX" insmod
 check_status "insmod of a missing file" 1 "$BOX" insmod "$WORK/no-such-module.ko"
 long_param=$(printf '%01100d' 0)
 check_status "insmod with over-long parameters" 2 "$BOX" insmod /dev/null "$long_param"
-# Any status but 0 (privileged, or the guard itself could not run) skips the case. The guard
-# must be there, or the case would be skipped everywhere without a failure.
+# Only status 0 runs the case. A guard that gives no reason for another status is missing or
+# broken, which is a failure, or the case would be skipped everywhere without one.
 hostcaps=${HOSTCAPS:-$root/scripts/hostcaps.py}
-if [ -f "$hostcaps" ]; then pass; else fail "$hostcaps is missing"; fi
-if privilege=$("$PYTHON" "$hostcaps" sys_module 2>>"$log"); then
+# ask_guard GUARD: 0 if the kernel refuses to load modules, 1 with the reason in $privilege if
+# it may not, 2 if the guard does not say.
+ask_guard() {
+    privilege=$("$PYTHON" "$1" sys_module 2>>"$log") && return 0
+    [ -n "$privilege" ] && return 1
+    return 2
+}
+echo 'raise SystemExit("broken")' > "$WORK/broken-guard.py"
+for guard in "$WORK/broken-guard.py" "$WORK/no-such-guard.py"; do
+    ask_guard "$guard"
+    if [ $? -eq 2 ]; then pass; else fail "$guard is not noticed"; fi
+done
+ask_guard "$hostcaps"
+guarded=$?
+if [ "$guarded" -eq 0 ]; then
     printf 'not a module\n' > "$WORK/fake.ko"
     check_status "insmod without privilege" 1 "$BOX" insmod "$WORK/fake.ko"
     if "$BOX" insmod "$WORK/fake.ko" 2>&1 | grep -q "Operation not permitted"; then
@@ -1103,8 +1116,10 @@ if privilege=$("$PYTHON" "$hostcaps" sys_module 2>>"$log"); then
     else
         fail "insmod without privilege reports EPERM"
     fi
+elif [ "$guarded" -eq 2 ]; then
+    fail "insmod without privilege: $hostcaps does not say whether the kernel refuses modules"
 else
-    skipped="insmod without privilege (${privilege:-the privilege check did not run})"
+    skipped="insmod without privilege ($privilege)"
     echo "slopbox-test: SKIP: $skipped; the host kernel is never asked to load a module"
     echo "SKIP: $skipped" >>"$log"
 fi

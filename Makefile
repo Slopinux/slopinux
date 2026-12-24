@@ -125,7 +125,7 @@ SDK_SPAM_AUDIT     := $(BUILD)/.audit-spam
 SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
 
 # The tests of the components' future repositories (D-249). slopsh's also runs slopsh-test, so
-# it runs beside that one, on a quiet machine (CHECK_LAST).
+# it needs a quiet machine; it also builds, so nothing runs beside it (CHECK_LAST).
 SPLIT_TESTS := $(patsubst %/repository/split.toml,split-test-%,$(wildcard */repository/split.toml))
 SPLIT_TESTS_LAST := split-test-slopsh
 
@@ -189,7 +189,7 @@ all: $(ALL_TARGETS)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan $(SPLIT_TESTS_LAST) \
+CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT $(SPLIT_TESTS_LAST) \
     .WAIT spam-http-run .WAIT spam-https-run
 check: $(CHECK_TARGETS) $(CHECK_LAST)
 	@echo "check: PASS"
@@ -815,9 +815,10 @@ check-env:
 	@CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" CLIPPY="$(CLIPPY)" LD="$(LD)" \
 	    RUST_VERSION="$(RUST_VERSION)" RUST_TARGET="$(RUST_TARGET)" scripts/check-env.sh
 
-# Some tests leave directories that rm may not empty (#513).
+# Some tests leave directories that rm may not empty (#513). The - is for those of another user,
+# into which find may not go: rm then still deletes the rest.
 clean:
-	[ ! -d $(BUILD) ] || find $(BUILD) -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+	-[ ! -d $(BUILD) ] || find $(BUILD) -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
 	rm -rf $(BUILD)
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
 

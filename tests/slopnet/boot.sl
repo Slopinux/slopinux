@@ -15,9 +15,13 @@ contains() {
     esac
 }
 
+# lacks TEXT ARGUMENT...: slopnet succeeds and does not say TEXT.
 lacks() {
-    case "$2" in
-        *"$3"*) fail "$1 still says '$3': $2" ;;
+    text=$1
+    shift
+    said=$(slopnet "$@") || fail "slopnet $* fails: $said"
+    case "$said" in
+        *"$text"*) fail "slopnet $* still says '$text': $said" ;;
     esac
 }
 
@@ -34,8 +38,9 @@ refused() {
 
 # Nothing has configured the network yet.
 contains link "$(slopnet link show lo)" "state=down"
-lacks addr "$(slopnet addr show lo)" "inet 127.0.0.1/8"
-[ -z "$(slopnet route)" ] || fail "there are routes before slopnet up"
+lacks "inet 127.0.0.1/8" addr show lo
+routes=$(slopnet route) || fail "slopnet route fails without routes"
+[ -z "$routes" ] || fail "there are routes before slopnet up: $routes"
 refused 1 " 0 received" ping -c 1 -W 1 127.0.0.1
 refused 1 "result=problem missing=link,address,default-route,nameserver" check
 
@@ -59,10 +64,10 @@ slopnet route add 192.0.2.0/24 dev lo metric 7
 contains route "$(slopnet route)" "inet 192.0.2.0/24 dev=lo proto=static scope=link metric=7"
 refused 1 "File exists" route add 192.0.2.0/24 dev lo metric 7
 slopnet route del 192.0.2.0/24 dev lo metric 7
-lacks route "$(slopnet route)" 192.0.2.0
+lacks 192.0.2.0 route
 refused 1 "No such process" route del 192.0.2.0/24 dev lo metric 7
 slopnet addr del 10.9.0.1/24 dev lo
-lacks addr "$(slopnet addr show lo)" 10.9.0.1
+lacks 10.9.0.1 addr show lo
 refused 1 "Cannot assign requested address" addr del 10.9.0.1/24 dev lo
 
 # The configuration files. One bad file, and nothing changes; root refuses files that others
@@ -72,7 +77,7 @@ mkdir -p "$conf"
 printf 'address = 10.9.1.1/24\nnameserver = 192.0.2.53\n' >"$conf/lo.conf"
 printf 'address = 10.9.2.1\n' >"$conf/none0.conf"
 refused 1 "$conf/none0.conf:1: 10.9.2.1: expected ADDRESS/LENGTH" up
-lacks addr "$(slopnet addr show lo)" 10.9.1.1
+lacks 10.9.1.1 addr show lo
 [ ! -e /etc/resolv.conf ] || fail "up with a bad file wrote /etc/resolv.conf"
 rm "$conf/none0.conf"
 chmod 664 "$conf/lo.conf"
@@ -86,7 +91,7 @@ plan=$(slopnet up -n)
 link lo up
 addr add 10.9.1.1/24 dev lo
 nameserver 192.0.2.53" ] || fail "up -n prints another plan: $plan"
-lacks addr "$(slopnet addr show lo)" 10.9.1.1
+lacks 10.9.1.1 addr show lo
 (umask 077; slopnet up)
 slopnet up || fail "up does not accept what it has already configured"
 contains addr "$(slopnet addr show lo)" "lo inet 10.9.1.1/24 scope=global"

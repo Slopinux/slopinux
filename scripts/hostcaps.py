@@ -18,8 +18,8 @@ HOSTCAPS.
 
 Usage: hostcaps.py CAPABILITY...   (net_admin, sys_module)
 Exit status: 0 if the process is not root and holds none of them; 1 with the reason
-on stdout otherwise; 2 for a usage error. A caller treats every status but 0 as
-"skip".
+on stdout otherwise; 2 for a usage error. A caller runs the case only for 0, and skips it
+only if there is a reason.
 """
 
 import os
