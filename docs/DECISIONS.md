@@ -3284,14 +3284,20 @@ one and mark the old one `Superseded by D-NNN`.
      in no image: name, version, SHA-256, repository and commit. The repository is the package's
      own or `slopinux`; `slopcc-bootstrap` comes from `slopcc`.
   2. `scripts/released_inputs.py` takes the archives from the image locks and the newest recorded
-     release of each package that is in no image. It reads `sdk.lock` and every other `NAME.lock`
-     at the recorded commit, not on `main`. It names each package that has another SDK than the
-     one in `scripts/sdk-version` on `main`, or another library than the newest release. The commit
-     must be the one of the release's tag.
-  3. A package made in this repository has no `sdk.lock` and no tag. `packages/base.toml` at its
-     commit must have its version, and `sloplibc/`, `slopcrypto/` and `scripts/toolchain.mk` must
-     be the same as in the SDK's commit. For `spam`, `sloptls/` must be that of `main`.
-  4. It only reads, and it is one program for all components. `make check` requires only a record
+     release of each package. It reads `sdk.lock` and every other `NAME.lock` at the recorded
+     commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
+     with its own lock must be the newest release.
+  3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
+     `scripts/toolchain.mk` without the kernel for QEMU, and `slopcrypto/` for the packages that
+     link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and that SDK must
+     have those of `main`. So a new SDK alone asks for no new release, and a fix without a higher
+     number is noticed.
+  4. A package made in this repository has no `sdk.lock` and no tag. `packages/base.toml` at its
+     commit must have its version, and the same directories are compared at that commit. For
+     `spam`, `sloptls/` must be that of the newest release, or of `main` before the first one.
+  5. As long as this repository has a copy of `sloplibc` that was released on its own, the copy in
+     the SDK must be that of the newest release.
+  6. It only reads, and it is one program for all components. `make check` requires only a record
      for each package in a committed lock. An agent runs the rest, which needs the network, before
      new image locks are merged.
 - **Alternatives:** the package could name its SDK itself, which would need no records. But a
@@ -3306,6 +3312,9 @@ one and mark the old one `Superseded by D-NNN`.
   - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
     asks for a new `spam` made here.
   - A newer release of a library asks for new packages, unless `--library` names the older one.
+  - The packages that do not link `slopcrypto` are a list in the program. A name that is missing
+    there is compared. When `slopcrypto` gets a repository, its copy here has to be compared with
+    its releases too.
   - The packages `sloplibc` and `slopcrypto` are not compared with the SDK, which is made from
     them. They must be the newest release.
   - After a fix in `sloplibc` a recorded `slopcc-bootstrap` needs a new version too.
