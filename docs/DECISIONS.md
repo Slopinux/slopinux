@@ -3265,24 +3265,36 @@ one and mark the old one `Superseded by D-NNN`.
   looks right and the image still has the faulty code. `spam` can also pin an old `sloptls`
   while its SDK is new.
 - **Choice:**
-  1. `packages/released.txt` has one line for each published archive: name, version, SHA-256,
-     repository and commit.
-  2. `scripts/released_inputs.py` takes the archives from the image locks and reads `sdk.lock` and
-     every other `NAME.lock` at the recorded commit, not on `main`. It names each package that
-     has another SDK or library than it is told to expect. The commit must be the one of the
-     release's tag.
-  3. A package made in this repository has no `sdk.lock`. For it, `sloplibc/` and `slopcrypto/`
-     must be the same as in the SDK's commit, for `spam` also `sloptls/`.
-  4. It only reads, and it is one program for all components. It runs before new image locks
-     are merged.
+  1. `packages/released.txt` has one line for each published archive, also of a package that is
+     in no image: name, version, SHA-256, repository and commit. The repository is the package's
+     own or `slopinux`; `slopcc-bootstrap` comes from `slopcc`.
+  2. `scripts/released_inputs.py` takes the archives from the image locks and the newest recorded
+     release of each package that is in no image. It reads `sdk.lock` and every other `NAME.lock`
+     at the recorded commit, not on `main`. It names each package that has another SDK than the
+     one in `scripts/sdk-version` on `main`, or another library than the newest release. The commit
+     must be the one of the release's tag.
+  3. A package made in this repository has no `sdk.lock` and no tag. `packages/base.toml` at its
+     commit must have its version, and `sloplibc/`, `slopcrypto/` and `scripts/toolchain.mk` must
+     be the same as in the SDK's commit. For `spam`, `sloptls/` must be that of `main`.
+  4. It only reads, and it is one program for all components. `make check` requires only a record
+     for each package in a committed lock. An agent runs the rest, which needs the network, before
+     new image locks are merged.
 - **Alternatives:** the package could name its SDK itself, which would need no records. But a
   package built from the recipe on Slopinux is linked with the library of the `slopcc` package,
   not with the SDK, so the same field would mean two things.
 - **Limits:**
   - The record connects an archive and a commit, and an owner has to compare it. The archive
     contains a signature, so nobody else can make it again from the commit.
-  - The expected versions are given by hand. Which program uses the faulty function is not
-    known, so all of them are reported.
-  - Any change in the library directories here counts, also one of a comment.
+  - A package in no image that was never recorded is not noticed. The `PASS` line lists what was
+    checked.
+  - Which program uses the faulty function is not known, so all of them are reported.
+  - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
+    asks for a new `spam` made here.
+  - A newer release of a library asks for new packages, unless `--library` names the older one.
+  - The packages `sloplibc` and `slopcrypto` are not compared with the SDK, which is made from
+    them. They must be the newest release.
+  - After a fix in `sloplibc` a recorded `slopcc-bootstrap` needs a new version too.
+  - A recorded `slopcc` made in this repository is refused, because it is not in
+    `packages/base.toml`. Only releases of its own repository can be recorded.
   - It has run only with the test's repositories, and once with `slophello` 1.0.1, which it
     refused because that release is older than the SDK. No base package is published yet.

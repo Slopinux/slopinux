@@ -201,13 +201,15 @@ image is a development image, built from this tree. Only an owner signs, publish
    pinned by its SHA-256, and raises `VERSION` in `slopfetch/main.c` to the version in
    `packages/base.toml`. Neither is written yet, and without the first the locks would name
    Arch's kernel. **Owner:** merge it.
-2. **Owner:** on the merged commit, sign and publish the packages that `make packages` writes
+2. **Owner:** publish the SDK of the merged commit if its number has no release yet
+   ([step 2](#moving-a-component)), because step 4 compares with it. On the same commit, sign and
+   publish in `core` the packages that `make packages` writes
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
    archives.
 3. **Owner or agent:** on the system that will build the images, best the container and
-   package snapshot of CI, write the locks. `HEX` is the fingerprint a client gives to
-   `spam repo add`, and `FILE` the CA file for `https`.
+   package snapshot of CI, write the locks. `HEX` is the fingerprint of `core` that a client gives
+   to `spam repo add`, and `FILE` the CA file for `https`.
 
    ```sh
    make image-locks SPAM_REPO=https://spam.piwo.ovh/core SPAM_REPO_NAME=core \
@@ -216,17 +218,17 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```
 
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
-   was made from, and check what the packages contain (D-259). `SUM` is the SHA-256 of the SDK
-   archive and `COMMIT` the commit of its tag. Name every library that has a `NAME.lock`
-   somewhere, today only `sloptls`:
+   was made from. Add one also for each new release, made with the SDK in its own repository, of a
+   package that is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`). Then check
+   what the packages contain (D-259):
 
    ```sh
-   python3 scripts/released_inputs.py packages/{disk,installer,live}.lock \
-       --sdk SUM --sdk-commit COMMIT --library sloptls=SHA256
+   python3 scripts/released_inputs.py
    ```
 
-   **Owner:** compare the versions and sums of the three locks and the new lines with what was
-   published, and merge them in a pull request of their own.
+   It prints the SDK and the libraries that it compared with. **Owner:** compare the three locks,
+   the new lines and these sums with what was published, and merge the locks and lines in a pull
+   request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
    system. They are written to `build/locked/`, each with its report. Any difference stops
    the build and is named. If one image is refused, all three in `build/locked/` stay as they
@@ -501,12 +503,13 @@ where again only an owner merges, tags, signs and publishes:
    ```
 
 5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   6). The check in step 4 there names every package that still contains the old library.
-6. **Owner:** withdraw the faulty versions in every channel that has them, so that `spam check`
-   warns whoever installed one ([README](spam/README.md)). `admin.py` and `publisher.py` are
-   those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the fingerprint of the
-   channel and `KEY` your `targets` key for it. Each request withdraws one version and needs a new
-   copy:
+   6). The check in step 4 there names every package in a lock or in `packages/released.txt` that
+   still contains the old library.
+6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
+   so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
+   `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the
+   fingerprint of the channel and `KEY` your `targets` key for it. Each request withdraws one
+   version and needs a new copy:
 
    ```sh
    python3 -IB publisher.py get dev COPY
