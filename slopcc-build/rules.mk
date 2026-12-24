@@ -274,7 +274,29 @@ $(SLOPCC_LIBC_TEST_DEBUG_INITRAMFS): $(SLOPB_AUDITS) scripts/make-initramfs.sh s
 # with it, which is installed and run; both results byte for byte those of slopcc-packages.
 # Deadline: D-081's rule over the slowest measured TCG run (TESTING.md): 4 x 98 s -> 420 s.
 SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
-$(SLOPCC_PACKAGE_INITRAMFS): $(SLOPCC_PACKAGES)/SHA256SUMS $(BUILD)/.audit-spam-build-selftest \
+
+# sloplibc's package as its own repository prepares it (D-261), with the list of files from there
+# and the library of the ordinary build, which GCC compiled: split-test-sloplibc requires the two to
+# be the same. And slophello from the compiler in slopcc's package with that library, which is what a
+# recipe that uses both packages must give.
+SLOPLIBC_PACKAGE := $(BUILD)/sloplibc-package
+$(SLOPLIBC_PACKAGE)/slophello: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCC_PACKAGES)/SHA256SUMS \
+        sloplibc/repository/settings.mk sloplibc/repository/recipe/package.toml.in \
+        scripts/release.py $(shell find sloplibc/include -name '*.h') slophello/slophello.c
+	@rm -rf $(SLOPLIBC_PACKAGE)
+	@set -e; list() { printf 'include sloplibc/repository/settings.mk\nlist:;@echo $$(%s)\n' $$1 | \
+	        env -u MAKEFLAGS $(MAKE_COMMAND) -s -f - list | \
+	        sed 's|=build/|=$(patsubst $(CURDIR)/%,%,$(BUILD))/|g'; }; \
+	    version=$$(list RELEASE_VERSION) files=$$(list RELEASE_PACKAGE) \
+	        sources=$$(list RELEASE_SOURCES); \
+	    $(PYTHON) scripts/release.py prepare sloplibc/repository/recipe $$version \
+	        $(SLOPLIBC_PACKAGE:$(CURDIR)/%=%) --library sloplibc --files $$files --sources $$sources
+	@tree=$(SLOPLIBC_PACKAGE)/tree/payload; tools=$(SLOPCC_PACKAGES)/packages/slopcc/payload/bin; \
+	    $$tools/slopcc -c -I$$tree/include -o $@.o slophello/slophello.c && \
+	    $$tools/slopld -static -o $@ $@.o $$tree/lib/start.o $$tree/lib/libsloplibc.a
+
+$(SLOPCC_PACKAGE_INITRAMFS): $(SLOPCC_PACKAGES)/SHA256SUMS $(SLOPLIBC_PACKAGE)/slophello \
+        $(BUILD)/.audit-spam-build-selftest \
         $(BUILD)/.audit-spam $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT) scripts/make-spam-build-initramfs.py \
         scripts/mkcpio.py
 	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-build-initramfs.py slopcc-package

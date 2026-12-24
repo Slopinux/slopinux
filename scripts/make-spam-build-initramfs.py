@@ -14,7 +14,9 @@ root onto a tmpfs.
 
 With the argument `slopcc-package` it builds the image of run-test-slopcc-package instead
 (D-219): the same programs without sandbox-probe, and in /fixtures what `make
-slopcc-packages` made (the self-test runs its second suite when it finds that).
+slopcc-packages` made (the self-test runs its second suite when it finds that), the package that
+sloplibc's own repository prepares, and in /fixtures/reference the slophello that a recipe must
+give with that library (D-261).
 """
 from pathlib import Path
 import gzip
@@ -142,6 +144,9 @@ if slopcc:
     SCRIPTS = {}
     for name in ["packages", "recipes"]:
         shutil.copytree(build / "slopcc-packages" / name, work / "fixtures" / name)
+    shutil.copytree(build / "sloplibc-package/tree", work / "fixtures/packages/sloplibc")
+    (work / "fixtures/reference").mkdir(mode=0o755)
+    shutil.copy(build / "sloplibc-package/slophello", work / "fixtures/reference/slophello")
 for name, script in SCRIPTS.items():
     recipe = work / "fixtures" / name
     (recipe / "sources").mkdir(parents=True, mode=0o755)

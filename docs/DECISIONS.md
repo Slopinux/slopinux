@@ -3436,9 +3436,10 @@ one and mark the old one `Superseded by D-NNN`.
   - The library in a release made on Linux is compiled by GCC, the one in `slopcc` 0.1.1 by
     `slopcc`. `slopld` links both (`slopcc-cc-test` uses GCC's). A recipe would give the second. The
     owners should decide which one is published.
-  - The split packages were made from the prepared `slopcc` package for the test. `make
-    release` in `sloplibc`'s own repository writes and tries the real package, without a recipe,
-    but steps 1 to 5 are not done.
+  - `run-test-slopcc-package` tries the change twice: with the library that `slopcc`'s package has
+    now, and with the package that `sloplibc`'s own repository prepares. So the library compiled by
+    GCC works in recipes and profiles, and the rollback too. It uses `slophello` and a small
+    program. Steps 1 to 5 are not done.
   - `sloptls` still has no package, although D-258 wants one for every library. A compiled Rust
     library works only with the `rustc` that made it, so the owners should decide whether its
     package holds the source or waits.

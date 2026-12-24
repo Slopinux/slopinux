@@ -66,8 +66,12 @@ have the rest.
   byte for byte what the installed `slopcc` and `slopld` make. Then the same files are
   published as two packages, `sloplibc` and a `slopcc` 0.2.0 that needs it (D-261): `sloplibc` is
   refused beside the old `slopcc`, a recipe builds with `cc` in the sandbox, and after an upgrade
-  and after the rollback `cc` gives the same program. 77 checks. It has no
-  default-build twin (`NO_TWIN` in `run-test-images-test.py`).
+  and after the rollback `cc` gives the same program. The same follows with the package that
+  `sloplibc`'s own repository prepares, whose library GCC compiled: a recipe with `cc` and one
+  with the paths of D-261's step 3 must give the `slophello` that the same compiler and library
+  give outside, after the upgrade `cc` must link the new library, and after the rollback the old
+  one. All of these programs run. 103 checks. It has no default-build twin (`NO_TWIN` in
+  `run-test-images-test.py`).
 - `make slopcc-packages-test` (part of `make check`; issue #402,
   `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
   `scripts/make-slopcc-packages.py`, requires `--verify` to accept it, plants 14 defects
