@@ -6,7 +6,7 @@
 #   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
 #   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
 #   RELEASE_SOURCES   the files that the recipe builds them from
-#   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any
+#   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
 #
@@ -16,7 +16,8 @@
 #
 # and adds the boot tests and what else the component needs only there.
 
-.PHONY: all check run-tests release analyze clippy repro-check ubsan-check
+.PHONY: all check run-tests release analyze clippy repro-check ubsan-check \
+    sdk-parts-check
 
 ALL_TARGETS    :=
 CHECK_TARGETS  :=
@@ -29,7 +30,8 @@ include settings.mk
 
 all: $(ALL_TARGETS)
 
-check: all $(CHECK_TARGETS) analyze repro-check $(if $(UBSAN_PROGRAMS),ubsan-check)
+# ubsan-check comes last, when build/bin has every program.
+check: all $(CHECK_TARGETS) analyze sdk-parts-check repro-check .WAIT ubsan-check
 
 run-tests: $(QEMU_SUITES)
 
@@ -52,8 +54,27 @@ repro-check: $(REPRO_FILES:%=$(BUILD)/%)
 	@echo "repro-check: PASS ($(notdir $(REPRO_FILES)))"
 
 ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
-	@$(SDK)/ubsan-check.sh $(BUILD)/test/ubsan-check $(UBSAN_PROGRAMS:%=$(BIN)/%)
+	@for file in $(BIN)/*-ubsan; do \
+	    case " $(UBSAN_PROGRAMS) " in *" $${file##*/} "*) continue ;; esac; \
+	    [ ! -e "$$file" ] || \
+	        { echo "ubsan-check: $${file##*/} is not in UBSAN_PROGRAMS" >&2; exit 1; }; \
+	done
+	$(if $(UBSAN_PROGRAMS),@$(SDK)/ubsan-check.sh $(BUILD)/test/ubsan-check \
+	    $(UBSAN_PROGRAMS:%=$(BIN)/%))
 	@echo "ubsan-check: PASS ($(UBSAN_PROGRAMS))"
+
+# No released program may use the SDK's test/ or source/ (D-248). Its linker map names the first,
+# and the second is in the dependency files, which are beside its objects or come from rustc.
+sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+	@for program in $(RELEASE_PROGRAMS); do \
+	    map=$(BIN)/$$program.map; \
+	    if cat $$map $$(sed -n 's/^LOAD \(.*\)\.o$$/\1.d/p' $$map) \
+	            $(RUST_DEPS)/$$program.d 2>/dev/null | \
+	            sed 's|$(CURDIR)/||g' | grep 'sdk/\(test\|source\)/' >&2; then \
+	        echo "sdk-parts-check: $$program uses a part of the SDK that is not for it" >&2; \
+	        exit 1; \
+	    fi; \
+	done
 
 # RELEASE_VERSION may ask the program, so it is expanded only when that is built.
 VERSION ?= $(RELEASE_VERSION)
@@ -83,7 +104,7 @@ release: $(LIBDIR)/$(RELEASE_LIBRARY)
 else
 RELEASE_FILES = --sources $(sort $(RELEASE_SOURCES)) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
-release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py prepare recipe $(VERSION) build/release $(RELEASE_FILES)
