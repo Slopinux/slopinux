@@ -14,15 +14,27 @@ import re
 import sys
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-# What sdk-release.yml must contain, however its lines are broken: which run's archive it takes,
-# and what stops it.
-RELEASE = (
-    'run=$(gh run list --workflow ci.yml --event push --branch main --commit "$commit" '
-    "--status success --limit 1 --json databaseId --jq '.[].databaseId')",
-    '[[ -n "$run" ]] || { echo "no successful CI run on main for $commit" >&2; exit 1; }',
-    'gh run download "$run" --name sdk --dir sdk cd sdk',
-    '[[ "$(ls)" == "$file" ]] || { echo "expected $file, CI made $(ls)" >&2; exit 1; }',
-)
+# The steps of sdk-release.yml, however its lines are broken: which run's archive it takes,
+# what stops it and what it publishes. Change it here too, after a review.
+RELEASE = """
+- name: Publish the archive that CI tested
+run: |
+set -euo pipefail
+[[ "$GITHUB_REF_NAME" =~ ^sdk-[1-9][0-9]{0,8}$ ]] ||
+{ echo "$GITHUB_REF_NAME is not sdk-N" >&2; exit 1; }
+commit=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+run=$(gh run list --workflow ci.yml --event push --branch main --commit "$commit"
+--status success --limit 1 --json databaseId --jq '.[].databaseId')
+[[ -n "$run" ]] || { echo "no successful CI run on main for $commit" >&2; exit 1; }
+gh run download "$run" --name sdk --dir sdk
+cd sdk
+file="slopinux-$GITHUB_REF_NAME.tar.gz"
+[[ "$(ls)" == "$file" ]] || { echo "expected $file, CI made $(ls)" >&2; exit 1; }
+sum=$(sha256sum "$file")
+gh release create "$GITHUB_REF_NAME" "$file" --verify-tag --latest=false
+--title "SDK ${GITHUB_REF_NAME#sdk-}" --notes "Built and tested by CI run $run on $commit.
+SHA-256: \\`${sum%% *}\\`"
+"""
 
 
 def values(text, key):
@@ -47,8 +59,9 @@ def check(ci, component, release):
     if not kept or "--name sdk --dir sdk" not in release or \
             'file="slopinux-$GITHUB_REF_NAME.tar.gz"' not in release:
         problems.append("sdk-release.yml does not publish the archive that ci.yml keeps")
-    script = " ".join(re.sub(r"^ *#.*$|\\\n", "", release, flags=re.M).split())
-    problems += [f"sdk-release.yml lacks: {part}" for part in RELEASE if part not in script]
+    steps = re.sub(r"^ *#.*$|\\\n", "", release.partition("\n    steps:\n")[2], flags=re.M)
+    if steps.split() != RELEASE.split():
+        problems.append("the steps of sdk-release.yml are not the reviewed ones")
     return problems
 
 
@@ -69,15 +82,21 @@ def main():
         (2, "--name sdk ", "--name kit ", "does not publish"),
         (0, "github.event_name == 'push' && matrix.target", "matrix.target", "does not publish"),
         (0, "== 'check-rest' && matrix.user != 'root'", "== 'check-rest'", "does not publish"),
-        (2, "--workflow ci.yml ", "", "sdk-release.yml lacks"),
-        (2, "--event push ", "", "sdk-release.yml lacks"),
-        (2, "--branch main ", "", "sdk-release.yml lacks"),
-        (2, '--commit "$commit" ', "", "sdk-release.yml lacks"),
-        (2, "--status success ", "", "sdk-release.yml lacks"),
-        (2, '[[ -n "$run" ]]', "true", "sdk-release.yml lacks"),
-        (2, "exit 1; }\n          gh run", "}\n          gh run", "sdk-release.yml lacks"),
-        (2, '[[ "$(ls)" == "$file" ]]', "true", "sdk-release.yml lacks"),
-        (2, 'expected $file, CI made $(ls)" >&2; exit 1; }', '" >&2; }', "sdk-release.yml lacks"),
+        (2, "--workflow ci.yml ", "", "not the reviewed ones"),
+        (2, "--event push ", "", "not the reviewed ones"),
+        (2, "--branch main ", "", "not the reviewed ones"),
+        (2, '--commit "$commit" ', "", "not the reviewed ones"),
+        (2, "--status success ", "", "not the reviewed ones"),
+        (2, '[[ -n "$run" ]]', "true", "not the reviewed ones"),
+        (2, "exit 1; }\n          gh run", "}\n          gh run", "not the reviewed ones"),
+        (2, '[[ "$(ls)" == "$file" ]]', "true", "not the reviewed ones"),
+        (2, 'expected $file, CI made $(ls)" >&2; exit 1; }', '" >&2; }', "not the reviewed ones"),
+        (2, "commits/$GITHUB_REF_NAME", "commits/main", "not the reviewed ones"),
+        (2, '"$file" --verify-tag', "* --verify-tag", "not the reviewed ones"),
+        (2, "          sum=", '          gzip -d "$file"\n          sum=', "not the reviewed ones"),
+        (2, "--verify-tag ", "", "not the reviewed ones"),
+        (2, "^sdk-[1-9][0-9]{0,8}$", "^sdk-", "not the reviewed ones"),
+        (2, "    steps:\n", "    steps:\n      - run: echo\n", "not the reviewed ones"),
     )
     for number, old, new, message in breaks:
         changed = list(texts)
