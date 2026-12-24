@@ -8,6 +8,8 @@ sdk-test.py makes them: a component's directory, the unpacked archive and a Make
 must boot as PID 1. The other boots must fail, each for its own reason: a script
 that prints the success line in several ways and exits 1, one that is killed, one that hangs, a
 test image without a script, and a PID 1 that prints the expected text in a longer line.
+A program slopinit must run as /init: with this build's slopinit a boot test passes, with
+slophello in its place it fails.
 
 Environment: that of sdk-test.py, and KERNEL, TIMEOUT and optionally QEMU_ACCEL.
 """
@@ -48,6 +50,12 @@ $(call BOOT,base-only,[result] boot-test: PASS,$(SDK)/image/base.cpio)
 endef
 $(eval $(BASE_ONLY))
 """
+SLOPINIT = """$(eval $(call BOOT_TEST,slopinit,true.sl,slopinit))
+$(BUILD)/.audit-slopinit:
+	@mkdir -p $(BIN)
+	@cp %s $(BIN)/slopinit
+	@touch $@
+"""
 SLOPHELLO = "$(eval $(call BOOT_INIT,slophello,%s))\n"
 # The components whose own repository boots them.
 SPLIT = [name for name in split_test.components()
@@ -67,6 +75,8 @@ BOOTS = [
      "[test] slopsh: /test: No such file or directory", "FAIL"),
     ("slophello", "boot-test-slophello", [], True, "Slopinux slophello: boot ok", "PASS"),
     ("slophello-part", "boot-test-slophello", [], False, "Slopinux slophello: boot ok", "FAIL"),
+    ("slopinit", "boot-test-slopinit", [], True, PASS, "boot-test-slopinit: PASS"),
+    ("slopinit-other", "boot-test-slopinit", [], False, "Slopinux slophello: boot ok", "FAIL"),
 ]
 
 
@@ -115,6 +125,10 @@ def main():
     sdk_test.repository(WORK / "slophello", ["slophello"],
                         SLOPHELLO % "Slopinux slophello: boot ok")
     sdk_test.repository(WORK / "slophello-part", ["slophello"], SLOPHELLO % "slophello: boot ok")
+    for name, program in (("slopinit", sdk_test.BUILD / "bin/slopinit"),
+                          ("slopinit-other", WORK / "slophello/build/bin/slophello")):
+        sdk_test.repository(WORK / name, ["slophello"], SLOPINIT % program)
+        (WORK / name / "true.sl").write_text("exit 0\n")
     lines = []
     failed = False
 
