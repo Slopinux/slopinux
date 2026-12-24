@@ -293,7 +293,8 @@ one and mark the old one `Superseded by D-NNN`.
      slopcc's repository only, and the script refuses the name of a directory with the component's
      own files.
   2. `component.mk` reads `settings.mk` before the component's `rules.mk`, so that it can set
-     what the rules use. A `settings.mk` that names neither programs nor a library for the release
+     what the rules use, and sets `BUILD_FILES`, as the `Makefile` here does. A `settings.mk` that
+     names neither programs nor a library for the release
      has its own target `release`.
   3. slopcc's `release` writes what `make slopcc-packages` prepares, to `build/release/slopcc` and
      `build/release/slopcc-bootstrap`, and tries both, `slopcc` also as an update. `split-test`
@@ -814,7 +815,8 @@ one and mark the old one `Superseded by D-NNN`.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
   - `release.py prepare` checks the files of the package, not what its recipe installs. Here
-    `run-test-slopcc-package` compares the two for the recipes it builds.
+    `split-test` and `run-test-slopcc-package` compare the two; a component's own repository does
+    not.
   - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
