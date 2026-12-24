@@ -619,9 +619,10 @@ def test_consumer(work):
     check(status == 0, output)
     candidate(out, release)
     status, output = make(out, "-j2", audit)
-    check(status != 0 and "was built with the sloplibc of sdk/, not of sloplibc/" in output,
+    check(status != 0 and f"the sloplibc of {out}/sdk, not of {out}/sloplibc: delete" in output,
           f"a build has the SDK's headers and another library: {output}")
-    shutil.rmtree(out / "build")
+    for path in (out / "build").glob("*"):  # as rm does, which leaves the names with a dot
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
 
     candidate(out, release)
     status, output = make(out, "-j2", audit)
@@ -636,6 +637,13 @@ def test_consumer(work):
     check(status == 0 and not ordinary(out / "build/bin", ["slopfetch"]),
           f"slopfetch does not link the changed sloplibc: {output}")
     links_candidate(out, "slopfetch")
+    # In a moved checkout make would not notice the headers of another candidate.
+    moved = out.with_name("moved")
+    out.rename(moved)
+    status, output = make(moved, f"{moved}/build/.audit-slopfetch")
+    check(status != 0 and f"of {out}/sloplibc, not of {moved}/sloplibc: delete" in output,
+          f"a build of another directory was used: {output}")
+    moved.rename(out)
 
     header = "include/stdio.h"
     candidate(out, release, lambda name, content:
@@ -650,7 +658,7 @@ def test_consumer(work):
           f"a sloplibc without its lock was used: {output}")
     shutil.rmtree(out / "sloplibc")
     status, output = make(out, audit)
-    check(status != 0 and "was built with the sloplibc of sloplibc/, not of sdk/" in output,
+    check(status != 0 and f"the sloplibc of {out}/sloplibc, not of {out}/sdk: delete" in output,
           f"a build has the headers of a candidate and the SDK's library: {output}")
     shutil.rmtree(out / "build")
     status, output = make(out, audit)
