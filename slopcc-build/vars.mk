@@ -78,7 +78,9 @@ SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopuser slopbox slopgfx slo
                      tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
                      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include,$(wildcard $(d)/*.h)))
-SLOPB_SRCS     += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c))) \
+# rust-abi.c is the C half of a program in Rust, which slopcc does not build (nor sloplibc's).
+SLOPB_SRCS     += $(filter-out tests/slopcrypto/rust-abi.c,\
+                      $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c)))) \
                   tests/sloplibc/resolv-test.c tests/sloplibc/thread-fault.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,

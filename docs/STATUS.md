@@ -193,8 +193,9 @@ Shared build, test, CI and image issues. Component issues are in the component's
 9. Port `scripts/dev-container/` to `main` so the emulated setup of D-070 is reproducible.
 10. Stage 10 media: [stage10](stage10/STATUS.md#next-tasks).
 11. A repository for every program and library (D-258):
-    [the order](DECENTRALIZATION.md#the-order). `sloplibc`'s repository can be written, with its package
-    (D-260, D-261); next are the SDK from a pinned release and `slopcc`'s package without its files
+    [the order](DECENTRALIZATION.md#the-order). The repositories of `sloplibc` and
+    `slopcrypto` can be written, with their packages (D-260, D-261, D-263); next are the SDK from a
+    pinned release and `slopcc`'s package without its files
     ([#523](https://github.com/Slopinux/slopinux/issues/523)).
 
 Separate track, owner request 2026-12-14: [Rust host](rust-port/STATUS.md#next-tasks).

@@ -18,7 +18,7 @@
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
-use sloplibc::ffi;
+use slopcrypto::slop_ed25519_sign;
 use sloptls::codec::{Reader, Writer};
 use sloptls::crypto::{self, Secret, Sha256};
 use sloptls::hooks::{Random, RandomFailure};
@@ -401,7 +401,7 @@ impl Server {
         seed.copy_from_slice(&self.opts.seed[..32]);
         // SAFETY: `seed` has 32 bytes and `sig` 64, as slopcrypto.h declares for
         // Ed25519; `signed` is valid for its length.
-        unsafe { ffi::slop_ed25519_sign(seed.as_ptr(), signed.as_ptr().cast(), signed.len(), sig.as_mut_ptr()) };
+        unsafe { slop_ed25519_sign(seed.as_ptr(), signed.as_ptr().cast(), signed.len(), sig.as_mut_ptr()) };
         let mut body = self.opts.scheme.to_be_bytes().to_vec();
         body.extend_from_slice(&[0, 64]);
         body.extend_from_slice(&sig);

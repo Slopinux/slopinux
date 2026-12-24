@@ -44,10 +44,10 @@ Part 3's modules; part 4's are listed in §10.1.
 | `error.rs` | `Error`, `ErrorKind`, `Position`, `Alert` |
 | `limits.rs` | every size and count limit |
 
-The FFI declarations (`slop_ecdsa_p256_sha256_verify`, `slop_ecdsa_p384_sha384_verify`,
-`slop_rsa_pkcs1_v15_verify`, `slop_rsa_pss_verify`, `slop_ed25519_verify`, `EINVAL`,
-`EBADMSG`) live in the shared FFI crate `sloplibc/rust/ffi.rs`, as D-065 prescribes,
-written from `slopcrypto.h`. A program that uses sloptls links `libslopcrypto.a`.
+The FFI declarations of the slopcrypto functions are in slopcrypto's own crate,
+`slopcrypto/rust/lib.rs` (D-263), written from `slopcrypto.h`; `errno`, `EINVAL` and
+`EBADMSG` come from `sloplibc/rust/ffi.rs`. sloptls is compiled with both crates. A program
+that uses sloptls links `libslopcrypto.a`.
 
 ## 2. API for parts 4 and 5
 
@@ -503,7 +503,7 @@ secure or production-ready** (AGENTS.md §8a).
 | `hooks.rs` | test builds only (`--cfg sloptls_test_hooks`): injected random bytes, RFC 8448 replays, replaced certificate checks |
 
 `crypto.rs` and `verify.rs` hold every `unsafe` block, one SAFETY comment each. The
-new FFI declarations are in `sloplibc/rust/ffi.rs`, written from `slopcrypto.h`
+FFI declarations are in `slopcrypto/rust/lib.rs`, written from `slopcrypto.h`
 (`slop_sha256_ctx` mirrored with its size and offsets asserted).
 
 ### 10.2 States

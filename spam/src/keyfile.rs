@@ -41,7 +41,7 @@ pub const PUBLIC_LENGTH: usize = 65;
 /// Overwrites `bytes` with zeros in a way the optimiser keeps (slopcrypto).
 pub fn wipe(bytes: &mut [u8]) {
     // SAFETY: the pointer and length describe exactly this writable slice.
-    unsafe { ffi::slop_wipe(bytes.as_mut_ptr().cast(), bytes.len()) }
+    unsafe { slopcrypto::slop_wipe(bytes.as_mut_ptr().cast(), bytes.len()) }
 }
 
 /// An Ed25519 secret key (seed). Never printed; wiped when dropped.
@@ -62,7 +62,7 @@ impl Seed {
     pub fn random() -> Result<Seed> {
         let mut seed = Seed([0; 32]);
         // SAFETY: the array is writable for exactly its length.
-        fs::cvt(unsafe { ffi::slop_getrandom(seed.0.as_mut_ptr().cast(), seed.0.len()) })?;
+        fs::cvt(unsafe { slopcrypto::slop_getrandom(seed.0.as_mut_ptr().cast(), seed.0.len()) })?;
         Ok(seed)
     }
 

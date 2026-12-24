@@ -1,7 +1,7 @@
 //! Signature verification through C slopcrypto, the only crypto sloptls uses (D-094).
 //!
 //! This module holds every `unsafe` block of the crate: the calls into slopcrypto,
-//! declared in `sloplibc/rust/ffi.rs` to match `slopcrypto.h`. slopcrypto returns 0
+//! declared in `slopcrypto/rust/lib.rs` to match `slopcrypto.h`. slopcrypto returns 0
 //! or -1 with errno: EINVAL means the key (or an argument) is unusable, EBADMSG that
 //! the signature does not verify (D-110). Those are kept apart: EINVAL becomes
 //! [`ErrorKind::InvalidPublicKey`], EBADMSG the caller's bad-signature error, any other
@@ -49,7 +49,7 @@ fn result(status: i32, bad: ErrorKind) -> Result<(), ErrorKind> {
 }
 
 fn rsa(pss: bool, modulus: &[u8], exponent: &[u8], hash: Hash, message: &[u8], signature: &[u8], bad: ErrorKind) -> Result<(), ErrorKind> {
-    let f = if pss { ffi::slop_rsa_pss_verify } else { ffi::slop_rsa_pkcs1_v15_verify };
+    let f = if pss { slopcrypto::slop_rsa_pss_verify } else { slopcrypto::slop_rsa_pkcs1_v15_verify };
     // SAFETY: every pointer comes from a live slice and is passed with that slice's
     // length; slopcrypto only reads them during the call (D-110: verification only
     // reads, inputs may overlap) and keeps no reference afterwards.
@@ -76,7 +76,7 @@ fn ecdsa_p256(key: &[u8], message: &[u8], sig: &[u8; 64], bad: ErrorKind) -> Res
     // SAFETY: `key` is 65 bytes and `sig` 64, the sizes slopcrypto.h declares
     // (SLOP_P256_PUBLIC_KEY_SIZE, SLOP_ECDSA_P256_SIGNATURE_SIZE); `message` is valid
     // for its length. slopcrypto only reads them during the call.
-    let status = unsafe { ffi::slop_ecdsa_p256_sha256_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) };
+    let status = unsafe { slopcrypto::slop_ecdsa_p256_sha256_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) };
     result(status, bad)
 }
 
@@ -86,7 +86,7 @@ fn ecdsa_p384(key: &[u8], message: &[u8], sig: &[u8; 96], bad: ErrorKind) -> Res
     }
     // SAFETY: `key` is 97 bytes and `sig` 96 (SLOP_P384_PUBLIC_KEY_SIZE,
     // SLOP_ECDSA_P384_SIGNATURE_SIZE); `message` is valid for its length; read only.
-    let status = unsafe { ffi::slop_ecdsa_p384_sha384_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) };
+    let status = unsafe { slopcrypto::slop_ecdsa_p384_sha384_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) };
     result(status, bad)
 }
 
@@ -96,7 +96,7 @@ fn ed25519(key: &[u8], message: &[u8], sig: &[u8], bad: ErrorKind) -> Result<(),
     }
     // SAFETY: `key` is 32 bytes and `sig` 64 (SLOP_ED25519_PUBLIC_KEY_SIZE,
     // SLOP_ED25519_SIGNATURE_SIZE); `message` is valid for its length; read only.
-    let valid = unsafe { ffi::slop_ed25519_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) };
+    let valid = unsafe { slopcrypto::slop_ed25519_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) };
     if valid == 1 {
         Ok(())
     } else {

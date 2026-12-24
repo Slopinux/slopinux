@@ -16,7 +16,7 @@ use crate::{
     repo_metadata::{exact, hex, text, unhex, Document, Error, Key, Role, RoleKeys, MAX_SIGNATURES},
 };
 use alloc::{string::String, vec::Vec};
-use sloplibc::ffi;
+use slopcrypto::{slop_ed25519_sign, slop_ed25519_verify};
 
 const DOMAIN: &[u8] = b"Slopinux repository metadata v1\0";
 
@@ -44,7 +44,7 @@ pub fn message(role: Role, document: &str) -> Vec<u8> {
 
 fn verify_one(key: &Key, message: &[u8], sig: &[u8; 64]) -> bool {
     // SAFETY: key and signature have the C API's fixed sizes; message is a valid slice.
-    unsafe { ffi::slop_ed25519_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) == 1 }
+    unsafe { slop_ed25519_verify(key.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_ptr()) == 1 }
 }
 
 impl Envelope {
@@ -139,7 +139,7 @@ fn sign_one(role: Role, document: &str, seed: &[u8; 32]) -> Signature {
     let mut sig = [0u8; 64];
     // SAFETY: seed and signature sizes match the C API; message is a valid slice.
     unsafe {
-        ffi::slop_ed25519_sign(seed.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_mut_ptr());
+        slop_ed25519_sign(seed.as_ptr(), message.as_ptr().cast(), message.len(), sig.as_mut_ptr());
     }
     Signature {
         key: public_key(seed),

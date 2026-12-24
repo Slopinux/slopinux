@@ -6,7 +6,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use sloplibc::ffi;
+use slopcrypto::slop_ed25519_sign;
 use spam::{
     json::{self, Json},
     package,
@@ -19,7 +19,7 @@ fn sign(bytes: &mut Vec<u8>) {
     let mut sig = [0; 64];
     // SAFETY: all arrays and slices match the C API's sizes.
     unsafe {
-        ffi::slop_ed25519_sign(
+        slop_ed25519_sign(
             fixture::SEED.as_ptr(),
             message.as_ptr().cast(),
             message.len(),

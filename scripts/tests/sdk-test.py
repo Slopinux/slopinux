@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ["BUILD"]).resolve()
 ARCHIVE = Path(os.environ["ARCHIVE"])
 WORK = BUILD / "test" / "sdk"
-# What the SDK must have beside the headers and the Rust crate, and the modes.
+# What the SDK must have beside the headers and the crate sloplibc, and the modes.
 SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
                      "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py",
@@ -39,7 +39,7 @@ SDK_FILES = {
                      "slopcc-record.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
                      "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
-                     "image/base.cpio",
+                     "slopcrypto/rust/lib.rs", "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
                      "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
                      "test/rsa-test-entry.o"), 0o644),
@@ -56,6 +56,8 @@ COMPONENTS = {
     "slopnet": (["slopnet"], ["bin/slopnet"]),
     "slopgfx": (["slopgfx"], ["bin/slopgfx"]),
     "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
+    "slopcrypto": (["slopcrypto"], ["lib/libslopcrypto.a", "lib/libslopcrypto-ubsan.a",
+                                    "lib/libslopcrypto.rlib"]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
     "stage6-journal-record": (["stage6-journal-record"], ["bin/stage6-journal-record"]),
@@ -76,6 +78,8 @@ TESTS = {
                                   "sloparc-ubsan", "cc-ubsan", "slopcc-pp-fuzz",
                                   "slopcc-parse-fuzz", "slopcc-sema-fuzz", "slopas-fuzz",
                                   "slopld-fuzz"]),
+    "slopcrypto": (["tests/slopcrypto"], ["slopcrypto-test", "slopcrypto-test-ubsan",
+                                          "slopcrypto-rust-test"]),
     "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
                                     "sloptls-trace"]),
     "spam": (["tests/spam"], ["spam-https-test-ubsan", "sandbox-probe"]),

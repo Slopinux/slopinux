@@ -709,7 +709,7 @@ pub fn now() -> Result<u64> {
 pub fn random_name(prefix: &str) -> Result<String> {
     let mut bytes = [0u8; 16];
     // SAFETY: output array is writable for exactly bytes.len() bytes.
-    cvt(unsafe { ffi::slop_getrandom(bytes.as_mut_ptr().cast(), bytes.len()) })?;
+    cvt(unsafe { slopcrypto::slop_getrandom(bytes.as_mut_ptr().cast(), bytes.len()) })?;
     let mut text = prefix.to_string();
     for b in bytes {
         text.push_str(&format!("{:02x}", b));

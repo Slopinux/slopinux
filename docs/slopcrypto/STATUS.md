@@ -26,3 +26,6 @@ None recorded besides *Known problems* above.
 ## Next tasks
 
 1. Independent review (none so far).
+2. Move to its own repository ([the steps](../DECENTRALIZATION.md#moving-a-component), D-263).
+   What has to change before the files are removed here is
+   [listed](../DECENTRALIZATION.md#what-still-ties-slopcrypto).
