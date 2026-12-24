@@ -7,7 +7,8 @@
 RELEASE_VERSION := 0.1.0
 RELEASE_LIBRARY := libslopcrypto.a libslopcrypto-ubsan.a libslopcrypto.rlib
 RELEASE_SOURCES := LICENSE slopcrypto/vars.mk slopcrypto/library.mk \
-                   $(shell find slopcrypto/include slopcrypto/src slopcrypto/rust -type f)
+                   $(shell find slopcrypto/include slopcrypto/src slopcrypto/rust \
+                       -name '*.[ch]' -o -name '*.rs')
 # The package is for C programs built on Slopinux (D-261).
 RELEASE_PACKAGE := lib/libslopcrypto.a=build/lib/libslopcrypto.a \
                    include/slopcrypto.h=slopcrypto/include/slopcrypto.h

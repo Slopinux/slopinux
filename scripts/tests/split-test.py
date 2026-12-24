@@ -784,6 +784,19 @@ def test_alone(work, component):
     shutil.rmtree(out / "sdk")
     (work / "sdk").rename(out / "sdk")
 
+    # What an editor or a merge leaves behind is not released.
+    release, = (out / "build/release").glob(f"{component}-*.tar.gz")
+    old, strays = digest(release), [out / component / name for name in (
+        "src/notes.orig", "include/notes.orig", "rust/lib.rs.rej")]
+    for path in strays:
+        path.write_text("not a source file\n")
+    for name in ("release", "previous"):
+        shutil.rmtree(out / "build" / name, ignore_errors=True)
+    status, output = make(out, "-j2", "release")
+    check(status == 0 and digest(release) == old, f"a stray file is in the release: {output}")
+    for path in strays:
+        path.unlink()
+
     status, output = make(out, "analyze", "CC=true")  # only which files, not the analysis
     for path in (*(out / component).rglob("*.c"), *(out / "tests" / component).rglob("*.c")):
         check(status == 0 and f"analyze: PASS {path.relative_to(out)}\n" in output,
@@ -827,6 +840,19 @@ def test_consumer(work):
     check(status == 0 and ordinary(out / "build/bin", ["slopfetch"]),
           f"slopfetch with this sloplibc differs: {output}")
     links_candidate(out, "slopfetch")
+
+    # Its UBSan build and the objects of tests are not in sdk/test/, and are for no release either.
+    lines = (out / "slopfetch/vars.mk").read_text()
+    for line, part in (("SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n", "lib/libsloplibc-ubsan.a"),
+                       ("SLOPFETCH_OBJS += $(OBJ)/tests/extra.o\n$(OBJ)/tests/extra.o:\n"
+                        "\t@mkdir -p $(@D) && $(CC) $(CFLAGS) -x c -c -o $@ /dev/null\n",
+                        "obj/tests/")):
+        (out / "slopfetch/vars.mk").write_text(lines + line)
+        (out / "build/bin/slopfetch").unlink(missing_ok=True)
+        status, output = make(out, "-j2", "sdk-parts-check")
+        check(status != 0 and "slopfetch uses a part that no" in output and part in output,
+              f"a released program may link {part}: {output}")
+    (out / "slopfetch/vars.mk").write_text(lines)
 
     source = "sloplibc/src/startup.c"
     candidate(out, release, lambda name, content:
@@ -903,6 +929,13 @@ def test_crypto_consumer(work):
           f"{program} with this slopcrypto differs: {output}")
     check(linked() >= there and not any(name.startswith("sdk/") for name in linked()),
           f"{program} links {linked()}")
+    # As released programs these two would be refused: the candidate's test parts are not in sdk/test/.
+    for name, part in ((program, "obj/tests/slopcrypto/rsa-test-entry.o"),
+                       (f"{program}-ubsan", "lib/libslopcrypto-ubsan.a")):
+        status, output = make(out, "-j2", "sdk-parts-check", f"RELEASE_PROGRAMS={name}")
+        check(status != 0 and f"{name} uses a part that no" in output
+              and re.search(f"^LOAD .*{re.escape(part)}$", output, re.M),
+              f"a released program may link {part}: {output}")
 
     source, crate = "slopcrypto/src/x25519.c", "slopcrypto/rust/lib.rs"
     candidate(out, release, lambda name, content:
@@ -1199,7 +1232,7 @@ def test_missed(work):
         for target in ("check", "release"):
             (out / "build/bin/slopfetch").unlink(missing_ok=True)
             status, output = make(out, target)
-            check(status != 0 and "slopfetch uses a part of the SDK" in output and part in output,
+            check(status != 0 and "slopfetch uses a part that no" in output and part in output,
                   f"make {target} accepts a program with {part}: {output}")
         (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")

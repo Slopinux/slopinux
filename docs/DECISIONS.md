@@ -3360,7 +3360,9 @@ one and mark the old one `Superseded by D-NNN`.
      that is released. An unpacked `sloplibc/` without its lock is an error. An object depends only
      on the headers that it was compiled with, so `build/` belongs to one `sloplibc`: after a
      `sloplibc.lock` is added or removed, or the checkout was moved, make stops until `build/`
-     is deleted.
+     is deleted. The UBSan build of a candidate is in `build/`, not in `sdk/test/`, so
+     `sdk-parts-check` (D-248) also refuses a released program that links a `*-ubsan` library or an
+     object of a test.
   3. `slopcrypto.h` has its own directory in the SDK, `slopcrypto/include/`. In one directory with
      the headers of `sloplibc`, a header that a candidate no longer has would be found in the SDK.
   4. A release is `sloplibc-VERSION.tar.gz`, the first one 0.1.0. `make release` builds all four files
@@ -3544,7 +3546,7 @@ one and mark the old one `Superseded by D-NNN`.
   - The library in the package is compiled by GCC. The owners' question in D-261, whether that one
     or `slopcc`'s is published, is the same here. The constant-time checks were read for each
     compiler's output separately.
-- **Evidence:** of the 128 programs and libraries that `make all` writes, every program but
+- **Evidence:** of the 83 programs that `make all` wrote before, in a clean directory, every one but
   `rust-test`, whose check moved, has the same SHA-256 as before (2026-12-24). The Rust libraries
   `sloplibc`, `sloptls` and `spam` differ only in rustc's description of the crate; their object code
   is the same. `split-test-slopcrypto` passes, and in the repository that it writes so do `make check`
