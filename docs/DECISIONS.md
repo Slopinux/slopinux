@@ -274,7 +274,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-253 | slopcc's own suites move with it; the slopcc build of the components stays | project (this file) |
 | D-254 | A library is released as source, and its user pins the archive (amends D-242, D-249) | project (this file) |
 | D-255 | slopcc's repository: two packages in a release, and a pinned checkout for the system's sources | project (this file) |
-| D-256 | The owners' answers to the open questions of the split | project (this file) |
+| D-256 | The owners' answers to the open questions of the split (amends D-243, D-250) | project (this file) |
 
 ---
 
@@ -3184,7 +3184,7 @@ one and mark the old one `Superseded by D-NNN`.
   failure-injection images remain under ignored `build/`; full check results are
   recorded in STATUS.md. No dependency was added.
 
-## D-256 — The owners' answers to the open questions of the split
+## D-256 — The owners' answers to the open questions of the split (amends D-243, D-250)
 
 - **Date:** 2026-12-23 · **Status:** decided by the owners. The details of the kernel are open.
 - **Problem:** D-243 to D-255 left some questions to the owners.
