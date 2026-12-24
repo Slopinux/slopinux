@@ -601,7 +601,14 @@ def test_missed(work):
         check(status != 0 and Path(name).name in output, f"not missed: {name}: {output}")
         (work / "away").rename(out / name)
 
-    os.utime(out / "sdk.lock")
+    # Another lock counts even if its file is not newer than sdk/, for example after mv.
+    lock, times = (out / "sdk.lock").read_text(), (out / "sdk.lock").stat()
+    (out / "sdk.lock").write_text(lock.replace(lock[:64], "0" * 64))
+    os.utime(out / "sdk.lock", ns=(times.st_atime_ns, times.st_mtime_ns))
+    status, output = make(out, "check")
+    check(status != 0 and "sdk/ is not what sdk.lock pins: run make clean" in output,
+          f"the SDK of another lock was used: {output}")
+    (out / "sdk.lock").write_text(lock)
     status, output = make(out, "check")
     check(status != 0 and "run make clean" in output, f"an old SDK was used: {output}")
     status, output = make(out, "clean")
