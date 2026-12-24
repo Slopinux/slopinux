@@ -286,13 +286,14 @@ one and mark the old one `Superseded by D-NNN`.
   2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
      `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
      of its root metadata, the kernel, each kernel module and their load order, the loader,
-     and the versions of the tools that write the image: `mke2fs` and its configuration file,
-     `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A loader and a module have no version
-     of their own; their SHA-256 is enough.
+     each file of `config/slop` that is in the image, and the versions of the tools that write
+     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
+     loader, a module and a file have no version of their own; their SHA-256 is enough.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
-     additional is listed and stops the build. The previous image stays.
+     additional is listed and stops the build. The previous image stays. The files of
+     `config/slop` are not copied, so they are compared again after the build.
   4. It works in a directory of its own that has no `bin`, so it cannot fall back to
      `build/bin`.
   5. A newer version in the repository does not stop the build and changes nothing: the
@@ -301,7 +302,8 @@ one and mark the old one `Superseded by D-NNN`.
   6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
      lock that is not exactly as this command writes it is refused.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
-     installer and Live together. The installer builds its disk again from its own lock.
+     installer and Live together. Each replaces all three files or none. The installer builds
+     its disk again from its own lock.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
 - **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
@@ -316,7 +318,9 @@ one and mark the old one `Superseded by D-NNN`.
   - Tools are compared by version, not by content, and only those that write the image. Other
     settings of the host, for example `/etc/mtools.conf`, are not compared. So the lock and the
     images belong on the same system, best with the package snapshot of CI.
-  - The configuration in the images comes from the checked out commit, not from a package.
+  - The configuration comes from the checkout, not from a package, and must be as locked. Text
+    written by `scripts/stage10.py` itself (root's account, the additions to a unit,
+    `slopboot.conf`) is not in the lock.
   - The `spam` that installs the packages is the one built from this tree.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.

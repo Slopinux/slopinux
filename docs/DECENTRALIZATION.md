@@ -107,13 +107,14 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```sh
    make image-locks SPAM_REPO=https://spam.piwo.ovh/core SPAM_REPO_NAME=core \
        SPAM_ROOT_SHA256=HEX SPAM_CA=FILE
-   git diff packages/
+   git add -N packages/*.lock && git diff packages/
    ```
 
 4. **Owner:** compare the versions and sums of the three files with what was published, and
    merge them in a pull request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
-   system. They are written to `build/locked/`. Any difference stops the build and is named.
+   system. They are written to `build/locked/`. Any difference stops the build and is named. If
+   one image is refused, all three in `build/locked/` stay as they were.
 
    ```sh
    make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE
@@ -127,7 +128,7 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```
 
 For an update, publish the new packages and repeat steps 3 to 6. A new kernel, loader or tool
-needs steps 3 to 6 too.
+and a changed file of `config/slop` need steps 3 to 6 too.
 
 ## Phase 3 — tools for separate projects, and pilots
 
