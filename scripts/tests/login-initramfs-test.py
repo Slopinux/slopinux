@@ -11,7 +11,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MKCPIO = ROOT / "scripts" / "mkcpio.py"
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
-WORK = BUILD / "test" / "login-initramfs"
 failures = 0
 checks = 0
 
@@ -48,6 +47,11 @@ def list_archive(archive):
             "target": fields[8],
         }
     return entries
+
+
+def work_directory(archive):
+    """One for each archive: make check tests several of them at the same time."""
+    return BUILD / "test" / archive.stem
 
 
 def main():
@@ -162,17 +166,20 @@ def main():
     check("all entries have a fixed mtime",
           all(e["mtime"] == "0" for e in entries.values()))
 
-    shutil.rmtree(WORK, ignore_errors=True)
-    WORK.mkdir(parents=True)
+    work = work_directory(archive)
+    check("another archive has another work directory",
+          work != work_directory(archive.with_name(f"other-{archive.name}")))
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
     result = subprocess.run([sys.executable, str(MKCPIO), "--extract", str(archive),
-                             str(WORK)], capture_output=True, cwd=ROOT)
+                             str(work)], capture_output=True, cwd=ROOT)
     check("archive extracts", result.returncode == 0,
           result.stderr.decode(errors="replace"))
     if result.returncode == 0:
-        check("extracted /bin/passwd exists", (WORK / "bin/passwd").is_file())
-        check("extracted /etc/shadow exists", (WORK / "etc/shadow").is_file())
+        check("extracted /bin/passwd exists", (work / "bin/passwd").is_file())
+        check("extracted /etc/shadow exists", (work / "etc/shadow").is_file())
         check("device node is not created on the host",
-              not os.path.lexists(WORK / "dev/console"))
+              not os.path.lexists(work / "dev/console"))
 
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

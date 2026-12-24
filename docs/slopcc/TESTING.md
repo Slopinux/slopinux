@@ -76,7 +76,8 @@ have the rest.
   missing `SHA256SUMS`), requires verification to fail naming the path and to pass after
   restoration, and runs `make slopcc-packages` on synthetic trees with the stamp rule
   suppressed for missing and changed payloads, an unexpected path, a wrong mode, and a
-  tree that is a symbolic link or not readable by others. 42 checks.
+  tree that is a symbolic link or not readable by others. With stand-ins for the tools it
+  requires that a `slophello` whose audit failed is made again. 45 checks.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
   `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-214) through `slopcc -E` and its UBSan trap build
