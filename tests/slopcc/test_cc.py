@@ -318,15 +318,25 @@ def library_cases(t):
     attempt("library-profile", in_tree, args=("-c", "hello.c"))
     attempt("library-profile", by_user)
     attempt("library-profile", "user/bin/cc")
-    # a profile that others can write to is not trusted, nor one without the library
-    for mode in (0o775, 0o757):
-        os.chmod(tree, mode)
-        attempt("library-writable", in_tree, 1, nothing)
-    os.chmod(tree, 0o755)
-    if os.geteuid() == 0:
-        os.chown(tree, 65534, 65534)
-        attempt("library-owner", in_tree, 1, nothing)
-        os.chown(tree, 0, 0)
+    # A profile is not trusted if others can write to it, to its lib/ or to its include/, and
+    # the message says which of them it was. (cc names it by its link: TREE/bin/..)
+    refused = "cc: note: did not use the C library in %s: %s %s\n"
+    writable = "can be written to by its group or by others"
+    parts = ((".", "the directory"), ("lib", "its lib/"), ("include", "its include/"))
+    for part, which in parts:
+        path = os.path.join(tree, part)
+        for mode in (0o775, 0o757):
+            os.chmod(path, mode)
+            err = attempt("library-writable", in_tree, 1, [
+                "<stdio.h>", refused % (os.path.join(tree, "bin/.."), which, writable)])
+            check("found no C library" not in err, "library-writable", err)
+        os.chmod(path, 0o755)
+        if os.geteuid() == 0:
+            os.chown(path, 65534, 65534)
+            attempt("library-owner", in_tree, 1, ["<stdio.h>", refused % (
+                os.path.join(tree, "bin/.."), which, "belongs to neither root nor the owner of cc")])
+            os.chown(path, 0, 0)
+    attempt("library-profile", in_tree)
     # beside the package, as in /deps
     shutil.copytree(library, sibling)
     os.chmod(sibling, 0o755)
@@ -334,8 +344,18 @@ def library_cases(t):
     os.rename(os.path.join(tree, "lib"), os.path.join(tree, "away"))
     attempt("library-beside", in_tree)
     os.rename(os.path.join(tree, "away"), os.path.join(tree, "lib"))
-    os.chmod(sibling, 0o777)
-    attempt("library-writable", direct, 1, nothing)
+    beside = os.path.join(root, "../sloplibc")
+    for part, which in parts:
+        os.chmod(os.path.join(sibling, part), 0o777)
+        attempt("library-writable", direct, 1, ["<stdio.h>", refused % (beside, which, writable)])
+        attempt("library-writable", in_tree)       # another place has one
+        if part == "lib":                          # both are refused: both are named
+            os.chmod(os.path.join(tree, part), 0o775)
+            attempt("library-writable", in_tree, 1, [
+                refused % (os.path.join(tree, "bin/.."), which, writable),
+                refused % (beside, which, writable)])
+            os.chmod(os.path.join(tree, part), 0o755)
+        os.chmod(os.path.join(sibling, part), 0o755)
     shutil.rmtree(sibling)
     # the profile comes before it
     broken(sibling)

@@ -339,9 +339,15 @@ def prepared(out):
     """The directory, name and version of prepared inputs that are as prepare wrote them."""
     if contents(out / "SHA256SUMS") != sums(out).encode():
         refuse(f"{out}: its files are not those of its SHA256SUMS")
-    for path in out.glob("tree/payload/bin/*"):  # SHA256SUMS has no modes
-        if stat.S_IMODE(path.stat().st_mode) != 0o755:
+    payload = out / "tree/payload"
+    for path in (payload, *sorted(payload.rglob("*"))):  # SHA256SUMS has no modes
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if path.parent == payload / "bin" and mode != 0o755:
             refuse(f"{path}: not executable; copy prepared inputs with their modes")
+        # A file elsewhere may be a program too, such as libexec/passwd.
+        if mode != 0o755 and (path.is_dir() or mode != 0o644):
+            refuse(f"{path}: its mode is {mode:04o}, not {'0755' if path.is_dir() else '0644'}; "
+                   "copy prepared inputs with their modes")
     path = out / "tree/package.toml"
     return out, *metadata(contents(path).decode(), path)[1:]
 
