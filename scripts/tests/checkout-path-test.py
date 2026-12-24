@@ -26,7 +26,7 @@ REFUSED = [("R&D/slopinux", "R"), ("slopinux[1]", "slopinux1/build"), ("my proje
            ("a\\b/slopinux", "ab"), ("slopinux*", "slopinux2/build"),
            ("slopinux?", "slopinux2/build"), ("a{b,c}/slopinux", "ab/slopinux/build"),
            ("a#b/slopinux", "a"), ("tab\there/slopinux", "tab"), ("a=b/slopinux", "a"),
-           ("a:b/slopinux", "a"), ("a%b/slopinux", "a")]
+           ("a:b/slopinux", "a"), ("a%b/slopinux", "a"), ("slopinux ", "slopinux")]
 ACCEPTED = ["slopinux", "zażółć-gęślą/slopinux", "C++_1.0,a@b~c!-d^/slopinux"]
 failures = 0
 
