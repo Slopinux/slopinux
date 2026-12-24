@@ -15,6 +15,12 @@ contains() {
     esac
 }
 
+lacks() {
+    case "$2" in
+        *"$3"*) fail "$1 says '$3': $2" ;;
+    esac
+}
+
 [ "$(readlink /bin/ls)" = slopbox ] || fail "/bin/ls is not a link to slopbox"
 contains uname "$(uname -a)" Linux
 contains id "$(id)" "uid=0(root)"
@@ -44,7 +50,14 @@ wait $! && fail "a killed sleep ended with status 0"
 mkdir mnt
 for options in exec,relatime,mode=755 strictatime,mode=755; do
     mount -t tmpfs -o "$options" tmpfs /tmp/work/mnt
-    contains mounts "$(cat /proc/mounts)" "tmpfs /tmp/work/mnt tmpfs"
+    mounted=$(grep " /tmp/work/mnt " /proc/mounts)
+    contains mounts "$mounted" "tmpfs /tmp/work/mnt tmpfs"
+    contains mounts "$mounted" mode=755
+    # The kernel's own choice is relatime.
+    case "$options" in
+        strictatime*) lacks mounts "$mounted" relatime ;;
+        *) contains mounts "$mounted" relatime ;;
+    esac
     contains df "$(df /tmp/work/mnt)" /tmp/work/mnt
     touch mnt/inside
     umount /tmp/work/mnt

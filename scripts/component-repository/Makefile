@@ -39,7 +39,8 @@ ifneq ($(MAKECMDGOALS),clean)
 include sdk/component.mk
 endif
 
-# Some tests leave directories that rm may not empty.
+# Some tests leave directories that rm may not empty. The - is for those of another user, into
+# which find may not go: rm then still deletes the rest.
 clean:
-	[ ! -d build ] || find build -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+	-[ ! -d build ] || find build -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
 	rm -rf build sdk
