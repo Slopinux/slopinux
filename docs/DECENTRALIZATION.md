@@ -62,31 +62,33 @@ channel. All base packages of an image come from one signed channel (D-256).
 
 The name is that of the repository and of its package, if it has one. "Together with" names the
 code that several programs compile in today. There must never be two copies of it that people
-edit, so before the move it becomes a library or a public header of one of them.
+edit, so before the move it becomes a library or a public header of one of them. "Edit it in" is
+the one place where the source is changed, also if there is already a copy elsewhere; "here" is
+`Slopinux/slopinux`. Step 4 of [the move](#moving-a-component) changes it.
 
-| Repository | Holds | Today in | Together with | Used by | State |
-|---|---|---|---|---|---|
-| `slophello` | program | `slophello/` | nothing | SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
-| `slopfetch` | program | `slopfetch/` | nothing | images | prepared (3B) |
-| `slopbox` | program; its commands are links to it | `slopbox/` | nothing | images, SDK | prepared |
-| `slopsh` | program | `slopsh/` | nothing | images, SDK | prepared |
-| `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | nothing; starts `login-verify` | images | prepared |
-| `spam` | program | `spam/` | nothing; links `sloptls` | images, SDK | prepared |
-| `sloptls` | library (Rust) | `sloptls/` | nothing | `spam` | prepared as source; no package yet |
-| `slopcc` | the compiler | `slopcc/` | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
-| `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | see `slopcc` | recipes, users | not prepared |
-| `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | `slopcc` | `slopcc`'s recipe | not prepared |
-| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | nothing | every program, SDK, `slopcc`'s package | next ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
-| `slopcrypto` | library | `slopcrypto/` | nothing | `sloptls`, `spam`, the account programs, SDK | not prepared |
-| `slopnet` | program | `slopnet/` | nothing | images, SDK | not prepared |
-| `slopinit` | program | `slopinit/` | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
-| `slopctl` | program | `slopinit/` | see `slopinit` | images, SDK | not prepared |
-| `sloplogd` | program | `sloplog/` | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
-| `sloplog` | program | `sloplog/` | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
-| `stage10-firstboot`, `stage10-install` | one program each | `stage10/` | nothing | disk, installer | not prepared |
-| `kernel` | configuration and build scripts; no SPAM package | own repository | nothing | images | exists (D-257), no release yet |
-| `slopboot` | the boot loader; no SPAM package | own repository | nothing | images | exists |
+| Repository | Holds | Today in | Edit it in | Together with | Used by | State |
+|---|---|---|---|---|---|---|
+| `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
+| `slopfetch` | program | `slopfetch/` | here | nothing | images | prepared (3B) |
+| `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
+| `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
+| `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
+| `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
+| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; no package yet |
+| `slopcc` | the compiler | `slopcc/` | here | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
+| `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | here | see `slopcc` | recipes, users | not prepared |
+| `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | here | `slopcc` | `slopcc`'s recipe | not prepared |
+| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | `slopcrypto`, whose functions its Rust crate declares | every program, SDK, `slopcc`'s package | next ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `slopcrypto` | library | `slopcrypto/` | here | `sloplibc`: its Rust interface | `sloptls`, `spam`, the account programs, SDK | not prepared |
+| `slopnet` | program | `slopnet/` | here | nothing | images, SDK | not prepared |
+| `slopinit` | program | `slopinit/` | here | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
+| `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
+| `sloplogd` | program | `sloplog/` | here | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
+| `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
+| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
+| `stage10-firstboot`, `stage10-install` | one program each | `stage10/` | here | nothing | disk, installer | not prepared |
+| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
+| `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
 Two packages are not programs of the system. `stage6-tests` has the test programs of the Stage 6
 image and is never published: proposed is to keep it here with the tests of the whole system.
@@ -97,15 +99,22 @@ The optional Rust package (`rust-port/`, D-167) gets its repository when it beco
 1. **The SDK, then the seven prepared components**, `slopfetch` first as the pilot. Their two
    releases and the images follow [the steps below](#moving-a-component).
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
-   from files here. The work can be prepared side by side with item 1.
+   from files here. The work can be prepared side by side with item 1. Proposed: the Rust
+   declarations of `slopcrypto` move from `sloplibc` to `slopcrypto` before that gets its
+   repository. Otherwise a changed function needs a release of both, `slopcrypto` first.
 3. **`slopnet`**, which shares no code.
-4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after the shared headers have one owner.
+4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after their shared code and headers have one
+   owner.
 5. **The account programs**, after their shared code is a library. They check passwords, so each
    step needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`.**
 7. **`slopas`, `slopld`, `sloparc`, `cc` and `slopcc-bootstrap`** out of `slopcc`'s package. The
    compiler looks for its tools, headers and libraries beside itself, and recipes name
-   `/deps/slopcc/`, so lookup, recipes and packages change together.
+   `/deps/slopcc/`, so lookup, recipes and packages change together. Their shared code has to
+   have one owner first.
+
+The libraries for the shared code of items 4, 5 and 7 have no name and no row in the table yet.
+That is open.
 
 An agent may change this order if a dependency asks for it, and says so in the pull request.
 
@@ -117,7 +126,8 @@ copy goes when its condition is met:
 | Copy | In | Goes when |
 |---|---|---|
 | `scripts/tests/hostcaps.py` and its test | `slopbox`; here for `slopnet` | `slopnet` moves: then it is in the SDK for both |
-| `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package: then both come from its pinned release |
+| `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
+| `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
 | `tests/sloplibc/dnsserver.py` | `spam` | `sloplibc` moves: then it is in the SDK |
 | `scripts/make-initramfs.sh` | `spam` | the script is in the SDK, as `mkcpio.py` is already |
@@ -349,7 +359,8 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    request. Before the next step, compare the moved files with those of `COMMIT`, and require a
    new CI run with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
-   only in its own repository, and the copy here stays as it is.
+   only in its own repository, and the copy here stays as it is. **Agent:** a pull request here
+   that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
    there that raises it. If a package with that version was already published from here, take the
    next one. **Owner:** merge it.
@@ -369,9 +380,10 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    (D-256).
 9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
    and removes the files under `moves` in `split.toml`, except `docs/NAME/DECISIONS.md` if the
-   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay. It also
-   changes what else names the component: `COMPONENTS` in the `Makefile`, its entry in
-   `packages/base.toml`, links to its documents, and what the table says.
+   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay until
+   [their condition](#copies-that-exist-only-for-the-move) is met. It also changes what else names
+   the component: `COMPONENTS` in the `Makefile`, its entry in `packages/base.toml`, links to its
+   documents, and what the tables say.
 
 | | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` |
 |---|---|---|---|---|---|---|---|
