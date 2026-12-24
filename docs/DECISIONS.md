@@ -291,7 +291,8 @@ one and mark the old one `Superseded by D-NNN`.
   suites compile all of Slopinux (D-253, group B).
 - **Choice:**
   1. `slopcc/repository/settings.mk` copies the SDK's `source/sloplibc` to `sloplibc/`, where the
-     packages and the recorded builds name it, and `make check` compares the two. The list of
+     packages and the recorded builds name it, and `make check` compares the two. With a
+     `sloplibc.lock` there is no copy, because that archive is unpacked there (D-260). The list of
      sloplibc's objects is its own file for that, `sloplibc/objects.mk`. The build driver
      (`slopcc-build.py`, `slopcc-record.sh`) stays here and is in the SDK.
      `split.toml` names the copy as `generated`: Git ignores it and `make clean` deletes it in
