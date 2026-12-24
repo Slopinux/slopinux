@@ -370,11 +370,13 @@ build on its own.
    If it fails, commit the changes there by hand instead.
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
    with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
-4. **Owner:** merge that pull request when its CI passes. From then on the component changes
-   only in its own repository, and the copy here stays as it is. Only the copy of a library
-   follows its releases: until step 9 the SDK and the packages made here contain the copy, so
-   each release is copied here, exactly as it is, and never edited here. **Agent:** a pull request
-   here that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
+4. **Owner:** merge that pull request when its CI passes. From then on the component changes only
+   in its own repository, and the copy here stays as it is. Only the copy of a library follows
+   its releases: until step 9 the SDK and the packages made here contain the copy, so each
+   release is copied here and never edited here: from its tag, all files that `moves` in
+   `NAME/repository/split.toml` lists, because the build here names the tests too.
+   `NAME/repository/` itself stays as it is. **Agent:** a pull request here that changes "Edit it
+   in" and "State" in [the table](#the-repository-of-each-program).
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
    there that raises it. If a package with that version was already published from here, take the
    next one. **Owner:** merge it.
@@ -489,10 +491,11 @@ where again only an owner merges, tags, signs and publishes:
 
 1. **Agent:** the fix with a regression test in the library's own repository and a release of it,
    once that is where it is edited ([the table](#the-repository-of-each-program)); until then the
-   fix is made here. Then here one pull request: the directory of the library as it is in that
-   release, without which the SDK and the packages made here keep the faulty code (after step 9 of
-   its move the new pin instead); for `sloplibc` and `slopcrypto` a higher number in
-   `scripts/sdk-version`; and higher versions of the affected packages of this repository.
+   fix is made here. Then here one pull request: the copy of that release ([step
+   4](#moving-a-component)), without which the SDK and the packages made here keep the faulty
+   code (after step 9 of its move the new pin instead); for `sloplibc` and `slopcrypto` a higher
+   number in `scripts/sdk-version`; and higher versions of the affected packages of this
+   repository.
 2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
    packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
    those with a new version.
