@@ -30,7 +30,7 @@ import sys
 import time
 
 import image_contents
-from package_repository import Repository, run
+from package_repository import Repository, move_passwd, run
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -312,6 +312,14 @@ def host():
     (tools / "mke2fs").chmod(0o755)
     refused("stage6", f"file {config}: locked - ")
     (tools / "mke2fs").unlink()
+
+    # The newest packages are valid and give a lock, but another one than packages/base.toml says
+    # has passwd. The media get as far with the stand-ins.
+    locks.repository.publish(*move_passwd(scratch / "moved", BIN, base_packages.write))
+    for name in ("stage6", "disk", "installer", "live"):
+        locks.write(name)
+        refused(name, "libexec/passwd is from the package sloplog, but packages/base.toml has it "
+                      "in slopuser")
 
     # A package that brings one the image does not have.
     changed = scratch / "changed/slopnet"

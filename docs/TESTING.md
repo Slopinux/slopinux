@@ -294,8 +294,10 @@ the file of the component it tests.
   for byte (D-237). `passwd` comes from `libexec/` of its package (D-243). Each missing
   package of the image, a changed byte in each of its installed programs and in a stored archive, and an archive
   changed in the repository must stop the build with a message that names the file and
-  leave the previous image untouched. A valid package with
-  another program must reach the image, so the test fails if the build reads `build/bin`.
+  leave the previous image untouched. So must two valid packages of which another one than
+  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. A
+  valid package with another program must reach the image, so the test fails if the build reads
+  `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make locked-image-test` (part of `check`) — publishes all packages with keys made for the
   run, writes a lock of the Stage 6 image and builds the image from it, which must equal the

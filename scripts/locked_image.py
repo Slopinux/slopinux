@@ -264,7 +264,7 @@ def build(options, stage):
     compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
 
     # `stage` has no bin directory, so a program can only come from the profile.
-    profile = Profile(stage / "state/profiles/default/current/tree", versions)
+    profile = Profile(options.spam, stage / "state")
     try:
         if image == "stage6":
             tree, report = stage / "root", Report(stage, profile)

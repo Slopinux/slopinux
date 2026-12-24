@@ -287,7 +287,8 @@ one and mark the old one `Superseded by D-NNN`.
   2. A line has the path, type, mode, SHA-256, package, version, audit result and source. The
      SHA-256 is that of the bytes in the image, for example with the text that Live adds to a
      unit. A file from no package names its file in this repository or in `build/`, or the
-     script that made it.
+     script that made it. The package of a program is the one that SPAM says owns the file. If
+     `packages/base.toml` has the program in another package, no image is built.
   3. The report covers the FAT partition, the ISO files and the root filesystem. The disk
      inside the installer is one line with its SHA-256, because it has a report of its own.
      The SHA-256 of the whole image is at the top, so a report of another image is noticed.
