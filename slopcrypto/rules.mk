@@ -56,7 +56,7 @@ slopcrypto-test: $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
 slopcrypto-test-ubsan: $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
 
 slopcrypto-test-run: slopcrypto-test
-	@BUILD="$(BUILD)" scripts/tests/slopcrypto-test.sh
+	@BUILD="$(BUILD)" SLOPLIBC_LIB="$(SLOPLIBC_LIB)" scripts/tests/slopcrypto-test.sh
 
 # The Rust declarations against slopcrypto.h (D-263).
 $(eval $(call RUST_PROGRAM,slopcrypto-rust-test,tests/slopcrypto/rust-test.rs,$(SLOPCRYPTO_RLIB),$(OBJ)/tests/slopcrypto/rust-abi.o $(SLOPCRYPTO_LIB)))

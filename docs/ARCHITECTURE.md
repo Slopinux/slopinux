@@ -751,7 +751,8 @@ directory, with a Makefile that includes `sdk/sdk.mk` and the component's `vars.
 headers. Two macros in `sdk.mk` add boot tests: `BOOT_TEST` runs a script in the SDK's test
 image, `BOOT_INIT` boots a program as PID 1. If there is a `sloplibc/` with a `library.mk` beside `sdk/`, as
 in `sloplibc`'s own repository or with a `sloplibc.lock`, that one is built and linked, and nothing
-of the SDK's own is found (D-260). `slopcrypto.h` has its own directory in the SDK for that. The SDK's `test/` holds what only test programs
+of the SDK's own is found (D-260). `slopcrypto/` and a `slopcrypto.lock` work the same way (D-263),
+so the header and the Rust crate of `slopcrypto` have their own directory in the SDK. The SDK's `test/` holds what only test programs
 may link: the UBSan builds of `sloplibc` and `slopcrypto` and one test object of `slopcrypto`.
 Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248), with the
 list of its objects, `sloplibc/objects.mk`. The driver of such builds is in the SDK too (D-255).

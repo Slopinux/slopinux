@@ -3513,10 +3513,34 @@ one and mark the old one `Superseded by D-NNN`.
      `slopcrypto`; `rust-test` compares only `sloplibc`'s types.
   3. The SDK has the crate as source in `slopcrypto/rust/`, beside the header, as it has
      `sloplibc`'s. It stays `sdk-2`, which is not published yet (D-240).
+- **Choice, the repository:**
+  1. `slopcrypto/library.mk` has the rules of the library, its UBSan build, the RSA test entry
+     (D-110) and the crate. As with `sloplibc` (D-260), that file beside `sdk/` replaces the SDK's own
+     `slopcrypto` completely: in its own repository, and with a `slopcrypto.lock` in that of any
+     component. `slopcrypto/` without its lock, or a `build/` made with the other one, is an error.
+  2. A release is `slopcrypto-VERSION.tar.gz`, the first one 0.1.0, and the package of D-261 with
+     `include/slopcrypto.h` and `lib/libslopcrypto.a`. The description of the package says that the
+     library has had no independent review. It has no recipe, like `sloplibc`'s.
+  3. The package names no dependency, although what links it also needs `sloplibc`. Today that is in
+     `slopcc`'s package, and the package `sloplibc` cannot be installed beside it (D-261).
+     `runtime = ["sloplibc"]` belongs to step 4 of D-261. `release.py try` cannot try a package with
+     a dependency before that either.
+  4. `slopcrypto-test.sh` takes `errno.o`, whose branches it checks, from the `libsloplibc.a` that is
+     linked. The list of branches for the build by `slopcc` stays here.
 - **Alternatives:** `sloplibc`'s crate could include the file from `slopcrypto`, so that no caller
   changes. Then building `sloplibc` would need `slopcrypto`, and the two would again depend on each
   other. A copy in each user is what D-258 forbids.
+- **Limits:**
+  - No test compares the signatures of the functions with the header, as before. The suites of
+    `sloptls` and `spam` call them.
+  - The files cannot be removed here yet
+    ([what needs them](DECENTRALIZATION.md#what-still-ties-slopcrypto)), and `released_inputs.py` does
+    not compare them with a release yet.
+  - The library in the package is compiled by GCC. The owners' question in D-261, whether that one
+    or `slopcc`'s is published, is the same here. The constant-time checks were read for each
+    compiler's output separately.
 - **Evidence:** of the 128 programs and libraries that `make all` writes, every program but
   `rust-test`, whose check moved, has the same SHA-256 as before (2026-12-24). The Rust libraries
   `sloplibc`, `sloptls` and `spam` differ only in rustc's description of the crate; their object code
-  is the same.
+  is the same. `split-test-slopcrypto` passes, and in the repository that it writes so do `make check`
+  and `make run-tests`.

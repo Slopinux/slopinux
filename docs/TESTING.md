@@ -344,12 +344,12 @@ the file of the component it tests.
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
-- `make sdk-test` (part of `check`) — builds `sloplibc`, `slophello`, `slopfetch`, `slopbox`, `slopsh`,
+- `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`, `slopsh`,
   `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls` and `spam` one at a time
   in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
   `make sdk-archive` (D-238, D-240).
   Every program must pass the audit there and equal the ordinary build's byte for byte;
-  for `sloptls` and `sloplibc` that is the library, which holds nothing to audit until a program
+  for `sloptls`, `slopcrypto` and `sloplibc` that is the library, which holds nothing to audit until a program
   links it.
   No command, source or header may lie elsewhere in this repository. `spam` also gets
   `sloptls/`. No production build may use the SDK's `test/` or `source/`.
@@ -392,6 +392,10 @@ the file of the component it tests.
   its lock, without the lock when the SDK is spoiled as above, and when `build/` was made with the
   other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of
   its archive, and so is a release of `sloptls`.
+  `slopcrypto` gets the same tests (D-263): its three test programs have the ordinary bytes although
+  the SDK's own `slopcrypto` is spoiled, and `sloptls-trace` with a `slopcrypto.lock` must link that
+  library and RSA test entry, differ with a changed source, and fail for a declaration that only the
+  SDK's crate has, for a `slopcrypto/` without its lock and for a `build/` made with the other one.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, a repository
   written again with `--published` after a copied file left the list (#531: both branches must

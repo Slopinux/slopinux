@@ -1,0 +1,15 @@
+# The slopcrypto package. release.py fills in the version. It has no recipe yet, as that of
+# sloplibc has none (D-261 in Slopinux/slopinux). It names no dependency, although a program that
+# links it also links sloplibc: today that comes with slopcc (D-263 there).
+[package]
+name = "slopcrypto"
+version = "@VERSION@"
+description = "The crypto library of Slopinux: header and static library; not independently reviewed"
+license = "MIT"
+maintainer = "Slopinux"
+architecture = ["x86_64"]
+
+[dependencies]
+runtime = []
+build = []
+optional = []

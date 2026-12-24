@@ -23,25 +23,35 @@ endif
 SCRIPTS    := $(SDK)
 BUILD_STEP := $(CURDIR)/$(SDK)/build-step.sh
 ELF_AUDIT  := $(SDK)/elf-audit.py
-SLOPCRYPTO_INCLUDE := $(SDK)/slopcrypto/include
 # The source of a sloplibc beside the SDK, a file library.mk in sloplibc/, takes the place of the
 # SDK's own completely: its vars.mk and library.mk, which the Makefile includes after this file,
 # then name and build the library (D-260). So it is in sloplibc's own repository, and in that of a
-# component with a sloplibc.lock.
-SLOPLIBC_CANDIDATE := $(wildcard sloplibc/library.mk)
-SLOPLIBC_INCLUDE   := $(if $(SLOPLIBC_CANDIDATE),sloplibc/include,$(SDK)/include)
+# component with a sloplibc.lock. The same holds for slopcrypto (D-263).
+SLOPLIBC_CANDIDATE   := $(wildcard sloplibc/library.mk)
+SLOPLIBC_INCLUDE     := $(if $(SLOPLIBC_CANDIDATE),sloplibc/include,$(SDK)/include)
+SLOPCRYPTO_CANDIDATE := $(wildcard slopcrypto/library.mk)
+SLOPCRYPTO_INCLUDE   := $(if $(SLOPCRYPTO_CANDIDATE),slopcrypto/include,$(SDK)/slopcrypto/include)
 INCLUDES   := -I$(SLOPLIBC_INCLUDE) -I$(SLOPCRYPTO_INCLUDE)
 include $(SDK)/toolchain.mk
 
 # The names the rules of the components use. The audit accepts only linker inputs below
 # build/, so the objects and archives are copied there.
-SDK_LIB        := $(BUILD)/sdk
-SLOPCRYPTO_LIB := $(SDK_LIB)/libslopcrypto.a
-SLOPCRYPTO_RLIB := $(LIBDIR)/libslopcrypto.rlib
+SDK_LIB := $(BUILD)/sdk
 
 $(SDK_LIB)/%: $(SDK)/lib/%
 	@mkdir -p $(dir $@)
 	@cp $< $@
+
+# The test part (D-248): only for test programs, so it has its own directory.
+$(SDK_LIB)/test/%: $(SDK)/test/%
+	@mkdir -p $(dir $@)
+	@cp $< $@
+
+ifeq ($(SLOPCRYPTO_CANDIDATE),)
+SLOPCRYPTO_LIB            := $(SDK_LIB)/libslopcrypto.a
+SLOPCRYPTO_UBSAN_LIB      := $(SDK_LIB)/test/libslopcrypto-ubsan.a
+SLOPCRYPTO_RSA_TEST_ENTRY := $(SDK_LIB)/test/rsa-test-entry.o
+SLOPCRYPTO_RLIB           := $(LIBDIR)/libslopcrypto.rlib
 
 # The Rust interface to slopcrypto and, below, sloplibc comes as source, because an rlib works
 # only with the rustc that made it. rustc runs in sdk/ and takes it as `.`: a library records the
@@ -52,14 +62,7 @@ $(SLOPCRYPTO_RLIB): $(wildcard $(SDK)/slopcrypto/rust/*.rs)
 	    $(RUSTC) $(RUSTFLAGS) --remap-path-prefix=$(CURDIR)/$(SDK)=. \
 	    --crate-type rlib --crate-name slopcrypto --out-dir $(dir $@) \
 	    --emit=link,dep-info=$(RUST_DEPS)/slopcrypto.d slopcrypto/rust/lib.rs
-
-# The test part (D-248): only for test programs, so it has its own directory.
-SLOPCRYPTO_UBSAN_LIB      := $(SDK_LIB)/test/libslopcrypto-ubsan.a
-SLOPCRYPTO_RSA_TEST_ENTRY := $(SDK_LIB)/test/rsa-test-entry.o
-
-$(SDK_LIB)/test/%: $(SDK)/test/%
-	@mkdir -p $(dir $@)
-	@cp $< $@
+endif
 
 # The audit of a UBSan program without a rule of its own (the top Makefile of the Slopinux
 # repository has these for all components together).

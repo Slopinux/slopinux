@@ -49,8 +49,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
   down and fails if a function reachable from a root (derived from the objects' calls
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
-  The TLS `__errno_location` on P-256 error paths is scanned directly in
-  sloplibc's `errno.o` and must have no conditional branches or unchecked calls.
+  The TLS `__errno_location` on P-256 error paths is scanned directly in `errno.o` of the
+  `libsloplibc.a` that is linked and must have no conditional branches or unchecked calls.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
 - `make slopcrypto-rust-test-run` (part of `make check`) — the Rust declarations of
@@ -59,3 +59,19 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   (`rust-abi.c`): Rust allocates it and C writes into it (#229). It also hashes "abc" through the
   declared functions. This catches a changed layout, not a changed signature of a function;
   those are used by the suites of `sloptls` and `spam`.
+
+## In slopcrypto's own repository
+
+`make check` there runs both suites of this file, the static analysis of all C and Rust sources and a
+second build. `make run-tests` runs `tests/slopcrypto/boot.sl`, which starts both test programs in the
+SDK's test image. `make release` writes the source archive, builds the library from it and makes the
+package. All of them use what is built from `slopcrypto/`, never the older `slopcrypto` in `sdk/`
+(D-263).
+
+`slopcrypto-test.sh` reads `__errno_location` from the `libsloplibc.a` that the tests link, because
+there are no objects of `sloplibc` there.
+
+Here, `make split-test-slopcrypto` writes that repository and tries it ([TESTING.md](../TESTING.md)),
+and `make run-test-sdk` boots it. `slopcrypto-test-slopcc` and `slopcrypto-test-ubsan-slopcc`, which
+run the suite on the build by `slopcc`, stay in Slopinux/slopinux with
+`scripts/tests/slopcrypto-branches-slopcc.txt`.

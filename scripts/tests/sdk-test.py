@@ -56,6 +56,8 @@ COMPONENTS = {
     "slopnet": (["slopnet"], ["bin/slopnet"]),
     "slopgfx": (["slopgfx"], ["bin/slopgfx"]),
     "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
+    "slopcrypto": (["slopcrypto"], ["lib/libslopcrypto.a", "lib/libslopcrypto-ubsan.a",
+                                    "lib/libslopcrypto.rlib"]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
 }
@@ -72,6 +74,8 @@ TESTS = {
                                   "sloparc-ubsan", "cc-ubsan", "slopcc-pp-fuzz",
                                   "slopcc-parse-fuzz", "slopcc-sema-fuzz", "slopas-fuzz",
                                   "slopld-fuzz"]),
+    "slopcrypto": (["tests/slopcrypto"], ["slopcrypto-test", "slopcrypto-test-ubsan",
+                                          "slopcrypto-rust-test"]),
     "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
                                     "sloptls-trace"]),
     "spam": (["tests/spam"], ["spam-https-test-ubsan", "sandbox-probe"]),

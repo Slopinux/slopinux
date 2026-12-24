@@ -19,6 +19,7 @@ case "$TIMEOUT" in
         echo "slopcrypto-test: SLOPCRYPTO_TEST_TIMEOUT='$TIMEOUT': expected a positive integer" >&2
         exit 2 ;;
 esac
+SLOPLIBC_LIB=${SLOPLIBC_LIB:-$BUILD/lib/libsloplibc.a}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -270,22 +271,25 @@ END {
 scan=$LOGS/slopcrypto-branches-$stamp.txt
 : >"$scan"
 for object in $(printf '%s\n' "$branch_table" | awk 'NF == 5 { print $1 }' | sort -u); do
-    # D-155: the P-256 error paths call the actual sloplibc TLS accessor.
-    case "$object" in
-        errno.o) obj=$BUILD/obj/sloplibc/src ;;
-        *)       obj=$BUILD/obj/slopcrypto/src ;;
-    esac
-    if [ ! -f "$obj/$object" ]; then
-        fail "missing object $obj/$object"
+    object_file=$BUILD/obj/slopcrypto/src/$object
+    # D-155: the P-256 error paths call the actual sloplibc TLS accessor, of the library that is
+    # linked: another repository has no objects of it.
+    if [ "$object" = errno.o ]; then
+        object_file=$scan.errno.o
+        ar p "$SLOPLIBC_LIB" errno.o >"$object_file" 2>>"$log" && [ -s "$object_file" ] ||
+            rm -f "$object_file"
+    fi
+    if [ ! -f "$object_file" ]; then
+        fail "missing object $object"
         continue
     fi
-    if ! objdump -dr --no-show-raw-insn "$obj/$object" 2>>"$log" >"$scan.dis"; then
+    if ! objdump -dr --no-show-raw-insn "$object_file" 2>>"$log" >"$scan.dis"; then
         fail "objdump failed on $object"
         continue
     fi
     awk -v obj="$object" "$branch_scan" "$scan.dis" >>"$scan"
 done
-rm -f "$scan.dis"
+rm -f "$scan.dis" "$scan.errno.o"
 printf '%s\n' "$branch_table" | awk 'NF == 5 { print $2 }' | while read -r f; do
     awk -v f="$f" '$1 == "F" && $3 == f { print f ": " $4 " conditional branch(es)" }' \
         "$scan"

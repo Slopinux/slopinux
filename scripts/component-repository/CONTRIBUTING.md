@@ -31,7 +31,8 @@ To try this component with a changed library before that is released, run `make 
 library's repository, put its archive into `build/` here and write the lock: the archive's SHA-256
 and an https address that ends with its name. That works for `sloplibc` too, which otherwise comes
 with the SDK: with a `sloplibc.lock` everything built here uses that one, but not the programs in
-the SDK, such as those of its test image (D-260 in Slopinux/slopinux). Delete `build/`, and
+the SDK, such as those of its test image (D-260 in Slopinux/slopinux). The same holds for `slopcrypto`
+(D-263 there). Delete `build/`, and
 `sloplibc/` if there is one, before you put the archive there; make refuses to mix the two.
 Afterwards delete `sloplibc.lock`, `sloplibc/` and `build/`.
 
