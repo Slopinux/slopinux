@@ -19,7 +19,7 @@
 
 use alloc::vec::Vec;
 
-use sloplibc::ffi;
+use slopcrypto::slop_ed25519_sign;
 use sloptls::codec::{Reader, Writer};
 use sloptls::crypto::{self, Secret, Sha256};
 use sloptls::suite::CipherSuite;
@@ -409,7 +409,7 @@ impl ScriptServer {
         let mut sig = [0u8; 64];
         // SAFETY: `seed` has 32 bytes and `sig` 64, as slopcrypto.h declares for
         // Ed25519; `signed` is valid for its length.
-        unsafe { ffi::slop_ed25519_sign(seed.as_ptr(), signed.as_ptr().cast(), signed.len(), sig.as_mut_ptr()) };
+        unsafe { slop_ed25519_sign(seed.as_ptr(), signed.as_ptr().cast(), signed.len(), sig.as_mut_ptr()) };
         let mut body = proto::ED25519.to_be_bytes().to_vec();
         body.extend_from_slice(&[0, 64]);
         body.extend_from_slice(&sig);

@@ -6,7 +6,6 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
-#include <slopcrypto.h>
 #include <slopresolv.h>
 #include <stddef.h>
 #include <sys/auxv.h>
@@ -89,9 +88,6 @@ size_t rust_abi_value(size_t index)
         TYPE(struct slop_resolve_result), FIELD(slop_resolve_result, count),
         FIELD(slop_resolve_result, canonical), FIELD(slop_resolve_result, error),
         TYPE(struct slop_resolve_buffer), FIELD(slop_resolve_buffer, message),
-        TYPE(slop_sha256_ctx), offsetof(slop_sha256_ctx, state),
-        offsetof(slop_sha256_ctx, bit_length), offsetof(slop_sha256_ctx, block),
-        offsetof(slop_sha256_ctx, used),
         AT_PAGESZ, PROT_NONE, PROT_READ, PROT_WRITE, MAP_PRIVATE, MAP_ANONYMOUS,
     };
 

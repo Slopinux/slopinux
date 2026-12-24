@@ -37,10 +37,21 @@ include $(SDK)/toolchain.mk
 # build/, so the objects and archives are copied there.
 SDK_LIB        := $(BUILD)/sdk
 SLOPCRYPTO_LIB := $(SDK_LIB)/libslopcrypto.a
+SLOPCRYPTO_RLIB := $(LIBDIR)/libslopcrypto.rlib
 
 $(SDK_LIB)/%: $(SDK)/lib/%
 	@mkdir -p $(dir $@)
 	@cp $< $@
+
+# The Rust interface to slopcrypto and, below, sloplibc comes as source, because an rlib works
+# only with the rustc that made it. rustc runs in sdk/ and takes it as `.`: a library records the
+# names of its source files, and these are then the same as in the Slopinux repository.
+$(SLOPCRYPTO_RLIB): $(wildcard $(SDK)/slopcrypto/rust/*.rs)
+	@mkdir -p $(dir $@) $(RUST_DEPS)
+	@cd $(SDK) && $(BUILD_STEP) $(LOGS)/rustc-slopcrypto.log \
+	    $(RUSTC) $(RUSTFLAGS) --remap-path-prefix=$(CURDIR)/$(SDK)=. \
+	    --crate-type rlib --crate-name slopcrypto --out-dir $(dir $@) \
+	    --emit=link,dep-info=$(RUST_DEPS)/slopcrypto.d slopcrypto/rust/lib.rs
 
 # The test part (D-248): only for test programs, so it has its own directory.
 SLOPCRYPTO_UBSAN_LIB      := $(SDK_LIB)/test/libslopcrypto-ubsan.a
@@ -65,9 +76,6 @@ SLOPLIBC_UBSAN_START := $(SLOPLIBC_START)
 SLOPLIBC_UBSAN_LIB   := $(SDK_LIB)/test/libsloplibc-ubsan.a
 SLOPLIBC_RLIB        := $(LIBDIR)/libsloplibc.rlib
 
-# The Rust interface comes as source, because an rlib works only with the rustc that made
-# it. rustc runs in sdk/ and takes it as `.`: a library records the names of its source
-# files, and these are then the same as in the Slopinux repository.
 $(SLOPLIBC_RLIB): $(wildcard $(SDK)/sloplibc/rust/*.rs)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@cd $(SDK) && $(BUILD_STEP) $(LOGS)/rustc-sloplibc.log \

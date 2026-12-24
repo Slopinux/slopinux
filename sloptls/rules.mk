@@ -10,19 +10,20 @@ CHECK_TARGETS += sloptls-test-run sloptls-fuzz-run sloptls-loopback-run
 
 include sloptls/library.mk
 
-$(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
+$(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB) \
+                       $(SLOPCRYPTO_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-hooks-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
-	    --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --extern sloplibc=$(SLOPLIBC_RLIB) --extern slopcrypto=$(SLOPCRYPTO_RLIB) \
 	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloptls-hooks-library.d sloptls/src/lib.rs
 -include $(RUST_DEPS)/sloptls-hooks-library.d
 
-clippy-sloptls-hooks-library: $(SLOPLIBC_RLIB)
+clippy-sloptls-hooks-library: $(SLOPLIBC_RLIB) $(SLOPCRYPTO_RLIB)
 	@mkdir -p $(BUILD)/test/clippy/sloptls-hooks-library
 	@$(BUILD_STEP) $(LOGS)/clippy-sloptls-hooks-library.log \
 	    $(CLIPPY) $(CLIPPYFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
-	    --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --extern sloplibc=$(SLOPLIBC_RLIB) --extern slopcrypto=$(SLOPCRYPTO_RLIB) \
 	    --out-dir $(BUILD)/test/clippy/sloptls-hooks-library --emit=metadata sloptls/src/lib.rs
 CLIPPY_TARGETS += clippy-sloptls-hooks-library
 
@@ -33,15 +34,15 @@ $(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_
 $(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_test))
 # Part 4 (D-117): the TLS families of the fuzz test drive the client against the
 # scripted server, which creates clients with fixed random bytes: test-hooks build.
-$(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_HOOKS_RLIB) $(SLOPCRYPTO_RLIB),$(SLOPCRYPTO_LIB)))
 # Part 4 (D-117): the client side of the OpenSSL loopback test (production sloptls).
 $(eval $(call RUST_PROGRAM,sloptls-loopback,tests/sloptls/sloptls-loopback.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 # Part 4 (D-117): the test-hooks suite: the RFC 8448 trace replay (with slopcrypto's
 # test-only RSA entry, rsa-test-entry.o, D-110, for the trace's 1,024-bit key) and every
 # test of the client against the scripted server; also over the UBSan-trap builds of
 # slopcrypto and sloplibc (crate sloptls_trace, like sloptls-test-ubsan).
-$(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY)))
-$(eval $(call RUST_PROGRAM,sloptls-trace-ubsan,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_trace))
+$(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB) $(SLOPCRYPTO_RLIB),$(SLOPCRYPTO_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY)))
+$(eval $(call RUST_PROGRAM,sloptls-trace-ubsan,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB) $(SLOPCRYPTO_RLIB),$(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_trace))
 
 # D-117: every item compiled only with --cfg sloptls_test_hooks must be absent from the
 # production rlib: a use of each (listed from the source) must fail to compile against

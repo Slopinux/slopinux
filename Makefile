@@ -29,7 +29,8 @@ COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog 
               slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
-               sloplibc/objects.mk sloplibc/library.mk sloptls/library.mk
+               sloplibc/objects.mk sloplibc/library.mk slopcrypto/library.mk \
+               sloptls/library.mk
 
 # What the main targets run. Each rules.mk adds its component's own: ALL_TARGETS for
 # all, CHECK_TARGETS for check, QEMU_SUITES and SLOPCC_QEMU_SUITES (the suites of the

@@ -13,6 +13,8 @@ SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o
                    $(OBJ)/slopcrypto/src/ecp.o $(OBJ)/slopcrypto/src/p256.o \
                    $(OBJ)/slopcrypto/src/ecdsa.o $(OBJ)/slopcrypto/src/rsa.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
+# The Rust declarations of the functions, which sloptls and spam use (D-263).
+SLOPCRYPTO_RLIB := $(LIBDIR)/libslopcrypto.rlib
 # rsa.c with the test-only entry (D-110), which sloptls-trace links too.
 SLOPCRYPTO_RSA_TEST_ENTRY := $(OBJ)/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test

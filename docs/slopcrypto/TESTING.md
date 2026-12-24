@@ -53,3 +53,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   sloplibc's `errno.o` and must have no conditional branches or unchecked calls.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
+- `make slopcrypto-rust-test-run` (part of `make check`) — the Rust declarations of
+  `slopcrypto/rust/lib.rs` (D-263). `tests/slopcrypto/rust-test.rs` compares the size, alignment
+  and field offsets of `Sha256Ctx` with what the C compiler makes of `slop_sha256_ctx`
+  (`rust-abi.c`): Rust allocates it and C writes into it (#229). It also hashes "abc" through the
+  declared functions. This catches a changed layout, not a changed signature of a function;
+  those are used by the suites of `sloptls` and `spam`.

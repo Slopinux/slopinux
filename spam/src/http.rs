@@ -993,9 +993,9 @@ impl Transfer {
 /// if the file holds fewer bytes. The sink is left positioned at `length`.
 fn sink_sha256(sink: i32, length: u64) -> Result<Option<[u8; 32]>, Error> {
     sink_seek(sink, 0)?;
-    let mut ctx = core::mem::MaybeUninit::<ffi::Sha256Ctx>::uninit();
+    let mut ctx = core::mem::MaybeUninit::<slopcrypto::Sha256Ctx>::uninit();
     // SAFETY: init fully initialises the context it is given.
-    unsafe { ffi::slop_sha256_init(ctx.as_mut_ptr()) };
+    unsafe { slopcrypto::slop_sha256_init(ctx.as_mut_ptr()) };
     // SAFETY: slop_sha256_init initialised it.
     let mut ctx = unsafe { ctx.assume_init() };
     let mut buffer = alloc::vec![0u8; 64 * 1024];
@@ -1016,12 +1016,12 @@ fn sink_sha256(sink: i32, length: u64) -> Result<Option<[u8; 32]>, Error> {
             break;
         }
         // SAFETY: the first `n` bytes of `buffer` are initialised; ctx is valid.
-        unsafe { ffi::slop_sha256_update(&mut ctx, buffer.as_ptr().cast(), n) };
+        unsafe { slopcrypto::slop_sha256_update(&mut ctx, buffer.as_ptr().cast(), n) };
         left -= n as u64;
     }
     let mut out = [0u8; 32];
     // SAFETY: ctx is a valid context and `out` has room for 32 bytes.
-    unsafe { ffi::slop_sha256_final(&mut ctx, out.as_mut_ptr()) };
+    unsafe { slopcrypto::slop_sha256_final(&mut ctx, out.as_mut_ptr()) };
     sink_seek(sink, length)?;
     Ok(if left == 0 { Some(out) } else { None })
 }

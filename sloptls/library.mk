@@ -5,17 +5,20 @@
 
 .PHONY: clippy-sloptls-library
 
-$(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
+$(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB) \
+                 $(SLOPCRYPTO_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --extern slopcrypto=$(SLOPCRYPTO_RLIB) \
 	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloptls-library.d sloptls/src/lib.rs
 -include $(RUST_DEPS)/sloptls-library.d
 
-clippy-sloptls-library: $(SLOPLIBC_RLIB)
+clippy-sloptls-library: $(SLOPLIBC_RLIB) $(SLOPCRYPTO_RLIB)
 	@mkdir -p $(BUILD)/test/clippy/sloptls-library
 	@$(BUILD_STEP) $(LOGS)/clippy-sloptls-library.log \
 	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --extern slopcrypto=$(SLOPCRYPTO_RLIB) \
 	    --out-dir $(BUILD)/test/clippy/sloptls-library --emit=metadata sloptls/src/lib.rs
 CLIPPY_TARGETS += clippy-sloptls-library
 CLIPPY_ROOTS += sloptls/src/lib.rs

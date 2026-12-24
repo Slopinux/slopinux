@@ -9,7 +9,8 @@ OUT/slopcrypto/include/  slopcrypto.h, apart from sloplibc's: a component that b
 OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary build made them
 OUT/test/           only for test programs: the UBSan builds of both libraries and slopcrypto's
                     rsa.c with its test-only entry (D-248)
-OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to both libraries
+OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to that library
+OUT/slopcrypto/rust/  that of the crate `slopcrypto`, for the other one (D-263)
 OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, and the list of the
                     objects, for slopcc, which compiles them itself (D-248)
 OUT/bin/spam        the package manager SPAM (SDK_SPAM in the Makefile), which also runs on the build host
@@ -54,8 +55,8 @@ def main():
                            ("slopcrypto/include", "slopcrypto/include")):
         for path in (ROOT / include).rglob("*.h"):
             files[f"{place}/{path.relative_to(ROOT / include)}"] = path
-    for path in (ROOT / "sloplibc/rust").glob("*.rs"):
-        files[f"sloplibc/rust/{path.name}"] = path
+    for path in (*(ROOT / "sloplibc/rust").glob("*.rs"), *(ROOT / "slopcrypto/rust").glob("*.rs")):
+        files[str(path.relative_to(ROOT))] = path
     sources = [p for part in ("arch", "include", "src")
                for p in (ROOT / "sloplibc" / part).rglob("*") if p.suffix in (".c", ".h", ".S")]
     for path in (*sources, ROOT / "sloplibc/objects.mk"):

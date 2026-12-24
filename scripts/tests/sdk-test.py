@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ["BUILD"]).resolve()
 ARCHIVE = Path(os.environ["ARCHIVE"])
 WORK = BUILD / "test" / "sdk"
-# What the SDK must have beside the headers and the Rust crate, and the modes.
+# What the SDK must have beside the headers and the crate sloplibc, and the modes.
 SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
                      "kernel-version.py", "make-initramfs.sh", "mkcpio.py", "release.py",
@@ -39,7 +39,7 @@ SDK_FILES = {
                      "slopcc-record.sh"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "component.mk", "toolchain.mk",
                      "kernel-module.py", "dnsserver.py", "slopcrypto/include/slopcrypto.h",
-                     "image/base.cpio",
+                     "slopcrypto/rust/lib.rs", "image/base.cpio",
                      "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
                      "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
                      "test/rsa-test-entry.o"), 0o644),
