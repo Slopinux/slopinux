@@ -305,7 +305,7 @@ the file of the component it tests.
 - `make released-inputs-test` (part of `check`) — `scripts/released_inputs.py` (D-259) with small
   repositories made by the test, about 10 s. After a fix in a library it must name each package
   whose release is older, although every `sdk.lock` on `main` is new, and `spam` when only its
-  `sloptls.lock` is old. `slopcc`, which is in no image, must be named too, and a fix that the
+  `sloptls.lock` is old or missing. `slopcc`, which is in no image, must be named too, and a fix that the
   SDK or the copy of a library here did not get. An SDK that changes nothing in a package must
   pass with it, also if only `slopcrypto` changed and the package does not link it. The command
   without arguments must accept a first release that is made here. It must also refuse a missing

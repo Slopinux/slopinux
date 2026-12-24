@@ -3296,7 +3296,8 @@ one and mark the old one `Superseded by D-NNN`.
   2. `scripts/released_inputs.py` takes the archives from the image locks and the newest recorded
      release of each package. It reads `sdk.lock` and every other `NAME.lock` at the recorded
      commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
-     with its own lock must be the newest release.
+     with its own lock must be the newest release. `spam` must have a `sloptls.lock`: without it
+     nobody could tell which `sloptls` is in the release.
   3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
      `scripts/toolchain.mk` without comments and the kernel for QEMU, and `slopcrypto/` for the
      packages that link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and
