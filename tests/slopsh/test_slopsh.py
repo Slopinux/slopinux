@@ -52,6 +52,14 @@ def process_alive(pid):
     return fields.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
 
 
+def ended_or_stopped(pid):
+    """Whether `pid` has nothing left to do: its parent can collect a new state now."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] in "TZX"
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
 def asleep(pid):
     """Whether `pid` waits for something: for input, a child or a signal."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
@@ -112,10 +120,16 @@ class Terminal:
     def send(self, data):
         os.write(self.primary, data)
 
-    def notice(self, text, output=b""):
-        """Presses Enter until slopsh reports `text` about a job before its prompt. `output` is
-        what the command that started the job printed: slopsh may have reported it there."""
-        self.test.wait_for(lambda: text in output or text in self.run(b""), text)
+    def notice(self, text, output):
+        """Checks that slopsh reports `text` about a job as soon as it can. `output` has the
+        job's process ID and is what the command that started or listed the job printed: slopsh
+        may have reported it there. If not, it does so before the first prompt after the end or
+        the stop of the process."""
+        job = int(re.search(rb"\[\d+\] (?:\+ )?(\d+)", output)[1])
+        self.test.wait_for(lambda: ended_or_stopped(job), f"process {job} to end or stop: {output!r}")
+        if text not in output:
+            output += self.run(b"")
+        self.test.assertIn(text, output)
 
     def foreground(self, count=1):
         """Waits until a job of `count` programs has started and owns the terminal."""
@@ -1973,8 +1987,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
     def test_notice_of_a_late_job(self):
         # Regression (#519): `notice` waits for a job that stops only after a second.
         session = self.terminal()
-        session.run(b"{ slopbox sleep 1; cat; } &")
-        session.notice(b"[1] + Stopped (SIGTTIN)")
+        session.notice(b"[1] + Stopped (SIGTTIN)", session.run(b"{ slopbox sleep 1; cat; } &"))
         with self.assertRaisesRegex(AssertionError, "waiting for"):
             self.wait_for(lambda: False, "nothing", limit=0.1)
 
@@ -1982,10 +1995,19 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         """A job that stops before the prompt after its own command is reported there, and only
         there. On a busy machine that happens to any job."""
         session = self.terminal()
-        output = session.run(b"cat & slopbox sleep 1")
+        self.fifo()
+        session.send(b"cat & cat fifo\n")
+        output = session.read_until(b"[1] ") + session.read_until(b"\r\n")
+        job = int(output.split()[-1])
+        self.wait_for(lambda: ended_or_stopped(job), "`cat` to stop")
+        self.end_fifo()                        # the end of the command in the foreground
+        output += session.read_until(b"slopsh$ ")
         self.assertIn(b"[1] + Stopped (SIGTTIN) cat\r\n", output)
         session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n", output)
         self.assertNotIn(b"Stopped", session.run(b""))
+        # A wrong notice fails, and the message shows it.
+        with self.assertRaisesRegex(AssertionError, r"Done.* not found in .*Stopped \(SIGTTIN\)"):
+            session.notice(b"[1] + Done cat\r\n", output)
 
     def test_background_lists_and_last_pid(self):
         self.command("printf '[%s]' \"$!\"", output=b"[]")
@@ -2191,11 +2213,11 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.fifo()
         session = self.terminal()
         # `&` prints the job number and pid; jobs lists it.
-        output = session.run(b"cat fifo >/dev/null &")
-        self.assertRegex(output, rb"\[1\] \d+\r\n")
+        started = session.run(b"cat fifo >/dev/null &")
+        self.assertRegex(started, rb"\[1\] \d+\r\n")
         self.assertIn(b"[1] + Running cat fifo >/dev/null\r\n", session.run(b"jobs"))
         self.end_fifo()                        # cat reads EOF and ends
-        session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
+        session.notice(b"[1] + Done cat fifo >/dev/null\r\n", started)
         self.assertNotIn(b"[1]", session.run(b"jobs"))
 
         # Ctrl-Z stops the foreground job; bg resumes it in the background.
@@ -2208,8 +2230,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertIn(b"148", session.run(b"printf %s $?"))
         self.assertIn(b"[1] cat fifo >/dev/null &\r\n", session.run(b"bg"))
         self.assertIn(b"[1] + Running", session.run(b"jobs"))
+        listing = session.run(b"jobs -l")
         self.end_fifo()
-        session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
+        session.notice(b"[1] + Done cat fifo >/dev/null\r\n", listing)
 
         # A background job reading the terminal stops; fg gives it the terminal.
         session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n", session.run(b"cat &"))
