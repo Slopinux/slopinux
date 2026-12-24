@@ -38,6 +38,13 @@ QEMU_SUITES    :=
 UBSAN_PROGRAMS :=
 LIBRARIES      := $(filter-out sdk,$(basename $(wildcard *.lock)))
 include sdk/sdk.mk
+# A release takes its files from build/. With another BUILD the audit would read one program and the
+# package would get another, maybe an older one.
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
+$(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
+endif
+endif
 # Without its lock an unpacked sloplibc/ would still replace the SDK's, but nothing would build it.
 ifneq ($(SLOPLIBC_CANDIDATE),)
 ifeq ($(filter sloplibc,$(COMPONENT) $(LIBRARIES)),)

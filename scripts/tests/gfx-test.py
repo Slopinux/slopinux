@@ -52,6 +52,7 @@ PROMPT = b"slopsh$ "
 
 checks = 0
 failures = 0
+kept_frames = 0
 console_output = b""
 booted = None
 run_seconds = None
@@ -243,12 +244,28 @@ def ppm_red(path):
     return True, width, height, red
 
 
-def capture_frame(qmp, path, expected, deadline):
+def keep_frame(path):
+    """Keep the last frame of a failed check; later checks overwrite the original."""
+    global kept_frames
+    kept_frames += 1
+    kept = OUT / "logs" / f"gfx-failed-{STAMP}-{kept_frames}.ppm"
+    try:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, kept)
+    except OSError as error:
+        print(f"gfx-test: cannot keep the screenshot: {error}", file=sys.stderr)
+        return
+    print(f"gfx-test: the next check failed on this screen: {kept}", file=sys.stderr)
+
+
+def capture_frame(qmp, path, expected, deadline, keep=keep_frame):
+    path.unlink(missing_ok=True)  # After the deadline, an old frame would be kept as this one.
     while time.monotonic() < deadline:
         qmp.screendump(path)
         if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
             return True
         time.sleep(0.08)
+    keep(path)
     return False
 
 
@@ -275,9 +292,16 @@ def test_delayed_frame():
           capture_frame(display, path, expected, time.monotonic()+1) and
           display.captures == 3)
     stuck = Display(partial)
-    check("capture times out on a permanently partial frame",
-          not capture_frame(stuck, path, expected, time.monotonic()+0.2) and
-          stuck.captures > 0)
+    kept = []
+    check("capture times out on a permanently partial frame and keeps it",
+          not capture_frame(stuck, path, expected, time.monotonic()+0.2,
+                            lambda frame: kept.append(frame.read_bytes())) and
+          stuck.captures > 0 and kept == [b"P6\n2 1\n255\n" + partial])
+    kept.clear()
+    check("a check after the time limit does not keep the frame of an earlier one",
+          path.exists() and
+          not capture_frame(stuck, path, expected, time.monotonic()-1,
+                            lambda frame: kept.append(frame.exists())) and kept == [False])
 
 
 def start_login(console, qmp, x, y):
@@ -324,7 +348,10 @@ def desktop_test(console, qmp, width, height):
             raise OSError("invalid renderer pid")
         return pid
 
+    pointer = [0, 0]
+
     def start(apps=b""):
+        pointer[:] = width//2, height//2  # Each desktop starts with it centred.
         console.type(b"slopgfx desktop" + apps + b" &\n")
         return renderer_pid(b"desktop ready")
 
@@ -426,10 +453,25 @@ def desktop_test(console, qmp, width, height):
     check("desktop sunset and foreground ridge scale to the scanout",
           snapshot(DESKTOP, [(7*width//8, 13*height//16, (255, 223, 170)),
                              (width-1, height-1, (16, 33, 62))]))
-    def move(dx, dy):
+    # QEMU's PS/2 queue holds four mouse packets. When it is full, a click
+    # can be lost and a move stays in QEMU until the next mouse event, even one for a
+    # later desktop (#477). A packet carries at most 127 pixels per axis.
+    def send_move(dx, dy):
+        assert max(abs(dx), abs(dy)) <= 127
         qmp.command("input-send-event", {"events": [
             {"type": "rel", "data": {"axis": "x", "value": dx}},
             {"type": "rel", "data": {"axis": "y", "value": dy}}]})
+
+    def move(dx, dy):
+        """Move and wait for the pointer: then every earlier mouse event arrived too."""
+        send_move(dx, dy)
+        pointer[0] += dx
+        pointer[1] += dy
+        px, py = pointer
+        ink, white = (2, 8, 23), (255, 255, 255)
+        check(f"pointer arrives at {px},{py}",
+              snapshot(COUNTER, [(px, py, ink), (px, py+13, ink), (px+1, py+13, white),
+                                 (px+12, py+13, white), (px+13, py+13, ink)]))
 
     def button(down):
         qmp.command("input-send-event", {"events": [
@@ -449,6 +491,10 @@ def desktop_test(console, qmp, width, height):
           snapshot(RAISE, [(x-226, y-116, (8, 127, 133)),
                            (x-146, y-74, (25, 38, 64)),
                            (x+150, y-74, purple)]))
+    # The desktop ignores Alt-Tab during a drag, and the keyboard has its own queue.
+    # These moves arrive after the release, so the drag is over.
+    move(1, 0)
+    move(-1, 0)
     key("alt", "tab")
     check("Alt-Tab brings the other client forward and moves the focus marker",
           snapshot(COUNTER, [(x-134, y-62, (255, 255, 255)), (x-146, y-74, purple)]))
@@ -617,6 +663,7 @@ def desktop_test(console, qmp, width, height):
                   "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30],
                   "0": [14, 17, 19, 21, 25, 14], "1": [4, 12, 4, 4, 4, 14]}
         deadline = min(console.deadline, time.monotonic()+4)
+        COUNTER.unlink(missing_ok=True)
         while time.monotonic() < deadline:
             qmp.screendump(COUNTER)
             ok, stride, _, pixels = ppm_pixels(COUNTER)
@@ -630,6 +677,7 @@ def desktop_test(console, qmp, width, height):
                            for j, bits in enumerate(shapes[digit]) for i in range(5)):
                         return True
             time.sleep(0.08)
+        keep_frame(COUNTER)
         return False
 
     def login_exit(mark, status, message=None):
@@ -667,11 +715,20 @@ def desktop_test(console, qmp, width, height):
         start_login(console, qmp, x, y)
         if allowed:
             # Move to Apps in short PS/2 steps and click before authentication.
+            # The greeter shows no pointer. An answer from the serial shell means
+            # that the guest's only CPU has taken the mouse interrupts before it.
+            def drained():
+                console.type(b"echo mouse-taken=$?\n")
+                if not console.wait_for(b"mouse-taken=0", 5):
+                    raise OSError("the guest did not take the mouse events")
+
             for _ in range(max(x, y)//100+1):
-                move(-100, -100)
-            move(45, 16)
+                send_move(-100, -100)
+                drained()
+            send_move(45, 16)
             button(True)
             button(False)
+            drained()
         type_keys(*user, "ret", *password)
         check("password field shows masked cells",
               snapshot(COUNTER, [(x-175, y+19, (118,235,206)),
@@ -909,8 +966,7 @@ def desktop_test(console, qmp, width, height):
     move(90, 0)
     button(True)
     button(False)
-    # QEMU's PS/2 queue holds four mouse packets. Wait for the new label
-    # ("+ Dodaj" is shorter), or a busy guest can miss the second click.
+    # The new label "+ Dodaj" is shorter.
     check("Language relabels the disabled increment",
           snapshot(COUNTER, [(x-91, y+54, (100, 116, 139)), (x-140, y+40, (100, 116, 139))]))
     move(-90, 0)
@@ -1540,7 +1596,9 @@ def main():
         f"image screenshot: {IMAGE_SCREENSHOT}\n"
         f"fitted image screenshot: {FIT_SCREENSHOT}\n"
         f"BMP screenshot: {BMP_SCREENSHOT}\n"
-        f"text screenshot: {TEXT_SCREENSHOT}\n")
+        f"text screenshot: {TEXT_SCREENSHOT}\n"
+        f"screenshots of failed checks: {kept_frames} "
+        f"({OUT / 'logs'}/gfx-failed-{STAMP}-*.ppm)\n")
     print(timing, end="")
     if result == 0:
         print(f"QEMU boot (framebuffer): PASS ({checks} checks); report: {REPORT}")
