@@ -108,30 +108,34 @@ def program(name, binaries, installed):
     return binaries / (PLACES[name] if installed else name)
 
 
+def configuration(image):
+    """{path: its source} of an image's files that come from config/slop."""
+    conf = ROOT / "config/slop"
+    files = {"etc/slop/sloplog.conf": conf / "sloplog.conf"}
+    files |= {f"{UNITS}/available/{Path(unit).name}": conf / unit for unit in image.units}
+    if image.overlay:
+        overlay = conf / image.overlay
+        files |= {path.relative_to(overlay).as_posix(): path
+                  for path in sorted(overlay.rglob("*")) if path.is_file()}
+    return files | {path: conf / source for path, source in image.files.items()}
+
+
 def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     """Replace the directory `tree` by the root tree of an image; returns its files.
 
-    A missing program is a FileNotFoundError, before the old tree is touched. Links,
-    directories and FIFOs are not in the result.
+    A missing program or account file is a FileNotFoundError, before the old tree is
+    touched. Links, directories and FIFOs are not in the result.
     """
-    conf = ROOT / "config/slop"
     files = {"init": program(image.init, binaries, installed)}
     for name in image.programs.split():
         files[f"bin/{name}"] = program(name, binaries, installed)
     for source in files.values():
         if not source.is_file():
             raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
-    files["etc/slop/sloplog.conf"] = conf / "sloplog.conf"
+    files |= configuration(image)
     links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
-    for unit in image.units:
-        name = Path(unit).name
-        files[f"{UNITS}/available/{name}"] = conf / unit
+    for name in (Path(unit).name for unit in image.units):
         links[f"{UNITS}/enabled/{name}"] = f"../available/{name}"
-    if image.overlay:
-        overlay = conf / image.overlay
-        files |= {path.relative_to(overlay).as_posix(): path
-                  for path in sorted(overlay.rglob("*")) if path.is_file()}
-    files |= {path: conf / source for path, source in image.files.items()}
     if image.kernel_modules:
         files["lib/modules/load-order"] = modules / "load-order"
         for name in (modules / "load-order").read_text().splitlines():
@@ -139,11 +143,14 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
                 raise ValueError(f"invalid kernel module: {name!r}")
             files[f"lib/modules/{name}"] = modules / name
     files |= {path: None for path in image.text if path not in files}
+    for path in ROOT_ACCOUNT:
+        if path not in files:
+            raise FileNotFoundError(errno.ENOENT, "missing account file", path)
 
     modes = MODES | image.modes
     if image.unit_directory_modes:
         for name in ("available", "enabled"):
-            source = conf / Path(image.units[0]).parents[1] / name
+            source = ROOT / "config/slop" / Path(image.units[0]).parents[1] / name
             modes[f"{UNITS}/{name}"] = stat.S_IMODE(source.stat().st_mode)
     directories = {Path(path) for path in DIRECTORIES}
     for path in (*DIRECTORIES, *files, *image.fifos):

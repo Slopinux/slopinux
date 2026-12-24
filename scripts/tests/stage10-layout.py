@@ -3,6 +3,7 @@ the installer."""
 import itertools
 import os
 from pathlib import Path
+import shutil
 import stat
 import struct
 import sys
@@ -144,6 +145,25 @@ class Layout(unittest.TestCase):
                                          modules=work)
                 self.assertEqual(caught.exception.filename, str(sources["passwd"]))
                 self.assertEqual(tree.stat(), before)
+
+    def test_missing_accounts(self):
+        """Without one of the account files nobody could log in: no tree is written (D-247)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            for name in {stage10.STAGE6.init, *stage10.STAGE6.programs.split()}:
+                (work / name).touch()
+            tree = work / "root"
+            tree.mkdir()
+            before = tree.stat()
+            for name in ("etc/passwd", "etc/group", "etc/shadow", ""):  # "": all of it
+                overlay = work / "overlay"
+                shutil.copytree(stage10.ROOT / "config/slop" / stage10.STAGE6.overlay, overlay)
+                (shutil.rmtree if not name else os.unlink)(overlay / name)
+                with self.subTest(missing=name), self.assertRaises(FileNotFoundError) as caught:
+                    stage10.prepare_tree(stage10.STAGE6._replace(overlay=str(overlay)), tree, work)
+                self.assertEqual(caught.exception.filename, name or "etc/passwd")
+                self.assertEqual(tree.stat(), before)
+                shutil.rmtree(overlay, ignore_errors=True)
 
     def test_stage6_configuration(self):
         """Nothing in the Stage 6 directories is left out of its image."""

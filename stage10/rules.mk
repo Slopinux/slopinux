@@ -60,13 +60,23 @@ run-test-stage10: iso
 # the first writes a lock. SPAM_REPO is a directory or URL, SPAM_CA the CA file for https.
 #   make image-locks SPAM_REPO=REPO SPAM_REPO_NAME=core SPAM_ROOT_SHA256=HEX [SPAM_CA=FILE]
 #   make locked-images SPAM_REPO=REPO [SPAM_CA=FILE]
+# The new files replace the old ones only when all three are right: never a mixed set.
+# $(1): where the files go, $(2): an empty directory that has them until then, $(3): the commands
+define all_or_none
+	@rm -rf "$(2)" && mkdir -p "$(1)" "$(2)"
+	@{ $(3) true; } || { rm -rf "$(2)"; exit 1; }
+	@mv "$(2)"/* "$(1)/" && rmdir "$(2)"
+	@echo "$@: PASS, the files are in $(1)"
+endef
+
 image-locks: $(BUILD)/.audit-spam slopboot $(GPU_KMODS)/load-order
-	$(foreach image,$(LOCKED_IMAGES),$(call locked_image,write,$(image)) \
-	    --name "$(SPAM_REPO_NAME)" --root-sha256 "$(SPAM_ROOT_SHA256)" &&) true
+	$(call all_or_none,$(LOCKS),$(BUILD)/image-locks,$(foreach image,$(LOCKED_IMAGES), \
+	    $(call locked_image,write,$(image),$(BUILD)/image-locks) \
+	    --name "$(SPAM_REPO_NAME)" --root-sha256 "$(SPAM_ROOT_SHA256)" &&))
 
 locked-images: $(BUILD)/.audit-spam slopboot $(GPU_KMODS)/load-order
-	$(foreach image,$(LOCKED_IMAGES),$(call locked_image,build,$(image)) \
-	    --out "$(LOCKED_OUT)" &&) true
+	$(call all_or_none,$(LOCKED_OUT),$(LOCKED_OUT).new,$(foreach image,$(LOCKED_IMAGES), \
+	    $(call locked_image,build,$(image),$(LOCKS)) --out "$(LOCKED_OUT).new" &&))
 
 run-test-locked-media: iso live-iso
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" KERNEL="$(KERNEL)" \
