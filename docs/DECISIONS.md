@@ -3255,8 +3255,7 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** about 30 repositories. A fix in `sloplibc` needs a new release of every
   program, as before (D-252), but the steps are spread over more pull requests.
 - **Limits:** only the plan and the agent rules change here. Which repositories are prepared is in
-  [DECENTRALIZATION.md](DECENTRALIZATION.md#the-repository-of-each-program). `release.py` cannot
-  write a package of a library yet.
+  [DECENTRALIZATION.md](DECENTRALIZATION.md#the-repository-of-each-program).
 
 ## D-259 — The released packages are checked for the libraries they contain (amends D-252)
 
@@ -3372,8 +3371,10 @@ one and mark the old one `Superseded by D-NNN`.
   `lib/libsloplibc.a`, nothing changes. Only if it has neither, `cc` takes the C library from the
   first of these: the profile, which is the directory above that of the last link it was started
   through, then `../sloplibc` beside its package, which is `/deps/sloplibc` in a build. It never mixes two
-  places. Such a directory must belong to root or to the owner of `cc`, and group and others may
-  not write to it. If there is none, a failed run ends with a note that says so.
+  places. Such a directory, its `lib/` and its `include/` must belong to root or to the owner of
+  `cc`, and group and others may not write to them; what is below is not checked. If no library can
+  be used, a failed run ends with a note that none was found, or that names the directory not used
+  and why.
 - **Choice, the order.** Every state in between works. An owner publishes each step:
   1. `slopcc-bootstrap`, unchanged, and `slopcc` 0.1.2 with the new `cc` and still with the files.
   2. `sloplibc` 0.1.0 with `include/`, `lib/start.o` and `lib/libsloplibc.a`, the same paths as
