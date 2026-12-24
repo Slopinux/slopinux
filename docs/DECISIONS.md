@@ -339,6 +339,9 @@ one and mark the old one `Superseded by D-NNN`.
     scope only root can do that; in the user scope it affects that user alone.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
+  - `release.py prepare` checks the files of the package, not what its recipe installs. Here
+    `run-test-slopcc-package` compares the two for the recipes it builds.
+  - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
     in the profile.
@@ -366,8 +369,10 @@ one and mark the old one `Superseded by D-NNN`.
      `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
      on `main` built and tested, and fails if there is no such run or N is not the archive's
      version.
-  5. `make component-ci-test` compares the image and the snapshot of the two workflows and
-     fails if `component.yml` gets more permissions or a secret.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows. It
+     fails if `component.yml` gets more permissions or a secret, and if `sdk-release.yml` could
+     publish anything but the archive that a successful run of `ci.yml` on `main` kept for the
+     tagged commit.
 - **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
   each component's CI takes longer than the component itself, needs Rust, and tests an
   SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
@@ -434,7 +439,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
      with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
      audited programs and its script `/test`. The kernel unpacks both in order, so a program
-     also replaces the image's own of the same name.
+     also replaces the image's own of the same name. One named `slopinit` is put in as `/init`, the
+     others in `/bin`.
   5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
      ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
      passes only if the console has the whole line `[result] boot-test: PASS`. slopinit
