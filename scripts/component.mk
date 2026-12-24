@@ -9,6 +9,8 @@
 #                     command (D-264)
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
+#   RELEASE_TEST_ONLY yes for a package that no official channel may have, because its program is
+#                     only for tests; packages/base.toml says so too (D-265)
 #   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
@@ -163,7 +165,8 @@ RELEASE_KIND   := source $(COMPONENT)
 endif
 else
 ifdef RELEASE_PROGRAMS
-RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
+RELEASE_FILES = $(if $(RELEASE_TEST_ONLY),--test-only) \
+                $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),\
                     $(or $(RELEASE_DIRECTORY),bin)/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check

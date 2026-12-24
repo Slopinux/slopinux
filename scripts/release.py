@@ -2,7 +2,7 @@
 """Prepare a component's release and try it (D-241). Run it in the component's directory.
 
 release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE...]
-                   [--files PLACE=FILE...] [--library NAME]
+                   [--files PLACE=FILE...] [--library NAME] [--test-only]
   RECIPE holds package.toml.in and build.sh.in. @VERSION@ in both and @SHA256@, of the
   source archive, in the first are filled in. Below the directory's build/ it writes
     OUT/tree/     package.toml and payload/, for `spam package`: the programs with mode
@@ -15,6 +15,8 @@ release.py prepare RECIPE VERSION OUT [--sources FILE...] [--programs PLACE=FILE
   With --library it is the package of a library (D-261), and OUT also has the archive
   NAME-VERSION.tar.gz that `source` writes. The recipe builds from the same archive, in
   /build/src/NAME. Without a build.sh.in the package has no recipe.
+  With --test-only there is also OUT/TEST-ONLY, which says that no official channel may have
+  this package: its program is only for tests (D-265).
   The output depends only on the version and the contents of the files.
 
 release.py source NAME VERSION OUT --sources FILE...
@@ -53,6 +55,7 @@ import tomllib
 
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}")
 PLACEHOLDER = re.compile(r"@(\w+)@")
+TEST_ONLY = "TEST-ONLY"
 ROLES = ("root", "targets", "snapshot", "timestamp")
 # The commands in /bin of the Slopinux images and the package each belongs to (D-243). The
 # login PATH has installed programs before /bin, so in bin/ of another package they would
@@ -318,10 +321,14 @@ def prepare(args):
     if library is not None:
         write(out / f"{library}-{args.version}.tar.gz", archive(library, sources))
     write_tree(out / "tree", manifest, programs, files)
+    if args.test_only:
+        write(out / TEST_ONLY, f"{package} is only for tests (D-265). Never publish it in an "
+                               "official channel.\n".encode())
     write(out / "SHA256SUMS", sums(out).encode())
     print(f"release.py: prepared in {out}: the package {'and the recipe ' if recipe else ''}"
           f"of version {args.version}{'' if recipe else ', which has no recipe'}"
-          + (f", and the source of {library}" if library else ""))
+          + (f", and the source of {library}" if library else "")
+          + ("; only for tests, never publish it officially" if args.test_only else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +373,8 @@ def attempt(args):
     fetched = "recipe fetched" if (release[0] / "recipe").exists() else "without a recipe"
     print(f"release.py: {release[1]} {release[2]}: signed twice with the same result, "
           f"published, {fetched}, package installed and verified"
-          + (f", updated from {releases[0][2]} and rolled back" if args.previous else ""))
+          + (f", updated from {releases[0][2]} and rolled back" if args.previous else "")
+          + ("; only for tests, never publish it officially" if (args.out / TEST_ONLY).exists() else ""))
 
 
 def trial(scratch, program, releases):
@@ -451,6 +459,8 @@ def main():
     action.add_argument("--programs", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--files", nargs="+", default=[], metavar="PLACE=FILE")
     action.add_argument("--library", metavar="NAME", help="of the library and its directory")
+    action.add_argument("--test-only", action="store_true",
+                        help="say in OUT that no official channel may have the package")
     action = actions.add_parser("source", allow_abbrev=False)
     action.set_defaults(run=source)
     action.add_argument("name", help="of the library and its directory")

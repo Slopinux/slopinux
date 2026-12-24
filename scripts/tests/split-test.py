@@ -581,6 +581,8 @@ def test_use(work, component, lists):
     package = split.tomllib.loads((ROOT / "packages/base.toml").read_text())[component]
     check(ordinary(payload, programs) and programs == sorted(package["programs"]),
           f"the release has other programs than the package made here: {programs}")
+    check((out / "build/release/TEST-ONLY").exists() == package.get("test-only", False),
+          "only one of the release and packages/base.toml says that the package is only for tests")
     if (out / "recipe/build.sh.in").exists():
         test_recipe(work, programs, lists.get("recipe-suite"))
     else:

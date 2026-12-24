@@ -123,8 +123,8 @@ def release(top, *args, umask=0o022):
 
 
 def prepare(top, version, out=OUT, sources=("LICENSE", "slophello/slophello.c"),
-            programs=("bin/slophello=build/bin/slophello",), files=(), **options):
-    return release(top, "prepare", "recipe", version, out,
+            programs=("bin/slophello=build/bin/slophello",), files=(), more=(), **options):
+    return release(top, "prepare", "recipe", version, out, *more,
                    *(("--sources", *sources) if sources else ()),
                    *(("--programs", *programs) if programs else ()),
                    *(("--files", *files) if files else ()), **options)
@@ -195,6 +195,16 @@ def test_prepare():
     check(status == 0, output)
     check((first / "build/data/tree/payload/share/slophello/LICENSE").stat().st_mode
           == stat.S_IFREG | 0o644, "a data file is not 0644")
+
+    # A package that is only for tests says so in one more file, and in nothing else (D-265).
+    status, output = prepare(first, "1.0.1", "build/test-only", more=("--test-only",))
+    check(status == 0 and output.endswith("never publish it officially\n"), output)
+    marked, sums = tree(first / "build/test-only"), "SHA256SUMS"
+    mode, text = marked.pop("TEST-ONLY")
+    check(mode == stat.S_IFREG | 0o644 and text.startswith(b"slophello is only for tests")
+          and f"{hashlib.sha256(text).hexdigest()}  TEST-ONLY\n".encode() in marked.pop(sums)[1]
+          and marked == {path: entry for path, entry in written.items() if path != sums},
+          f"--test-only writes {text} and {sorted(marked)}")
 
 
 def test_prepare_refusals():
@@ -637,7 +647,8 @@ def test_try():
     spy()
     status, output = attempt(OUT, SPY, *previous)
     check(status == 0 and "slophello 1.0.2" in output
-          and "updated from 1.0.1 and rolled back" in output, output)
+          and "updated from 1.0.1 and rolled back" in output
+          and "only for tests" not in output, output)
     calls = [json.loads(line) for line in LOG.read_text().splitlines()]
     done = [" ".join(args[:2] if args[0] in ("repo", "key") else args[:1])
             for args, _, _ in calls]
