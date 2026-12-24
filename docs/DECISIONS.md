@@ -288,8 +288,8 @@ one and mark the old one `Superseded by D-NNN`.
      the source, the build rule and the licence. `scripts/release.py source` writes it, always
      with the same bytes. An owner adds it to the release page of the tag. Who uses it pins its
      address and SHA-256, as components pin the SDK. It is not a SPAM package and not signed.
-  2. `make release` unpacks the archive beside a copy of the SDK, builds the library from
-     these two alone and requires the same bytes.
+  2. `make release` unpacks the archive beside a copy of the SDK and of the libraries that the
+     library's own lock files pin, builds it from these alone and requires the same bytes.
   3. What a user needs is in `sloptls/`: the rule in `library.mk`, and in `testing/` the two
      files that `spam`'s HTTPS test includes. The rules of `sloptls`'s own suites stay in
      `rules.mk`, which the archive does not have.
@@ -301,7 +301,8 @@ one and mark the old one `Superseded by D-NNN`.
   6. The first release is 0.1.0. The version is only in `sloptls/repository/settings.mk`.
   7. A component that links a library names it under `libraries` in `split.toml`.
      `split-component.py --library` then writes `NAME.lock`, and the shared Makefile fetches,
-     checks and unpacks that archive to `NAME/` with the rule it uses for the SDK.
+     checks and unpacks that archive to `NAME/` with the rule it uses for the SDK. Every run of
+     make compares `NAME/` with its lock and stops if a file was changed or added.
   8. `spam` is written in Rust, which Slopinux cannot compile by itself (D-167), so its package
      has no recipe. With no `RELEASE_SOURCES`, `release.py` makes and tries such a package, and
      refuses a manifest that names a source or build packages.
@@ -316,8 +317,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:**
   - A correction in `sloptls` reaches `spam` only when `spam` pins the new archive and is
     released again.
-  - `make clean` in a component's repository keeps the unpacked library. When its lock changes,
-    make stops and says to delete the directory.
+  - `make clean` in a component's repository keeps the unpacked library. When its lock or one of
+    its files changes, make stops and says to delete the directory.
   - The Rust steps of the shared CI have not run on GitHub yet, only their scripts here.
 
 ## D-253 — slopcc's own suites move with it; the slopcc build of the components stays
@@ -489,7 +490,8 @@ one and mark the old one `Superseded by D-NNN`.
   1. What differs is in files of the component, in `<component>/repository/`. `split.toml` lists
      what moves, what is copied because others here need it too, and what stays in spite of
      its name. No path may be, or be below, one of another list. `settings.mk` has the version,
-     programs, sources and boot tests, and make refuses a `*-ubsan` program it does not name. So two
+     programs, sources and boot tests, and `make check` fails on a `*-ubsan` program that it does
+     not name. So two
      components can be added at the same time without a conflict in the tools.
   2. The files that every repository needs are once in `scripts/component-repository/`, and
      `split-component.py` puts the component's name into them: a Makefile that only fetches the
