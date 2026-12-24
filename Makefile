@@ -793,9 +793,10 @@ check-env:
 	@CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" CLIPPY="$(CLIPPY)" LD="$(LD)" \
 	    RUST_VERSION="$(RUST_VERSION)" RUST_TARGET="$(RUST_TARGET)" scripts/check-env.sh
 
-# Some tests leave directories that rm may not empty (#513).
+# Some tests leave directories that rm may not empty (#513). The - is for those of another user,
+# into which find may not go: rm then still deletes the rest.
 clean:
-	[ ! -d $(BUILD) ] || find $(BUILD) -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+	-[ ! -d $(BUILD) ] || find $(BUILD) -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
 	rm -rf $(BUILD)
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
 
