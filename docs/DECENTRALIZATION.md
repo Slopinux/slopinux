@@ -152,8 +152,15 @@ Only an owner merges, tags, signs and publishes. In this order:
    Both branches can be pushed before steps 1 and 2, but then CI there fails until a commit
    puts the published SDK into `sdk.lock` and a commit of `main` into
    `.github/workflows/ci.yml`. If slopfetch's files changed here in between, run the script
-   again: its `main` then has only additional commits, to push and to merge into the pull
-   request.
+   again with a new directory. Its `main` then usually has only additional commits. Push it only if
+   this succeeds, never with force, and merge it into the pull request:
+
+   ```sh
+   git fetch https://github.com/Slopinux/slopfetch.git main
+   git merge-base --is-ancestor FETCH_HEAD main
+   ```
+
+   If it fails, commit the changes there by hand instead.
 4. **Owner:** merge that pull request when its CI passes. From then on slopfetch changes only
    in its own repository, and the copy here stays as it is.
 5. **Agent:** a pull request there with version 0.1.3, as its README describes. 0.1.2 was

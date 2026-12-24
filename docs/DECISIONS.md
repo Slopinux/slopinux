@@ -280,8 +280,9 @@ one and mark the old one `Superseded by D-NNN`.
   1. `scripts/split-component.py` writes the new repository from commits of this one. `PATHS`
      in it lists what belongs to the component. It refuses a path without files, and a file
      with the component's name in its path that no entry covers.
-  2. The result has two branches. `main` is the history: every commit that changed these
-     paths, with its author, dates and message. `build/slopinux-sdk` adds one commit that
+  2. The result has two branches. `main` is the history: the commits that `git log -- PATHS`
+     lists, with their author, dates and message. Of the same change on two merged branches
+     that is only one. `build/slopinux-sdk` adds one commit that
      makes the repository build on its own, so that the owner can review it as a pull request.
   3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
      unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)
@@ -290,11 +291,16 @@ one and mark the old one `Superseded by D-NNN`.
      arguments, because they exist only after an owner's release. The commit also turns links
      to documents that stay here into web addresses.
   5. The same commits and arguments give the same commit IDs. When this repository has moved
-     on, another run only adds commits to `main`. The one new commit has the author, date and model credit of the last
-     change to `<component>/repository/`. The script uses no network and pushes nothing.
+     on, another run usually only adds commits to `main`. But if a merge brought a change that was
+     here already, `main` can have the other of the two commits. So before a push to a repository
+     that has a `main`, that one must be an ancestor of the new one, and a push is never forced. The
+     one new commit has the author, date and model credit of the last change to
+     `<component>/repository/`. The script uses no network, pushes nothing and refuses a shallow
+     clone.
   6. `make split-test` writes the repository from the working tree and runs its `make check`
      and `make release` with the SDK archive of the same build. The program must equal the
-     ordinary build's. `make run-test-sdk` boots it with the new repository's `make run-tests`.
+     ordinary build's, and the recipe must also compile a source file that is added.
+     `make run-test-sdk` boots it with the new repository's `make run-tests`.
 - **Alternatives:** `git subtree split` moves one directory to the top and cannot take tests
   and documents along. `git filter-repo` is another tool to install for what `git fast-export`
   does with a list of paths. A copy without history loses who wrote what and why. Templates
