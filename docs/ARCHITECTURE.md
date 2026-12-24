@@ -771,7 +771,8 @@ both places names a shared script as `$(SCRIPTS)/NAME`: `scripts` here, `sdk` th
 `scripts/release.py` makes a component's release inputs, in this repository for `slopcc` and
 in any other from a copy of the file, and tries the release with keys it makes and removes
 (D-241). For a library it writes the source archive that users pin (D-254) and, if
-`settings.mk` lists its files, a package (D-261).
+`settings.mk` lists its files, a package (D-261). The release of a package that is only for tests
+has a file `TEST-ONLY` that says so (D-265).
 It refuses a package that would hide a command of the system (D-243). Its first
 lines describe the arguments. Real releases are signed by an owner
 ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
@@ -841,6 +842,7 @@ Targets, created as the stages need them:
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
 | `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
 | `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
+| `make stage6-journal-record-test` / `stage6-crash-writer-test` | Compare the record that the first sends / kill the second while it writes, and check what its `verify` finds in good and damaged files (D-265, run by `make check`) | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make stage6-root-image-ubsan` | Build the same image with the UBSan trap builds, for `run-test-stage6-system-ubsan` | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
@@ -1149,6 +1151,7 @@ slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
 stage10/     rules of the bootable media; stage10-firstboot/ and stage10-install/ are their two programs
+stage6-journal-record/  stage6-crash-writer/   test programs of the Stage 6 image (D-265)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
