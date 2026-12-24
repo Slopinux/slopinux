@@ -20,7 +20,7 @@ import shutil
 import sys
 import time
 
-from package_repository import PACKER, Repository, run
+from package_repository import PACKER, Repository, move_passwd, run
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -143,6 +143,18 @@ def test():
         scratch)
     check(digest(scratch / "dumped") == digest(BIN / "slophello"),
           "the image does not hold the installed program")
+
+    # Two valid packages, of which another one than packages/base.toml says has passwd, the program
+    # that the image makes set-user-ID.
+    repository.publish(*move_passwd(scratch / "moved", BIN, base_packages.write))
+    moved = client("state-moved")
+    for name in IN_IMAGE:
+        spam("install", name, "--root", moved)
+    spam("check", "--root", moved)
+    check(json.loads(spam("owns", "libexec/passwd", "--json", "--root", moved)) == ["sloplog"],
+          "passwd did not move")
+    refused(moved, "libexec/passwd is from the package sloplog, but packages/base.toml has it in "
+                   "slopuser")
 
 
 if scratch.exists():
