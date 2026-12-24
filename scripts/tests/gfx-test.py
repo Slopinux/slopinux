@@ -259,6 +259,7 @@ def keep_frame(path):
 
 
 def capture_frame(qmp, path, expected, deadline, keep=keep_frame):
+    path.unlink(missing_ok=True)  # After the deadline, an old frame would be kept as this one.
     while time.monotonic() < deadline:
         qmp.screendump(path)
         if all(ppm_pixel(path, x, y) == rgb for x, y, rgb in expected):
@@ -296,6 +297,11 @@ def test_delayed_frame():
           not capture_frame(stuck, path, expected, time.monotonic()+0.2,
                             lambda frame: kept.append(frame.read_bytes())) and
           stuck.captures > 0 and kept == [b"P6\n2 1\n255\n" + partial])
+    kept.clear()
+    check("a check after the time limit does not keep the frame of an earlier one",
+          path.exists() and
+          not capture_frame(stuck, path, expected, time.monotonic()-1,
+                            lambda frame: kept.append(frame.exists())) and kept == [False])
 
 
 def start_login(console, qmp, x, y):
@@ -657,6 +663,7 @@ def desktop_test(console, qmp, width, height):
                   "5": [31, 16, 30, 1, 1, 30], "3": [30, 1, 14, 1, 1, 30],
                   "0": [14, 17, 19, 21, 25, 14], "1": [4, 12, 4, 4, 4, 14]}
         deadline = min(console.deadline, time.monotonic()+4)
+        COUNTER.unlink(missing_ok=True)
         while time.monotonic() < deadline:
             qmp.screendump(COUNTER)
             ok, stride, _, pixels = ppm_pixels(COUNTER)
