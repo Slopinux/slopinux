@@ -331,7 +331,9 @@ one and mark the old one `Superseded by D-NNN`.
      accounts, the ELF audit, whose results are in the report about it, and the versions of the
      tools that write it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`,
      Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
-     enough.
+     enough. The line `places` has a digest of where `packages/base.toml` says each program of the
+     image is in which package: another place could be another file of the same archives. The rest
+     of that file, such as the version for the next release, changes no lock.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
@@ -386,7 +388,8 @@ one and mark the old one `Superseded by D-NNN`.
      SDK, the CI, the agent rules and the build and release instructions.
   3. The main targets are in the SDK, in `component.mk`. It uses the scripts of this repository:
      `analyze.sh`, and `ubsan-check.sh`, which was a part of `ubsan-trap-test.sh`. A correction
-     reaches a component with its next SDK.
+     reaches a component with its next SDK. `make release` refuses every `BUILD` but `build/`, from
+     which it takes the files: otherwise it would audit one program and package another.
   4. A rule names a shared script as `$(SCRIPTS)/NAME`, which is `scripts` here and `sdk` there.
      So `slopbox`'s find race test boots in both places from the same rule and the same bytes.
   5. Every component with a `split.toml` gets a target `split-test-NAME`, and `run-test-sdk`
@@ -471,8 +474,10 @@ one and mark the old one `Superseded by D-NNN`.
   3. It returns the regular files it placed, with path, source and mode, for the later
      report. Links, directories and FIFOs are not in that list.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
-     installed SPAM profile. It works for all three trees; only the Stage 6 command has
-     the option `--installed` so far.
+     installed SPAM profile. At first only the Stage 6 tree could be made from a profile, with
+     the option `--installed`: the disk also needs `stage10-firstboot`, which its package has
+     in `libexec/`, where the function looked only for `passwd`. Since D-250 it takes the places
+     from `packages/base.toml` and works for all three trees.
   5. `make-stage6-root-image.sh` is gone; `stage10.py stage6` replaces it. As a wrapper it
      would only have passed its arguments on. The refused paths, the check for missing
      programs and `spam check` before the image is touched are the same.
