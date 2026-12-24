@@ -38,7 +38,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
 - `make stage10-test` (in `check`) audits the installer and first-boot ELF
   binaries and checks the partition table, staged file modes under different
   source and builder umasks, and slopbox links against the Stage 6 list.
-  It also replays Live mount tables and tests detection of a USB tail write.
+  It also replays Live mount tables and tests detection of a USB tail write. With a fake
+  QEMU that hangs at power-off it checks that `run-test-stage10` keeps the last output.
   `make run-test-stage10` is a
   separate media gate requiring the optional UEFI tools (D-228). It boots
   OVMF without `-kernel`, rejects wrong-sized and nonempty disks, cancels
