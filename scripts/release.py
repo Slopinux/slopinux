@@ -57,6 +57,8 @@ import tomllib
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}")
 PLACEHOLDER = re.compile(r"@(\w+)@")
 TEST_ONLY = "TEST-ONLY"
+# The line of package.toml.in that goes with --test-only, so that neither is lost alone (D-265).
+TEST_ONLY_LINE = "# Only for tests: no official channel may have this package (D-265)."
 ROLES = ("root", "targets", "snapshot", "timestamp")
 # The commands in /bin of the Slopinux images and the package each belongs to (D-243). The
 # login PATH has installed programs before /bin, so in bin/ of another package they would
@@ -309,6 +311,11 @@ def prepare(args):
     if library not in (None, package):
         refuse(f"{templates}: the package is {package}, not {library}")
     check_commands(package, places)
+    marked = TEST_ONLY_LINE in contents(templates / "package.toml.in").decode().splitlines()
+    if marked != args.test_only:
+        refuse(f"{templates / 'package.toml.in'}: it {'has' if marked else 'does not have'} the line "
+               f"'{TEST_ONLY_LINE}', but --test-only (RELEASE_TEST_ONLY := yes in settings.mk) is "
+               f"{'not ' if marked else ''}given")
     for place in files:
         if place.startswith("bin/"):
             refuse(f"{place}: would not be executable; name it with --programs")

@@ -3608,7 +3608,10 @@ one and mark the old one `Superseded by D-NNN`.
      and the image have the same bytes as before.
   2. `RELEASE_TEST_ONLY := yes` in `settings.mk` makes `release.py` write a file `TEST-ONLY` beside the
      package and the recipe. It is in `SHA256SUMS`, and the last line of `make release` says it
-     too. `split-test.py` requires it exactly for the packages that `packages/base.toml` marks. The
+     too. The variable is `yes` or empty and never from the environment or the command line. A fixed
+     comment line in `package.toml.in` says the same, and `release.py` refuses one without the
+     other, so the component's own repository notices a mark that was lost or misspelt.
+     `split-test.py` requires it exactly for the packages that `packages/base.toml` marks. The
      package itself does not change: SPAM does not know the mark, and the tests here have to install it.
   3. `stage6-crash-writer` is an ordinary program that works only in the directory it is given, so
      its test runs on the host, also with the program that the recipe builds.

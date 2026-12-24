@@ -198,13 +198,27 @@ def test_prepare():
           == stat.S_IFREG | 0o644, "a data file is not 0644")
 
     # A package that is only for tests says so in one more file, and in nothing else (D-265).
+    # Its manifest has the same mark, and neither may be there alone.
+    manifest = first / "recipe/package.toml.in"
+    text = manifest.read_text()
+    line = "# Only for tests: no official channel may have this package (D-265).\n"
     status, output = prepare(first, "1.0.1", "build/test-only", more=("--test-only",))
+    check(status == 1 and "does not have the line" in output
+          and not (first / "build/test-only").exists(), output)
+    manifest.write_text(line + text)
+    status, output = prepare(first, "1.0.1", "build/test-only")
+    check(status == 1 and "is not given" in output
+          and not (first / "build/test-only").exists(), output)
+    status, output = prepare(first, "1.0.1", "build/test-only", more=("--test-only",))
+    manifest.write_text(text)
     check(status == 0 and output.endswith("never publish it officially\n"), output)
     marked, sums = tree(first / "build/test-only"), "SHA256SUMS"
     mode, text = marked.pop("TEST-ONLY")
     check(mode == stat.S_IFREG | 0o644 and text.startswith(b"slophello is only for tests")
           and f"{hashlib.sha256(text).hexdigest()}  TEST-ONLY\n".encode() in marked.pop(sums)[1]
-          and marked == {path: entry for path, entry in written.items() if path != sums},
+          and {path: (mode, content and content.replace(line.encode(), b""))
+               for path, (mode, content) in marked.items()}
+          == {path: entry for path, entry in written.items() if path != sums},
           f"--test-only writes {text} and {sorted(marked)}")
 
 
@@ -606,6 +620,31 @@ def test_program_release():
         status, output, files = make(f"RELEASE_DIRECTORY := {word}\n")
         check(status != 0 and "must be bin or libexec" in output and not files,
               f"RELEASE_DIRECTORY {word!r}: {output}")
+
+    # RELEASE_TEST_ONLY (D-265): empty or yes, only from settings.mk, and with the manifest's line.
+    script.write_text(in_bin)
+    manifest = top / "recipe/package.toml.in"
+    unmarked = manifest.read_text()
+    marked = "# Only for tests: no official channel may have this package (D-265).\n" + unmarked
+    yes = "RELEASE_TEST_ONLY := yes\n"
+    for more, text in (("", unmarked), ("RELEASE_TEST_ONLY :=\n", unmarked), (yes, marked)):
+        manifest.write_text(text)
+        status, output, files = make(more, environment={"RELEASE_TEST_ONLY": "" if more else "yes"})
+        check(status == 0 and ("TEST-ONLY" in files) == (more == yes), f"{more}: {output}")
+        for arguments in (("RELEASE_TEST_ONLY=yes",), ("RELEASE_TEST_ONLY=",), ("-e",)):
+            status, output, files = make(more, *arguments, environment={"RELEASE_TEST_ONLY": "yes"})
+            check(status != 0 and "set in settings.mk only" in output and not files,
+                  f"{more}{arguments}: {output}")
+    for more, text in (("RELEASE_TESTONLY := yes\n", marked), ("", marked), (yes, unmarked)):
+        manifest.write_text(text)
+        status, output, files = make(more)
+        check(status != 0 and "the line '# Only for tests" in output and not files,
+              f"{more}: {output}")
+    manifest.write_text(marked)
+    for word in ("no", "Yes", "yes yes", "1"):
+        status, output, files = make(f"RELEASE_TEST_ONLY := {word}\n")
+        check(status != 0 and "must be yes or empty" in output and not files,
+              f"RELEASE_TEST_ONLY {word}: {output}")
 
 
 def test_component_release():

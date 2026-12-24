@@ -1,5 +1,6 @@
 # The stage6-crash-writer package and its recipe. release.py fills in the version and the SHA-256 of
-# the source archive. No official channel may have it: it is only for tests (D-265).
+# the source archive.
+# Only for tests: no official channel may have this package (D-265).
 [package]
 name = "stage6-crash-writer"
 version = "@VERSION@"
