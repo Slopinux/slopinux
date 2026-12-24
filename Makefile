@@ -112,7 +112,7 @@ SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
     slopgfx-ubsan slopgfx-test-ubsan slopgfx-test slopcc-ubsan slopas-ubsan slopld-ubsan \
     sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
     slopld-fuzz sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
-    sandbox-probe stage10-firstboot-steps stage10-install-steps
+    sandbox-probe stage6-journal-record-at-path stage10-firstboot-steps stage10-install-steps
 # The spam in it, which tries the components' releases. When spam has moved to its own
 # repository, this is the program of its pinned package (D-254).
 SDK_SPAM           := $(BIN)/spam
@@ -450,6 +450,7 @@ SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $
     $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas \
     $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
+    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
     $(STAGE10_FIRSTBOOT_AUDIT) $(STAGE10_INSTALL_AUDIT)
 
 # One component at a time built from its own directory and the SDK: the same bytes.

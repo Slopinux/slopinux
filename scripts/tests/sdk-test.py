@@ -58,6 +58,8 @@ COMPONENTS = {
     "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
+    "stage6-journal-record": (["stage6-journal-record"], ["bin/stage6-journal-record"]),
+    "stage6-crash-writer": (["stage6-crash-writer"], ["bin/stage6-crash-writer"]),
     "stage10-firstboot": (["stage10-firstboot"], ["bin/stage10-firstboot"]),
     "stage10-install": (["stage10-install"], ["bin/stage10-install"]),
 }
@@ -77,6 +79,7 @@ TESTS = {
     "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
                                     "sloptls-trace"]),
     "spam": (["tests/spam"], ["spam-https-test-ubsan", "sandbox-probe"]),
+    "stage6-journal-record": (["tests/stage6-journal-record"], ["stage6-journal-record-at-path"]),
     "stage10-firstboot": (["tests/stage10-firstboot"], ["stage10-firstboot-steps"]),
     "stage10-install": (["tests/stage10-install"], ["stage10-install-steps"]),
 }

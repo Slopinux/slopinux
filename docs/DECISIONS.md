@@ -282,6 +282,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-261 | A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254) | project (this file) |
 | D-262 | A component's repository that exists already is written again without a new history (amends D-246) | project (this file) |
 | D-264 | The first boot program and the installer get a repository each (amends D-245, D-246, D-249) | project (this file) |
+| D-265 | The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249) | project (this file) |
 
 ---
 
@@ -735,8 +736,8 @@ one and mark the old one `Superseded by D-NNN`.
      `SHA256SUMS`, from the audited programs in `build/bin`. It signs and publishes nothing.
   3. The Stage 10 programs are one package each (D-264), and are in `libexec/`: each is only
      the `/init` of an image and refuses to run as anything else.
-  4. The two test programs of the Stage 6 image are the package `stage6-tests`, marked
-     `test-only`. `make packages` leaves it out.
+  4. The two test programs of the Stage 6 image are one package each (D-265), marked
+     `test-only`. `make packages` leaves them out.
   5. All versions start at 0.1.0. `slopfetch` is 0.1.3, because 0.1.0 to 0.1.2 were
      published in the retired `main` repository.
   6. `make base-commands-test` requires every program of the Stage 6 image, the disk, the
@@ -3425,7 +3426,7 @@ one and mark the old one `Superseded by D-NNN`.
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
-     `stage10-firstboot`, `stage10-install`):
+     `stage10-firstboot`, `stage10-install`, `stage6-journal-record`, `stage6-crash-writer`):
      `build = ["slopcc", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the dependency in
      one change, not before `sloplibc` is in the channel. They work with the old and the new
      `slopcc`. `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
@@ -3536,4 +3537,37 @@ one and mark the old one `Superseded by D-NNN`.
   - The host tests run the source as GCC compiles it for the test, not the released file.
   - `split.toml` of these two has no `recipe-suite`: the program built by the recipe is only built, not
     run. An agent tries it in QEMU in step 7 of the move.
+  - The new repositories do not exist yet.
+
+## D-265 — The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249)
+
+- **Date:** 2026-12-24 · **Status:** the target is decided by the owners (D-258); the details are
+  proposed for review.
+- **Problem:** `stage6-journal-record` and `stage6-crash-writer` were two files in `tests/stage6/` and
+  one package, `stage6-tests`. That package is marked `test-only` in `packages/base.toml`, but a
+  repository of its own makes releases without that file, which look like those of any other program.
+- **Choice:**
+  1. Each program has its own directory and `repository/`, and its own package, both 0.1.0 and
+     `test-only`, as D-264 did it for Stage 10. The source files keep their names, so the programs
+     and the image have the same bytes as before.
+  2. `RELEASE_TEST_ONLY := yes` in `settings.mk` makes `release.py` write a file `TEST-ONLY` beside the
+     package and the recipe. It is in `SHA256SUMS`, and the last line of `make release` says it
+     too. `split-test.py` requires it exactly for the packages that `packages/base.toml` marks. The
+     package itself does not change: SPAM does not know the mark, and the tests here have to install it.
+  3. `stage6-crash-writer` is an ordinary program that works only in the directory it is given, so
+     its test runs on the host, also with the program that the recipe builds.
+  4. `stage6-journal-record` always uses the socket of `sloplogd`. Its host test runs the source
+     with another socket and compares what arrives. The program itself runs in the SDK's test image,
+     where `sloplogd` must write its records to the journal.
+  5. `stage6-journal-record` keeps the journal protocol written out instead of including
+     `sloplog/protocol.h`. That copy goes when the header has an owner. Who that is, is an open
+     question for the owners.
+- **Alternatives:** a mark in the package would need a new key in SPAM's manifest, and a refusal
+  to publish it would stop the temporary channels of the tests too. Without a mark only the README
+  would keep somebody from publishing the package.
+- **Limits:**
+  - `TEST-ONLY` is a notice. `spam package` and the publishing tools do not read it.
+  - The power cuts, the restart and `fsync` are tested only here, by the suites of the Stage 6 image.
+  - The tests here still take both programs from `build/bin`. How a pinned release gets here is
+    proposed in [DECENTRALIZATION.md](DECENTRALIZATION.md#moving-a-component), not written.
   - The new repositories do not exist yet.

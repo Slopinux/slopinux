@@ -1,0 +1,12 @@
+# What goes from Slopinux/slopinux to stage6-journal-record's own repository: split-component.py
+# describes the first four keys and split-test.py the others. There is no recipe-suite: the host test
+# runs the source with another socket, not the program (D-265).
+moves = [
+    "docs/stage6-journal-record",
+    "stage6-journal-record",
+    "tests/stage6-journal-record",
+]
+copies = ["LICENSE"]
+stays = []
+former = ["tests/stage6/journal-record.c"]
+suites = ["stage6-journal-record-test"]
