@@ -430,6 +430,32 @@ def test_full(work):
         check(re.search(f"^{line}$", output, re.M), f"make check does not say '{line}':\n{output}")
 
 
+def test_other_build(out):
+    """A release with another BUILD would audit the program there and package that of build/. Here
+    they differ."""
+    source, target = out / "slopfetch/main.c", out / "build/candidate/bin/slopfetch"
+    text = source.read_text()
+    source.write_text(text + 'const char candidate[] = "a candidate";\n')
+    status, output = make(out, "BUILD=build/candidate", "build/candidate/bin/slopfetch")
+    check(status == 0 and target.read_bytes() != (out / "build/bin/slopfetch").read_bytes(),
+          f"no other program in another BUILD: {output}")
+    for name in ("previous", "release"):
+        shutil.rmtree(out / "build" / name)
+
+    def files():
+        return {path: path.stat().st_mtime_ns for path in (out / "build").rglob("*")}
+
+    before = files()
+    for other in ("build/candidate", "build/release"):
+        status, output = make(out, f"BUILD={other}", "release")
+        check(status != 0 and "make release works only with" in output and files() == before,
+              f"a release with BUILD={other}: {output}")
+    source.write_text(text)
+    shutil.rmtree(out / "build/candidate")
+    status, output = make(out, "BUILD=build/.", "release")  # another name of build/
+    check(status == 0, output)
+
+
 def test_missed(work):
     out = work / "repository"
     # A program for tests that settings.mk does not name.
@@ -454,6 +480,7 @@ def test_missed(work):
         (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")
     check(status != 0 and "but this is version" in output, f"a wrong version: {output}")
+    test_other_build(out)
     for name, target in (("LICENSE", "release"), ("scripts/tests/slopfetch-test.py", "check"),
                          ("recipe/build.sh.in", "release"), ("slopfetch/logo.h", "check"),
                          ("settings.mk", "check")):

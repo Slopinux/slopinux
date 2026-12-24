@@ -18,6 +18,13 @@ CHECK_TARGETS  :=
 QEMU_SUITES    :=
 UBSAN_PROGRAMS :=
 include sdk/sdk.mk
+# A release takes its files from build/. With another BUILD the audit would read one program and the
+# package would get another, maybe an older one.
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
+$(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
+endif
+endif
 include $(COMPONENT)/vars.mk
 include $(COMPONENT)/rules.mk
 include settings.mk
