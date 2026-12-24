@@ -124,7 +124,7 @@ SDK_SPAM_AUDIT     := $(BUILD)/.audit-spam
 SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
 
 # The tests of the components' future repositories (D-249). slopsh's also runs slopsh-test, so
-# it runs beside that one, on a quiet machine (CHECK_LAST).
+# it needs a quiet machine; it also builds, so nothing runs beside it (CHECK_LAST).
 SPLIT_TESTS := $(patsubst %/repository/split.toml,split-test-%,$(wildcard */repository/split.toml))
 SPLIT_TESTS_LAST := split-test-slopsh
 
@@ -157,6 +157,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
     locked-image-test image-report-test run-test-stage6-packages packages base-commands-test sdk sdk-archive \
     sdk-test run-test-sdk component-ci-test release-test split-test released-inputs-test \
+    released-records-check \
     vga-initramfs vga-login-initramfs vga-login-initramfs-test gfx-initramfs run-vga \
     run-vga-login run-gfx run-test-vga run-test-vga-shell run-test-gfx \
     gpu-kernel-selection-force
@@ -170,7 +171,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     console-image-test vga-login-initramfs-test repro-check elf-audit-test decisions-check \
     decisions-check-test attribution-test check-parts-test docs-only-test stage6-packages-test \
     base-commands-test locked-image-test image-report-test sdk-test component-ci-test \
-    release-test released-inputs-test \
+    release-test released-inputs-test released-records-check \
     $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS))
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
     run-test-stage6-crash run-test-slopsh \
@@ -188,7 +189,7 @@ all: $(ALL_TARGETS)
 # first .WAIT, which depend on timing and need a quiet machine: the slopsh suites give
 # job control fixed 0.2 s pauses, and the HTTP suites bound wall-clock times tightly (for
 # example 1.4 to 2.0 s). Add new suites before the first .WAIT.
-CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan $(SPLIT_TESTS_LAST) \
+CHECK_LAST := .WAIT slopsh-test slopsh-test-ubsan .WAIT $(SPLIT_TESTS_LAST) \
     .WAIT spam-http-run .WAIT spam-https-run
 check: $(CHECK_TARGETS) $(CHECK_LAST)
 	@echo "check: PASS"
@@ -794,6 +795,11 @@ component-ci-test:
 check-parts-test:
 	@$(PYTHON) -B scripts/tests/check-parts-test.py "$(MAKE)"
 
+# Every package in a committed image lock has a record of what it was made from (D-259). What
+# the packages contain is checked by the same program without the option, from the network.
+released-records-check:
+	@$(PYTHON) -B scripts/released_inputs.py --records-only
+
 released-inputs-test:
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/released-inputs-test.py
 
@@ -812,9 +818,10 @@ check-env:
 	@CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" CLIPPY="$(CLIPPY)" LD="$(LD)" \
 	    RUST_VERSION="$(RUST_VERSION)" RUST_TARGET="$(RUST_TARGET)" scripts/check-env.sh
 
-# Some tests leave directories that rm may not empty (#513).
+# Some tests leave directories that rm may not empty (#513). The - is for those of another user,
+# into which find may not go: rm then still deletes the rest.
 clean:
-	[ ! -d $(BUILD) ] || find $(BUILD) -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+	-[ ! -d $(BUILD) ] || find $(BUILD) -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
 	rm -rf $(BUILD)
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
 
