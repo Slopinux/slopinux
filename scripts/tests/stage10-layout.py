@@ -3,6 +3,7 @@ the installer."""
 import itertools
 import os
 from pathlib import Path
+import shutil
 import stat
 import struct
 import sys
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import image_report
 import release
 import stage10
 
@@ -80,7 +82,8 @@ class Layout(unittest.TestCase):
                     for path in (conf / "sloplog.conf", units / "logger.conf", units / "getty.conf"):
                         path.touch()
                     os.umask(builder)
-                    with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"):
+                    with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"), \
+                            patch.object(image_report, "audit", return_value="-"):
                         stage10.rootfs(work, work, stage10.Report(work))
                 finally:
                     os.umask(previous)
@@ -144,6 +147,51 @@ class Layout(unittest.TestCase):
                                          modules=work)
                 self.assertEqual(caught.exception.filename, str(sources["passwd"]))
                 self.assertEqual(tree.stat(), before)
+
+    def test_audited(self):
+        """The audit gets every program of the media, also one that is no ELF file (D-251)."""
+        def without_tools(*command):
+            if command[0] in ("env", "xorriso"):
+                Path(command[-1 if "-extract" in command else -2]).touch()
+
+        def expected(image):
+            return {"init", *(f"bin/{name}" for name in image.programs.split())}
+
+        for make, programs in ((stage10.disk, expected(stage10.DISK)), (stage10.iso, {"init"}),
+                               (stage10.live_iso, expected(stage10.LIVE))):
+            with self.subTest(medium=make.__name__), \
+                    tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+                build, work = Path(tmp), Path(tmp, "work")
+                for path in (build / "bin", build / "kmods-gpu", work):
+                    path.mkdir()
+                for path in ("kmods-gpu/load-order", "kernel", "loader", "slopinux.img",
+                             *(f"bin/{Path(place).name}" for place in image_report.OWNER)):
+                    (build / path).touch()
+                audited = []
+                with patch.object(stage10, "run", without_tools), \
+                        patch.object(image_report, "audit", lambda path: audited.append(path) or "-"):
+                    make(work, build, build / "kernel", build / "loader")
+                self.assertEqual(sorted("/".join(path.relative_to(work).parts[1:])
+                                        for path in audited), sorted(programs))
+
+    def test_missing_accounts(self):
+        """Without one of the account files nobody could log in: no tree is written (D-247)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            for name in {stage10.STAGE6.init, *stage10.STAGE6.programs.split()}:
+                (work / name).touch()
+            tree = work / "root"
+            tree.mkdir()
+            before = tree.stat()
+            for name in ("etc/passwd", "etc/group", "etc/shadow", ""):  # "": all of it
+                overlay = work / "overlay"
+                shutil.copytree(stage10.ROOT / "config/slop" / stage10.STAGE6.overlay, overlay)
+                (shutil.rmtree if not name else os.unlink)(overlay / name)
+                with self.subTest(missing=name), self.assertRaises(FileNotFoundError) as caught:
+                    stage10.prepare_tree(stage10.STAGE6._replace(overlay=str(overlay)), tree, work)
+                self.assertEqual(caught.exception.filename, name or "etc/passwd")
+                self.assertEqual(tree.stat(), before)
+                shutil.rmtree(overlay, ignore_errors=True)
 
     def test_stage6_configuration(self):
         """Nothing in the Stage 6 directories is left out of its image."""
