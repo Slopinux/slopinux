@@ -302,6 +302,11 @@ def test_refusals(work, lists):
     for name in ("moves", "copies", "stays"):
         found = paths_of(**{name: [*lists[name], "docs/no"]})
         check("docs/no is in split.toml, but not in the commit" in found, f"{name}: {found}")
+        for path in (FULL, f"{FULL}/main.c"):
+            for other in {"moves", "copies", "stays"} - {name}:
+                found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [FULL],
+                                    other: [path]})
+                check(f"{path} is in more than one list" in found, f"{name}, {other}: {found}")
 
 
 def make(out, *args):
@@ -421,6 +426,26 @@ def test_full(work):
 
 def test_missed(work):
     out = work / "repository"
+    # A program for tests that settings.mk does not name.
+    forgotten = out / "build/bin/forgotten-ubsan"
+    forgotten.touch()
+    status, output = make(out, "check")
+    check(status != 0 and "forgotten-ubsan is not in UBSAN_PROGRAMS" in output,
+          f"a UBSan program without a check: {output}")
+    forgotten.unlink()
+    # The parts of the SDK that no released program may use.
+    for name, line, part in (
+            ("slopfetch/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n", "sdk/test/"),
+            ("slopfetch/main.c", '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n',
+             "sdk/source/")):
+        text = (out / name).read_text()
+        (out / name).write_text(text + line)
+        for target in ("check", "release"):
+            (out / "build/bin/slopfetch").unlink(missing_ok=True)
+            status, output = make(out, target)
+            check(status != 0 and "slopfetch uses a part of the SDK" in output and part in output,
+                  f"make {target} accepts a program with {part}: {output}")
+        (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")
     check(status != 0 and "but this is version" in output, f"a wrong version: {output}")
     for name, target in (("LICENSE", "release"), ("scripts/tests/slopfetch-test.py", "check"),

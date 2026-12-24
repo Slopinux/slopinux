@@ -337,7 +337,8 @@ the file of the component it tests.
   with a source file more.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what
-  must fail: each path left out of the list, a shallow clone, a broken download, a changed
+  must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
+  name, a release with the SDK's test or source part, a shallow clone, a broken download, a changed
   archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. `slopfetch` takes about 4 s and `slopbox` 5
