@@ -298,9 +298,12 @@ the file of the component it tests.
   another program must reach the image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make released-inputs-test` (part of `check`) — `scripts/released_inputs.py` (D-259) with small
-  repositories made by the test, about 5 s. After a fix in a library it must name each package
+  repositories made by the test, about 10 s. After a fix in a library it must name each package
   whose release is older, although every `sdk.lock` on `main` is new, and `spam` when only its
-  `sloptls.lock` is old. `slopcc`, which is in no image, must be named too. The command without
+  `sloptls.lock` is old. `slopcc`, which is in no image, must be named too, and a fix that the
+  SDK or the copy of a library here did not get. An SDK that changes nothing in a package must
+  pass with it, also if only `slopcrypto` changed and the package does not link it. The command
+  without
   arguments must accept a first release that is made here. It must also refuse a missing or
   wrong record, repository, tag, commit, version or library, and an SDK that is not published.
 - `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
@@ -311,8 +314,8 @@ the file of the component it tests.
   normal one (D-250). A newer package must change nothing until the lock is written again,
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
-  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` (in a copy of the
-  checkout, before and during the build), a package that brings an additional one, and
+  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` or script that writes
+  the image (in a copy of the checkout, before and during the build), a package that brings an additional one, and
   a lock changed by hand must each stop the build, with a message that names this input and
   no other, and leave the previous image alone. The disk, the installer and Live are only
   refused here, with stand-ins for the kernel, loader, modules and media tools;
@@ -321,8 +324,8 @@ the file of the component it tests.
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
-  program of the host in place of `slopsh`, or a file that is no ELF file in the place of any
-  program, must stop the build and leave the previous image and report alone.
+  program of the host in place of `slopsh`, or a file that is no ELF file or is cut off in the
+  place of any program, must stop the build and leave the previous image and report alone.
   `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
   check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must

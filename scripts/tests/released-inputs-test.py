@@ -6,8 +6,9 @@ usage: released-inputs-test.py
 The two cases it is there for: only the lock on main has the new SDK while the image still
 has the old program, and the SDK is new but the release pins an old sloptls. Each must be
 reported although every sdk.lock on main is right. Then the packages that Slopinux/slopinux
-itself releases, those in no image, the part that `make check` runs, and everything about the
-records and arguments that must not pass.
+itself releases, those in no image, a fix that the SDK or the copy of a library here did not
+get, a new SDK that changes nothing for a package, the part that `make check` runs, and
+everything about the records and arguments that must not pass.
 
 Environment: BUILD. Everything is written below BUILD/test/released-inputs.
 """
@@ -17,10 +18,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import locked_image
+import released_inputs
 
 WORK = Path(os.environ.get("BUILD", ROOT / "build")).resolve() / "test/released-inputs"
 ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
@@ -41,10 +44,10 @@ def digest(text):
 
 
 SITE = "https://github.com/Slopinux"
-OLD, NEW = (f"{digest(f'sdk {n}')} {SITE}/slopinux/releases/download/sdk-{n}/"
-            f"slopinux-sdk-{n}.tar.gz" for n in (2, 3))
+OLD, NEW, NEXT_SDK = (f"{digest(f'sdk {n}')} {SITE}/slopinux/releases/download/sdk-{n}/"
+                      f"slopinux-sdk-{n}.tar.gz" for n in (2, 3, 4))
 OLD_TLS, NEW_TLS = (f"{digest(version)} {SITE}/sloptls/releases/download/v{version}/"
-                    f"sloptls-{version}.tar.gz" for version in ("0.1.0", "0.1.1"))
+                    f"sloptls-{version}.tar.gz" for version in ("0.1.9", "0.1.10"))
 
 
 def git(repository, *args):
@@ -134,6 +137,8 @@ FAULTY = {"sloplibc/a.c": "faulty\n", "slopcrypto/b.c": "good\n", "sloptls/c.rs"
           "scripts/toolchain.mk": "CFLAGS := -O2\n", "scripts/sdk-version": "2\n"}
 FIRST = {"slopinit": "0.1.0", "spam": "0.1.0"}
 sdk_2 = here(FAULTY, FIRST, "sdk-2")
+for name in ("sloplibc", "sloptls"):
+    commit(name, {"README.md": "no release yet\n"})
 fetch_old = commit("slopfetch", pins(OLD), "v0.1.3")
 OLD_VERSIONS = {"slopfetch": "0.1.3", **FIRST}
 FETCH_OLD = record("slopfetch", "0.1.3", fetch_old)
@@ -144,8 +149,8 @@ shutil.copytree(ROOT / "scripts", copy.parent)
 shutil.copytree(ROOT / "packages", WORK / "checkout/packages",
                 ignore=shutil.ignore_patterns("*.lock"))
 passed(run(OLD_VERSIONS, OLD_RECORDS, program=copy, default=True),
-       "PASS (3 packages in the images; in no image: none recorded)", f"SDK 2, commit {sdk_2}",
-       f"  sdk: {OLD}\n")
+       "PASS (3 packages in the images; newest records in no image: none)",
+       f"the libraries of sdk-2, commit {sdk_2}", f"  {OLD}\n")
 
 # The part in `make check`: no lock, a lock with and without its records. No repository is read.
 (WORK / "checkout/packages/disk.lock").unlink()
@@ -159,34 +164,49 @@ refused(run(OLD_VERSIONS, OLD_RECORDS[1:], *nowhere, program=copy, default=True)
 stopped(run(OLD_VERSIONS, OLD_RECORDS, "--repositories", WORK / "nowhere"), "cannot read")
 
 # A fix in sloptls, without a new SDK. The old spam must be released again.
-tls = here({"sloptls/c.rs": "fixed\n"}, {"slopinit": "0.1.0", "spam": "0.1.1"})
+tls = here({"sloptls/c.rs": "fixed\n", "sloptls/repository/settings.mk": "only here\n"},
+           {"slopinit": "0.1.0", "spam": "0.1.1"})
 refused(run(OLD_VERSIONS, OLD_RECORDS), "spam 0.1.0: sloptls is not that of the main branch")
-passed(run({"spam": "0.1.1"}, [record("spam", "0.1.1", tls, "slopinux")]))
+SPAM_HERE = record("spam", "0.1.1", tls, "slopinux")
+passed(run({"spam": "0.1.1"}, [SPAM_HERE]))
 
-# spam and sloptls get their own repositories.
-commit("sloptls", {"a": "1\n"}, "v0.1.0")
+# sloptls moves and is fixed there. As long as its copy here is the old one, so is a spam made here.
+commit("sloptls", {"sloptls/c.rs": "fixed\n"}, "v0.1.9")
+passed(run({"spam": "0.1.1"}, [SPAM_HERE]))
+commit("sloptls", {"sloptls/c.rs": "fixed again\n"}, "v0.1.10")
+refused(run({"spam": "0.1.1"}, [SPAM_HERE]),
+        "spam 0.1.1: sloptls is not that of its release 0.1.10")
+passed(run({"spam": "0.1.1"}, [SPAM_HERE], "--library", "sloptls=0.1.9"))
+git("sloptls", "tag", "--delete", "v0.1.10")
+
+# spam gets its own repository.
 spam_old = commit("spam", pins(OLD, OLD_TLS), "v0.1.2")
 OLD_VERSIONS["spam"] = "0.1.2"
 OLD_RECORDS[2] = record("spam", "0.1.2", spam_old)
-passed(run(OLD_VERSIONS, OLD_RECORDS), f"  sloptls: {OLD_TLS}\n")
+passed(run(OLD_VERSIONS, OLD_RECORDS), f"  {OLD_TLS}\n")
 
 # The fix in sloplibc. A new SDK that is not published yet is no SDK to compare with.
 NEXT = {"slopinit": "0.1.1", "slopsh": "0.1.0"}
-early = here({"sloplibc/a.c": "fixed\n", "scripts/sdk-version": "3\n"}, NEXT)
+here({"sloplibc/a.c": "fixed\n"}, NEXT)
+stopped(run(OLD_VERSIONS, OLD_RECORDS),
+        "has a newer sloplibc than sdk-2: raise scripts/sdk-version")
+early = here({"scripts/sdk-version": "3\n"}, NEXT)
 stopped(run(OLD_VERSIONS, OLD_RECORDS), "slopinux has no tag sdk-3")
-passed(run(OLD_VERSIONS, OLD_RECORDS, "--sdk", "2"), f"SDK 2, commit {sdk_2}")
+passed(run(OLD_VERSIONS, OLD_RECORDS, "--sdk", "2"), f"the libraries of sdk-2, commit {sdk_2}")
 
 # Only the locks on main follow: what main says is right, and nothing is released.
 git("slopinux", "tag", "sdk-3")
-commit("sloptls", {"a": "2\n"}, "v0.1.1")
+git("sloptls", "tag", "v0.1.10")
+here({"sloptls/c.rs": "fixed again\n"}, NEXT)
 commit("slopfetch", pins(NEW))
 commit("spam", pins(NEW, NEW_TLS))
 for name in ("slopfetch", "spam"):
     check(git(name, "show", "main:sdk.lock") == NEW, "main has the new SDK")
-new, old, new_tls, old_tls = (pin.split()[1] for pin in (NEW, OLD, NEW_TLS, OLD_TLS))
-refused(run(OLD_VERSIONS, OLD_RECORDS), f"slopfetch 0.1.3: built with {old}, not {new}",
-        "slopinit 0.1.0: sloplibc is not that of the SDK",
-        f"spam 0.1.2: built with {old}, not {new}",
+new_tls, old_tls = (pin.split()[1] for pin in (NEW_TLS, OLD_TLS))
+STALE_SDK = "sloplibc of its sdk-2 is not that of sdk-3"
+refused(run(OLD_VERSIONS, OLD_RECORDS), f"slopfetch 0.1.3: {STALE_SDK}",
+        "slopinit 0.1.0: sloplibc is not that of sdk-3",
+        f"spam 0.1.2: {STALE_SDK}",
         f"spam 0.1.2: built with {old_tls}, not {new_tls}")
 
 # All are released again, spam from a commit that has the new SDK but the old sloptls.
@@ -197,14 +217,19 @@ FETCH = record("slopfetch", "0.1.4", fetch_new)
 INIT = record("slopinit", "0.1.1", early, "slopinux")
 STALE = record("spam", "0.1.3", spam_stale)
 refused(run(VERSIONS, [FETCH, INIT, STALE]), f"spam 0.1.3: built with {old_tls}, not {new_tls}")
-passed(run(VERSIONS, [FETCH, INIT, STALE], "--library", "sloptls=0.1.0"))
+passed(run(VERSIONS, [FETCH, INIT, STALE], "--library", "sloptls=0.1.9"))
 
 VERSIONS["spam"] = "0.1.4"
 SPAM = record("spam", "0.1.4", commit("spam", pins(NEW, NEW_TLS), "v0.1.4"))
 GOOD = [FETCH, INIT, SPAM]
-passed(run(VERSIONS, GOOD), "PASS (3 packages", f"  sdk: {NEW}\n  sloptls: {NEW_TLS}\n")
+passed(run(VERSIONS, GOOD), "PASS (3 packages", f"  {NEW}\n  {NEW_TLS}\n")
 # Records of older releases stay, and a second image counts.
 passed(run(VERSIONS, sorted([*OLD_RECORDS, STALE, *GOOD]), WORK / "disk.lock"))
+# A newer release than the one in the image counts too: spam upgrade would install it.
+LATER = record("slopfetch", "0.1.5", commit("slopfetch", pins(OLD), "v0.1.5"))
+refused(run(VERSIONS, sorted([*GOOD, LATER])), f"slopfetch 0.1.5: {STALE_SDK}")
+commit("slopfetch", pins(NEW))
+git("slopfetch", "tag", "--delete", "v0.1.5")
 
 # A package in no image counts with its newest release: slopcc, which carries the library into what
 # users compile, and its starting package, which slopcc's repository releases too.
@@ -213,8 +238,8 @@ cc_old = commit("slopcc", {**pins(OLD), manifest: '[package]\nversion = "0.1.1"\
 commit("slopcc", pins(NEW))
 CC_OLD = [record("slopcc-bootstrap", "0.1.1", cc_old, "slopcc"), record("slopcc", "0.1.9", cc_old)]
 CC_OLD.sort()
-refused(run(VERSIONS, sorted([*GOOD, *CC_OLD])), f"slopcc 0.1.9: built with {old}, not {new}",
-        f"slopcc-bootstrap 0.1.1: built with {old}, not {new}")
+refused(run(VERSIONS, sorted([*GOOD, *CC_OLD])), f"slopcc 0.1.9: {STALE_SDK}",
+        f"slopcc-bootstrap 0.1.1: {STALE_SDK}")
 cc_new = commit("slopcc", {manifest: '[package]\nversion = "0.1.2"\n'}, "v0.1.10")
 CC = sorted([*GOOD, *CC_OLD, record("slopcc", "0.1.10", cc_new),
              record("slopcc-bootstrap", "0.1.2", cc_new, "slopcc")])
@@ -223,22 +248,59 @@ refused(run(VERSIONS, [line.replace(f"slopcc {cc_new}", f"slopcc {cc_old}")
                        if line.startswith("slopcc-bootstrap 0.1.2") else line for line in CC]),
         f"slopcc-bootstrap 0.1.2: slopcc does not have this version at {cc_old}")
 
-# The package of sloplibc is older than the SDK that has it. It must be of the newest release.
-libc_old = commit("sloplibc", pins(OLD), "v0.1.0")
+# The package of sloplibc is older than the SDK that has it. It must be of the newest release, and
+# the SDK must have that release too, as long as it is made from the copy here.
+libc_old = commit("sloplibc", {**pins(OLD), "sloplibc/a.c": "fixed\n"}, "v0.1.0")
 LIBC = record("sloplibc", "0.1.0", libc_old)
 passed(run(VERSIONS, sorted([*GOOD, LIBC])), "in no image: sloplibc 0.1.0)")
-commit("sloplibc", {"a": "fixed\n"}, "v0.1.1")
-refused(run(VERSIONS, sorted([*GOOD, LIBC])),
+commit("sloplibc", {"sloplibc/a.c": "fixed again\n"}, "v0.1.1")
+UNCOPIED = "sdk-3: sloplibc is not that of its release 0.1.1"
+refused(run(VERSIONS, GOOD), UNCOPIED)
+refused(run(VERSIONS, sorted([*GOOD, LIBC])), UNCOPIED,
         "sloplibc 0.1.0: 0.1.1 is released, but has no record")
+passed(run(VERSIONS, GOOD, "--library", "sloplibc=0.1.0"))
+# A program that is built with the release itself does not contain the SDK's.
+LIBC_LOCK = {"sloplibc.lock": f"{digest('libc')} {SITE}/sloplibc/releases/download/v0.1.1/"
+                              "sloplibc-0.1.1.tar.gz\n"}
+status, output = run({"slophello": "0.2.0"}, [record("slophello", "0.2.0", commit(
+    "slophello", {**pins(OLD), **LIBC_LOCK}, "v0.2.0"))])
+check(status == 1 and UNCOPIED in output and "slophello" not in output, output)
+git("sloplibc", "tag", "--delete", "v0.1.1")
 
-# Packages made here: a change in slopcrypto or the build options counts for all.
-for path, part in (("slopcrypto/b.c", "slopcrypto"),
-                   ("scripts/toolchain.mk", "scripts/toolchain.mk")):
-    before = (WORK / "slopinux" / path).read_text()
-    moved = commit("slopinux", {path: "changed later\n"})
-    refused(run({"slopinit": "0.1.1"}, [record("slopinit", "0.1.1", moved, "slopinux")]),
-            f"slopinit 0.1.1: {part} is not that of the SDK")
-    commit("slopinux", {path: before})
+# A new SDK. If it changes nothing that a package contains, its number is no reason to release the
+# package again. A fix in slopcrypto is one only for the packages that link it.
+QEMU = "KERNEL ?= /boot/another\nKERNEL_SHA256 := 0\nCFLAGS := -O2\n"
+here({"scripts/toolchain.mk": QEMU, "scripts/sdk-version": "4\n"}, NEXT, "sdk-4")
+passed(run(VERSIONS, GOOD), "the libraries of sdk-4")
+passed(run({**VERSIONS, "slopnet": "0.1.0"}, sorted([*GOOD, record(
+    "slopnet", "0.1.0", commit("slopnet", pins(NEXT_SDK), "v0.1.0"))])))
+crypto = here({"slopcrypto/b.c": "fixed\n", "scripts/sdk-version": "5\n"},
+              {**NEXT, "slopuser": "0.1.1"}, "sdk-5")
+USER = record("slopuser", "0.1.1", crypto, "slopinux")
+USER_OLD = record("slopuser", "0.1.1", early, "slopinux")
+refused(run({**VERSIONS, "slopuser": "0.1.1"}, sorted([*GOOD, USER])),
+        "spam 0.1.4: slopcrypto of its sdk-3 is not that of sdk-5")
+refused(run({"slopuser": "0.1.1"}, [USER_OLD]), "packages/base.toml of slopinux does not have",
+        "slopuser 0.1.1: slopcrypto is not that of sdk-5")
+SDK_5 = f"{digest('sdk 5')} {SITE}/slopinux/releases/download/sdk-5/slopinux-sdk-5.tar.gz"
+VERSIONS = {**VERSIONS, "spam": "0.1.5"}
+GOOD[2] = SPAM = record("spam", "0.1.5", commit("spam", pins(SDK_5, NEW_TLS), "v0.1.5"))
+passed(run({**VERSIONS, "slopuser": "0.1.1"}, sorted([*GOOD, USER])), "the libraries of sdk-5")
+# Another compiler option changes every program, and nobody may forget the number.
+here({"scripts/toolchain.mk": QEMU + "LDFLAGS := -s\n"}, NEXT)
+stopped(run(VERSIONS, GOOD), "has a newer scripts/toolchain.mk than sdk-5")
+refused(run({"slopinit": "0.1.2"}, [record("slopinit", "0.1.2", here({}, {
+    **NEXT, "slopinit": "0.1.2"}), "slopinux")], "--sdk", "5"),
+        "slopinit 0.1.2: scripts/toolchain.mk is not that of sdk-5")
+here({"scripts/toolchain.mk": QEMU}, NEXT)
+# The packages that are not compared with slopcrypto: the build rules here do not link it to them.
+# Those of slopcc link it only to the programs of its tests.
+for name in released_inputs.WITHOUT_SLOPCRYPTO - {"slopcc", released_inputs.BOOTSTRAP}:
+    rules = [ROOT / name / file for file in ("vars.mk", "rules.mk")]
+    check(not any("SLOPCRYPTO" in path.read_text() for path in rules if path.exists()),
+          f"{name} links slopcrypto")
+base = tomllib.loads((ROOT / "packages/base.toml").read_text())
+check({"spam", "slopuser"} <= base.keys() - released_inputs.WITHOUT_SLOPCRYPTO, "spam, slopuser")
 
 # A record that is missing, of another archive or of another commit.
 refused(run(VERSIONS, [FETCH, SPAM]), "slopinit 0.1.1: released.txt has no record")
@@ -252,9 +314,9 @@ refused(run({"slopbox": "0.1.0"}, [record("slopbox", "0.1.0", fetch_new)]),
         "the tag v0.1.0 of slopbox is missing")
 refused(run({"slopinit": "0.1.1"}, [record("slopinit", "0.1.1", "0" * 40, "slopinux")]),
         f"slopinit 0.1.1: slopinux has no commit {'0' * 40}")
-other = commit("slophello", {"README.md": "no locks\n"}, "v0.1.0")
-refused(run({"slophello": "0.1.0"}, [record("slophello", "0.1.0", other)]),
-        "slophello 0.1.0: its commit has no sdk.lock")
+other = commit("slopgfx", {"README.md": "no locks\n"}, "v0.1.0")
+refused(run({"slopgfx": "0.1.0"}, [record("slopgfx", "0.1.0", other)]),
+        "slopgfx 0.1.0: its commit has no sdk.lock")
 # A stale slopbox whose line names a good release of another repository, or a commit here.
 good = commit("slopsh", pins(NEW), "v0.1.0")
 commit("slopbox", pins(OLD), "v0.1.0")
@@ -271,10 +333,9 @@ refused(run({"slopbox": "0.1.1", "slopfetch": "0.1.4"}, [box, FETCH]),
         "slopfetch 0.1.4: sdk.lock has another SHA-256 than that of slopbox 0.1.1")
 
 # A library that has no release, and one that nobody has.
-git("sloptls", "tag", "--delete", "v0.1.0", "v0.1.1")
-stopped(run(VERSIONS, GOOD), "sloptls has no release")
-refused(run(VERSIONS, GOOD, "--library", "sloptls=0.1.1", "--library", "slopssl=0.1.1"),
-        "no package pins the library slopssl")
+refused(run(VERSIONS, GOOD, "--library", "slopssl=0.1.1"), "no package contains the library slopssl")
+git("sloptls", "tag", "--delete", "v0.1.9", "v0.1.10")
+refused(run(VERSIONS, GOOD), f"spam 0.1.5: built with {new_tls}, but sloptls has no release")
 
 for lines, message in (([*GOOD, "slopnet 0.1.0"], "not NAME VERSION SHA256 REPOSITORY COMMIT"),
                        ([FETCH.replace(" slopfetch ", " ../slopfetch "), INIT, SPAM],
