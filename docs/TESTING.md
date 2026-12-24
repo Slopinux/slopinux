@@ -444,7 +444,8 @@ the file of the component it tests.
   outside, a missing file, a program that is not executable,
   prepared files or directories with other modes and a manifest that promises a missing recipe
   must be refused. `make release` runs in the stand-in with the real `component.mk`, with
-  and without `RELEASE_PACKAGE`. About 40 s. As root it
+  and without `RELEASE_PACKAGE`, and refuses another `BUILD` whose library differs from that in
+  `build/`. About 40 s. As root it
   runs `release.py` as user 65534, because `spam package` refuses root. It does not build
   the recipe: `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox,
   from the recipe in `spam/recipes/`.
