@@ -3187,7 +3187,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-256 — The owners' answers to the open questions of the split (amends D-243, D-250)
 
-- **Date:** 2026-12-23 · **Status:** decided by the owners. The details of the kernel are open.
+- **Date:** 2026-12-23 · **Status:** decided by the owners.
 - **Problem:** D-243 to D-255 left some questions to the owners.
 - **Choice:**
   1. **A package that hides a system command** (D-243): SPAM will warn when it installs one, also
@@ -3203,8 +3203,8 @@ one and mark the old one `Superseded by D-NNN`.
      package. The SDK may include matching, pinned source and build artifacts for those who need
      them, as the compiler does for its self-build (D-248).
   6. **The kernel:** the images shall not depend on Arch's kernel. The owners want either a kernel
-     that the user brings or one from kernel.org. Which of the two, or both, is to be decided
-     before the first released image. Until then D-010 applies.
+     that the user brings or one from kernel.org. D-257 has the choice. Until the images have
+     that kernel D-010 applies.
 - **Limits:** a build already takes any kernel with `KERNEL=FILE`, if the modules of its release
   are installed. An installed system has no command to change its kernel.
 
@@ -3221,5 +3221,7 @@ one and mark the old one `Superseded by D-NNN`.
   the trial. Two machines built the same file. It has not run on real hardware.
 - **Consequences:** 7.4 is not a longterm release. kernel.org normally ends the fixes for such a
   version a few weeks after the next one, so the images then have to move to a newer version.
+- **Open:** the owners still have to decide who watches for the fixes of 7.4 (7.4.1 and later).
+  `Slopinux/kernel` pins exactly 7.4, and nothing there looks for a newer version.
 - **Until the change:** an owner publishes a release of `Slopinux/kernel`, and the builds here
   take that one by default. D-010 applies until then.

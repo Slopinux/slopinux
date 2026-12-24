@@ -1141,7 +1141,6 @@ sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, do
 slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal
 tests/       cross-component and system (QEMU) tests
-kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
              for the self-test images, services-nolog/ without sloplogd,
              services-shell/ for make run, services-net/ and services-net-dhcp/
