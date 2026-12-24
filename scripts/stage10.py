@@ -108,8 +108,8 @@ def program(name, binaries, installed):
 def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     """Replace the directory `tree` by the root tree of an image; returns its files.
 
-    A missing program is a FileNotFoundError, before the old tree is touched. Links,
-    directories and FIFOs are not in the result.
+    A missing program or account file is a FileNotFoundError, before the old tree is
+    touched. Links, directories and FIFOs are not in the result.
     """
     conf = ROOT / "config/slop"
     files = {"init": program(image.init, binaries, installed)}
@@ -136,6 +136,9 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
                 raise ValueError(f"invalid kernel module: {name!r}")
             files[f"lib/modules/{name}"] = modules / name
     files |= {path: None for path in image.text if path not in files}
+    for path in ROOT_ACCOUNT:
+        if path not in files:
+            raise FileNotFoundError(errno.ENOENT, "missing account file", path)
 
     modes = MODES | image.modes
     if image.unit_directory_modes:
