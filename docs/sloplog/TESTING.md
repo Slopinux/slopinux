@@ -13,9 +13,10 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   exist and checks `/var`/`/var/log`-style parents are created 0755 and the journal
   directory 0700 despite the daemon's `umask(077)`, and that a pre-existing 0700
   parent keeps its mode.
-- `make journal-fuzz` (part of `make check`) — generates 10,000 deterministic journal
-  record files (seed `0x6A11`) with valid CRC-correct records, bad magic/length/field
-  ranges/checksums, truncations, random bytes and concatenations, and feeds every file to
+- `make journal-fuzz-run` (part of `make check`; `make journal-fuzz` only builds it) —
+  generates 10,000 deterministic journal record files (seed `0x6A11`) with valid
+  CRC-correct records, bad magic/length/field ranges/checksums, truncations, random bytes
+  and concatenations, and feeds every file to
   `journal_decode` in the debug, UBSan-trap and default builds under a 90-second limit
   each. The harness advances by the decoded length so multi-record files are scanned like
   `journal_walk`; it requires every file and at least the same number of valid records in
