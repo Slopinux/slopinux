@@ -3381,7 +3381,8 @@ one and mark the old one `Superseded by D-NNN`.
      now. Recipes can use it at once, because every package has its own directory in `/deps`. In a
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
-     (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`): `build = ["slopcc", "sloplibc"]`
+     (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`):
+     `build = ["slopcc", "sloplibc"]`
      and `/deps/sloplibc/...`. They work with the old and the new `slopcc`.
   4. `slopcc` 0.2.0 without `include/` and `lib/`, with `runtime = ["sloplibc"]`. Before it,
      `release.py try` must be able to publish a dependency beside the package, and
