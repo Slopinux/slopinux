@@ -2,7 +2,6 @@
 as output."""
 import errno
 import gzip
-import json
 import os
 from pathlib import Path
 import shutil
@@ -212,11 +211,8 @@ def stage6(args):
             sys.exit(f"stage10: the image and its tree must be under {ROOT / 'build'}: {path}")
     binaries, profile = Path(args[0]).absolute(), None
     if installed:
-        binaries = Path(args[2], "profiles/default/current/tree")
-        packages = subprocess.run([args[1], "list", "--json", "--root", args[2]],
-                                  stdout=subprocess.PIPE, check=True).stdout
-        profile = Profile(binaries, {package["name"]: package["version"]
-                                     for package in json.loads(packages) if package["default"]})
+        profile = Profile(args[1], args[2])
+        binaries = profile.tree
     try:
         placed = prepare_tree(STAGE6, tree, binaries, installed=installed)
     except FileNotFoundError as error:
