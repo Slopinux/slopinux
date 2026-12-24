@@ -195,8 +195,14 @@ def repository_files(image):
 def places(image):
     """[(place, package)] of the image's programs, from packages/base.toml."""
     names = IMAGES[image].programs.split()
-    return sorted((place, package) for package, definition in base_packages.PACKAGES.items()
-                  for place in definition["programs"] if Path(place).name in names)
+    found = sorted((place, package) for package, definition in base_packages.PACKAGES.items()
+                   for place in definition["programs"] if Path(place).name in names)
+    # stage10.py takes the last place in the file, which the digest below would not show.
+    twice = [name for name, count in Counter(Path(place).name for place, _ in found).items()
+             if count > 1]
+    if twice:
+        refuse(f"packages/base.toml has more than one place for {', '.join(twice)}")
+    return found
 
 
 def places_digest(image):
