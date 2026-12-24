@@ -84,7 +84,8 @@ def publish(*names):
     trees = [scratch / "trees" / name for name in names]
     for tree in trees:
         base_packages.write(tree, tree.name, BIN, "1.0.0")
-        if tree.name == "stage6-tests":  # at another place, another program of the same name
+        if tree.name == "stage6-crash-writer":
+            # At another place, another program of the same name.
             (tree / "payload/libexec").mkdir()
             shutil.copy(BIN / "slophello", tree / "payload/libexec/stage6-crash-writer")
     repository.publish(*trees)
@@ -174,8 +175,8 @@ def host():
         lock.write_text(original)
 
     # A newer version changes nothing, until the lock is written again.
-    changed = scratch / "changed/stage6-tests"
-    base_packages.write(changed, "stage6-tests", BIN, "2.0.0")
+    changed = scratch / "changed/stage6-crash-writer"
+    base_packages.write(changed, "stage6-crash-writer", BIN, "2.0.0")
     shutil.copy(BIN / "slophello", changed / "payload/bin/stage6-crash-writer")
     locks.repository.publish(changed)
     locks.build("stage6")
@@ -183,11 +184,11 @@ def host():
     locks.write("stage6")
     lines = set(lock.read_text().splitlines()) ^ set(original.splitlines())
     check(sorted(line.rsplit(" ", 1)[0] for line in lines)
-          == ["package stage6-tests 1.0.0", "package stage6-tests 2.0.0"],
+          == ["package stage6-crash-writer 1.0.0", "package stage6-crash-writer 2.0.0"],
           f"the new lock differs in {lines}")
     locks.build("stage6")
     check(digest(image) != normal, "the newly locked package is not in the image")
-    check_report(image.name, os.environ["IMAGE"], stage6_tests="2.0.0")
+    check_report(image.name, os.environ["IMAGE"], stage6_crash_writer="2.0.0")
     lock.write_text(original)
     locks.build("stage6")
     check(digest(image) == normal, "the old lock no longer gives the old image")
@@ -198,7 +199,8 @@ def host():
     edited(line["slopsh"], "", "has no package slopsh")
     edited("slopsh 1.0.0", "slopsh 3.0.0", "offers no slopsh@3.0.0")
     edited(slopsh, "0" * 64, f"package slopsh: locked 1.0.0 {'0' * 64}, found 1.0.0 {slopsh}")
-    edited("stage6-tests 1.0.0", "stage6-tests 2.0.0", "package stage6-tests: locked 2.0.0")
+    edited("stage6-crash-writer 1.0.0", "stage6-crash-writer 2.0.0",
+           "package stage6-crash-writer: locked 2.0.0")
     edited(line["slopsh"], "package slopsh 1.0.0\n", "is not a lock of the image stage6")
     extra = f"package slopnet 1.0.0 {slopsh}\n"
     edited(line["slopsh"], line["slopsh"] + extra, "is not a lock of the image stage6")  # order
@@ -332,10 +334,10 @@ def host():
     manifest = changed / "package.toml"
     text = manifest.read_text()
     check("runtime = []" in text, "the template names dependencies")
-    manifest.write_text(text.replace("runtime = []", 'runtime = ["stage6-tests"]'))
+    manifest.write_text(text.replace("runtime = []", 'runtime = ["stage6-crash-writer"]'))
     locks.repository.publish(changed)
     error = locks.write("disk", fails=True)
-    check("stage6-tests: installed as a dependency" in error, error)
+    check("stage6-crash-writer: installed as a dependency" in error, error)
 
 
 # ---------------------------------------------------------------------------
