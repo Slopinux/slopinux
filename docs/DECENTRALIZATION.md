@@ -125,8 +125,9 @@ D-249). Nothing is published yet.
 `NAME/repository/` holds what only the new repository needs and only this component has: the
 recipe, the README, `settings.mk` and the list of its files, `split.toml`. The Makefile, CI, agent
 rules and build instructions are the same for all and are in `scripts/component-repository/`.
-`scripts/split-component.py` writes the repository with two branches: `main`, the history of
-the component's files, and `build/slopinux-sdk`, one commit that makes it build on its own.
+`scripts/split-component.py` writes the repository with two branches: `main`, the commits that
+`git log` lists for the component's files, and `build/slopinux-sdk`, one commit that makes it
+build on its own.
 `make split-test-NAME` tests and releases it there, and `make run-test-sdk` boots it.
 
 **Prepare (agents), in a pull request here:**

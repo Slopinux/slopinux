@@ -281,7 +281,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:**
   1. What differs is in files of the component, in `<component>/repository/`. `split.toml` lists
      what moves, what is copied because others here need it too, and what stays in spite of
-     its name. `settings.mk` has the version, programs, sources and boot tests. So two
+     its name. No path may be, or be below, one of another list. `settings.mk` has the version,
+     programs, sources and boot tests, and make refuses a `*-ubsan` program it does not name. So two
      components can be added at the same time without a conflict in the tools.
   2. The files that every repository needs are once in `scripts/component-repository/`, and
      `split-component.py` puts the component's name into them: a Makefile that only fetches the
@@ -332,7 +333,9 @@ one and mark the old one `Superseded by D-NNN`.
      both builds make the same bytes.
   2. `test/` is a directory of its own, and no rule for a production program names it.
      `make sdk-test` fails if a production build uses it: it reads the commands and the
-     dependency files.
+     dependency files. In a component's repository `make check` and `make release` run
+     `sdk-parts-check` for this, but only for `RELEASE_PROGRAMS`, not for libraries or `slopcc`'s
+     packages.
   3. `sdk.mk` has the audit rule for `*-ubsan` programs that is in the top Makefile here.
      The audit is the same one.
   4. The SDK gets `source/sloplibc/`: the C and assembly sources, all headers and the build
