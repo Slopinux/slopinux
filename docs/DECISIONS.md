@@ -292,14 +292,16 @@ one and mark the old one `Superseded by D-NNN`.
   suites compile all of Slopinux (D-253, group B).
 - **Choice:**
   1. `slopcc/repository/settings.mk` copies the SDK's `source/sloplibc` to `sloplibc/`, where the
-     packages and the recorded builds name it, and `make check` compares the two. The list of
+     packages and the recorded builds name it, and `make check` compares the two. With a
+     `sloplibc.lock` there is no copy, because that archive is unpacked there (D-260). The list of
      sloplibc's objects is its own file for that, `sloplibc/objects.mk`. The build driver
      (`slopcc-build.py`, `slopcc-record.sh`) stays here and is in the SDK.
      `split.toml` names the copy as `generated`: Git ignores it and `make clean` deletes it in
      slopcc's repository only, and the script refuses the name of a directory with the component's
      own files.
   2. `component.mk` reads `settings.mk` before the component's `rules.mk`, so that it can set
-     what the rules use. A `settings.mk` that names neither programs nor a library for the release
+     what the rules use, and sets `BUILD_FILES`, as the `Makefile` here does. A `settings.mk` that
+     names neither programs nor a library for the release
      has its own target `release`.
   3. slopcc's `release` writes what `make slopcc-packages` prepares, to `build/release/slopcc` and
      `build/release/slopcc-bootstrap`, and tries both, `slopcc` also as an update. `split-test`
@@ -336,8 +338,8 @@ one and mark the old one `Superseded by D-NNN`.
      the source, the build rule and the licence. `scripts/release.py source` writes it, always
      with the same bytes. An owner adds it to the release page of the tag. Who uses it pins its
      address and SHA-256, as components pin the SDK. It is not a SPAM package and not signed.
-  2. `make release` unpacks the archive beside a copy of the SDK, builds the library from
-     these two alone and requires the same bytes.
+  2. `make release` unpacks the archive beside a copy of the SDK and of the libraries that the
+     library's own lock files pin, builds it from these alone and requires the same bytes.
   3. What a user needs is in `sloptls/`: the rule in `library.mk`, and in `testing/` the two
      files that `spam`'s HTTPS test includes. The rules of `sloptls`'s own suites stay in
      `rules.mk`, which the archive does not have.
@@ -349,7 +351,8 @@ one and mark the old one `Superseded by D-NNN`.
   6. The first release is 0.1.0. The version is only in `sloptls/repository/settings.mk`.
   7. A component that links a library names it under `libraries` in `split.toml`.
      `split-component.py --library` then writes `NAME.lock`, and the shared Makefile fetches,
-     checks and unpacks that archive to `NAME/` with the rule it uses for the SDK.
+     checks and unpacks that archive to `NAME/` with the rule it uses for the SDK. Every run of
+     make compares `NAME/` with its lock and stops if a file was changed or added.
   8. `spam` is written in Rust, which Slopinux cannot compile by itself (D-167), so its package
      has no recipe. With no `RELEASE_SOURCES`, `release.py` makes and tries such a package, and
      refuses a manifest that names a source or build packages.
@@ -364,8 +367,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:**
   - A correction in `sloptls` reaches `spam` only when `spam` pins the new archive and is
     released again.
-  - `make clean` in a component's repository keeps the unpacked library. When its lock changes,
-    make stops and says to delete the directory.
+  - `make clean` in a component's repository keeps the unpacked library. When its lock or one of
+    its files changes, make stops and says to delete the directory.
   - The Rust steps of the shared CI have not run on GitHub yet, only their scripts here.
 
 ## D-253 — slopcc's own suites move with it; the slopcc build of the components stays
@@ -536,7 +539,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:**
   1. What differs is in files of the component, in `<component>/repository/`. `split.toml` lists
      what moves, what is copied because others here need it too, and what stays in spite of
-     its name. `settings.mk` has the version, programs, sources and boot tests. So two
+     its name. No path may be, or be below, one of another list. `settings.mk` has the version,
+     programs, sources and boot tests, and `make check` fails on a `*-ubsan` program that it does
+     not name. So two
      components can be added at the same time without a conflict in the tools.
   2. The files that every repository needs are once in `scripts/component-repository/`, and
      `split-component.py` puts the component's name into them: a Makefile that only fetches the
@@ -586,7 +591,10 @@ one and mark the old one `Superseded by D-NNN`.
      the components' rules are unchanged. There is no UBSan `start.o`: it is assembly, and
      both builds make the same bytes.
   2. `test/` is a directory of its own, and no rule for a production program names it.
-     `make sdk-test` fails if a production build uses it.
+     `make sdk-test` fails if a production build uses it: it reads the commands and the
+     dependency files. In a component's repository `make check` and `make release` run
+     `sdk-parts-check` for this, but only for `RELEASE_PROGRAMS`, not for libraries or `slopcc`'s
+     packages.
   3. `sdk.mk` has the audit rule for `*-ubsan` programs that is in the top Makefile here.
      The audit is the same one.
   4. The SDK gets `source/sloplibc/`: the C and assembly sources, all headers and the build
@@ -659,8 +667,9 @@ one and mark the old one `Superseded by D-NNN`.
   1. `scripts/split-component.py` writes the new repository from commits of this one. `PATHS`
      in it lists what belongs to the component. It refuses a path without files, and a file
      with the component's name in its path that no entry covers.
-  2. The result has two branches. `main` is the history: every commit that changed these
-     paths, with its author, dates and message. `build/slopinux-sdk` adds one commit that
+  2. The result has two branches. `main` is the history: the commits that `git log -- PATHS`
+     lists, with their author, dates and message. Of the same change on two merged branches
+     that is only one. `build/slopinux-sdk` adds one commit that
      makes the repository build on its own, so that the owner can review it as a pull request.
   3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
      unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)
@@ -669,11 +678,16 @@ one and mark the old one `Superseded by D-NNN`.
      arguments, because they exist only after an owner's release. The commit also turns links
      to documents that stay here into web addresses.
   5. The same commits and arguments give the same commit IDs. When this repository has moved
-     on, another run only adds commits to `main`. The one new commit has the author, date and model credit of the last
-     change to `<component>/repository/`. The script uses no network and pushes nothing.
+     on, another run usually only adds commits to `main`. But if a merge brought a change that was
+     here already, `main` can have the other of the two commits. So before a push to a repository
+     that has a `main`, that one must be an ancestor of the new one, and a push is never forced. The
+     one new commit has the author, date and model credit of the last change to
+     `<component>/repository/`. The script uses no network, pushes nothing and refuses a shallow
+     clone.
   6. `make split-test` writes the repository from the working tree and runs its `make check`
      and `make release` with the SDK archive of the same build. The program must equal the
-     ordinary build's. `make run-test-sdk` boots it with the new repository's `make run-tests`.
+     ordinary build's, and the recipe must also compile a source file that is added.
+     `make run-test-sdk` boots it with the new repository's `make run-tests`.
 - **Alternatives:** `git subtree split` moves one directory to the top and cannot take tests
   and documents along. `git filter-repo` is another tool to install for what `git fast-export`
   does with a list of paths. A copy without history loses who wrote what and why. Templates
@@ -808,7 +822,8 @@ one and mark the old one `Superseded by D-NNN`.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
   - `release.py prepare` checks the files of the package, not what its recipe installs. Here
-    `run-test-slopcc-package` compares the two for the recipes it builds.
+    `split-test` and `run-test-slopcc-package` compare the two; a component's own repository does
+    not.
   - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
@@ -907,7 +922,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
      with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
      audited programs and its script `/test`. The kernel unpacks both in order, so a program
-     also replaces the image's own of the same name.
+     also replaces the image's own of the same name. One named `slopinit` is put in as `/init`, the
+     others in `/bin`.
   5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
      ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
      passes only if the console has the whole line `[result] boot-test: PASS`. slopinit
