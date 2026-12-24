@@ -368,9 +368,9 @@ one and mark the old one `Superseded by D-NNN`.
   ships the faulty code.
 - **Choice:** every package that contains the library is released again with a higher version, in
   a fixed order: the fix and the SDK, the packages of this repository, `slopcc`, the other
-  components, then the locks and images. The faulty versions are withdrawn. "After a fix in a
+  components, then the locks and images. Then the faulty versions are withdrawn. "After a fix in a
   shared library" in DECENTRALIZATION.md has the steps and the table of who uses which library.
-  One loop over the `sdk.lock` files shows a component that was forgotten.
+  One loop over the lock files shows a component that was forgotten.
 - **Alternatives:** shared libraries would need one fix only, but the audit allows no
   interpreter and no `DT_NEEDED`, and that rule is not up for discussion here. Releasing only
   the programs that call the faulty function saves work, but needs a call graph of each release,
@@ -378,8 +378,11 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:**
   - The steps are written down, not automated, and were not tried: no SDK and no base package is
     published yet.
-  - An installed system uses new packages for logins only. Its services and `/init` change with
-    a new image (D-243).
+  - The programs of an installed image are not installed packages. `spam upgrade` does not change
+    them and `spam check` does not warn about them. They change with a new image, or for logins
+    with `spam install NAME` (D-243).
+  - A faulty `slopcc` cannot be withdrawn yet, because `admin.py` in `spam-tools` has no
+    `--ignore-dependents` and recipes need `slopcc`.
   - Programs that users compiled themselves are not found by any of this.
 
 ## D-251 — Every image has a report of what is in it
@@ -403,8 +406,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
-     no image is built. The same four are run for development images, so `4/7` always means
-     the same.
+     no image is built. They run on every file that is placed as a program, whatever it
+     contains, and also for development images, so `4/7` always means the same.
   5. The full audit is unchanged and still needs the map. `make` runs it on every program
      before an image or a package is made from it.
   6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
@@ -436,13 +439,14 @@ one and mark the old one `Superseded by D-NNN`.
   2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
      `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
      of its root metadata, the kernel, each kernel module and their load order, the loader,
-     and the versions of the tools that write the image: `mke2fs` and its configuration file,
-     `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A loader and a module have no version
-     of their own; their SHA-256 is enough.
+     each file of `config/slop` that is in the image, and the versions of the tools that write
+     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
+     loader, a module and a file have no version of their own; their SHA-256 is enough.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
-     additional is listed and stops the build. The previous image stays.
+     additional is listed and stops the build. The previous image stays. The files of
+     `config/slop` are not copied, so they are compared again after the build.
   4. It works in a directory of its own that has no `bin`, so it cannot fall back to
      `build/bin`.
   5. A newer version in the repository does not stop the build and changes nothing: the
@@ -451,7 +455,8 @@ one and mark the old one `Superseded by D-NNN`.
   6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
      lock that is not exactly as this command writes it is refused.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
-     installer and Live together. The installer builds its disk again from its own lock.
+     installer and Live together. Each replaces all three files or none. The installer builds
+     its disk again from its own lock.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
 - **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
@@ -466,7 +471,9 @@ one and mark the old one `Superseded by D-NNN`.
   - Tools are compared by version, not by content, and only those that write the image. Other
     settings of the host, for example `/etc/mtools.conf`, are not compared. So the lock and the
     images belong on the same system, best with the package snapshot of CI.
-  - The configuration in the images comes from the checked out commit, not from a package.
+  - The configuration comes from the checkout, not from a package, and must be as locked. Text
+    written by `scripts/stage10.py` itself (root's account, the additions to a unit,
+    `slopboot.conf`) is not in the lock.
   - The `spam` that installs the packages is the one built from this tree.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
@@ -481,7 +488,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:**
   1. What differs is in files of the component, in `<component>/repository/`. `split.toml` lists
      what moves, what is copied because others here need it too, and what stays in spite of
-     its name. `settings.mk` has the version, programs, sources and boot tests. So two
+     its name. No path may be, or be below, one of another list. `settings.mk` has the version,
+     programs, sources and boot tests, and make refuses a `*-ubsan` program it does not name. So two
      components can be added at the same time without a conflict in the tools.
   2. The files that every repository needs are once in `scripts/component-repository/`, and
      `split-component.py` puts the component's name into them: a Makefile that only fetches the
@@ -512,6 +520,9 @@ one and mark the old one `Superseded by D-NNN`.
     its Clippy targets through its `rules.mk`, but nobody has tried a whole one yet.
   - `slopbox`'s commands need links in the images, so a new command is a change in both
     repositories.
+  - A package has no UBSan build. When a component has moved, `run-test-slopinit-ubsan`,
+    `run-test-login-ubsan` and `run-test-stage6-system-ubsan` boot its ordinary program. Its
+    UBSan build is then tested only by the suites of its own repository, not in a whole image.
 
 ## D-248 — The SDK also has what components' tests link and sloplibc's source
 
@@ -528,7 +539,10 @@ one and mark the old one `Superseded by D-NNN`.
      the components' rules are unchanged. There is no UBSan `start.o`: it is assembly, and
      both builds make the same bytes.
   2. `test/` is a directory of its own, and no rule for a production program names it.
-     `make sdk-test` fails if a production build uses it.
+     `make sdk-test` fails if a production build uses it: it reads the commands and the
+     dependency files. In a component's repository `make check` and `make release` run
+     `sdk-parts-check` for this, but only for `RELEASE_PROGRAMS`, not for libraries or `slopcc`'s
+     packages.
   3. `sdk.mk` has the audit rule for `*-ubsan` programs that is in the top Makefile here.
      The audit is the same one.
   4. The SDK gets `source/sloplibc/`: the C and assembly sources, all headers and the build
@@ -563,7 +577,7 @@ one and mark the old one `Superseded by D-NNN`.
      system tree of its own: it carries the finished disk image.
   2. What differs is data: `STAGE6`, `DISK` and `LIVE` name `/init`, the programs, units,
      accounts, extra files and modes. Slopbox links, directories and common modes are
-     listed once.
+     listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
      report. Links, directories and FIFOs are not in that list.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
@@ -601,8 +615,9 @@ one and mark the old one `Superseded by D-NNN`.
   1. `scripts/split-component.py` writes the new repository from commits of this one. `PATHS`
      in it lists what belongs to the component. It refuses a path without files, and a file
      with the component's name in its path that no entry covers.
-  2. The result has two branches. `main` is the history: every commit that changed these
-     paths, with its author, dates and message. `build/slopinux-sdk` adds one commit that
+  2. The result has two branches. `main` is the history: the commits that `git log -- PATHS`
+     lists, with their author, dates and message. Of the same change on two merged branches
+     that is only one. `build/slopinux-sdk` adds one commit that
      makes the repository build on its own, so that the owner can review it as a pull request.
   3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
      unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)
@@ -611,11 +626,16 @@ one and mark the old one `Superseded by D-NNN`.
      arguments, because they exist only after an owner's release. The commit also turns links
      to documents that stay here into web addresses.
   5. The same commits and arguments give the same commit IDs. When this repository has moved
-     on, another run only adds commits to `main`. The one new commit has the author, date and model credit of the last
-     change to `<component>/repository/`. The script uses no network and pushes nothing.
+     on, another run usually only adds commits to `main`. But if a merge brought a change that was
+     here already, `main` can have the other of the two commits. So before a push to a repository
+     that has a `main`, that one must be an ancestor of the new one, and a push is never forced. The
+     one new commit has the author, date and model credit of the last change to
+     `<component>/repository/`. The script uses no network, pushes nothing and refuses a shallow
+     clone.
   6. `make split-test` writes the repository from the working tree and runs its `make check`
      and `make release` with the SDK archive of the same build. The program must equal the
-     ordinary build's. `make run-test-sdk` boots it with the new repository's `make run-tests`.
+     ordinary build's, and the recipe must also compile a source file that is added.
+     `make run-test-sdk` boots it with the new repository's `make run-tests`.
 - **Alternatives:** `git subtree split` moves one directory to the top and cannot take tests
   and documents along. `git filter-repo` is another tool to install for what `git fast-export`
   does with a list of paths. A copy without history loses who wrote what and why. Templates
@@ -749,6 +769,9 @@ one and mark the old one `Superseded by D-NNN`.
     scope only root can do that; in the user scope it affects that user alone.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
+  - `release.py prepare` checks the files of the package, not what its recipe installs. Here
+    `run-test-slopcc-package` compares the two for the recipes it builds.
+  - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
     in the profile.
@@ -776,8 +799,10 @@ one and mark the old one `Superseded by D-NNN`.
      `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
      on `main` built and tested, and fails if there is no such run or N is not the archive's
      version.
-  5. `make component-ci-test` compares the image and the snapshot of the two workflows and
-     fails if `component.yml` gets more permissions or a secret.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows. It
+     fails if `component.yml` gets more permissions or a secret, and if `sdk-release.yml` could
+     publish anything but the archive that a successful run of `ci.yml` on `main` kept for the
+     tagged commit.
 - **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
   each component's CI takes longer than the component itself, needs Rust, and tests an
   SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
@@ -844,7 +869,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
      with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
      audited programs and its script `/test`. The kernel unpacks both in order, so a program
-     also replaces the image's own of the same name.
+     also replaces the image's own of the same name. One named `slopinit` is put in as `/init`, the
+     others in `/bin`.
   5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
      ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
      passes only if the console has the whole line `[result] boot-test: PASS`. slopinit
