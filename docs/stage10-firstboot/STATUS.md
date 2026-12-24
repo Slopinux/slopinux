@@ -16,7 +16,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 - **Implemented:** `/init` of a fresh disk: makes the user account, sets both passwords, puts `slopinit` in its place (D-228)
 - **Missing:** nothing known
 - **Builds:** `make stage10-firstboot`; package `stage10-firstboot` with `libexec/stage10-firstboot`
-- **Tests:** `stage10-firstboot-test` 37 checks PASS 2026-12-24; whole disk: [stage10](../stage10/STATUS.md)
+- **Tests:** `stage10-firstboot-test` 66 checks PASS 2026-12-24; whole disk: [stage10](../stage10/STATUS.md)
 - **Known problems:** a wrong user name powers the machine off instead of asking again; the question is repeated at the next boot
 
 ## Known issues

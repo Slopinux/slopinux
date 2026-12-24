@@ -6,9 +6,11 @@
  *
  * usage: stage10-install-steps PID [FAILING]
  *   PID      1, or something else to run it as another process
- *   FAILING  what is wrong: a word of the calls to `wrong` below
+ *   FAILING  what is wrong: a word of the calls to `wrong` below, or `message` and how the
+ *            text begins that cannot be written
  */
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -55,6 +57,18 @@ static int test_mount(const char *source, const char *target, const char *type,
     return wrong("mount") ? -1 : 0;
 }
 
+static int test_fprintf(FILE *stream, const char *format, ...)
+{
+    va_list values;
+
+    if (strncmp(failing, "message ", 8) == 0 && strncmp(format, failing + 8, strlen(failing + 8)) == 0)
+        return -1;
+    va_start(values, format);
+    int length = vfprintf(stream, format, values);
+    va_end(values);
+    return length;
+}
+
 static int test_open(const char *path, int flags)
 {
     if (strcmp(path, "/disk.img") == 0 && flags == (O_RDONLY | O_NOFOLLOW))
@@ -66,7 +80,7 @@ static int test_open(const char *path, int flags)
 
 static int test_close(int fd)
 {
-    return fd == DISK && wrong("close") ? -1 : 0;
+    return (fd == DISK && wrong("close")) || (fd == IMAGE && wrong("close image")) ? -1 : 0;
 }
 
 static int test_fstat(int fd, struct stat *st)
@@ -74,11 +88,13 @@ static int test_fstat(int fd, struct stat *st)
     memset(st, 0, sizeof *st);
     if (fd == IMAGE) {
         st->st_mode = wrong("image is a directory") ? S_IFDIR | 0755 : S_IFREG | 0400;
-        st->st_size = wrong("short image") ? SIZE - 512 : SIZE;
+        st->st_size = wrong("short image") ? SIZE - 512 :
+                      wrong("large image") ? SIZE + 512 : SIZE;
     } else {
         st->st_mode = wrong("disk is a file") ? S_IFREG | 0600 : S_IFBLK | 0600;
     }
-    return 0;
+    /* What it could not find out is right, so only the result says that it failed. */
+    return wrong(fd == IMAGE ? "image unknown" : "disk unknown") ? -1 : 0;
 }
 
 static int test_ioctl(int fd, unsigned long request, void *argument)
@@ -86,10 +102,13 @@ static int test_ioctl(int fd, unsigned long request, void *argument)
     if (fd != DISK)
         _exit(99);
     if (request == 0x1268) {                /* BLKSSZGET */
-        *(int *)argument = wrong("large sectors") ? 4096 : 512;
+        *(int *)argument = wrong("large sectors") ? 4096 :
+                             wrong("small sectors") ? 256 : 512;
+        return wrong("sectors unknown") ? -1 : 0;
     } else if (request == 0x80081272) {     /* BLKGETSIZE64 */
         *(unsigned long *)argument = wrong("small disk") ? SIZE - 512 :
                                      wrong("large disk") ? SIZE + 512 : SIZE;
+        return wrong("disk size unknown") ? -1 : 0;
     } else if (request == 0x1261) {         /* BLKFLSBUF */
         if (wrong("flush"))
             return -1;
@@ -109,14 +128,18 @@ static void image_block(unsigned long *words, off_t where)
 
 static ssize_t test_read(int fd, void *buffer, size_t size)
 {
-    if (fd == 0)
-        return read(0, buffer, size);
+    if (fd == 0) {
+        ssize_t found = read(0, buffer, size);
+        if (found != 1)     /* only the result says that there is nothing: this is the last byte */
+            *(char *)buffer = '\n';
+        return found == 0 && wrong("read answer") ? -1 : found;
+    }
     if ((fd != IMAGE && fd != DISK) || size != BLOCK || position[fd - IMAGE] + BLOCK > SIZE)
         _exit(99);
     off_t *where = &position[fd - IMAGE];
     if (fd == IMAGE) {
         image_block(buffer, *where);
-        if (wrong("read image") && *where == SIZE - BLOCK)
+        if (*where == SIZE - BLOCK && wrong(written == SIZE ? "reread image" : "read image"))
             return BLOCK / 2;
     } else if (*where < written) {
         image_block(buffer, *where);
@@ -124,6 +147,8 @@ static ssize_t test_read(int fd, void *buffer, size_t size)
         compared += BLOCK;
         if (wrong("read back") && *where == SIZE - BLOCK)
             ((char *)buffer)[BLOCK - 1] ^= 1;
+        if (wrong("short read back") && *where == SIZE - BLOCK)
+            return BLOCK / 2;
     } else {
         memset(buffer, 0, BLOCK);
         if ((wrong("first byte used") && *where == 0) ||
@@ -131,6 +156,8 @@ static ssize_t test_read(int fd, void *buffer, size_t size)
             ((char *)buffer)[*where ? BLOCK - 1 : 0] = 1;
         if (wrong("unreadable disk") && *where == SIZE - BLOCK)
             return -1;
+        if (wrong("short disk") && *where == SIZE - BLOCK)
+            return BLOCK / 2;
     }
     *where += BLOCK;
     return BLOCK;
@@ -158,7 +185,11 @@ static off_t test_lseek(int fd, off_t offset, int whence)
 {
     if ((fd != IMAGE && fd != DISK) || offset || whence != SEEK_SET)
         _exit(99);
-    return position[fd - IMAGE] = 0;
+    position[fd - IMAGE] = 0;
+    /* Again only the result says that it went wrong: an error, or another position. */
+    static char seek[] = "seek 0";
+    ++seek[5];
+    return wrong(seek) ? -1 : strncmp(failing, seek, 6) == 0 ? BLOCK : 0;
 }
 
 static int test_fsync(int fd)
@@ -175,18 +206,22 @@ static int test_reboot(unsigned int command)
                from_cache ? " from memory" : "") < 0)
         _exit(99);
     say(command == SLOP_REBOOT_POWER_OFF ? "power off" : "another reboot");
+    if (wrong("power off"))
+        return -1;
     _exit(0);
 }
 
 static unsigned int test_sleep(unsigned int seconds)
 {
     (void)seconds;
-    _exit(99);
+    say("sleep");
+    _exit(0);
 }
 
 #define main install_main
 #define getpid test_getpid
 #define mount test_mount
+#define fprintf test_fprintf
 #define open test_open
 #define close test_close
 #define fstat test_fstat
