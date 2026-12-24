@@ -78,11 +78,14 @@ def main():
     for code in ("bin/slopsh does not pass the ELF audit", "E_INTERP", "E_DYNAMIC_SECTION",
                  "E_UNDEFINED", "E_FOREIGN_STRING"):
         check(code in error, f"the error does not say {code}:\n{error}")
-    # So does what is no ELF file at all, wherever a program should be.
+    # So does what is no ELF file at all, wherever a program should be, and one that is cut off.
+    shell = (BUILD / "bin/slopsh").read_bytes()
     shutil.copy(BUILD / "bin/slopsh", binaries)
     for name, place, content in (("slopsh", "bin/slopsh", b"#!/bin/sh\n"),
                                  ("slopinit", "init", b""),
-                                 ("login", "bin/login", (BUILD / "bin/login").read_bytes()[1:])):
+                                 ("login", "bin/login", (BUILD / "bin/login").read_bytes()[1:]),
+                                 ("slopsh", "bin/slopsh", shell[:len(shell) // 2]),
+                                 ("slopsh", "bin/slopsh", shell[:-1])):
         (binaries / name).write_bytes(content)
         error = build(binaries, fails=True)
         check(f"/{place} does not pass the ELF audit" in error, f"{name}: {error}")
