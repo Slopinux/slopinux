@@ -289,7 +289,8 @@ one and mark the old one `Superseded by D-NNN`.
      SDK, the CI, the agent rules and the build and release instructions.
   3. The main targets are in the SDK, in `component.mk`. It uses the scripts of this repository:
      `analyze.sh`, and `ubsan-check.sh`, which was a part of `ubsan-trap-test.sh`. A correction
-     reaches a component with its next SDK.
+     reaches a component with its next SDK. `make release` refuses every `BUILD` but `build/`, from
+     which it takes the files: otherwise it would audit one program and package another.
   4. A rule names a shared script as `$(SCRIPTS)/NAME`, which is `scripts` here and `sdk` there.
      So `slopbox`'s find race test boots in both places from the same rule and the same bytes.
   5. Every component with a `split.toml` gets a target `split-test-NAME`, and `run-test-sdk`
