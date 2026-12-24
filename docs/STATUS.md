@@ -109,6 +109,8 @@ Shared build, test, CI and image issues. Component issues are in the component's
   `kernel version:` line. Its embedded config could not be extracted, so serial-console
   and initramfs support are proven by an actual boot, nothing more. `KERNEL=` overrides
   the path.
+- Nobody watches yet for the fixes of Linux 7.4 (7.4.1 and later), which the images are to get.
+  The owners still have to decide who does (D-257).
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
   slopinit archives (self-test variants, no-journal and `slopsh-initramfs.cpio`) contain
   slopinit, its tools, slopbox, slopsh, test services, units and `/dev/console`.
