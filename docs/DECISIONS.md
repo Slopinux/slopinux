@@ -3262,8 +3262,9 @@ one and mark the old one `Superseded by D-NNN`.
      `slopcc-bootstrap` too. There are no permanent exceptions. How often changes span
      components decides the order and the tests.
   2. Packages with several programs are split: `slopinit` and `slopctl`, `sloplogd` and `sloplog`,
-     the five account programs, the five compiler programs, the two of Stage 10. A link such as
-     `slopui` or a command of `slopbox` is not a program of its own.
+     the five account programs, the five compiler programs, the two of Stage 10 and the two test
+     programs of Stage 6. A link such as `slopui` or a command of `slopbox` is not a program of
+     its own.
   3. A library also gets a versioned SPAM package. Its source archive stays: builds pin it, and
      Rust needs it. The SDK records the version and SHA-256 of what it is made from.
   4. Code that several programs compile in becomes a library or a public header with one owner
