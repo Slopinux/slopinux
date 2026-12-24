@@ -487,13 +487,14 @@ one and mark the old one `Superseded by D-NNN`.
   1. The profile of an image is what D-247 made: `STAGE6`, `DISK` and `LIVE` in
      `scripts/stage10.py`. Its packages follow from its programs and `packages/base.toml`, so
      there is no second list. `scripts/locked_image.py` adds only the tools of each image.
-  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
-     `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
-     of its root metadata, the kernel, each kernel module and their load order, the loader,
-     each file of `config/slop` that is in the image, the scripts that write it, which decide
-     modes, links and accounts, and the versions of the tools that write
-     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
-     loader, a module and a file have no version of their own; their SHA-256 is enough.
+  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input: `KIND NAME
+     VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256 of its root
+     metadata, the kernel, each kernel module and their load order, the loader, each file of
+     `config/slop` that is in the image, the scripts that write it, which decide modes, links and
+     accounts, the ELF audit, whose results are in the report about it, and the versions of the
+     tools that write it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`,
+     Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
+     enough.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
@@ -3292,10 +3293,10 @@ one and mark the old one `Superseded by D-NNN`.
      commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
      with its own lock must be the newest release.
   3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
-     `scripts/toolchain.mk` without the kernel for QEMU, and `slopcrypto/` for the packages that
-     link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and that SDK must
-     have those of `main`. So a new SDK alone asks for no new release, and a fix without a higher
-     number is noticed.
+     `scripts/toolchain.mk` without comments and the kernel for QEMU, and `slopcrypto/` for the
+     packages that link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and
+     that SDK must have those of `main`. So a new SDK alone asks for no new release, and a fix
+     without a higher number is noticed.
   4. A package made in this repository has no `sdk.lock` and no tag. `packages/base.toml` at its
      commit must have its version, and the same directories are compared at that commit. For
      `spam`, `sloptls/` must be that of the newest release, or of `main` before the first one.
@@ -3313,6 +3314,8 @@ one and mark the old one `Superseded by D-NNN`.
   - A package in no image that was never recorded is not noticed. The `PASS` line lists what was
     checked.
   - Which program uses the faulty function is not known, so all of them are reported.
+  - Another compiler option in the SDK's own files, `sdk.mk`, `component.mk` or `slopcc-build.py`,
+    is not noticed. If every program has to be built again for it, name the packages by hand.
   - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
     asks for a new `spam` made here.
   - A newer release of a library asks for new packages, unless `--library` names the older one.
