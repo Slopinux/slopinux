@@ -36,7 +36,8 @@ ACCEPTED = ["slopinux", "zażółć-gęślą/slopinux", "C++_1.0,a@b~c!-d^/slopi
 # BUILD in an ordinary checkout, and a directory there that must survive.
 REFUSED_BUILD = [("build/bench[1]", "build/bench1"), ("build/bench*", "build/bench2"),
                  ("build/{a,b}", "build/a"), ("build/a b", "b"), ("build/a;b", "build/a"),
-                 ("build/a&b", "build/a"), ("build/a\\b", "build/ab"), ("build/a ", "build/a")]
+                 ("build/a&b", "build/a"), ("build/a\\b", "build/ab"), ("build/a ", "build/a"),
+                 ("build/bench$1", "build/bench")]
 ACCEPTED_BUILD = ["build/custom/obj", "build/a_1.0,b@c~d-e"]
 failures = 0
 
