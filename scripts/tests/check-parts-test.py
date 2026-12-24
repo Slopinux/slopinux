@@ -22,8 +22,14 @@ ROOT = Path(__file__).resolve().parents[2]
 REST, OPT, MEDIA = "check-rest", "check-slopcc-opt", "run-tests-media"
 JOBS = ((REST, "slop"), (REST, "root"), (OPT, "slop"), (OPT, "root"), (MEDIA, "slop"))
 MEDIA_SUITES = {"run-test-stage10", "run-test-live"}
-# How the step that runs a target decides that QEMU_ACCEL applies to it.
-ACCEL = 'if [[ "${{ matrix.target }}" = run-tests* ]]; then'
+# How the step that runs a target makes KVM a must for the QEMU suites: the accelerator, for
+# which targets it applies, and how it reaches make.
+ACCEL = (
+    "REQUESTED_ACCEL: ${{ github.event_name == 'workflow_dispatch' && inputs.qemu_accel || 'kvm' }}\n",
+    'if [[ "${{ matrix.target }}" = run-tests* ]]; then\n',
+    'kvm|tcg) accel=("QEMU_ACCEL=$REQUESTED_ACCEL") ;;\n',
+    '"${as_user[@]}" env "${accel[@]}" make ',
+)
 
 
 def database(make):
@@ -73,8 +79,9 @@ def check(rules, workflow):
         problems.append(f"{REST} does not end with the suites check runs after .WAIT")
     if not MEDIA_SUITES <= set(rules.get(MEDIA, [])):
         problems.append(f"{MEDIA} does not run {' and '.join(sorted(MEDIA_SUITES))}")
-    if ACCEL not in workflow:
-        problems.append(f"ci.yml does not force the accelerator of {MEDIA}")
+    for part in ACCEL:
+        if part not in workflow:
+            problems.append(f"ci.yml does not force the accelerator of {MEDIA}: no {part.strip()}")
     for target, user in JOBS:
         if not re.search(rf"^ *- target: {target}\n *user: {user}$", workflow, re.M):
             problems.append(f"ci.yml has no job for {target} as {user}")
@@ -98,8 +105,13 @@ def self_test(rules, workflow):
         text = re.sub(rf"- target: {target}\n( *user: {user}\n)", r"- target: x\n\1", workflow)
         if not check(rules, text):
             missed.append(f"no job for {target} as {user}")
-    if not check(rules, workflow.replace(ACCEL, ACCEL.replace("run-tests*", "run-tests"))):
-        missed.append("media suites that may fall back to TCG")
+    for old, new in (('accel=("QEMU_ACCEL=$REQUESTED_ACCEL")', "accel=()"),
+                     ("inputs.qemu_accel || 'kvm'", "inputs.qemu_accel || 'tcg'"),
+                     ('"${{ matrix.target }}" = run-tests* ]]; then\n              case',
+                      '"${{ matrix.target }}" = run-tests ]]; then\n              case'),
+                     ('env "${accel[@]}" make', "make")):
+        if old not in workflow or not check(rules, workflow.replace(old, new)):
+            missed.append(f"{new} instead of {old} in ci.yml")
     return [f"not noticed: {m}" for m in missed]
 
 
