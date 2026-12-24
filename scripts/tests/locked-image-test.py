@@ -300,6 +300,25 @@ def media():
     run([*make, "image-locks", "SPAM_REPO_NAME=test",
          f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
     run([*make, "locked-images"], scratch)
+    # An xorriso without a version is refused after the disk was built, or its lock written. No
+    # file may be of the new set then.
+    (scratch / "tools").mkdir()
+    (scratch / "tools/xorriso").write_text("#!/bin/sh\necho xorriso\n")
+    (scratch / "tools/xorriso").chmod(0o755)
+
+    def state():
+        return {path: (path.stat().st_ino, path.stat().st_mtime_ns)
+                for path in [*out.iterdir(), *scratch.glob("*.lock")]}
+
+    before = state()
+    path = os.environ["PATH"]
+    os.environ["PATH"] = f"{scratch / 'tools'}:{path}"
+    for command in (["locked-images"], ["image-locks", "SPAM_REPO_NAME=test",
+                                        f"SPAM_ROOT_SHA256={repository.fingerprint}"]):
+        error = run([*make, *command], scratch, fails=True)
+        check("xorriso does not say its version" in error, error)
+        check(state() == before, f"a failed {command[0]} left files of a new set")
+    os.environ["PATH"] = path
     for file in ("slopinux.img", "slopinux.iso", "slopinux-live.iso"):
         check(digest(out / file) == digest(BUILD / file),
               f"{file} built from its lock is not the normal one")
