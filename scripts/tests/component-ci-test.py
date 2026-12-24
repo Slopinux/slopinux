@@ -3,7 +3,8 @@
 
 component.yml must use the container image and the package snapshot of ci.yml, so that a
 component is built with the tools that built its SDK; read only, and use no secret. The
-archive that sdk-release.yml publishes must be the one that ci.yml keeps. Both workflows
+archive that sdk-release.yml publishes must be the one that a successful run of ci.yml on main
+kept for the tagged commit; that workflow never runs in a pull request. ci.yml and component.yml
 must try again when the package archive does not answer (#496): their function is run here
 with a pacman that fails. The test then breaks each rule itself and must notice it.
 
@@ -16,6 +17,15 @@ import sys
 import textwrap
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+# What sdk-release.yml must contain, however its lines are broken: which run's archive it takes,
+# and what stops it.
+RELEASE = (
+    'run=$(gh run list --workflow ci.yml --event push --branch main --commit "$commit" '
+    "--status success --limit 1 --json databaseId --jq '.[].databaseId')",
+    '[[ -n "$run" ]] || { echo "no successful CI run on main for $commit" >&2; exit 1; }',
+    'gh run download "$run" --name sdk --dir sdk cd sdk',
+    '[[ "$(ls)" == "$file" ]] || { echo "expected $file, CI made $(ls)" >&2; exit 1; }',
+)
 
 
 def values(text, key):
@@ -54,10 +64,15 @@ def check(ci, component, release):
         problems.append("component.yml may do more than read the repository")
     if "secrets" in code or "github.token" in code:
         problems.append("component.yml uses a secret")
-    kept = re.search(r"name: sdk\n +path: \S+ \S+ \S+/(slopinux-sdk-\*\.tar\.gz)\n", ci)
+    kept = re.search(r"^      - name: Keep the SDK archive\n"
+                     r"        if: github\.event_name == 'push' && matrix\.target == 'check-rest'"
+                     r" && matrix\.user != 'root'\n        uses: .*\n        with:\n"
+                     r" +name: sdk\n +path: \S+ \S+ \S+/(slopinux-sdk-\*\.tar\.gz)\n", ci, re.M)
     if not kept or "--name sdk --dir sdk" not in release or \
             'file="slopinux-$GITHUB_REF_NAME.tar.gz"' not in release:
         problems.append("sdk-release.yml does not publish the archive that ci.yml keeps")
+    script = " ".join(re.sub(r"^ *#.*$|\\\n", "", release, flags=re.M).split())
+    problems += [f"sdk-release.yml lacks: {part}" for part in RELEASE if part not in script]
     return problems
 
 
@@ -79,6 +94,17 @@ def main():
         (0, "install -Syy", "pacman -Syy", "without install()"),
         (1, "install -Suu", "pacman -Suu", "without install()"),
         (1, "&& return\n", "|| return\n", "install() with"),
+        (0, "github.event_name == 'push' && matrix.target", "matrix.target", "does not publish"),
+        (0, "== 'check-rest' && matrix.user != 'root'", "== 'check-rest'", "does not publish"),
+        (2, "--workflow ci.yml ", "", "sdk-release.yml lacks"),
+        (2, "--event push ", "", "sdk-release.yml lacks"),
+        (2, "--branch main ", "", "sdk-release.yml lacks"),
+        (2, '--commit "$commit" ', "", "sdk-release.yml lacks"),
+        (2, "--status success ", "", "sdk-release.yml lacks"),
+        (2, '[[ -n "$run" ]]', "true", "sdk-release.yml lacks"),
+        (2, "exit 1; }\n          gh run", "}\n          gh run", "sdk-release.yml lacks"),
+        (2, '[[ "$(ls)" == "$file" ]]', "true", "sdk-release.yml lacks"),
+        (2, 'expected $file, CI made $(ls)" >&2; exit 1; }', '" >&2; }', "sdk-release.yml lacks"),
     )
     for number, old, new, message in breaks:
         changed = list(texts)
