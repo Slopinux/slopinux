@@ -326,18 +326,20 @@ the file of the component it tests.
   that serves the archive of `make sdk-archive`, `make check` must pass with all of
   slopfetch's tests and the ordinary build's program, and `make release` must make and try a
   release. The recipe's commands, run on this host with `slopsh` and `slopcc`, must give a
-  program that passes the same tests. What must fail: each path left out of the list, a
-  changed archive, and a wrong SDK, version, commit or output directory. As root it runs make
+  program that passes the same tests, also with a source file more. What must fail: each path
+  left out of the list, a shallow clone, a broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it runs make
   as user 65534, because `spam package` refuses root. About 5 s. CI checks out one commit, so
   there only the made-up history has more than one.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
   `build/test/sdk-boot/` (D-240). `make run-tests` in the repository of `split-test` must run
   `tests/slopfetch/boot.sl` in the SDK's test image, and `slophello` must boot as PID 1 from
-  its own directory and the unpacked archive.
-  Five more boots must fail, each with the line on the console that shows why: a script
+  its own directory and the unpacked archive. With this build's `slopinit` as the component's
+  program a boot test must pass.
+  Six more boots must fail, each with the line on the console that shows why: a script
   that prints the success line in four ways and exits 1, a script killed by a signal, a
-  script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints
-  the expected text only as part of a longer line. A script file that does not exist must
+  script that hangs (30 s deadline), a test image without a script, a PID 1 that prints
+  the expected text only as part of a longer line, and `slophello` in the place of
+  `slopinit`. A script file that does not exist must
   stop make before a boot. Up to three guests run at a time.
 - `make component-ci-test` (part of `check`) — the reusable workflow for components names the
   container image and package snapshot of `ci.yml`, can only read and uses no secret, and
