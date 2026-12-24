@@ -60,7 +60,7 @@ endef
 
 # `make boot-test-NAME` runs a script as root in a booted Slopinux: slopsh runs it as a
 # service of slopinit, and it passes only if it ends with status 0. The programs are audited
-# and put into /bin, where they replace the image's own of the same name.
+# and put into /bin, slopinit as /init, where they replace the image's own of the same name.
 # $(1): NAME, $(2): the script, $(3): the names of the programs in build/bin.
 define BOOT_TEST
 .PHONY: boot-test-$(1)
@@ -69,6 +69,7 @@ boot-test-$(1): $(2) $(3:%=$(BUILD)/.audit-%)
 	@mkdir -p $(BUILD)/boot/$(1)/bin
 	@cp $(2) $(BUILD)/boot/$(1)/test
 	@cp $(3:%=$(BIN)/%) $(BUILD)/boot/$(1)/bin
+	$(if $(filter slopinit,$(3)),@mv $(BUILD)/boot/$(1)/bin/slopinit $(BUILD)/boot/$(1)/init)
 	@chmod -R 755 $(BUILD)/boot/$(1)
 	@$(PYTHON) $(SDK)/mkcpio.py $(BUILD)/boot/$(1) $(BUILD)/boot/$(1).cpio
 $(call BOOT,$(1),[result] boot-test: PASS,$(SDK)/image/base.cpio $(BUILD)/boot/$(1).cpio)
