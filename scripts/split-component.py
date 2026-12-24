@@ -24,7 +24,7 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
   stays    what has the component's name in its path, but does not go along
 
 The paths stay the same there. Every file with the component's name in its path must be in one
-of the lists. split-test.py uses the other keys.
+of the lists, and no listed path may be, or be below, one of another list. split-test.py uses the other keys.
 
 The same arguments and commits give the same two commit IDs. A later --commit usually only adds
 commits to main. But if a merge since then brought a change that was here already, main can have
@@ -88,12 +88,17 @@ def settings(source, commit, component):
 
 
 def paths_of(source, commit, component, lists):
-    """What the new repository gets. Refuse a listed path that has no file, and a file named
-    after the component that no list has."""
+    """What the new repository gets. Refuse a listed path that has no file or that another list
+    has too, and a file named after the component that no list has."""
     paths = sorted(lists["moves"] + lists["copies"])
     for path in [*paths, *lists["stays"]]:
         if not files(source, commit, path):
             refuse(f"{path} is in split.toml, but not in the commit")
+    listed = [(name, path) for name in ("moves", "copies", "stays") for path in lists[name]]
+    for name, path in listed:
+        if any(name != other and (path == top or path.startswith(f"{top}/"))
+               for other, top in listed):
+            refuse(f"{path} is in more than one list of split.toml, or below a path of another")
     known = files(source, commit, *paths, *lists["stays"]).keys()
     for path in sorted(files(source, commit).keys() - known):
         if component in path:
