@@ -13,7 +13,7 @@ RELEASE_SOURCES := LICENSE sloplibc/vars.mk sloplibc/library.mk sloplibc/objects
 RELEASE_PACKAGE := lib/start.o=build/lib/start.o lib/libsloplibc.a=build/lib/libsloplibc.a \
                    $(foreach header,$(shell find sloplibc/include -name '*.h' | LC_ALL=C sort),\
                        $(header:sloplibc/%=%)=$(header))
-UBSAN_PROGRAMS  := libc-test-ubsan malloc-debug-ubsan
+UBSAN_PROGRAMS  := libc-test-ubsan malloc-debug-ubsan malloc-test-ubsan
 
 # `make` builds the whole library, not only what the audited programs link.
 ALL_TARGETS += $(RELEASE_LIBRARY:%=$(LIBDIR)/%)

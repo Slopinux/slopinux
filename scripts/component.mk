@@ -7,7 +7,7 @@
 #   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
-#   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any
+#   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
 #
 # or, for a library, instead of RELEASE_PROGRAMS (D-254):
 #
@@ -29,7 +29,8 @@
 # and the library's variables and rule are read before the component's rules. With a sloplibc.lock
 # the component links that sloplibc and nothing of the SDK's (D-260).
 
-.PHONY: all check run-tests release analyze clippy repro-check ubsan-check
+.PHONY: all check run-tests release analyze clippy repro-check ubsan-check \
+    sdk-parts-check
 
 ALL_TARGETS    :=
 CHECK_TARGETS  :=
@@ -43,14 +44,27 @@ ifeq ($(filter sloplibc,$(COMPONENT) $(LIBRARIES)),)
 $(error sloplibc/ is here without sloplibc.lock: delete it and build/)
 endif
 endif
+# An object depends only on the headers that it was compiled with. So build/ may not have been made
+# with the other one of the SDK's sloplibc and sloplibc/.
+SLOPLIBC_ORIGIN := $(if $(filter sloplibc,$(COMPONENT) $(LIBRARIES)),sloplibc,$(SDK))/
+SLOPLIBC_BUILT  := $(shell mkdir -p $(BUILD); cd $(BUILD); \
+                       [ -e .sloplibc ] || echo $(SLOPLIBC_ORIGIN) >.sloplibc; cat .sloplibc)
+ifneq ($(SLOPLIBC_BUILT),$(SLOPLIBC_ORIGIN))
+$(error $(BUILD)/ was built with the sloplibc of $(SLOPLIBC_BUILT), not of $(SLOPLIBC_ORIGIN): \
+    delete everything in it but an archive that a lock needs)
+endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk)
+# Every file the build rules are read from, as the top Makefile there has it.
+BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COMPONENT)/rules.mk \
+               $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 include settings.mk
 include $(COMPONENT)/rules.mk
 
 all: $(ALL_TARGETS)
 
-check: all $(CHECK_TARGETS) analyze repro-check $(if $(UBSAN_PROGRAMS),ubsan-check)
+# ubsan-check comes last, when build/bin has every program.
+check: all $(CHECK_TARGETS) analyze sdk-parts-check repro-check .WAIT ubsan-check
 
 run-tests: $(QEMU_SUITES)
 
@@ -73,8 +87,27 @@ repro-check: $(REPRO_FILES:%=$(BUILD)/%)
 	@echo "repro-check: PASS ($(notdir $(REPRO_FILES)))"
 
 ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
-	@$(SDK)/ubsan-check.sh $(BUILD)/test/ubsan-check $(UBSAN_PROGRAMS:%=$(BIN)/%)
+	@for file in $(BIN)/*-ubsan; do \
+	    case " $(UBSAN_PROGRAMS) " in *" $${file##*/} "*) continue ;; esac; \
+	    [ ! -e "$$file" ] || \
+	        { echo "ubsan-check: $${file##*/} is not in UBSAN_PROGRAMS" >&2; exit 1; }; \
+	done
+	$(if $(UBSAN_PROGRAMS),@$(SDK)/ubsan-check.sh $(BUILD)/test/ubsan-check \
+	    $(UBSAN_PROGRAMS:%=$(BIN)/%))
 	@echo "ubsan-check: PASS ($(UBSAN_PROGRAMS))"
+
+# No released program may use the SDK's test/ or source/ (D-248). Its linker map names the first,
+# and the second is in the dependency files, which are beside its objects or come from rustc.
+sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+	@for program in $(RELEASE_PROGRAMS); do \
+	    map=$(BIN)/$$program.map; \
+	    if cat $$map $$(sed -n 's/^LOAD \(.*\)\.o$$/\1.d/p' $$map) \
+	            $(RUST_DEPS)/$$program.d 2>/dev/null | \
+	            sed 's|$(CURDIR)/||g' | grep 'sdk/\(test\|source\)/' >&2; then \
+	        echo "sdk-parts-check: $$program uses a part of the SDK that is not for it" >&2; \
+	        exit 1; \
+	    fi; \
+	done
 
 # RELEASE_VERSION may ask the program, so it is expanded only when that is built.
 VERSION ?= $(RELEASE_VERSION)
@@ -85,7 +118,7 @@ define CHECK_VERSION
 endef
 
 ifdef RELEASE_LIBRARY
-# The archive alone, with the SDK, must give the same library.
+# The archive alone, with the SDK and the libraries of the lock files, must give the same library.
 TRIAL := $(BUILD)/test/release
 release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	$(CHECK_VERSION)
@@ -93,10 +126,10 @@ release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	    --sources $(sort $(RELEASE_SOURCES)) $(RELEASE_PLACES)
 	@rm -rf $(TRIAL)
 	@mkdir -p $(TRIAL)
-	@cp -R $(SDK) $(TRIAL)/sdk
+	@cp -R $(SDK) $(LIBRARIES) $(TRIAL)/
 	@tar -xzmf build/release/$(COMPONENT)-$(VERSION).tar.gz -C $(TRIAL)
-	@printf 'include %s\n' sdk/sdk.mk $(COMPONENT)/vars.mk $(COMPONENT)/library.mk \
-	    >$(TRIAL)/Makefile
+	@printf 'include %s\n' sdk/sdk.mk $(foreach part,vars library,\
+	    $(patsubst %,%/$(part).mk,$(LIBRARIES) $(COMPONENT))) >$(TRIAL)/Makefile
 	@$(MAKE) --no-print-directory -C $(TRIAL) BUILD=$(TRIAL)/build \
 	    $(RELEASE_LIBRARY:%=$(TRIAL)/build/lib/%)
 	@for file in $(RELEASE_LIBRARY); do \
@@ -121,7 +154,7 @@ else
 ifdef RELEASE_PROGRAMS
 RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
-release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py prepare recipe $(VERSION) build/release $(RELEASE_FILES)
