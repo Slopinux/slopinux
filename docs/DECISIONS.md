@@ -409,8 +409,9 @@ one and mark the old one `Superseded by D-NNN`.
      in it lists what belongs to the component. It refuses a path without files, and a file
      with the component's name in its path that no entry covers.
   2. The result has two branches. `main` is the history: the commits that `git log -- PATHS`
-     lists, with their author, dates and message. Of the same change on two merged branches
-     that is only one. `build/slopinux-sdk` adds one commit that
+     lists, with their author, dates and message. Git leaves out commits of a merged branch if the
+     merge has the other side's version of these paths. So of the same change on two branches one
+     is there, and a change that a merge dropped is not. `build/slopinux-sdk` adds one commit that
      makes the repository build on its own, so that the owner can review it as a pull request.
   3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
      unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)

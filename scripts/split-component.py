@@ -9,8 +9,9 @@ OUT is a new directory. It becomes a Git repository with two branches:
 
   main                 the commits up to --commit (default HEAD) that `git log -- PATHS` lists
                        for the component's paths, with only those paths, and with their own
-                       author, dates and message. Those are the commits that changed one of
-                       them, but of the same change on two merged branches only one
+                       author, dates and message. Git leaves out commits of a merged branch if
+                       the merge has the other side's version of these paths: of the same change
+                       on two branches one is listed, and a change that a merge dropped is not
   build/slopinux-sdk   one commit on top. The files in COMPONENT/repository/ move to the top,
                        those that every component's repository has come from
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
