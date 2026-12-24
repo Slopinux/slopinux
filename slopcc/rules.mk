@@ -420,7 +420,8 @@ slopcc-selfhost: $(SLOPCC3)-O0/.built $(SLOPCC3)-O1/.built $(ELF_AUDIT)
 # together, below SLOPCC_PACKAGES, the trees a key holder signs with `spam package` (the
 # starting package slopcc-bootstrap, slopcc and slophello) and the recipes of the last two.
 # It signs nothing and reads no key. The tools are stage 2's, without optimisation, and
-# slophello is built with them as its recipe does it; all are audited here.
+# slophello is built with them as its recipe does it; all are audited here, slophello before it
+# gets its name, so that the next make does not take one that failed.
 SLOPCC_PACKAGES := $(BUILD)/slopcc-packages
 SLOPCC_PACKAGES_OBJS = $(patsubst $(OBJ)/%,%,$(1))
 # SLOPCC_VERSION names another version than the script's, for the trial of a release.
@@ -433,9 +434,10 @@ $(SLOPCC_SLOPHELLO): $(SLOPCC2)-O0/.built slophello/slophello.c $(ELF_AUDIT)
 	@$(BUILD_STEP) $(LOGS)/compile-slopcc-slophello.log $(SLOPCC2)-O0/bin/slopcc -c \
 	    -Isloplibc/include -o $@.o slophello/slophello.c
 	@$(BUILD_STEP) $(LOGS)/link-slopcc-slophello.log $(SLOPCC2)-O0/bin/slopld -static \
-	    -Map=$@.map -o $@ $@.o $(SLOPCC2)-O0/obj/sloplibc/arch/x86_64/start.o \
+	    -Map=$@.map -o $@.new $@.o $(SLOPCC2)-O0/obj/sloplibc/arch/x86_64/start.o \
 	    $(SLOPCC2)-O0/lib/libsloplibc.a
-	@$(BUILD_STEP) $(LOGS)/audit-slopcc-slophello.log $(PYTHON) $(ELF_AUDIT) --map $@.map $@
+	@$(BUILD_STEP) $(LOGS)/audit-slopcc-slophello.log $(PYTHON) $(ELF_AUDIT) --map $@.map $@.new
+	@mv $@.new $@
 
 $(SLOPCC_PACKAGES)/SHA256SUMS: $(SLOPCC2)-O0/.built $(SLOPCC_SLOPHELLO) LICENSE \
         slophello/slophello.c $(ELF_AUDIT) scripts/make-slopcc-packages.py \
