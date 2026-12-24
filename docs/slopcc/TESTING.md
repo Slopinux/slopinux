@@ -357,8 +357,9 @@ have the rest.
   outputs that are inputs: exact status, messages, and the files there afterwards, so a
   leftover file fails. Then the C library in a package of its own (D-261): found in the
   profile and beside the package with the same result, in that order; not used when `cc`'s own
-  package has a library or a part of one, or when others can write to the directory; and a note when
-  there is none. Then the build tree's own `cc`.
+  package has a library or a part of one, or when others can write to the directory, its `lib/` or
+  its `include/`; and a note when there is none, or that names the directory not used and why.
+  Then the build tree's own `cc`.
 - `make slopld-test`, `make slopld-diff`, `make sloparc-test`, `make slopld-fuzz` (all
   part of `make check`; Stage 8 #14h, D-141, docs/slopcc/README.md §12) — the static
   linker `slopld` and the archiver `sloparc`. `slopld-test` runs the hand-written cases
