@@ -280,7 +280,8 @@ def check_headers(ctx):
         match = re.match(r"^\s{2}([A-Z_]+)\s+(0x\w+)\s+0x\w+\s+0x\w+\s+(0x\w+)", line)
         if match:
             phdr_types.add(match.group(1))
-            if int(match.group(2), 16) + int(match.group(3), 16) > size:
+            offset, length = int(match.group(2), 16), int(match.group(3), 16)
+            if length and offset + length > size:
                 findings.append(("E_TRUNCATED", f"a {match.group(1)} segment ends after "
                                  f"the {size} bytes of the file"))
     table = [int(number) for number in re.findall(
