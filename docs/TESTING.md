@@ -301,7 +301,8 @@ the file of the component it tests.
   normal one (D-250). A newer package must change nothing until the lock is written again,
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
-  loader, module, tool version or `mke2fs.conf`, a package that brings an additional one, and
+  loader, module, tool version or `mke2fs.conf`, a changed file of `config/slop` (in a copy of the
+  checkout, before and during the build), a package that brings an additional one, and
   a lock changed by hand must each stop the build, with a message that names this input and
   no other, and leave the previous image alone. The disk, the installer and Live are only
   refused here, with stand-ins for the kernel, loader, modules and media tools;
@@ -310,8 +311,8 @@ the file of the component it tests.
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
-  program of the host in place of `slopsh` must stop the build and leave the previous image
-  and report alone. `locked-image-test` and `run-test-locked-media` compare the reports of
+  program of the host in place of `slopsh`, or a file that is no ELF file in the place of any
+  program, must stop the build and leave the previous image and report alone. `locked-image-test` and `run-test-locked-media` compare the reports of
   the other images and check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
