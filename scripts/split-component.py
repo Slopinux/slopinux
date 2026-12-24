@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Write the repository a component will have, from what is committed in this one (D-246).
+
+usage, in this repository:
+  split-component.py COMPONENT OUT --sdk-url URL --sdk-sha256 SUM --workflow COMMIT
+                     [--commit COMMIT] [--allow-shallow]
+
+OUT is a new directory. It becomes a Git repository with two branches:
+
+  main                 the commits up to --commit (default HEAD) that `git log -- PATHS` lists
+                       for the component's PATHS, with only those paths, and with their own
+                       author, dates and message. Git leaves out commits of a merged branch if
+                       the merge has the other side's version of these paths: of the same change
+                       on two branches one is listed, and a change that a merge dropped is not
+  build/slopinux-sdk   one commit on top. The files in COMPONENT/repository/ move to the top,
+                       sdk.lock pins the SDK by --sdk-url and --sdk-sha256, the CI calls
+                       component.yml at --workflow, and links to documents that stay here
+                       become web addresses
+
+The same arguments and commits give the same two commit IDs. A later --commit usually only adds
+commits to main. But if a merge since then brought a change that was here already, main can have
+the other one of the two commits and no longer contain the earlier main. So before a push to a
+repository that has a main, this must succeed, and it must never be forced:
+
+  git -C OUT fetch URL main && git -C OUT merge-base --is-ancestor FETCH_HEAD main
+
+The script reads no file that is not committed, uses no network, changes nothing here and
+pushes nothing. It refuses a shallow clone, which would give a history that is cut off;
+--allow-shallow is for tests in CI, which has no other.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+# What belongs to each component, and so to its repository. The paths stay the same there.
+PATHS = {
+    "slopfetch": ("LICENSE", "docs/slopfetch", "scripts/tests/slopfetch-test.py", "slopfetch",
+                  "tests/slopfetch"),
+}
+BRANCH = "build/slopinux-sdk"
+WORKFLOW = ".github/workflows/component.yml"
+WEB = "https://github.com/Slopinux/slopinux/blob/main/"
+SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
+LINK = re.compile(r"(\]\()([^)#\s]+)")
+# Neither the user's settings nor a calling Git may change the result.
+ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+       "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+       # Git reads these two of the user without any setting.
+       "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.excludesFile",
+       "GIT_CONFIG_VALUE_0": os.devnull, "GIT_CONFIG_KEY_1": "core.attributesFile",
+       "GIT_CONFIG_VALUE_1": os.devnull}
+
+
+def refuse(message):
+    raise SystemExit(f"split-component.py: {message}")
+
+
+def git(directory, *args, env=None):
+    result = subprocess.run(["git", "-C", directory, *args], env={**ENV, **(env or {})},
+                            text=True, capture_output=True)
+    if result.returncode != 0:
+        refuse(f"git {args[0]} failed: {result.stderr}")
+    return result.stdout
+
+
+def files(repository, commit, *paths):
+    """{path: mode and content's ID} of the committed files, all of them or below paths."""
+    entries = git(repository, "ls-tree", "-r", "-z", commit, "--", *paths).split("\0")[:-1]
+    return {path: entry for entry, path in (line.split("\t") for line in entries)}
+
+
+def check_paths(source, commit, component):
+    """Refuse a path that has no file, and a file named after the component that PATHS lacks."""
+    paths = PATHS[component]
+    for path in paths:
+        if not files(source, commit, path):
+            refuse(f"{path} is in PATHS, but not in the commit")
+    for path in sorted(files(source, commit).keys() - files(source, commit, *paths).keys()):
+        if component in path:
+            refuse(f"{path} has the component's name, but PATHS leaves it out")
+
+
+def history(source, commit, paths, out):
+    """Make out a repository whose branch main is the history of paths up to commit."""
+    git(source, "init", "--quiet", "--initial-branch=main", out)
+    # The export names its commits after a branch, which commit need not have, and nothing may
+    # change in source: so it reads a copy that borrows the objects.
+    copy = out / ".git/source"
+    git(source, "clone", "--quiet", "--bare", "--shared", ".", copy)
+    git(copy, "update-ref", "refs/heads/main", commit)
+    # The first -- ends the options, the second the commits.
+    export = subprocess.Popen(
+        ["git", "-C", copy, "fast-export", "--reencode=no", "--use-done-feature",
+         "refs/heads/main", "--", "--", *paths], env=ENV, stdout=subprocess.PIPE)
+    imported = subprocess.run(["git", "-C", out, "fast-import", "--quiet", "--done"], env=ENV,
+                              stdin=export.stdout)
+    export.stdout.close()
+    if export.wait() != 0 or imported.returncode != 0:
+        refuse("the history could not be copied")
+    shutil.rmtree(copy)
+    if files(out, "main") != files(source, commit, *paths):
+        refuse("the copied history does not end with the files of the commit")
+
+
+def edit(path, change):
+    text = path.read_text(encoding="utf-8")
+    if change(text) != text:
+        path.write_text(change(text), encoding="utf-8")
+
+
+def own_files(source, commit, component, out, lock, workflow):
+    """Turn the files of main into those of a repository of its own, and commit them."""
+    git(out, "checkout", "--quiet", "-b", BRANCH, "main")
+    inside = out / component / "repository"
+    for path in sorted(inside.iterdir()):
+        if (out / path.name).exists():
+            refuse(f"{path.relative_to(out)} would replace a file")
+        path.rename(out / path.name)
+    inside.rmdir()
+    (out / "sdk.lock").write_text(lock)
+    ci = out / ".github/workflows/ci.yml"
+    if ci.read_text().count(f"{WORKFLOW}@COMMIT\n") != 1:
+        refuse(f"the component's ci.yml does not call {WORKFLOW}@COMMIT")
+    edit(ci, lambda text: text.replace(f"{WORKFLOW}@COMMIT", f"{WORKFLOW}@{workflow}"))
+
+    moved = {path.relative_to(out).as_posix() for path in out.rglob("*")}
+    here = files(source, commit).keys()
+    here |= {str(directory) for path in here for directory in Path(path).parents}
+    for document in sorted(out.rglob("*.md")):
+        def link(match):
+            name = os.path.normpath(document.parent.relative_to(out) / match[2])
+            if "://" in match[2] or name in moved:
+                return match[0]
+            if name not in here:
+                refuse(f"{document.relative_to(out)}: the link {match[2]} leads nowhere")
+            return f"{match[1]}{WEB}{name}"
+        edit(document, lambda text: LINK.sub(link, text))
+
+    # The author, date and model credit are those of the last change to these files here.
+    name, mail, date, credit = git(
+        out, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%(trailers:key=Co-Authored-By)",
+        "main", "--", f"{component}/repository").split("\0")
+    git(out, "add", "--all")
+    git(out, "commit", "--quiet", "--message",
+        f"{component}: build in a repository of its own\n\n"
+        f"The history before this commit is that of the component's files in Slopinux/slopinux\n"
+        f"up to {commit}.\n"
+        f"scripts/split-component.py wrote it and this commit, which moves the files of\n"
+        f"{component}/repository/ to the top, pins the SDK and the shared CI, and turns links to\n"
+        f"documents that stayed there into web addresses.\n\n{credit}".rstrip(),
+        env={f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
+             for what, value in (("NAME", name), ("EMAIL", mail), ("DATE", date))})
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Write the repository a component will have.",
+                                     allow_abbrev=False)
+    parser.add_argument("component", choices=sorted(PATHS))
+    parser.add_argument("out", type=Path, help="a new directory")
+    parser.add_argument("--sdk-url", required=True, help="of the published SDK archive")
+    parser.add_argument("--sdk-sha256", required=True, help="of the same file")
+    parser.add_argument("--workflow", required=True, metavar="COMMIT",
+                        help=f"full ID of a commit on main of Slopinux/slopinux with {WORKFLOW}")
+    parser.add_argument("--commit", default="HEAD", help="the last commit to take (HEAD)")
+    parser.add_argument("--allow-shallow", action="store_true",
+                        help="take a history that is cut off, only for tests")
+    args = parser.parse_args()
+
+    source = Path(git(".", "rev-parse", "--show-toplevel").removesuffix("\n"))
+    commit = git(source, "rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
+    if git(source, "rev-parse", "--is-shallow-repository") != "false\n" and not args.allow_shallow:
+        refuse("this clone is shallow and has not the whole history: run git fetch --unshallow")
+    out = Path(os.path.abspath(args.out))
+    if os.path.lexists(out):
+        refuse(f"{out} exists already")
+    check_paths(source, commit, args.component)
+    url = SDK_URL.fullmatch(args.sdk_url)
+    version = git(source, "show", f"{commit}:scripts/sdk-version").strip()
+    if not url or url[1] != version:
+        refuse(f"--sdk-url is not the https address of slopinux-sdk-{version}.tar.gz, "
+               "the SDK of the commit")
+    if not re.fullmatch(r"[0-9a-f]{64}", args.sdk_sha256):
+        refuse("--sdk-sha256 is not a SHA-256")
+    if not re.fullmatch(r"[0-9a-f]{40}", args.workflow) \
+            or WORKFLOW not in files(source, args.workflow, WORKFLOW):
+        refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")
+
+    history(source, commit, PATHS[args.component], out)
+    own_files(source, commit, args.component, out, f"{args.sdk_sha256} {args.sdk_url}\n",
+              args.workflow)
+    count = git(out, "rev-list", "--count", "main").strip()
+    print(f"split-component.py: {out} has the history of {args.component} ({count} commits) as\n"
+          f"main {git(out, 'rev-parse', 'main').strip()}\n"
+          f"and one commit on top as\n"
+          f"{BRANCH} {git(out, 'rev-parse', BRANCH).strip()}\n"
+          "Nothing was pushed.")
+
+
+if __name__ == "__main__":
+    main()

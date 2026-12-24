@@ -117,7 +117,7 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
     kernel-module-test rust-version-test run-network-test attribution-test stage6-journal-test \
     check-slopcc-opt check-rest check-parts-test docs-only-test stage6-packages-test \
     run-test-stage6-packages packages base-commands-test sdk sdk-archive \
-    sdk-test run-test-sdk component-ci-test release-test
+    sdk-test run-test-sdk component-ci-test release-test split-test
 
 ALL_TARGETS += $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-test all \
@@ -127,7 +127,7 @@ CHECK_TARGETS += stage6-journal-test check-env rust-version-test kernel-module-t
     component-selectors-test hostcaps-test initramfs-test run-qemu-test run-network-test \
     console-image-test repro-check elf-audit-test decisions-check decisions-check-test \
     attribution-test check-parts-test docs-only-test stage6-packages-test base-commands-test \
-    sdk-test component-ci-test release-test
+    sdk-test component-ci-test release-test split-test
 QEMU_SUITES += run-test-stage6-disk run-test-stage6-system run-test-stage6-packages \
     run-test-stage6-crash \
     run-test-userdb-recovery run-test-stage6-system-ubsan run-test-sdk
@@ -445,6 +445,13 @@ run-test-sdk: sdk-archive
 # (D-241).
 release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
 	@BUILD="$(BUILD)" $(PYTHON) -B scripts/tests/release-test.py
+
+# slopfetch's future repository, written by scripts/split-component.py, built, tested and
+# released there (D-246). slopsh and slopcc build the release's recipe.
+split-test: sdk-archive $(SLOPFETCH_AUDIT) $(SLOPSH_AUDIT) $(BUILD)/.audit-slopcc \
+            $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld
+	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
+	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py
 
 # ---------------------------------------------------------------------------
 # Interactive boot
