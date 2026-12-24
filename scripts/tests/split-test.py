@@ -604,6 +604,19 @@ def test_sloplibc_alone(work):
     shutil.rmtree(out / "sdk")
     (work / "sdk").rename(out / "sdk")
 
+    # What an editor or a merge leaves behind is not released.
+    release, = (out / "build/release").glob("sloplibc-*.tar.gz")
+    old, strays = digest(release), [out / "sloplibc" / name for name in (
+        "src/notes.orig", "include/stdio.h.orig", "rust/lib.rs.rej")]
+    for path in strays:
+        path.write_text("not a source file\n")
+    for name in ("release", "previous"):
+        shutil.rmtree(out / "build" / name, ignore_errors=True)
+    status, output = make(out, "-j2", "release")
+    check(status == 0 and digest(release) == old, f"a stray file is in the release: {output}")
+    for path in strays:
+        path.unlink()
+
     status, output = make(out, "analyze", "CC=true")  # only which files, not the analysis
     for path in (*(out / "sloplibc").rglob("*.c"), *(out / "tests/sloplibc").rglob("*.c")):
         check(status == 0 and f"analyze: PASS {path.relative_to(out)}\n" in output,
