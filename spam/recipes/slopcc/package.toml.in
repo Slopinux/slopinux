@@ -2,7 +2,7 @@
 # makes the source archive and fills in its SHA-256 below.
 [package]
 name = "slopcc"
-version = "0.1.1"
+version = "@VERSION@"
 description = "Slopinux's C17 compiler, assembler, linker and archiver, with the C library to build against"
 license = "MIT"
 maintainer = "The Slopinux contributors"
@@ -14,7 +14,7 @@ build = ["slopcc-bootstrap"]
 optional = []
 
 [source]
-file = "slopcc-0.1.1.tar.gz"
+file = "slopcc-@VERSION@.tar.gz"
 sha256 = "@SHA256@"
 
 [build]

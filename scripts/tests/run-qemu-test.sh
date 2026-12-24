@@ -17,6 +17,8 @@
 #   The fake QEMU also answers the KVM start probe ("-machine none -accel kvm"): a
 #   usable device whose probe fails gives TCG with QEMU's message, and a forced
 #   QEMU_ACCEL=kvm is refused; TCG choices run no probe.
+# - D-240: the runner works from a directory of another name with only qemu-accel.sh and
+#   kernel-version.py beside it, as in a component's sdk/.
 # The runner's own reports go to a scratch BUILD so they do not mix with real QEMU runs.
 set -u
 # The caller's accelerator settings must not change the cases below.
@@ -459,6 +461,31 @@ for bad in 0 x -1 1.5; do
         fail "smp bad '$bad': refusal does not name QEMU_SMP"
     fi
 done
+
+# In a component's repository the runner is in sdk/ and there is no scripts/ (D-240). A
+# relative BUILD is then below that repository.
+cases=$((cases + 1))
+component=$TMP/component
+mkdir -p "$component/sdk" || exit 1
+cp scripts/run-qemu.sh scripts/qemu-accel.sh scripts/kernel-version.py "$component/sdk/"
+(cd / && env PATH="$fake_bin:$PATH" FAKE_QEMU_LOG="$fake_pass" QEMU_KVM_DEVICE=/dev/null \
+    BUILD=build KERNEL="$TMP/good.bzimage" INITRAMFS="$initramfs" \
+    TIMEOUT=5 PYTHON="$PYTHON" BANNER="slopinit-selftest: PASS" \
+    BANNER_PREFIX="[selftest] " BANNER_WHOLE=1 \
+    "$component/sdk/run-qemu.sh" test) >"$TMP/component.out" 2>&1
+status=$?
+echo "in a component's sdk/: exit $status" >>"$log"
+sed 's/^/    /' "$TMP/component.out" >>"$log"
+[ "$status" -eq 0 ] || fail "in a component's sdk/: exit $status, expected 0"
+r=$(ls "$component"/build/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
+if [ -z "$r" ]; then
+    fail "in a component's sdk/: no report in its build/"
+else
+    grep -q '^accelerator: kvm (' "$r" ||
+        fail "in a component's sdk/: qemu-accel.sh did not choose the accelerator"
+    grep -qx 'kernel version: 6.1.0-test #1' "$r" ||
+        fail "in a component's sdk/: kernel-version.py did not read the version"
+fi
 
 # The default kernel is host-specific (D-010). make check must not need it: a missing,
 # unreadable or non-bzImage kernel is skipped; a malformed bzImage fails.

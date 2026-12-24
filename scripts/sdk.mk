@@ -1,13 +1,15 @@
-# The build rules of the SDK (D-238): what a component needs from the Slopinux repository
-# to build without a copy of it. `make sdk` there writes the SDK; it must be the directory
-# sdk/ of the component's repository, whose Makefile then is, for slopfetch:
+# The build rules of the SDK (D-238, D-240): what a component needs from the Slopinux
+# repository to build and boot-test its programs without a copy of it. `make sdk-archive`
+# there writes the SDK; it must be the directory sdk/ of the component's repository, whose
+# Makefile then is, for slopfetch:
 #
 #   include sdk/sdk.mk
 #   include slopfetch/vars.mk
 #   include slopfetch/rules.mk
+#   $(eval $(call BOOT_TEST,slopfetch,tests/slopfetch/boot.sl,slopfetch))
 #
 # with the sources in slopfetch/. `make build/.audit-slopfetch` builds build/bin/slopfetch
-# and audits it.
+# and audits it; `make boot-test-slopfetch` runs the script in QEMU.
 
 CURDIR := $(abspath .)
 SDK    := sdk
@@ -44,3 +46,44 @@ $(SLOPLIBC_RLIB): $(wildcard $(SDK)/sloplibc/rust/*.rs)
 	    $(RUSTC) $(RUSTFLAGS) --remap-path-prefix=$(CURDIR)/$(SDK)=. \
 	    --crate-type rlib --crate-name sloplibc --out-dir $(dir $@) \
 	    --emit=link,dep-info=$(RUST_DEPS)/sloplibc.d sloplibc/rust/lib.rs
+
+# Boot tests in QEMU (D-240). KERNEL is the host's kernel image (D-010) and TIMEOUT the
+# seconds a boot may take (default 60); run-qemu.sh describes QEMU_MEM and the like.
+# $(1): the test's name, $(2): what the console must show as a whole line, $(3): the archives
+# that make the initramfs. The machine must also power off by itself and not panic.
+define BOOT
+	@cat $(3) >$(BUILD)/boot/$(1).initramfs
+	@BUILD="$(BUILD)" KERNEL="$$(KERNEL)" PYTHON="$(PYTHON)" TIMEOUT="$$(TIMEOUT)" \
+	    INITRAMFS="$(BUILD)/boot/$(1).initramfs" LABEL="boot-test-$(1)" \
+	    BANNER_PREFIX= BANNER="$(2)" BANNER_WHOLE=1 EXPECT=poweroff $(SDK)/run-qemu.sh test
+endef
+
+# `make boot-test-NAME` runs a script as root in a booted Slopinux: slopsh runs it as a
+# service of slopinit, and it passes only if it ends with status 0. The programs are audited
+# and put into /bin, slopinit as /init, where they replace the image's own of the same name.
+# $(1): NAME, $(2): the script, $(3): the names of the programs in build/bin.
+define BOOT_TEST
+.PHONY: boot-test-$(1)
+boot-test-$(1): $(2) $(3:%=$(BUILD)/.audit-%)
+	@rm -rf $(BUILD)/boot/$(1)
+	@mkdir -p $(BUILD)/boot/$(1)/bin
+	@cp $(2) $(BUILD)/boot/$(1)/test
+	@cp $(3:%=$(BIN)/%) $(BUILD)/boot/$(1)/bin
+	$(if $(filter slopinit,$(3)),@mv $(BUILD)/boot/$(1)/bin/slopinit $(BUILD)/boot/$(1)/init)
+	@chmod -R 755 $(BUILD)/boot/$(1)
+	@$(PYTHON) $(SDK)/mkcpio.py $(BUILD)/boot/$(1) $(BUILD)/boot/$(1).cpio
+$(call BOOT,$(1),[result] boot-test: PASS,$(SDK)/image/base.cpio $(BUILD)/boot/$(1).cpio)
+endef
+
+# `make boot-test-PROGRAM` boots an initramfs that holds only the program, as /init (PID 1).
+# $(1): PROGRAM, in build/bin, $(2): the line it must print before it powers off.
+define BOOT_INIT
+.PHONY: boot-test-$(1)
+boot-test-$(1): $(BUILD)/.audit-$(1)
+	@rm -rf $(BUILD)/boot/$(1)
+	@mkdir -p $(BUILD)/boot/$(1)
+	@cp $(BIN)/$(1) $(BUILD)/boot/$(1)/init
+	@chmod -R 755 $(BUILD)/boot/$(1)
+	@$(PYTHON) $(SDK)/mkcpio.py $(BUILD)/boot/$(1) $(BUILD)/boot/$(1).cpio
+$(call BOOT,$(1),$(2),$(BUILD)/boot/$(1).cpio)
+endef

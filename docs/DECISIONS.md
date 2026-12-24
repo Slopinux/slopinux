@@ -258,8 +258,129 @@ one and mark the old one `Superseded by D-NNN`.
 | D-237 | The Stage 6 root image can be built from installed packages | project (this file) |
 | D-238 | A component builds from its own directory and an SDK | project (this file) |
 | D-239 | A separate program checks the password for the graphical login (amends D-216, D-217) | project (this file) |
+| D-240 | SDK releases: a versioned archive with a test image | project (this file) |
+| D-241 | One release generator for every component | project (this file) |
+| D-242 | Shared CI for components in their own repositories | project (this file) |
 
 ---
+
+## D-242 — Shared CI for components in their own repositories
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review. The two new workflows run on GitHub for the first time after they are on `main`.
+- **Problem:** `slophello`'s repository has its own copy of the CI: the container, the
+  package snapshot, the ordinary user, a full build of this repository for the SDK, and a
+  test that the copy still names the same tools. Six more repositories would copy it again.
+- **Choice:**
+  1. `.github/workflows/component.yml` is a reusable workflow. A component's workflow calls
+     it at a full commit SHA of this repository and contains nothing else. It runs `make
+     check`, `make run-tests` and `make release` in the container of `ci.yml`, as an
+     ordinary user.
+  2. It has read access only, takes no secret and publishes nothing. For a tag
+     `vMAJOR.MINOR.PATCH` on `main` it keeps the unsigned release as a tar in the artifact
+     `release`; an owner checks and signs it ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
+  3. A component's repository pins the SDK in `sdk.lock`, one line with the SHA-256 and the
+     URL of the archive. Its Makefile fetches the archive when `sdk/` is missing or older
+     than the lock, and unpacks it only if the SHA-256 is right.
+  4. An owner publishes an SDK with the tag `sdk-N` on a commit of `main`.
+     `sdk-release.yml` builds nothing: it releases the archive that this commit's own CI run
+     on `main` built and tested, and fails if there is no such run or N is not the archive's
+     version.
+  5. `make component-ci-test` compares the image and the snapshot of the two workflows. It
+     fails if `component.yml` gets more permissions or a secret, and if `sdk-release.yml` could
+     publish anything but the archive that a successful run of `ci.yml` on `main` kept for the
+     tagged commit.
+- **Alternatives:** a template that each repository copies drifts apart. Building the SDK in
+  each component's CI takes longer than the component itself, needs Rust, and tests an
+  SDK that nobody else uses. A Git submodule brings the whole repository. Signing in CI needs a
+  key on GitHub, which the owners have ruled out for production.
+- **Limits:** whoever can push a tag here can publish an SDK, but only one that CI built from
+  `main`. GitHub could replace a release's file; every component would then refuse it,
+  because the SHA-256 is in its own repository. An update of `component.yml` or of the SDK
+  reaches a component only when its pin is changed. `component.yml` installs no Rust, so
+  `sloptls` and `spam` need an addition to it when they move.
+
+## D-241 — One release generator for every component
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review.
+- **Problem:** two programs wrote source archives, recipes and package trees: one here for
+  `slopcc`, one in `slophello`'s repository. Each new repository would have added a copy,
+  with its own trial release.
+- **Choice:** `scripts/release.py`, one file that needs only Python 3.11, so that the SDK can
+  hold a copy.
+  1. `prepare` fills in a component's `package.toml.in` and `build.sh.in` and writes the
+     inputs of `spam package` for the package and for the recipe, with `SHA256SUMS`. Both
+     have the same `package.toml`, so the package has the metadata that `spam build` gives
+     it, except `[local-build]` (D-219).
+  2. The version is an argument, `MAJOR.MINOR.PATCH`, and appears in the templates only as
+     `@VERSION@`. The versions of the recipes in `spam/recipes/` are in
+     `make-slopcc-packages.py`, which uses the same functions.
+  3. Sources keep their path in the archive. Only regular files are read, by plain relative
+     names; modes, owners, times and order are fixed.
+  4. `try` makes a complete release with keys of its own in a directory below `build/` that
+     it removes. With `--previous` the client also updates from an earlier version and goes
+     back to it.
+  5. It has no way to sign a real release and reads no key but its own. An owner signs the
+     prepared inputs with `spam package` ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)).
+- **Alternatives:** a generator in each repository drifts apart. A list of sources and
+  programs in a file would be a second format beside `package.toml`; the component's
+  Makefile has these lists already. Building the package with `spam build` needs Slopinux,
+  so it stays a QEMU test.
+- **Limits:** the bytes of the source archive can differ with another Python or zlib, so
+  prepare a release once, in the pinned container. `SHA256SUMS` has no modes; `try` refuses
+  a program in `bin/` that lost its own. The trial repository holds one component, so a
+  package with runtime dependencies cannot be tried. The previous version is prepared
+  again, not downloaded. `prepare` fills in no list of objects, which `slopcc`'s recipe
+  needs when it moves.
+
+## D-240 — SDK releases: a versioned archive with a test image
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 3A); the details are proposed for
+  review.
+- **Problem:** a component in its own repository needs a fixed SDK that it can name and
+  check, a way to boot its program in Slopinux, and `spam` to package it, all without this
+  repository.
+- **Choice:**
+  1. `make sdk-archive` packs `build/sdk/` as `build/slopinux-sdk-N.tar.gz` and prints its
+     SHA-256. The archive depends only on the files: sorted, owner, group and times 0,
+     modes 0755 or 0644, everything in `sdk/`. A component's repository pins the address and
+     the SHA-256 of the archive.
+  2. N is the integer in `scripts/sdk-version`, in the SDK as `VERSION`. It is raised with
+     the first change to the SDK after an archive with the current number was published.
+  3. The SDK has unchanged copies of `run-qemu.sh`, `qemu-accel.sh`, `kernel-version.py`
+     and `mkcpio.py`. The runner finds the others beside itself. The kernel is not in the
+     SDK; `KERNEL` names the host's, with the one default in `toolchain.mk` (D-010).
+  4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
+     with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
+     audited programs and its script `/test`. The kernel unpacks both in order, so a program
+     also replaces the image's own of the same name. One named `slopinit` is put in as `/init`, the
+     others in `/bin`.
+  5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
+     ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
+     passes only if the console has the whole line `[result] boot-test: PASS`. slopinit
+     puts the unit's name before every line of output, so the script cannot print that line,
+     and a script that fails, is killed, is missing or hangs never leads to it.
+  6. `BOOT_INIT` boots an initramfs with only the program as `/init`. It must print a given
+     whole line and power off.
+  7. `bin/spam` is the audited program of the ordinary build. It is static and runs on the
+     build host, so only a component written in Rust needs a Rust toolchain.
+- **Alternatives:** one image for each component, built here, would need a new SDK for
+  every new test. Running the script and printing its status in one unit would let the
+  script print the success line itself. A kernel in the SDK would be a second one to keep
+  up to date, and tests here use the host's.
+- **Limits:**
+  - The script runs as root and could write to `/dev/console` itself. The check is against
+    mistakes, not against a script that wants to deceive.
+  - The test image has no network, disk, login or second user. Suites that need several
+    components stay here.
+  - The bytes also depend on the compilers and on Python's zlib, so another host can get
+    another SHA-256 from the same source. The published archive is the reference.
+  - All times in the archive are 0. Unpack it with `tar -xzm`, or make does not see that a
+    new SDK's headers are newer than old objects.
 
 ## D-239 — A separate program checks the password for the graphical login (amends D-216, D-217)
 
@@ -352,8 +473,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Alternatives:** a Makefile of its own in each component would repeat the lists of
   objects and could differ from the build that is tested here. An option that names more
   directories for the audit would weaken it.
-- **Limits:** `spam` also needs the source of `sloptls`. The SDK has no UBSan libraries and
-  no test tools. Versions, pinning and releases of the SDK are a later part of 3A.
+- **Limits:** `spam` also needs the source of `sloptls`. The SDK has no UBSan libraries.
+  Its test tools, version and archive are D-240.
 
 ## D-237 — The Stage 6 root image can be built from installed packages
 
@@ -497,7 +618,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-217 — One-shot graphical login in the dedicated graphics image
 
-- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image. D-238
+- **Date:** 2026-12-19 · **Status:** implemented for the QEMU development image. D-239
   moves the password check into `/bin/login-verify`.
 - **Scope:** `slopgfx login` starts from the root serial development shell.
   The normal demo desktop still runs as 65534. Reuse the Stage 6 login
@@ -532,7 +653,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-216 — Share local login verification across front ends
 
 - **Date:** 2026-12-19 · **Status:** implemented for console login;
-  graphical login uses it through `/bin/login-verify` (D-238).
+  graphical login uses it through `/bin/login-verify` (D-239).
 - **Problem:** a second local login front end must apply the same trusted
   database, lock, expiry, failure logging and password lifetime rules.
 - **Choice:** extract the console verifier into `slopuser/login-policy.c`.

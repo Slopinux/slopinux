@@ -33,13 +33,13 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   default-build twin (`NO_TWIN` in `run-test-images-test.py`).
 - `make slopcc-packages-test` (part of `make check`; issue #402,
   `tests/slopcc/slopcc_packages_test.py`) — builds a synthetic prepared tree with
-  `scripts/make-slopcc-packages.py`, requires `--verify` to accept it, plants 12 defects
+  `scripts/make-slopcc-packages.py`, requires `--verify` to accept it, plants 14 defects
   (missing and changed payloads/headers/recipes, an unexpected path, wrong
   executable/data/directory modes, missing or tampered `SHA256SUMS` entries and a
   missing `SHA256SUMS`), requires verification to fail naming the path and to pass after
   restoration, and runs `make slopcc-packages` on synthetic trees with the stamp rule
-  suppressed for missing and changed payloads, an unexpected path and a wrong mode. 34
-  checks.
+  suppressed for missing and changed payloads, an unexpected path, a wrong mode, and a
+  tree that is a symbolic link or not readable by others. 42 checks.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/slopcc/README.md §6) — the slopcc preprocessor. `slopcc-test` runs every
   `tests/slopcc/cases/*.c.in` and `*.S` (assembly source, D-214) through `slopcc -E` and its UBSan trap build

@@ -1,5 +1,6 @@
-# The tools, the flags and the rule for Rust programs. The top Makefile includes this
-# file, and so does sdk.mk in a build outside this repository (D-238). Set before it:
+# The tools, the flags, the kernel QEMU boots and the rule for Rust programs. The top
+# Makefile includes this file, and so does sdk.mk in a build outside this repository
+# (D-238). Set before it:
 #   CURDIR      the directory make runs in, absolute; build/ is below it
 #   BUILD_STEP  the absolute path of build-step.sh
 #   ELF_AUDIT   the path of elf-audit.py; the audit takes the directory above the one it
@@ -48,6 +49,11 @@ BIN     := $(BUILD)/bin
 LIBDIR  := $(BUILD)/lib
 LOGS    := $(BUILD)/logs
 REPORTS := $(BUILD)/reports
+
+# D-010: the build host's kernel image, overridable with KERNEL=... The default is the
+# stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
+# report records the version that actually booted.
+KERNEL  ?= /boot/vmlinuz-linux-zen
 
 # Keep Python from writing __pycache__ into the source tree.
 export PYTHONDONTWRITEBYTECODE := 1

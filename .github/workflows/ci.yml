@@ -292,6 +292,15 @@ jobs:
           fi
           "${as_user[@]}" env "${accel[@]}" make "${parallel[@]}" ${{ matrix.target }}
 
+      # sdk-test made and tested it. The tag sdk-N publishes this file (sdk-release.yml).
+      - name: Keep the SDK archive
+        if: github.event_name == 'push' && matrix.target == 'check-rest' && matrix.user != 'root'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk
+          path: ${{ matrix.dir }}/build/slopinux-sdk-*.tar.gz
+          if-no-files-found: error
+
       - name: Upload reports and logs
         if: always()
         uses: actions/upload-artifact@v7

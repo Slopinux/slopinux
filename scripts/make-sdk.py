@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Write the SDK (D-238): what a component needs to build without this repository.
+"""Write the SDK (D-238, D-240): what a component needs to build and test without this repository.
 
+OUT/VERSION         the number of this SDK: raise scripts/sdk-version with the first change
+                    to the SDK after an archive with the current number was published
 OUT/include/        sloplibc's public headers and slopcrypto.h
 OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary build made them
 OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to both libraries
-OUT/toolchain.mk    the tools, the flags and the rule for Rust programs
+OUT/bin/spam        the package manager, which also runs on the build host
+OUT/image/base.cpio the test image (make-sdk-image.py)
 OUT/sdk.mk          the rules a component's Makefile includes
-OUT/build-step.sh, OUT/elf-audit.py
+OUT/toolchain.mk    the tools, the flags, the kernel to boot and the rule for Rust programs
 OUT/SHA256SUMS      the SHA-256 of every other file
 
-The output depends only on the contents of these files.
+and the scripts in SCRIPTS. Every file is a copy, and the output depends only on the
+contents of the files and on which of them are executable.
 """
 import hashlib
 import os
@@ -18,21 +22,26 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ("sdk.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
+           "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "mkcpio.py", "release.py")
 
 
 def main():
-    if len(sys.argv) != 5:
-        sys.exit("usage: make-sdk.py OUT START_O LIBSLOPLIBC_A LIBSLOPCRYPTO_A")
-    out = Path(sys.argv[1]).resolve()
+    if len(sys.argv) != 7:
+        sys.exit("usage: make-sdk.py OUT START_O LIBSLOPLIBC_A LIBSLOPCRYPTO_A SPAM IMAGE")
+    out, start, libc, crypto, spam, image = map(Path, sys.argv[1:])
+    out = out.resolve()
     if ROOT / "build" not in out.parents:
         sys.exit("make-sdk: the output directory must be below the repository's build/")
-    files = {f"lib/{Path(name).name}": Path(name) for name in sys.argv[2:]}
+    files = {"VERSION": ROOT / "scripts/sdk-version", "bin/spam": spam, "image/base.cpio": image}
+    for path in (start, libc, crypto):
+        files[f"lib/{path.name}"] = path
     for include in (ROOT / "sloplibc/include", ROOT / "slopcrypto/include"):
         for path in include.rglob("*.h"):
             files[f"include/{path.relative_to(include)}"] = path
     for path in (ROOT / "sloplibc/rust").glob("*.rs"):
         files[f"sloplibc/rust/{path.name}"] = path
-    for name in ("toolchain.mk", "sdk.mk", "build-step.sh", "elf-audit.py"):
+    for name in SCRIPTS:
         files[name] = ROOT / "scripts" / name
 
     os.umask(0o022)
@@ -44,7 +53,7 @@ def main():
         path = out / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-        path.chmod(0o755 if name in ("build-step.sh", "elf-audit.py") else 0o644)
+        path.chmod(0o755 if os.access(source, os.X_OK) else 0o644)
         sums += f"{hashlib.sha256(content).hexdigest()}  {name}\n"
     (out / "SHA256SUMS").write_text(sums)
     print(f"sdk: {len(files)} files in {out.relative_to(ROOT)}")

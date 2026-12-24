@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""scripts/release.py makes slophello's release as slophello's own repository will (D-241).
+
+BUILD/test/release/NAME are copies of such a repository: the source, the recipe files of
+tests/release/slophello/, the built program and release.py as sdk/release.py.
+Checks what `prepare` writes, that two directories give the same bytes, a whole trial
+release with an update and a rollback, and that wrong inputs and wrong results of SPAM are
+refused with a message that names them. SPAM runs behind a script that notes the keys and
+directories it is given and can falsify one result. Not checked here: the build of the
+recipe in SPAM's sandbox (run-test-slopcc-package does it for slophello).
+
+Environment: BUILD.
+"""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
+WORK = BUILD / "test/release"
+HOME = WORK / "home"
+SPY = WORK / "spam"
+LOG = WORK / "spam.log"
+OUT = "build/release"
+# spam package refuses root (D-112), and CI also runs this suite as root: release.py then
+# runs as this user. Group 0 lets it pass a /root that others may not enter.
+USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
+checks = 0
+
+# What stands between release.py and SPAM. FAULT is code that may change the result.
+SPY_SOURCE = """#!{python} -IB
+import json, os, pathlib, signal, subprocess, sys, time
+args = sys.argv[1:]
+result = subprocess.run([{spam!r}, *args], capture_output=True, text=True)
+keys = []
+for path in map(pathlib.Path, args):
+    if path.is_absolute() and path.is_file() and path.stat().st_size == 97:
+        keys.append([str(path), path.stat().st_mode & 0o7777,
+                     path.parent.stat().st_mode & 0o7777])
+with open({log!r}, "a") as log:
+    log.write(json.dumps([args, os.environ["HOME"], keys]) + "\\n")
+answer = json.loads(result.stdout) if result.returncode == 0 else {{}}
+{fault}
+sys.stdout.write(result.stdout)
+sys.stderr.write(result.stderr)
+sys.exit(result.returncode)
+"""
+
+
+def check(ok, what):
+    global checks
+    checks += 1
+    if not ok:
+        raise AssertionError(what)
+
+
+def spy(fault=""):
+    SPY.write_text(SPY_SOURCE.format(python=sys.executable, spam=str(BUILD / "bin/spam"),
+                                     log=str(LOG), fault=fault))
+    SPY.chmod(0o755)
+    LOG.unlink(missing_ok=True)
+
+
+def component(name, program=b""):
+    """A repository of slophello, with program at the end of the built file."""
+    top = WORK / name
+    shutil.copytree(ROOT / "tests/release/slophello", top / "recipe")
+    for directory in ("slophello", "sdk", "build/bin"):
+        (top / directory).mkdir(parents=True)
+    shutil.copyfile(ROOT / "LICENSE", top / "LICENSE")
+    shutil.copyfile(ROOT / "slophello/slophello.c", top / "slophello/slophello.c")
+    shutil.copyfile(ROOT / "scripts/release.py", top / "sdk/release.py")
+    (top / "build/bin/slophello").write_bytes((BUILD / "bin/slophello").read_bytes() + program)
+    return top
+
+
+def release(top, *args, umask=0o022):
+    """Run release.py in a component's directory: its exit status and its output."""
+    if USER:
+        for path in (WORK, *WORK.rglob("*")):
+            os.chown(path, 65534, 0, follow_symlinks=False)
+    result = subprocess.run([sys.executable, "-B", "sdk/release.py", *map(str, args)], cwd=top,
+                            env={"PATH": "/usr/bin:/bin", "HOME": str(HOME)}, text=True,
+                            timeout=120, umask=umask, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **USER)
+    return result.returncode, result.stdout
+
+
+def prepare(top, version, out=OUT, sources=("LICENSE", "slophello/slophello.c"),
+            programs=("bin/slophello=build/bin/slophello",), files=(), **options):
+    return release(top, "prepare", "recipe", version, out, "--sources", *sources,
+                   *(("--programs", *programs) if programs else ()),
+                   *(("--files", *files) if files else ()), **options)
+
+
+def tree(top):
+    """{path: (type and mode, bytes)} of everything below a directory."""
+    return {p.relative_to(top).as_posix():
+            (p.lstat().st_mode, p.read_bytes() if stat.S_ISREG(p.lstat().st_mode) else None)
+            for p in top.rglob("*")}
+
+
+def test_prepare():
+    first, second = component("first"), component("second/of/two")
+    # Neither the place, the umask nor the inputs' modes and times reach the output.
+    for path in second.rglob("*"):
+        os.utime(path, (1, 1))
+        path.chmod(0o700)
+    for top, umask in ((first, 0o077), (second, 0)):
+        status, output = prepare(top, "1.0.1", umask=umask)
+        check(status == 0, output)
+    written = tree(first / OUT)
+    check(written == tree(second / OUT), "two directories give different releases")
+    check(not any(content and os.fsencode(WORK) in content for _, content in written.values()),
+          "the release names the directory it was made in")
+
+    files = {"SHA256SUMS": 0o644, "recipe/build.sh": 0o644, "recipe/package.toml": 0o644,
+             "recipe/sources/slophello-1.0.1.tar.gz": 0o644, "tree/package.toml": 0o644,
+             "tree/payload/bin/slophello": 0o755}
+    directories = {"recipe", "recipe/sources", "tree", "tree/payload", "tree/payload/bin"}
+    check({path: mode for path, (mode, _) in written.items()}
+          == {**{path: stat.S_IFREG | mode for path, mode in files.items()},
+              **{path: stat.S_IFDIR | 0o755 for path in directories}},
+          f"other files or modes: {sorted(written)}")
+    check(written["tree/payload/bin/slophello"][1] == (BUILD / "bin/slophello").read_bytes(),
+          "another program")
+    check(subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"],
+                         cwd=first / OUT, check=False).returncode == 0, "wrong SHA256SUMS")
+
+    # What the users of the published slophello 1.0.1 rely on, and one manifest for both.
+    manifest = written["tree/package.toml"][1]
+    check(manifest == written["recipe/package.toml"][1], "two different manifests")
+    data = tomllib.loads(manifest.decode())
+    check(data["package"] == {
+        "name": "slophello", "version": "1.0.1", "description": "The first Slopinux program",
+        "license": "MIT", "maintainer": "Slopinux", "architecture": ["x86_64"]}
+        and data["dependencies"] == {"runtime": [], "build": ["slopcc"], "optional": []},
+        f"the manifest changed: {data}")
+
+    packed = written["recipe/sources/slophello-1.0.1.tar.gz"][1]
+    check(packed[4:8] == bytes(4) and packed[3] == 0 and packed[9] == 255, "gzip header")
+    with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
+        members = {m.name: (m.type, m.mode, tar.extractfile(m).read() if m.isfile() else None)
+                   for m in tar}
+        check(all((m.uid, m.gid, m.uname, m.gname, m.mtime) == (0, 0, "", "", 0) for m in tar),
+              "the source archive has an owner or a time")
+    top = "slophello-1.0.1"
+    check(list(members.items()) == [
+        (top, (tarfile.DIRTYPE, 0o755, None)),
+        (f"{top}/LICENSE", (tarfile.REGTYPE, 0o644, (ROOT / "LICENSE").read_bytes())),
+        (f"{top}/slophello", (tarfile.DIRTYPE, 0o755, None)),
+        (f"{top}/slophello/slophello.c",
+         (tarfile.REGTYPE, 0o644, (ROOT / "slophello/slophello.c").read_bytes()))],
+        f"the source archive has {list(members)}")
+
+    status, output = prepare(first, "1.0.1", "build/data", programs=(),
+                             files=("share/slophello/LICENSE=LICENSE",))
+    check(status == 0, output)
+    check((first / "build/data/tree/payload/share/slophello/LICENSE").stat().st_mode
+          == stat.S_IFREG | 0o644, "a data file is not 0644")
+
+
+def test_prepare_refusals():
+    top = component("refusals")
+    (top / "data").mkdir()
+    os.mkfifo(top / "fifo")
+    (top / "link").symlink_to("LICENSE")
+    (top / "linked").symlink_to("slophello")
+    (top / "build/exists").mkdir()
+    (top / "build/dangling").symlink_to("nowhere")
+    (top / "build/away").symlink_to("../data")
+    before = tree(top)
+
+    def refused(message, version="1.0.1", **options):
+        status, output = prepare(top, version, **options)
+        check(status == 1 and output.startswith("release.py: ") and output.count("\n") == 1
+              and message in output, f"expected {message!r}, exit {status}:\n{output}")
+        check(tree(top) == before, f"{message}: something was written")
+
+    for version in ("", "1", "1.0", "1.0.1.0", "v1.0.1", "01.0.1", "1.0.01", "1.0.1-rc1",
+                    "1.0.1\n", " 1.0.1", "1.0.1234567890", "1.0.\u0661", "1.0.*", "../1.0.1"):
+        refused("is not MAJOR.MINOR.PATCH", version=version)
+
+    for name, message in (("missing", "missing: No such file"), ("data", "not a regular file"),
+                          ("fifo", "not a regular file"), ("link", "a symbolic link"),
+                          ("linked/slophello.c", "a symbolic link"),
+                          ("../first/LICENSE", "not a plain relative path"),
+                          (str(top / "LICENSE"), "not a plain relative path"),
+                          ("data/../LICENSE", "not a plain relative path"),
+                          ("./LICENSE", "not a plain relative path"),
+                          ("LICENSE\n", "not a plain relative path")):
+        refused(message, sources=("LICENSE", name))
+        refused(message, programs=(f"bin/slophello={name}",))
+        refused(message, files=(f"share/data={name}",))
+    for place in ("../bin/x", "/bin/x", "bin/../../x", "bin//x", "bin/", "", ".", "bin/a b"):
+        refused("not a plain relative path", programs=(f"{place}=LICENSE",))
+    refused("'LICENSE' is not PLACE=FILE", programs=("LICENSE",))
+    refused("bin/x: named twice", programs=("bin/x=LICENSE",), files=("bin/x=LICENSE",))
+    refused("bin: a file and the directory", programs=("bin/x=LICENSE", "bin=LICENSE"))
+    refused("no programs and no files", programs=())
+
+    for out in ("build/exists", "build/dangling", "data", "LICENSE"):
+        refused("exists already", out=out)
+    for out in ("release", "build/../release", "../release", str(WORK / "release"),
+                "build/away/release"):
+        refused("not below the build/ of this directory", out=out)
+
+    manifest, script = (top / "recipe" / name for name in ("package.toml.in", "build.sh.in"))
+    for path, old, new, message in (
+            (manifest, 'license = "MIT"', 'license = "@LICENSE@"', "unknown placeholder @LICENSE@"),
+            (script, "set -eu", "set -eu @SHA256@", "unknown placeholder @SHA256@"),
+            (script, "-@VERSION@", "-1.0.1", "no placeholder @VERSION@"),
+            (manifest, "@SHA256@", "0" * 64, "no placeholder @SHA256@"),
+            (manifest, "@VERSION@", "1.0.1", "no placeholder @VERSION@"),
+            (manifest, 'version = "@VERSION@"', 'version = "@VERSION"', "version '@VERSION' is not"),
+            (manifest, 'version = "@VERSION@"', 'version = "1.0.0"', "version is '1.0.0', not"),
+            (manifest, "slophello-@VERSION@", "other-@VERSION@", "[source] is not the file"),
+            (manifest, "./build.sh", "./other.sh", "[build] is not the script"),
+            (script, "src/slophello", "src/other", "does not build in /build/src/slophello-1.0.1"),
+            (manifest, 'name = "slophello"', 'name = "../slophello"', "is not a package name"),
+            (manifest, "[package]", "[package", "TOMLDecodeError"),
+            (manifest, "[package]", "[other]", "KeyError: 'package'")):
+        text = path.read_text()
+        check(old in text, f"{path.name} has no {old}")
+        path.write_text(text.replace(old, new))
+        before = tree(top)
+        refused(message)
+        path.write_text(text)
+    script.unlink()
+    before = tree(top)
+    refused("build.sh.in: No such file")
+
+
+def tree_with_version(prepared, version):
+    """A copy with another version in the manifest and a matching SHA256SUMS."""
+    copy = prepared.with_name("crafted")
+    shutil.copytree(prepared, copy)
+    path = copy / "tree/package.toml"
+    sums = copy / "SHA256SUMS"
+    old = hashlib.sha256(path.read_bytes()).hexdigest() + "  tree"
+    path.write_text(path.read_text().replace("1.0.2", version))
+    sums.write_text(sums.read_text().replace(
+        old, hashlib.sha256(path.read_bytes()).hexdigest() + "  tree"))
+    return copy
+
+
+def test_try():
+    old, new = component("old", b"\0"), component("new")
+    for top, version in ((old, "1.0.1"), (new, "1.0.2")):
+        status, output = prepare(top, version)
+        check(status == 0, output)
+    before = tree(new)
+    previous = ("--previous", old / OUT)
+
+    def attempt(*args):
+        """A trial, after which nothing of it may be left."""
+        status, output = release(new, "try", *args)
+        check(tree(new) == before, f"files left behind or changed:\n{output}")
+        check(not any(HOME.iterdir()), "something was written to the home directory")
+        return status, output
+
+    def refused(message, *args, fault="", status=1):
+        spy(fault)
+        result, output = attempt(*(args or (OUT, SPY, *previous)))
+        check(result == status and message in output,
+              f"expected {message!r}, exit {result}:\n{output}")
+
+    spy()
+    status, output = attempt(OUT, SPY, *previous)
+    check(status == 0 and "slophello 1.0.2" in output
+          and "updated from 1.0.1 and rolled back" in output, output)
+    calls = [json.loads(line) for line in LOG.read_text().splitlines()]
+    done = [" ".join(args[:2] if args[0] in ("repo", "key") else args[:1])
+            for args, _, _ in calls]
+    check(done == ["key generate"] * 5 + ["repo create"]
+          + ["package"] * 4 + ["repo publish", "repo add", "install", "verify", "list",
+                               "fetch-recipe"]
+          + ["package"] * 4 + ["repo publish", "update", "upgrade", "verify", "list",
+                               "fetch-recipe"]
+          + ["rollback", "verify", "list"], f"SPAM ran {done}")
+    # Every key is one it made below build/, for its owner only, and so is SPAM's state.
+    used = {tuple(key) for _, _, keys in calls for key in keys}
+    parents = {Path(path).parent for path, _, _ in used}
+    check({Path(path).name for path, _, _ in used}
+          == {"package", "root", "targets", "snapshot", "timestamp"} and len(parents) == 1
+          and all((mode, parent) == (0o600, 0o700) for _, mode, parent in used),
+          f"keys: {used}")
+    scratch = parents.pop().parent
+    check(scratch.parent == new / "build" and scratch.name.startswith("release-try-"),
+          f"the keys are in {scratch}")
+    for args, home, _ in calls:
+        check(home == str(scratch), f"SPAM ran with HOME={home}")
+        check(args[0] in ("repo", "key", "package") or args[args.index("--root") + 1]
+              == str(scratch / "state"), f"SPAM ran without its own state: {args}")
+
+    status, output = attempt(OUT, SPY)
+    check(status == 0 and "rolled back" not in output, output)
+
+    refused("signed again", fault="""
+if args[0] == "package" and "second" in args[args.index("--output") + 1]:
+    with open(answer.get("recipe") or answer["package"], "ab") as file:
+        file.write(b"x")
+""")
+    refused("the fetched recipe is not the published one", fault="""
+if args[0] == "fetch-recipe":
+    pathlib.Path(answer["path"]).write_bytes(b"x")
+""")
+    # Changed after SPAM's own check, so that only the comparison can notice.
+    for change in ("path.resolve().chmod(0o744)", "path.resolve().write_bytes(b'x')",
+                   "path.unlink()", "path.with_name('extra').write_bytes(b'x')"):
+        refused("is not installed as it was prepared", fault=f"""
+if args[0] == "list":
+    path = pathlib.Path(args[-2], "profiles/default/current/tree/bin/slophello")
+    {change}
+""")
+    refused("slophello 1.0.2 should be installed, but it is [('slophello', '1.0.1')]", fault="""
+if args[0] == "upgrade":
+    subprocess.run([%r, "rollback", *args[args.index("--root"):]], capture_output=True)
+""" % str(BUILD / "bin/spam"))
+    refused("spam repo failed", fault="""
+if args[1] == "publish":
+    result.returncode = 1
+""")
+    # Terminated while its keys exist: they are removed as well.
+    refused("", fault="""
+if args[1] == "create":
+    os.kill(os.getppid(), signal.SIGTERM)
+    time.sleep(30)
+""", status=143)
+
+    refused("build/bin/spam: no such program", OUT, "build/bin/spam")
+    refused("SHA256SUMS: No such file", "build/bin", SPY)
+    refused("should be installed, but it is", old / OUT, SPY, "--previous", new / OUT)
+    program = new / OUT / "tree/payload/bin/slophello"
+    for change, undo in ((lambda: program.write_bytes(b"x"),
+                          lambda: shutil.copyfile(BUILD / "bin/slophello", program)),
+                         (lambda: program.with_name("extra").write_bytes(b"x"),
+                          lambda: program.with_name("extra").unlink())):
+        change()
+        before = tree(new)
+        refused("its files are not those of its SHA256SUMS")
+        undo()
+    program.chmod(0o644)  # as after a transport that loses modes
+    before = tree(new)
+    refused("payload/bin/slophello: not executable")
+    program.chmod(0o755)
+    # A version that would lead out of the trial's directory.
+    crafted = tree_with_version(new / OUT, "../../../escape")
+    before = tree(new)
+    refused("the version '../../../escape' is not", crafted, SPY)
+    manifest = old / "recipe/package.toml.in"
+    manifest.write_text(manifest.read_text().replace("slophello", "other"))
+    script = old / "recipe/build.sh.in"
+    script.write_text(script.read_text().replace("src/slophello", "src/other"))
+    status, output = prepare(old, "1.0.1", "build/other")
+    check(status == 0, output)
+    before = tree(new)
+    refused("is another package", OUT, SPY, "--previous", old / "build/other")
+
+
+def main():
+    shutil.rmtree(WORK, ignore_errors=True)
+    HOME.mkdir(parents=True)
+    for test in (test_prepare, test_prepare_refusals, test_try):
+        try:
+            test()
+        except AssertionError as error:
+            sys.exit(f"release-test: FAIL: {test.__name__}: {error}")
+    print(f"release-test: PASS ({checks} checks"
+          + ("; release.py ran as uid 65534)" if USER else ")"))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Prepare a component's release and try it (D-241). Run it in the component's directory.
+
+release.py prepare RECIPE VERSION OUT --sources FILE... [--programs PLACE=FILE...]
+                   [--files PLACE=FILE...]
+  RECIPE holds package.toml.in and build.sh.in. @VERSION@ in both and @SHA256@, of the
+  source archive, in the first are filled in. Below the directory's build/ it writes
+    OUT/tree/     package.toml and payload/, for `spam package`: the programs with mode
+                  0755 and the files with mode 0644, each at its PLACE
+    OUT/recipe/   package.toml, build.sh and sources/NAME-VERSION.tar.gz with the
+                  sources, for `spam package --recipe` and `spam build`
+    OUT/SHA256SUMS
+  The output depends only on the version and the contents of the files.
+
+release.py try OUT SPAM [--previous OLD]
+  Makes a whole release of OUT with the program SPAM, in a directory below build/ that is
+  removed at the end: keys, signed archives, a repository, a client that installs the
+  package. OLD is prepared like OUT, from an earlier version: the client then updates from
+  it and goes back to it.
+
+It never signs a real release: an owner does that with `spam package`. It uses nothing else
+of its repository, so that the SDK can hold a copy. make-slopcc-packages.py uses the
+functions of the first part.
+"""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+
+VERSION = re.compile(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}")
+PLACEHOLDER = re.compile(r"@(\w+)@")
+ROLES = ("root", "targets", "snapshot", "timestamp")
+
+
+def refuse(message):
+    raise SystemExit(f"{Path(sys.argv[0]).name}: {message}")
+
+
+# ---------------------------------------------------------------------------
+# Writing packages and recipes
+
+def contents(path):
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            refuse(f"{path}: not a regular file")
+        return Path(path).read_bytes()
+    except OSError as error:
+        refuse(f"{path}: {error.strerror}")
+
+
+def write(path, content, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    path.chmod(mode)
+
+
+def archive(top, files):
+    """top.tar.gz of {name: bytes}: directories before their files, all sorted."""
+    directories = {""}
+    for name in files:
+        directories.update(str(p) for p in Path(name).parents if str(p) != ".")
+    data = io.BytesIO()
+    # GzipFile writes the same header with every Python; gzip.compress does not.
+    with gzip.GzipFile(filename="", fileobj=data, mode="wb", mtime=0) as packed, \
+            tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name in sorted(directories | files.keys()):
+            info = tarfile.TarInfo(f"{top}/{name}".rstrip("/"))  # owner, group and time 0
+            if name in files:
+                info.mode, info.size = 0o644, len(files[name])
+                tar.addfile(info, io.BytesIO(files[name]))
+            else:
+                info.mode, info.type = 0o755, tarfile.DIRTYPE
+                tar.addfile(info)
+    return data.getvalue()
+
+
+def fill(path, values):
+    """The text of a template, which must have exactly the placeholders of values."""
+    try:
+        text = contents(path).decode()
+    except UnicodeDecodeError as error:
+        refuse(f"{path}: {error}")
+    found = set(PLACEHOLDER.findall(text))
+    for name in sorted(found ^ values.keys()):
+        refuse(f"{path}: " + (f"unknown placeholder @{name}@" if name in found
+                              else f"no placeholder @{name}@"))
+    return PLACEHOLDER.sub(lambda match: values[match[1]], text)
+
+
+def check_version(version):
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
+        refuse(f"the version {version!r} is not MAJOR.MINOR.PATCH")
+
+
+def metadata(text, path):
+    """A manifest's data, its package's name and its version, both safe as file names."""
+    try:
+        data = tomllib.loads(text)
+        name, version = data["package"]["name"], data["package"]["version"]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+        refuse(f"{path}: {type(error).__name__}: {error}")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9+._-]*", name):
+        refuse(f"{path}: {name!r} is not a package name")
+    check_version(version)
+    return data, name, version
+
+
+def write_recipe(out, templates, version, sources, lists=None):
+    """Write the recipe of the templates and {name: bytes}, and return its package.toml.
+    lists has the values of more placeholders in build.sh.in."""
+    check_version(version)
+    path = templates / "package.toml.in"
+    name = metadata(fill(path, {"VERSION": version, "SHA256": ""}), path)[1]
+    top = f"{name}-{version}"
+    source = archive(top, sources)
+    digest = hashlib.sha256(source).hexdigest()
+    manifest = fill(path, {"VERSION": version, "SHA256": digest})
+    data, _, filled = metadata(manifest, path)
+    if filled != version:
+        refuse(f"{path}: the package's version is {filled!r}, not {version}")
+    if data.get("source") != {"file": f"{top}.tar.gz", "sha256": digest}:
+        refuse(f"{path}: [source] is not the file {top}.tar.gz and its sha256")
+    if data.get("build") != {"script": "./build.sh"}:
+        refuse(f"{path}: [build] is not the script ./build.sh")
+    path = templates / "build.sh.in"
+    script = fill(path, {"VERSION": version, **(lists or {})})
+    if f"/build/src/{top}" not in script:
+        refuse(f"{path}: the script does not build in /build/src/{top}")
+    write(out / "package.toml", manifest.encode())
+    write(out / "build.sh", script.encode())
+    write(out / "sources" / f"{top}.tar.gz", source)
+    return manifest
+
+
+def write_tree(out, manifest, programs, files):
+    write(out / "package.toml", manifest.encode())
+    for place, content in programs.items():
+        write(out / "payload" / place, content, 0o755)
+    for place, content in files.items():
+        write(out / "payload" / place, content)
+
+
+def sums(out):
+    """The lines of OUT/SHA256SUMS: every other file, sorted."""
+    return "".join(f"{hashlib.sha256(contents(path)).hexdigest()}  {path.relative_to(out)}\n"
+                   for path in sorted(out.rglob("*"))
+                   if (path.is_symlink() or not path.is_dir()) and path != out / "SHA256SUMS")
+
+
+# ---------------------------------------------------------------------------
+# prepare
+
+def plain(name):
+    """A relative path that stays where it is put, also in SHA256SUMS and in an archive."""
+    if not re.fullmatch(r"[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*", name) \
+            or {".", ".."} & set(name.split("/")):
+        refuse(f"{name!r} is not a plain relative path")
+    return name
+
+
+def component_file(name):
+    if os.path.realpath(plain(name)) != os.path.join(os.getcwd(), name):
+        refuse(f"{name}: a symbolic link, or below one")
+    return contents(name)
+
+
+def prepare(args):
+    out = Path(args.out)
+    if os.path.lexists(out):
+        refuse(f"{out}: exists already")
+    if Path.cwd() / "build" not in Path(os.path.realpath(out)).parents:
+        refuse(f"{out}: not below the build/ of this directory")
+    programs, files = {}, {}
+    for argument, group in [(a, programs) for a in args.programs] + \
+                           [(a, files) for a in args.files]:
+        place, separator, name = argument.partition("=")
+        if not separator:
+            refuse(f"{argument!r} is not PLACE=FILE")
+        if plain(place) in programs or place in files:
+            refuse(f"{place}: named twice")
+        group[place] = component_file(name)
+    places = programs.keys() | files.keys()
+    if not places:
+        refuse("no programs and no files")
+    for place in sorted(places):
+        for parent in Path(place).parents:
+            if str(parent) in places:
+                refuse(f"{parent}: a file and the directory of {place}")
+    sources = {name: component_file(name) for name in args.sources}
+
+    os.umask(0o022)  # the directories' modes are part of the package
+    manifest = write_recipe(out / "recipe", Path(args.recipe), args.version, sources)
+    write_tree(out / "tree", manifest, programs, files)
+    write(out / "SHA256SUMS", sums(out).encode())
+    print(f"release.py: prepared in {out}: the package and the recipe of version {args.version}")
+
+
+# ---------------------------------------------------------------------------
+# try
+
+def entries(top):
+    """{path: (mode, bytes, or None for a directory)}. A profile is made of links into
+    SPAM's store, so links are followed."""
+    return {path.relative_to(top).as_posix():
+            (stat.S_IMODE(path.stat().st_mode), None if path.is_dir() else path.read_bytes())
+            for path in top.rglob("*")}
+
+
+def prepared(out):
+    """The directory, name and version of prepared inputs that are as prepare wrote them."""
+    if contents(out / "SHA256SUMS") != sums(out).encode():
+        refuse(f"{out}: its files are not those of its SHA256SUMS")
+    for path in out.glob("tree/payload/bin/*"):  # SHA256SUMS has no modes
+        if stat.S_IMODE(path.stat().st_mode) != 0o755:
+            refuse(f"{path}: not executable; copy prepared inputs with their modes")
+    path = out / "tree/package.toml"
+    return out, *metadata(contents(path).decode(), path)[1:]
+
+
+def attempt(args):
+    release = prepared(args.out)
+    releases = [prepared(args.previous), release] if args.previous else [release]
+    if len({name for _, name, _ in releases}) != 1:
+        refuse(f"{args.previous} is another package")
+    if not args.spam.is_file():
+        refuse(f"{args.spam}: no such program")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # removes the directory too
+    Path("build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="release-try-", dir="build") as directory:
+        trial(Path(directory).resolve(), args.spam.resolve(), releases)
+    print(f"release.py: {release[1]} {release[2]}: signed twice with the same result, "
+          "published, recipe fetched, package installed and verified"
+          + (f", updated from {releases[0][2]} and rolled back" if args.previous else ""))
+
+
+def trial(scratch, program, releases):
+    keys, repository, state = scratch / "keys", scratch / "repository", scratch / "state"
+    expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
+    client = ("--root", state)
+
+    def spam(*command):
+        result = subprocess.run([program, *command, "--json"], text=True, timeout=120,
+                                stdin=subprocess.DEVNULL, capture_output=True,
+                                env={"HOME": str(scratch), "PATH": "/usr/bin:/bin"})
+        if result.returncode != 0:
+            refuse(f"spam {command[0]} failed: {result.stdout}{result.stderr}")
+        return json.loads(result.stdout)
+
+    def sign(release, output):
+        output.mkdir(parents=True)
+        options = ("--sign-key", keys / "package", "--output", output)
+        return [Path(spam("package", release / "tree", *options)["package"]),
+                Path(spam("package", release / "recipe", "--recipe", *options)["recipe"])]
+
+    def installed(release, name, version):
+        """The client has this release's package, whole and unchanged, and nothing else."""
+        spam("verify", name, *client)
+        found = [(p["name"], p["version"]) for p in spam("list", *client)]
+        if found != [(name, version)]:
+            refuse(f"{name} {version} should be installed, but it is {found}")
+        there = entries(state / "profiles/default/current/tree")
+        expected = entries(release / "tree/payload")
+        for path in sorted(there.keys() | expected.keys()):
+            if there.get(path) != expected.get(path):
+                refuse(f"{path} is not installed as it was prepared")
+
+    keys.mkdir(mode=0o700)
+    for key in ("package", *ROLES):
+        spam("key", "generate", keys / key)
+    signing = {role: ("--expires", f"{role}={expires}", "--signing-key", keys / role)
+               for role in ROLES}
+    anchor = ("--root-sha256", spam(
+        "repo", "create", repository, "--name", "trial",
+        *(word for role in ROLES
+          for word in ("--role-key", f"{role}={keys / role}.pub", *signing[role])))["root_sha256"])
+
+    for release, name, version in releases:
+        archives, again = (sign(release, scratch / version / n) for n in ("first", "second"))
+        for one, other in zip(archives, again):
+            if one.name != other.name or one.read_bytes() != other.read_bytes():
+                refuse(f"{one.name} is different when it is signed again")
+        spam("repo", "publish", repository, *archives, *anchor,
+             "--publisher-key", keys / "package.pub",
+             *(word for role in ROLES[1:] for word in signing[role]))
+        if state.exists():
+            spam("update", *client)
+            spam("upgrade", name, *client)
+        else:
+            spam("repo", "add", "trial", repository, *anchor, *client)
+            spam("install", "--binary", name, *client)
+        installed(release, name, version)
+        fetched = spam("fetch-recipe", f"{name}@{version}", "--output", scratch, *client)
+        if Path(fetched["path"]).read_bytes() != archives[1].read_bytes():
+            refuse("the fetched recipe is not the published one")
+    if len(releases) > 1:
+        spam("rollback", *client)
+        installed(*releases[0])
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Prepare a component's release and try it.",
+                                     allow_abbrev=False)
+    actions = parser.add_subparsers(required=True, metavar="prepare|try")
+    action = actions.add_parser("prepare", allow_abbrev=False)
+    action.set_defaults(run=prepare)
+    action.add_argument("recipe", help="directory of package.toml.in and build.sh.in")
+    action.add_argument("version", help="MAJOR.MINOR.PATCH")
+    action.add_argument("out", help="new directory below build/")
+    action.add_argument("--sources", nargs="+", required=True, metavar="FILE")
+    action.add_argument("--programs", nargs="+", default=[], metavar="PLACE=FILE")
+    action.add_argument("--files", nargs="+", default=[], metavar="PLACE=FILE")
+    action = actions.add_parser("try", allow_abbrev=False)
+    action.set_defaults(run=attempt)
+    action.add_argument("out", type=Path, help="what prepare wrote")
+    action.add_argument("spam", type=Path, help="the spam program")
+    action.add_argument("--previous", type=Path, metavar="OLD",
+                        help="the same, of an earlier version")
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

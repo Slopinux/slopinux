@@ -1,0 +1,48 @@
+# Publish the SDK archive (make sdk-archive) as the GitHub release sdk-N. A component's
+# repository pins its URL and SHA-256.
+#
+# An owner starts it by pushing the tag sdk-N, N being the SDK's version, on a commit of
+# main. Nothing is built here: the file released is the one that this commit's own CI run
+# on main built and tested (artifact "sdk"), so that run has to exist and to have passed.
+# A later push cancels a run that is still waiting; then tag the later commit.
+
+name: SDK release
+
+on:
+  push:
+    tags: ['sdk-*']
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the archive that CI tested
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^sdk-[1-9][0-9]{0,8}$ ]] ||
+              { echo "$GITHUB_REF_NAME is not sdk-N" >&2; exit 1; }
+          commit=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+          run=$(gh run list --workflow ci.yml --event push --branch main --commit "$commit" \
+              --status success --limit 1 --json databaseId --jq '.[].databaseId')
+          [[ -n "$run" ]] ||
+              { echo "no successful CI run on main for $commit" >&2; exit 1; }
+          gh run download "$run" --name sdk --dir sdk
+          cd sdk
+          # The archive's name has the SDK's own version, so a wrong tag fails here.
+          file="slopinux-$GITHUB_REF_NAME.tar.gz"
+          [[ "$(ls)" == "$file" ]] || { echo "expected $file, CI made $(ls)" >&2; exit 1; }
+          sum=$(sha256sum "$file")
+          gh release create "$GITHUB_REF_NAME" "$file" --verify-tag --latest=false \
+              --title "SDK ${GITHUB_REF_NAME#sdk-}" \
+              --notes "Built and tested by CI run $run on $commit.
+
+          SHA-256: \`${sum%% *}\`"

@@ -77,9 +77,14 @@ pass their QEMU suites, and a missing package stops the build.
 image, all pinned), shared CI and one release generator, tried on `slophello`. Trial
 releases use throwaway keys. Add no signing key to GitHub.
 
-`make sdk` writes the SDK without the test image, and `make sdk-test` builds components
-from it (D-238). Still open: the test image, pinned versions, shared CI and the release
-generator.
+`make sdk-archive` writes the SDK as one versioned archive with a test image and `spam`,
+which a component's repository pins by its SHA-256 (D-240). `make sdk-test` builds
+components from it (D-238), and `make run-test-sdk` boots `slopfetch` and `slophello` with
+it. `scripts/release.py` is the release generator, and `make release-test` tries it on
+`slophello` (D-241). Both are in the archive. `.github/workflows/component.yml` is the
+shared CI, and the tag `sdk-N` publishes an archive that CI on `main` tested (D-242). Still
+open: publish `sdk-1`, then change `slophello`'s own repository to the SDK, the generator and
+the shared CI.
 
 **3B, `slopfetch`.** Move it to its own repository with its history. It needs 3A's
 generator and the phase 0 measurement, not phase 2. Its recipe builds with `slopcc`, so
@@ -132,14 +137,15 @@ All of them:
 - **Tests:** they are in `tests/<component>/` and `scripts/tests/`, the documents in
   `docs/<component>/` (move them too). UBSan builds link UBSan archives of `sloplibc`,
   for `sloptls` and `spam` also of `slopcrypto` (add these to the SDK; not needed for
-  `slophello` and `slopfetch`). QEMU suites use `run-qemu.sh`, `mkcpio.py` and the image
-  scripts here (3A's test image). The images here take programs from `build/bin` (phase 2).
+  `slophello` and `slopfetch`). QEMU suites use the image scripts here (move those that
+  need only the base system and the component's programs to the SDK's test image, D-240; the
+  others are in the table). The images here take programs from `build/bin` (phase 2).
   `slopcc`'s suites compile the sources of the C components (3C).
 
 | Component | Production code | Build rules | Tests |
 |---|---|---|---|
-| `slophello` | none | its rules also make the Stage 1 image (leave that here) | boots that image (test image) |
-| `slopfetch` | none | none | none of its own |
+| `slophello` | none | its rules also make the Stage 1 image (leave that here) | none |
+| `slopfetch` | none | none | none |
 | `slopbox` | none | none | `hostcaps.py`, shared with `slopnet` (copy it) |
 | `slopsh` | none | its rules also make `slopsh-initramfs.cpio` from `slopinit`, `sloplog`, `slopuser` and `slopbox` (leave that here) | the main suite runs `slopbox` and `spam` (pinned packages); the console suite boots the `make run` image (keep it here) |
 | `slopcc` | none | the self-build and the `slopcc` package compile all of `sloplibc` from source (`sloplibc`'s sources at a pinned version); the package recipes are in `spam/recipes/` (move them) | the suites build and run `sloplibc` and every C component (3C decides which stay here) |
