@@ -70,9 +70,10 @@ class Locks:
     def __init__(self, kernel, loader, modules):
         self.repository = publish(*base_packages.PACKAGES)
         self.inputs = {"--kernel": kernel, "--loader": loader, "--modules": modules}
+        self.program, self.out = ROOT / "scripts/locked_image.py", out
 
     def run(self, command, image, *more, fails=False, **inputs):
-        arguments = [sys.executable, "scripts/locked_image.py", command, image,
+        arguments = [sys.executable, "-B", self.program, command, image,
                      scratch / f"{image}.lock", self.repository.path, "--spam", BIN / "spam"]
         if image != "stage6":
             changed = {f"--{name}": path for name, path in inputs.items()}
@@ -85,7 +86,7 @@ class Locks:
                         self.repository.fingerprint, **options)
 
     def build(self, image, **options):
-        return self.run("build", image, "--out", out, **options)
+        return self.run("build", image, "--out", self.out, **options)
 
 
 # ---------------------------------------------------------------------------
@@ -128,14 +129,14 @@ def host():
 
     def refused(name, *expected, **inputs):
         """No image, and the message has one line for each expected difference."""
-        before = {path.name: path.stat() for path in out.iterdir()}
+        before = {path.name: path.stat() for path in locks.out.iterdir()}
         error = locks.build(name, fails=True, **inputs)
         for text in expected:
             check(text in error, f"the error does not say {text!r}:\n{error}")
         check(max(error.count("\n") - 1, 1) == len(expected),
               f"not only {expected} in the error:\n{error}")
-        check({path.name: path.stat() for path in out.iterdir()} == before,
-              f"something in {out} changed")
+        check({path.name: path.stat() for path in locks.out.iterdir()} == before,
+              f"something in {locks.out} changed")
 
     def edited(old, new, *expected):
         """The same with a lock changed by hand."""
@@ -177,6 +178,8 @@ def host():
     edited(line["mke2fs"], "tool mke2fs 0.1 -\n", "tool mke2fs: locked 0.1 -, found ")
     edited(line["mke2fs.conf"], f"tool mke2fs.conf - {slopsh}\n",
            f"tool mke2fs.conf: locked - {slopsh}")
+    config = "config/slop/sloplog.conf"
+    edited(line[config], "", f"file {config}: locked nothing, found - ")
     edited(line["test"], line["test"] * 2, "is not a lock of the image stage6")
     edited(line["test"], "", "must name one repository")
     edited(line["test"], f"repository test - {slopsh}\n", "repository test was not added")
@@ -217,6 +220,33 @@ def host():
             "module load-order: locked - ", modules=other / "modules")
     (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.4'\n")
     refused("live", "tool xorriso: locked 1.2.3 -, found 1.2.4 -")
+
+    # Changes in the checkout: the configuration comes from there, not from a package. This is
+    # a copy of what the program uses, with no commit that it could be compared with.
+    checkout = scratch / "checkout"
+    for name in ("config", "packages", "scripts"):
+        shutil.copytree(ROOT / name, checkout / name)
+    locks.program, locks.out = checkout / "scripts/locked_image.py", checkout / "build/out"
+    locks.out.mkdir(parents=True)
+    locks.build("stage6")
+    check(digest(locks.out / image.name) == normal, "a copy of the checkout gives another image")
+    (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.3'\n")
+    for names, path in ((("live",), "gfx/bin/load-gpu-modules"), (("live",), "live/motd"),
+                        (("stage6",), "stage6-overlay/etc/shadow"),
+                        (("stage6", "disk", "installer", "live"), "sloplog.conf")):
+        file = checkout / "config/slop" / path
+        content = file.read_bytes()
+        file.write_bytes(content + b"# changed\n")
+        for name in names:
+            refused(name, f"file config/slop/{path}: locked - ")
+        file.write_bytes(content)
+    # Also one that is made during the build.
+    file = checkout / config
+    (tools / "mke2fs").write_text(f"#!/bin/sh\n[ \"$1\" = -V ] || echo >>'{file}'\n"
+                                  f"exec '{shutil.which('mke2fs')}' \"$@\"\n")
+    (tools / "mke2fs").chmod(0o755)
+    refused("stage6", f"file {config}: locked - ")
+    (tools / "mke2fs").unlink()
 
     # A package that brings one the image does not have.
     changed = scratch / "changed/slopnet"
