@@ -155,7 +155,8 @@ def boot(work, mode):
             if (b"loglevel=7" in console.output) != (mode == "usb"):
                 raise RuntimeError("wrong verbosity")
             qmp.send_key("slopctl poweroff\n")
-            if proc.wait(timeout=max(0, deadline - time.monotonic())):
+            console.read(deadline - time.monotonic())
+            if proc.wait(timeout=max(1, deadline - time.monotonic())):
                 raise RuntimeError("QEMU failed")
         except BaseException:
             if qmp and proc.poll() is None:
