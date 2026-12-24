@@ -81,7 +81,7 @@ class Terminal:
 
     def __init__(self, test, env, cwd, columns=0, shell=SHELL):
         self.test = test
-        self.shell = shell
+        self.shell = Path(shell).resolve()      # as /proc/PID/exe names it
         self.primary, secondary = os.openpty()
         if columns:
             fcntl.ioctl(secondary, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
@@ -126,7 +126,8 @@ class Terminal:
         may have reported it there. If not, it does so before the first prompt after the end or
         the stop of the process."""
         job = int(re.search(rb"\[\d+\] (?:\+ )?(\d+)", output)[1])
-        self.test.wait_for(lambda: ended_or_stopped(job), f"process {job} to end or stop: {output!r}")
+        self.test.wait_for(lambda: ended_or_stopped(job),
+                           f"process {job} to end or stop: {output!r}")
         if text not in output:
             output += self.run(b"")
         self.test.assertIn(text, output)
@@ -841,7 +842,7 @@ esac
         late.chmod(0o755)
         session = Terminal(self, self.env, self.work, shell=late)
         self.addCleanup(session.close)
-        session.shell = SHELL
+        session.shell = SHELL.resolve()
         self.assertEqual(session.read_prompt(), b"slopsh$ ")
         # Not at a prompt while a command runs, and never without a limit.
         session.send(b"cat\n")
