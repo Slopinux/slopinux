@@ -145,6 +145,44 @@ class Terminal:
             return group != self.child.pid and programs == count
         self.test.wait_for(started, f"{count} programs in the foreground")
 
+    def at_prompt(self):
+        """Whether slopsh has handled all its input and waits for more, so that it prints
+        nothing further by itself. It must sleep all the time that the checks take: with as
+        many voluntary switches after them as before."""
+        def sleeping():
+            status = Path(f"/proc/{self.child.pid}/status").read_text()
+            return re.findall(r"^(?:State|voluntary_ctxt_switches):\s*(\w+)", status, re.M)
+
+        before = sleeping()
+        try:
+            with open(f"/proc/{self.child.pid}/fd/0", "rb", buffering=0,
+                      opener=lambda path, flags: os.open(path, flags | os.O_NOCTTY)) as tty:
+                unread = select.select([tty], [], [], 0)[0]
+            shell = os.readlink(f"/proc/{self.child.pid}/exe")
+        except FileNotFoundError:              # it has ended; read_prompt() reports that
+            return False
+        return (before[0] == "S" and not unread and shell == str(self.shell)
+                and os.tcgetpgrp(self.primary) == self.child.pid and sleeping() == before)
+
+    def read_prompt(self, timeout=10):
+        """Returns everything slopsh prints until it waits at its prompt, however late."""
+        deadline = time.monotonic() + timeout
+        while True:
+            done = self.at_prompt()
+            while select.select([self.primary], [], [], 0)[0]:
+                try:
+                    self.output += os.read(self.primary, 4096)
+                except OSError as error:
+                    self.test.assertEqual(error.errno, errno.EIO, self.output)
+                    self.test.fail(f"terminal closed before a prompt: {self.output!r}")
+            if done:
+                break
+            self.test.assertLess(time.monotonic(), deadline,
+                                 f"waiting for a prompt: {self.output!r}")
+            time.sleep(0.01)
+        text, self.output = self.output, b""
+        return text
+
     def read_for(self, seconds):
         """Read what is available for a short while, then return and clear it."""
         deadline = time.monotonic() + seconds
@@ -561,7 +599,7 @@ esac
         session = self.hook_terminal()
         session.run(b"trap 'printf \"<chld>\\n\"' CHLD")
         session.send(b"spam ins\t")
-        result = session.read_until(b"<chld>") + session.read_for(0.5)
+        result = session.read_until(b"<chld>") + session.read_prompt() + session.read_for(0.5)
         self.assertEqual(result.count(b"<chld>"), 1, result)
         self.assertIn(b"spam install", result)
         session.run(b"\x15")
@@ -783,6 +821,35 @@ esac
         self.addCleanup(terminal.close)
         return terminal
 
+    def sleep_a_second(self, session, left=b""):
+        """Runs `sleep 1`: the duration, after the prompt `left`, is 1.0s, or on a busy machine
+        more, but no more than the time that passed here."""
+        started = time.monotonic()
+        session.send(b"slopbox sleep 1\n")
+        output = session.read_prompt()
+        elapsed = time.monotonic() - started
+        shown = re.search(re.escape(left) + rb"(\d+\.\d)s$", visible(output))
+        self.assertTrue(shown, output)
+        self.assertGreaterEqual(float(shown[1]), 1.0, output)
+        self.assertLessEqual(float(shown[1]), elapsed, output)
+        return output
+
+    def test_read_prompt_of_a_late_shell(self):
+        late = self.work / "late"
+        late.write_text(f"#!{sys.executable}\nimport os, time\ntime.sleep(0.5)\n"
+                        f"os.execv({str(SHELL)!r}, ['slopsh'])\n")
+        late.chmod(0o755)
+        session = Terminal(self, self.env, self.work, shell=late)
+        self.addCleanup(session.close)
+        session.shell = SHELL
+        self.assertEqual(session.read_prompt(), b"slopsh$ ")
+        # Not at a prompt while a command runs, and never without a limit.
+        session.send(b"cat\n")
+        with self.assertRaisesRegex(AssertionError, r"waiting for a prompt: b'cat\\r\\n'"):
+            session.read_prompt(timeout=0.3)
+        session.send(b"\x04")
+        self.assertEqual(session.read_prompt(), b"cat\r\nslopsh$ ")
+
     def test_prompt_configuration_status_and_duration(self):
         mark = "#" if os.geteuid() == 0 else "$"
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -793,19 +860,17 @@ esac
             'prompt_duration_min_ms = 1000\n'
             'prompt_colors = off\n'
             'highlight = off\nsuggestions = off\n')
-        self.assertEqual(visible(session.read_for(0.4)), left)
+        self.assertEqual(visible(session.read_prompt()), left)
 
         session.send(b"false\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(left + b"1"), output)
 
         session.send(b"true\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(left), output)
 
-        session.send(b"slopbox sleep 1\n")
-        output = visible(session.read_for(1.6))
-        self.assertTrue(output.endswith(left + b"1.0s"), output)
+        self.sleep_a_second(session, left)
 
     def test_prompt_colours_and_auto_disabled(self):
         mark = "#" if os.geteuid() == 0 else "$"
@@ -816,16 +881,13 @@ esac
                   'prompt_colors = auto\n'
                   'highlight = off\nsuggestions = off\n')
         session = self.prompt_terminal(config)
-        output = session.read_for(0.4)
+        output = session.read_prompt()
         self.assertIn(b"\x1b[1m", output)
         self.assertIn(b"\x1b[34m", output)
-        session.send(b"slopbox sleep 1\n")
-        output = session.read_for(1.6)
-        self.assertIn(b"\x1b[33m", output)
-        self.assertIn(b"1.0s", visible(output))
+        self.assertIn(b"\x1b[33m", self.sleep_a_second(session))
 
         plain = self.prompt_terminal(config, NO_COLOR="1")
-        output = plain.read_for(0.4)
+        output = plain.read_prompt()
         self.assertNotIn(b"\x1b[1m", output)
         self.assertNotIn(b"\x1b[34m", output)
         left = f"{user}@~ {mark} ".encode()
@@ -839,16 +901,16 @@ esac
                   'prompt_colors = off\n'
                   'highlight = off\nsuggestions = off\n')
         always = self.prompt_terminal(common + 'prompt_status = always\n')
-        output = visible(always.read_for(0.4))
+        output = visible(always.read_prompt())
         self.assertTrue(output.endswith(f"{mark} 0".encode()), output)
         always.send(b"true\n")
-        output = visible(always.read_for(0.5))
+        output = visible(always.read_prompt())
         self.assertTrue(output.endswith(f"{mark} 0".encode()), output)
 
         never = self.prompt_terminal(common + 'prompt_status = never\n')
-        never.read_for(0.3)
+        never.read_prompt()
         never.send(b"false\n")
-        output = visible(never.read_for(0.5))
+        output = visible(never.read_prompt())
         self.assertTrue(output.endswith(f"{mark} ".encode()), output)
 
     def test_prompt_configuration_is_validated(self):
@@ -863,7 +925,7 @@ esac
                 path.chmod(0o600)
                 terminal = Terminal(self, env, self.work)
                 self.addCleanup(terminal.close)
-                output = terminal.read_for(0.4)
+                output = terminal.read_prompt()
                 self.assertIn(b":1: invalid setting", output)
                 self.assertTrue(visible(output).endswith(b"slopsh$ "), output)
 
@@ -876,9 +938,9 @@ esac
             'prompt_duration_min_ms = 0\n'
             'prompt_colors = off\n'
             'highlight = off\nsuggestions = off\n', columns=14)
-        session.read_for(0.3)
+        session.read_prompt()
         session.send(b"false\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f"{mark} ".encode()), output)
         self.assertNotIn(b"1 0ms", output)
 
@@ -886,7 +948,7 @@ esac
         nested = self.work / "żółć"
         nested.mkdir()
         session = self.prompt_terminal('prompt = "{cwd} # "\n', cwd=nested)
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith("~/żółć # ".encode()), output)
 
     def test_prompt_on_tiny_terminal(self):
@@ -896,16 +958,16 @@ esac
                     'prompt = "{mark} "\nprompt_right = "{status}"\n'
                     'prompt_status = always\nprompt_colors = off\n'
                     'highlight = off\nsuggestions = off\n', columns=columns)
-                self.assertEqual(session.read_for(0.2), b"")
+                self.assertEqual(session.read_prompt(), b"")
                 session.send(b"printf tiny\n")
-                output = session.read_for(0.3)
+                output = session.read_prompt()
                 self.assertIn(b"tiny", output)
                 self.assertNotIn(b"\x1b[", output)
 
     def test_prompt_quoted_escapes(self):
         mark = "#" if os.geteuid() == 0 else "$"
         session = self.prompt_terminal('prompt = "a\\\\b \\"q\\" {mark} "\n')
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f'a\\b "q" {mark} '.encode()), output)
 
     def test_prompt_long_directory_keeps_its_tail(self):
@@ -916,7 +978,7 @@ esac
         session = self.prompt_terminal(
             'prompt = "{cwd} {mark} "\nprompt_colors = off\n'
             'highlight = off\nsuggestions = off\n', cwd=nested)
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertIn(b"...", output)
         self.assertIn(b"directory-19", output)
 
@@ -925,10 +987,10 @@ esac
         example = (ROOT / "config/slop/slopsh-root.conf").read_text()
         session = self.prompt_terminal(example)
         user = pwd.getpwuid(os.getuid()).pw_name
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f"{user}@~ {mark} ".encode()), output)
         session.send(b"false\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f"{user}@~ {mark} 1".encode()), output)
 
     def test_long_prompt_respects_terminal_geometry(self):
@@ -943,7 +1005,7 @@ esac
                         f'prompt = "{template}"\nprompt_colors = on\n'
                         'highlight = off\nsuggestions = off\n',
                         columns=columns, cwd=nested)
-                    initial = session.read_for(0.2)
+                    initial = session.read_prompt()
                     left = visible(initial).decode()
                     # Every glyph here is a supported one-cell UTF-8 letter.
                     # Leave 11 editing cells plus the unused final column.
@@ -953,7 +1015,7 @@ esac
                     if '{cwd}' in template:
                         self.assertIn(b"...", initial)
                     session.send(b"abc\x1b[DZ")
-                    edited = session.read_for(0.2)
+                    edited = session.read_prompt()
                     positions = [int(value) for value in
                                  re.findall(rb"\x1b\[([0-9]+)G", edited)]
                     self.assertTrue(positions, edited)
@@ -962,12 +1024,12 @@ esac
                     # Read the actual edited value back, including a long row
                     # that must scroll within the terminal rather than wrap.
                     session.send(b"\x01printf '<%s>\\n' \x05" + b"x" * (columns + 10))
-                    scrolling = session.read_for(0.2)
+                    scrolling = session.read_prompt()
                     positions = [int(value) for value in
                                  re.findall(rb"\x1b\[([0-9]+)G", scrolling)]
                     self.assertTrue(all(1 <= col <= columns for col in positions), scrolling)
                     session.send(b"\n")
-                    result = session.read_for(0.3)
+                    result = session.read_prompt()
                     self.assertIn(b"\r\n<abZc" + b"x" * (columns + 10) + b">\r\n", result)
 
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
