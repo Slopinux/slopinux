@@ -659,9 +659,11 @@ change before they are removed (step 9):
   `tests/slopcc-build/libc_compare.py` compile `slopcrypto/` and `tests/slopcrypto/` and run
   `slopcrypto-test.sh` with `scripts/tests/slopcrypto-branches-slopcc.txt`. So does group B in
   `slopcc`'s repository.
-- **Tests of the build:** `repro-test.sh`, `sdk-test.py`, `split-test.py`, `ubsan-trap-run`,
-  `component-selectors-test.py`, `component-limits-test.py`, `tests/slopcc/diff_gcc.py`,
-  `ld_diff.py`, `test_arc.py` and `analyze.sh` name its programs or files.
+- **Tests of the build:** `repro-test.sh`, `slopcc-repro-test.sh`, `sdk-test.py`, `split-test.py`,
+  `ubsan-trap-run`, `component-selectors-test.py`, `component-limits-test.py`,
+  `tests/slopcc/diff_gcc.py`, `ld_diff.py`, `test_arc.py` and `analyze.sh` name its programs or
+  files. `ubsan-check.sh` refuses a UBSan program that links the plain `libslopcrypto.a`, by that
+  name.
 - **`released_inputs.py`** compares `slopcrypto/` here with the SDK's commit (D-259). It does not yet
   compare it with a release of `slopcrypto`, as it does for `sloplibc`: it would stop as long as
   there is no such repository. Add that when the repository is there, before the first release.

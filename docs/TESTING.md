@@ -389,7 +389,7 @@ the file of the component it tests.
   `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
   that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
   and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the
-  library and its tests. `slopfetch` with a `sloplibc.lock` must equal the ordinary one with the same source,
+  library and its tests. `slopfetch` with a `sloplibc.lock` must not pass `sdk-parts-check` with a test part, must equal the ordinary one with the same source,
   differ with a changed one, and fail for a header that only the SDK has, for a `sloplibc/` without
   its lock, without the lock when the SDK is spoiled as above, and when `build/` was made with the
   other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of

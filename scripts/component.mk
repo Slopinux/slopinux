@@ -120,15 +120,17 @@ ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
 	    $(UBSAN_PROGRAMS:%=$(BIN)/%))
 	@echo "ubsan-check: PASS ($(UBSAN_PROGRAMS))"
 
-# No released program may use the SDK's test/ or source/ (D-248). Its linker map names the first,
-# and the second is in the dependency files, which are beside its objects or come from rustc.
+# No released program may use the SDK's test/ or source/ (D-248), or the same test parts of a
+# library that takes the place of the SDK's own (D-260). Its linker map names all but source/, and
+# that is in the dependency files, which are beside its objects or come from rustc.
 sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
 	@for program in $(RELEASE_PROGRAMS); do \
 	    map=$(BIN)/$$program.map; \
 	    if cat $$map $$(sed -n 's/^LOAD \(.*\)\.o$$/\1.d/p' $$map) \
 	            $(RUST_DEPS)/$$program.d 2>/dev/null | \
-	            sed 's|$(CURDIR)/||g' | grep 'sdk/\(test\|source\)/' >&2; then \
-	        echo "sdk-parts-check: $$program uses a part of the SDK that is not for it" >&2; \
+	            sed 's|$(CURDIR)/||g' | \
+	            grep -E 'sdk/(test|source)/|^LOAD .*(lib/[^/]*-ubsan\.a|obj/(ubsan|tests)/)' >&2; then \
+	        echo "sdk-parts-check: $$program uses a part that no released program may use" >&2; \
 	        exit 1; \
 	    fi; \
 	done
