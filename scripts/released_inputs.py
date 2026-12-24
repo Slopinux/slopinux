@@ -134,6 +134,8 @@ class Wanted:
         if self.main is None:
             refuse(f"cannot read {sources.prefix}/{HERE}")
         self.sdk = options.sdk or sources.show(self.main, "scripts/sdk-version")
+        if not self.sdk:
+            refuse(f"the main branch of {HERE} has no scripts/sdk-version: say which with --sdk")
         self.commit = sources.fetch(HERE, f"refs/tags/sdk-{self.sdk}")
         if self.commit is None:
             refuse(f"{HERE} has no tag sdk-{self.sdk}: this SDK is not published yet. "

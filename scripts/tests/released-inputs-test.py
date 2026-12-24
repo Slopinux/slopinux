@@ -125,6 +125,10 @@ def record(name, version, commit_id, repository=None):
 shutil.rmtree(WORK, ignore_errors=True)
 WORK.mkdir(parents=True)
 
+commit("slopinux", {"README.md": "before the first SDK\n"})
+stopped(run({"slopinit": "0.1.0"}, [record("slopinit", "0.1.0", "0" * 40, "slopinux")]),
+        "the main branch of slopinux has no scripts/sdk-version")
+
 # The first release: everything but slopfetch is made here, spam too (D-259).
 FAULTY = {"sloplibc/a.c": "faulty\n", "slopcrypto/b.c": "good\n", "sloptls/c.rs": "faulty\n",
           "scripts/toolchain.mk": "CFLAGS := -O2\n", "scripts/sdk-version": "2\n"}
