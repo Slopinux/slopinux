@@ -4,7 +4,9 @@
 # The rules add to ALL_TARGETS, CHECK_TARGETS and QEMU_SUITES here too. settings.mk sets:
 #
 #   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
-#   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
+#   RELEASE_PROGRAMS  the programs of build/bin that the package has
+#   RELEASE_DIRECTORY where it has them: bin, the default, or libexec for a program that is no
+#                     command (D-264)
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
 #   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
@@ -162,7 +164,8 @@ endif
 else
 ifdef RELEASE_PROGRAMS
 RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
-                --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
+                --programs $(foreach program,$(RELEASE_PROGRAMS),\
+                    $(or $(RELEASE_DIRECTORY),bin)/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)

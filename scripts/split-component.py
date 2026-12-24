@@ -30,6 +30,9 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
 and, if it links any, the libraries with their own repository: libraries = ["NAME"]. Each needs
 one --library with the https address of NAME-VERSION.tar.gz, a release of it (D-254).
 
+and, if its files were at other paths before, those: former = ["OLD/PATH"]. The history then
+begins there and not with the commit that moved them (D-264). None of them may still exist here.
+
 and, if its settings.mk makes copies at the top of the repository, their directories:
 generated = ["NAME"]. Git ignores these there, and `make clean` deletes them. So none may hold a
 file of the component.
@@ -152,6 +155,18 @@ def generated_of(source, commit, paths, lists):
         if any(path.split("/")[0] == name for path in files(source, commit, *paths)):
             refuse(f"generated: {name}/ has files of the component, which make clean would delete")
     return names
+
+
+def former_of(source, commit, lists, shallow):
+    """The paths that the component's files had before. Refuse one that is still there or never
+    was. A shallow clone may not know that."""
+    former = lists.get("former", [])
+    for path in former:
+        if files(source, commit, path):
+            refuse(f"former: {path} still exists")
+        if not shallow and not git(source, "log", "-1", "--format=%H", commit, "--", path):
+            refuse(f"former: {path} was never here")
+    return former
 
 
 def history(source, commit, paths, out):
@@ -340,13 +355,15 @@ def main():
 
     source = Path(git(".", "rev-parse", "--show-toplevel").removesuffix("\n"))
     commit = git(source, "rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
-    if git(source, "rev-parse", "--is-shallow-repository") != "false\n" and not args.allow_shallow:
+    shallow = git(source, "rev-parse", "--is-shallow-repository") != "false\n"
+    if shallow and not args.allow_shallow:
         refuse("this clone is shallow and has not the whole history: run git fetch --unshallow")
     out = Path(os.path.abspath(args.out))
     if os.path.lexists(out):
         refuse(f"{out} exists already")
     lists = settings(source, commit, args.component)
     paths = paths_of(source, commit, args.component, lists)
+    former = former_of(source, commit, lists, shallow)
     generated = generated_of(source, commit, paths, lists)
     url = SDK_URL.fullmatch(args.sdk_url)
     version = git(source, "show", f"{commit}:scripts/sdk-version").strip()
@@ -368,7 +385,7 @@ def main():
             or WORKFLOW not in files(source, args.workflow, WORKFLOW):
         refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")
 
-    history(source, commit, paths, out)
+    history(source, commit, [*paths, *former], out)
     if args.published:
         published = os.path.abspath(args.published) if os.path.isdir(args.published) \
             else args.published
