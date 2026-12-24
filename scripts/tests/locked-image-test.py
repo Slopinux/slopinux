@@ -291,6 +291,11 @@ def host():
         else:
             locks.build("stage6")
             check(digest(locks.out / image.name) == normal, f"{new} changed the Stage 6 image")
+    # A program with two places: which one is used would depend on their order.
+    one, two = '"bin/stage6-crash-writer"', '"libexec/stage6-crash-writer"'
+    for both in (f"{one}, {two}", f"{two}, {one}"):
+        file.write_text(content.replace(one, both))
+        refused("stage6", "packages/base.toml has more than one place for stage6-crash-writer")
     file.write_text(content)
     # The set-user-ID bit goes to another program, and the disk gets another size.
     for name, path, old, new in (
