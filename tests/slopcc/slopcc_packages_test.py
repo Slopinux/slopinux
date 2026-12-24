@@ -43,8 +43,8 @@ def fail(message):
     print("slopcc-packages-test: FAIL: " + message, file=sys.stderr)
 
 
-def run(argv):
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+def run(argv, env=os.environ):
+    env = dict(env, PYTHONDONTWRITEBYTECODE="1")
     p = subprocess.run([str(a) for a in argv], cwd=ROOT, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace")
@@ -100,6 +100,27 @@ def make_slopcc_packages():
     ]
     p = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def make_slophello(audit):
+    """Make the slophello of the packages with stand-ins for the tools; an audit with status
+    AUDIT."""
+    stage2 = MAKEBUILD / "stage2-O0"
+    tools = stage2 / "bin"
+    tools.mkdir(parents=True, exist_ok=True)
+    (stage2 / ".built").touch()
+    for tool in ("slopcc", "slopld"):
+        (tools / tool).write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n: >"$2"\n')
+        (tools / tool).chmod(0o755)
+    python = WORK / "fake-python"
+    python.write_text(f'#!/bin/sh\ncase "$1" in *elf-audit.py) exit {audit} ;; esac\n')
+    python.chmod(0o755)
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
+    return run([*shlex.split(MAKE), "--no-print-directory", f"BUILD={MAKEBUILD}",
+                f"SLOPCC2={MAKEBUILD / 'stage2'}",
+                f"PYTHON={python}", "-o", stage2 / ".built",
+                MAKEBUILD / "slopcc-slophello" / "slophello"], env)
 
 
 def expect_pass(label, tree=GOOD):
@@ -324,6 +345,14 @@ def main():
             make_passed += 1
             print(f"slopcc-packages-test: make target with {label}: failed as it must and "
                   "passed again")
+
+    # A slophello that fails its audit must not be taken as up to date by the next make.
+    for label, audit in (("a failed audit", 1), ("make again after it", 1), ("a good audit", 0)):
+        rc, out = make_slophello(audit)
+        checks += 1
+        if (rc == 0) != (audit == 0) or "No rule" in out:
+            fail(f"slophello, {label}: make gives status {rc}:\n{out[-2000:]}")
+
     if failures:
         print(f"slopcc-packages-test: FAIL ({len(failures)} problem(s))", file=sys.stderr)
         return 1
