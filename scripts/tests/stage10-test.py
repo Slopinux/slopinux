@@ -89,8 +89,13 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
                 if volume < SIZE:
                     raise RuntimeError("less than one full virtio read-back")
                 qmp(stream, "quit")
-            console.write(proc.communicate(
-                timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0])
+            try:
+                rest = proc.communicate(timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0]
+            except subprocess.TimeoutExpired as error:
+                console.write(error.output or b"")
+                pending += error.output or b""
+                raise
+            console.write(rest)
             if proc.returncode:
                 raise RuntimeError(proc.returncode)
         except BaseException:
@@ -142,8 +147,9 @@ def test(disk):
         (login, b"root"), (b"Password: ", root), (shell, b"/bin/slopctl poweroff")])
 
 
-LOGS.mkdir(exist_ok=True)
-iso_owner.check(BUILD / "slopinux.iso")
-with tempfile.TemporaryDirectory(dir=BUILD) as directory:
-    test(Path(directory) / "target.img")
-print("Stage 10 installation PASS")
+if __name__ == "__main__":
+    LOGS.mkdir(exist_ok=True)
+    iso_owner.check(BUILD / "slopinux.iso")
+    with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+        test(Path(directory) / "target.img")
+    print("Stage 10 installation PASS")
