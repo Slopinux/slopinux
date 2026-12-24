@@ -17,6 +17,15 @@ RUSTC   ?= rustc
 CLIPPY  ?= clippy-driver
 LD      ?= ld
 
+# The recipes pass absolute paths to the shell without quotes, `rm -rf $(BUILD)` too. So the
+# path of the checkout must not contain white space or a character that the shell or make reads
+# as something else. make checkout-path-test tries them.
+UNSAFE_IN_PATH := & ; | < > ( ) [ ] { } * ? $$ ` " ' \ \# = : %
+ifneq ($(words $(CURDIR))$(strip $(foreach c,$(UNSAFE_IN_PATH),$(findstring $c,$(CURDIR)))),1)
+$(error the path of the checkout, $(CURDIR), has white space or one of $(UNSAFE_IN_PATH): \
+    move it to a path without them)
+endif
+
 # The build tree must stay inside the repository's build/ directory. This rejects an
 # empty BUILD (which would turn paths like $(BUILD)/bin into /bin) and anything outside.
 BUILD   ?= $(CURDIR)/build
