@@ -33,7 +33,9 @@ traps and links the UBSan library. `make run-tests` boots `run-test-slopbox-find
 ## Suites that stay in Slopinux/slopinux
 
 They need other components or whole images. After the move they run with the pinned `slopbox`
-package.
+package. It has no UBSan build, so the images of `run-test-slopinit-ubsan`,
+`run-test-login-ubsan` and `run-test-stage6-system-ubsan` then have the ordinary `slopbox` beside
+the UBSan builds of the components that are still there (D-249).
 
 | Suite | Needs |
 |---|---|
