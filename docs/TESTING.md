@@ -215,6 +215,12 @@ the file of the component it tests.
   crypto, `libslopcrypto-ubsan.a`. `ubsan-trap-run` scans every `build/bin/*-ubsan` for
   trap instructions, sanitizer-runtime symbols and the UBSan libraries, and rejects a
   link against a plain sloplibc/slopcrypto (D-056).
+- `make checkout-path-test` (part of `make check`) — runs the real `make clean` in small copies
+  of the make files, in paths such as `R&D/slopinux`, `slopinux[1]` and `my projects/slopinux`,
+  each beside a directory that an unquoted path would hit, and in an ordinary checkout with
+  `build/bench$1`, which make expands to `build/bench`, and other values
+  of `BUILD` such as `build/bench[1]`. make must refuse the path and delete nothing; with ordinary
+  paths it must delete `BUILD` and nothing else. `make -n` must not run this test.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   `run-tests` prerequisites from make's database and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a
