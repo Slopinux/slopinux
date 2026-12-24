@@ -4,7 +4,8 @@
 locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUTS]
   Write LOCK: the newest version of each package of IMAGE in the SPAM repository, and the
   kernel, its modules, the loader, the tools and the files of this repository that are in
-  the image or write it, as they are now. Nothing else writes a lock.
+  the image or write it, as they are now, with a digest of where packages/base.toml has the
+  image's programs in their packages. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
   write the image to DIR. Any difference stops the build and leaves DIR as it was.
@@ -60,6 +61,7 @@ IMAGES = {
 # What makes a tool print its version; the first one in the output is taken.
 VERSION_OPTIONS = {"mke2fs": ["-V"], "mkfs.fat": [], "mcopy": ["--version"],
                    "xorriso": ["--version"]}
+MODULE = re.compile(r"\w[\w-]*\.ko", re.ASCII)  # the file name of a kernel module
 
 
 def refuse(message):
@@ -134,18 +136,19 @@ def boot_files(options, stage):
 
 
 def modules(options, stage):
+    """The kernel modules. The list is read once, and checked before a module is copied."""
     target = stage / "kmods-gpu"
     target.mkdir()
-    names = ["load-order"]
-    found = {}
-    for name in names:
-        source = options.modules and options.modules / name
-        found[f"module {name}"] = f"- {copy(source, target / name, '--modules')}"
-        if name == "load-order":
-            names += (target / name).read_text().splitlines()
-            if any("/" in name for name in names):
-                refuse(f"{source} names a file elsewhere")
-    return found
+    source = options.modules and options.modules / "load-order"
+    found = {"module load-order": f"- {copy(source, target / 'load-order', '--modules')}"}
+    names = (target / "load-order").read_text(errors="replace").splitlines()
+    for name, times in Counter(names).items():
+        if not MODULE.fullmatch(name):
+            refuse(f"{source}: not the file name of a module: {name!r}")
+        if times > 1:
+            refuse(f"{source}: {name} is there {times} times")
+    return found | {f"module {name}": f"- {copy(options.modules / name, target / name, '--modules')}"
+                    for name in names}
 
 
 def tools(names):
@@ -189,10 +192,22 @@ def repository_files(image):
         refuse(f"{error.strerror}: {error.filename}")
 
 
-def packages(image):
+def places(image):
+    """[(place, package)] of the image's programs, from packages/base.toml."""
     names = IMAGES[image].programs.split()
-    return sorted(package for package, definition in base_packages.PACKAGES.items()
-                  if any(Path(place).name in names for place in definition["programs"]))
+    return sorted((place, package) for package, definition in base_packages.PACKAGES.items()
+                  for place in definition["programs"] if Path(place).name in names)
+
+
+def places_digest(image):
+    """Another place of a program can be another file of the same archives. The rest of
+    packages/base.toml, such as the version for the next release, is not in the image."""
+    text = "".join(f"{place} {package}\n" for place, package in places(image))
+    return {"places packages/base.toml": f"- {hashlib.sha256(text.encode()).hexdigest()}"}
+
+
+def packages(image):
+    return sorted({package for _, package in places(image)})
 
 
 def install(image, options, stage, repository, versions):
@@ -226,7 +241,8 @@ def gather(image, options, stage, repository, versions=None):
         found |= boot_files(options, stage)
     if image == "live":
         found |= modules(options, stage)
-    return found | repository_files(image) | install(image, options, stage, repository, versions)
+    return (found | repository_files(image) | places_digest(image)
+            | install(image, options, stage, repository, versions))
 
 
 # ---------------------------------------------------------------------------

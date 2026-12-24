@@ -60,6 +60,9 @@ def publish(*names):
     trees = [scratch / "trees" / name for name in names]
     for tree in trees:
         base_packages.write(tree, tree.name, BIN, "1.0.0")
+        if tree.name == "stage6-tests":  # at another place, another program of the same name
+            (tree / "payload/libexec").mkdir()
+            shutil.copy(BIN / "slophello", tree / "payload/libexec/stage6-crash-writer")
     repository.publish(*trees)
     return repository
 
@@ -218,6 +221,15 @@ def host():
     (other / "modules/load-order").write_text("psmouse.ko\nbochs.ko\n")
     refused("live", "module bochs.ko: locked nothing, found - ",
             "module load-order: locked - ", modules=other / "modules")
+    # A list that names itself, a module twice or what is no module. The first was read for ever.
+    for text, message in (("load-order\n", "not the file name of a module: 'load-order'"),
+                          ("psmouse.ko\nload-order\n", "a module: 'load-order'"),
+                          ("psmouse.ko\nbochs.ko\npsmouse.ko\n", "psmouse.ko is there 2 times"),
+                          ("psmouse.ko\n\nbochs.ko\n", "a module: ''"),
+                          ("../psmouse.ko\n", "a module: '../psmouse.ko'"),
+                          ("a b.ko\n", "a module: 'a b.ko'"), (".ko\n", "a module: '.ko'")):
+        (other / "modules/load-order").write_text(text)
+        refused("live", message, modules=other / "modules")
     (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.4'\n")
     refused("live", "tool xorriso: locked 1.2.3 -, found 1.2.4 -")
 
@@ -240,6 +252,20 @@ def host():
         for name in names:
             refused(name, f"file config/slop/{path}: locked - ")
         file.write_bytes(content)
+    # The packages stay the same, but another file of one of them becomes the program. What is
+    # in no image, or not in this one, changes nothing.
+    file = checkout / "packages/base.toml"
+    content = file.read_text()
+    for old, new in (('"bin/stage6-crash-writer"', '"libexec/stage6-crash-writer"'),
+                     ('"bin/slopnet"', '"libexec/slopnet"'), ("0.1.0", "0.1.9")):
+        check(old in content, f"packages/base.toml has no {old}")
+        file.write_text(content.replace(old, new))
+        if "crash" in old:
+            refused("stage6", "places packages/base.toml: locked - ")
+        else:
+            locks.build("stage6")
+            check(digest(locks.out / image.name) == normal, f"{new} changed the Stage 6 image")
+    file.write_text(content)
     # The set-user-ID bit goes to another program, and the disk gets another size.
     for name, path, old, new in (
             ("stage6", "stage10.py", '"bin/passwd": 0o4755', '"bin/slopsh": 0o4755'),
