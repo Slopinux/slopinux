@@ -95,8 +95,9 @@ the one place where the source is changed, also if there is already a copy elsew
 
 The two test programs of Stage 6 get a repository each too. `test-only` stays in their entries in
 `packages/base.toml`, and their releases say it in the file `TEST-ONLY` (D-265): an owner never
-publishes them officially, and the tests here install the pinned packages from a temporary channel. The suites that boot the Stage 6 image stay here. The optional
-Rust package (`rust-port/`, D-167) gets its repository when it becomes a package.
+publishes them officially, and the tests here install the pinned packages from a temporary channel.
+The suites that boot the Stage 6 image stay here. The optional Rust package (`rust-port/`, D-167)
+gets its repository when it becomes a package.
 
 ### The order
 
@@ -587,7 +588,8 @@ where again only an owner merges, tags, signs and publishes:
 
 `make sdk-test` builds `sloplibc`, `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`, `slopgfx`,
 `slopcc`, `sloptls`, `spam`, `stage10-firstboot`, `stage10-install`, `stage6-journal-record` and
-`stage6-crash-writer` from their own directory and the SDK, `spam` with `sloptls` beside it, and gets the bytes of the ordinary build. It also builds test programs that way.
+`stage6-crash-writer` from their own directory and the SDK, `spam` with `sloptls` beside it, and gets
+the bytes of the ordinary build. It also builds test programs that way.
 In brackets: what removes the tie.
 
 All of them:

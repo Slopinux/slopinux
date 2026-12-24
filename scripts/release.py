@@ -374,7 +374,8 @@ def attempt(args):
     print(f"release.py: {release[1]} {release[2]}: signed twice with the same result, "
           f"published, {fetched}, package installed and verified"
           + (f", updated from {releases[0][2]} and rolled back" if args.previous else "")
-          + ("; only for tests, never publish it officially" if (args.out / TEST_ONLY).exists() else ""))
+          + ("; only for tests, never publish it officially"
+             if (args.out / TEST_ONLY).exists() else ""))
 
 
 def trial(scratch, program, releases):
