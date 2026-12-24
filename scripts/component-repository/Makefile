@@ -37,8 +37,18 @@ sdk/component.mk: sdk.lock
 	$(call FETCH,run make clean)
 %/vars.mk %/library.mk: %.lock
 	$(call FETCH,delete it and run make again)
+	@$(call CONTENTS,$*) >$*/.unpacked
+
+# An unpacked library must stay what its lock pins, without a changed or a new file. sdk/ has its
+# own list of its files.
+CONTENTS = { cat $(1).lock; \
+    find $(1) ! -type d ! -path $(1)/.unpacked -exec sha256sum {} + | LC_ALL=C sort; }
+UNPACKED = $(patsubst %/,%,$(wildcard $(patsubst %.lock,%/,$(filter-out sdk.lock,$(wildcard *.lock)))))
 
 ifneq ($(MAKECMDGOALS),clean)
+$(foreach name,$(UNPACKED),$(if \
+    $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
+    $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
 include sdk/component.mk
 endif
 

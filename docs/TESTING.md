@@ -355,7 +355,8 @@ the file of the component it tests.
   pass the suite `recipe-suite` there, also with a source file more.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
-  archive must be refused when it is changed, and the unpacked source when its lock is newer.
+  archive must be refused when it is changed, and the unpacked source when its lock is newer or
+  changed, or when a file in it was edited or added.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what

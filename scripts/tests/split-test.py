@@ -501,10 +501,32 @@ def test_full(work):
 
 
 def test_library(work):
-    """A changed archive of a library is refused, and so is a source older than its lock."""
+    """A changed archive of a library is refused, and so is a source that is older than its lock
+    or is not what the lock pins."""
     out = work / "repository"
     for path in LIBRARIES:
         name = path.name.split("-")[0]
+
+        def refused(what):
+            status, output = make(out, f"{name}/vars.mk")
+            check(status != 0 and f"{name}/ is not what {name}.lock pins" in output,
+                  f"{name} was used with {what}: {output}")
+
+        source, lock = out / name / "library.mk", out / f"{name}.lock"
+        text, pinned, times = source.read_text(), lock.read_text(), lock.stat()
+        source.write_text(text + "# an edit\n")
+        refused("an edited file")
+        source.write_text(text)
+        (out / name / "new.rs").touch()
+        refused("a new file")
+        (out / name / "new.rs").unlink()
+        lock.write_text(pinned.replace(digest(path), "0" * 64))
+        os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
+        refused("a changed lock that has its old time")
+        lock.write_text(pinned)
+        os.utime(lock, ns=(times.st_atime_ns, times.st_mtime_ns))
+        status, output = make(out, f"{name}/vars.mk")
+        check(status == 0, output)
         os.utime(out / f"{name}.lock")
         status, output = make(out, f"{name}/vars.mk")
         check(status != 0 and "delete it and run make again" in output,
