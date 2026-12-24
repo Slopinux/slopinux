@@ -167,10 +167,11 @@ def tools(names):
 
 
 def scripts():
-    """What writes the image: this program, the ones it imports, and what stage10.py runs."""
+    """What writes the image and the report about it: this program, the ones it imports, what
+    stage10.py runs, and the audit, which image_report.py loads by its path."""
     loaded = [Path(module.__file__).resolve() for module in list(sys.modules.values())
               if getattr(module, "__file__", None)]
-    return [ROOT / "scripts/make-disk-image.sh",
+    return [ROOT / "scripts/make-disk-image.sh", ROOT / "scripts/elf-audit.py",
             *(path for path in loaded if path.parent == ROOT / "scripts")]
 
 
