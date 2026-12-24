@@ -7,6 +7,10 @@ checkout slopinux1. Each case is a copy of the make files in such a path, with a
 an unquoted path would hit, and runs the real `make clean` there. Everything is below
 $(BUILD)/test/checkout-path, and so is what a faulty rule would delete.
 
+`make clean` must also delete what it can when find may not open a directory in build/, as one
+that a test left as another user. A stand-in for find reports that, because the owner and root
+may open every directory. The Makefile of the components' repositories must do the same.
+
 Usage: checkout-path-test.py MAKE
 """
 
@@ -43,12 +47,13 @@ def files(directory):
     return {path.relative_to(directory) for path in directory.rglob("*") if path.is_file()}
 
 
-def clean(make, number, path, neighbour=None):
-    """Run `make clean` in a copy at PATH: its result, and which files are gone."""
+def clean(make, number, path, neighbour=None, top=ROOT, tools=None):
+    """Run `make clean` in a copy at PATH of the make files in TOP, with the programs in TOOLS:
+    its result, and which files are gone."""
     case = WORK / str(number)
     tree = case / path
-    for source in [ROOT / "Makefile", *ROOT.glob("*/*.mk")]:
-        target = tree / source.relative_to(ROOT)
+    for source in [top / "Makefile", *top.glob("*/*.mk")]:
+        target = tree / source.relative_to(top)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(source, target)
     for keep in [tree / "build/obj/file.o", *([case / neighbour / "keep"] if neighbour else [])]:
@@ -57,6 +62,8 @@ def clean(make, number, path, neighbour=None):
     before = files(case)
     env = {name: value for name, value in os.environ.items()
            if name not in ("BUILD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
+    if tools:
+        env["PATH"] = f"{tools}:{env['PATH']}"
     result = subprocess.run([make, "clean"], cwd=tree, env=env, text=True, timeout=60,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return result, before - files(case), tree
@@ -77,11 +84,24 @@ def main():
         check(f"{path!r}: build/ is deleted, and nothing else", result.returncode == 0
               and gone == {Path(path) / "build/obj/file.o"} and not (tree / "build").exists(),
               f"status {result.returncode}: {result.stdout[-300:]}")
+    tools = WORK / "tools"
+    tools.mkdir()
+    (tools / "find").write_text(f'#!/bin/sh\n{shutil.which("find")} "$@"\n'
+                                'case "$1" in *build) echo "find: Permission denied" >&2; exit 1 ;; esac\n')
+    (tools / "find").chmod(0o755)
+    for number, top in enumerate((ROOT, ROOT / "scripts/component-repository"),
+                                 len(REFUSED) + len(ACCEPTED)):
+        result, gone, tree = clean(sys.argv[1], number, "slopinux", top=top, tools=tools)
+        check(f"{top / 'Makefile'}: build/ is deleted although find fails",
+              "find: Permission denied" in result.stdout
+              and gone == {Path("slopinux/build/obj/file.o")} and not (tree / "build").exists(),
+              f"status {result.returncode}: {result.stdout[-300:]}")
     if failures:
         print(f"checkout-path-test: FAIL ({failures} checks)", file=sys.stderr)
         return 1
     shutil.rmtree(WORK)
-    print(f"checkout-path-test: PASS ({len(REFUSED)} paths refused, {len(ACCEPTED)} accepted)")
+    print(f"checkout-path-test: PASS ({len(REFUSED)} paths refused, {len(ACCEPTED)} accepted, "
+          "2 cleaned although find fails)")
     return 0
 
 
