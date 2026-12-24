@@ -496,8 +496,9 @@ one and mark the old one `Superseded by D-NNN`.
      tools that write it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`,
      Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
      enough. The line `places` has a digest of where `packages/base.toml` says each program of the
-     image is in which package: another place could be another file of the same archives. The rest
-     of that file, such as the version for the next release, changes no lock.
+     image is in which package: another place could be another file of the same archives. A program
+     with two places is refused. The rest of that file, such as the version for the next release,
+     changes no lock.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
