@@ -460,6 +460,21 @@ def test_slopcc_release(work):
           "the recipe does not build the package")
 
 
+def test_slopcc_rules(work):
+    """A change of the build rules gives new programs of the release, here only asked with -q."""
+    out = work / "repository"
+    built = f"{out}/build/slop-stage2-O0/.built"
+    status, output = make(out, "-q", built)
+    check(status == 0, f"after make release stage 2 is old: {output}")
+    for name in ("Makefile", "settings.mk", "sdk/SHA256SUMS", "slopcc/vars.mk", "slopcc/rules.mk",
+                 "sloplibc/objects.mk"):
+        times = (out / name).stat()
+        os.utime(out / name)
+        status, output = make(out, "-q", built)
+        check(status == 1, f"a newer {name} does not make stage 2 again: {output}")
+        os.utime(out / name, ns=(times.st_atime_ns, times.st_mtime_ns))
+
+
 def test_slopcc_copy(work):
     """slopcc's copy of sloplibc follows the SDK, and make clean deletes it."""
     out = work / "repository"
@@ -762,6 +777,7 @@ def main():
     if component == "spam":
         test_candidate(work, lists["suites"][0])
     if component == "slopcc":
+        test_slopcc_rules(work)
         test_slopcc_copy(work)
     if component == FULL:
         test_clean(work)

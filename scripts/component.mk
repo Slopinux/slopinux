@@ -35,6 +35,9 @@ LIBRARIES      := $(filter-out sdk,$(basename $(wildcard *.lock)))
 include sdk/sdk.mk
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk)
+# Every file the build rules are read from, as the top Makefile there has it.
+BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COMPONENT)/rules.mk \
+               $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 include settings.mk
 include $(COMPONENT)/rules.mk
 
