@@ -284,9 +284,9 @@ one and mark the old one `Superseded by D-NNN`.
   ships the faulty code.
 - **Choice:** every package that contains the library is released again with a higher version, in
   a fixed order: the fix and the SDK, the packages of this repository, `slopcc`, the other
-  components, then the locks and images. The faulty versions are withdrawn. "After a fix in a
+  components, then the locks and images. Then the faulty versions are withdrawn. "After a fix in a
   shared library" in DECENTRALIZATION.md has the steps and the table of who uses which library.
-  One loop over the `sdk.lock` files shows a component that was forgotten.
+  One loop over the lock files shows a component that was forgotten.
 - **Alternatives:** shared libraries would need one fix only, but the audit allows no
   interpreter and no `DT_NEEDED`, and that rule is not up for discussion here. Releasing only
   the programs that call the faulty function saves work, but needs a call graph of each release,
@@ -294,8 +294,11 @@ one and mark the old one `Superseded by D-NNN`.
 - **Limits:**
   - The steps are written down, not automated, and were not tried: no SDK and no base package is
     published yet.
-  - An installed system uses new packages for logins only. Its services and `/init` change with
-    a new image (D-243).
+  - The programs of an installed image are not installed packages. `spam upgrade` does not change
+    them and `spam check` does not warn about them. They change with a new image, or for logins
+    with `spam install NAME` (D-243).
+  - A faulty `slopcc` cannot be withdrawn yet, because `admin.py` in `spam-tools` has no
+    `--ignore-dependents` and recipes need `slopcc`.
   - Programs that users compiled themselves are not found by any of this.
 
 ## D-251 — Every image has a report of what is in it
