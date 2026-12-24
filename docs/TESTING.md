@@ -218,7 +218,8 @@ the file of the component it tests.
   link against a plain sloplibc/slopcrypto (D-056).
 - `make checkout-path-test` (part of `make check`) — runs the real `make clean` in small copies
   of the make files, in paths such as `R&D/slopinux`, `slopinux[1]` and `my projects/slopinux`,
-  each beside a directory that an unquoted path would hit, and in an ordinary checkout with values
+  each beside a directory that an unquoted path would hit, and in an ordinary checkout with
+  `build/bench$1`, which make expands to `build/bench`, and other values
   of `BUILD` such as `build/bench[1]`. make must refuse the path and delete nothing; with ordinary
   paths it must delete `BUILD` and nothing else. `make -n` must not run this test.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
@@ -350,8 +351,8 @@ the file of the component it tests.
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what
   must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
-  name, a release with the SDK's test or source part, a shallow clone, a broken download, a changed
-  archive, and a wrong SDK, version, commit or output directory. As root it
+  name, a release with the SDK's test or source part or with another `BUILD`, a shallow clone, a
+  broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. `slopfetch` takes about 4 s and `slopbox` 5
   s, side by side with `make -j`. The whole `make check` of a new repository, with the static
