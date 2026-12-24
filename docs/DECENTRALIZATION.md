@@ -138,8 +138,11 @@ image is a development image, built from this tree. Only an owner signs, publish
    python3 scripts/tests/live-iso-test.py build/locked /usr/share/edk2/x64/OVMF.4m.fd
    ```
 
-For an update, publish the new packages and repeat steps 3 to 6. A new kernel, loader or tool
-and a changed file of `config/slop` need steps 3 to 6 too.
+7. **Open:** nobody has decided yet who publishes the images, where, and how a user checks
+   them. An owner does it, after the two reviews that [stage10](stage10/STATUS.md) still names.
+
+For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
+and a changed file of `config/slop` or of the scripts in the locks need them too.
 
 ## Phase 3 — tools for separate projects, and pilots
 
@@ -362,17 +365,21 @@ released again:
 
 | Fix in | Packages of this repository | Packages with a repository of their own |
 |---|---|---|
-| `sloplibc` | all in `packages/base.toml`, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
+| `sloplibc` | all in `packages/base.toml` that have not moved, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
 | `slopcrypto` | `slopuser`, and `spam` as long as it is here | `spam` |
 | `sloptls` | `spam` as long as it is here | `spam` |
 
-The optional Rust package (`rust-port/`) contains `sloplibc` too, but is not published.
+A component that has moved is released from its own repository only, although `packages/base.toml`
+has it until the last step of its move. The versions of the others are in `packages/base.toml`,
+that of `slopcc` in `scripts/make-slopcc-packages.py`, and that of `slopcc-bootstrap` in
+`spam/recipes/slopcc-bootstrap/package.toml`. The optional Rust package (`rust-port/`) contains
+`sloplibc` too, but is not published.
 
 If it is not certain which programs use the faulty function, release all of them. In this order,
 where again only an owner merges, tags, signs and publishes:
 
 1. **Agent:** the fix here with a regression test, a higher number in `scripts/sdk-version`, and
-   higher versions of the affected packages in `packages/base.toml`, in one pull request. A fix
+   higher versions of the affected packages of this repository, in one pull request. A fix
    in `sloptls` starts in its own repository with a release, once it has one.
 2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
    packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
@@ -391,7 +398,7 @@ where again only an owner merges, tags, signs and publishes:
    ```
 
 5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   6).
+   7). The fixed images have to be out before the next two steps, which tell users to take them.
 6. **Owner:** withdraw the faulty versions in every channel that has them, so that `spam check`
    warns whoever installed one ([README](spam/README.md)). `admin.py` and `publisher.py` are
    those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the fingerprint of the

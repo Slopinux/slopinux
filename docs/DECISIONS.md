@@ -485,14 +485,15 @@ one and mark the old one `Superseded by D-NNN`.
   2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
      `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
      of its root metadata, the kernel, each kernel module and their load order, the loader,
-     each file of `config/slop` that is in the image, and the versions of the tools that write
+     each file of `config/slop` that is in the image, the scripts that write it, which decide
+     modes, links and accounts, and the versions of the tools that write
      it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
      loader, a module and a file have no version of their own; their SHA-256 is enough.
   3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
      versions into an empty SPAM state, compares everything with the lock and only then
      builds, with the same functions as every other image. Whatever is missing, different or
      additional is listed and stops the build. The previous image stays. The files of
-     `config/slop` are not copied, so they are compared again after the build.
+     `config/slop` and the scripts are not copied, so they are compared again after the build.
   4. It works in a directory of its own that has no `bin`, so it cannot fall back to
      `build/bin`.
   5. A newer version in the repository does not stop the build and changes nothing: the
@@ -517,9 +518,9 @@ one and mark the old one `Superseded by D-NNN`.
   - Tools are compared by version, not by content, and only those that write the image. Other
     settings of the host, for example `/etc/mtools.conf`, are not compared. So the lock and the
     images belong on the same system, best with the package snapshot of CI.
-  - The configuration comes from the checkout, not from a package, and must be as locked. Text
-    written by `scripts/stage10.py` itself (root's account, the additions to a unit,
-    `slopboot.conf`) is not in the lock.
+  - The configuration and the scripts come from the checkout, not from a package. After a change
+    in one of them the images need new locks, even if no byte of an image changes. So locks are
+    written and used on the same commit, or on one that changed none of these files.
   - The `spam` that installs the packages is the one built from this tree.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
@@ -663,8 +664,9 @@ one and mark the old one `Superseded by D-NNN`.
      in it lists what belongs to the component. It refuses a path without files, and a file
      with the component's name in its path that no entry covers.
   2. The result has two branches. `main` is the history: the commits that `git log -- PATHS`
-     lists, with their author, dates and message. Of the same change on two merged branches
-     that is only one. `build/slopinux-sdk` adds one commit that
+     lists, with their author, dates and message. Git leaves out commits of a merged branch if the
+     merge has the other side's version of these paths. So of the same change on two branches one
+     is there, and a change that a merge dropped is not. `build/slopinux-sdk` adds one commit that
      makes the repository build on its own, so that the owner can review it as a pull request.
   3. Files keep their paths, so `vars.mk`, `rules.mk` and the tests work in both places
      unchanged. What only the new repository needs (Makefile, CI, recipe, README, agent rules)
