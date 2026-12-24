@@ -21,9 +21,12 @@ all:
 sdk/component.mk: sdk.lock
 	@set -eu; \
 	if [ -e sdk ]; then echo "sdk/ is older than sdk.lock: run make clean" >&2; exit 1; fi; \
-	read -r sum url <sdk.lock; file="build/$${url##*/}"; mkdir -p build; \
+	read -r sum url <sdk.lock || [ -n "$$url" ]; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then \
-	    curl --fail --silent --show-error --location --proto '=https' --output "$$file" "$$url"; \
+	    curl --fail --silent --show-error --location --proto '=https' \
+	        --output "$$file.part" "$$url"; \
+	    echo "$$sum  $$file.part" | sha256sum --check --strict --quiet; \
+	    mv "$$file.part" "$$file"; \
 	fi; \
 	echo "$$sum  $$file" | sha256sum --check --strict --quiet; \
 	tar -xzmf "$$file"
