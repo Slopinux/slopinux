@@ -3,7 +3,8 @@
 
 locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUTS]
   Write LOCK: the newest version of each package of IMAGE in the SPAM repository, and the
-  kernel, its modules, the loader and the tools as they are now. Nothing else writes a lock.
+  kernel, its modules, the loader, the tools and the files of this repository that are in
+  the image, as they are now. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
   write the image and its report (D-251) to DIR. Any difference stops the build and leaves DIR as it was.
@@ -36,6 +37,7 @@ ROOT = stage10.ROOT
 
 class Locked(NamedTuple):
     file: str        # the name of the finished image
+    root: stage10.Image  # its root filesystem, for the installer that of its disk
     programs: str    # all programs in it, which decide its packages
     tools: str       # the programs of the host that write its bytes
 
@@ -45,12 +47,14 @@ def programs(image):
 
 
 IMAGES = {
-    "stage6": Locked("stage6-root.img", programs(stage10.STAGE6), "mke2fs"),
-    "disk": Locked("slopinux.img", programs(stage10.DISK), "mke2fs mkfs.fat mcopy"),
+    "stage6": Locked("stage6-root.img", stage10.STAGE6, programs(stage10.STAGE6), "mke2fs"),
+    "disk": Locked("slopinux.img", stage10.DISK, programs(stage10.DISK),
+                   "mke2fs mkfs.fat mcopy"),
     # It carries the disk, which is built again for it from the same inputs.
-    "installer": Locked("slopinux.iso", programs(stage10.DISK) + " stage10-install",
+    "installer": Locked("slopinux.iso", stage10.DISK,
+                        programs(stage10.DISK) + " stage10-install",
                         "mke2fs mkfs.fat mcopy xorriso python zlib"),
-    "live": Locked("slopinux-live.iso", programs(stage10.LIVE),
+    "live": Locked("slopinux-live.iso", stage10.LIVE, programs(stage10.LIVE),
                    "mkfs.fat mcopy xorriso python zlib"),
 }
 # What makes a tool print its version; the first one in the output is taken.
@@ -97,7 +101,7 @@ def compare(lock, locked, found):
 
 # ---------------------------------------------------------------------------
 # The inputs. Files are copied first and the copies compared and used, so that a file
-# changed during the build cannot slip in.
+# changed during the build cannot slip in. Those of the repository are compared again instead.
 
 def output(*command):
     """The standard output of a command, which must succeed."""
@@ -162,6 +166,15 @@ def tools(names):
     return found
 
 
+def repository_files(image):
+    """The configuration comes from the checkout, where anybody may have changed it."""
+    try:
+        return {f"file {source.relative_to(ROOT)}": f"- {digest(source)}"
+                for source in stage10.configuration(IMAGES[image].root).values()}
+    except OSError as error:
+        refuse(f"{error.strerror}: {error.filename}")
+
+
 def packages(image):
     names = IMAGES[image].programs.split()
     return sorted(package for package, definition in base_packages.PACKAGES.items()
@@ -199,7 +212,7 @@ def gather(image, options, stage, repository, versions=None):
         found |= boot_files(options, stage)
     if image == "live":
         found |= modules(options, stage)
-    return found | install(image, options, stage, repository, versions)
+    return found | repository_files(image) | install(image, options, stage, repository, versions)
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +254,9 @@ def build(options, stage):
                 make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
     except (OSError, subprocess.CalledProcessError) as error:
         refuse(f"no image was built: {error}")
+    # These alone are not copied, so one may have changed since.
+    compare(options.lock, {key: value for key, value in locked.items() if key.startswith("file ")},
+            repository_files(image))
     for name in (file, f"{file}.report"):
         (stage / name).replace(options.out / name)
     print(f"locked_image: built {options.out / file} from {options.lock}")
