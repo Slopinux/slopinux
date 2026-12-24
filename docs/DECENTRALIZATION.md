@@ -373,9 +373,12 @@ build on its own.
    git merge-base --is-ancestor FETCH_HEAD main
    ```
 
-   If it fails, commit the changes there by hand instead.
+   If it fails, commit the changes there by hand instead. The same goes for the second branch if
+   it was pushed before: write what changed as a new commit on it.
+
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
-   with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
+   with exactly the published SDK. `slophello`'s pull request still names `sdk-1`. The shared files
+   in the nine other component repositories are older than those here until this is done.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
    only in its own repository, and the copy here stays as it is. **Agent:** a pull request here
    that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
