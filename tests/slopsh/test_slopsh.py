@@ -52,6 +52,14 @@ def process_alive(pid):
     return fields.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
 
 
+def ended_or_stopped(pid):
+    """Whether `pid` has nothing left to do: its parent can collect a new state now."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] in "TZX"
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
 def asleep(pid):
     """Whether `pid` waits for something: for input, a child or a signal."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
@@ -112,10 +120,16 @@ class Terminal:
     def send(self, data):
         os.write(self.primary, data)
 
-    def notice(self, text, output=b""):
-        """Presses Enter until slopsh reports `text` about a job before its prompt. `output` is
-        what the command that started the job printed: slopsh may have reported it there."""
-        self.test.wait_for(lambda: text in output or text in self.run(b""), text)
+    def notice(self, text, output):
+        """Checks that slopsh reports `text` about a job as soon as it can. `output` has the
+        job's process ID and is what the command that started or listed the job printed: slopsh
+        may have reported it there. If not, it does so before the first prompt after the end or
+        the stop of the process."""
+        job = int(re.search(rb"\[\d+\] (?:\+ )?(\d+)", output)[1])
+        self.test.wait_for(lambda: ended_or_stopped(job), f"process {job} to end or stop: {output!r}")
+        if text not in output:
+            output += self.run(b"")
+        self.test.assertIn(text, output)
 
     def foreground(self, count=1):
         """Waits until a job of `count` programs has started and owns the terminal."""
@@ -130,6 +144,44 @@ class Terminal:
                     pass
             return group != self.child.pid and programs == count
         self.test.wait_for(started, f"{count} programs in the foreground")
+
+    def at_prompt(self):
+        """Whether slopsh has handled all its input and waits for more, so that it prints
+        nothing further by itself. It must sleep all the time that the checks take: with as
+        many voluntary switches after them as before."""
+        def sleeping():
+            status = Path(f"/proc/{self.child.pid}/status").read_text()
+            return re.findall(r"^(?:State|voluntary_ctxt_switches):\s*(\w+)", status, re.M)
+
+        before = sleeping()
+        try:
+            with open(f"/proc/{self.child.pid}/fd/0", "rb", buffering=0,
+                      opener=lambda path, flags: os.open(path, flags | os.O_NOCTTY)) as tty:
+                unread = select.select([tty], [], [], 0)[0]
+            shell = os.readlink(f"/proc/{self.child.pid}/exe")
+        except FileNotFoundError:              # it has ended; read_prompt() reports that
+            return False
+        return (before[0] == "S" and not unread and shell == str(self.shell)
+                and os.tcgetpgrp(self.primary) == self.child.pid and sleeping() == before)
+
+    def read_prompt(self, timeout=10):
+        """Returns everything slopsh prints until it waits at its prompt, however late."""
+        deadline = time.monotonic() + timeout
+        while True:
+            done = self.at_prompt()
+            while select.select([self.primary], [], [], 0)[0]:
+                try:
+                    self.output += os.read(self.primary, 4096)
+                except OSError as error:
+                    self.test.assertEqual(error.errno, errno.EIO, self.output)
+                    self.test.fail(f"terminal closed before a prompt: {self.output!r}")
+            if done:
+                break
+            self.test.assertLess(time.monotonic(), deadline,
+                                 f"waiting for a prompt: {self.output!r}")
+            time.sleep(0.01)
+        text, self.output = self.output, b""
+        return text
 
     def read_for(self, seconds):
         """Read what is available for a short while, then return and clear it."""
@@ -547,7 +599,7 @@ esac
         session = self.hook_terminal()
         session.run(b"trap 'printf \"<chld>\\n\"' CHLD")
         session.send(b"spam ins\t")
-        result = session.read_until(b"<chld>") + session.read_for(0.5)
+        result = session.read_until(b"<chld>") + session.read_prompt() + session.read_for(0.5)
         self.assertEqual(result.count(b"<chld>"), 1, result)
         self.assertIn(b"spam install", result)
         session.run(b"\x15")
@@ -769,6 +821,35 @@ esac
         self.addCleanup(terminal.close)
         return terminal
 
+    def sleep_a_second(self, session, left=b""):
+        """Runs `sleep 1`: the duration, after the prompt `left`, is 1.0s, or on a busy machine
+        more, but no more than the time that passed here."""
+        started = time.monotonic()
+        session.send(b"slopbox sleep 1\n")
+        output = session.read_prompt()
+        elapsed = time.monotonic() - started
+        shown = re.search(re.escape(left) + rb"(\d+\.\d)s$", visible(output))
+        self.assertTrue(shown, output)
+        self.assertGreaterEqual(float(shown[1]), 1.0, output)
+        self.assertLessEqual(float(shown[1]), elapsed, output)
+        return output
+
+    def test_read_prompt_of_a_late_shell(self):
+        late = self.work / "late"
+        late.write_text(f"#!{sys.executable}\nimport os, time\ntime.sleep(0.5)\n"
+                        f"os.execv({str(SHELL)!r}, ['slopsh'])\n")
+        late.chmod(0o755)
+        session = Terminal(self, self.env, self.work, shell=late)
+        self.addCleanup(session.close)
+        session.shell = SHELL
+        self.assertEqual(session.read_prompt(), b"slopsh$ ")
+        # Not at a prompt while a command runs, and never without a limit.
+        session.send(b"cat\n")
+        with self.assertRaisesRegex(AssertionError, r"waiting for a prompt: b'cat\\r\\n'"):
+            session.read_prompt(timeout=0.3)
+        session.send(b"\x04")
+        self.assertEqual(session.read_prompt(), b"cat\r\nslopsh$ ")
+
     def test_prompt_configuration_status_and_duration(self):
         mark = "#" if os.geteuid() == 0 else "$"
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -779,19 +860,17 @@ esac
             'prompt_duration_min_ms = 1000\n'
             'prompt_colors = off\n'
             'highlight = off\nsuggestions = off\n')
-        self.assertEqual(visible(session.read_for(0.4)), left)
+        self.assertEqual(visible(session.read_prompt()), left)
 
         session.send(b"false\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(left + b"1"), output)
 
         session.send(b"true\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(left), output)
 
-        session.send(b"slopbox sleep 1\n")
-        output = visible(session.read_for(1.6))
-        self.assertTrue(output.endswith(left + b"1.0s"), output)
+        self.sleep_a_second(session, left)
 
     def test_prompt_colours_and_auto_disabled(self):
         mark = "#" if os.geteuid() == 0 else "$"
@@ -802,16 +881,13 @@ esac
                   'prompt_colors = auto\n'
                   'highlight = off\nsuggestions = off\n')
         session = self.prompt_terminal(config)
-        output = session.read_for(0.4)
+        output = session.read_prompt()
         self.assertIn(b"\x1b[1m", output)
         self.assertIn(b"\x1b[34m", output)
-        session.send(b"slopbox sleep 1\n")
-        output = session.read_for(1.6)
-        self.assertIn(b"\x1b[33m", output)
-        self.assertIn(b"1.0s", visible(output))
+        self.assertIn(b"\x1b[33m", self.sleep_a_second(session))
 
         plain = self.prompt_terminal(config, NO_COLOR="1")
-        output = plain.read_for(0.4)
+        output = plain.read_prompt()
         self.assertNotIn(b"\x1b[1m", output)
         self.assertNotIn(b"\x1b[34m", output)
         left = f"{user}@~ {mark} ".encode()
@@ -825,16 +901,16 @@ esac
                   'prompt_colors = off\n'
                   'highlight = off\nsuggestions = off\n')
         always = self.prompt_terminal(common + 'prompt_status = always\n')
-        output = visible(always.read_for(0.4))
+        output = visible(always.read_prompt())
         self.assertTrue(output.endswith(f"{mark} 0".encode()), output)
         always.send(b"true\n")
-        output = visible(always.read_for(0.5))
+        output = visible(always.read_prompt())
         self.assertTrue(output.endswith(f"{mark} 0".encode()), output)
 
         never = self.prompt_terminal(common + 'prompt_status = never\n')
-        never.read_for(0.3)
+        never.read_prompt()
         never.send(b"false\n")
-        output = visible(never.read_for(0.5))
+        output = visible(never.read_prompt())
         self.assertTrue(output.endswith(f"{mark} ".encode()), output)
 
     def test_prompt_configuration_is_validated(self):
@@ -849,7 +925,7 @@ esac
                 path.chmod(0o600)
                 terminal = Terminal(self, env, self.work)
                 self.addCleanup(terminal.close)
-                output = terminal.read_for(0.4)
+                output = terminal.read_prompt()
                 self.assertIn(b":1: invalid setting", output)
                 self.assertTrue(visible(output).endswith(b"slopsh$ "), output)
 
@@ -862,9 +938,9 @@ esac
             'prompt_duration_min_ms = 0\n'
             'prompt_colors = off\n'
             'highlight = off\nsuggestions = off\n', columns=14)
-        session.read_for(0.3)
+        session.read_prompt()
         session.send(b"false\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f"{mark} ".encode()), output)
         self.assertNotIn(b"1 0ms", output)
 
@@ -872,7 +948,7 @@ esac
         nested = self.work / "żółć"
         nested.mkdir()
         session = self.prompt_terminal('prompt = "{cwd} # "\n', cwd=nested)
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith("~/żółć # ".encode()), output)
 
     def test_prompt_on_tiny_terminal(self):
@@ -882,16 +958,16 @@ esac
                     'prompt = "{mark} "\nprompt_right = "{status}"\n'
                     'prompt_status = always\nprompt_colors = off\n'
                     'highlight = off\nsuggestions = off\n', columns=columns)
-                self.assertEqual(session.read_for(0.2), b"")
+                self.assertEqual(session.read_prompt(), b"")
                 session.send(b"printf tiny\n")
-                output = session.read_for(0.3)
+                output = session.read_prompt()
                 self.assertIn(b"tiny", output)
                 self.assertNotIn(b"\x1b[", output)
 
     def test_prompt_quoted_escapes(self):
         mark = "#" if os.geteuid() == 0 else "$"
         session = self.prompt_terminal('prompt = "a\\\\b \\"q\\" {mark} "\n')
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f'a\\b "q" {mark} '.encode()), output)
 
     def test_prompt_long_directory_keeps_its_tail(self):
@@ -902,7 +978,7 @@ esac
         session = self.prompt_terminal(
             'prompt = "{cwd} {mark} "\nprompt_colors = off\n'
             'highlight = off\nsuggestions = off\n', cwd=nested)
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertIn(b"...", output)
         self.assertIn(b"directory-19", output)
 
@@ -911,10 +987,10 @@ esac
         example = (ROOT / "config/slop/slopsh-root.conf").read_text()
         session = self.prompt_terminal(example)
         user = pwd.getpwuid(os.getuid()).pw_name
-        output = visible(session.read_for(0.4))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f"{user}@~ {mark} ".encode()), output)
         session.send(b"false\n")
-        output = visible(session.read_for(0.5))
+        output = visible(session.read_prompt())
         self.assertTrue(output.endswith(f"{user}@~ {mark} 1".encode()), output)
 
     def test_long_prompt_respects_terminal_geometry(self):
@@ -929,7 +1005,7 @@ esac
                         f'prompt = "{template}"\nprompt_colors = on\n'
                         'highlight = off\nsuggestions = off\n',
                         columns=columns, cwd=nested)
-                    initial = session.read_for(0.2)
+                    initial = session.read_prompt()
                     left = visible(initial).decode()
                     # Every glyph here is a supported one-cell UTF-8 letter.
                     # Leave 11 editing cells plus the unused final column.
@@ -939,7 +1015,7 @@ esac
                     if '{cwd}' in template:
                         self.assertIn(b"...", initial)
                     session.send(b"abc\x1b[DZ")
-                    edited = session.read_for(0.2)
+                    edited = session.read_prompt()
                     positions = [int(value) for value in
                                  re.findall(rb"\x1b\[([0-9]+)G", edited)]
                     self.assertTrue(positions, edited)
@@ -948,12 +1024,12 @@ esac
                     # Read the actual edited value back, including a long row
                     # that must scroll within the terminal rather than wrap.
                     session.send(b"\x01printf '<%s>\\n' \x05" + b"x" * (columns + 10))
-                    scrolling = session.read_for(0.2)
+                    scrolling = session.read_prompt()
                     positions = [int(value) for value in
                                  re.findall(rb"\x1b\[([0-9]+)G", scrolling)]
                     self.assertTrue(all(1 <= col <= columns for col in positions), scrolling)
                     session.send(b"\n")
-                    result = session.read_for(0.3)
+                    result = session.read_prompt()
                     self.assertIn(b"\r\n<abZc" + b"x" * (columns + 10) + b">\r\n", result)
 
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
@@ -1973,8 +2049,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
     def test_notice_of_a_late_job(self):
         # Regression (#519): `notice` waits for a job that stops only after a second.
         session = self.terminal()
-        session.run(b"{ slopbox sleep 1; cat; } &")
-        session.notice(b"[1] + Stopped (SIGTTIN)")
+        session.notice(b"[1] + Stopped (SIGTTIN)", session.run(b"{ slopbox sleep 1; cat; } &"))
         with self.assertRaisesRegex(AssertionError, "waiting for"):
             self.wait_for(lambda: False, "nothing", limit=0.1)
 
@@ -1982,10 +2057,19 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         """A job that stops before the prompt after its own command is reported there, and only
         there. On a busy machine that happens to any job."""
         session = self.terminal()
-        output = session.run(b"cat & slopbox sleep 1")
+        self.fifo()
+        session.send(b"cat & cat fifo\n")
+        output = session.read_until(b"[1] ") + session.read_until(b"\r\n")
+        job = int(output.split()[-1])
+        self.wait_for(lambda: ended_or_stopped(job), "`cat` to stop")
+        self.end_fifo()                        # the end of the command in the foreground
+        output += session.read_until(b"slopsh$ ")
         self.assertIn(b"[1] + Stopped (SIGTTIN) cat\r\n", output)
         session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n", output)
         self.assertNotIn(b"Stopped", session.run(b""))
+        # A wrong notice fails, and the message shows it.
+        with self.assertRaisesRegex(AssertionError, r"Done.* not found in .*Stopped \(SIGTTIN\)"):
+            session.notice(b"[1] + Done cat\r\n", output)
 
     def test_background_lists_and_last_pid(self):
         self.command("printf '[%s]' \"$!\"", output=b"[]")
@@ -2191,11 +2275,11 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.fifo()
         session = self.terminal()
         # `&` prints the job number and pid; jobs lists it.
-        output = session.run(b"cat fifo >/dev/null &")
-        self.assertRegex(output, rb"\[1\] \d+\r\n")
+        started = session.run(b"cat fifo >/dev/null &")
+        self.assertRegex(started, rb"\[1\] \d+\r\n")
         self.assertIn(b"[1] + Running cat fifo >/dev/null\r\n", session.run(b"jobs"))
         self.end_fifo()                        # cat reads EOF and ends
-        session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
+        session.notice(b"[1] + Done cat fifo >/dev/null\r\n", started)
         self.assertNotIn(b"[1]", session.run(b"jobs"))
 
         # Ctrl-Z stops the foreground job; bg resumes it in the background.
@@ -2208,8 +2292,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertIn(b"148", session.run(b"printf %s $?"))
         self.assertIn(b"[1] cat fifo >/dev/null &\r\n", session.run(b"bg"))
         self.assertIn(b"[1] + Running", session.run(b"jobs"))
+        listing = session.run(b"jobs -l")
         self.end_fifo()
-        session.notice(b"[1] + Done cat fifo >/dev/null\r\n")
+        session.notice(b"[1] + Done cat fifo >/dev/null\r\n", listing)
 
         # A background job reading the terminal stops; fg gives it the terminal.
         session.notice(b"[1] + Stopped (SIGTTIN) cat\r\n", session.run(b"cat &"))
@@ -2296,6 +2381,29 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                      "trap 'n=x$n; case $n in x) : >fifo; wait $p;; esac' CHLD; (exit 0); "
                      "case $n in xx) printf ok;; *) printf %s $n;; esac", output=b"ok")
 
+    def read_pipe(self, pipe, marker, limit):
+        """Reads from a program's output until `marker` is there."""
+        deadline = time.monotonic() + limit
+        output = b""
+        while marker not in output:
+            remaining = deadline - time.monotonic()
+            ready = remaining > 0 and select.select([pipe], [], [], remaining)[0]
+            self.assertTrue(ready, f"waiting for {marker!r}: {output!r}")
+            data = os.read(pipe.fileno(), 4096)
+            self.assertTrue(data, f"output ended before {marker!r}: {output!r}")
+            output += data
+        return output
+
+    def test_read_pipe_has_a_limit(self):
+        read_end, write_end = os.pipe()
+        with open(read_end, "rb") as pipe:
+            with open(write_end, "wb", buffering=0) as writer:
+                writer.write(b"some")
+                with self.assertRaisesRegex(AssertionError, "waiting for b'ready': b'some'"):
+                    self.read_pipe(pipe, b"ready", 0.1)
+            with self.assertRaisesRegex(AssertionError, "output ended before b'ready'"):
+                self.read_pipe(pipe, b"ready", 10)
+
     def test_job_table_limit_and_many_job_operands(self):
         # Hold every job on a pipe the test closes, so none ends early.
         read_end, write_end = os.pipe()
@@ -2312,10 +2420,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             os.close(read_end)
             read_end = -1
             try:
-                lines = b""
-                deadline = time.monotonic() + 60
-                while b"ready" not in lines and time.monotonic() < deadline:
-                    lines += child.stdout.read1(4096)
+                lines = self.read_pipe(child.stdout, b"ready", 60)
                 os.close(write_end)
                 write_end = -1
                 output, errors = child.communicate(timeout=60)
