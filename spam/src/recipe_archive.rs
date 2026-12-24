@@ -2,7 +2,7 @@
 //! checked manifest. No archive paths, links, modes or timestamps on the wire.
 use crate::{package, patch, recipe::{self, Origin, Recipe}, repo_metadata::RecipeTarget};
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
-use sloplibc::ffi;
+use slopcrypto::{slop_ed25519_sign, slop_ed25519_verify};
 
 const MAGIC: &[u8; 8] = b"SLREC\x01\r\n";
 const DOMAIN: &[u8] = b"Slopinux .slrecipe v1\0";
@@ -113,7 +113,7 @@ impl Prepared {
         let mut signature = [0; SIG];
         // SAFETY: fixed-size key and signature, valid message slice.
         unsafe {
-            ffi::slop_ed25519_sign(seed.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_mut_ptr());
+            slop_ed25519_sign(seed.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_mut_ptr());
         }
         self.body.extend_from_slice(&signature);
         self.body
@@ -145,7 +145,7 @@ pub fn verify<'a>(bytes: &'a [u8], keys: &[[u8; 32]]) -> Result<Verified<'a>, Er
     let msg = message(body);
     if !keys.iter().any(|key| {
         // SAFETY: signature is the final 64 bytes, key and message are valid slices.
-        unsafe { ffi::slop_ed25519_verify(key.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_ptr()) == 1 }
+        unsafe { slop_ed25519_verify(key.as_ptr(), msg.as_ptr().cast(), msg.len(), signature.as_ptr()) == 1 }
     }) {
         return Err(Error::Signature);
     }

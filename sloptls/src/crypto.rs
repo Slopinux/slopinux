@@ -1,5 +1,5 @@
 //! The slopcrypto primitives the TLS 1.3 protocol uses (D-094, D-110), through the
-//! declarations in `sloplibc/rust/ffi.rs`. Together with `verify.rs` this module holds
+//! declarations in `slopcrypto/rust/lib.rs`. Together with `verify.rs` this module holds
 //! every `unsafe` block of the crate; each has its SAFETY comment.
 //!
 //! - SHA-256 (streaming, for the transcript), HMAC-SHA256, HKDF-SHA256: the hash of
@@ -40,7 +40,7 @@ impl<const N: usize> Drop for Secret<N> {
 pub fn wipe(buffer: &mut [u8]) {
     // SAFETY: the pointer and length describe the live, writable slice; slop_wipe
     // writes exactly that many bytes and keeps no reference.
-    unsafe { ffi::slop_wipe(buffer.as_mut_ptr().cast(), buffer.len()) }
+    unsafe { slopcrypto::slop_wipe(buffer.as_mut_ptr().cast(), buffer.len()) }
 }
 
 /// Compares two byte strings in time that depends only on their length. Strings of
@@ -51,14 +51,14 @@ pub fn ct_equal(a: &[u8], b: &[u8]) -> bool {
     }
     // SAFETY: both pointers are valid for `a.len()` bytes (the lengths are equal);
     // slop_constant_time_equal only reads them.
-    unsafe { ffi::slop_constant_time_equal(a.as_ptr().cast(), b.as_ptr().cast(), a.len()) == 1 }
+    unsafe { slopcrypto::slop_constant_time_equal(a.as_ptr().cast(), b.as_ptr().cast(), a.len()) == 1 }
 }
 
 /// Fills `out` from the kernel's getrandom(2) (slopcrypto's `slop_getrandom`, the only
 /// random source in Slopinux, D-074). Returns the errno on failure.
 pub fn getrandom(out: &mut [u8]) -> Result<(), i32> {
     // SAFETY: the pointer and length describe the live, writable slice.
-    if unsafe { ffi::slop_getrandom(out.as_mut_ptr().cast(), out.len()) } == 0 {
+    if unsafe { slopcrypto::slop_getrandom(out.as_mut_ptr().cast(), out.len()) } == 0 {
         Ok(())
     } else {
         Err(ffi::errno())
@@ -67,20 +67,20 @@ pub fn getrandom(out: &mut [u8]) -> Result<(), i32> {
 
 /// A running SHA-256 (the transcript hash, RFC 8446 4.4.1).
 #[derive(Clone, Copy)]
-pub struct Sha256(ffi::Sha256Ctx);
+pub struct Sha256(slopcrypto::Sha256Ctx);
 
 impl Sha256 {
     pub fn new() -> Sha256 {
-        let mut ctx = ffi::Sha256Ctx { state: [0; 8], bit_length: 0, block: [0; 64], used: 0 };
-        // SAFETY: `ctx` is a valid, writable slop_sha256_ctx (layout asserted in ffi.rs).
-        unsafe { ffi::slop_sha256_init(&mut ctx) };
+        let mut ctx = slopcrypto::Sha256Ctx { state: [0; 8], bit_length: 0, block: [0; 64], used: 0 };
+        // SAFETY: `ctx` is a valid, writable slop_sha256_ctx (layout asserted in slopcrypto).
+        unsafe { slopcrypto::slop_sha256_init(&mut ctx) };
         Sha256(ctx)
     }
 
     pub fn update(&mut self, data: &[u8]) {
         // SAFETY: the context was initialised by slop_sha256_init; `data` is valid for
         // its length. The total input of a TLS transcript is far below 2^61 bytes.
-        unsafe { ffi::slop_sha256_update(&mut self.0, data.as_ptr().cast(), data.len()) }
+        unsafe { slopcrypto::slop_sha256_update(&mut self.0, data.as_ptr().cast(), data.len()) }
     }
 
     /// The hash of everything so far; the running state is not changed.
@@ -88,7 +88,7 @@ impl Sha256 {
         let mut copy = self.0;
         let mut out = [0u8; 32];
         // SAFETY: `copy` is an initialised context; `out` has the 32 bytes it writes.
-        unsafe { ffi::slop_sha256_final(&mut copy, out.as_mut_ptr()) };
+        unsafe { slopcrypto::slop_sha256_final(&mut copy, out.as_mut_ptr()) };
         out
     }
 }
@@ -102,14 +102,14 @@ impl Default for Sha256 {
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     // SAFETY: `data` is valid for its length; `out` has the 32 bytes slop_sha256 writes.
-    unsafe { ffi::slop_sha256(data.as_ptr().cast(), data.len(), out.as_mut_ptr()) };
+    unsafe { slopcrypto::slop_sha256(data.as_ptr().cast(), data.len(), out.as_mut_ptr()) };
     out
 }
 
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     // SAFETY: `key` and `data` are valid for their lengths; `out` has 32 bytes.
-    unsafe { ffi::slop_hmac_sha256(key.as_ptr().cast(), key.len(), data.as_ptr().cast(), data.len(), out.as_mut_ptr()) };
+    unsafe { slopcrypto::slop_hmac_sha256(key.as_ptr().cast(), key.len(), data.as_ptr().cast(), data.len(), out.as_mut_ptr()) };
     out
 }
 
@@ -122,7 +122,7 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> Result<Secret<32>, CryptoFailure
     let mut prk = Secret::<32>::zero();
     // SAFETY: `salt` and `ikm` are valid for their lengths; `prk` has the 32 bytes
     // written.
-    let status = unsafe { ffi::slop_hkdf_sha256_extract(salt.as_ptr().cast(), salt.len(), ikm.as_ptr().cast(), ikm.len(), prk.0.as_mut_ptr()) };
+    let status = unsafe { slopcrypto::slop_hkdf_sha256_extract(salt.as_ptr().cast(), salt.len(), ikm.as_ptr().cast(), ikm.len(), prk.0.as_mut_ptr()) };
     if status == 0 {
         Ok(prk)
     } else {
@@ -134,7 +134,7 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> Result<Secret<32>, CryptoFailure
 pub fn hkdf_expand(prk: &[u8; 32], info: &[u8], out: &mut [u8]) -> Result<(), CryptoFailure> {
     // SAFETY: `prk` has 32 bytes, `info` is valid for its length, `out` is writable for
     // its length and overlaps neither (distinct borrows).
-    let status = unsafe { ffi::slop_hkdf_sha256_expand(prk.as_ptr(), prk.len(), info.as_ptr().cast(), info.len(), out.as_mut_ptr(), out.len()) };
+    let status = unsafe { slopcrypto::slop_hkdf_sha256_expand(prk.as_ptr(), prk.len(), info.as_ptr().cast(), info.len(), out.as_mut_ptr(), out.len()) };
     if status == 0 {
         Ok(())
     } else {
@@ -171,8 +171,8 @@ pub fn seal(aead: Aead, key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], text: &mut
     // `nonce` and `tag` are distinct borrows that cannot overlap `text`.
     let status = unsafe {
         match aead {
-            Aead::Aes128Gcm => ffi::slop_aes128_gcm_seal(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), p, tag.as_mut_ptr()),
-            Aead::ChaCha20Poly1305 => ffi::slop_chacha20_poly1305_seal(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), p, tag.as_mut_ptr()),
+            Aead::Aes128Gcm => slopcrypto::slop_aes128_gcm_seal(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), p, tag.as_mut_ptr()),
+            Aead::ChaCha20Poly1305 => slopcrypto::slop_chacha20_poly1305_seal(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), p, tag.as_mut_ptr()),
         }
     };
     if status == 0 {
@@ -199,8 +199,8 @@ pub fn open(aead: Aead, key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], text: &mut
     // place), and `aad`, `key`, `nonce`, `tag` are distinct borrows.
     let status = unsafe {
         match aead {
-            Aead::Aes128Gcm => ffi::slop_aes128_gcm_open(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), tag.as_ptr(), p),
-            Aead::ChaCha20Poly1305 => ffi::slop_chacha20_poly1305_open(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), tag.as_ptr(), p),
+            Aead::Aes128Gcm => slopcrypto::slop_aes128_gcm_open(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), tag.as_ptr(), p),
+            Aead::ChaCha20Poly1305 => slopcrypto::slop_chacha20_poly1305_open(key.as_ptr(), nonce.as_ptr(), aad.as_ptr().cast(), aad.len(), p.cast_const().cast(), text.len(), tag.as_ptr(), p),
         }
     };
     if status == 0 {
@@ -240,7 +240,7 @@ fn kex_result(status: i32) -> Result<(), KexError> {
 pub fn x25519_public(scalar: &Secret<32>) -> Result<[u8; 32], KexError> {
     let mut out = [0u8; 32];
     // SAFETY: both arrays have the 32 bytes slopcrypto.h declares.
-    kex_result(unsafe { ffi::slop_x25519_public_key(out.as_mut_ptr(), scalar.0.as_ptr()) })?;
+    kex_result(unsafe { slopcrypto::slop_x25519_public_key(out.as_mut_ptr(), scalar.0.as_ptr()) })?;
     Ok(out)
 }
 
@@ -250,7 +250,7 @@ pub fn x25519(scalar: &Secret<32>, peer: &[u8; 32]) -> Result<Secret<32>, KexErr
     let mut out = Secret::<32>::zero();
     // SAFETY: all three arrays have 32 bytes; the output may overlap the inputs, and
     // here it does not.
-    kex_result(unsafe { ffi::slop_x25519(out.0.as_mut_ptr(), scalar.0.as_ptr(), peer.as_ptr()) })?;
+    kex_result(unsafe { slopcrypto::slop_x25519(out.0.as_mut_ptr(), scalar.0.as_ptr(), peer.as_ptr()) })?;
     Ok(out)
 }
 
@@ -258,7 +258,7 @@ pub fn x25519(scalar: &Secret<32>, peer: &[u8; 32]) -> Result<Secret<32>, KexErr
 pub fn p256_public(private: &Secret<32>) -> Result<[u8; 65], KexError> {
     let mut out = [0u8; 65];
     // SAFETY: `out` has 65 bytes (SLOP_P256_PUBLIC_KEY_SIZE), `private` 32.
-    kex_result(unsafe { ffi::slop_p256_public_key(out.as_mut_ptr(), private.0.as_ptr()) })?;
+    kex_result(unsafe { slopcrypto::slop_p256_public_key(out.as_mut_ptr(), private.0.as_ptr()) })?;
     Ok(out)
 }
 
@@ -266,6 +266,6 @@ pub fn p256_public(private: &Secret<32>) -> Result<[u8; 65], KexError> {
 pub fn p256_ecdh(private: &Secret<32>, peer: &[u8; 65]) -> Result<Secret<32>, KexError> {
     let mut out = Secret::<32>::zero();
     // SAFETY: `out` has 32 bytes, `private` 32 and `peer` 65, as slopcrypto.h declares.
-    kex_result(unsafe { ffi::slop_p256_ecdh(out.0.as_mut_ptr(), private.0.as_ptr(), peer.as_ptr()) })?;
+    kex_result(unsafe { slopcrypto::slop_p256_ecdh(out.0.as_mut_ptr(), private.0.as_ptr(), peer.as_ptr()) })?;
     Ok(out)
 }
