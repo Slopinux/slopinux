@@ -201,9 +201,9 @@ image is a development image, built from this tree. Only an owner signs, publish
    pinned by its SHA-256, and raises `VERSION` in `slopfetch/main.c` to the version in
    `packages/base.toml`. Neither is written yet, and without the first the locks would name
    Arch's kernel. **Owner:** merge it.
-2. **Owner:** publish the SDK of the merged commit if its number has no release yet
-   ([step 2](#moving-a-component)), because step 4 compares with it. On the same commit, sign and
-   publish in `core` the packages that `make packages` writes
+2. **Owner:** publish the SDK of the merged commit if its number has no release yet ([step
+   2](#moving-a-component)), because step 4 compares with its libraries. On the same commit, sign
+   and publish in `core` the packages that `make packages` writes
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
    archives.
@@ -524,9 +524,10 @@ where again only an owner merges, tags, signs and publishes:
    ```
 
 5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   7). The check in step 4 there names every package in a lock or in `packages/released.txt` that
-   still contains the old library. The fixed images have to be out before the next two steps, which
-   tell users to take them.
+   7). The check in step 4 there names every package that still contains the old library: those in
+   the locks, and the newest one of each name in `packages/released.txt`. It cannot check a `slopcc`
+   that was made here (D-259): compare its commit with the fix by hand. The fixed images have to
+   be out before the next two steps, which tell users to take them.
 6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
    so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
    `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the
