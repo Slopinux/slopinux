@@ -352,7 +352,9 @@ the file of the component it tests.
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
-  The recipe's commands, run on this host with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there.
+  The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
+  the package with their modes and no others, so that a recipe cannot hide a command of the
+  system either (D-243), and its programs must pass the suite `recipe-suite` there.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer.
