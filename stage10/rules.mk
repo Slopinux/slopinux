@@ -1,7 +1,7 @@
 # Rules of stage10, read by the top Makefile after every vars.mk.
 
 .PHONY: image iso stage10-tools stage10-test slopboot slopboot-pin-test live-iso run-test-live \
-    run-test-stage10
+    run-test-stage10 run-tests-media
 
 CHECK_TARGETS += stage10-test
 
@@ -21,6 +21,7 @@ stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
 stage10-test: stage10-tools slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
 	$(PYTHON) scripts/tests/live-mounts-test.py
+	$(PYTHON) scripts/tests/stage10-hang-test.py
 
 slopboot-pin-test:
 	$(PYTHON) scripts/tests/slopboot-pin.py "$(BUILD)"
@@ -54,3 +55,7 @@ run-test-live: live-iso
 
 run-test-stage10: iso
 	$(PYTHON) scripts/tests/stage10-test.py "$(BUILD)" "$(OVMF)"
+
+# Every suite that boots a medium through UEFI: one CI job (D-244). They are not in
+# run-tests, which must not need SlopBoot and the media tools.
+run-tests-media: run-test-stage10 run-test-live

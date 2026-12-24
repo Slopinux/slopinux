@@ -46,7 +46,7 @@ def make_sentinel(path):
 
 
 def desktop(qmp, deadline, mode):
-    screenshot = build / f"desktop-{mode}.ppm"
+    screenshot = logs / f"live-{mode}-desktop.ppm"
     while time.monotonic() < deadline:
         qmp.screendump(screenshot)
         pixels = screenshot.read_bytes().split(b"\n", 3)[-1]
@@ -94,7 +94,7 @@ def boot(work, mode):
             if not console.wait_for(b"Starting automatically", 10):
                 raise TimeoutError("missing SlopBoot countdown")
             text_deadline = time.monotonic() + 4
-            qmp.screendump(build / f"slopboot-{mode}.ppm")
+            qmp.screendump(logs / f"live-{mode}-slopboot.ppm")
             graphical = mode in ("graphical", "usb-graphical", "fallback")
             if graphical:
                 qmp.send_key("g")
@@ -121,7 +121,7 @@ def boot(work, mode):
                     break
             else:
                 raise TimeoutError("no response from tty1")
-            qmp.screendump(build / f"live-{mode}.ppm")
+            qmp.screendump(logs / f"live-{mode}.ppm")
             if mode == "fallback":
                 # The renderer's diagnostic must be inside the one-shot marker directory.
                 qmp.send_key("cat /run/live-desktop-started/error > /dev/ttyS0\n")
@@ -153,15 +153,17 @@ def boot(work, mode):
             if (b"loglevel=7" in console.output) != (mode == "usb"):
                 raise RuntimeError("wrong verbosity")
             qmp.send_key("slopctl poweroff\n")
-            if proc.wait(timeout=max(0, deadline - time.monotonic())):
+            console.read(deadline - time.monotonic())
+            if proc.wait(timeout=max(1, deadline - time.monotonic())):
                 raise RuntimeError("QEMU failed")
         except BaseException:
             if qmp and proc.poll() is None:
-                qmp.screendump(build / f"live-{mode}-failure.ppm")
+                qmp.screendump(logs / f"live-{mode}-failure.ppm")
             print(console.output[-1200:], file=sys.stderr)
             raise
         finally:
             proc.kill()
+            (logs / f"live-{mode}.log").write_bytes(console.output)
             if qmp:
                 qmp.close()
     check_unchanged(original)
@@ -173,9 +175,12 @@ if __name__ == "__main__":
     vga = runpy.run_path(str(Path(__file__).with_name("vga-console-test.py")))
     build = Path(sys.argv[1]).resolve()
     build.relative_to(Path(__file__).resolve().parents[2] / "build")
+    logs = build / "logs"
+    logs.mkdir(exist_ok=True)
     iso = build / "slopinux-live.iso"
     accel = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
-    timeout = float(os.getenv("TIMEOUT") or 180)
+    # Four times the slowest boot under TCG, 55 s, rounded up (D-081).
+    timeout = float(os.getenv("TIMEOUT") or 240)
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         directory = Path(tmp)
         make_sentinel(directory / "sentinel.img")

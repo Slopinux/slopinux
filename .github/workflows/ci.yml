@@ -1,11 +1,11 @@
-# Continuous integration (D-085, D-087, D-149, D-152): `make check`, `make run-tests`,
-# `make slopcc-components-test`, `make slopcc-stage2-suites` and `make
-# slopcc-stage2-opt-suites` on every pull request and every push to main, on GitHub's
-# x86_64 Linux runners.
+# Continuous integration (D-085, D-087, D-149, D-152, D-244): `make check`, `make
+# run-tests`, `make run-tests-media`, `make slopcc-components-test`, `make
+# slopcc-stage2-suites` and `make slopcc-stage2-opt-suites` on every pull request and every
+# push to main, on GitHub's x86_64 Linux runners.
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. Eight jobs run in parallel:
+# exact tool versions and does not change when Arch updates. Nine jobs run in parallel:
 # `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
 # where suites that need root or extra capabilities report SKIP exactly as they do
 # locally; and `make check` again as root (D-087), with Docker's default capability
@@ -17,7 +17,9 @@
 # built by slopcc's tools (D-149 choice 1). `make slopcc-stage2-suites` and
 # `make slopcc-stage2-opt-suites` run slopcc's own suites once more, on the slopcc, slopas,
 # slopld and sloparc that slopcc's tools built (D-152 choices 7 and 12): two jobs, because
-# one would come close to the time limit on a slow runner.
+# one would come close to the time limit on a slow runner. `make run-tests-media` boots the
+# disk, the installer and Live through UEFI firmware and SlopBoot (D-244). Only that job
+# installs the tools for it and checks out SlopBoot, and it builds nothing else.
 #
 # Each `make check` above is two jobs, `make check-rest` and `make check-slopcc-opt`,
 # which together run every suite of `make check` (D-236; make check-parts-test). A pull
@@ -34,12 +36,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  # A manual run may choose the accelerator of make run-tests: tcg on an x86_64
-  # runner measures the slow path that the QEMU deadlines are derived from (D-081).
+  # A manual run may choose the accelerator of make run-tests and make run-tests-media: tcg
+  # on an x86_64 runner measures the slow path that the QEMU deadlines are derived from
+  # (D-081).
   workflow_dispatch:
     inputs:
       qemu_accel:
-        description: QEMU accelerator for make run-tests (kvm, or tcg to measure TCG times)
+        description: QEMU accelerator for the QEMU suites (kvm, or tcg to measure TCG times)
         type: choice
         options: [kvm, tcg]
         default: kvm
@@ -97,7 +100,7 @@ jobs:
     needs: attribution
     if: ${{ !cancelled() && needs.attribution.outputs.docs_only != 'true' }}
     # The ordinary-user jobs are named after their target ("make check-rest", "make
-    # check-slopcc-opt", "make run-tests",
+    # check-slopcc-opt", "make run-tests", "make run-tests-media",
     # "make slopcc-components-test", "make slopcc-stage2-suites",
     # "make slopcc-stage2-opt-suites").
     name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
@@ -109,6 +112,8 @@ jobs:
         # user: the account the build and the tests run as (D-087).
         # dir: that account's private copy of the checkout, where everything is built
         # and tested (D-088).
+        # build: what to build before the target runs, if not everything (all).
+        # packages, submodules: tools and Git submodules that only this job needs.
         include:
           - target: check-rest
             user: slop
@@ -119,6 +124,12 @@ jobs:
           - target: run-tests
             user: slop
             dir: /home/slop/slopinux
+          - target: run-tests-media
+            user: slop
+            dir: /home/slop/slopinux
+            build: iso live-iso
+            packages: clang lld dosfstools mtools libisoburn edk2-ovmf
+            submodules: true
           - target: slopcc-components-test
             user: slop
             dir: /home/slop/slopinux
@@ -138,8 +149,8 @@ jobs:
       image: archlinux:base-20261129.0.632636
       # --init: a real PID 1 that reaps the orphans some suites create on purpose.
       # --device /dev/kvm: required, the container does not start on a runner without
-      # it (GitHub's standard Linux runners have it). make run-tests requires KVM
-      # (QEMU_ACCEL=kvm below, D-081).
+      # it (GitHub's standard Linux runners have it). make run-tests and make
+      # run-tests-media require KVM (QEMU_ACCEL=kvm below, D-081).
       options: --init --device /dev/kvm
     defaults:
       run:
@@ -152,7 +163,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /var/cache/pacman/pkg
-          key: pacman-${{ env.ARCH_SNAPSHOT }}-v1
+          # A saved cache never changes, so a job with further packages has its own.
+          key: pacman-${{ env.ARCH_SNAPSHOT }}${{ matrix.packages && format('-{0}', matrix.target) || '' }}-v1
 
       - name: Install the build host tools
         run: |
@@ -166,15 +178,16 @@ jobs:
           pacman -Suu --noconfirm --needed \
               gcc binutils make python git cpio diffutils grep sed gawk findutils \
               coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
-              qemu-user linux-zen rustup openssl
+              qemu-user linux-zen rustup openssl ${{ matrix.packages }}
           # linux-zen's mkinitcpio hook installs D-010's default kernel path.
           test -f /boot/vmlinuz-linux-zen
           pacman -Q gcc binutils python qemu-system-x86 qemu-user linux-zen fakeroot rustup \
-              openssl
+              openssl ${{ matrix.packages }}
 
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: ${{ matrix.submodules || false }}
 
       # CI pins the minimum supported Rust version from RUST_VERSION in scripts/toolchain.mk.
       # This exercises the lower bound accepted by make check-env (D-099).
@@ -246,7 +259,7 @@ jobs:
           if [ "$TEST_USER" != root ]; then
               as_user=(runuser -u "$TEST_USER" -- env HOME="/home/$TEST_USER" PATH="$PATH")
           fi
-          "${as_user[@]}" make -j"$(nproc)" all
+          "${as_user[@]}" make -j"$(nproc)" ${{ matrix.build || 'all' }}
 
       - name: Check the test workspace trust boundary
         working-directory: ${{ matrix.dir }}
@@ -277,7 +290,7 @@ jobs:
           # fail if KVM does not start, instead of falling back to TCG, so a passing run
           # used KVM; every report and the log carry "qemu-timing: accel=..." lines.
           accel=()
-          if [ "${{ matrix.target }}" = run-tests ]; then
+          if [[ "${{ matrix.target }}" = run-tests* ]]; then
               case "$REQUESTED_ACCEL" in
                   kvm|tcg) accel=("QEMU_ACCEL=$REQUESTED_ACCEL") ;;
                   *) echo "qemu_accel must be kvm or tcg, got '$REQUESTED_ACCEL'" >&2; exit 1 ;;
@@ -287,7 +300,7 @@ jobs:
           # others, -Otarget so each suite's output stays in one piece. A TCG run stays
           # serial: its times are what the QEMU deadlines are derived from (D-081).
           parallel=(-j"$(nproc)" -k -Otarget)
-          if [ "$REQUESTED_ACCEL" = tcg ] && [ "${{ matrix.target }}" = run-tests ]; then
+          if [ "$REQUESTED_ACCEL" = tcg ] && [[ "${{ matrix.target }}" = run-tests* ]]; then
               parallel=(-k)
           fi
           "${as_user[@]}" env "${accel[@]}" make "${parallel[@]}" ${{ matrix.target }}
@@ -305,9 +318,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          # check-rest-reports, check-slopcc-opt-reports, run-tests-reports, slopcc-components-test-reports,
-          # slopcc-stage2-suites-reports, slopcc-stage2-opt-suites-reports and
-          # check-rest-root-reports and check-slopcc-opt-root-reports.
+          # The name of the job's target, for example check-rest-reports and, for the
+          # root jobs, check-rest-root-reports.
           name: ${{ matrix.target }}${{ matrix.user == 'root' && '-root' || '' }}-reports
           path: |
             ${{ matrix.dir }}/build/reports/

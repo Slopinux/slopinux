@@ -25,7 +25,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 - **Implemented:** RAM-only tty1 shell and graphical terminal (D-229, D-231)
 - **Missing:** hardware validation
 - **Builds:** `live-iso`
-- **Tests:** `run-test-live`: five KVM boots PASS
+- **Tests:** `run-test-live`: six boots PASS 2026-12-23 (KVM and TCG)
 - **Known problems:** unauthenticated local root, UEFI only
 
 ### Stage 10 media
@@ -34,7 +34,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 - **Implemented:** UEFI disk, installer ISO and first-boot accounts (D-228)
 - **Missing:** stable release
 - **Builds:** `image`, `iso`
-- **Tests:** `stage10-test`, `run-test-stage10` PASS 2026-12-21
+- **Tests:** `stage10-test`, `run-test-stage10` (seven boots, KVM and TCG) PASS 2026-12-23
 - **Known problems:** QEMU only, fixed empty virtio disk, private ttyS0 required; no Secure Boot or hardware validation
 
 ## Known issues
