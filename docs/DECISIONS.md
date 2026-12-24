@@ -357,7 +357,8 @@ one and mark the old one `Superseded by D-NNN`.
   4. `image/base.cpio` is a small Slopinux: slopinit, slopctl, sloplogd, slopsh and slopbox
      with its links. `BOOT_TEST` in `sdk.mk` appends a second archive with the component's
      audited programs and its script `/test`. The kernel unpacks both in order, so a program
-     also replaces the image's own of the same name.
+     also replaces the image's own of the same name. One named `slopinit` is put in as `/init`, the
+     others in `/bin`.
   5. slopinit runs the script as the unit `test`. A second unit, `result`, asks PID 1 how it
      ended, prints `boot-test: PASS` or `FAIL` with the reason and powers off. The test
      passes only if the console has the whole line `[result] boot-test: PASS`. slopinit
