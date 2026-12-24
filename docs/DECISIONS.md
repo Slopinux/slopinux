@@ -325,8 +325,9 @@ one and mark the old one `Superseded by D-NNN`.
   3. It returns the regular files it placed, with path, source and mode, for the later
      report. Links, directories and FIFOs are not in that list.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
-     installed SPAM profile. It works for all three trees; only the Stage 6 command has
-     the option `--installed` so far.
+     installed SPAM profile. So far only the Stage 6 tree can be made from a profile, with
+     the option `--installed`: the disk also needs `stage10-firstboot`, which its package
+     has in `libexec/`, and the function looks only for `passwd` there. A later step changes that.
   5. `make-stage6-root-image.sh` is gone; `stage10.py stage6` replaces it. As a wrapper it
      would only have passed its arguments on. The refused paths, the check for missing
      programs and `spam check` before the image is touched are the same.
