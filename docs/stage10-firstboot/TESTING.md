@@ -6,10 +6,14 @@ Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md).
   so this runs its source with every function that would change the system replaced by one that
   prints its name (`tests/stage10-firstboot/steps.c`). `fork`, `waitpid` and the reading of standard
   input are the real ones. Before it starts, its object file must not use any other function of the
-  C library than a short list of harmless ones, so a new system call in the program cannot reach the
-  host. The cases: user names that are accepted (also of 32 letters) and 18 inputs that are not, an
-  account of an earlier try, an account database that cannot be read, each step failing, and a
-  process ID other than 1. In every failure the machine must be powered off and `/init` must stay.
+  C library than a short list of harmless ones, nor have a `syscall`, `sysenter` or `int $0x80` of its
+  own, so a new system call in the program cannot reach the host unless it is hidden from `objdump` on
+  purpose. Small programs that must be refused are compiled for this, and never linked or run.
+  The cases: user names that are accepted (also of 32 letters) and 22 inputs that are not, an
+  account of an earlier try, an account database that cannot be read, each step failing, a
+  command that is killed by a signal, is missing, cannot be started or is lost, a message that
+  cannot be written, and a process ID other than 1. In every failure the machine must be powered
+  off and `/init` must stay.
   What the user types for `passwd` must not be read by this program.
 - In its own repository `make run-tests` boots the program twice in QEMU:
   `boot-test-stage10-firstboot` has only the program, as `/init`, which gives up without `/etc/passwd` and powers off, and

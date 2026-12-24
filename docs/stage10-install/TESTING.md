@@ -6,12 +6,14 @@ Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md).
   the build host, so this runs its source with every function that would reach a file or the system
   replaced (`tests/stage10-install/steps.c`): the image and the disk exist only as positions. Before
   it starts, its object file must not use any other function of the C library than a short list of
-  harmless ones, so a new system call in the program cannot reach the host. The cases: a good disk;
+  harmless ones, nor have a `syscall`, `sysenter` or `int $0x80` of its own, so a new system call in
+  the program cannot reach the host unless it is hidden from `objdump` on purpose. Small programs
+  that must be refused are compiled for this, and never linked or run. The cases: a good disk;
   an image or a disk of the wrong kind, size or sector size, one that cannot be opened or read, and
-  one whose first or last byte is not zero; 11 wrong answers; and a failed write, `fsync`, cache
-  flush, comparison and `close`. Nothing may be written before the right answer, the comparison must
-  come after the cache flush, and no failure may be called an installation. As another process than
-  PID 1 it must do nothing.
+  one whose first or last byte is not zero; 11 wrong answers; and a failed question, seek,
+  read, write, `fsync`, cache flush, comparison and `close`. Nothing may be written before the right
+  answer, the comparison must come after the cache flush, and no failure may be called an
+  installation. As another process than PID 1 it must do nothing.
 - In its own repository `make run-tests` boots the program twice in QEMU:
   `boot-test-stage10-install` has only the program, as `/init`, which gives up without an image and a disk and powers off, and
   `boot-test-stage10-install-refused` runs `tests/stage10-install/boot.sl`: root starts the program in

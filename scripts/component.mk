@@ -6,7 +6,8 @@
 #   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
 #   RELEASE_PROGRAMS  the programs of build/bin that the package has
 #   RELEASE_DIRECTORY where it has them: bin, the default, or libexec for a program that is no
-#                     command (D-264)
+#                     command (D-264). Only settings.mk counts: neither the environment nor the
+#                     command line can change it, because the recipe has the place too
 #   RELEASE_SOURCES   the files that the recipe builds them from; none for a program that
 #                     cannot be built on Slopinux: the package then has no recipe
 #   RELEASE_TEST_ONLY yes for a package that no official channel may have, because its program is
@@ -76,7 +77,14 @@ include $(LIBRARIES:%=%/library.mk)
 # Every file the build rules are read from, as the top Makefile there has it.
 BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COMPONENT)/rules.mk \
                $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
+RELEASE_DIRECTORY := bin
 include settings.mk
+ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file bin)
+ifneq ($(origin RELEASE_DIRECTORY) $(RELEASE_DIRECTORY),file libexec)
+$(error RELEASE_DIRECTORY must be bin or libexec and set in settings.mk only, not \
+    "$(RELEASE_DIRECTORY)" from $(origin RELEASE_DIRECTORY))
+endif
+endif
 include $(COMPONENT)/rules.mk
 
 all: $(ALL_TARGETS)
@@ -173,7 +181,7 @@ ifdef RELEASE_PROGRAMS
 RELEASE_FILES = $(if $(RELEASE_TEST_ONLY),--test-only) \
                 $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),\
-                    $(or $(RELEASE_DIRECTORY),bin)/$(program)=build/bin/$(program))
+                    $(RELEASE_DIRECTORY)/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	$(CHECK_VERSION)
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
