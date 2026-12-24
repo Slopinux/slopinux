@@ -305,6 +305,9 @@ one and mark the old one `Superseded by D-NNN`.
     scope only root can do that; in the user scope it affects that user alone.
   - The list is written by hand. The test fails when an image gets a command that is not
     in it.
+  - `release.py prepare` checks the files of the package, not what its recipe installs. Here
+    `run-test-slopcc-package` compares the two for the recipes it builds.
+  - The list comes with the SDK. A component with an older SDK does not know newer commands.
   - An installed base program is used by logins only. Services, `init` and programs started
     by a fixed path still use `/bin`, and a new image does not replace an older version
     in the profile.
