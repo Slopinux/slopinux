@@ -68,25 +68,26 @@ class Report:
         self.rows[path] = (kind, "-" if mode is None else f"{mode:04o}", content, package,
                            version, result, source)
 
-    def tree(self, prefix, top, sources, *, modes=True):
+    def tree(self, prefix, top, sources, *, programs=(), modes=True):
         """Every entry of the directory `top`. sources: {path: its source}, a file or, for
-        what is no file of the repository or build, a text."""
+        what is no file of the repository or build, a text. programs: the paths that have to
+        be programs, whatever is there."""
         for path in [top, *top.rglob("*")]:
             name = path.relative_to(top).as_posix()
             status = path.lstat()
             kind = next(kind for test, kind in TYPES if test(status.st_mode))
             row = {}
             if kind == "file":
-                row = self.origin(path, sources.get(name))
+                row = self.origin(path, sources.get(name), name in programs)
             elif kind == "link":
                 row = {"content": str(path.readlink())}
             self.add(prefix if name == "." else f"{prefix}/{name}", kind,
                      stat.S_IMODE(status.st_mode) if modes else None, **row)
 
-    def origin(self, path, source):
+    def origin(self, path, source, program):
         row = {"content": digest(path)}
         with open(path, "rb") as file:
-            if file.read(4) == b"\x7fELF" and path.suffix != ".ko":
+            if program or file.read(4) == b"\x7fELF" and path.suffix != ".ko":
                 row["result"] = audit(path)
         if isinstance(source, Path):
             if self.profile and source.is_relative_to(self.profile.tree):
