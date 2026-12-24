@@ -283,7 +283,7 @@ one and mark the old one `Superseded by D-NNN`.
      system tree of its own: it carries the finished disk image.
   2. What differs is data: `STAGE6`, `DISK` and `LIVE` name `/init`, the programs, units,
      accounts, extra files and modes. Slopbox links, directories and common modes are
-     listed once.
+     listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
      report. Links, directories and FIFOs are not in that list.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
