@@ -57,11 +57,15 @@ $(BUILD)/.audit-slopinit:
 	@touch $@
 """
 SLOPHELLO = "$(eval $(call BOOT_INIT,slophello,%s))\n"
-# What runs in place of `run-tests`, whose other suites are in this repository's run-tests anyway:
-# the target, a line on the console and a part of what make prints.
+# What differs from `run-tests` and the line of boot.sl. sloplibc's and spam's other suites are in
+# this repository's run-tests anyway: the target, a line on the console and a part of what make prints.
 RUN = {
     "sloplibc": ("run-test-libc", "libc-test: PASS", "QEMU boot (libc-test): PASS"),
     "spam": ("boot-test-spam", PASS, "boot-test-spam: PASS"),
+    # Two boots each: as PID 1 they must give up, and boot.sl starts them as another process.
+    "stage10-firstboot": ("run-tests", "Setup failed. Powering off; retry on next boot.",
+                          "boot-test-stage10-firstboot: PASS"),
+    "stage10-install": ("run-tests", "Installation aborted.", "boot-test-stage10-install: PASS"),
 }
 # The components whose own repository boots them.
 SPLIT = [name for name in split_test.components()

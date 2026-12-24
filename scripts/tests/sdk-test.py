@@ -58,6 +58,8 @@ COMPONENTS = {
     "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
+    "stage10-firstboot": (["stage10-firstboot"], ["bin/stage10-firstboot"]),
+    "stage10-install": (["stage10-install"], ["bin/stage10-install"]),
 }
 # Component: the directories its tests are in, and the programs that are compared: all those
 # that link the SDK's test part, and the other test programs in C.
@@ -75,6 +77,8 @@ TESTS = {
     "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
                                     "sloptls-trace"]),
     "spam": (["tests/spam"], ["spam-https-test-ubsan", "sandbox-probe"]),
+    "stage10-firstboot": (["tests/stage10-firstboot"], ["stage10-firstboot-steps"]),
+    "stage10-install": (["tests/stage10-install"], ["stage10-install-steps"]),
 }
 
 

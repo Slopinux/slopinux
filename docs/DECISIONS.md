@@ -3421,7 +3421,8 @@ one and mark the old one `Superseded by D-NNN`.
      now. Recipes can use it at once, because every package has its own directory in `/deps`. In a
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
-     (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`):
+     (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`,
+     `stage10-firstboot`, `stage10-install`):
      `build = ["slopcc", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the dependency in
      one change, not before `sloplibc` is in the channel. They work with the old and the new
      `slopcc`. `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
