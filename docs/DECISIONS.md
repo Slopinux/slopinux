@@ -280,6 +280,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-259 | The released packages are checked for the libraries they contain (amends D-252) | project (this file) |
 | D-260 | sloplibc builds in its own repository, and a component can be tried with a candidate of it | project (this file) |
 | D-261 | A library's package, and how slopcc and sloplibc share the C library (amends D-219, D-241, D-254) | project (this file) |
+| D-262 | A component's repository that exists already is written again without a new history (amends D-246) | project (this file) |
 
 ---
 
@@ -682,11 +683,11 @@ one and mark the old one `Superseded by D-NNN`.
      to documents that stay here into web addresses.
   5. The same commits and arguments give the same commit IDs. When this repository has moved
      on, another run usually only adds commits to `main`. But if a merge brought a change that was
-     here already, `main` can have the other of the two commits. So before a push to a repository
-     that has a `main`, that one must be an ancestor of the new one, and a push is never forced. The
-     one new commit has the author, date and model credit of the last change to
-     `<component>/repository/`. The script uses no network, pushes nothing and refuses a shallow
-     clone.
+     here already, `main` can have the other of the two commits, and changed lists change the whole
+     history. A push is never forced: D-262 says how a repository that has a `main` is written
+     again. The one new commit has the author, date and model credit of the last change to
+     `<component>/repository/`. The script uses the network only for D-262, pushes nothing and
+     refuses a shallow clone.
   6. `make split-test` writes the repository from the working tree and runs its `make check`
      and `make release` with the SDK archive of the same build. The program must equal the
      ordinary build's, and the recipe must also compile a source file that is added.
@@ -3450,3 +3451,41 @@ one and mark the old one `Superseded by D-NNN`.
   - No test covers that a directory of another owner is refused, unless it runs as root.
   - The trial's previous version of a component has the same files. Added, changed and removed
     headers are tested in `release-test` with a stand-in library.
+
+## D-262 — A component's repository that exists already is written again without a new history (amends D-246)
+
+- **Date:** 2026-12-24 · **Status:** proposed for review
+  ([#531](https://github.com/Slopinux/slopinux/issues/531)).
+- **Problem:** `scripts/split-component.py` writes the whole history from the lists in `split.toml`.
+  When a list changes, every commit since the first use of that file gets another ID. For `spam` and
+  `slopbox` the `main` written now does not contain the published one, so it could only be pushed
+  with force, which AGENTS.md §6 forbids. The published repositories also have a pull request each,
+  with commits that exist only there.
+- **Choice:** the option `--published REPOSITORY` reads both branches of the existing repository, and
+  what the script writes contains them.
+  1. **`main`:** if the new history contains the published one, it is used as it is. If not, the
+     published history stays and gets one commit with the files of the new one. Its message lists
+     the commits here since the last export and the files that are gone.
+  2. **Changes made there:** the message of the script's commit names the commit here that it was
+     written from. If the published `main` has other files than that commit, somebody changed it
+     there. The script then stops and names the files.
+  3. **`build/slopinux-sdk`:** a three-way merge of the published branch and the files written now.
+     Its base is the last commit there that the script wrote, so what was changed only there stays.
+     The script stops at a conflict and names the files.
+  4. At the end the script checks that both branches contain the published ones. It still pushes
+     nothing.
+- **Alternatives:** a push with force loses the commits that the pull requests and other clones
+  use. Lists that never change would keep files in a component that it no longer needs. A merge of
+  the two histories would show each old commit twice. Doing it by hand, as the plan said before,
+  cannot be repeated or tested.
+- **Limits:**
+  - The one commit has several changes at once, with the author and date of the last of them. The
+    single commits stay here, and the message names them.
+  - After such a commit the published `main` never is the written history again, so each later
+    refresh adds one commit too.
+  - A lock or workflow commit that was changed only in the pull request there conflicts with the
+    one the script writes now. That is wanted: a person has to choose.
+- **Evidence:** `split-test-slopfetch` writes a made-up component twice with a copied file that the
+  second list no longer has, and pushes without force. On copies of the published repositories of
+  `spam`, `slopbox`, `slopfetch`, `slopcc` and `slopnet` both branches contained the published ones and
+  had the same files as a new export (2026-12-24, nothing pushed).

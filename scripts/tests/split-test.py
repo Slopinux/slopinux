@@ -27,8 +27,9 @@ bytes when everything in the SDK that is or contains it is spoiled. slopfetch an
 sloplibc.lock must link that sloplibc, and may not find the SDK's headers (D-260).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
-history with merges and renames, one with the same change on two branches, that `make clean` spares
-the component's sources, and what must fail: a file left out of the repository or of its list, a
+history with merges and renames, one with the same change on two branches, a repository that is
+written again after its list of files changed (#531), that `make clean` spares the component's
+sources, and what must fail: a file left out of the repository or of its list, a
 shallow clone, a broken download, a wrong archive, SDK, version or commit.
 
 sdk-boot-test.py boots the programs in such repositories and uses write() of this file.
@@ -238,8 +239,7 @@ def test_history(work):
 
 def test_same_change(work):
     """Of the same change on two merged branches the history has one commit, the first
-    parent's. So a later main need not contain an earlier one, and the check before a push that the
-    script's help names must notice it."""
+    parent's. So a later main need not contain an earlier one, which --published is for."""
     source = work / "same"
     git(work, "init", "--quiet", "--initial-branch=main", source)
 
@@ -274,6 +274,116 @@ def test_same_change(work):
     commit("another change", "3\n")
     written("same-3", ["start", "the same change", "another change"])
     check(not contained("same-1", "same-3"), "a main without the earlier one is not noticed")
+
+
+def test_refresh(work):
+    """A repository that exists already is written again, after a file went out of the lists and
+    with changes made only there: both branches must contain the published ones (#531)."""
+    source, published = work / "refresh", work / "published"
+    git(work, "init", "--quiet", "--initial-branch=main", source)
+    clock = 1700000000
+
+    def save(where, message, changes):
+        nonlocal clock
+        clock += 60
+        for name, content in changes.items():
+            path = where / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink() if content is None else path.write_text(content)
+        git(where, "add", "--all")
+        git(where, "commit", "--quiet", "--message", f"{message}\n\nCo-Authored-By: {message}",
+            env={**IDENTITY, "GIT_AUTHOR_DATE": f"{clock} +0100"})
+
+    def lists(*copies):
+        return f"moves = ['tool']\ncopies = {['LICENSE', *copies]}\nstays = []\n"
+
+    def again(name):
+        out = work / "refreshed" / name  # where ../published is another directory
+        status, output = run_script(source, "tool", out, "--published", "../published", full=True)
+        return status, output, out
+
+    def tips(repository):
+        return git(repository, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
+
+    def push(repository):  # without a force, as an agent does
+        git(repository, "push", "--quiet", published, "main", split.BRANCH)
+        check(tips(published) == tips(repository), "the push did not change both branches")
+
+    def refused(name, message):
+        status, output, out = again(name)
+        check(status == 1 and message in output, f"{name}, expected '{message}': {output}")
+
+    def change_there(branch, message, changes):
+        copy = work / f"there-{clock}"
+        git(work, "clone", "--quiet", "--branch", branch, published, copy)
+        save(copy, message, changes)
+        git(copy, "push", "--quiet", "origin", branch)
+
+    shared = {path.relative_to(ROOT).as_posix(): path.read_text()
+              for path in (ROOT / split.SHARED).rglob("*") if path.is_file()}
+    lines = "".join(f"line {n}\n" for n in range(20))
+    save(source, "first", {
+        **shared, split.WORKFLOW: "on: workflow_call\n", "LICENSE": "free\n",
+        "scripts/sdk-version": (ROOT / "scripts/sdk-version").read_text(), "helper": "1\n",
+        "tool/a": "1\n", "tool/repository/split.toml": lists("helper"),
+        "tool/repository/README.md": lines, "tool/repository/settings.mk": lines})
+    status, output = run_script(source, "tool", work / "refresh-1", full=True)
+    check(status == 0, output)
+    git(work, "clone", "--quiet", "--bare", work / "refresh-1", published)
+    status, output, out = again("refresh-same")
+    check(status == 0 and tips(out) == tips(published), f"nothing is new, but it changed: {output}")
+
+    # Only main grew: it is the ordinary one.
+    save(source, "second", {"tool/a": "2\n"})
+    status, output, out = again("refresh-2")
+    check(status == 0, output)
+    status, plain = run_script(source, "tool", work / "plain-2", full=True)
+    check(git(out, "rev-parse", "main") == git(work / "plain-2", "rev-parse", "main"), output)
+    push(out)
+
+    # The helper is no longer copied, and the pull request there has changes of its own.
+    change_there(split.BRANCH, "only there", {"README.md": lines.replace("line 1\n", "there\n"),
+                                              "new": "there\n"})
+    save(source, "third", {
+        "helper": None, "tool/a": "3\n", "tool/repository/split.toml": lists(),
+        "tool/repository/README.md": lines.replace("line 18\n", "here\n")})
+    status, plain = run_script(source, "tool", work / "plain-3", full=True)
+    git(work / "plain-3", "fetch", "--quiet", published, "main")
+    check(status == 0 and not split.contains(work / "plain-3", "main", "FETCH_HEAD"),
+          "a changed list does not change the history: this test shows nothing")
+    status, output, out = again("refresh-3")
+    check(status == 0, output)
+    check(split.files(out, "main") == split.files(work / "plain-3", "main"), "main: other files")
+    message = git(out, "log", "-1", "--format=%B", "main")
+    check("third" in message and "second" not in message and "- helper\n" in message
+          and message.strip().endswith("\n\nCo-Authored-By: third"), message)
+    new, plain = (split.files(repository, split.BRANCH) for repository in (out, work / "plain-3"))
+    check((out / "README.md").read_text() == lines.replace("line 1\n", "there\n")
+          .replace("line 18\n", "here\n") and (out / "new").read_text() == "there\n"
+          and {name for name in new.keys() | plain.keys() if new.get(name) != plain.get(name)}
+          == {"README.md", "new"}, f"{split.BRANCH}: {sorted(new)}")
+    push(out)
+
+    # Again on top of that, first with nothing new.
+    status, output, out = again("refresh-3-same")
+    check(status == 0 and tips(out) == tips(published), f"nothing is new, but it changed: {output}")
+    save(source, "fourth", {"tool/a": "4\n"})
+    status, output, out = again("refresh-4")
+    check(status == 0 and (out / "tool/a").read_text() == "4\n"
+          and (out / "new").read_text() == "there\n", output)
+    message = git(out, "log", "-1", "--format=%B", "main")
+    check("fourth" in message and "third" not in message, message)
+    push(out)
+
+    # What a person has to merge.
+    change_there(split.BRANCH, "the same line", {"settings.mk": "there\n" + lines})
+    save(source, "fifth", {"tool/repository/settings.mk": "here\n" + lines})
+    refused("refresh-5", "has other changes in settings.mk")
+    change_there("main", "in main", {"tool/a": "there\n"})
+    refused("refresh-6", "changes that were not made here: tool/a")
+    git(source, "checkout", "--quiet", "--orphan", "other")
+    save(source, "another history", {})
+    refused("refresh-7", "does not contain")
 
 
 def test_written(work, component, lists):
@@ -979,6 +1089,7 @@ def main():
     if component == FULL:
         test_history(work)
         test_same_change(work)
+        test_refresh(work)
         test_refusals(work, lists)
     serve(work)
     if component == FULL:
