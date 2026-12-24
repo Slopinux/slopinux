@@ -314,10 +314,12 @@ the file of the component it tests.
 - `make run-test-sdk` (part of `run-tests`) — boots components from their own directory and
   the unpacked archive, in `build/test/sdk-boot/` (D-240). `slopfetch` must pass
   `tests/slopfetch/boot.sl` in the SDK's test image, and `slophello` must boot as PID 1.
-  Five more boots must fail, each with the line on the console that shows why: a script
+  With this build's `slopinit` as the component's program a boot test must pass.
+  Six more boots must fail, each with the line on the console that shows why: a script
   that prints the success line in four ways and exits 1, a script killed by a signal, a
-  script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints
-  the expected text only as part of a longer line. A script file that does not exist must
+  script that hangs (30 s deadline), a test image without a script, a PID 1 that prints
+  the expected text only as part of a longer line, and `slophello` in the place of
+  `slopinit`. A script file that does not exist must
   stop make before a boot. Up to three guests run at a time.
 - `make component-ci-test` (part of `check`) — the reusable workflow for components names the
   container image and package snapshot of `ci.yml`, can only read and uses no secret, and
