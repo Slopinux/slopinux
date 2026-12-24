@@ -19,11 +19,14 @@ components themselves (some with the Makefile), 44 involved other shared code an
 the Makefile. Separate repositories could avoid at most the last two groups, about 66.
 So shared files are split first.
 
-Measured again on 2026-12-23, after the documents and the Makefile were split (phase 0): 14
-merges, one with a conflict, only in `docs/DECISIONS.md` (two branches had taken the same
-number) and `docs/STATUS.md`. #475 and #476 changed one component each and edited no shared
-file. Joining the three branches of #484, which all changed the build itself, still gave
-conflicts in the Makefile's target lists and the shared documents. 14 merges are few, so
+Measured again on 2026-12-23: the 14 merges from #468 to #483, after the documents were split
+(phase 0); 10 of them came after the split of the Makefile (#472). GitHub made 11 of the 14, and
+those never conflict, so only the merges made locally can be compared: about 480 of 611 had
+conflicts before and 1 of 3 after, only in `docs/DECISIONS.md` (two branches had taken the same
+number) and `docs/STATUS.md`. #475 and #476 edited no shared file. #476, a change of `slopsh`,
+also edited `slopcc/vars.mk`, because `slopcc`'s build repeats how `slopsh`'s fault test is
+linked. Joining the three branches of #484, which all changed the build itself, still gave
+conflicts in the Makefile's target lists and the shared documents. Three merges are few, so
 measure once more when the components have moved.
 
 Counted on 2026-12-23, commits since 2026-12-08 that change a component's code or tests, and
@@ -59,31 +62,33 @@ channel. All base packages of an image come from one signed channel (D-256).
 
 The name is that of the repository and of its package, if it has one. "Together with" names the
 code that several programs compile in today. There must never be two copies of it that people
-edit, so before the move it becomes a library or a public header of one of them.
+edit, so before the move it becomes a library or a public header of one of them. "Edit it in" is
+the one place where the source is changed, also if there is already a copy elsewhere; "here" is
+`Slopinux/slopinux`. Step 4 of [the move](#moving-a-component) changes it.
 
-| Repository | Holds | Today in | Together with | Used by | State |
-|---|---|---|---|---|---|
-| `slophello` | program | `slophello/` | nothing | SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
-| `slopfetch` | program | `slopfetch/` | nothing | images | prepared (3B) |
-| `slopbox` | program; its commands are links to it | `slopbox/` | nothing | images, SDK | prepared |
-| `slopsh` | program | `slopsh/` | nothing | images, SDK | prepared |
-| `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | nothing; starts `login-verify` | images | prepared |
-| `spam` | program | `spam/` | nothing; links `sloptls` | images, SDK | prepared |
-| `sloptls` | library (Rust) | `sloptls/` | nothing | `spam` | prepared as source; no package yet: a compiled Rust library works only with the `rustc` that made it, so the owners have to decide what it would hold (D-261) |
-| `slopcc` | the compiler | `slopcc/` | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
-| `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | see `slopcc` | recipes, users | not prepared |
-| `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | `slopcc` | `slopcc`'s recipe | not prepared |
-| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | nothing | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
-| `slopcrypto` | library | `slopcrypto/` | nothing | `sloptls`, `spam`, the account programs, SDK | not prepared |
-| `slopnet` | program | `slopnet/` | nothing | images, SDK | not prepared |
-| `slopinit` | program | `slopinit/` | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
-| `slopctl` | program | `slopinit/` | see `slopinit` | images, SDK | not prepared |
-| `sloplogd` | program | `sloplog/` | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
-| `sloplog` | program | `sloplog/` | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
-| `stage10-firstboot`, `stage10-install` | one program each | `stage10/` | nothing | disk, installer | not prepared |
-| `kernel` | configuration and build scripts; no SPAM package | own repository | nothing | images | exists (D-257), no release yet |
-| `slopboot` | the boot loader; no SPAM package | own repository | nothing | images | exists |
+| Repository | Holds | Today in | Edit it in | Together with | Used by | State |
+|---|---|---|---|---|---|---|
+| `slophello` | program | `slophello/` | its own repository | nothing | Stage 1 image, the Rust package's test image, SDK, compiler and SPAM tests | has its repository; switches to the SDK (3A) |
+| `slopfetch` | program | `slopfetch/` | here | nothing | images | prepared (3B) |
+| `slopbox` | program; its commands are links to it | `slopbox/` | here | nothing | images, SDK | prepared |
+| `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
+| `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
+| `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
+| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; no package yet: a compiled Rust library works only with the `rustc` that made it, so the owners have to decide what it would hold (D-261) |
+| `slopcc` | the compiler | `slopcc/` | here | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
+| `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | here | see `slopcc` | recipes, users | not prepared |
+| `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | here | `slopcc` | `slopcc`'s recipe | not prepared |
+| `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | `slopcrypto`, whose functions its Rust crate declares | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
+| `slopcrypto` | library | `slopcrypto/` | here | `sloplibc`: its Rust interface | `sloptls`, `spam`, the account programs, SDK | not prepared |
+| `slopnet` | program | `slopnet/` | here | nothing | images, SDK | not prepared |
+| `slopinit` | program | `slopinit/` | here | `slopctl`: `util.c`, `control.h`; `sloplogd`: `protocol.h` | images, SDK | not prepared |
+| `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
+| `sloplogd` | program | `sloplog/` | here | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
+| `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
+| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
+| `stage10-firstboot`, `stage10-install` | one program each | `stage10/` | here | nothing | disk, installer | not prepared |
+| `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
+| `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
 
 Two packages are not programs of the system. `stage6-tests` has the test programs of the Stage 6
 image and is never published: proposed is to keep it here with the tests of the whole system.
@@ -94,15 +99,22 @@ The optional Rust package (`rust-port/`, D-167) gets its repository when it beco
 1. **The SDK, then the seven prepared components**, `slopfetch` first as the pilot. Their two
    releases and the images follow [the steps below](#moving-a-component).
 2. **`sloplibc`, then `slopcrypto`.** After that the SDK is made from their pinned releases, not
-   from files here. The work can be prepared side by side with item 1.
+   from files here. The work can be prepared side by side with item 1. Proposed: the Rust
+   declarations of `slopcrypto` move from `sloplibc` to `slopcrypto` before that gets its
+   repository. Otherwise a changed function needs a release of both, `slopcrypto` first.
 3. **`slopnet`**, which shares no code.
-4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after the shared headers have one owner.
+4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after their shared code and headers have one
+   owner.
 5. **The account programs**, after their shared code is a library. They check passwords, so each
    step needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`.**
 7. **`slopas`, `slopld`, `sloparc`, `cc` and `slopcc-bootstrap`** out of `slopcc`'s package. The
    compiler looks for its tools, headers and libraries beside itself, and recipes name
-   `/deps/slopcc/`, so lookup, recipes and packages change together.
+   `/deps/slopcc/`, so lookup, recipes and packages change together. Their shared code has to
+   have one owner first.
+
+The libraries for the shared code of items 4, 5 and 7 have no name and no row in the table yet.
+That is open.
 
 An agent may change this order if a dependency asks for it, and says so in the pull request.
 
@@ -114,7 +126,8 @@ copy goes when its condition is met:
 | Copy | In | Goes when |
 |---|---|---|
 | `scripts/tests/hostcaps.py` and its test | `slopbox`; here for `slopnet` | `slopnet` moves: then it is in the SDK for both |
-| `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package: then both come from its pinned release |
+| `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
+| `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
@@ -182,34 +195,42 @@ image is a development image, built from this tree. Only an owner signs, publish
 1. **Owner:** decide who signs for `core`. All base packages, `slopfetch` too, must be in the
    one repository that the images use (D-256). `core` is the one meant for that. Publish the
    first release of [Slopinux/kernel](https://github.com/Slopinux/kernel), Linux 7.4 (D-257).
-2. **Owner:** sign and publish the packages that `make packages` writes
-   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). First raise `VERSION` in
-   `slopfetch/main.c` as described there.
+   **Agent:** then a pull request here that makes this kernel the default in place of Arch's,
+   pinned by its SHA-256, and raises `VERSION` in `slopfetch/main.c` to the version in
+   `packages/base.toml`. Neither is written yet, and without the first the locks would name
+   Arch's kernel. **Owner:** merge it.
+2. **Owner:** publish the SDK of the merged commit if its number has no release yet
+   ([step 2](#moving-a-component)), because step 4 compares with it. On the same commit, sign and
+   publish in `core` the packages that `make packages` writes
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
+   package comes from its own release ([step 8](#moving-a-component)). A version never has two
+   archives.
 3. **Owner or agent:** on the system that will build the images, best the container and
-   package snapshot of CI, write the locks. `HEX` is the fingerprint a client gives to
-   `spam repo add`, and `FILE` the CA file for `https`.
+   package snapshot of CI, write the locks. `HEX` is the fingerprint of `core` that a client gives
+   to `spam repo add`, and `FILE` the CA file for `https`.
 
    ```sh
    make image-locks SPAM_REPO=https://spam.piwo.ovh/core SPAM_REPO_NAME=core \
        SPAM_ROOT_SHA256=HEX SPAM_CA=FILE
-   git diff packages/
+   git add -N packages/*.lock && git diff packages/
    ```
 
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
-   was made from, and check what the packages contain (D-259). `SUM` is the SHA-256 of the SDK
-   archive and `COMMIT` the commit of its tag. Name every library that has a `NAME.lock`
-   somewhere, today only `sloptls`:
+   was made from. Add one also for each new release, made with the SDK in its own repository, of a
+   package that is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`). Then check
+   what the packages contain (D-259):
 
    ```sh
-   python3 scripts/released_inputs.py packages/{disk,installer,live}.lock \
-       --sdk SUM --sdk-commit COMMIT --library sloptls=SHA256
+   python3 scripts/released_inputs.py
    ```
 
-   **Owner:** compare the versions and sums of the three locks and the new lines with what was
-   published, and merge them in a pull request of their own.
+   It prints the SDK and the libraries that it compared with. **Owner:** compare the three locks,
+   the new lines and these sums with what was published, and merge the locks and lines in a pull
+   request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
    system. They are written to `build/locked/`, each with its report. Any difference stops
-   the build and is named.
+   the build and is named. If one image is refused, all three in `build/locked/` stay as they
+   were.
 
    ```sh
    make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE
@@ -226,7 +247,7 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```
 
 For an update, publish the new packages and repeat steps 3 to 6. A new kernel, loader or tool
-needs steps 3 to 6 too.
+and a changed file of `config/slop` need steps 3 to 6 too.
 
 ## Phase 3 — tools for separate projects, and pilots
 
@@ -311,8 +332,8 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    `split-test.py` and `scripts/component.mk` describe the keys and variables.
 3. Write `tests/NAME/boot.sl`, a script that a booted Slopinux runs as root.
 4. Run `make split-test-NAME` and `make run-test-sdk`. No list has to be edited for that. Then
-   run `make check`, `make run-tests` and `make release` once in
-   `build/test/split/NAME/repository`, where the first test left the SDK.
+   run `make check` and `make run-tests` once in `build/test/split/NAME/repository`, where the
+   first test left the SDK and has already run `make release`.
 5. List the suites that stay here in `docs/NAME/TESTING.md`, and add a row to the table below.
 
 **Move.** Only an owner merges, tags, signs and publishes. In this order:
@@ -348,9 +369,11 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    request. Before the next step, compare the moved files with those of `COMMIT`, and require a
    new CI run with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
-   only in its own repository, and the copy here stays as it is.
+   only in its own repository, and the copy here stays as it is. **Agent:** a pull request here
+   that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
-   there that raises it. **Owner:** merge it.
+   there that raises it. If a package with that version was already published from here, take the
+   next one. **Owner:** merge it.
 6. **Owner:** tag the release there, `X.Y.Z` being the version. CI tests it and keeps the
    unsigned files as the artifact `release`. Check, sign and publish them to `dev`
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package `slopcc` in
@@ -362,12 +385,15 @@ the component's files, and `build/slopinux-sdk`, one commit that makes it build 
    ```
 
 7. **Agent:** in QEMU, install the package from `dev` and build it from the recipe.
-8. Steps 5 to 7 again for a second release, then update to it and roll back.
+8. Steps 5 to 7 again for a second release, then update to it and roll back. **Owner:** for a
+   package of the images, then publish the same signed files in `core` too, which the images use
+   (D-256).
 9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
    and removes the files under `moves` in `split.toml`, except `docs/NAME/DECISIONS.md` if the
-   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay. It also
-   changes what else names the component: `COMPONENTS` in the `Makefile`, its entry in
-   `packages/base.toml`, links to its documents, and what the table says.
+   index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay until
+   [their condition](#copies-that-exist-only-for-the-move) is met. It also changes what else names
+   the component: `COMPONENTS` in the `Makefile`, its entry in `packages/base.toml`, links to its
+   documents, and what the tables say.
 
 | | `sloplibc` | `slopfetch` | `slopbox` | `sloptls` | `slopgfx` | `slopsh` | `spam` | `slopcc` |
 |---|---|---|---|---|---|---|---|---|
@@ -392,10 +418,11 @@ release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`
 `sloplibc` is a library too (D-260). Its archive has the C and Rust source; `make release` builds
 `start.o`, `libsloplibc.a`, the UBSan build and the Rust crate from it. The SDK in its repository
 has an older `sloplibc`, which nothing there uses. Any component can be tried with a candidate
-before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Step 9 has to
-wait for [the list below](#what-still-ties-sloplibc). The release also has the SPAM
-package with the headers, `start.o` and `libsloplibc.a`, without a recipe; [D-261](DECISIONS.md) has
-the order in which it and `slopcc` are published.
+before its release: `sloplibc.lock` replaces the SDK's library, headers and Rust crate. Delete
+`build/` before the lock is added or removed. Step 9 has to wait for
+[the list below](#what-still-ties-sloplibc). The release also has the SPAM package with the
+headers, `start.o` and `libsloplibc.a`, without a recipe; [D-261](DECISIONS.md) has the order in
+which it and `slopcc` are published.
 
 `spam` moves directly after `sloptls`, because until step 9 a change of the library would have
 to be made in two places. What differs:
@@ -446,45 +473,70 @@ condition is left, and all four images pass their QEMU suites from pinned packag
 
 ### After a fix in a shared library
 
-Every program contains its own copy of `sloplibc`, and some of `slopcrypto` and `sloptls`. An
-installed program keeps the old code until its package is released again with the new library
-(D-252). What has to be released again:
+Every program contains its own copy of `sloplibc`, and some of `slopcrypto` and `sloptls`. It
+keeps the old code until it is released again with the new library (D-252). What has to be
+released again:
 
 | Fix in | Packages of this repository | Packages with a repository of their own |
 |---|---|---|
-| `sloplibc` | all in `packages/base.toml` | all; `slopcc` also carries the library for the programs it builds |
+| `sloplibc` | all in `packages/base.toml`, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
 | `slopcrypto` | `slopuser`, and `spam` as long as it is here | `spam` |
 | `sloptls` | `spam` as long as it is here | `spam` |
+
+The optional Rust package (`rust-port/`) contains `sloplibc` too, but is not published.
 
 If it is not certain which programs use the faulty function, release all of them. In this order,
 where again only an owner merges, tags, signs and publishes:
 
 1. **Agent:** the fix with a regression test in the library's own repository and a release of it,
-   once it has one; until then here. Then here the new pin of the library, a higher number in
-   `scripts/sdk-version`, and higher versions of the affected packages in `packages/base.toml`, in
-   one pull request.
-2. **Owner:** merge it, publish the SDK (the tag `sdk-N`), then sign and publish the packages
-   that `make packages` writes.
-3. **Agent:** in each affected component repository a pull request with the new `sdk.lock` and
-   a higher version. `slopcc` comes first, because the recipes of the others build with it.
-   **Owner:** merge, tag, sign and publish each.
+   once that is where it is edited ([the table](#the-repository-of-each-program)); until then the
+   fix is made here. Then here one pull request: for `sloplibc` and `slopcrypto` the new pin of the
+   library, if it has a release, and a higher number in `scripts/sdk-version`; for every library
+   higher versions of the affected packages in `packages/base.toml`.
+2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
+   packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
+   those with a new version.
+3. **Agent:** in each affected component repository a pull request with a higher version and a
+   new pin of what was fixed: `sdk.lock`, or for `sloptls` the `sloptls.lock` of `spam`. `slopcc`
+   comes first, because the recipes of the others build with it; `slopcc-bootstrap` gets a higher
+   version too. **Owner:** merge, tag, sign and publish each.
 4. **Agent:** look for a component that was forgotten. This shows only what would be built
-   today; whether it was also released is checked in step 6. Each line must name the new SDK:
+   today; whether it was also released is checked in step 5. Each line must name the new release:
 
    ```sh
    for name in slophello slopfetch slopcc spam slopbox slopsh slopgfx; do
        echo "$name $(curl -fsSL https://raw.githubusercontent.com/Slopinux/$name/main/sdk.lock)"
    done
+   echo "spam $(curl -fsSL https://raw.githubusercontent.com/Slopinux/spam/main/sloptls.lock)"
    ```
 
-5. **Owner:** withdraw the faulty versions with `spam repo unpublish` and a reason, so that
-   `spam check` warns whoever still has them ([README](spam/README.md)).
-6. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
-   6). The check in step 4 there names every package that still contains the old library. An
-   installed system gets the new packages for logins with `spam upgrade`, but its
-   services and `/init` still run the programs of the image (D-243).
-7. Say in the announcement that programs which users compiled themselves must be compiled again
-   with the new `slopcc`.
+5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
+   6). The check in step 4 there names every package in a lock or in `packages/released.txt` that
+   still contains the old library.
+6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
+   so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
+   `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the
+   fingerprint of the channel and `KEY` your `targets` key for it. Each request withdraws one
+   version and needs a new copy:
+
+   ```sh
+   python3 -IB publisher.py get dev COPY
+   python3 -IB admin.py unpublish dev COPY PIN REQUEST.json KEY NAME@VERSION "REASON"
+   python3 -IB publisher.py send REQUEST.json
+   ```
+
+   A version of `slopcc` is refused as long as a package in the channel names it as a build
+   dependency, even if the fixed one is there. `spam repo unpublish` has `--ignore-dependents` for
+   this, but `admin.py` cannot pass it on yet, so `spam-tools` needs a change first. Use the option
+   only when the fixed version is published; then clients can still build the recipes, although
+   the message says that they cannot.
+7. **Owner:** say in the announcement who has to do what:
+   - The programs of an installed image are fixed by a new image. They are not installed packages,
+     so `spam upgrade` does not change them and `spam check` does not warn about them. For
+     logins, `spam install NAME` puts the fixed program before the one in `/bin`, with `--system`
+     for all users; `/init`, the services, the login and `passwd` stay those of the image (D-243).
+   - `spam update` and `spam upgrade` fix the packages that somebody installed.
+   - Programs that users compiled themselves must be compiled again with the new `slopcc`.
 
 ## What still ties the components to this repository
 
@@ -542,8 +594,9 @@ change before they are removed (step 9):
   `sdk-test.py`, `analyze.sh` and `analyze-test.sh` name `sloplibc`'s programs or files, and
   `ubsan-trap-run`, which also checks the other components' UBSan builds, is a script of
   `sloplibc`. `ubsan-check.sh` does that check without it.
-- **`released_inputs.py`** compares `sloplibc/` here with the SDK's commit for each package made
-  here (D-259). Then it has to compare the pin.
+- **`released_inputs.py`** compares `sloplibc/`, `slopcrypto/` and `scripts/toolchain.mk` here with
+  the SDK's commit for each package made here (D-259). Then it has to compare the pin of
+  `sloplibc` instead of its directory.
 
 ## Rules
 
