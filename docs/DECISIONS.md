@@ -3413,8 +3413,10 @@ one and mark the old one `Superseded by D-NNN`.
      profile it is refused beside the old `slopcc`, which has these files itself.
   3. New releases of every recipe that names `/deps/slopcc/lib` or `/deps/slopcc/include`
      (`slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopgfx`, `slopnet`):
-     `build = ["slopcc", "sloplibc"]`
-     and `/deps/sloplibc/...`. They work with the old and the new `slopcc`.
+     `build = ["slopcc", "sloplibc"]` and `/deps/sloplibc/...`, the paths and the dependency in
+     one change, not before `sloplibc` is in the channel. They work with the old and the new
+     `slopcc`. `split-test.py` then has to run each recipe with a `slopcc` that has only `bin/` and
+     with the library beside it. `release-test` fails if a recipe is missing in this list.
   4. `slopcc` 0.2.0 without `include/` and `lib/`, with `runtime = ["sloplibc"]`. Before it,
      `release.py try` must be able to publish a dependency beside the package, and
      `make-slopcc-packages.py` and `run-test-slopcc-package` must expect the new layout. Recipes

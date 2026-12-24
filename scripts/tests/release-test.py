@@ -5,7 +5,8 @@ BUILD/test/release/NAME are copies of such a repository: the source, the recipe 
 tests/release/slophello/, the built program and release.py as sdk/release.py.
 Checks what `prepare` writes, that two directories give the same bytes, a whole trial
 release with an update and a rollback, and that wrong inputs and wrong results of SPAM are
-refused with a message that names them. A library's release is its source archive, and for
+refused with a message that names them. The recipes of the components here must ask for what they
+use, and D-261 must name those that change with the package of sloplibc. A library's release is its source archive, and for
 one made from sloplibc's headers, start.o and libsloplibc.a also a package (D-261). SPAM runs
 behind a script that notes the keys and directories it is given and can falsify one result. Not checked here: the build of the
 recipe in SPAM's sandbox (run-test-slopcc-package does it for slophello).
@@ -17,6 +18,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -346,6 +348,25 @@ def test_without_recipe():
           f"SPAM ran {calls}")
     status, output = prepare(top, "1.0.1", "build/new")
     check(status == 1 and "no placeholder @SHA256@" in output, output)
+
+
+def test_recipes():
+    """Step 3 of D-261 must name every recipe that takes the C library from slopcc's package: one
+    that is forgotten fails when slopcc no longer has it."""
+    text = (ROOT / "docs/DECISIONS.md").read_text()
+    step = re.search(r"\n  3\. New releases of every recipe .*?\((.*?)\)", text, re.S)
+    check(step, "docs/DECISIONS.md has no step 3 of D-261")
+    listed = set(re.findall(r"`([a-z0-9-]+)`", step[1]))
+    for script in sorted([*ROOT.glob("*/repository/recipe/build.sh.in"),
+                          *ROOT.glob("spam/recipes/*/build.sh.in")]):
+        path = script.relative_to(ROOT)
+        name = path.parts[0] if "repository" in path.parts else path.parts[2]
+        asks = tomllib.loads(script.with_name("package.toml.in").read_text())["dependencies"]
+        asks = {entry.partition("@")[0] for entry in asks["build"]}
+        uses = set(re.findall(r"/deps/([a-z0-9-]+)", script.read_text()))
+        check(uses == asks, f"{path} uses {sorted(uses)} and asks for {sorted(asks)}")
+        check(name in listed or not re.search(r"/deps/slopcc/(lib|include)\b", script.read_text()),
+              f"{path} takes the C library from slopcc, but step 3 of D-261 does not name {name}")
 
 
 def library(name, headers, recipe=True):
@@ -696,7 +717,7 @@ def main():
     shutil.rmtree(WORK, ignore_errors=True)
     HOME.mkdir(parents=True)
     for test in (test_prepare, test_prepare_refusals, test_source, test_without_recipe,
-                 test_library, test_library_refusals, test_component_release, test_try):
+                 test_recipes, test_library, test_library_refusals, test_component_release, test_try):
         try:
             test()
         except AssertionError as error:
