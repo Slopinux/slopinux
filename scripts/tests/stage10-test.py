@@ -89,17 +89,17 @@ def boot(disk, label, dialogue, cd=False, verify_reads=False):
                 if volume < SIZE:
                     raise RuntimeError("less than one full virtio read-back")
                 qmp(stream, "quit")
-            try:
-                rest = proc.communicate(timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0]
-            except subprocess.TimeoutExpired as error:
-                console.write(error.output or b"")
-                pending += error.output or b""
-                raise
-            console.write(rest)
+            console.write(proc.communicate(
+                timeout=max(0, TIMEOUT - (time.monotonic() - start)))[0])
             if proc.returncode:
                 raise RuntimeError(proc.returncode)
         except BaseException:
             proc.kill()
+            if not proc.stdout.closed:
+                # What came after the last prompt, also what a communicate() above has read.
+                rest = proc.communicate()[0]
+                console.write(rest)
+                pending += rest
             print(label, pending[-1200:], file=sys.stderr)
             raise
     print(f"qemu-timing: accel={ACCEL} duration={time.monotonic()-start:.2f}s "
