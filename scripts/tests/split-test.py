@@ -509,7 +509,14 @@ def test_slopcc_copy(work):
           f"make clean left something: {output}")
 
     # With a sloplibc.lock that sloplibc is compiled and linked instead.
-    candidate(out, source_archive("slopcc", "sloplibc"))
+    archive = source_archive("slopcc", "sloplibc")
+    candidate(out, archive)
+    status, output = make(out, "sloplibc-copy-test")  # without -j the order is always the same
+    with tarfile.open(archive) as tar:
+        listed = {member.name for member in tar if member.isfile()}
+    found = {path.relative_to(out).as_posix() for path in (out / "sloplibc").rglob("*")
+             if path.is_file()} - {"sloplibc/.unpacked"}
+    check(status == 0 and found == listed, f"sloplibc/ is not the candidate: {output}")
     status, output = make(out, "-j2", "sloplibc-copy-test", f"{out}/build/.audit-slopas")
     check(status == 0 and "sloplibc-copy-test: PASS" not in output
           and (out / "sloplibc/library.mk").exists() and ordinary(out / "build/bin", ["slopas"]),
@@ -576,6 +583,20 @@ def test_sloplibc_alone(work):
               f"{path} is not analysed: {output}")
 
 
+def test_library_release(work):
+    """The trial of a library's release uses the sloplibc.lock too. The Rust crate of this
+    candidate differs, and so does every library compiled with it."""
+    out = work / "repository"
+    built = (out / "build/lib/libsloptls.rlib").read_bytes()
+    shutil.rmtree(out / "build")
+    candidate(out, source_archive("sloptls", "sloplibc"), lambda name, content:
+              content + b"\npub const CANDIDATE: u32 = 1;\n" * (name == "sloplibc/rust/lib.rs"))
+    status, output = make(out, "-j2", "release")
+    check(status == 0 and "release: the archive gives the same" in output, output)
+    check((out / "build/lib/libsloptls.rlib").read_bytes() != built,
+          "sloptls was not built with its sloplibc.lock")
+
+
 def test_consumer(work):
     """slopfetch's repository with a sloplibc.lock."""
     release, = (work / "repository/build/release").glob("sloplibc-*.tar.gz")
@@ -583,6 +604,15 @@ def test_consumer(work):
     out = write(work / "consumer", "slopfetch")
     give(work / "consumer")
     audit = f"{out}/build/.audit-slopfetch"
+
+    # Objects compiled with the SDK's headers must not be linked with a candidate.
+    status, output = make(out, "-j2", audit)
+    check(status == 0, output)
+    candidate(out, release)
+    status, output = make(out, "-j2", audit)
+    check(status != 0 and "was built with the sloplibc of sdk/, not of sloplibc/" in output,
+          f"a build has the SDK's headers and another library: {output}")
+    shutil.rmtree(out / "build")
 
     candidate(out, release)
     status, output = make(out, "-j2", audit)
@@ -610,6 +640,10 @@ def test_consumer(work):
     check(status != 0 and "without sloplibc.lock" in output,
           f"a sloplibc without its lock was used: {output}")
     shutil.rmtree(out / "sloplibc")
+    status, output = make(out, audit)
+    check(status != 0 and "was built with the sloplibc of sloplibc/, not of sdk/" in output,
+          f"a build has the headers of a candidate and the SDK's library: {output}")
+    shutil.rmtree(out / "build")
     status, output = make(out, audit)
     check(status == 0 and ordinary(out / "build/bin", ["slopfetch"]),
           f"without the lock slopfetch does not link the SDK's sloplibc: {output}")
@@ -905,6 +939,8 @@ def main():
     if component == "slopcc":
         test_slopcc_rules(work)
         test_slopcc_copy(work)
+    if component == "sloptls":
+        test_library_release(work)
     if component == "sloplibc":
         test_sloplibc_alone(work)
         test_consumer(work)

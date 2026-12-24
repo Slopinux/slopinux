@@ -40,6 +40,15 @@ ifeq ($(filter sloplibc,$(COMPONENT) $(LIBRARIES)),)
 $(error sloplibc/ is here without sloplibc.lock: delete it and build/)
 endif
 endif
+# An object depends only on the headers that it was compiled with. So build/ may not have been made
+# with the other one of the SDK's sloplibc and sloplibc/.
+SLOPLIBC_ORIGIN := $(if $(filter sloplibc,$(COMPONENT) $(LIBRARIES)),sloplibc,$(SDK))/
+SLOPLIBC_BUILT  := $(shell mkdir -p $(BUILD); cd $(BUILD); \
+                       [ -e .sloplibc ] || echo $(SLOPLIBC_ORIGIN) >.sloplibc; cat .sloplibc)
+ifneq ($(SLOPLIBC_BUILT),$(SLOPLIBC_ORIGIN))
+$(error $(BUILD)/ was built with the sloplibc of $(SLOPLIBC_BUILT), not of $(SLOPLIBC_ORIGIN): \
+    delete everything in it but an archive that a lock needs)
+endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
 include $(LIBRARIES:%=%/library.mk)
 # Every file the build rules are read from, as the top Makefile there has it.
@@ -105,7 +114,7 @@ define CHECK_VERSION
 endef
 
 ifdef RELEASE_LIBRARY
-# The archive alone, with the SDK, must give the same library.
+# The archive alone, with the SDK and the libraries of the lock files, must give the same library.
 TRIAL := $(BUILD)/test/release
 release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	$(CHECK_VERSION)
@@ -113,10 +122,10 @@ release: $(RELEASE_LIBRARY:%=$(LIBDIR)/%)
 	    --sources $(sort $(RELEASE_SOURCES))
 	@rm -rf $(TRIAL)
 	@mkdir -p $(TRIAL)
-	@cp -R $(SDK) $(TRIAL)/sdk
+	@cp -R $(SDK) $(LIBRARIES) $(TRIAL)/
 	@tar -xzmf build/release/$(COMPONENT)-$(VERSION).tar.gz -C $(TRIAL)
-	@printf 'include %s\n' sdk/sdk.mk $(COMPONENT)/vars.mk $(COMPONENT)/library.mk \
-	    >$(TRIAL)/Makefile
+	@printf 'include %s\n' sdk/sdk.mk $(foreach part,vars library,\
+	    $(patsubst %,%/$(part).mk,$(LIBRARIES) $(COMPONENT))) >$(TRIAL)/Makefile
 	@$(MAKE) --no-print-directory -C $(TRIAL) BUILD=$(TRIAL)/build \
 	    $(RELEASE_LIBRARY:%=$(TRIAL)/build/lib/%)
 	@for file in $(RELEASE_LIBRARY); do \
