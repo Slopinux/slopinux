@@ -97,10 +97,16 @@ def read_records(path):
     return records
 
 
+def run_git(directory, *args):
+    # After a fetch Git tidies up in the background, and the next fetch can collide with that.
+    return subprocess.run(["git", "-C", directory, "-c", "maintenance.auto=false", *args],
+                          capture_output=True, text=True,
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+
+
 def git(directory, *args):
     """The output of git, or None if it fails."""
-    result = subprocess.run(["git", "-C", directory, *args], capture_output=True, text=True,
-                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    result = run_git(directory, *args)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
@@ -112,19 +118,29 @@ class Sources:
             refuse("git init failed")
 
     def fetch(self, repository, name):
-        """The commit that `name`, a tag or commit of the repository, stands for, or None."""
+        """The commit that `name`, a tag or commit of the repository, stands for, or None if the
+        repository does not have it."""
         if (repository, name) not in self.fetched:
-            done = git(self.directory, "fetch", "--quiet", "--depth=1", "--no-tags",
-                       f"{self.prefix}/{repository}", name) is not None
-            self.fetched[repository, name] = done and git(
-                self.directory, "rev-parse", "--verify", "FETCH_HEAD^{commit}") or None
+            missing = self.remote(repository, "fetch", "--quiet", "--depth=1", "--no-tags",
+                                  name=name) is None
+            self.fetched[repository, name] = None if missing else git(
+                self.directory, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
         return self.fetched[repository, name]
+
+    def remote(self, repository, *command, name=None):
+        """The output of a command that reads a repository, or None if that has no `name`. Any
+        other failure stops the check: it says nothing about the repository."""
+        url = f"{self.prefix}/{repository}"
+        result = run_git(self.directory, *command, url, *([name] if name else []))
+        if result.returncode == 0:
+            return result.stdout.strip()
+        if not name or not re.search("couldn't find remote ref|not our ref", result.stderr):
+            refuse(f"cannot read {url}: {' '.join(result.stderr.split())}")
+        return None
 
     def newest(self, repository):
         """The version of the newest release of a repository, or None if it has none."""
-        tags = git(self.directory, "ls-remote", "--tags", f"{self.prefix}/{repository}")
-        if tags is None:
-            refuse(f"cannot read {self.prefix}/{repository}")
+        tags = self.remote(repository, "ls-remote", "--tags")
         versions = re.findall(r"\trefs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$", tags, re.M)
         return max(versions, key=number, default=None)
 
@@ -141,10 +157,11 @@ class Sources:
     def content(self, commit, path):
         """What stands for the content of a library's directory or of the build options, or None.
         Two things in them get into no program: PATH/repository/, which a repository of its own
-        does not have (D-246), and the kernel that QEMU boots."""
+        does not have (D-246), and the kernel that QEMU boots. Nor does a comment on a line of its
+        own in the build options."""
         if path == TOOLCHAIN:
             lines = (self.show(commit, path) or "").splitlines()
-            return [line for line in lines if not line.startswith("KERNEL")] or None
+            return [line for line in lines if not line.startswith(("KERNEL", "#"))] or None
         lines = (git(self.directory, "ls-tree", commit, f"{path}/") or "").splitlines()
         return [line for line in lines if not line.endswith(f"\t{path}/repository")] or None
 
@@ -154,8 +171,6 @@ class Wanted:
     def __init__(self, options, sources):
         self.sources, self.versions, self.used = sources, dict(options.library), set()
         self.main = sources.fetch(HERE, "HEAD")
-        if self.main is None:
-            refuse(f"cannot read {sources.prefix}/{HERE}")
         self.sdk = options.sdk or sources.show(self.main, "scripts/sdk-version")
         if not self.sdk:
             refuse(f"the main branch of {HERE} has no scripts/sdk-version: say which with --sdk")

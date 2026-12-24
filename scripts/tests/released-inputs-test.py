@@ -152,6 +152,14 @@ passed(run(OLD_VERSIONS, OLD_RECORDS, program=copy, default=True),
        "PASS (3 packages in the images; newest records in no image: none)",
        f"the libraries of sdk-2, commit {sdk_2}", f"  {OLD}\n")
 
+# After a fetch Git would tidy up in the background, and the next fetch could collide with that.
+trace = WORK / "trace"
+ENV["GIT_TRACE"] = str(trace)
+passed(run(OLD_VERSIONS, OLD_RECORDS))
+del ENV["GIT_TRACE"]
+check("git fetch" in trace.read_text() and "maintenance run" not in trace.read_text(),
+      "git still works on the repository after a fetch has returned")
+
 # The part in `make check`: no lock, a lock with and without its records. No repository is read.
 (WORK / "checkout/packages/disk.lock").unlink()
 result = subprocess.run([sys.executable, "-B", copy, "--records-only"], env=ENV, text=True,
@@ -161,7 +169,8 @@ nowhere = ("--records-only", "--repositories", WORK / "nowhere")
 passed(run(OLD_VERSIONS, OLD_RECORDS, *nowhere, program=copy, default=True), "3 packages")
 refused(run(OLD_VERSIONS, OLD_RECORDS[1:], *nowhere, program=copy, default=True),
         "slopfetch 0.1.3: released.txt has no record")
-stopped(run(OLD_VERSIONS, OLD_RECORDS, "--repositories", WORK / "nowhere"), "cannot read")
+stopped(run(OLD_VERSIONS, OLD_RECORDS, "--repositories", WORK / "nowhere"),
+        f"cannot read {WORK}/nowhere/slopinux: fatal: ")
 
 # A fix in sloptls, without a new SDK. The old spam must be released again.
 tls = here({"sloptls/c.rs": "fixed\n", "sloptls/repository/settings.mk": "only here\n"},
@@ -269,7 +278,7 @@ git("sloplibc", "tag", "--delete", "v0.1.1")
 
 # A new SDK. If it changes nothing that a package contains, its number is no reason to release the
 # package again. A fix in slopcrypto is one only for the packages that link it.
-QEMU = "KERNEL ?= /boot/another\nKERNEL_SHA256 := 0\nCFLAGS := -O2\n"
+QEMU = "# The kernel that QEMU boots\nKERNEL ?= /boot/another\nKERNEL_SHA256 := 0\nCFLAGS := -O2\n"
 here({"scripts/toolchain.mk": QEMU, "scripts/sdk-version": "4\n"}, NEXT, "sdk-4")
 passed(run(VERSIONS, GOOD), "the libraries of sdk-4")
 passed(run({**VERSIONS, "slopnet": "0.1.0"}, sorted([*GOOD, record(
@@ -310,8 +319,9 @@ refused(run(VERSIONS, [FETCH.replace(fetch_new, fetch_old), INIT, SPAM]),
         f"says commit {fetch_old}, but the tag v0.1.4 of slopfetch is {fetch_new}")
 refused(run({"slopfetch": "0.1.5"}, [record("slopfetch", "0.1.5", fetch_new)]),
         "the tag v0.1.5 of slopfetch is missing")
-refused(run({"slopbox": "0.1.0"}, [record("slopbox", "0.1.0", fetch_new)]),
-        "the tag v0.1.0 of slopbox is missing")
+# Any other failure of a fetch is not taken for a missing tag. Here there is no such repository.
+stopped(run({"slopbox": "0.1.0"}, [record("slopbox", "0.1.0", fetch_new)]),
+        f"cannot read {WORK}/slopbox: fatal: ")
 refused(run({"slopinit": "0.1.1"}, [record("slopinit", "0.1.1", "0" * 40, "slopinux")]),
         f"slopinit 0.1.1: slopinux has no commit {'0' * 40}")
 other = commit("slopgfx", {"README.md": "no locks\n"}, "v0.1.0")
