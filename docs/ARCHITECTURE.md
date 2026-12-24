@@ -790,10 +790,12 @@ Targets, created as the stages need them:
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
 | `make initramfs` | Assemble the slophello `/init` test image | 1 |
+| `make libc-test-initramfs` / `libc-test-ubsan-initramfs` | Assemble the images of `run-test-libc` and `run-test-libc-ubsan` | 2 |
 | `make slopinit-initramfs` | Assemble the Stage 3 image (slopinit, tools, units, `/dev/console`) | 3 |
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
 | `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
+| `make slopinit-ubsan-initramfs` | Assemble the image of `run-test-slopinit-ubsan`: the Stage 3 image with the UBSan trap builds | 6 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal; includes the audited `journal-test` record/recovery/rotation suite | 3, 6 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
@@ -805,6 +807,7 @@ Targets, created as the stages need them:
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
+| `make login-ubsan-initramfs` / `login-survivor-initramfs` | Assemble the console-login image with the UBSan trap builds, for `run-test-login-ubsan`, and with the helper `login-tty-survivor`, for `run-test-login-termios` | 6 |
 | `make vga-initramfs` | Assemble the VGA shell image: logger plus slopsh on an explicit `tty1` (no network) | display (D-123, D-124) |
 | `make vga-login-initramfs` / `vga-login-initramfs-test` | Assemble the dual-console image (getty on `ttyS0` and `tty1`) and check its archive contents (part of `make check`) | display (D-123, D-124) |
 | `make run-vga` / `run-vga-login` | Boot the VGA shell or login image with the VGA text console in a QEMU GTK/SDL window | display (D-123) |
@@ -832,6 +835,7 @@ Targets, created as the stages need them:
 | `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
 | `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
+| `make stage6-root-image-ubsan` | Build the same image with the UBSan trap builds, for `run-test-stage6-system-ubsan` | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
 | `make packages` | Write the packages of `packages/base.toml` to `build/packages/`, ready to be signed (D-245) | — |
 | `make locked-image-test` | Build that image from a lock file and require the same bytes; refuse every input that differs from the lock, for all images (D-250, run by `make check`) | — |
