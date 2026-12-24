@@ -166,6 +166,14 @@ fi
 
 # 4. A binary without a linker map must fail: the map is the primary check.
 expect_audit missing-map 1 "$TMP/does-not-exist.map" "$GOOD"
+
+# The same program without its last byte, and only its first half.
+head -c -1 "$GOOD" >"$TMP/cut-off"
+expect_audit cut-off 1 "$GOOD.map" "$TMP/cut-off"
+need_text cut-off "E_TRUNCATED: the section headers end after"
+head -c "$(($(wc -c <"$GOOD") / 2))" "$GOOD" >"$TMP/cut-half"
+expect_audit cut-half 1 "$GOOD.map" "$TMP/cut-half"
+need_text cut-half "E_TRUNCATED: a LOAD segment ends after"
 need_text missing-map "E_MAP_MISSING"
 
 # 5. A host library in a dotted directory must not be mistaken for build/input.
