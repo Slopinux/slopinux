@@ -174,6 +174,18 @@ need_text cut-off "E_TRUNCATED: the section headers end after"
 head -c "$(($(wc -c <"$GOOD") / 2))" "$GOOD" >"$TMP/cut-half"
 expect_audit cut-half 1 "$GOOD.map" "$TMP/cut-half"
 need_text cut-half "E_TRUNCATED: a LOAD segment ends after"
+# A segment with no bytes in the file may start after its end, as slopld writes one of only .bss.
+python3 - "$GOOD" "$TMP/empty-segment" <<'EOF_PY'
+import struct, sys
+data = bytearray(open(sys.argv[1], "rb").read())
+start, count = struct.unpack_from("<Q", data, 32)[0], struct.unpack_from("<H", data, 56)[0]
+stack = next(at for at in range(start, start + 56 * count, 56)
+             if struct.unpack_from("<I", data, at)[0] == 0x6474e551)
+assert struct.unpack_from("<Q", data, stack + 32)[0] == 0
+struct.pack_into("<Q", data, stack + 8, len(data) + 4096)
+open(sys.argv[2], "wb").write(data)
+EOF_PY
+expect_audit empty-segment 0 "$GOOD.map" "$TMP/empty-segment"
 need_text missing-map "E_MAP_MISSING"
 
 # 5. A host library in a dotted directory must not be mistaken for build/input.
