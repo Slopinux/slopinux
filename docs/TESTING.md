@@ -353,11 +353,14 @@ the file of the component it tests.
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass. The recipe's commands, run on this host
-  with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there.
+  with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there, also
+  with a source file more.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
-  made-up history with merges and renames, and what must fail: each path left out of the
-  list, a changed archive, and a wrong SDK, version, commit or output directory. As root it
+  made-up history with merges and renames, one with the same change on two branches, and what
+  must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
+  name, a release with the SDK's test or source part, a shallow clone, a broken download, a changed
+  archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
   to 12 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
@@ -367,11 +370,12 @@ the file of the component it tests.
   `build/test/sdk-boot/` (D-240). `make run-tests` must pass in the own repository of each
   component that has a `split.toml` and a `tests/NAME/boot.sl`, and run that script in the
   SDK's test image. `slophello` must boot as PID 1 from its own directory and the unpacked
-  archive.
-  Five more boots must fail, each with the line on the console that shows why: a script
+  archive. With this build's `slopinit` as the component's program a boot test must pass.
+  Six more boots must fail, each with the line on the console that shows why: a script
   that prints the success line in four ways and exits 1, a script killed by a signal, a
-  script that hangs (30 s deadline), a test image without a script, and a PID 1 that prints
-  the expected text only as part of a longer line. A script file that does not exist must
+  script that hangs (30 s deadline), a test image without a script, a PID 1 that prints
+  the expected text only as part of a longer line, and `slophello` in the place of
+  `slopinit`. A script file that does not exist must
   stop make before a boot. Up to three guests run at a time.
 - `make component-ci-test` (part of `check`) — the reusable workflow for components names the
   container image and package snapshot of `ci.yml`, can only read and uses no secret, and
