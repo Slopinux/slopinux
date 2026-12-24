@@ -65,7 +65,8 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
 slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser tests/login \
-                        slophello slopfetch tests/stage6 slopinit sloplog tests/sloplog tests/slopinit slopbox \
+                        slophello slopfetch tests/stage6 stage6-crash-writer stage6-journal-record \
+                        slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
 # 14j (D-149): the components' sources, the headers their -I options reach and their
@@ -73,6 +74,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
 # directory and every -I directory, by top directory; slopcrypto for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
 SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopuser slopbox slopgfx slopnet slopsh \
+                     stage6-crash-writer stage6-journal-record \
                      tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
                      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include,$(wildcard $(d)/*.h)))

@@ -103,6 +103,12 @@ $(O)/slopfetch/%.o: slopfetch/%.c
 $(O)/tests/stage6/%.o: tests/stage6/%.c
 	$(call COMPILE,-S,)
 
+$(O)/stage6-crash-writer/%.o: stage6-crash-writer/%.c
+	$(call COMPILE,-S,)
+
+$(O)/stage6-journal-record/%.o: stage6-journal-record/%.c
+	$(call COMPILE,-S,)
+
 $(O)/slopinit/%.o: slopinit/%.c
 	$(call COMPILE,-S,-Islopinit -Isloplog)
 
