@@ -3290,10 +3290,10 @@ one and mark the old one `Superseded by D-NNN`.
      commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
      with its own lock must be the newest release.
   3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
-     `scripts/toolchain.mk` without the kernel for QEMU, and `slopcrypto/` for the packages that
-     link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and that SDK must
-     have those of `main`. So a new SDK alone asks for no new release, and a fix without a higher
-     number is noticed.
+     `scripts/toolchain.mk` without comments and the kernel for QEMU, and `slopcrypto/` for the
+     packages that link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and
+     that SDK must have those of `main`. So a new SDK alone asks for no new release, and a fix
+     without a higher number is noticed.
   4. A package made in this repository has no `sdk.lock` and no tag. `packages/base.toml` at its
      commit must have its version, and the same directories are compared at that commit. For
      `spam`, `sloptls/` must be that of the newest release, or of `main` before the first one.
@@ -3311,6 +3311,8 @@ one and mark the old one `Superseded by D-NNN`.
   - A package in no image that was never recorded is not noticed. The `PASS` line lists what was
     checked.
   - Which program uses the faulty function is not known, so all of them are reported.
+  - Another compiler option in the SDK's own files, `sdk.mk`, `component.mk` or `slopcc-build.py`,
+    is not noticed. If every program has to be built again for it, name the packages by hand.
   - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
     asks for a new `spam` made here.
   - A newer release of a library asks for new packages, unless `--library` names the older one.
