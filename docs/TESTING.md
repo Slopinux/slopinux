@@ -353,7 +353,8 @@ the file of the component it tests.
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass. The recipe's commands, run on this host
   with `slopsh` and `slopcc`, must give programs that pass the suite `recipe-suite` there, also
-  with a source file more. A library has no recipe; its `make release` builds it from the released archive (D-254).
+  with a source file more.
+  A library has no recipe; its `make release` builds it from the released archive (D-254).
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what
   must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
