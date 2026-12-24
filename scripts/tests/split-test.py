@@ -559,8 +559,23 @@ def test_use(work, component, lists):
     check(audited <= set(listed[1].split()),
           f"UBSAN_PROGRAMS lacks {audited - set(listed[1].split())}")
 
+    # A file that an editor or a merge left must not get into the archive.
+    strays = [out / component / part / "notes.orig" for part in ("include", "src", "rust")
+              if component == "slopcrypto"]
+    for path in strays:
+        path.write_text("left over\n")
     status, output = make(out, "release")
     check(status == 0, output)
+    for path in strays:
+        path.unlink()
+    if strays:
+        archive, = (out / "build/release").glob(f"{component}-*.tar.gz")
+        with tarfile.open(archive) as tar:
+            names = {member.name for member in tar if member.isfile()}
+        tracked = git(out, "ls-files", *(path.parent for path in strays)).split()
+        check(tracked and names == {f"{component}/{name}" for name in
+                                    ("LICENSE", "vars.mk", "library.mk")} | set(tracked),
+              f"{archive.name} has {sorted(names)}")
     left = git(out, "status", "--porcelain")
     check(not left, f"git would add what the suites and the release left: {left}")
     if any(name.startswith("lib/") for name in results):
@@ -855,6 +870,13 @@ def test_crypto_consumer(work):
           f"{program} with this slopcrypto differs: {output}")
     check(linked() >= there and not any(name.startswith("sdk/") for name in linked()),
           f"{program} links {linked()}")
+    # As released programs these two would be refused: the candidate's test parts are not in sdk/test/.
+    for name, part in ((program, "obj/tests/slopcrypto/rsa-test-entry.o"),
+                       (f"{program}-ubsan", "lib/libslopcrypto-ubsan.a")):
+        status, output = make(out, "-j2", "sdk-parts-check", f"RELEASE_PROGRAMS={name}")
+        check(status != 0 and f"{name} uses a part that no" in output
+              and re.search(f"^LOAD .*{re.escape(part)}$", output, re.M),
+              f"a released program may link {part}: {output}")
 
     source, crate = "slopcrypto/src/x25519.c", "slopcrypto/rust/lib.rs"
     candidate(out, release, lambda name, content:

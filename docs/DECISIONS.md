@@ -3542,7 +3542,7 @@ one and mark the old one `Superseded by D-NNN`.
   - The library in the package is compiled by GCC. The owners' question in D-261, whether that one
     or `slopcc`'s is published, is the same here. The constant-time checks were read for each
     compiler's output separately.
-- **Evidence:** of the 128 programs and libraries that `make all` writes, every program but
+- **Evidence:** of the 83 programs that `make all` wrote before, in a clean directory, every one but
   `rust-test`, whose check moved, has the same SHA-256 as before (2026-12-24). The Rust libraries
   `sloplibc`, `sloptls` and `spam` differ only in rustc's description of the crate; their object code
   is the same. `split-test-slopcrypto` passes, and in the repository that it writes so do `make check`
