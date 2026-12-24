@@ -4,8 +4,8 @@
 CI runs `make check-rest` and `make check-slopcc-opt` instead of `make check`. From make's
 database: together the two have exactly the prerequisites of check, none twice; neither
 half starts a suite of the other through a prerequisite; and the suites that need a quiet
-machine keep their place after .WAIT. From .github/workflows/ci.yml: each half has a job
-as the ordinary user and one as root. `make run-tests-media` runs every suite that boots
+machine keep their place after .WAIT, without a split test, which builds, beside them. From
+.github/workflows/ci.yml: each half has a job as the ordinary user and one as root. `make run-tests-media` runs every suite that boots
 a medium through UEFI and has a job as the ordinary user, which requires KVM. The test then
 breaks each rule itself and must notice it.
 
@@ -77,6 +77,9 @@ def check(rules, workflow):
             problems.append(f"{half} also starts {p}, a suite of the other half")
     if not last(whole) or last(whole) != last(rest):
         problems.append(f"{REST} does not end with the suites check runs after .WAIT")
+    for group in " ".join(last(rest)).split(".WAIT"):
+        if "split-test-" in group and len(group.split()) > 1:
+            problems.append(f"in {REST} these run at the same time: {group.strip()}")
     if not MEDIA_SUITES <= set(rules.get(MEDIA, [])):
         problems.append(f"{MEDIA} does not run {' and '.join(sorted(MEDIA_SUITES))}")
     for part in ACCEL:
@@ -96,6 +99,9 @@ def self_test(rules, workflow):
         "a suite check does not have": {OPT: opt + ["new-test"]},
         "a suite started by the other half": {rest[0]: rules.get(rest[0], []) + opt[:1]},
         "a missing .WAIT": {REST: [p for p in rest if p != ".WAIT"]},
+        "a split test beside the suites that need a quiet machine":
+            {name: re.sub(r"\.WAIT (split-test-)", r"\1", " ".join(rules[name])).split()
+             for name in ("check", REST)},
         "a new suite in check only": {"check": ["new-test"] + rules["check"]},
         "no Live boot": {MEDIA: ["run-test-stage10", "run-test-locked-media"]},
         "no installer boot": {MEDIA: ["run-test-live", "run-test-locked-media"]},
