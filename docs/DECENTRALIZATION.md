@@ -368,8 +368,10 @@ build on its own.
    Before the next step, compare the moved files with those of `COMMIT`, and require a new CI run
    with exactly the published SDK. `slophello`'s pull request still names `sdk-1`.
 4. **Owner:** merge that pull request when its CI passes. From then on the component changes
-   only in its own repository, and the copy here stays as it is. **Agent:** a pull request here
-   that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
+   only in its own repository, and the copy here stays as it is. Only the copy of a library
+   follows its releases: until step 9 the SDK and the packages made here contain the copy, so
+   each release is copied here, exactly as it is, and never edited here. **Agent:** a pull request
+   here that changes "Edit it in" and "State" in [the table](#the-repository-of-each-program).
 5. **Agent:** if the first version in the table is not the one in the files, a pull request
    there that raises it. If a package with that version was already published from here, take the
    next one. **Owner:** merge it.
@@ -414,8 +416,8 @@ decided (D-258) but not prepared yet, so steps 7 and 8 wait for it. Before `slop
 `spam` advances, `spam`'s own suites have to pass with exactly that archive: they need the files
 in `sloptls/testing/`, which the build of the library does not.
 
-`spam` moves directly after `sloptls`, because until step 9 a change of the library would have
-to be made in two places. What differs:
+`spam` moves directly after `sloptls`, because until step 9 each release of the library has to
+be copied here for it. What differs:
 
 - Step 3 also needs the release of `sloptls`, `X.Y.Z` with the SHA-256 `LIBRARY_SUM`:
   `--library https://github.com/Slopinux/sloptls/releases/download/vX.Y.Z/sloptls-X.Y.Z.tar.gz
@@ -480,9 +482,10 @@ where again only an owner merges, tags, signs and publishes:
 
 1. **Agent:** the fix with a regression test in the library's own repository and a release of it,
    once that is where it is edited ([the table](#the-repository-of-each-program)); until then the
-   fix is made here. Then here one pull request: for `sloplibc` and `slopcrypto` the new pin of the
-   library, if it has a release, and a higher number in `scripts/sdk-version`; for every library
-   higher versions of the affected packages in `packages/base.toml`.
+   fix is made here. Then here one pull request: the directory of the library as it is in that
+   release, without which the SDK and the packages made here keep the faulty code (after step 9 of
+   its move the new pin instead); for `sloplibc` and `slopcrypto` a higher number in
+   `scripts/sdk-version`; and higher versions of the affected packages of this repository.
 2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
    packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
    those with a new version.
