@@ -35,7 +35,9 @@ def values(text, key):
 def retry_problems(name, text):
     """Run the workflow's install() with stand-ins for pacman and sleep."""
     function = re.search(r"^ *install\(\) \{\n.*?^ *\}\n", text, re.M | re.S)
-    if not function or re.search(r"^ *pacman -S", text, re.M):
+    # Only pacman -Q needs no second try. pacman-key and the paths in actions/cache are not pacman.
+    others = re.sub(r"^ *#.*$", "", text.replace(function[0], "") if function else "", flags=re.M)
+    if not function or re.search(r"(?<![\w-])pacman\s+(?!-Q\s)", others):
         return [f"{name} runs pacman without install()"]
     problems = []
     for failures, expected in ((0, "0 1"), (2, "0 3"), (99, "1 5")):
@@ -93,6 +95,9 @@ def main():
         (2, "--name sdk ", "--name kit ", "does not publish"),
         (0, "install -Syy", "pacman -Syy", "without install()"),
         (1, "install -Suu", "pacman -Suu", "without install()"),
+        (0, "install -Suu", "timeout 60 pacman -Suu", "without install()"),
+        (1, "install -Suu", "pacman --noconfirm -Suu", "without install()"),
+        (1, "pacman -Q gcc", "pacman -Q gcc && /usr/bin/pacman \\\n -S gcc", "without install()"),
         (1, "&& return\n", "|| return\n", "install() with"),
         (0, "github.event_name == 'push' && matrix.target", "matrix.target", "does not publish"),
         (0, "== 'check-rest' && matrix.user != 'root'", "== 'check-rest'", "does not publish"),
