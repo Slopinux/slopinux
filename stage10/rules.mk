@@ -21,6 +21,7 @@ stage10-tools: $(STAGE10_TOOLS:%=$(BIN)/stage10-%)
 stage10-test: stage10-tools slopboot-pin-test
 	$(PYTHON) scripts/tests/stage10-layout.py
 	$(PYTHON) scripts/tests/live-mounts-test.py
+	$(PYTHON) scripts/tests/stage10-hang-test.py
 
 slopboot-pin-test:
 	$(PYTHON) scripts/tests/slopboot-pin.py "$(BUILD)"
