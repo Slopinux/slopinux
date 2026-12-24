@@ -2296,6 +2296,29 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                      "trap 'n=x$n; case $n in x) : >fifo; wait $p;; esac' CHLD; (exit 0); "
                      "case $n in xx) printf ok;; *) printf %s $n;; esac", output=b"ok")
 
+    def read_pipe(self, pipe, marker, limit):
+        """Reads from a program's output until `marker` is there."""
+        deadline = time.monotonic() + limit
+        output = b""
+        while marker not in output:
+            remaining = deadline - time.monotonic()
+            ready = remaining > 0 and select.select([pipe], [], [], remaining)[0]
+            self.assertTrue(ready, f"waiting for {marker!r}: {output!r}")
+            data = os.read(pipe.fileno(), 4096)
+            self.assertTrue(data, f"output ended before {marker!r}: {output!r}")
+            output += data
+        return output
+
+    def test_read_pipe_has_a_limit(self):
+        read_end, write_end = os.pipe()
+        with open(read_end, "rb") as pipe:
+            with open(write_end, "wb", buffering=0) as writer:
+                writer.write(b"some")
+                with self.assertRaisesRegex(AssertionError, "waiting for b'ready': b'some'"):
+                    self.read_pipe(pipe, b"ready", 0.1)
+            with self.assertRaisesRegex(AssertionError, "output ended before b'ready'"):
+                self.read_pipe(pipe, b"ready", 10)
+
     def test_job_table_limit_and_many_job_operands(self):
         # Hold every job on a pipe the test closes, so none ends early.
         read_end, write_end = os.pipe()
@@ -2312,10 +2335,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             os.close(read_end)
             read_end = -1
             try:
-                lines = b""
-                deadline = time.monotonic() + 60
-                while b"ready" not in lines and time.monotonic() < deadline:
-                    lines += child.stdout.read1(4096)
+                lines = self.read_pipe(child.stdout, b"ready", 60)
                 os.close(write_end)
                 write_end = -1
                 output, errors = child.communicate(timeout=60)
