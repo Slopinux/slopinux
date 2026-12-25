@@ -8,7 +8,8 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   image's programs in their packages. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
-  write the image and its report (D-251) to DIR. Any difference stops the build and leaves DIR as it was.
+  write the image and its report (D-251), for the installer also that of the disk in it, to
+  DIR. Any difference stops the build and leaves DIR as it was.
 
 IMAGE       stage6, disk, installer or live
 REPOSITORY  its directory or URL. NAME and HEX say which repository it must be, HEX being
@@ -24,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -290,9 +292,26 @@ def build(options, stage):
     # These alone are not copied, so one may have changed since.
     compare(options.lock, {key: value for key, value in locked.items() if key.startswith("file ")},
             repository_files(image))
-    for name in (file, f"{file}.report"):
+    more = [stage10.INSTALLED_REPORT] if image == "installer" else []
+    for name in (file, f"{file}.report", *more):
         (stage / name).replace(options.out / name)
     print(f"locked_image: built {options.out / file} from {options.lock}")
+
+
+def end_on_signals():
+    """Ctrl-C, SIGTERM and SIGHUP end the program like an error, so that it removes its
+    directory. Returns those of them that were not ignored already."""
+    signals = {number for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+               if signal.getsignal(number) != signal.SIG_IGN}
+
+    def end(number, _):
+        for other in signals:  # a second one must not stop the cleaning
+            signal.signal(other, signal.SIG_IGN)
+        refuse(f"stopped by {signal.Signals(number).name}")
+
+    for number in signals:
+        signal.signal(number, end)
+    return signals
 
 
 def main():
@@ -318,6 +337,7 @@ def main():
             setattr(options, name, value.resolve())
     if "://" not in options.repository:
         options.repository = str(Path(options.repository).resolve())
+    end_on_signals()
     os.umask(0o022)
     os.chdir(ROOT)
     (ROOT / "build").mkdir(exist_ok=True)
