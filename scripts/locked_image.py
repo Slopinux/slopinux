@@ -5,7 +5,8 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   Write LOCK: the newest version of each package of IMAGE in the SPAM repository, and the
   kernel, its modules, the loader, the tools and the files of this repository that are in
   the image or write it, as they are now, with a digest of where packages/base.toml has the
-  image's programs in their packages. Nothing else writes a lock.
+  image's programs in their packages. The image is built once from them and thrown away:
+  no lock is written that no image can be built from. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
   write the image and its report (D-251), for the installer also that of the disk in it, to
@@ -250,27 +251,9 @@ def gather(image, options, stage, repository, versions=None):
             | install(image, options, stage, repository, versions))
 
 
-# ---------------------------------------------------------------------------
-
-def write(options, stage):
-    found = gather(options.image, options, stage, (options.name, options.root_sha256))
-    options.lock.write_text(render(options.image, found))
-    print(f"locked_image: wrote {options.lock} ({len(found)} inputs)")
-
-
-def build(options, stage):
+def finish(options, stage):
+    """Make the image and its reports in `stage` from what gather() left there."""
     image, file = options.image, IMAGES[options.image].file
-    locked = read(options.lock, image)
-    missing = [name for name in packages(image) if f"package {name}" not in locked]
-    if missing:
-        refuse(f"{options.lock} has no package {', '.join(missing)}")
-    repositories = [(key.split()[1], value.split()[1]) for key, value in locked.items()
-                    if key.startswith("repository ")]
-    if len(repositories) != 1:
-        refuse(f"{options.lock} must name one repository")
-    versions = {name: locked[f"package {name}"].split()[0] for name in packages(image)}
-    compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
-
     # `stage` has no bin directory, so a program can only come from the profile.
     profile = Profile(options.spam, stage / "state")
     try:
@@ -289,6 +272,30 @@ def build(options, stage):
                 make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
     except (OSError, subprocess.CalledProcessError) as error:
         refuse(f"no image was built: {error}")
+
+
+# ---------------------------------------------------------------------------
+
+def write(options, stage):
+    found = gather(options.image, options, stage, (options.name, options.root_sha256))
+    finish(options, stage)
+    options.lock.write_text(render(options.image, found))
+    print(f"locked_image: wrote {options.lock} ({len(found)} inputs)")
+
+
+def build(options, stage):
+    image, file = options.image, IMAGES[options.image].file
+    locked = read(options.lock, image)
+    missing = [name for name in packages(image) if f"package {name}" not in locked]
+    if missing:
+        refuse(f"{options.lock} has no package {', '.join(missing)}")
+    repositories = [(key.split()[1], value.split()[1]) for key, value in locked.items()
+                    if key.startswith("repository ")]
+    if len(repositories) != 1:
+        refuse(f"{options.lock} must name one repository")
+    versions = {name: locked[f"package {name}"].split()[0] for name in packages(image)}
+    compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
+    finish(options, stage)
     # These alone are not copied, so one may have changed since.
     compare(options.lock, {key: value for key, value in locked.items() if key.startswith("file ")},
             repository_files(image))
