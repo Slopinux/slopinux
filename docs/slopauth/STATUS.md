@@ -4,8 +4,8 @@ Only verified facts, current state only: replace outdated text, do not add a log
 (AGENTS.md §2). `slopauth` is the library that `getty`, `login`, `login-verify`, `passwd` and
 `slopuser` share: it checks passwords, applies the login policy, limits the attempts and writes the
 account files (D-266 item 5, D-270). Its interface is `slopauth/include/slopauth.h`. The decisions
-about this code are still in [slopuser's file](../slopuser/DECISIONS.md), and its tests are
-[slopuser's tests](../slopuser/TESTING.md).
+about this code are still in [slopuser's file](../slopuser/DECISIONS.md), its tests are in
+[TESTING.md](TESTING.md).
 
 ## In progress
 
@@ -21,7 +21,7 @@ about this code are still in [slopuser's file](../slopuser/DECISIONS.md), and it
   D-083) and `name.c` (the rule for an account name). Also built by slopcc
 - **Missing:** a repository and a package of its own; independent review
 - **Builds:** ok 2026-12-25 (GCC, UBSan and slopcc; no test-only hook in any of the libraries)
-- **Tests:** 2026-12-25: `slopuser-test`, `passwd-test` and `slopuser-auth-test` pass in the GCC and the
+- **Tests:** `slopuser-auth-test` has 176 checks. 2026-12-25: `slopuser-test`, `passwd-test` and `slopuser-auth-test` pass in the GCC and the
   slopcc build, the first two also with UBSan traps. In QEMU `run-test-login` (136 checks),
   `run-test-stage6-system` (54), `run-test-stage6-crash` (93), `run-test-gfx` (391) and
   `run-test-passwd-lock` (227) pass

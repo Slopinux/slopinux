@@ -92,7 +92,8 @@ the one place where the source is changed, also if there is already a copy elsew
 | `sloplogd` | program | `sloplogd/` | here | nothing but its own header `sloplogd/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | not prepared |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h` | images | not prepared |
 | `slopauth` | library: checking passwords and changing accounts (D-266) | `slopauth/` | here | `sloplogd`: `sloplogd.h` | the five account programs | library here (D-270); not prepared |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | nothing; link `slopauth` (`login-request.c` is only in `login-verify` and a test) | images; `slopgfx` starts `login-verify` | not prepared |
+| `getty`, `login`, `passwd`, `slopuser` | one program each | `getty/`, `login/`, `passwd/`, `slopuser/` | here | nothing; link `slopauth` | images | not prepared |
+| `login-verify` | program | `login-verify/` | here | nothing; links `slopauth` | images; `slopgfx` starts it | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
 | `stage10-install` | program, `/init` of the installer | `stage10-install/` | here | nothing | installer | prepared (D-264) |
 | `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: `sloplogd.h`, of which its repository has a copy until it can be pinned (D-269) | Stage 6 image, its tests | prepared (D-265) |
@@ -120,8 +121,10 @@ gets its repository when it becomes a package.
    of its own already. Not decided yet: how another repository pins a header, and where the suites
    that need several of the four go ([slopinit's](slopinit/TESTING.md), [sloplog's](sloplog/TESTING.md)).
 5. **`slopauth`, then the account programs.** Their shared code is that library already (D-270).
-   They check passwords, so each step needs a review of its own. Before the move `slopuser/` has to
-   be split, one directory for each program.
+   They check passwords, so each step needs a review of its own. Each program has a directory of
+   its own already. Not decided yet: where the suites that need several of them go, and how
+   `passwd-test` and `slopuser-test` get the sources of `slopauth`, which they compile again with
+   their hooks ([slopuser's tests](slopuser/TESTING.md)).
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
    `stage6-crash-writer`.** None of the four has to wait for items 4 and 5: the only file of another
    program that they need is `sloplogd.h`, and `stage6-journal-record` takes a copy along. All four
@@ -567,7 +570,7 @@ released again:
 | Fix in | Packages of this repository | Packages with a repository of their own |
 |---|---|---|
 | `sloplibc` | all in `packages/base.toml` that have not moved, and `slopcc` and `slopcc-bootstrap` as long as they are here | all, `slopcc-bootstrap` too; `slopcc` also carries the library for the programs it builds |
-| `slopcrypto` | `slopuser`, and `spam` as long as it is here | `spam` |
+| `slopcrypto` | the package `slopuser`, and `spam` as long as it is here | `spam` |
 | `sloptls` | `spam` as long as it is here | `spam` |
 
 A component that has moved is released from its own repository only, although `packages/base.toml`
@@ -671,7 +674,7 @@ All of them:
 | `stage10-install` | the disk image is `/disk.img` and has exactly 321 MiB, as `scripts/stage10.py` makes it (stays so; a new size is a change in both) | none | the installation needs the medium and a virtual disk (`run-test-stage10` stays here) |
 | `stage6-journal-record` | takes the protocol from `sloplogd`'s header `sloplogd/include/sloplogd.h` (a copy goes along until it can be pinned, D-269) | none | the suites of the Stage 6 image stay here; two of them wait for `sloplogd` by the exact text of the program's errors (`scripts/tests/stage6_journal.py`) |
 | `stage6-crash-writer` | none | none | the power cuts need the Stage 6 image (`run-test-stage6-crash` stays here) and read the lines that the program prints |
-| `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; [the interface](slopuser/README.md#login-verify) and who may change it are written down) | none | none; the QEMU suites that show it on a screen boot images of other components and stay here |
+| `slopgfx` | starts `/bin/login-verify` (stays so, D-239; [the interface](slopuser/README.md#login-verify) and who may change it are written down) | none | none; the QEMU suites that show it on a screen boot images of other components and stay here |
 
 ### What still ties `sloplibc`
 
@@ -706,7 +709,7 @@ change before they are removed (step 9):
 
 `slopcrypto`'s repository needs nothing from here either. These need its files here:
 
-- **The programs that are still here:** `slopuser/`, `sloptls/` and `spam/` link
+- **The programs that are still here:** `slopauth/`, the five account programs, `sloptls/` and `spam/` link
   `$(SLOPCRYPTO_LIB)` and use its header or its crate. They need the source at a pinned version, as
   with `sloplibc`.
 - **The SDK:** `make-sdk.py` takes the header and the crate from `slopcrypto/`, and the library, its

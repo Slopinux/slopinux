@@ -828,8 +828,8 @@ Targets, created as the stages need them:
 | `make sloptls-test-run` / `sloptls-fuzz-run` | Build/audit the sloptls suite (normal, and over the UBSan-trap sloplibc and slopcrypto) and fuzz program; run them (D-115) | 8 |
 | `make slopauth` | Build the library of the account programs, normal and with UBSan traps; it is refused if it contains a test-only hook (D-083, D-270) | 6 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
-| `make getty` / `login` / `login-verify` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, password check for the graphical login (D-239), setuid password tool and hash test binary | 6 |
-| `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
+| `make getty` / `login` / `login-verify` / `passwd` / `slopuser-auth-test` / `getty-test` / `login-verify-test` | Build/audit the console prompt, session login, password check for the graphical login (D-239), setuid password tool and the test binaries of slopauth, getty and login-verify | 6 |
+| `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the host tests of slopauth, getty and login-verify | 6 |
 | `make passwd-lock-probe` / `passwd-lock-initramfs` / `run-test-passwd-lock` | Build/audit the test-only lock-holder probe, assemble the console-login image plus the probe, and test caller signal denial and root-controlled recovery with the real setuid `passwd` in QEMU (issue #119, D-196) | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make login-ubsan-initramfs` / `login-survivor-initramfs` | Assemble the console-login image with the UBSan trap builds, for `run-test-login-ubsan`, and with the helper `login-tty-survivor`, for `run-test-login-termios` | 6 |
@@ -910,8 +910,8 @@ its deadline (D-081). `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
 compares every runtime/test binary, both Stage 6 disk images and all ten initramfs
 archives byte for byte (the console-login archive included). Stage 6 #5b adds `getty`,
-`login`, the setuid `passwd`, `passwd-test`, `slopuser-auth-test` and
-`login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
+`login`, the setuid `passwd`, `passwd-test`, `slopuser-auth-test`, `getty-test`,
+`login-verify-test` and `login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
 `stage6-root.img` and the #1 probe image; #64 adds `stage6-crash-writer` (the root
 image now carries the ext4 journal and stays byte-identical). The network images are
 not compared: they contain the booting kernel's modules and are built by
@@ -1169,7 +1169,8 @@ slopcc-build/  rules for the other components as compiled by slopcc (D-253)
 slopinit/  slopctl/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplogd/  sloplog/
 sloptls/     TLS library in Rust: X.509, chain validation, host names (D-115, docs/sloptls/README.md)
 slopauth/    library that the account programs share: passwords, attempts, account files (D-270)
-slopuser/    account tool, getty, login, login-verify and passwd (Stage 6)
+slopuser/    account tool; its documents are also about the four programs of the next line (Stage 6)
+getty/  login/  login-verify/  passwd/   console prompt, session login, password check for slopgfx, setuid password tool
 stage10/     rules of the bootable media; stage10-firstboot/ and stage10-install/ are their two programs
 stage6-journal-record/  stage6-crash-writer/   test programs of the Stage 6 image (D-265)
 slopgfx/     framebuffer drawing, desktop, private display channel, Counter, Palette, Bars and terminal

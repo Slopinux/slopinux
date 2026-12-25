@@ -1,15 +1,24 @@
 # slopuser reference
 
-`slopuser` has the account tool `slopuser` and the programs `getty`, `login`, `passwd` and
-`login-verify`. Their design is in [DECISIONS.md](DECISIONS.md) and their state in
-[STATUS.md](STATUS.md). What they share is the library [slopauth](../slopauth/STATUS.md). This
-file describes what other packages rely on.
+These documents are about five programs. Each has a directory of its own:
+
+| Program | Directory | What it is |
+|---|---|---|
+| `getty` | `getty/` | the prompt on a console; starts `login` |
+| `login` | `login/` | checks a password and opens the session |
+| `login-verify` | `login-verify/` | checks a password for the graphical login (below) |
+| `passwd` | `passwd/` | changes a password; the only program that is installed setuid root |
+| `slopuser` | `slopuser/` | the account tool, for root only |
+
+Their design is in [DECISIONS.md](DECISIONS.md), their state in [STATUS.md](STATUS.md) and their
+tests in [TESTING.md](TESTING.md). What they share is the library
+[slopauth](../slopauth/STATUS.md). The rest of this file describes what other packages rely on.
 
 ## login-verify
 
 `/bin/login-verify` checks one password for a graphical login (D-239 in
 [DECISIONS.md](../DECISIONS.md), with the security review). `slopgfx` starts it. Its source is
-`slopuser/login-verify.c`.
+`login-verify/login-verify.c`.
 
 | | |
 |---|---|
@@ -29,7 +38,7 @@ take the IDs, check them and drop its privileges.
 ### Changing the interface
 
 The interface is everything in the table and which accounts are refused. It connects two
-packages that are released from two repositories: `slopuser` here and `slopgfx`, when it has moved.
+packages that are released from two repositories: `slopuser` here, which has `login-verify`, and `slopgfx`, when it has moved.
 
 - **Who:** it belongs to this repository. A change needs a new decision in
   [DECISIONS.md](../DECISIONS.md) that amends D-239, with a security review, and the owner's
@@ -43,6 +52,6 @@ packages that are released from two repositories: `slopuser` here and `slopgfx`,
 - **If they do not match,** every graphical login is refused; console login still works. So
   never publish only one of the two.
 
-Tests of this side: `slopuser-auth-test` and `run-test-login` ([TESTING.md](TESTING.md)). Changes
+Tests of this side: `login-verify-test`, `slopuser-auth-test-run` and `run-test-login` ([TESTING.md](TESTING.md)). Changes
 that leave the interface as it is, such as a fix in the password check, need only a release of
 `slopuser`.

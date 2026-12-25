@@ -3816,7 +3816,7 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:**
   1. The library has the files that at least two programs used: `auth.c`, `login-policy.c`,
      `attempts.c` and `db.c`. The request of `login-verify` and the terminal reset of `getty` have
-     one user each and stay in `slopuser/`.
+     one user each and stay with these programs, in `login-verify/` and `getty/`.
   2. One public header, `slopauth/include/slopauth.h`, has only what the programs call. The headers
      in `slopauth/src/` are for the library and its tests. The names of the functions stay.
   3. The test builds compile the sources again with their hooks and do not link the library. The rule

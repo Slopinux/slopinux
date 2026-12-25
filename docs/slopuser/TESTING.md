@@ -3,6 +3,12 @@
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
+This is about `getty`, `login`, `login-verify`, `passwd` and `slopuser`. `tests/getty/`,
+`tests/login-verify/` and `tests/passwd/` have the sources of their test programs, and the rules of a
+suite are in the directory of the program that it is mostly about: the image tests of console login
+in `login/`, the terminal test in `getty/`, the lock test in `passwd/`. `slopuser-test` and
+`passwd-test` do not link `libslopauth.a`: they compile the sources of `slopauth` again with their hooks.
+
 - The account-database issues #61 and #62 add `run-test-userdb-recovery` (part of
   `run-tests`), five boots of a copy of the Stage 6 root image: root-owned files that
   are group-writable, hard-linked or not owned by root (passwd) or group-readable or
@@ -51,37 +57,14 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   SIGKILL at `staged:shadow` must preserve both shadow and the attempt file.
   Report in
   `build/reports/slopuser-*.txt` (#3).
-- `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
-  fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
-  convention, a hash round trip with a maximum-length password and the CR/LF/over-long
-  line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
-  check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser`, `login-verify` and their UBSan builds still calls `slop_wipe` (D-082).
-  It checks `login_verify` in both login paths and `main` on console read failure.
-  The request of `login-verify` (D-239) is read from a pipe, whole and byte by byte:
-  the longest name and password are accepted, and every missing terminator, extra byte
-  or string and over-long field is refused with the buffer wiped. Run without root,
-  the program must answer nothing; that case is skipped when the suite runs as root,
-  because the program would read the host's accounts. The suite also checks
-  `scripts/check-no-test-hooks.sh` on the eight regular and UBSan account tools and both
-  builds of `libslopauth.a`, passing on them and failing on `slopuser-test`, `passwd-test`,
-  their UBSan builds and the objects of slopauth's sources in them (D-083, D-270).
-  The rule for an account name is tried with every byte as the first and as a later
-  character, and with the shortest and the longest name.
-  The shared attempt-policy section (D-194) covers the cooldown
-  schedule, failed/parallel pending-lock serialization with fork and poll, success
-  reset, the 15-minute expiry boundary, future-timestamp liveness, stale temporary
-  cleanup and malformed/mode/symlink/hard-link/oversize/lock tampering.
-  The check itself is tested on small crafted files: clean (status 0), with hooks (1), with
-  only the name of the hook that fails a privilege drop (1),
-  missing or unreadable (2), names that start with `-` and contain a space, and a file
-  named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
-  it must fail closed with status 2, never printing "no test-only hooks", when `grep`,
-  `sort` or `tr` is missing from `PATH` or exits with status 2 (twelve cases). The
-  unreadable case is skipped, with a SKIP line counted in the report, only when
-  `chmod 000` leaves the file readable (root, or a filesystem that does not enforce
-  modes such as the Docker Desktop bind mount).
-  Report in `build/reports/slopuser-auth-*.txt` (#5b).
+- `slopuser-auth-test-run`, which is described in [slopauth's tests](../slopauth/TESTING.md), also
+  runs the unit tests of two programs, on the build by slopcc too:
+  - `getty-test` (`tests/getty/terminal-test.c`): the terminal reset of `getty` starts output again
+    that Ctrl-S stopped, on a private pty, with and without another line discipline (D-195).
+  - `login-verify-test` (`tests/login-verify/request-test.c`): the request of `login-verify` (D-239)
+    is read from a pipe, whole and byte by byte: the longest name and password are accepted, and
+    every missing terminator, extra byte or string and over-long field is refused with the buffer
+    wiped.
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   shadow aging boundary (#440) uses `SLOPUSER_TEST_AGING_DAY` in `passwd-test`
   only. The same entry must be refused unchanged on its inactivity deadline
@@ -133,7 +116,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `build/reports/login-initramfs-*.txt` (#5b, issue #140).
 - `make run-test-login-termios` (part of `run-tests`) — boots
   `build/login-survivor-initramfs.cpio`, the console-login image plus the test-only
-  helper `tests/login/tty-survivor.c`, through `make run-login-survivor`
+  helper `tests/getty/tty-survivor.c`, through `make run-login-survivor`
   (`scripts/tests/login-termios-test.py`). It checks that each session's terminal
   state is reset by the next getty: Ctrl-C at `Password:` (ECHO), `no-icrnl`,
   `verase-a`, `iuclc` with an upper-case password, suspended output (`tcooff` and Ctrl-S),

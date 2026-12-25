@@ -223,8 +223,8 @@ Keep the doc set small. Update the right file instead of creating new ones; add 
 only when a topic outgrows its section, and link it from here. Project-wide docs live in
 `docs/`; a component's own docs live in `docs/<component>/` (reference in `README.md`,
 status in `STATUS.md`, tests in `TESTING.md`, decisions in `DECISIONS.md`), named after
-its top-level source directory. `docs/slopinit/` is also for `slopctl`, and `docs/sloplog/`
-also for `sloplogd`.
+its top-level source directory. `docs/slopinit/` is also for `slopctl`, `docs/sloplog/`
+also for `sloplogd`, and `docs/slopuser/` also for `getty`, `login`, `login-verify` and `passwd`.
 
 | File | Contents |
 |---|---|
@@ -244,7 +244,7 @@ also for `sloplogd`.
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |
-| `docs/slopuser/README.md` | what other packages rely on in slopuser: the `login-verify` interface and who may change it |
+| `docs/slopuser/README.md` | where the five account programs are, and what other packages rely on: the `login-verify` interface and who may change it |
 | `docs/slopfetch/README.md` | slopfetch user reference: flags, fields, sources, limits and the published package |
 | `docs/slopcc/README.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |
 | `docs/spam/README.md` | SPAM package manager: the owners' specification and the implementation notes |
