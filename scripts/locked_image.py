@@ -5,7 +5,8 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   Write LOCK: the newest version of each package of IMAGE in the SPAM repository, and the
   kernel, its modules, the loader, the tools and the files of this repository that are in
   the image or write it, as they are now, with a digest of where packages/base.toml has the
-  image's programs in their packages. Nothing else writes a lock.
+  image's programs in their packages. The image is built once from them and thrown away:
+  no lock is written that no image can be built from. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
   write the image to DIR. Any difference stops the build and leaves DIR as it was.
@@ -252,10 +253,30 @@ def gather(image, options, stage, repository, versions=None):
             | install(image, options, stage, repository, versions))
 
 
+def finish(image, stage):
+    """Make the image in `stage` from what gather() left there."""
+    # `stage` has no bin directory, so a program can only come from the profile.
+    profile = stage / "state/profiles/default/current/tree"
+    try:
+        if image == "stage6":
+            stage10.prepare_tree(stage10.STAGE6, stage / "root", profile, installed=True)
+            stage10.ext4(stage / "root", stage / IMAGES[image].file, stage / "ext4-work")
+        else:
+            media = {"disk": [stage10.disk], "installer": [stage10.disk, stage10.iso],
+                     "live": [stage10.live_iso]}[image]
+            for make in media:
+                work = stage / make.__name__
+                work.mkdir()
+                make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
+    except (OSError, subprocess.CalledProcessError) as error:
+        refuse(f"no image was built: {error}")
+
+
 # ---------------------------------------------------------------------------
 
 def write(options, stage):
     found = gather(options.image, options, stage, (options.name, options.root_sha256))
+    finish(options.image, stage)
     options.lock.write_text(render(options.image, found))
     print(f"locked_image: wrote {options.lock} ({len(found)} inputs)")
 
@@ -272,22 +293,7 @@ def build(options, stage):
         refuse(f"{options.lock} must name one repository")
     versions = {name: locked[f"package {name}"].split()[0] for name in packages(image)}
     compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
-
-    # `stage` has no bin directory, so a program can only come from the profile.
-    profile = stage / "state/profiles/default/current/tree"
-    try:
-        if image == "stage6":
-            stage10.prepare_tree(stage10.STAGE6, stage / "root", profile, installed=True)
-            stage10.ext4(stage / "root", stage / file, stage / "ext4-work")
-        else:
-            media = {"disk": [stage10.disk], "installer": [stage10.disk, stage10.iso],
-                     "live": [stage10.live_iso]}[image]
-            for make in media:
-                work = stage / make.__name__
-                work.mkdir()
-                make(work, stage, stage / "vmlinuz", stage / "BOOTX64.EFI", profile)
-    except (OSError, subprocess.CalledProcessError) as error:
-        refuse(f"no image was built: {error}")
+    finish(image, stage)
     # These alone are not copied, so one may have changed since.
     compare(options.lock, {key: value for key, value in locked.items() if key.startswith("file ")},
             repository_files(image))

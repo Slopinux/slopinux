@@ -25,7 +25,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   the images and locks of before must all stay, and a place outside the allowed ones must be refused
   before anything there is changed. It boots the disk built from its lock to the first question of the setup. What
   must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
-  as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite 35 s. The console
+  as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite 40 s. The console
   is in `build/logs/locked-disk.log`.
 - The first two suites first check that the files in their ISO belong to user and group 0, so that
   the ISO does not depend on who builds it (#491).

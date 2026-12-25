@@ -437,6 +437,13 @@ def host():
         else:
             locks.build("stage6")
             check(digest(locks.out / image.name) == normal, f"{new} changed the Stage 6 image")
+    # No lock without an image: the place names a program that the package does not have.
+    old, new = '"bin/slopnet"', '"libexec/slopnet"'
+    file.write_text(content.replace(old, new))
+    before = (scratch / "disk.lock").read_bytes()
+    error = locks.write("disk", fails=True)
+    check("no image was built" in error and "current/tree/libexec/slopnet" in error, error)
+    check((scratch / "disk.lock").read_bytes() == before, "a refused lock was written")
     # A program with two places: which one is used would depend on their order.
     one, two = '"bin/stage6-crash-writer"', '"libexec/stage6-crash-writer"'
     for both in (f"{one}, {two}", f"{two}, {one}"):

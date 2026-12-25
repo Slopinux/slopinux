@@ -305,7 +305,10 @@ one and mark the old one `Superseded by D-NNN`.
      locked version is still taken. Otherwise every release of a package would make the
      existing locks useless.
   6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
-     lock that is not exactly as this command writes it is refused.
+     lock that is not exactly as this command writes it is refused. Before it writes one, it
+     builds the image from these inputs once and throws it away. So there is no lock for an image
+     that cannot be built, for example because a package does not have a program at the place
+     that `packages/base.toml` names. `make image-locks` takes as long as `make locked-images`.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
      its disk again from its own lock. Both run `scripts/locked_set.py`:
