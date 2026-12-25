@@ -830,6 +830,7 @@ int main(int argc, char **argv, char **envp)
     test_fork_locks();
     test_signals();
     test_sockets();
+    test_slopio();
     test_inet();
     test_filesystem();
     test_mman();

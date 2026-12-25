@@ -24,6 +24,7 @@ int test_parallel_exit(void);
 void test_last_thread(void);
 void test_signals(void);
 void test_sockets(void);
+void test_slopio(void);
 void test_inet(void);
 void test_filesystem(void);
 void test_env(void);
