@@ -506,13 +506,17 @@ one and mark the old one `Superseded by D-NNN`.
      Python and zlib. A loader, a module and a file have no version of their own; their SHA-256 is
      enough. The line `places` has a digest of where `packages/base.toml` says each program of the
      image is in which package: another place could be another file of the same archives. A program
-     with two places is refused. The rest of that file, such as the version for the next release,
-     changes no lock.
-  3. `locked_image.py build` copies the kernel, loader and modules, installs the locked
-     versions into an empty SPAM state, compares everything with the lock and only then
-     builds, with the same functions as every other image. Whatever is missing, different or
-     additional is listed and stops the build. The previous image stays. The files of
-     `config/slop` and the scripts are not copied, so they are compared again after the build.
+     with two places is refused, and so is a place that is not a plain path inside a package, such
+     as an absolute one: the file there could change without the lock. The rest of that file, such
+     as the version for the next release, changes no lock.
+  3. `locked_image.py build` copies the kernel, loader, modules, `mke2fs.conf`, the files of
+     `config/slop` and the scripts, installs the locked versions into an empty SPAM state,
+     compares everything with the lock and only then builds, with the same functions as every
+     other image. Whatever is missing, different or additional is listed and stops the build. The
+     previous image stays. The copies are compared and used, so a file that changes during the
+     build cannot get into the image. Each program must be from the package that
+     `packages/base.toml` names. The tools cannot be copied, so their versions are compared again
+     after the build.
   4. It works in a directory of its own that has no `bin`, so it cannot fall back to
      `build/bin`.
   5. A newer version in the repository does not stop the build and changes nothing: the
@@ -537,6 +541,9 @@ one and mark the old one `Superseded by D-NNN`.
      - Runs in the same checkout replace their sets one after the other. A build copies all
        locks before it uses the first, and not while another run replaces them. For both, a run
        locks the directory of the checkout with `flock`. That lock ends with the program.
+     - The locks are written one after the other. Before they replace the old ones, what several
+       of them name must be the same in all, and the tools and the files of this repository must
+       still be as the locks say. Otherwise the old locks stay and the command has to run again.
      - It writes no byte of an image, so it is not in the locks.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
@@ -556,6 +563,8 @@ one and mark the old one `Superseded by D-NNN`.
     in one of them the images need new locks, even if no byte of an image changes. So locks are
     written and used on the same commit, or on one that changed none of these files.
   - The `spam` that installs the packages is the one built from this tree.
+  - Python loads the scripts when the program starts, a moment before they are copied and
+    compared. A script that changes in that moment is not noticed.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
   - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,

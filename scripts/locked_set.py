@@ -8,7 +8,8 @@ locked_set.py build --locks LOCKS DIR IMAGE... -- ARGUMENTS
   Build each image from LOCKS/IMAGE.lock into DIR, which must be below build/.
 
 Runs at the same time replace their sets one after the other, and none reads locks of which only
-some are replaced.
+some are replaced. Locks that do not agree with each other, or no longer with the checkout, replace
+nothing.
 
 ARGUMENTS are those of locked_image.py from REPOSITORY on, without --out. It runs once for each
 image and writes to a new directory below build/. Every file it leaves there belongs to the set.
@@ -133,6 +134,21 @@ def make(command, image, lock, arguments, note=""):
         refuse(f"nothing was replaced, because the command for {image} failed{note}")
 
 
+def check_locks(new, images):
+    """The locks were written one after the other, and in the meantime anything may have changed.
+    What several of them name must be the same in all, and the tools and the files of the checkout
+    must be as they are now: otherwise not all images could be built from this set."""
+    first = {}
+    for image in images:
+        for key, value in locked_image.read(new / f"{image}.lock", image).items():
+            other, there = first.setdefault(key, (image, value))
+            if value != there and not key.startswith("places "):  # each is for one image's programs
+                refuse(f"nothing was replaced, because {key} changed in the meantime: {there} for "
+                       f"{other}, {value} for {image}")
+    for image in images:
+        make("check", image, new / f"{image}.lock", [])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -170,6 +186,8 @@ def main():
             else:
                 make("write", image, new / f"{image}.lock", arguments)
         with alone():
+            if not build:
+                check_locks(new, options.images)
             publish(stage, out, signals)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
