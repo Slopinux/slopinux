@@ -26,6 +26,6 @@ None recorded besides *Known problems* above.
 ## Next tasks
 
 1. Finish the move to its own repository
-   ([the steps](../DECENTRALIZATION.md#moving-slopfetch), D-246).
+   ([the steps](../DECENTRALIZATION.md#moving-a-component), D-246).
 2. Owner answer on the Packages field (D-148).
 3. Add a committed QEMU suite if the owners want one.

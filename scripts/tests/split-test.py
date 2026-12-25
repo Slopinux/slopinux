@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Write slopfetch's future repository with split-component.py and work in it (D-246).
+"""Write a component's future repository with split-component.py and work in it (D-246, D-249).
+
+usage: split-test.py COMPONENT, one that has a file repository/split.toml
 
 split-component.py reads only commits, so the files here, committed or not, first become a
-commit of a clone in BUILD/test/split/. The repository written from it must be the same when it is
-written again, keep every commit's author, dates, message and files (also in a made-up history with
-merges and renames, and in one with the same change on two branches), and lie on its own: its Makefile fetches the SDK that sdk.lock pins from a
-curl that serves the archive of `make sdk-archive`, and `make check` and `make release` pass
-with the ordinary build's program. The release's recipe is built with slopcc on this host, and
-that program must pass slopfetch's tests too. What must fail: a file left out of the
-repository or of its list, a wrong archive, SDK, version or commit.
+commit of a clone in BUILD/test/split/COMPONENT/. The repository written from it must be the same
+when it is written again, keep every commit's author, dates, message and files, and lie on its
+own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the archive of
+`make sdk-archive`. There these must pass, with the ordinary build's programs:
 
-sdk-boot-test.py boots the program in such a repository and uses write() of this file.
+  - the targets that `suites` in split.toml names, and `make release`
+  - the target `recipe-suite` with the program that the release's recipe gives, built with
+    slopcc on this host
+
+What is the same for every component is tested with FULL only: all of `make check`, a made-up
+history with merges and renames, one with the same change on two branches, and what must fail: a
+file left out of the repository or of its list, a shallow clone, a broken download, a wrong
+archive, SDK, version or commit.
+
+sdk-boot-test.py boots the programs in such repositories and uses write() of this file.
 
 Environment: that of sdk-test.py.
 """
@@ -35,7 +43,7 @@ sdk_test = load("sdk_test", Path(__file__).with_name("sdk-test.py"))
 ROOT, BUILD, ARCHIVE = sdk_test.ROOT, sdk_test.BUILD, sdk_test.ARCHIVE
 SCRIPT = ROOT / "scripts/split-component.py"
 split = load("split", SCRIPT)
-WORK = BUILD / "test" / "split"
+FULL = "slopfetch"
 URL = f"https://sdk.invalid/{ARCHIVE.name}"  # a name that no network has
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in
             (("NAME", "Test"), ("EMAIL", "test@example.invalid"), ("DATE", "1700000000 +0230"))}
@@ -72,11 +80,11 @@ def snapshot(directory):
         env=IDENTITY)
 
 
-def run_script(source, out, *more, env=None, full=False):
+def run_script(source, component, out, *more, env=None, full=False):
     """CI checks out one commit, which the script refuses if full is set."""
     commit = git(source, "rev-parse", "HEAD").strip()
     result = subprocess.run(
-        [sys.executable, "-B", SCRIPT, "slopfetch", out, "--sdk-url", URL,
+        [sys.executable, "-B", SCRIPT, component, out, "--sdk-url", URL,
          "--sdk-sha256", sdk_test.hashlib.sha256(ARCHIVE.read_bytes()).hexdigest(),
          "--workflow", commit, *([] if full else ["--allow-shallow"]), *more],
         cwd=source, env={**os.environ, **(env or {})}, text=True, stdout=subprocess.PIPE,
@@ -84,13 +92,17 @@ def run_script(source, out, *more, env=None, full=False):
     return result.returncode, result.stdout
 
 
-def write(work):
-    """The repository of slopfetch in work/slopfetch, written from a snapshot in work/source."""
+def write(work, component):
+    """The component's repository in work/repository, written from a snapshot in work/source."""
     snapshot(work / "source")
-    status, output = run_script(work / "source", work / "slopfetch")
+    status, output = run_script(work / "source", component, work / "repository")
     if status != 0:
         raise SystemExit(output)
-    return work / "slopfetch"
+    return work / "repository"
+
+
+def components():
+    return sorted(path.parents[1].name for path in ROOT.glob("*/repository/split.toml"))
 
 
 def commits(repository, *selection):
@@ -112,11 +124,11 @@ def same_history(source, paths, out, what):
     return new
 
 
-def test_history():
+def test_history(work):
     """A history with what real ones have: other files, merges of both kinds, a conflict,
     renames into and out of the paths, a deletion, modes and unusual names."""
-    source, out = WORK / "history", WORK / "history-out"
-    git(WORK, "init", "--quiet", "--initial-branch=main", source)
+    source, out = work / "history", work / "history-out"
+    git(work, "init", "--quiet", "--initial-branch=main", source)
     clock = 1700000000
 
     def commit(message, changes, *merge):
@@ -163,17 +175,17 @@ def test_history():
     check([line.split(":")[0] for line in graph if len(line.split(": ")[-1].split()) == 2]
           == ["merge with a conflict"] and len(new) == 7, f"made-up history: {graph}")
     # Written again later, main only grows.
-    split.history(source, git(source, "rev-parse", "HEAD~").strip(), paths, WORK / "history-old")
-    check(git(WORK / "history-old", "rev-parse", "main").strip() == new[-2][0],
+    split.history(source, git(source, "rev-parse", "HEAD~").strip(), paths, work / "history-old")
+    check(git(work / "history-old", "rev-parse", "main").strip() == new[-2][0],
           "made-up history: an earlier commit gives another history")
 
 
-def test_same_change():
+def test_same_change(work):
     """Of the same change on two merged branches the history has one commit, the first
     parent's. So a later main need not contain an earlier one, and the check before a push that the
     script's help names must notice it."""
-    source = WORK / "same"
-    git(WORK, "init", "--quiet", "--initial-branch=main", source)
+    source = work / "same"
+    git(work, "init", "--quiet", "--initial-branch=main", source)
 
     def commit(message, content):
         (source / "tool").write_text(content)
@@ -181,13 +193,13 @@ def test_same_change():
         git(source, "commit", "--quiet", "--message", message, env=IDENTITY)
 
     def written(name, expected):
-        split.history(source, git(source, "rev-parse", "HEAD").strip(), ("tool",), WORK / name)
-        found = git(WORK / name, "log", "--reverse", "--format=%s", "main").splitlines()
+        split.history(source, git(source, "rev-parse", "HEAD").strip(), ("tool",), work / name)
+        found = git(work / name, "log", "--reverse", "--format=%s", "main").splitlines()
         check(found == expected, f"the same change twice, {name}: {found}")
 
     def contained(earlier, later):
-        git(WORK / later, "fetch", "--quiet", WORK / earlier, "main")
-        return subprocess.run(["git", "-C", WORK / later, "merge-base", "--is-ancestor",
+        git(work / later, "fetch", "--quiet", work / earlier, "main")
+        return subprocess.run(["git", "-C", work / later, "merge-base", "--is-ancestor",
                                "FETCH_HEAD", "main"], env=split.ENV).returncode == 0
 
     commit("start", "1\n")
@@ -208,47 +220,56 @@ def test_same_change():
     check(not contained("same-1", "same-3"), "a main without the earlier one is not noticed")
 
 
-def test_written(source, out):
+def test_written(work, component, lists):
     """The branches, and that nothing else decides what they are."""
-    (WORK / "settings/git").mkdir(parents=True)
-    (WORK / "settings/git/ignore").write_text("CLAUDE.md\n*.lock\n")
-    (WORK / "settings/git/attributes").write_text("*.md ident eol=crlf\n")
+    source, out = work / "source", work / "repository"
+    (work / "settings/git").mkdir(parents=True)
+    (work / "settings/git/ignore").write_text("CLAUDE.md\n*.lock\n")
+    (work / "settings/git/attributes").write_text("*.md ident eol=crlf\n")
     os.umask(0o077)
-    status, output = run_script(source, WORK / "again", env={
+    status, output = run_script(source, component, work / "again", env={
         "TZ": "Asia/Tokyo", "GIT_AUTHOR_NAME": "Somebody", "GIT_COMMITTER_DATE": "1 +0000",
-        "GIT_DIR": "/nowhere", "XDG_CONFIG_HOME": str(WORK / "settings")})
+        "GIT_DIR": "/nowhere", "XDG_CONFIG_HOME": str(work / "settings")})
     os.umask(0o022)
     check(status == 0, output)
-    check(git(out, "for-each-ref") == git(WORK / "again", "for-each-ref"),
+    check(git(out, "for-each-ref") == git(work / "again", "for-each-ref"),
           "written twice, the repository is different")
     check(git(out, "for-each-ref", "--format=%(refname)").split()
           == [f"refs/heads/{split.BRANCH}", "refs/heads/main"], "other branches")
-    paths = split.PATHS["slopfetch"]
-    same_history(source, paths, out, "slopfetch")
+    paths = lists["moves"] + lists["copies"]
+    same_history(source, paths, out, component)
     check(split.files(out, "main") == split.files(source, "HEAD", *paths), "main: other files")
     check(git(out, "rev-parse", f"{split.BRANCH}^") == git(out, "rev-parse", "main"),
           f"{split.BRANCH} is not one commit on top of main")
 
-    # On top: every file is still there, and only documents and the CI differ.
+    # On top: every file is still there, with the shared ones, and only documents differ.
     old, new = split.files(out, "main"), split.files(out, split.BRANCH)
-    moved = {name.removeprefix("slopfetch/repository/"): entry for name, entry in old.items()}
-    check(moved.keys() | {"sdk.lock"} == new.keys(), f"a file was lost or added: {sorted(new)}")
+    moved = {name.removeprefix(f"{component}/repository/"): entry for name, entry in old.items()}
+    del moved["split.toml"]
+    shared = {name.removeprefix(f"{split.SHARED}/") for name in split.files(source, "HEAD",
+                                                                           split.SHARED)}
+    check(len(shared) >= 6 and not shared & moved.keys()
+          and moved.keys() | shared | {"sdk.lock"} == new.keys(),
+          f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
-    check(".github/workflows/ci.yml" in changed
-          and all(name.startswith("docs/slopfetch/") and name.endswith(".md")
-                  for name in changed - {".github/workflows/ci.yml"}), f"changed: {changed}")
+    check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
+              for name in changed), f"changed: {changed}")
     for name in new:
         text = (out / name).read_text()
         check(str(ROOT) not in text, f"{name} names this repository's directory")
+        check(name not in shared or "@COMPONENT@" not in text and "@COMMIT" not in text,
+              f"{name} was not filled in")
         check(not name.endswith(".md") or not re.search(r"\]\(\.\./", text),
               f"{name} has a link out of the repository")
 
 
-def test_refusals(source):
-    def refused(message, *more):
-        status, output = run_script(source, WORK / "refused", *more)
+def test_refusals(work, lists):
+    source = work / "source"
+
+    def refused(message, *more, component=FULL):
+        status, output = run_script(source, component, work / "refused", *more)
         check(status == 1 and message in output, f"expected '{message}': {output}")
-        check(not (WORK / "refused").exists(), f"{message}: something was written")
+        check(not (work / "refused").exists(), f"{message}: something was written")
 
     refused("the SDK of the commit", "--sdk-url", URL.replace(".tar.gz", "0.tar.gz"))
     refused("the SDK of the commit", "--sdk-url", URL.replace("https", "http"))
@@ -256,84 +277,215 @@ def test_refusals(source):
     refused("the full ID of a commit with", "--workflow", "main")
     refused("git ls-tree failed", "--workflow", "0" * 40)
     refused("git rev-parse failed", "--commit", "nothing")
-    status, output = run_script(source, source)
+    refused("scripts/repository/split.toml is not in the commit", component="scripts")
+    status, output = run_script(source, FULL, source)
     check(status == 1 and "exists already" in output, output)
-    git(WORK, "clone", "--quiet", "--depth", "1", source.as_uri(), WORK / "shallow")
-    status, output = run_script(WORK / "shallow", WORK / "refused", full=True)
+    git(work, "clone", "--quiet", "--depth", "1", source.as_uri(), work / "shallow")
+    status, output = run_script(work / "shallow", FULL, work / "refused", full=True)
     check(status == 1 and "has not the whole history" in output
-          and not (WORK / "refused").exists(), f"a shallow repository: {output}")
+          and not (work / "refused").exists(), f"a shallow repository: {output}")
 
-    # Each path left out of the list. LICENSE does not have the component's name: test_use.
-    paths = split.PATHS["slopfetch"]
-    lists = [(path, "PATHS leaves it out", tuple(p for p in paths if p != path))
-             for path in paths if path != "LICENSE"]
-    for path, message, listed in [*lists, ("docs/no", "not in the commit", (*paths, "docs/no"))]:
-        split.PATHS["slopfetch"] = listed
+    # Each path left out of the lists. LICENSE does not have the component's name: test_full.
+    def paths_of(**changes):
         try:
-            split.check_paths(source, "HEAD", "slopfetch")
-            found = "no refusal"
+            return split.paths_of(source, "HEAD", FULL, {**lists, **changes})
         except SystemExit as error:
-            found = str(error)
-        check(path in found and message in found, f"PATHS with {listed}: {found}")
-    split.PATHS["slopfetch"] = paths
+            return str(error)
+
+    for path in lists["moves"]:
+        others = [p for p in lists["moves"] if p != path]
+        found = paths_of(moves=others)
+        check(path in found and "split.toml leaves it out" in found, f"without {path}: {found}")
+        check(paths_of(moves=others, stays=[path]) == sorted(others + lists["copies"]),
+              f"{path} is listed as one that stays, but refused or taken along")
+        check(path in paths_of(moves=others, copies=[path]), f"{path} is a copy, but left out")
+    for name in ("moves", "copies", "stays"):
+        found = paths_of(**{name: [*lists[name], "docs/no"]})
+        check("docs/no is in split.toml, but not in the commit" in found, f"{name}: {found}")
+        for path in (FULL, f"{FULL}/main.c"):
+            for other in {"moves", "copies", "stays"} - {name}:
+                found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [FULL],
+                                    other: [path]})
+                check(f"{path} is in more than one list" in found, f"{name}, {other}: {found}")
+        for path in (f"{FULL}/", f"./{FULL}", f"docs/../{FULL}", "."):
+            found = paths_of(**{"moves": [], "copies": [], "stays": [], name: [path]})
+            check(f"{path} is in split.toml: write it" in found, f"{name}: {found}")
 
 
 def make(out, *args):
     return sdk_test.make(out, "RUSTC=/no/rustc", *args, **USER)
 
 
-def test_use(out):
-    """Everything a developer and the CI do in the repository."""
-    curl = WORK / "bin/curl"
+def serve(work):
+    """Put a curl into the PATH that serves work/served, and let make's user write to work."""
+    curl = work / "bin/curl"
     curl.parent.mkdir()
-    curl.write_text(CURL.format(name=ARCHIVE.name, url=URL, served=WORK / "served"))
+    curl.write_text(CURL.format(name=ARCHIVE.name, url=URL, served=work / "served"))
     curl.chmod(0o755)
     os.environ["PATH"] = f"{curl.parent}:{os.environ['PATH']}"
+    shutil.copyfile(ARCHIVE, work / "served")
     if USER:
-        for path in (WORK, *WORK.rglob("*")):
+        for path in (work, *work.rglob("*")):
             os.chown(path, 65534, 0, follow_symlinks=False)
 
+
+def ordinary(directory, programs):
+    """Whether these programs in directory, at least one, are those of the ordinary build."""
+    return programs and all(
+        (directory / name).read_bytes() == (BUILD / "bin" / Path(name).name).read_bytes()
+        for name in programs)
+
+
+def test_use(work, component, lists):
+    """What a developer and the CI do in the repository, as far as it is quick."""
+    out = work / "repository"
+    status, output = make(out, "-j2", "-Otarget", "all", *lists["suites"])
+    check(status == 0, output)
+    results = sdk_test.COMPONENTS[component][1]
+    for name in results:
+        check((out / "build" / name).read_bytes() == (BUILD / name).read_bytes(),
+              f"{name} differs from the ordinary build's")
+
+    status, output = make(out, "release")
+    check(status == 0 and "updated from 0.0.0 and rolled back" in output, output)
+    payload = out / "build/release/tree/payload"
+    programs = [path.name for path in payload.glob("bin/*")]
+    check(ordinary(payload / "bin", programs), f"the release has other programs: {programs}")
+    test_recipe(work, programs, lists["recipe-suite"])
+
+
+def test_recipe(work, programs, suite):
+    """slopsh builds the recipe with slopcc, with SPAM's directories replaced by work/recipe,
+    and its programs pass the suite in the place of the ordinary ones. The library is GCC's
+    build of it. A source file that the recipe does not name must be in the program too."""
+    out, recipe = work / "repository", work / "recipe"
+    tools = recipe / "deps/slopcc"
+    (tools / "bin").mkdir(parents=True)
+    (tools / "lib").mkdir()
+    for name in ("slopcc", "slopas", "slopld"):
+        (tools / "bin" / name).symlink_to(BUILD / "bin" / name)
+    for name in ("start.o", "libsloplibc.a"):
+        (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
+    (tools / "include").symlink_to(BUILD / "sdk/include")
+    for archive in (out / "build/release/recipe/sources").iterdir():
+        with tarfile.open(archive) as tar:
+            tar.extractall(recipe / "src", filter="data")
+    added, = (recipe / "src").glob(f"*/{work.name}")
+    (added / "added.c").write_text('const char added[] = "a source file added later";\n')
+    script = (out / "build/release/recipe/build.sh").read_text()
+    script = script.replace("/deps/", f"{recipe}/deps/").replace("/build/src/", f"{recipe}/src/")
+    (recipe / "build.sh").write_text(script)
+    result = subprocess.run(
+        [BUILD / "bin/slopsh", recipe / "build.sh"], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, env={**sdk_test.environment(), "DESTDIR": str(recipe / "build")})
+    check(result.returncode == 0, f"the recipe does not build: {result.stdout}")
+    check(sorted(path.name for path in (recipe / "build/bin").iterdir()) == sorted(programs),
+          f"the recipe and the package do not have the same programs, {programs}")
+
+    check(any(b"a source file added later" in path.read_bytes()
+              for path in (recipe / "build/bin").iterdir()),
+          "the recipe does not compile every source file")
+
+    # make must take these programs as they are: -o names their audits, which it then neither
+    # makes again nor compares with anything.
+    built = out / "build/bin"
+    for name in programs:
+        shutil.copy2(built / name, recipe / name)
+        shutil.copyfile(recipe / "build/bin" / name, built / name)
+    status, output = make(out, *(f"--old-file={out}/build/.audit-{name}" for name in programs),
+                          suite)
+    check(status == 0, f"the recipe's programs fail: {output}")
+    for name in programs:
+        check((built / name).read_bytes() == (recipe / "build/bin" / name).read_bytes(),
+              f"the suite ran with another {name} than the recipe's")
+        shutil.copyfile(recipe / name, built / name)
+        shutil.copystat(recipe / name, built / name)
+
+
+def test_full(work):
+    """All of `make check`, and what must fail."""
+    out = work / "repository"
     # After each of these the next make must download again without a make clean.
-    broken = WORK / "served.broken"
+    broken, lock = work / "served.broken", (out / "sdk.lock").read_text()
     broken.touch()
-    lock = (out / "sdk.lock").read_text()
     (out / "sdk.lock").write_text(lock.rstrip("\n"))
     status, output = make(out, "check")
     check(status != 0 and "curl: broken" in output and not (out / "sdk").exists(),
           f"a broken download was used: {output}")
     broken.unlink()
     (out / "sdk.lock").write_text(lock)
-    (WORK / "served").write_bytes(ARCHIVE.read_bytes() + b"\n")
-    (WORK / "served").chmod(0o644)
+    (work / "served").write_bytes(ARCHIVE.read_bytes() + b"\n")
     status, output = make(out, "check")
     check(status != 0 and "FAILED" in output and not (out / "sdk").exists(),
           f"a changed archive was used: {output}")
+    (work / "served").write_bytes(ARCHIVE.read_bytes())
 
-    (WORK / "served").write_bytes(ARCHIVE.read_bytes())
     status, output = make(out, "-j2", "-Otarget", "check")
     check(status == 0, output)
     for line in (r"slopfetch: audited", r"slopfetch-test: (\d+) of \1 checks passed",
-                 r"analyze: PASS", r"repro-check: PASS"):
+                 r"analyze: PASS \(2 C source.*", r"repro-check: PASS \(slopfetch\)"):
         check(re.search(f"^{line}$", output, re.M), f"make check does not say '{line}':\n{output}")
-    program = (BUILD / "bin/slopfetch").read_bytes()
-    check((out / "build/bin/slopfetch").read_bytes() == program,
-          "the program differs from the ordinary build's")
 
-    status, output = make(out, "release")
-    check(status == 0 and "updated from 0.0.0 and rolled back" in output, output)
-    check((out / "build/release/tree/payload/bin/slopfetch").read_bytes() == program,
-          "the release has another program")
-    test_recipe(out / "build/release/recipe")
 
+def test_other_build(out):
+    """A release with another BUILD would audit the program there and package that of build/. Here
+    they differ."""
+    source, target = out / "slopfetch/main.c", out / "build/candidate/bin/slopfetch"
+    text = source.read_text()
+    source.write_text(text + 'const char candidate[] = "a candidate";\n')
+    status, output = make(out, "BUILD=build/candidate", "build/candidate/bin/slopfetch")
+    check(status == 0 and target.read_bytes() != (out / "build/bin/slopfetch").read_bytes(),
+          f"no other program in another BUILD: {output}")
+    for name in ("previous", "release"):
+        shutil.rmtree(out / "build" / name)
+
+    def files():
+        return {path: path.stat().st_mtime_ns for path in (out / "build").rglob("*")}
+
+    before = files()
+    for other in ("build/candidate", "build/release"):
+        status, output = make(out, f"BUILD={other}", "release")
+        check(status != 0 and "make release works only with" in output and files() == before,
+              f"a release with BUILD={other}: {output}")
+    source.write_text(text)
+    shutil.rmtree(out / "build/candidate")
+    status, output = make(out, "BUILD=build/.", "release")  # another name of build/
+    check(status == 0, output)
+
+
+def test_missed(work):
+    out = work / "repository"
+    # A program for tests that settings.mk does not name.
+    forgotten = out / "build/bin/forgotten-ubsan"
+    forgotten.touch()
+    status, output = make(out, "check")
+    check(status != 0 and "forgotten-ubsan is not in UBSAN_PROGRAMS" in output,
+          f"a UBSan program without a check: {output}")
+    forgotten.unlink()
+    # The parts of the SDK that no released program may use.
+    for name, line, part in (
+            ("slopfetch/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n", "sdk/test/"),
+            ("slopfetch/main.c", '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n',
+             "sdk/source/")):
+        text = (out / name).read_text()
+        (out / name).write_text(text + line)
+        for target in ("check", "release"):
+            (out / "build/bin/slopfetch").unlink(missing_ok=True)
+            status, output = make(out, target)
+            check(status != 0 and "slopfetch uses a part of the SDK" in output and part in output,
+                  f"make {target} accepts a program with {part}: {output}")
+        (out / name).write_text(text)
     status, output = make(out, "VERSION=9.9.9", "release")
-    check(status != 0 and "but the program says" in output, f"a wrong version: {output}")
+    check(status != 0 and "but this is version" in output, f"a wrong version: {output}")
+    test_other_build(out)
     for name, target in (("LICENSE", "release"), ("scripts/tests/slopfetch-test.py", "check"),
-                         ("recipe/build.sh.in", "release"), ("slopfetch/logo.h", "check")):
-        (out / name).rename(WORK / "away")
+                         ("recipe/build.sh.in", "release"), ("slopfetch/logo.h", "check"),
+                         ("settings.mk", "check")):
+        (out / name).rename(work / "away")
         shutil.rmtree(out / "build/previous", ignore_errors=True)
         status, output = make(out, target)
         check(status != 0 and Path(name).name in output, f"not missed: {name}: {output}")
-        (WORK / "away").rename(out / name)
+        (work / "away").rename(out / name)
 
     os.utime(out / "sdk.lock")
     status, output = make(out, "check")
@@ -342,50 +494,28 @@ def test_use(out):
     check(status == 0 and not (out / "build").exists() and not (out / "sdk").exists(), output)
 
 
-def test_recipe(recipe):
-    """slopsh builds the recipe with slopcc, with SPAM's directories replaced by WORK/recipe,
-    and the program passes slopfetch's tests. The library is GCC's build of it. A source file
-    that the recipe does not name must be in the program too."""
-    work = WORK / "recipe"
-    tools = work / "deps/slopcc"
-    (tools / "bin").mkdir(parents=True)
-    (tools / "lib").mkdir()
-    for name in ("slopcc", "slopas", "slopld"):
-        (tools / "bin" / name).symlink_to(BUILD / "bin" / name)
-    for name in ("start.o", "libsloplibc.a"):
-        (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
-    (tools / "include").symlink_to(BUILD / "sdk/include")
-    for archive in (recipe / "sources").iterdir():
-        with tarfile.open(archive) as tar:
-            tar.extractall(work / "src", filter="data")
-    added, = (work / "src").glob("*/slopfetch")
-    (added / "added.c").write_text('const char added[] = "a source file added later";\n')
-    script = (recipe / "build.sh").read_text()
-    script = script.replace("/deps/", f"{work}/deps/").replace("/build/src/", f"{work}/src/")
-    (work / "build.sh").write_text(script)
-    for command, what in (([BUILD / "bin/slopsh", work / "build.sh"], "the recipe does not build"),
-                          ([sys.executable, "-B", ROOT / "scripts/tests/slopfetch-test.py"],
-                           "the recipe's program fails")):
-        result = subprocess.run(command, text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT,
-                                env={**sdk_test.environment(), "DESTDIR": str(work / "build"),
-                                     "BUILD": str(work / "build")})
-        check(result.returncode == 0, f"{what}: {result.stdout}")
-    check(b"a source file added later" in (work / "build/bin/slopfetch").read_bytes(),
-          "the recipe does not compile every source file")
-
-
 def main():
-    shutil.rmtree(WORK, ignore_errors=True)
+    if sys.argv[1:] not in [[name] for name in components()]:
+        raise SystemExit(f"usage: split-test.py {' | '.join(components())}")
+    component = sys.argv[1]
+    work = BUILD / "test" / "split" / component
+    shutil.rmtree(work, ignore_errors=True)
     os.umask(0o022)
-    WORK.mkdir(parents=True)
-    test_history()
-    test_same_change()
-    out = write(WORK)
-    test_written(WORK / "source", out)
-    test_refusals(WORK / "source")
-    test_use(out)
-    print(f"split-test: PASS ({checks} checks)")
+    work.mkdir(parents=True)
+    write(work, component)
+    lists = split.settings(work / "source", "HEAD", component)
+    test_written(work, component, lists)
+    if component == FULL:
+        test_history(work)
+        test_same_change(work)
+        test_refusals(work, lists)
+    serve(work)
+    if component == FULL:
+        test_full(work)
+    test_use(work, component, lists)
+    if component == FULL:
+        test_missed(work)
+    print(f"split-test: {component}: PASS ({checks} checks)")
 
 
 if __name__ == "__main__":

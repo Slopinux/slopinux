@@ -13,6 +13,7 @@ OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, with the bui
 OUT/bin/spam        the package manager, which also runs on the build host
 OUT/image/base.cpio the test image (make-sdk-image.py)
 OUT/sdk.mk          the rules a component's Makefile includes
+OUT/component.mk    the main targets of a component's own repository (D-249)
 OUT/toolchain.mk    the tools, the flags, the kernel to boot and the rule for Rust programs
 OUT/SHA256SUMS      the SHA-256 of every other file
 
@@ -26,7 +27,8 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ("sdk.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
+SCRIPTS = ("sdk.mk", "component.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
+           "analyze.sh", "ubsan-check.sh",
            "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "mkcpio.py", "release.py")
 
 

@@ -63,7 +63,7 @@ make analyze            # static analysis
 
 `tests/slopfetch/boot.sl` runs it in Slopinux in QEMU: with `make run-test-sdk` in
 `Slopinux/slopinux`, with `make run-tests` in slopfetch's own repository. The move there is
-described in [DECENTRALIZATION.md](../DECENTRALIZATION.md#moving-slopfetch).
+described in [DECENTRALIZATION.md](../DECENTRALIZATION.md#moving-a-component).
 
 The host suite covers `--help`, `--version`, an unknown option, plain/color
 output, a pipe defaulting to no color, pseudo-terminal default color,

@@ -1,0 +1,12 @@
+# What goes from Slopinux/slopinux to slopfetch's own repository: split-component.py describes
+# the first three keys and split-test.py the others.
+moves = [
+    "docs/slopfetch",
+    "scripts/tests/slopfetch-test.py",
+    "slopfetch",
+    "tests/slopfetch",
+]
+copies = ["LICENSE"]
+stays = []
+suites = ["slopfetch-test"]
+recipe-suite = "slopfetch-test"

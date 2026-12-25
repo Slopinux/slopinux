@@ -1,0 +1,90 @@
+# The Makefile of a component in its own repository, except for the rule that fetches the SDK
+# (D-249). That Makefile sets COMPONENT and includes this file, which reads sdk.mk, the
+# component's vars.mk and rules.mk as in the Slopinux repository, and settings.mk. The rules
+# add to ALL_TARGETS, CHECK_TARGETS and QEMU_SUITES here too. settings.mk sets:
+#
+#   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
+#   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
+#   RELEASE_SOURCES   the files that the recipe builds them from
+#   UBSAN_PROGRAMS    the UBSan builds in build/bin, if any: at least all that are named *-ubsan
+#
+# and adds the boot tests and what else the component needs only there.
+
+.PHONY: all check run-tests release analyze clippy repro-check ubsan-check \
+    sdk-parts-check
+
+ALL_TARGETS    :=
+CHECK_TARGETS  :=
+QEMU_SUITES    :=
+UBSAN_PROGRAMS :=
+include sdk/sdk.mk
+# A release takes its files from build/. With another BUILD the audit would read one program and the
+# package would get another, maybe an older one.
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(abspath $(BUILD)),$(CURDIR)/build)
+$(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
+endif
+endif
+include $(COMPONENT)/vars.mk
+include $(COMPONENT)/rules.mk
+include settings.mk
+
+all: $(ALL_TARGETS)
+
+# ubsan-check comes last, when build/bin has every program.
+check: all $(CHECK_TARGETS) analyze sdk-parts-check repro-check .WAIT ubsan-check
+
+run-tests: $(QEMU_SUITES)
+
+# GCC's static analyzer for every C source and Clippy for every Rust program.
+clippy: $(CLIPPY_TARGETS)
+
+analyze: clippy
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" CLIPPY_ROOTS="$(CLIPPY_ROOTS)" \
+	    $(SDK)/analyze.sh
+
+# A second build in another directory gives the same programs.
+REPRO_PROGRAMS := $(strip $(RELEASE_PROGRAMS) $(UBSAN_PROGRAMS))
+repro-check: $(REPRO_PROGRAMS:%=$(BIN)/%)
+	@rm -rf $(BUILD)/test/repro
+	@$(MAKE) --no-print-directory BUILD=$(BUILD)/test/repro \
+	    $(REPRO_PROGRAMS:%=$(BUILD)/test/repro/bin/%)
+	@for program in $(REPRO_PROGRAMS); do \
+	    cmp $(BIN)/$$program $(BUILD)/test/repro/bin/$$program || exit 1; \
+	done
+	@echo "repro-check: PASS ($(REPRO_PROGRAMS))"
+
+ubsan-check: $(UBSAN_PROGRAMS:%=$(BUILD)/.audit-%)
+	@for file in $(BIN)/*-ubsan; do \
+	    case " $(UBSAN_PROGRAMS) " in *" $${file##*/} "*) continue ;; esac; \
+	    [ ! -e "$$file" ] || \
+	        { echo "ubsan-check: $${file##*/} is not in UBSAN_PROGRAMS" >&2; exit 1; }; \
+	done
+	$(if $(UBSAN_PROGRAMS),@$(SDK)/ubsan-check.sh $(BUILD)/test/ubsan-check \
+	    $(UBSAN_PROGRAMS:%=$(BIN)/%))
+	@echo "ubsan-check: PASS ($(UBSAN_PROGRAMS))"
+
+# No released program may use the SDK's test/ or source/ (D-248). Its linker map names the first,
+# and the second is in the dependency files, which are beside its objects or come from rustc.
+sdk-parts-check: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%)
+	@for program in $(RELEASE_PROGRAMS); do \
+	    map=$(BIN)/$$program.map; \
+	    if cat $$map $$(sed -n 's/^LOAD \(.*\)\.o$$/\1.d/p' $$map) \
+	            $(RUST_DEPS)/$$program.d 2>/dev/null | \
+	            sed 's|$(CURDIR)/||g' | grep 'sdk/\(test\|source\)/' >&2; then \
+	        echo "sdk-parts-check: $$program uses a part of the SDK that is not for it" >&2; \
+	        exit 1; \
+	    fi; \
+	done
+
+# RELEASE_VERSION may ask the program, so it is expanded only when that is built.
+VERSION ?= $(RELEASE_VERSION)
+RELEASE_FILES = --sources $(sort $(RELEASE_SOURCES)) \
+                --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
+release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
+	@if [ "$(VERSION)" != "$(RELEASE_VERSION)" ]; then \
+	    echo "release: VERSION is $(VERSION), but this is version $(RELEASE_VERSION)" >&2; exit 1; \
+	fi
+	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
+	@$(PYTHON) $(SDK)/release.py prepare recipe $(VERSION) build/release $(RELEASE_FILES)
+	@$(PYTHON) $(SDK)/release.py try build/release $(SDK)/bin/spam --previous build/previous

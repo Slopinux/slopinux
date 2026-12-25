@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Boot-test components in QEMU from their own directory and the SDK (D-240).
 
-`make run-tests` must pass in slopfetch's future repository, which split-test.py writes (D-246):
-it boots slopfetch in the SDK's test image. The other repositories in BUILD/test/sdk-boot/ are as
+`make run-tests` must pass in the future repository of each component that has a boot test
+tests/NAME/boot.sl, and must run that in the SDK's test image; split-test.py writes these
+repositories (D-246, D-249). The other repositories in BUILD/test/sdk-boot/ are as
 sdk-test.py makes them: a component's directory, the unpacked archive and a Makefile. slophello
 must boot as PID 1. The other boots must fail, each for its own reason: a script
 that prints the success line in several ways and exits 1, one that is killed, one that hangs, a
@@ -56,12 +57,16 @@ $(BUILD)/.audit-slopinit:
 	@touch $@
 """
 SLOPHELLO = "$(eval $(call BOOT_INIT,slophello,%s))\n"
+# The components whose own repository boots them.
+SPLIT = [name for name in split_test.components()
+         if (split_test.ROOT / "tests" / name / "boot.sl").is_file()]
 # Repository, target, more arguments for make, whether it passes, a whole line of the serial log
 # and a part of what make prints.
 BOOTS = [
     ("slopfetch", "boot-test-hangs", ["TIMEOUT=30"], False,
      "[test] hanging", "did not exit within 30s"),
-    ("split/slopfetch", "run-tests", [], True, PASS, "boot-test-slopfetch: PASS"),
+    *((f"split/{name}/repository", "run-tests", [], True, PASS, f"boot-test-{name}: PASS")
+      for name in SPLIT),
     ("slopfetch", "boot-test-imitates", [], False,
      "[result] boot-test: FAIL (exit status 1)", "FAIL"),
     ("slopfetch", "boot-test-killed", [], False,
@@ -86,8 +91,9 @@ def boot(repository, target, args, passes, line, message):
     """(name, the problems found, the qemu-timing line)"""
     status, output = make(repository, target, *args)
     name = f"{repository}: {target}"
-    timing = "".join(re.findall(r"^qemu-timing: .*$", output, re.M))
-    found = re.search(r"(log|report): (\S+)$", output, re.M)
+    timing = "\n".join(re.findall(r"^qemu-timing: .*$", output, re.M))
+    # Of several boots, the one that message names.
+    found = re.search(rf"^.*{re.escape(message)}.*(log|report): (\S+)$", output, re.M)
     log = found and Path(found[2])
     if log and found[1] == "report":
         log = Path(re.search(r"^log: (.*)$", log.read_text(), re.M)[1])
@@ -107,9 +113,11 @@ def boot(repository, target, args, passes, line, message):
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     sdk_test.repository(WORK / "slopfetch", ["slopfetch"], SLOPFETCH)
-    split = split_test.write(WORK / "split")
-    (split / "build").mkdir()
-    shutil.copy(sdk_test.ARCHIVE, split / "build")  # so that make need not download it
+    for name in SPLIT:
+        (WORK / "split" / name).mkdir(parents=True)
+        split = split_test.write(WORK / "split" / name, name)
+        (split / "build").mkdir()
+        shutil.copy(sdk_test.ARCHIVE, split / "build")  # so that make need not download it
     for name, text in SCRIPTS.items():
         (WORK / "slopfetch" / f"{name}.sl").write_text(text)
     sdk_test.repository(WORK / "slophello", ["slophello"],

@@ -32,9 +32,10 @@ checked=0
 
 mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 
-# Discover every C source in the repository, excluding build output, VCS data and
-# fetched external sources. A new top-level component must never be skipped because
-# nobody edited a list here. ANALYZE_ROOTS overrides discovery for the self-test.
+# Discover every C source in the repository, excluding build output, VCS data, fetched
+# external sources and, in a component's own repository, the SDK this script is in (D-249).
+# A new top-level component must never be skipped because nobody edited a list here.
+# ANALYZE_ROOTS overrides discovery for the self-test.
 search_desc=${ANALYZE_ROOTS:-the repository}
 find_out="$OUT/analyze-sources-$stamp.list"
 find_err="$OUT/analyze-sources-$stamp.err"
@@ -69,7 +70,8 @@ if [ -n "${ANALYZE_ROOTS:-}" ]; then
     sources=$(LC_ALL=C sort <"$find_out")
 else
     find_sources . \
-        \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \) -prune -o \
+        \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \
+           -o -path ./sdk \) -prune -o \
         -type f -name '*.c' -print
     sources=$(sed 's|^\./||' "$find_out" | LC_ALL=C sort)
 fi
@@ -108,7 +110,7 @@ if [ -z "${ANALYZE_ROOTS:-}" ]; then
     search_desc="the repository (Rust)"
     find_sources . \
         \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \
-           -o -path ./tests/toolchain/audit \) -prune -o \
+           -o -path ./sdk -o -path ./tests/toolchain/audit \) -prune -o \
         -type f -name '*.rs' -print
     LC_ALL=C sort <"$find_out" >"$find_out.sorted" ||
         discovery_failed "cannot sort Rust source list"
