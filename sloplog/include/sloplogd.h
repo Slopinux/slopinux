@@ -1,16 +1,25 @@
-#ifndef SLOPLOG_PROTOCOL_H
-#define SLOPLOG_PROTOCOL_H
+#ifndef SLOPLOGD_H
+#define SLOPLOGD_H
 
 /*
- * Journal wire format (D-019, extended by D-048). Root-only Unix stream sockets keep
- * the managed-service protocol; /dev/log is a datagram channel.
+ * The journal protocol of sloplogd (D-019, D-048), for every program that writes to the
+ * journal or reads it. sloplogd owns this file: no other program writes the format out
+ * again (D-266). Root-only Unix stream sockets carry managed records and queries;
+ * /dev/log is a datagram channel.
+ *
+ * The protocol has no version number. It only grows: what is valid today keeps its
+ * meaning, and a new field is optional and comes after the others or has a name (KEY=).
+ * sloplogd is released first, because it refuses a RECORD with a field that it does not
+ * know. Something incompatible gets a new first word in place of RECORD, QUERY, ENTRY
+ * or END. tests/sloplog/messages.py keeps messages that every later version must
+ * understand.
  *
  * Managed ingest record (root-only /run/slop/log.sock):
  *   RECORD <timestamp_ns> <pid> <service> <stream> <len> [uid=<uid> gid=<gid>]\n
  *   <len raw bytes>
  * PID 1 adds the optional uid=/gid= fields only for a unit whose resolved identity
  * is not root; root units and the fixed login writer omit them (sloplogd then uses
- * its own uid/gid). A managed record with an explicit non-root uid shares the
+ * its own uid/gid). SLOPLOG_RECORD and SLOPLOG_RECORD_ID below write the line. A managed record with an explicit non-root uid shares the
  * per-uid token bucket with /dev/log and a dropped record counts as rate_limited;
  * records without uid= and records with uid=0 are unlimited.
  *
@@ -23,7 +32,8 @@
  * assigned through /dev/log; an ident equal to a name already seen on the root-only
  * channel is counted as a spoofing attempt but is still stored only as an ident.
  *
- * Query request (one line, root-only /run/slop/logq.sock):
+ * Query request (one line, root-only /run/slop/logq.sock; at most
+ * SLOPLOG_QUERY_MAX - 1 bytes with the newline):
  *   QUERY [service=NAME] [ident=NAME] [tail=N] [after=SEQ] [limit=N]\n
  *
  * Query response:
@@ -48,19 +58,25 @@
  * or "err".
  */
 
+/* A client that honours SLOPLOG_SOCKET_DIR_ENV looks for the sockets in that directory
+ * instead. The tests use it; programs that handle passwords do not read it. */
 #define SLOPLOG_SOCKET_DIR "/run/slop"
 #define SLOPLOG_SOCKET_DIR_ENV "SLOPLOG_SOCKET_DIR"
-#define SLOPLOG_INGEST_SOCKET "/run/slop/log.sock"
-#define SLOPLOG_QUERY_SOCKET "/run/slop/logq.sock"
+#define SLOPLOG_INGEST_NAME "log.sock"
+#define SLOPLOG_QUERY_NAME "logq.sock"
+#define SLOPLOG_INGEST_SOCKET SLOPLOG_SOCKET_DIR "/" SLOPLOG_INGEST_NAME
+#define SLOPLOG_QUERY_SOCKET SLOPLOG_SOCKET_DIR "/" SLOPLOG_QUERY_NAME
+#define SLOPLOG_DEV_LOG "/dev/log"
+
+/* The longest payload, and buffers for a RECORD, ENTRY or END line and a QUERY line. */
 #define SLOPLOG_ENTRY_MAX 4096
 #define SLOPLOG_HEADER_MAX 256
+#define SLOPLOG_QUERY_MAX 256
 
-/* Persistent store and /dev/log paths (Stage 6 #7, D-048). */
-#define SLOPLOG_JOURNAL_DIR "/var/log/slop"
-#define SLOPLOG_JOURNAL_DIR_ENV "SLOPLOG_JOURNAL_DIR"
-#define SLOPLOG_DEV_LOG "/dev/log"
-#define SLOPLOG_DEV_LOG_ENV "SLOPLOG_DEV_LOG"
-#define SLOPLOG_CONFIG "/etc/slop/sloplog.conf"
-#define SLOPLOG_CONFIG_ENV "SLOPLOG_CONFIG"
+/* printf formats of the RECORD line: unsigned long long timestamp_ns, int pid,
+ * const char *service, const char *stream, unsigned long len, and with _ID also
+ * unsigned int uid and unsigned int gid. */
+#define SLOPLOG_RECORD "RECORD %llu %d %s %s %lu\n"
+#define SLOPLOG_RECORD_ID "RECORD %llu %d %s %s %lu uid=%u gid=%u\n"
 
 #endif

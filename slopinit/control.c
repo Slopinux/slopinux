@@ -1,6 +1,5 @@
 /*
- * PID 1 control socket (D-019). One line per request, one response per connection:
- *   OK\n<body>END\n   or   ERR <message>\n
+ * PID 1 control socket (D-019). include/slopinit.h describes the requests and answers.
  * The socket is root-only; slopctl is the intended client.
  */
 
@@ -20,6 +19,7 @@
 #include "logfwd.h"
 #include "reload.h"
 #include "service.h"
+#include "slopinit.h"
 #include "supervise.h"
 #include "util.h"
 
@@ -33,7 +33,7 @@ static struct service_table fresh_table;
 struct control_client {
     int fd;
     size_t len;
-    char input[CONTROL_LINE_MAX];
+    char input[SLOPINIT_CONTROL_LINE_MAX];
 };
 
 static int listener = -1;
@@ -69,7 +69,7 @@ int control_init(void)
         slop_log("slopinit: cannot create /run/slop: errno %d\n", errno);
         return -1;
     }
-    (void)unlink(CONTROL_SOCKET);
+    (void)unlink(SLOPINIT_CONTROL_SOCKET);
     listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (listener < 0) {
         slop_log("slopinit: cannot create the control socket: errno %d\n", errno);
@@ -77,17 +77,17 @@ int control_init(void)
     }
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (strlen(CONTROL_SOCKET) >= sizeof addr.sun_path) {
+    if (strlen(SLOPINIT_CONTROL_SOCKET) >= sizeof addr.sun_path) {
         slop_log("slopinit: control socket path too long\n");
         (void)close(listener);
         listener = -1;
         return -1;
     }
-    (void)strcpy(addr.sun_path, CONTROL_SOCKET);
+    (void)strcpy(addr.sun_path, SLOPINIT_CONTROL_SOCKET);
     len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
-                      strlen(CONTROL_SOCKET) + 1);
+                      strlen(SLOPINIT_CONTROL_SOCKET) + 1);
     if (bind(listener, (struct sockaddr *)&addr, len) != 0 ||
-        chmod(CONTROL_SOCKET, 0600) != 0 || listen(listener, 8) != 0) {
+        chmod(SLOPINIT_CONTROL_SOCKET, 0600) != 0 || listen(listener, 8) != 0) {
         slop_log("slopinit: cannot set up the control socket: errno %d\n", errno);
         (void)close(listener);
         listener = -1;
@@ -667,5 +667,5 @@ void control_close(void)
             clients[i].fd = -1;
         }
     }
-    (void)unlink(CONTROL_SOCKET);
+    (void)unlink(SLOPINIT_CONTROL_SOCKET);
 }

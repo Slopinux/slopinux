@@ -16,7 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define INGEST_PATH "/run/slop/log.sock"
+#include "sloplogd.h"
 
 int main(int argc, char **argv)
 {
@@ -43,21 +43,22 @@ int main(int argc, char **argv)
     }
     memset(&address, 0, sizeof address);
     address.sun_family = AF_UNIX;
-    if (strlen(INGEST_PATH) >= sizeof address.sun_path) {
+    if (strlen(SLOPLOG_INGEST_SOCKET) >= sizeof address.sun_path) {
         (void)close(fd);
         return 1;
     }
-    memcpy(address.sun_path, INGEST_PATH, strlen(INGEST_PATH) + 1);
+    memcpy(address.sun_path, SLOPLOG_INGEST_SOCKET, strlen(SLOPLOG_INGEST_SOCKET) + 1);
     if (connect(fd, (struct sockaddr *)&address, sizeof address) != 0) {
         (void)fprintf(stderr, "stage6-journal-record: connect: %s\n",
                       strerror(errno));
         (void)close(fd);
         return 1;
     }
-    header_len = snprintf(header, sizeof header, "RECORD %llu %d %s out %lu\n",
+    header_len = snprintf(header, sizeof header, SLOPLOG_RECORD,
                           (unsigned long long)now.tv_sec * 1000000000ULL +
                               (unsigned long long)now.tv_nsec,
-                          (int)getpid(), argv[1], (unsigned long)strlen(argv[2]));
+                          (int)getpid(), argv[1], "out",
+                          (unsigned long)strlen(argv[2]));
     if (header_len < 0 || (size_t)header_len >= sizeof header ||
         slop_write_all(fd, header, (size_t)header_len) != 0 ||
         slop_write_all(fd, argv[2], strlen(argv[2])) != 0) {

@@ -3,7 +3,7 @@
  *
  * The password hash format, PBKDF2 parameters and lock convention are recorded in
  * D-045. This file keeps parsing strict and comparisons constant-time; failure
- * journaling writes the same framed record slopinit uses (sloplog/protocol.h).
+ * journaling writes the same framed record slopinit uses (sloplogd.h).
  */
 
 #include <errno.h>
@@ -24,12 +24,12 @@
 #include "aging.h"
 #include "auth.h"
 #include "slopcrypto.h"
+#include "sloplogd.h"
 
 #define PBKDF2_PREFIX "$pbkdf2-sha256$"
 #define PBKDF2_ITERATIONS 600000UL
 #define PBKDF2_MAX_ITERATIONS 10000000UL
 #define AUTH_FILE_MAX (1024UL * 1024UL)
-#define JOURNAL_SOCKET "/run/slop/log.sock"
 
 static const unsigned char dummy_salt[SLOP_PBKDF2_SALT_SIZE] = {
     0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
@@ -404,8 +404,8 @@ int auth_journal_failure(const char *user, const char *reason)
     if (clock_gettime(CLOCK_REALTIME, &now) == 0)
         stamp = (unsigned long long)now.tv_sec * 1000000000ULL +
                 (unsigned long long)now.tv_nsec;
-    if (snprintf(record, sizeof record, "RECORD %llu %d login err %lu\n",
-                 stamp, (int)getpid(), payload) < 0)
+    if (snprintf(record, sizeof record, SLOPLOG_RECORD, stamp, (int)getpid(), "login",
+                 "err", payload) < 0)
         return -1;
     total = strlen(record) + payload;
     if (total > sizeof record)
@@ -414,13 +414,13 @@ int auth_journal_failure(const char *user, const char *reason)
 
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (strlen(JOURNAL_SOCKET) >= sizeof addr.sun_path) {
+    if (strlen(SLOPLOG_INGEST_SOCKET) >= sizeof addr.sun_path) {
         errno = ENAMETOOLONG;
         return -1;
     }
-    memcpy(addr.sun_path, JOURNAL_SOCKET, strlen(JOURNAL_SOCKET) + 1);
+    memcpy(addr.sun_path, SLOPLOG_INGEST_SOCKET, strlen(SLOPLOG_INGEST_SOCKET) + 1);
     length = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
-                         strlen(JOURNAL_SOCKET) + 1);
+                         strlen(SLOPLOG_INGEST_SOCKET) + 1);
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return -1;

@@ -1,6 +1,6 @@
 /*
  * PID 1's journal client. Each record is a separate queued buffer framed by
- * sloplog/protocol.h; a partial send is dropped when a connection dies, so a new
+ * sloplogd.h; a partial send is dropped when a connection dies, so a new
  * connection always starts at a RECORD header. The socket is non-blocking and a dead
  * or slow sloplogd never blocks PID 1 (D-019).
  */
@@ -16,9 +16,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include "../sloplog/protocol.h"
 #include "logfwd.h"
 #include "service.h"
+#include "sloplogd.h"
 #include "util.h"
 
 #define LOG_QUEUE_MAX 65536
@@ -119,7 +119,7 @@ static void logfwd_connect(void)
     dir = getenv(SLOPLOG_SOCKET_DIR_ENV);
     if (dir == NULL)
         dir = SLOPLOG_SOCKET_DIR;
-    if (snprintf(path, sizeof path, "%s/log.sock", dir) >= (int)sizeof path)
+    if (snprintf(path, sizeof path, "%s/" SLOPLOG_INGEST_NAME, dir) >= (int)sizeof path)
         return;
 #ifdef SLOPLOG_TEST
     test_connects++;
@@ -192,13 +192,12 @@ void logfwd_record_identity(const char *service, int pid, const char *stream,
     if (len > SLOPLOG_ENTRY_MAX)
         len = SLOPLOG_ENTRY_MAX;
     if (uid != 0 || gid != 0)
-        header_len = snprintf(header, sizeof header,
-                              "RECORD %llu %d %s %s %lu uid=%u gid=%u\n",
+        header_len = snprintf(header, sizeof header, SLOPLOG_RECORD_ID,
                               slop_realtime_ns(), pid, service, stream,
                               (unsigned long)len, (unsigned int)uid,
                               (unsigned int)gid);
     else
-        header_len = snprintf(header, sizeof header, "RECORD %llu %d %s %s %lu\n",
+        header_len = snprintf(header, sizeof header, SLOPLOG_RECORD,
                               slop_realtime_ns(), pid, service, stream,
                               (unsigned long)len);
     if (header_len <= 0 || (size_t)header_len >= sizeof header)

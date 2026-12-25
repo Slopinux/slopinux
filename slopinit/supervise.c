@@ -22,6 +22,7 @@
 
 #include "logfwd.h"
 #include "service.h"
+#include "slopinit.h"
 #include "supervise.h"
 #include "util.h"
 
@@ -356,7 +357,8 @@ static int notify_message_ready(const char *data, size_t length)
 
             if (end > start && data[end - 1] == '\r')
                 end--;
-            if (end - start == 7 && memcmp(data + start, "READY=1", 7) == 0)
+            if (end - start == sizeof SLOPINIT_NOTIFY_READY - 1 &&
+                memcmp(data + start, SLOPINIT_NOTIFY_READY, end - start) == 0)
                 return 1;
             start = i + 1;
         }
@@ -578,8 +580,8 @@ static void child_exec(struct service *svc, int in_fd, int out_fd, int err_fd)
         char path[SLOP_PATH_MAX];
 
         if (notify_path(svc->name, path, sizeof path) != 0 ||
-            setenv("NOTIFY_SOCKET", path, 1) != 0)
-            child_fail(svc, "set NOTIFY_SOCKET", errno);
+            setenv(SLOPINIT_NOTIFY_ENV, path, 1) != 0)
+            child_fail(svc, "set " SLOPINIT_NOTIFY_ENV, errno);
     }
     execve(svc->exec, svc->argv, environ);
     child_fail(svc, "exec", errno);

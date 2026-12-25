@@ -15,7 +15,7 @@ QEMU_SUITES += run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigt
 $(OBJ)/slopinit/%.o: slopinit/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopinit-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopinit -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -Islopinit -Islopinit/include -Isloplog/include -c -o $@ $<
 
 $(SLOPINIT): $(SLOPINIT_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -63,7 +63,7 @@ slopinit: $(SLOPINIT_AUDIT)
 $(OBJ)/ubsan/slopinit/%.o: slopinit/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopinit-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopinit -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopinit -Islopinit/include -Isloplog/include -c -o $@ $<
 
 $(SLOPINIT_UBSAN): $(SLOPINIT_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
@@ -83,7 +83,7 @@ slopinit-test: $(SLOPINIT_TEST_AUDIT)
 $(LOGFWD_TEST_IMPL): slopinit/logfwd.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-logfwd-test-impl.log \
-	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplibc/src -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplibc/src -Isloplog/include -c -o $@ $<
 
 $(LOGFWD_TEST): $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
                 $(OBJ)/slopinit/supervise.o $(OBJ)/slopinit/service.o \
