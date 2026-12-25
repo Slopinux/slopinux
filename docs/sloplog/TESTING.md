@@ -3,7 +3,7 @@
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
-- `make sloplog-test-ubsan` (part of `make check`) — the 58-check journal host suite
+- `make sloplog-test-ubsan` (part of `make check`) — the journal host suite of `make sloplog-test`
   against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
   the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
   (`SLOPLOG_RATELIMIT_TEST`). `make sloplog-test` runs the regular `ratelimit-test`:
@@ -13,6 +13,11 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   exist and checks `/var`/`/var/log`-style parents are created 0755 and the journal
   directory 0700 despite the daemon's `umask(077)`, and that a pre-existing 0700
   parent keeps its mode.
+- Both also send every message of `tests/sloplog/messages.py` to the real `sloplogd`: managed
+  records with and without `uid=`/`gid=`, `/dev/log` datagrams and each form of `QUERY`, and compare
+  what is stored and returned. A socket of the test then gives the kept answers to the real
+  `sloplog`, also with fewer and with more fields than today, and its output is compared. The file is
+  only ever added to: every later version must understand these messages (D-266).
 - `make journal-fuzz-run` (part of `make check`; `make journal-fuzz` only builds it) —
   generates 10,000 deterministic journal record files (seed `0x6A11`) with valid
   CRC-correct records, bad magic/length/field ranges/checksums, truncations, random bytes

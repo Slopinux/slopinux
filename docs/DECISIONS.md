@@ -286,6 +286,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-265 | The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249) | project (this file) |
 | D-266 | Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261) | project (this file) |
 | D-267 | A package made in this repository has a tag of its own (amends D-259) | project (this file) |
+| D-268 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
 
 ---
 
@@ -3670,8 +3671,8 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-266 — Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261)
 
 - **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
-  and is for review. Of it only item 2 is implemented so far, in all
-  programs but not yet in those that are only tests.
+  and is for review. Items 2, 3 and 4 are implemented so far, item 2 not yet in the programs that
+  are only tests. D-268 has the details of items 3 and 4.
 - **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
   compiler makes the package of a library and what the package of `sloptls` holds.
 - **Choice, shared code:**
@@ -3750,3 +3751,28 @@ one and mark the old one `Superseded by D-NNN`.
   - `slopcc-bootstrap` made here gets no tag and its record is refused, as before: it is no
     package any more (D-266).
   - `slopcc` 0.1.1, published in `dev` before this, has neither a tag nor a record.
+
+## D-268 — Where the header of a protocol is and what it holds (amends D-265)
+
+- **Date:** 2026-12-25 · **Status:** the target is decided by the owners in D-266 items 3 and 4; the
+  details are proposed for review.
+- **Problem:** the headers of the two protocols also had inner parts of their owner, and two
+  programs wrote the journal's record out themselves. D-266 does not say where a header is, what
+  belongs into it, or what a program does whose repository is prepared before its owner's.
+- **Choice:**
+  1. The header has the name of the program that listens and is alone in a directory `include/`, as
+     `slopcrypto.h` is: `slopinit/include/slopinit.h` and `sloplog/include/sloplogd.h`. Who uses it
+     writes `#include "sloplogd.h"`, and only the option `-I` says where it is. It includes nothing.
+  2. It has the format as text, paths, limits and the rule of D-266 item 4. Only the line `RECORD`,
+     which three programs write, is also there as a format for `printf`.
+  3. The readiness of a service (`READY=1`, D-052) is in `slopinit.h` too, because slopinit listens and
+     any service may send it.
+  4. The kept messages are in the owner's tests, `tests/sloplog/messages.py` and
+     `tests/slopinit/control-messages.h`, for both directions, and are only ever added to.
+  5. `stage6-journal-record` takes a copy of `sloplogd.h` along to its repository, in place of the format
+     written out in its source (D-265 item 5). It is changed only here, and goes when `sloplogd` has a
+     release from its own repository that can be pinned.
+- **Alternatives:** functions that send a record or a request would be a library, and the programs
+  differ in how they wait and what they do after an error. The headers in the SDK would make
+  every change of a protocol a new SDK.
+- **Limits:** how a program in its own repository pins the header is not written yet.

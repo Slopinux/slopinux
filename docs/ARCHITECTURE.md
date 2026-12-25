@@ -597,7 +597,9 @@ Common conventions every component follows. Expanded as components appear.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
   timestamp, pid, service name and stream, and for a unit with a non-root resolved
-  identity its uid and gid in optional `uid=`/`gid=` header fields (D-171); `sloplogd`
+  identity its uid and gid in optional `uid=`/`gid=` header fields (D-171).
+  `sloplog/include/sloplogd.h` describes the protocol and is what every writer and reader
+  includes (D-268); `sloplogd`
   attributes and, for a non-root uid, rate-limits those records through the same per-uid
   table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
   same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts
@@ -619,7 +621,12 @@ Common conventions every component follows. Expanded as components appear.
   default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
   Daemons do not double-fork — slopinit supervises them in the foreground.
 - **Component communication:** prefer plain mechanisms: exit codes, pipes, files in
-  `/run/slop/`, and later Unix-domain sockets with a documented line-based text protocol.
+  `/run/slop/`, and Unix-domain sockets with a documented line-based text protocol. The
+  program that listens owns the protocol and describes it in one header that needs no
+  other header of the program, `NAME/include/NAME.h` for a program with its own directory; the
+  others include it and never write the format out again. The protocol has no version:
+  it only grows, and something incompatible gets a new first word. The owner's tests keep
+  messages that every later version must understand (D-266, D-268).
   No custom binary IPC without a DECISIONS.md entry. *To be specified in Stage 6.*
 - **Services:** one unit per file, `key = value`, under
   `/etc/slop/services/available/<name>.conf`. Every available unit is a definition; a
@@ -650,10 +657,12 @@ Common conventions every component follows. Expanded as components appear.
   exits with `restart = no`) stops its active transitive dependents deepest first and
   marks them failed; PID 1 keeps running (D-052). Per-service users are Stage 6 #4;
   socket activation, targets and cgroups remain deferred.
-- **Control protocol:** `/run/slop/control.sock`, Unix stream, mode 0600. One line per
+- **Control protocol** (`slopinit/include/slopinit.h`): `/run/slop/control.sock`, Unix stream,
+  mode 0600. One line per
   request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
   `RELOAD [NAME]`, `ENABLE NAME [NOW]`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the
-  response is `OK` plus a body ending in `END`, or `ERR message`. `RELOAD` re-reads the
+  response is `OK`, for `LIST`, `STATUS` and `RELOAD` plus a body ending in `END`, or
+  `ERR message`. `RELOAD` re-reads the
   unit files and starts new/newly enabled units, stops removed/newly disabled units,
   restarts running units whose definition changed and leaves unchanged units alone; its
   body lists `name<TAB>started|stopped|restarted|unchanged|failed` per unit. `RELOAD NAME`
