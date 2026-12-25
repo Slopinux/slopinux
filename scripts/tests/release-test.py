@@ -58,7 +58,7 @@ sha256 = "@SHA256@"
 script = "./build.sh"
 """
 LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/sloplib\n" \
-    "cp tool \"$DESTDIR/bin/tool\"\n"
+    "cp tool \"$DESTDIR/bin/tool\"\ncp tool \"$DESTDIR/libexec/helper\"\n"
 # spam package refuses root (D-112), and CI also runs this suite as root: release.py then
 # runs as this user. Group 0 lets it pass a /root that others may not enter.
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
@@ -524,7 +524,8 @@ def test_library_refusals():
     for place in ("../a.h", "/include/a.h", "include/../../a.h"):
         refused("not a plain relative path", more=[f"{place}=LICENSE"])
     refused("sloplib/include/b.h: No such file", more=["include/b.h=sloplib/include/b.h"])
-    refused("bin/tool: would not be executable", more=["bin/tool=build/lib/tool"])
+    for place in ("bin/tool", "libexec/helper"):
+        refused(f"{place}: would not be executable", more=[f"{place}=build/lib/tool"])
     refused("not in sloplib/ or the top directory", more=["--sources", "other/x.h"])
     refused("the package is sloplib, not other", name="other", more=["--sources", "LICENSE"])
     refused("'a/b' is not a name", name="a/b")
@@ -532,17 +533,18 @@ def test_library_refusals():
                              "--files", *library_files(headers))
     check(status == 1 and "no sources of the library sloplib" in output, output)
 
-    # A program is executable, and the trial notices one that is not any more.
-    status, output = prepare_library(top, "0.1.0", headers, "build/tool",
-                                     more=["--programs", "bin/tool=build/lib/tool"])
+    # A program is executable, and the trial notices one that is not any more, in either place.
+    status, output = prepare_library(top, "0.1.0", headers, "build/tool", more=[
+        "--programs", "bin/tool=build/lib/tool", "libexec/helper=build/lib/tool"])
     check(status == 0, output)
-    program = top / "build/tool/tree/payload/bin/tool"
-    check(stat.S_IMODE(program.stat().st_mode) == 0o755, "a program is not 0755")
-    program.chmod(0o644)
     spy()
-    status, output = release(top, "try", "build/tool", SPY)
-    check(status == 1 and "payload/bin/tool: not executable" in output, output)
-    program.chmod(0o755)
+    for place in ("bin/tool", "libexec/helper"):
+        program = top / "build/tool/tree/payload" / place
+        check(stat.S_IMODE(program.stat().st_mode) == 0o755, f"{place} is not 0755")
+        program.chmod(0o644)
+        status, output = release(top, "try", "build/tool", SPY)
+        check(status == 1 and f"payload/{place}: not executable" in output, output)
+        program.chmod(0o755)
     payload = top / "build/tool/tree/payload"  # as after unpacking with another umask
     for path, mode in ((payload / "include/a.h", 0o600), (payload / "lib/start.o", 0o664),
                        (payload / "include/sys", 0o700), (payload, 0o775)):
@@ -609,6 +611,9 @@ def test_program_release():
             status, output, files = make(more, environment=environment)
             check(status == 0 and "rolled back" in output
                   and f"tree/payload/{place}/slophello" in files, f"{place}, {environment}: {output}")
+        (top / OUT / "tree/payload" / place / "slophello").chmod(0o644)  # a transport lost it
+        status, output = release(top, "try", OUT, "sdk/bin/spam")
+        check(status == 1 and f"payload/{place}/slophello: not executable" in output, output)
         for arguments in (("RELEASE_DIRECTORY=libexec",), ("RELEASE_DIRECTORY=bin",), ("-e",)):
             status, output, files = make(more, *arguments,
                                          environment={"RELEASE_DIRECTORY": place})

@@ -317,7 +317,7 @@ def prepare(args):
                f"'{TEST_ONLY_LINE}', but --test-only (RELEASE_TEST_ONLY := yes in settings.mk) is "
                f"{'not ' if marked else ''}given")
     for place in files:
-        if place.startswith("bin/"):
+        if place.startswith("bin/") or os.path.dirname(place) == "libexec":
             refuse(f"{place}: would not be executable; name it with --programs")
     if recipe:  # The package and the recipe must have the programs at the same places.
         script = contents(templates / "build.sh.in").decode(errors="replace")
@@ -363,9 +363,9 @@ def prepared(out):
     payload = out / "tree/payload"
     for path in (payload, *sorted(payload.rglob("*"))):  # SHA256SUMS has no modes
         mode = stat.S_IMODE(path.stat().st_mode)
-        if path.parent == payload / "bin" and mode != 0o755:
+        if path.parent in (payload / "bin", payload / "libexec") and mode != 0o755:
             refuse(f"{path}: not executable; copy prepared inputs with their modes")
-        # A file elsewhere may be a program too, such as libexec/passwd.
+        # A file elsewhere may be a program too, such as libexec/NAME/PROGRAM.
         if mode != 0o755 and (path.is_dir() or mode != 0o644):
             refuse(f"{path}: its mode is {mode:04o}, not {'0755' if path.is_dir() else '0644'}; "
                    "copy prepared inputs with their modes")
