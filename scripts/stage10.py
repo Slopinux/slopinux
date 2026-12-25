@@ -45,7 +45,6 @@ class Image(NamedTuple):
     fifos: tuple = ()
     modes: dict = {}   # path: mode, where it is not that of MODES or the default
     kernel_modules: bool = False
-    unit_directory_modes: bool = False  # those of the checkout instead of 0755
 
 
 class Placed(NamedTuple):
@@ -78,8 +77,7 @@ STAGE6 = Image(
            "services-stage6/available/userdemo.conf"),
     overlay="stage6-overlay",  # the accounts root and alice, with public passwords
     fifos=("home/alice/userdemo.fifo",),
-    modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600},
-    unit_directory_modes=True)
+    modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
     init="stage10-firstboot",  # replaced by slopinit when the accounts are made
     programs="slopinit " + BASE_PROGRAMS + " slopnet slopfetch spam",
@@ -151,10 +149,6 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
             raise FileNotFoundError(errno.ENOENT, "missing account file", path)
 
     modes = MODES | image.modes
-    if image.unit_directory_modes:
-        for name in ("available", "enabled"):
-            source = ROOT / "config/slop" / Path(image.units[0]).parents[1] / name
-            modes[f"{UNITS}/{name}"] = stat.S_IMODE(source.stat().st_mode)
     directories = {Path(path) for path in DIRECTORIES}
     for path in (*DIRECTORIES, *files, *image.fifos):
         directories.update(Path(path).parents)  # with "." for the tree itself

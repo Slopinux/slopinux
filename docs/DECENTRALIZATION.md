@@ -117,8 +117,8 @@ image is a development image, built from this tree. Only an owner signs, publish
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
    system. They are written to `build/locked/`, each with its report, and with
    `slopinux.iso.disk.report` for the disk that the installer installs. Any difference stops
-   the build and is named. If one image is refused, all three in `build/locked/` stay as they
-   were.
+   the build and is named. If one image is refused or cannot be replaced, all files in
+   `build/locked/` stay as they were.
 
    ```sh
    make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE

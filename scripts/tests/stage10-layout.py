@@ -115,6 +115,28 @@ class Layout(unittest.TestCase):
                             "tmp": 0o1777, "etc/shadow": 0o600, "bin/passwd": 0o4755}.get(name, default)
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, name)
 
+    def test_checkout_modes(self):
+        """A checkout made with another umask gives the same trees (D-247)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            for image in (stage10.STAGE6, stage10.DISK, stage10.LIVE):
+                for name in (image.init, *image.programs.split()):
+                    (work / name).touch()
+            (work / "load-order").touch()
+            shutil.copytree(stage10.ROOT / "config/slop", work / "config/slop")
+            for path in (work / "config").rglob("*"):
+                path.chmod(0o700 if path.is_dir() else 0o600)
+            for image in (stage10.STAGE6, stage10.DISK, stage10.LIVE):
+                modes = []
+                for root in (stage10.ROOT, work):
+                    with patch.object(stage10, "ROOT", root):
+                        stage10.prepare_tree(image, work / "root", work, modules=work)
+                    modes.append({path.relative_to(work / "root").as_posix():
+                                  oct(path.lstat().st_mode)
+                                  for path in (work / "root").rglob("*")})
+                self.assertEqual(*modes)
+                self.assertEqual(modes[0]["etc/slop/services/available"], oct(0o40755))
+
     def test_placed_files(self):
         """The returned list is what the tree holds, for every image and both places to take
         programs from (D-247)."""
