@@ -333,7 +333,7 @@ locked-image-test: stage6-root-image $(BASE_PACKAGES_AUDITS) $(SLOPHELLO_AUDIT)
 	    $(PYTHON) scripts/tests/locked-image-test.py
 
 # The report of the Stage 6 image is what the image holds, and notices changes (D-251).
-image-report-test: stage6-root-image
+image-report-test: stage6-root-image $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    $(PYTHON) scripts/tests/image-report-test.py
 

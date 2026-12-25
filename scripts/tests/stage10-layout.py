@@ -328,7 +328,8 @@ class Layout(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "must be under"):
                     stage10.stage6(["bin", str(image), str(tree)])
             for tree in (build / "x", build / "x/../x"):
-                with self.assertRaisesRegex(SystemExit, "must not be in its tree"):
+                with self.assertRaisesRegex(
+                        SystemExit, "x is the place of the tree and overlaps .*/x/y/z.img"):
                     stage10.stage6(["bin", str(build / "x/y/z.img"), str(tree)])
             prepare.assert_not_called()
 
