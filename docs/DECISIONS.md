@@ -316,14 +316,19 @@ one and mark the old one `Superseded by D-NNN`.
      SHA-256 is that of the bytes in the image, for example with the text that Live adds to a
      unit. A file from no package names its file in this repository or in `build/`, or the
      script that made it. The package of a program is the one that SPAM says owns the file. If
-     `packages/base.toml` has the program in another package, no image is built.
+     `packages/base.toml` has the program in another package, no image is built. The files, their
+     packages and the versions are those of one generation of the profile. If SPAM changes the
+     profile during the build, there is no image, because the report could name another version
+     than the one in it.
   3. The report covers the FAT partition, the ISO files and the root filesystem. The SHA-256
      of the whole image is at the top, so a report of another image is noticed. The disk
      inside the installer is one line with its SHA-256 and the name of its own report,
      `slopinux.iso.disk.report`, which every build of the installer writes beside the ISO.
      The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
      valid and select different versions, and then it describes another disk than the one
-     that people install.
+     that people install. An image and its reports are made in a private directory and replace the
+     old ones as one set (D-250 item 7). A link or directory in the place of one is refused, and
+     nothing is written through it.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
@@ -393,7 +398,8 @@ one and mark the old one `Superseded by D-NNN`.
      that `packages/base.toml` names. `make image-locks` takes as long as `make locked-images`.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
-     its disk again from its own lock. Both run `scripts/locked_set.py`:
+     its disk again from its own lock. Both run `scripts/locked_set.py`, and every other build of
+     an image replaces its files with the same functions, those in `scripts/file_set.py`:
      - It checks the place before it makes or removes anything. Images go below `build/`, locks
        into this repository. Only a regular file is replaced, not a directory or a link.
      - It works in a new directory below `build/` and removes only that one. All files that
