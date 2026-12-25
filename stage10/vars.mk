@@ -13,6 +13,6 @@ STAGE10_BASE := slopboot slopinit slopctl sloplogd sloplog slopbox slopsh getty 
 LOCKS         ?= packages
 LOCKED_OUT    ?= $(BUILD)/locked
 LOCKED_IMAGES := disk installer live
-locked_image = $(PYTHON) scripts/locked_image.py $(1) $(2) "$(3)/$(2).lock" \
+locked_set = $(PYTHON) scripts/locked_set.py $(1) $(LOCKED_IMAGES) -- \
     "$(or $(SPAM_REPO),$(error set SPAM_REPO))" --spam $(BIN)/spam --kernel "$(KERNEL)" \
     --loader "$(EFI_BOOT)" --modules $(GPU_KMODS) $(if $(SPAM_CA),--ca "$(SPAM_CA)")
