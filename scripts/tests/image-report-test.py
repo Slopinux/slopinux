@@ -5,7 +5,8 @@ The report must be exactly what debugfs finds in the image. A copy of the image 
 files are changed, added and removed must differ from the report in exactly these paths, so
 that the comparison is known to notice them. A program that fails the ELF audit, or is no
 ELF file, must stop the build and leave the previous image and report alone, and no build may
-write through a link in the place of either. The report of an
+write through a link in the place of either. Two builds at the same time with other programs must
+leave the image and the report of one of them. The report of an
 installer must lead to a right report of the disk in it. The reports of the other images are
 compared by locked-image-test.py.
 
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 import image_contents
@@ -59,11 +61,11 @@ def installer():
         shutil.copyfile(IMAGE, disk)
         return {"initrd/disk.img": entry}
 
-    good = image_report.renamed(REPORT, IMAGE, "initrd/disk.img of slopinux.iso")
+    good = image_report.renamed(REPORT, entry[2], "initrd/disk.img of slopinux.iso")
     check(good.split("\n", 1)[1] == REPORT.read_text().split("\n", 1)[1]
           and "initrd/disk.img of slopinux.iso" in good.split("\n", 1)[0], "a wrong copy")
     try:
-        image_report.renamed(REPORT, iso, "x")
+        image_report.renamed(REPORT, image_contents.digest(iso), "x")
         check(False, "the report of another image was taken")
     except SystemExit as error:
         check("is not about" in str(error), error)
@@ -119,7 +121,100 @@ def links(binaries):
         check((hard.read_bytes(), hard.stat().st_mode & 0o777, hard.stat().st_nlink)
               == (before[0], 0o640, 1), "another name of the old report was written")
         check(report.read_bytes() == REPORT.read_bytes(), "the report beside it is wrong")
+
+        # The image, or the tree, is a link to something else in build/ or outside it: neither that
+        # nor a report beside it may change.
+        tree, inside = scratch / "tree", scratch / "inside"
+        inside.mkdir()
+        for name in ("other.bin", "other.bin.report"):
+            (inside / name).write_text(name)
+        for place, target in ((image, inside / "other.bin"), (image, other), (tree, inside),
+                              (tree, Path(outside))):
+            place.rename(kept := scratch / "kept")
+            place.symlink_to(target)
+            status = place.lstat(), report.stat()
+            check(f"{place} is a symbolic link; nothing was replaced"
+                  in build(binaries, fails=True), f"the link {place.name} was accepted")
+            check((place.lstat(), report.stat()) == status, f"{place.name} or the report changed")
+            check(state() == before and {path.name: path.read_text() for path in inside.iterdir()}
+                  == {name: name for name in ("other.bin", "other.bin.report")},
+                  f"something behind the link {place.name} changed")
+            place.unlink()
+            kept.rename(place)
     check(not any(path.is_dir() for path in scratch.glob("stage6-*")), "the build left a directory")
+
+
+# stage10.py, which stops at a MOMENT until the file GO is there: before it makes the filesystem
+# from the tree ("filesystem"), or when the new image is in its place and its report is not
+# ("image"). First it makes the file THERE. Arguments: MOMENT THERE GO, then those of stage10.py.
+PAUSED = """
+import os, runpy, subprocess, sys, time
+moment, there, go, *sys.argv = sys.argv[1:]
+replace, run = os.replace, subprocess.run
+def pause():
+    open(there, "w").close()
+    while not os.path.exists(go):
+        time.sleep(0.02)
+def replaced(source, target):
+    replace(source, target)
+    if moment == "image" and os.fspath(target) == sys.argv[-2]:
+        pause()
+def started(command, **options):
+    if moment == "filesystem" and any("make-disk-image" in str(word) for word in command):
+        pause()
+    return run(command, **options)
+os.replace, subprocess.run = replaced, started
+sys.path.insert(0, "scripts")
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def two_builds(binaries, others, moment):
+    """Another build, with another program and the same places, runs while the first one stops at
+    `moment`. The image, its report and the tree must be those of the build that ended last."""
+    image, there, go = scratch / IMAGE.name, scratch / "there", scratch / "go"
+    logs = [scratch / name for name in ("first.log", "second.log")]
+    command = ["scripts/stage10.py", "stage6"]
+    started = []
+
+    def start(log, *arguments):
+        with open(log, "w") as output:
+            started.append(subprocess.Popen(
+                [sys.executable, *arguments, image, scratch / "tree"], cwd=image_contents.ROOT,
+                stdout=output, stderr=output))
+
+    def until(condition):
+        end = time.monotonic() + 120
+        while not condition():
+            if time.monotonic() > end:
+                sys.exit("image-report-test: FAIL: two builds, one of them hangs: "
+                         f"{[log.read_text() for log in logs if log.exists()]}")
+            time.sleep(0.02)
+
+    try:
+        start(logs[0], "-c", PAUSED, moment, there, go, *command, binaries)
+        until(lambda: there.exists() or started[0].poll() is not None)
+        start(logs[1], *command, others)
+        until(lambda: started[1].poll() is not None
+              or "waiting for another run" in logs[1].read_text())
+        waits = started[1].poll() is None
+        go.touch()
+        for process, log in zip(started, logs):
+            check(process.wait(timeout=120) == 0, log.read_text())
+    finally:
+        for process in started:
+            process.kill()
+            process.wait()
+        for path in (there, go):
+            path.unlink(missing_ok=True)
+    wrong = image_contents.differences(image, scratch / REPORT.name)
+    check(not wrong, "\n".join([f"two builds, {moment}: these files are not of one:", *wrong]))
+    check(waits == (moment == "image"), f"two builds, {moment}: the second one waited: {waits}")
+    rows, _ = image_contents.read(scratch / REPORT.name)
+    last = image_contents.digest((others if waits else binaries) / "stage6-crash-writer")
+    check(rows["root/bin/stage6-crash-writer"]["CONTENT"] == last
+          == image_contents.digest(scratch / "tree/bin/stage6-crash-writer"),
+          f"two builds, {moment}: not the files of the last one")
 
 
 def main():
@@ -180,6 +275,11 @@ def main():
     check(before == [path.stat() for path in (scratch / IMAGE.name, report)],
           "the previous image or report changed")
     links(binaries)
+    others = scratch / "other-bin"
+    shutil.copytree(binaries, others)
+    shutil.copy(BUILD / "bin/slophello", others / "stage6-crash-writer")
+    for moment in ("image", "filesystem"):
+        two_builds(binaries, others, moment)
     print(f"image-report-test: PASS ({len(rows)} entries)")
 
 
