@@ -8,7 +8,8 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
   image's programs in their packages. Nothing else writes a lock.
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
-  write the image and its report (D-251) to DIR. Any difference stops the build and leaves DIR as it was.
+  write the image and its report (D-251), for the installer also that of the disk in it, to
+  DIR. Any difference stops the build and leaves DIR as it was.
 
 IMAGE       stage6, disk, installer or live
 REPOSITORY  its directory or URL. NAME and HEX say which repository it must be, HEX being
@@ -290,7 +291,8 @@ def build(options, stage):
     # These alone are not copied, so one may have changed since.
     compare(options.lock, {key: value for key, value in locked.items() if key.startswith("file ")},
             repository_files(image))
-    for name in (file, f"{file}.report"):
+    more = [stage10.INSTALLED_REPORT] if image == "installer" else []
+    for name in (file, f"{file}.report", *more):
         (stage / name).replace(options.out / name)
     print(f"locked_image: built {options.out / file} from {options.lock}")
 

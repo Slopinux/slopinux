@@ -289,9 +289,13 @@ one and mark the old one `Superseded by D-NNN`.
      unit. A file from no package names its file in this repository or in `build/`, or the
      script that made it. The package of a program is the one that SPAM says owns the file. If
      `packages/base.toml` has the program in another package, no image is built.
-  3. The report covers the FAT partition, the ISO files and the root filesystem. The disk
-     inside the installer is one line with its SHA-256, because it has a report of its own.
-     The SHA-256 of the whole image is at the top, so a report of another image is noticed.
+  3. The report covers the FAT partition, the ISO files and the root filesystem. The SHA-256
+     of the whole image is at the top, so a report of another image is noticed. The disk
+     inside the installer is one line with its SHA-256 and the name of its own report,
+     `slopinux.iso.disk.report`, which every build of the installer writes beside the ISO.
+     The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
+     valid and select different versions, and then it describes another disk than the one
+     that people install.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
@@ -301,11 +305,15 @@ one and mark the old one `Superseded by D-NNN`.
      before an image or a package is made from it.
   6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
      that writes the report, and require the same entries. They show that a changed, an
-     additional and a missing entry are noticed.
-- **Alternatives:** running all seven checks when a map happens to be in `build/bin` would
-  make the report depend on more than the image. Putting maps into packages would allow the
-  full audit later, but a map names the paths of the build host and would have to be trusted
-  as well. JSON is harder to read and to compare.
+     additional and a missing entry are noticed. For the installer they also take the disk out
+     of the ISO and compare it with its report. If that report is missing, is about another
+     disk, has a wrong entry or is not named in the report of the ISO, the check fails.
+- **Alternatives:** refusing a set of images whose installer has another disk would need no
+  additional file, but the locks of the disk and the installer could then only change together, and an ISO alone
+  would still not come with the report of its disk. Running all seven checks when a map happens
+  to be in `build/bin` would make the report depend on more than the image. Putting maps into
+  packages would allow the full audit later, but a map names the paths of the build host and
+  would have to be trusted as well. JSON is harder to read and to compare.
 - **Limits:**
   - `4/7` alone does not prove that a program contains no foreign code. For that, the program
     has to be packed from an audited build, which only the publisher sees.

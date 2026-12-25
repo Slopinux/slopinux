@@ -898,9 +898,10 @@ network drivers are requested (D-100).
   targets build images for development, from the programs of this tree.
 - `scripts/image_report.py` writes `IMAGE.report` beside each of these images: every file,
   link, directory, FIFO and device with its mode, SHA-256, package, version and source
-  (D-251). For a program it runs the four checks of the ELF audit (§4.1) that need no linker
-  map, because a package has none, and a finding stops the build. That does not replace the
-  full audit, which `make` runs before a program is used.
+  (D-251). The installer also gets `slopinux.iso.disk.report`, about the disk in it, which
+  can be another one than `slopinux.img`. For a program it runs the four checks of the ELF
+  audit (§4.1) that need no linker map, because a package has none, and a finding stops the
+  build. That does not replace the full audit, which `make` runs before a program is used.
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
 - Every compile/link step goes through `scripts/build-step.sh`, which captures the step's

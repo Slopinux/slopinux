@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 import base_packages
 import mkcpio
-from image_report import Profile, Report, digest
+from image_report import Profile, Report, digest, renamed
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
@@ -248,11 +248,11 @@ def rootfs(work, build, report):
     return image
 
 
-def finish(image, build, report):
-    """Move the finished image and its report into build, the image first: a report that does
-    not belong to its image shows that by the SHA-256 at its top."""
+def finish(image, build, report, *more):
+    """Move the finished image, its report and the files `more` beside it into build, the image
+    first: a report that does not belong to its image shows that by the SHA-256 at its top."""
     report.write(image, image.name)
-    for name in (image.name, f"{image.name}.report"):
+    for name in (image.name, f"{image.name}.report", *more):
         image.with_name(name).replace(build / name)
 
 
@@ -316,6 +316,11 @@ def write_iso(image, tree, label, report, *boot):
                source="xorriso")
 
 
+# The report of the disk in the installer. slopinux.img beside it can be another disk: a later
+# one, or one from a lock with other versions.
+INSTALLED_REPORT = "slopinux.iso.disk.report"
+
+
 def iso(work, build, kernel, loader, profile=None):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
@@ -327,7 +332,9 @@ def iso(work, build, kernel, loader, profile=None):
     report.tree("initrd", tree, {"init": installer}, programs={"init"})
     report.add("initrd/dev/console", "device", 0o600, "5:1")
     report.add("initrd/disk.img", "file", 0o400, digest(build / "slopinux.img"),
-               source="slopinux.img, which has its own report")
+               source=f"slopinux.img, described in {INSTALLED_REPORT}")
+    (work / INSTALLED_REPORT).write_text(renamed(
+        build / "slopinux.img.report", build / "slopinux.img", "initrd/disk.img of slopinux.iso"))
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
@@ -343,7 +350,7 @@ def iso(work, build, kernel, loader, profile=None):
     report.tree("iso", cd, {"esp.img": "esp/"})
     image = work / "slopinux.iso"
     write_iso(image, cd, "SLOPINUX", report, "-e", "esp.img", "-no-emul-boot")
-    finish(image, build, report)
+    finish(image, build, report, INSTALLED_REPORT)
 
 
 def live_iso(work, build, kernel, loader, profile=None):

@@ -1,5 +1,6 @@
 """Verify the root trees of the images and the disk contract shared by firmware, Linux and
 the installer."""
+import hashlib
 import itertools
 import os
 from pathlib import Path
@@ -15,6 +16,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import image_report
 import release
 import stage10
+
+
+def without_tools(*command):
+    """In place of stage10.run: only makes the file that the command would write."""
+    if command[0] in ("env", "xorriso"):
+        Path(command[-1 if "-extract" in command else -2]).touch()
+
+
+def disk_report(build):
+    """Write an empty slopinux.img and a report about it."""
+    (build / "slopinux.img").touch()
+    text = image_report.HEADER.format(name="slopinux.img", digest=hashlib.sha256().hexdigest())
+    (build / "slopinux.img.report").write_text(text)
+    return text
 
 
 class Layout(unittest.TestCase):
@@ -150,10 +165,6 @@ class Layout(unittest.TestCase):
 
     def test_audited(self):
         """The audit gets every program of the media, also one that is no ELF file (D-251)."""
-        def without_tools(*command):
-            if command[0] in ("env", "xorriso"):
-                Path(command[-1 if "-extract" in command else -2]).touch()
-
         def expected(image):
             return {"init", *(f"bin/{name}" for name in image.programs.split())}
 
@@ -164,7 +175,8 @@ class Layout(unittest.TestCase):
                 build, work = Path(tmp), Path(tmp, "work")
                 for path in (build / "bin", build / "kmods-gpu", work):
                     path.mkdir()
-                for path in ("kmods-gpu/load-order", "kernel", "loader", "slopinux.img",
+                disk_report(build)
+                for path in ("kmods-gpu/load-order", "kernel", "loader",
                              *(f"bin/{Path(place).name}" for place in image_report.OWNER)):
                     (build / path).touch()
                 audited = []
@@ -173,6 +185,34 @@ class Layout(unittest.TestCase):
                     make(work, build, build / "kernel", build / "loader")
                 self.assertEqual(sorted("/".join(path.relative_to(work).parts[1:])
                                         for path in audited), sorted(programs))
+
+    def test_installed_report(self):
+        """The installer gets a report of the disk in it, which must be about that disk (D-251)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp, \
+                patch.object(stage10, "run", without_tools), \
+                patch.object(image_report, "audit", lambda path: "-"):
+            build = Path(tmp)
+            (build / "bin").mkdir()
+            for path in ("bin/stage10-install", "kernel", "loader"):
+                (build / path).touch()
+            text = disk_report(build)
+
+            def iso(name):
+                (build / name).mkdir()
+                stage10.iso(build / name, build, build / "kernel", build / "loader")
+
+            (build / "slopinux.img").write_text("another disk")
+            with self.assertRaisesRegex(SystemExit, "slopinux.img.report is not about"):
+                iso("refused")
+            self.assertEqual(list(build.glob("*.iso*")), [])
+            (build / "slopinux.img").write_text("")
+            iso("work")
+            self.assertEqual((build / "slopinux.iso.disk.report").read_text(), text.replace(
+                "image slopinux.img", "image initrd/disk.img of slopinux.iso"))
+            row = next(line.split("\t") for line in (build / "slopinux.iso.report").read_text()
+                       .splitlines() if line.startswith("initrd/disk.img\t"))
+            self.assertEqual((row[3], row[-1]), (hashlib.sha256().hexdigest(),
+                             "slopinux.img, described in slopinux.iso.disk.report"))
 
     def test_missing_accounts(self):
         """Without one of the account files nobody could log in: no tree is written (D-247)."""

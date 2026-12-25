@@ -15,7 +15,8 @@ media are only refused here: their kernel, loader, modules and tools are stand-i
 With OVMF (make run-test-locked-media, in the CI job with the media tools) it uses the two
 targets for the owners, `make image-locks` and `make locked-images`, requires the images of
 `make iso live-iso` byte for byte, and boots the disk through firmware to the first question
-of its setup.
+of its setup. Then the disk in the installer gets another version of a package than the disk
+beside it, and must have a report of its own.
 
 Environment: BUILD, IMAGE, and for the media MAKE, KERNEL and optionally QEMU_ACCEL and
 TIMEOUT. Everything is written below BUILD/test/locked-image*.
@@ -57,10 +58,14 @@ def digest(path):
 
 
 def check_report(file, normal, **versions):
-    """The report of an image built from its lock is right (D-251): it is that of the normal
-    image, but with the package and version of each program."""
+    """The report of an image built from its lock is right (D-251)."""
     wrong = image_contents.differences(out / file, out / f"{file}.report")
     check(not wrong, "\n".join([f"the report of {file} is wrong:", *wrong]))
+    check_rows(file, normal, **versions)
+
+
+def check_rows(file, normal, **versions):
+    """A report is that of the normal image, but with the package and version of each program."""
     rows, _ = image_contents.read(out / f"{file}.report")
     others, _ = image_contents.read(f"{normal}.report")
     owners = {place: name for name, package in base_packages.PACKAGES.items()
@@ -401,7 +406,63 @@ def media():
         check(digest(out / file) == digest(BUILD / file),
               f"{file} built from its lock is not the normal one")
         check_report(file, BUILD / file)
+    check_rows("slopinux.iso.disk", BUILD / "slopinux.img")
+    for directory in (out, BUILD):  # with the same inputs both are one disk
+        rows, _ = image_contents.read(directory / "slopinux.iso.report")
+        check(rows["initrd/disk.img"]["CONTENT"] == digest(directory / "slopinux.img"),
+              f"the installer in {directory} has another disk")
+    wrong = image_contents.differences(BUILD / "slopinux.iso", BUILD / "slopinux.iso.report")
+    check(not wrong, "\n".join(["the report of the ordinary installer is wrong:", *wrong]))
     boot(out / "slopinux.img")
+    two_disks(repository, make)
+
+
+def two_disks(repository, make):
+    """The locks of the disk and the installer are both valid, but have two versions of one
+    package. The report of the disk that people install must be there, and be right."""
+    changed = scratch / "changed/slopfetch"
+    base_packages.write(changed, "slopfetch", BIN, "2.0.0")
+    shutil.copy(BIN / "slopnet", changed / "payload/bin/slopfetch")
+    repository.publish(changed)
+    old = (scratch / "disk.lock").read_text()
+    run([*make, "image-locks", "SPAM_REPO_NAME=test",
+         f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
+    check("\npackage slopfetch 1.0.0 " in old and "\npackage slopfetch 2.0.0 "
+          in (scratch / "installer.lock").read_text(), "the locks do not differ in slopfetch")
+    (scratch / "disk.lock").write_text(old)
+    run([*make, "locked-images"], scratch)
+
+    iso, report = out / "slopinux.iso", out / "slopinux.iso.disk.report"
+    check(digest(out / "slopinux.img") == digest(BUILD / "slopinux.img"), "another disk")
+    check(report.is_file(), f"no {report.name}: nothing describes the disk in the installer")
+    check_report("slopinux.img", BUILD / "slopinux.img")
+    wrong = image_contents.differences(iso, f"{iso}.report")
+    check(not wrong, "\n".join(["the reports of the installer are wrong:", *wrong]))
+    rows = {name: image_contents.read(out / f"{name}.report")[0]
+            for name in ("slopinux.img", "slopinux.iso.disk")}
+    path = "root/bin/slopfetch"
+    for name, version, program in (("slopinux.img", "1.0.0", "slopfetch"),
+                                   ("slopinux.iso.disk", "2.0.0", "slopnet")):
+        row = rows[name].pop(path)
+        check((row["PACKAGE"], row["VERSION"], row["CONTENT"])
+              == ("slopfetch", version, digest(BIN / program)), f"{path} in {name}: {row}")
+    check(rows["slopinux.img"] == rows["slopinux.iso.disk"],
+          "the two disks differ in more than slopfetch")
+
+    # The command of docs/DECENTRALIZATION.md, with the right files and with wrong ones.
+    command = [sys.executable, "-B", ROOT / "scripts/tests/image_contents.py", iso]
+    run(command, scratch)
+    good = report.read_text()
+    other = (out / "slopinux.img.report").read_text()
+    for text, message in ((None, f"{report.name} is missing"),
+                          (other, f"{report.name}: the image's SHA-256"),
+                          (good.replace(f"\n{path}\tfile\t0755", f"\n{path}\tfile\t0700"),
+                           f"{report.name}: {path}: report ('file', '0700'")):
+        check(text != good, "the report was not changed")
+        report.unlink() if text is None else report.write_text(text)
+        error = run(command, scratch, fails=True)
+        check(message in error, f"the error does not say {message!r}:\n{error}")
+        report.write_text(good)
 
 
 if scratch.exists():
