@@ -198,7 +198,7 @@ run `slopgfx desktop --live terminal` on tty1 to try again. Use
 `slopctl poweroff` at the root console to shut down.
 The session lives in RAM and has no installer or automatic disk mounts.
 Manual writes to devices can still destroy data. Networking is not configured.
-Try `slopfetch` and `ls /bin`.
+Try `uname -a` and `ls /bin`.
 
 ```sh
 qemu-system-x86_64 -m 1024 -bios /usr/share/edk2/x64/OVMF.4m.fd \

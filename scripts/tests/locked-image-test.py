@@ -625,15 +625,15 @@ def media():
 def two_disks(repository, make):
     """The locks of the disk and the installer are both valid, but have two versions of one
     package. The report of the disk that people install must be there, and be right."""
-    changed = scratch / "changed/slopfetch"
-    base_packages.write(changed, "slopfetch", BIN, "2.0.0")
-    shutil.copy(BIN / "slopnet", changed / "payload/bin/slopfetch")
+    changed = scratch / "changed/slopnet"
+    base_packages.write(changed, "slopnet", BIN, "2.0.0")
+    shutil.copy(BIN / "slopsh", changed / "payload/bin/slopnet")
     repository.publish(changed)
     old = (scratch / "disk.lock").read_text()
     run([*make, "image-locks", "SPAM_REPO_NAME=test",
          f"SPAM_ROOT_SHA256={repository.fingerprint}"], scratch)
-    check("\npackage slopfetch 1.0.0 " in old and "\npackage slopfetch 2.0.0 "
-          in (scratch / "installer.lock").read_text(), "the locks do not differ in slopfetch")
+    check("\npackage slopnet 1.0.0 " in old and "\npackage slopnet 2.0.0 "
+          in (scratch / "installer.lock").read_text(), "the locks do not differ in slopnet")
     (scratch / "disk.lock").write_text(old)
     run([*make, "locked-images"], scratch)
 
@@ -645,14 +645,14 @@ def two_disks(repository, make):
     check(not wrong, "\n".join(["the reports of the installer are wrong:", *wrong]))
     rows = {name: image_contents.read(out / f"{name}.report")[0]
             for name in ("slopinux.img", "slopinux.iso.disk")}
-    path = "root/bin/slopfetch"
-    for name, version, program in (("slopinux.img", "1.0.0", "slopfetch"),
-                                   ("slopinux.iso.disk", "2.0.0", "slopnet")):
+    path = "root/bin/slopnet"
+    for name, version, program in (("slopinux.img", "1.0.0", "slopnet"),
+                                   ("slopinux.iso.disk", "2.0.0", "slopsh")):
         row = rows[name].pop(path)
         check((row["PACKAGE"], row["VERSION"], row["CONTENT"])
-              == ("slopfetch", version, digest(BIN / program)), f"{path} in {name}: {row}")
+              == ("slopnet", version, digest(BIN / program)), f"{path} in {name}: {row}")
     check(rows["slopinux.img"] == rows["slopinux.iso.disk"],
-          "the two disks differ in more than slopfetch")
+          "the two disks differ in more than slopnet")
 
     # The command of docs/DECENTRALIZATION.md, with the right files and with wrong ones.
     command = [sys.executable, "-B", ROOT / "scripts/tests/image_contents.py", iso]
