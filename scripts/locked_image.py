@@ -36,6 +36,7 @@ from typing import NamedTuple
 import zlib
 
 import base_packages
+import file_set
 import image_report
 from image_report import Profile, Report, digest
 import stage10
@@ -330,8 +331,9 @@ def build(options, stage):
     names = IMAGES[image].tools.split()
     compare(options.lock, {f"tool {name}": locked[f"tool {name}"] for name in names}, tools(names))
     more = [stage10.INSTALLED_REPORT] if image == "installer" else []
-    for name in (file, f"{file}.report", *more):
-        (stage / name).replace(options.out / name)
+    with file_set.alone():
+        file_set.publish([stage / name for name in (file, f"{file}.report", *more)], options.out,
+                         stage / "old")
     print(f"locked_image: built {options.out / file} from {options.lock}")
 
 
@@ -344,7 +346,7 @@ def check(options, stage):
 
 def end_on_signals():
     """Ctrl-C, SIGTERM and SIGHUP end the program like an error, so that it removes its
-    directory. Returns those of them that were not ignored already."""
+    directory. Those that were ignored already stay ignored."""
     signals = {number for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
                if signal.getsignal(number) != signal.SIG_IGN}
 
@@ -355,7 +357,6 @@ def end_on_signals():
 
     for number in signals:
         signal.signal(number, end)
-    return signals
 
 
 def main():
