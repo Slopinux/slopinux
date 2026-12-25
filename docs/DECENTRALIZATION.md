@@ -202,7 +202,8 @@ No base package is published yet, so there is no lock in this repository. Until 
 image is a development image, built from this tree. Only an owner signs, publishes and merges:
 
 1. **Owner:** decide who signs for `core`. All base packages must be in the one repository that
-   the images use (D-256). `core` is the one meant for that. Publish the first release of [Slopinux/kernel](https://github.com/Slopinux/kernel), Linux 7.4 (D-257).
+   the images use (D-256). `core` is the one meant for that. Publish the first release of
+   [Slopinux/kernel](https://github.com/Slopinux/kernel), Linux 7.4 (D-257).
    **Agent:** then a pull request here that makes this kernel the default in place of Arch's,
    pinned by its SHA-256. It is not written yet, and without it the locks would name Arch's
    kernel. **Owner:** merge it.
