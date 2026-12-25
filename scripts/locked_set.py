@@ -90,7 +90,7 @@ def main():
     file_set.check(out, [locked_image.IMAGES[image].file if build else f"{image}.lock"
                 for image in options.images])
 
-    locked_image.end_on_signals()
+    file_set.end_on_signals()
     (ROOT / "build").mkdir(exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=ROOT / "build", prefix="locked-set-"))
     try:

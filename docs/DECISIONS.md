@@ -466,10 +466,12 @@ one and mark the old one `Superseded by D-NNN`.
      The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
      valid and select different versions, and then it describes another disk than the one
      that people install. An image, its reports and the
-     tree it is made from are in a private directory, and the image and its reports replace the
-     old ones as one set (D-250 item 7). A link or directory in the place of one is refused, and
-     nothing is written through it. Of two builds at the same time, one replaces its files after
-     the other. The installer reads `slopinux.img` once, together with its report, while no other
+     tree it is made from are in a private directory. The image and its reports, for Stage 6 also
+     the tree, which `base-commands-test` reads, replace the old ones as one set (D-250 item 7): if
+     one of them cannot be replaced, all stay. A link or directory in the place of a file is
+     refused, and so is a link or file in that of the tree, and a tree that overlaps the image or
+     the programs. Of two builds at the same time, one replaces its whole set after the other. The
+     installer reads `slopinux.img` once, together with its report, while no other
      build can replace them, so both reports are about the disk that is in it.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
@@ -496,6 +498,8 @@ one and mark the old one `Superseded by D-NNN`.
   - The boot sectors, partition tables and other data outside files are covered only by the
     SHA-256 of the image.
   - The report is not signed.
+  - The Stage 6 tree is a directory and cannot be replaced in one step. After `kill -9` or a crash
+    it can be missing, or newer than the image, until the image is built again.
 
 ## D-250 — A released image is built from the inputs its lock file names
 
