@@ -163,8 +163,11 @@ static struct outcome write_to_reader(int all, const unsigned char *buf, size_t 
     pid_t pid;
     int fd = start_reader(filled, early, every, close_at, total, &pid);
 
-    if (fd < 0)
+    if (fd < 0) {
+        /* EBADF, but without it -fanalyzer reports the write end as leaked here. */
+        (void)close(fd);
         return out;
+    }
     signals_seen = 0;
     errno = ENOTTY;    /* a stale errno, which must not be reported */
     out.result = all ? slop_write_all(fd, buf, len) : write(fd, buf, len);
