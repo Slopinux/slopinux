@@ -435,8 +435,8 @@ build on its own.
    next one. **Owner:** merge it.
 6. **Owner:** tag the release there, `X.Y.Z` being the version. CI tests it and keeps the
    unsigned files as the artifact `release`. Check, sign and publish them to `dev`
-   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package `slopcc` in
-   the same channel; 0.1.1 is there.
+   ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). The recipes need the package
+   `slopcc` in one of the channels that the user has added; `dev` has 0.1.1.
 
    ```sh
    git tag vX.Y.Z RELEASE_COMMIT
@@ -446,7 +446,7 @@ build on its own.
 7. **Agent:** in QEMU, install the package from `dev` and build it from the recipe.
 8. Steps 5 to 7 again for a second release, then update to it and roll back. **Owner:** for a
    package of the images, then publish the same signed files in `core` too, which the images use
-   (D-256).
+   (D-256); for `slopfetch` in `extra` instead (D-268), after `slopcc`, which its recipe needs.
 9. **Agent**, after phase 2: a pull request here that takes the pinned package into the images
    and removes the files under `moves` in `split.toml`, except `docs/NAME/DECISIONS.md` if the
    index in [DECISIONS.md](DECISIONS.md) has entries of it. Files under `copies` stay until

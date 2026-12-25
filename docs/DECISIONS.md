@@ -3765,6 +3765,8 @@ one and mark the old one `Superseded by D-NNN`.
   2. Its only source is `Slopinux/slopfetch`. The files here are removed directly after its first
      release was installed from `dev` and built from its recipe. That release is 0.1.3; `VERSION`
      is raised there.
+  3. After `dev` the same signed files are published in `extra`, not in `core`: when two
+     releases were tested, with an update and a rollback, as for every component.
 - **Alternatives:** keep it in Live as something to try there: then the images would wait for its
   releases, for a program that only shows information.
 - **Limits:**
@@ -3773,4 +3775,6 @@ one and mark the old one `Superseded by D-NNN`.
   - Live has no network set up, so there it can only be installed after that was done by hand.
   - Before the files are removed, some shared tests need another component as their example
     ([step 9](DECENTRALIZATION.md#moving-a-component)).
-- **Open:** which channel it gets after `dev`; `extra` would fit.
+  - `extra` is empty today. The binary package needs nothing else. To build it from its recipe,
+    `slopcc` must be in one of the channels that the user has added, and only `dev` has it. So
+    `slopcc` has to be in `extra` before `slopfetch`.
