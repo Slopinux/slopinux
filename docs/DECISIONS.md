@@ -286,7 +286,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-265 | The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249) | project (this file) |
 | D-266 | Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261) | project (this file) |
 | D-267 | A package made in this repository has a tag of its own (amends D-259) | project (this file) |
-| D-268 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
+| D-269 | Where the header of a protocol is and what it holds (amends D-265) | project (this file) |
 
 ---
 
@@ -3672,7 +3672,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 - **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
   and is for review. Items 2, 3 and 4 are implemented so far, item 2 not yet in the programs that
-  are only tests. D-268 has the details of items 3 and 4.
+  are only tests. D-269 has the details of items 3 and 4.
 - **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
   compiler makes the package of a library and what the package of `sloptls` holds.
 - **Choice, shared code:**
@@ -3752,7 +3752,7 @@ one and mark the old one `Superseded by D-NNN`.
     package any more (D-266).
   - `slopcc` 0.1.1, published in `dev` before this, has neither a tag nor a record.
 
-## D-268 — Where the header of a protocol is and what it holds (amends D-265)
+## D-269 — Where the header of a protocol is and what it holds (amends D-265)
 
 - **Date:** 2026-12-25 · **Status:** the target is decided by the owners in D-266 items 3 and 4; the
   details are proposed for review.
