@@ -1255,9 +1255,20 @@ def test_missed(work):
     (out / "sdk.lock").write_text(lock)
     status, output = make(out, "check")
     check(status != 0 and "run make clean" in output, f"an old SDK was used: {output}")
-    leave_protected(out / "build")
-    status, output = make(out, "clean")
-    check(status == 0 and not (out / "build").exists() and not (out / "sdk").exists(), output)
+    # Neither a link to a directory outside nor the ways to write it may lead make clean there.
+    outside = work / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("data\n")
+    if USER:
+        os.chown(outside, 65534, 0)
+    outside.chmod(0o500)
+    for value in ("build/link", "build/link/", "build/link/."):
+        leave_protected(out / "build")
+        (out / "build/link").symlink_to(outside)
+        status, output = make(out, "clean", f"BUILD={value}")
+        check(status == 0 and not (out / "build").exists() and not (out / "sdk").exists(), output)
+        check(outside.stat().st_mode & 0o777 == 0o500 and (outside / "keep").is_file(),
+              f"make clean BUILD={value} changed what a link in build/ points to: {output}")
     # The same rule of this repository's Makefile, in a copy of the tree.
     subprocess.run(["git", "-C", work / "source", "checkout-index", "--all"], env=split.ENV,
                    check=True, **USER)

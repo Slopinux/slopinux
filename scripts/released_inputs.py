@@ -23,7 +23,8 @@ recorded release of each package, also of those in no image, such as slopcc. It 
 package if
 
   - no record has the archive in the lock
-  - it has a repository of its own, and COMMIT is not what the tag vVERSION there names, or a
+  - it has a repository of its own, and COMMIT is not what the tag vVERSION there names
+    (for slopcc-bootstrap, the lowest release tag of slopcc that has its version), or a
     NAME.lock at COMMIT does not name the wanted release of the library or, like that of sloptls
     for spam, is missing
   - it was made in slopinux itself, and packages/base.toml at COMMIT does not have this version
@@ -41,7 +42,9 @@ slopcrypto has no repository yet, so there is no release to compare its copy wit
 the form of the records and the first of these.
 
 It only reads. A record is as good as the person who merged it: nobody can recompute the
-archive, because it contains the owner's signature.
+archive, because it contains the owner's signature. So this shows what COMMIT contains, not that
+the archive was made from it. A package made in slopinux has no tag: another commit there with
+the same version is not noticed.
 """
 import argparse
 import os
@@ -142,11 +145,14 @@ class Sources:
             refuse(f"cannot read {url}: {' '.join(result.stderr.split())}")
         return None
 
+    def releases(self, repository):
+        """The versions of the releases of a repository, the lowest first."""
+        tags = self.remote(repository, "ls-remote", "--tags")
+        return sorted(re.findall(r"\trefs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$", tags, re.M), key=number)
+
     def newest(self, repository):
         """The version of the newest release of a repository, or None if it has none."""
-        tags = self.remote(repository, "ls-remote", "--tags")
-        versions = re.findall(r"\trefs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$", tags, re.M)
-        return max(versions, key=number, default=None)
+        return next(reversed(self.releases(repository)), None)
 
     def show(self, commit, path):
         """The text of a file, or None."""
@@ -265,15 +271,29 @@ def own_problems(name, version, commit, wanted, sources):
     return found
 
 
+def bootstrap_problems(version, repository, commit, sources):
+    """Whether the commit is that of the release which the starting package is from. Many commits
+    have its version, and so can later releases of slopcc, but it is signed only with the first."""
+    for release in sources.releases(repository):
+        tagged = sources.fetch(repository, f"refs/tags/v{release}")
+        text = tagged and sources.show(tagged, f"spam/recipes/{BOOTSTRAP}/package.toml")
+        if text and tomllib.loads(text)["package"]["version"] == version:
+            return [] if tagged == commit else [
+                f"the record says commit {commit}, but the lowest release of {repository} with "
+                f"this version is v{release}, commit {tagged}: record that. If the archive is not "
+                f"from there, release {BOOTSTRAP} with a higher version"]
+    return [f"no release of {repository}, a tag vX.Y.Z, has this version: record the commit of the "
+            "release that the archive is from, with the version it has there"]
+
+
 def problems(name, version, record, wanted, sources):
     repository, commit = record
     if repository == HERE:
         return own_problems(name, version, commit, wanted, sources)
     if name == BOOTSTRAP:
-        text = sources.fetch(repository, commit) == commit and sources.show(
-            commit, f"spam/recipes/{BOOTSTRAP}/package.toml")
-        if not text or tomllib.loads(text)["package"]["version"] != version:
-            return [f"{repository} does not have this version at {commit}"]
+        found = bootstrap_problems(version, repository, commit, sources)
+        if found:
+            return found
     else:
         tagged = sources.fetch(repository, f"refs/tags/v{version}")
         if tagged != commit:

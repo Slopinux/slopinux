@@ -76,7 +76,6 @@ def media(names):
             (build / "bin" / name).write_bytes(ELF + name.encode())
         for medium, make in (("the disk", stage10.disk), ("the installer", stage10.iso),
                              ("Live", stage10.live_iso)):
-            (build / "slopinux.img").write_bytes(b"")  # what the installer installs
             work = Path(directory, make.__name__)
             work.mkdir()
             try:
