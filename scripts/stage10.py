@@ -213,6 +213,8 @@ def stage6(args):
             sys.exit(f"stage10: the image and its tree must be under {ROOT / 'build'}: {path}")
         if path.is_symlink():
             sys.exit(f"stage10: {path} is a symbolic link; nothing was replaced")
+    if tree in image.parents:  # replacing the tree would remove the image
+        sys.exit(f"stage10: the image {image} must not be in its tree {tree}")
     binaries, profile = Path(args[0]).absolute(), None
     if installed:
         profile = Profile(args[1], args[2])

@@ -327,6 +327,9 @@ class Layout(unittest.TestCase):
                                 (build / "x/..", build / "x"), (build / "x.img", build / "x/..")):
                 with self.assertRaisesRegex(SystemExit, "must be under"):
                     stage10.stage6(["bin", str(image), str(tree)])
+            for tree in (build / "x", build / "x/../x"):
+                with self.assertRaisesRegex(SystemExit, "must not be in its tree"):
+                    stage10.stage6(["bin", str(build / "x/y/z.img"), str(tree)])
             prepare.assert_not_called()
 
     def test_partitions(self):
