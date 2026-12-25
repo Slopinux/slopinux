@@ -283,7 +283,7 @@ the file of the component it tests.
   (D-080): slopinit, slopuser, getty/login, sloplogd,
   slopbox/slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
   `services-stage6` units and the test-only `stage6-journal-record` and
-  `stage6-crash-writer` programs. It uses a
+  `stage6-crash-writer` programs, put together by `scripts/stage10.py` (D-247). It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
 - `make stage6-packages-test` (part of `check`) — packs all packages of

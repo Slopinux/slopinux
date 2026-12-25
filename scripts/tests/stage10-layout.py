@@ -1,7 +1,9 @@
-"""Verify the disk contract shared by firmware, Linux and the installer."""
+"""Verify the root trees of the images and the disk contract shared by firmware, Linux and
+the installer."""
+import itertools
 import os
 from pathlib import Path
-import re
+import shutil
 import stat
 import struct
 import sys
@@ -10,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import release
 import stage10
 
 
@@ -60,9 +63,8 @@ class Layout(unittest.TestCase):
     def test_root_tree(self):
         build = stage10.ROOT / "build"
         build.mkdir(exist_ok=True)
-        script = (stage10.ROOT / "scripts/make-stage6-root-image.sh").read_text()
-        commands = re.search(r'for command in ([^;]+); do\s+ln -s slopbox ',
-                             script.replace("\\\n", " ")).group(1).split()
+        commands = [name for name, package in release.BASE_COMMANDS.items()
+                    if package == "slopbox" and name != "slopbox"]
         for mask, builder in ((0o077, 0o022), (0o002, 0o022), (0o022, 0o077), (0o022, 0o002)):
             with self.subTest(source=oct(mask), builder=oct(builder)), tempfile.TemporaryDirectory(dir=build) as tmp:
                 work = Path(tmp)
@@ -93,8 +95,96 @@ class Layout(unittest.TestCase):
                     program = name == "init" or name.startswith("bin/")
                     default = 0o755 if path.is_dir() or program else 0o644
                     mode = {"root": 0o700, "var/log/slop": 0o700, "var/lib/slop": 0o700,
-                            "tmp": 0o1777, "etc/shadow": 0o600}.get(name, default)
+                            "tmp": 0o1777, "etc/shadow": 0o600, "bin/passwd": 0o4755}.get(name, default)
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, name)
+
+    def test_placed_files(self):
+        """The returned list is what the tree holds, for every image and both places to take
+        programs from (D-247)."""
+        images = {"stage6": stage10.STAGE6, "disk": stage10.DISK, "live": stage10.LIVE}
+        for (label, image), installed in itertools.product(images.items(), (False, True)):
+            with self.subTest(image=label, installed=installed), \
+                    tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+                work = Path(tmp)
+                programs = {image.init, *image.programs.split()}
+                sources = {name: work / "programs" / name for name in programs}
+                if installed:
+                    sources = {name: work / "programs/bin" / name for name in programs}
+                    sources["passwd"] = work / "programs/libexec/passwd"
+                for name, source in sources.items():
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text(name)
+                (work / "load-order").write_text("psmouse.ko\n")
+                (work / "psmouse.ko").write_bytes(b"fixture")
+                tree = work / "root"
+                (tree / "old").mkdir(parents=True)
+                placed = stage10.prepare_tree(image, tree, work / "programs",
+                                              installed=installed, modules=work)
+                files = {path.relative_to(tree).as_posix(): path for path in tree.rglob("*")
+                         if path.is_file() and not path.is_symlink()}
+                self.assertEqual(len(placed), len(files))
+                self.assertEqual({file.path for file in placed}, files.keys())
+                self.assertFalse((tree / "old").exists())
+                for file in placed:
+                    path = files[file.path]
+                    source = file.source.read_bytes() if file.source else b""
+                    text = image.text.get(file.path, "").encode()
+                    self.assertEqual(path.read_bytes(), source + text, file.path)
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), file.mode, file.path)
+                    setuid = file.path == "bin/passwd" and label != "live"
+                    self.assertEqual(bool(file.mode & 0o6000), setuid, file.path)
+                self.assertEqual((tree / "bin/passwd").read_text(), "passwd")
+                self.assertEqual((tree / "init").read_text(), image.init)
+
+                # A missing program is noticed before the old tree is touched.
+                before = tree.stat()
+                sources["passwd"].unlink()
+                with self.assertRaises(FileNotFoundError) as caught:
+                    stage10.prepare_tree(image, tree, work / "programs", installed=installed,
+                                         modules=work)
+                self.assertEqual(caught.exception.filename, str(sources["passwd"]))
+                self.assertEqual(tree.stat(), before)
+
+    def test_missing_accounts(self):
+        """Without one of the account files nobody could log in: no tree is written (D-247)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            for name in {stage10.STAGE6.init, *stage10.STAGE6.programs.split()}:
+                (work / name).touch()
+            tree = work / "root"
+            tree.mkdir()
+            before = tree.stat()
+            for name in ("etc/passwd", "etc/group", "etc/shadow", ""):  # "": all of it
+                overlay = work / "overlay"
+                shutil.copytree(stage10.ROOT / "config/slop" / stage10.STAGE6.overlay, overlay)
+                (shutil.rmtree if not name else os.unlink)(overlay / name)
+                with self.subTest(missing=name), self.assertRaises(FileNotFoundError) as caught:
+                    stage10.prepare_tree(stage10.STAGE6._replace(overlay=str(overlay)), tree, work)
+                self.assertEqual(caught.exception.filename, name or "etc/passwd")
+                self.assertEqual(tree.stat(), before)
+                shutil.rmtree(overlay, ignore_errors=True)
+
+    def test_stage6_configuration(self):
+        """Nothing in the Stage 6 directories is left out of its image."""
+        conf = stage10.ROOT / "config/slop"
+        self.assertEqual({conf / unit for unit in stage10.STAGE6.units},
+                         set((conf / "services-stage6/available").iterdir()))
+        for link in (conf / "services-stage6/enabled").iterdir():
+            self.assertEqual(os.readlink(link), f"../available/{link.name}")
+        self.assertEqual(len(list((conf / "services-stage6/enabled").iterdir())),
+                         len(stage10.STAGE6.units))
+        self.assertFalse([path for path in (conf / stage10.STAGE6.overlay).rglob("*")
+                          if path.is_symlink()])
+
+    def test_stage6_paths(self):
+        build = stage10.ROOT / "build"
+        with patch.object(stage10, "prepare_tree") as prepare, patch.object(stage10, "ext4"):
+            for image, tree in ((build / "x.img", "/"), (build / "x.img", ""),
+                                (build / "x.img", build), (build / "x.img", build / "../docs"),
+                                ("x.img", build / "x"), (build, build / "x")):
+                with self.assertRaisesRegex(SystemExit, "must be under"):
+                    stage10.stage6(["bin", str(image), str(tree)])
+            prepare.assert_not_called()
 
     def test_partitions(self):
         sector = stage10.mbr()

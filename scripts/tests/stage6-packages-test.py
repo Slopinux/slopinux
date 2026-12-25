@@ -31,8 +31,6 @@ IN_IMAGE = (  # the packages with programs of the Stage 6 image
     "slopinit", "sloplog", "slopbox", "slopsh", "slopuser", "stage6-tests")
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img")).resolve()
-CONFIG = os.environ.get("CONFIG", "config/slop/services-stage6")
-OVERLAY = os.environ.get("OVERLAY", "config/slop/stage6-overlay")
 BIN = BUILD / "bin"
 SPAM = BIN / "spam"
 
@@ -49,8 +47,8 @@ def check(ok, what):
 
 
 def build(state, output=image, fails=False):
-    return run(["scripts/make-stage6-root-image.sh", "--installed", SPAM, state, CONFIG,
-                OVERLAY, output, scratch / "tree"], scratch, fails=fails)
+    return run([sys.executable, "scripts/stage10.py", "stage6", "--installed", SPAM, state,
+                output, scratch / "tree"], scratch, fails=fails)
 
 
 def digest(path):

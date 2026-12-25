@@ -253,15 +253,15 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
                    $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
-                   scripts/make-stage6-root-image.sh \
+                   scripts/stage10.py scripts/mkcpio.py \
                    scripts/make-disk-image.sh \
                    $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
                    $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
                    $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    scripts/make-stage6-root-image.sh $(BIN) $(STAGE6_CONFIG) \
-	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
+	    $(PYTHON) scripts/stage10.py stage6 $(BIN) \
+	    $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
 
 # The packages of the base system, ready to be signed (D-245).
 BASE_PACKAGES := $(BUILD)/packages
@@ -276,8 +276,8 @@ packages: $(BASE_PACKAGES_AUDITS) stage10-tools
 # The same image from the same programs, packed, published, installed and taken from the
 # installed profile (D-237): byte for byte the normal one.
 stage6-packages-test: stage6-root-image $(BASE_PACKAGES_AUDITS) stage10-tools $(SLOPHELLO_AUDIT)
-	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" CONFIG="$(STAGE6_CONFIG)" \
-	    OVERLAY="$(STAGE6_OVERLAY)" $(PYTHON) scripts/tests/stage6-packages-test.py
+	@BUILD="$(BUILD)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    $(PYTHON) scripts/tests/stage6-packages-test.py
 
 # No package has a command of the images' /bin in its bin/, except its own (D-243), and
 # every program of an image is in one package (D-245).
@@ -308,15 +308,15 @@ $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
 	@ln -s $(STAGE6_CRASH_WRITER) $(UBSAN_BIN)/stage6-crash-writer
 	@touch $@
 
-stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) scripts/make-stage6-root-image.sh \
+stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) scripts/stage10.py scripts/mkcpio.py \
                          scripts/make-disk-image.sh \
                          $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
                          $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
                          $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    scripts/make-stage6-root-image.sh $(UBSAN_BIN) $(STAGE6_CONFIG) \
-	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE_UBSAN) $(STAGE6_ROOT_TREE_UBSAN)
+	    $(PYTHON) scripts/stage10.py stage6 $(UBSAN_BIN) \
+	    $(STAGE6_ROOT_IMAGE_UBSAN) $(STAGE6_ROOT_TREE_UBSAN)
 
 run-test-stage6-disk: stage6-disk-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
