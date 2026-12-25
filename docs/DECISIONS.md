@@ -432,7 +432,8 @@ one and mark the old one `Superseded by D-NNN`.
      accounts, extra files and modes. Slopbox links, directories and common modes are
      listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
-     report. Links, directories and FIFOs are not in that list.
+     report. Links, directories and FIFOs are not in that list. No mode comes from the
+     checkout, so its umask does not change an image.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
      installed SPAM profile. At first only the Stage 6 tree could be made from a profile, with
      the option `--installed`: the disk also needs `stage10-firstboot`, which its package has
@@ -453,8 +454,6 @@ one and mark the old one `Superseded by D-NNN`.
   save the second list, but `base-commands-test` compares the two to find a mistake in
   either.
 - **Limits:**
-  - The Stage 6 image still takes the modes of its two unit directories from the checkout,
-    so a checkout with another umask gives another image. The media set 0755.
   - The test images made by `make-slopinit-initramfs.sh` and `make-sdk-image.py` keep their
     own lists.
 
