@@ -165,9 +165,9 @@ DROPPED_REFS = {
 # slopcrypto's EC test (`static const` structures GCC reads at compile time and does
 # not keep).
 FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
-                 ("slopuser/login.o", "program"): ("data", 8),
-                 ("slopuser/passwd.o", "program"): ("data", 8),
-                 ("slopuser/passwd.o", "standard_fd_guard"): ("data", 12),
+                 ("login/login.o", "program"): ("data", 8),
+                 ("passwd/passwd.o", "program"): ("data", 8),
+                 ("passwd/passwd.o", "standard_fd_guard"): ("data", 12),
                  ("slopbox/main.o", "stderr_guard"): ("data", 4),
                  ("slopuser-test/main.o", "program"): ("data", 8),
                  ("passwd-test/passwd.o", "program"): ("data", 8),
@@ -176,10 +176,10 @@ FOLDED_GLOBAL = {("slopuser/main.o", "program"): ("data", 8),
                      ("rodata", 56),
                  ("tests/slopcrypto/slopcrypto-test-pubkey-ec.o", "rfc5903_p384"):
                      ("rodata", 56)}
-# slopuser's auth test: `static const char *unusable[]` (9 pointers nothing writes, read-only
+# slopauth's test: `static const char *unusable[]` (9 pointers nothing writes, read-only
 # data in GCC's object) and `static const char *system_part` (removed by GCC).
-MOVED_STATICS = {("tests/slopuser/auth-test.o", 72): 1}
-REMOVED_STATICS = {("tests/slopuser/auth-test.o", 8): 1}
+MOVED_STATICS = {("tests/slopauth/auth-test.o", 72): 1}
+REMOVED_STATICS = {("tests/slopauth/auth-test.o", 8): 1}
 # Functions GCC's object calls although its source does not, by object: memset for
 # `struct slop_addr addresses[MAX_ADDRS] = {0}` in getaddrinfo(). Since 14j (D-149 choice
 # 8) also memset for the structures slopsh's line editor, input, parser and scripts, and
@@ -209,9 +209,9 @@ STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
 # instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
 # `standard_fd_guard` in both builds of passwd.c (found 2026-12-13), and it keeps the
 # function of slopauth/src/db.c that calls `chown` in the two test builds (2026-12-20). The
-# slopuser auth test, slopinit's service test and slopfetch have no UBSan build.
+# test of slopauth, slopinit's service test and slopfetch have no UBSan build.
 NOT_IN_UBSAN = {("slopfetch/info.o", 16), ("slopcrypto/src/fe25519.o", 40),
-                ("slopuser/passwd.o", "standard_fd_guard"),
+                ("passwd/passwd.o", "standard_fd_guard"),
                 ("passwd-test/passwd.o", "standard_fd_guard"),
                 ("passwd-test/slopauth/db.o", "chown"), ("slopuser-test/slopauth/db.o", "chown"),
                 "tests/slopinit/service-test.o"}

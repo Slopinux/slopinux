@@ -25,10 +25,10 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopfetch slopinit slopctl \
-              sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc slopcc-build \
-              stage6-crash-writer stage6-journal-record stage10-firstboot stage10-install stage10 \
-              rust-port
+COMPONENTS := sloplibc slopcrypto slopauth getty login login-verify passwd slopuser slophello \
+              slopfetch slopinit slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam \
+              slopcc slopcc-build stage6-crash-writer stage6-journal-record stage10-firstboot \
+              stage10-install stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
                sloplibc/objects.mk sloplibc/library.mk slopcrypto/library.mk \
