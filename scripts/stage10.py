@@ -13,6 +13,7 @@ import stat
 from typing import NamedTuple
 
 import base_packages
+import file_set
 import mkcpio
 from image_report import Profile, Report, digest, renamed
 
@@ -194,8 +195,8 @@ def report_root(report, tree, placed):
 def stage6(args):
     """BIN IMAGE TREE, or --installed SPAM STATE IMAGE TREE: the Stage 6 image from the
     programs in BIN, or from the default profile of the SPAM state directory STATE and
-    nowhere else (D-237). The previous image stays as it is until the tree is complete.
-    The report of the image is IMAGE.report (D-251)."""
+    nowhere else (D-237). The report of the image is IMAGE.report (D-251). The previous two
+    stay as they are until both are complete."""
     installed = args[:1] == ["--installed"]
     if len(args) != (5 if installed else 3):
         sys.exit("usage: stage10.py stage6 BIN IMAGE TREE\n"
@@ -212,16 +213,18 @@ def stage6(args):
         placed = prepare_tree(STAGE6, tree, binaries, installed=installed)
     except FileNotFoundError as error:
         sys.exit(f"stage10: {error.strerror}: {error.filename}")
-    # After the copies, so that a program changed before it was copied is noticed.
+    # After the copies, so that a program changed before it was copied is noticed. The report asks
+    # SPAM for the package of each program, and that notices if this checked another generation.
     if installed and subprocess.run([args[1], "check", "--root", args[2]]).returncode:
         sys.exit(f"stage10: the packages installed in {args[2]} are not intact; "
                  "no image was built")
     report = Report(binaries.parent, profile)
     report_root(report, tree, placed)
-    work = Path(f"{tree}.image-work")
-    ext4(tree, image, work, os.environ.get("SOURCE_DATE_EPOCH") or "0")
-    shutil.rmtree(work)
-    report.write(image, image.name)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=image.parent, prefix="stage6-") as work:
+        made = Path(work, image.name)
+        ext4(tree, made, made.with_name("ext4-work"), os.environ.get("SOURCE_DATE_EPOCH") or "0")
+        finish(made, image.parent, report)
 
 
 # The media. Each takes its inputs from `build` and writes its image there. The programs are
@@ -244,11 +247,11 @@ def rootfs(work, build, report):
 
 
 def finish(image, build, report, *more):
-    """Move the finished image, its report and the files `more` beside it into build, the image
-    first: a report that does not belong to its image shows that by the SHA-256 at its top."""
+    """Move the finished image, its report and the files `more` beside it into build: all of them
+    or none."""
     report.write(image, image.name)
-    for name in (image.name, f"{image.name}.report", *more):
-        image.with_name(name).replace(build / name)
+    names = image.name, f"{image.name}.report", *more
+    file_set.publish([image.with_name(name) for name in names], build, image.with_name("old"))
 
 
 def esp(work, kernel, loader, report, initrd=None, *, live=False):
