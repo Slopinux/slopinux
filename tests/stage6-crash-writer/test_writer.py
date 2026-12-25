@@ -130,7 +130,9 @@ def main():
         path, state = data / f"{tag}.log", data / f"{tag}.state"
         with started(PROGRAM, "write", data, tag) as (process, output):
             lines = [output.readline() for _ in range(batches + 1)]
-            check(process.poll() is None, f"{tag}: it ended, or was too slow, after {lines}")
+            # A program that ended may still count as running just after the end of its output.
+            check(all(lines) and process.poll() is None,
+                  f"{tag}: it ended, or was too slow, after {lines}")
             # What it calls durable must be there at once.
             held, claimed = path.read_bytes(), int(state.read_text())
             # Nobody reads its output now, so it soon stops in the middle of a line. The state may
