@@ -311,20 +311,24 @@ the file of the component it tests.
   and then exactly one line of it. A missing package, another version or SHA-256, an
   additional package or module, a changed or missing archive, another repository, kernel,
   loader, module, tool version or `mke2fs.conf`, a list of modules that names itself, a module twice
-  or no module, another place of a program in `packages/base.toml` with the same packages, a changed
-  file of `config/slop` or script that writes the image (in a copy of the checkout, before and during
-  the build), a package that brings an additional one, and a lock changed by hand must each stop the build, with a message that names this input and
-  no other, and leave the previous image alone. The kernel, loader, modules and media tools
-  are stand-ins here; `run-test-locked-media` builds the real media
-  ([stage10](stage10/TESTING.md)). With the stand-ins `scripts/locked_set.py` writes the three
-  locks into `packages/` and builds three images with their reports, in a copy of the checkout. A
-  place outside must be refused with nothing changed there or beside it. A replacement that fails or
-  gets a signal at the first, a middle or the last file, a directory or link in the place of a file,
-  and a signal during the work must leave every old file, and no file that was not there before. If
-  the old files cannot be put back, they must be kept. A run that writes or reads the locks while
-  another one has replaced only the first of them must wait, and all three must then be of one run,
-  also if the first run is stopped. No lock may be written if a package does not have a program
-  where `packages/base.toml` says. About 160 s.
+  or no module, another place of a program in `packages/base.toml` with the same packages, a place
+  outside its package, a program from another package than that file names, a changed file of
+  `config/slop` or script that writes the image (in a copy of the checkout), another tool version
+  during the build, a package that brings an additional one, and a lock changed by hand must each
+  stop the build, with a message that names this input and no other, and leave the previous image
+  alone. If `config/slop`, `make-disk-image.sh` or `mke2fs.conf` changes during the build, the image
+  must have the bytes from before. The kernel, loader, modules and media tools are stand-ins here;
+  `run-test-locked-media` builds the real media ([stage10](stage10/TESTING.md)). With the stand-ins
+  `scripts/locked_set.py` writes the three locks into `packages/` and builds three images with their
+  reports, in a copy of the checkout. A place outside must be refused with nothing changed there or
+  beside it. A replacement that fails or gets a signal at the first, a middle or the last file, a
+  directory or link in the place of a file, and a signal during the work must leave every old file,
+  and no file that was not there before. If the old files cannot be put back, they must be kept. A
+  run that writes or reads the locks while another one has replaced only the first of them must
+  wait, and all three must then be of one run, also if the first run is stopped. No lock may be
+  written if a package does not have a program where `packages/base.toml` says, or if a file changes
+  while the three are written, so that they do not agree with each other or with the checkout. About
+  220 s.
 - `make image-report-test` (part of `check`) — reads every entry of the Stage 6 image with
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
