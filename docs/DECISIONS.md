@@ -3669,7 +3669,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-266 — Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261)
 
 - **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
-  and is for review. Nothing of it is implemented yet.
+  and is for review. Of it only item 2 is implemented so far, with the twelve functions of item 1.
 - **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
   compiler makes the package of a library and what the package of `sloptls` holds.
 - **Choice, shared code:**
