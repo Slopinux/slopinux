@@ -5,7 +5,7 @@ Files made here, with the format written out again, must be read in the same way
 leaves behind is tested only in QEMU (run-test-stage6-crash in Slopinux/slopinux): SIGKILL loses
 nothing that was written.
 
-usage: test_writer.py PROGRAM DIRECTORY, which is replaced
+usage: test_writer.py PROGRAM BUILD; all files are in a new directory in BUILD
 """
 import contextlib
 import fcntl
@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -91,6 +92,33 @@ def record(tag, index):
 
 def log(tag, count):
     return b"".join(record(tag, index) for index in range(count))
+
+
+def test_links():
+    """Another run of this test, with a link where its files used to be: `test` in the build
+    directory, or the entry in it. What the link leads to must stay as it is. That run ends at its
+    first check, because its program is `false`."""
+    for place in ("test", "test/stage6-crash-writer"):
+        with tempfile.TemporaryDirectory(dir=BUILD, prefix="stage6-crash-writer-test-") as work:
+            outside, build = Path(work, "outside"), Path(work, "build")
+            for path in (outside, outside / "stage6-crash-writer"):
+                path.mkdir()
+                (path / "marker").write_text("of somebody else")
+            outside.chmod(0o750)
+            link = build / place
+            link.parent.mkdir(parents=True)
+            link.symlink_to(outside)
+
+            def state():
+                return [(path, path.lstat().st_mode, path.lstat().st_mtime_ns)
+                        for path in (outside, *sorted([*outside.rglob("*"), *build.rglob("*")]))]
+
+            before = state()
+            result = subprocess.run([sys.executable, __file__, shutil.which("false"), build],
+                                    capture_output=True, text=True, timeout=60)
+            check(result.returncode == 1 and "-test: FAIL: boot-1: it ended" in result.stderr,
+                  f"{place}: {result.returncode} {result.stderr}")
+            check(state() == before, f"{place} is a link: something behind it changed, or is left")
 
 
 def main():
@@ -187,12 +215,14 @@ def main():
     found = run("write", f"{new}/deeper", "t")
     check(found == (1, "crash-writer: t FAIL: mkdir: No such file or directory\n", ""),
           f"no parent: {found}")
+    test_links()
     print(f"stage6-crash-writer-test: PASS ({checks} checks)")
 
 
 if __name__ == "__main__":
-    PROGRAM, TOP = (Path(argument).resolve() for argument in sys.argv[1:])
-    shutil.rmtree(TOP, ignore_errors=True)
-    TOP.mkdir(parents=True)
-    os.chdir(TOP)
-    main()
+    PROGRAM, BUILD = (Path(argument).resolve() for argument in sys.argv[1:])
+    # New, so that nothing which is there already, or behind a link, is written or removed.
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="stage6-crash-writer-test-") as directory:
+        TOP = Path(directory)
+        os.chdir(TOP)
+        main()
