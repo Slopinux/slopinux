@@ -10,6 +10,8 @@ leave the image and the report of one of them. The report of an
 installer must lead to a right report of the disk in it. The reports of the other images are
 compared by locked-image-test.py.
 
+Everything is made in a new directory in BUILD.
+
 Environment: BUILD, IMAGE.
 """
 import os
@@ -28,7 +30,7 @@ import stage10
 
 BUILD, IMAGE = (Path(os.environ[name]).resolve() for name in ("BUILD", "IMAGE"))
 REPORT = Path(f"{IMAGE}.report")
-scratch = BUILD / "test/image-report"
+scratch = None  # the directory of this run
 
 
 def check(ok, what):
@@ -42,6 +44,38 @@ def build(binaries, fails=False):
                             cwd=image_contents.ROOT, capture_output=True, text=True)
     check((result.returncode != 0) == fails, f"exit {result.returncode}: {result.stderr}")
     return result.stderr
+
+
+def test_links():
+    """Another run of this test, with a link where its files used to be: `test` in the build
+    directory, or the entry in it. What the link leads to must stay as it is. That run ends at its
+    first check, because its image is not the one of the report."""
+    for place in ("test", "test/image-report"):
+        with tempfile.TemporaryDirectory(dir=BUILD, prefix="image-report-test-") as work:
+            outside, other = Path(work, "outside"), Path(work, "build")
+            for path in (outside, outside / "image-report"):
+                path.mkdir()
+                (path / "marker").write_text("of somebody else")
+            outside.chmod(0o750)
+            link = other / place
+            link.parent.mkdir(parents=True)
+            link.symlink_to(outside)
+            image = other / "another.img"
+            image.hardlink_to(IMAGE)
+            Path(f"{image}.report").write_text(
+                REPORT.read_text().replace(image_contents.digest(IMAGE), "0" * 64))
+
+            def state():
+                return [(path, path.lstat().st_mode, path.lstat().st_mtime_ns)
+                        for path in (outside, *sorted([*outside.rglob("*"), *other.rglob("*")]))]
+
+            before = state()
+            result = subprocess.run(
+                [sys.executable, __file__], capture_output=True, text=True, timeout=60,
+                env=os.environ | {"BUILD": str(other), "IMAGE": str(image)})
+            check(result.returncode == 1 and "FAIL: the report is wrong:\nthe image's SHA-256"
+                  in result.stderr, f"{place}: {result.returncode} {result.stderr}")
+            check(state() == before, f"{place} is a link: something behind it changed, or is left")
 
 
 def installer():
@@ -220,6 +254,7 @@ def two_builds(binaries, others, moment):
 def main():
     wrong = image_contents.differences(IMAGE, REPORT)
     check(not wrong, "\n".join(["the report is wrong:", *wrong]))
+    test_links()
     rows, _ = image_contents.read(REPORT)
     programs = {"root/init", *(f"root/bin/{name}" for name in stage10.STAGE6.programs.split())}
     check({path for path, row in rows.items() if row["AUDIT"] == "4/7"} == programs,
@@ -283,8 +318,8 @@ def main():
     print(f"image-report-test: PASS ({len(rows)} entries)")
 
 
-shutil.rmtree(scratch, ignore_errors=True)
-scratch.mkdir(parents=True)
 os.umask(0o022)
-main()
-shutil.rmtree(scratch)
+# New, so that nothing which is there already, or behind a link, is written or removed.
+with tempfile.TemporaryDirectory(dir=BUILD, prefix="image-report-test-") as directory:
+    scratch = Path(directory)
+    main()

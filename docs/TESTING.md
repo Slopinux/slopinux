@@ -334,7 +334,9 @@ the file of the component it tests.
   link or a directory in the place of the report, or a link in that of the image or its tree, no
   other file may be written, and either both are replaced or none. While one build stops before it
   makes the filesystem, or between the image and the report, another one with another program runs:
-  the image, the report and the tree must all be from the build that ended last. With the Stage 6
+  the image, the report and the tree must all be from the build that ended last. The
+  test works in a new directory in `build/`; what a link at `build/test` leads to must stay as it
+  is. With the Stage 6
   image in the place of the disk in an installer, a report of that disk that is
   missing, is about another disk, lacks a file or is not named by the installer's must be refused.
   `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
