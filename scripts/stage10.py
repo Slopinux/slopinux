@@ -15,6 +15,7 @@ from typing import NamedTuple
 import base_packages
 import mkcpio
 
+# config/slop and make-disk-image.sh are read from here. locked_image.py puts its copies here.
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
 FAT_EPOCH = 315532800  # 1980-01-01 UTC
@@ -171,8 +172,8 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
 
 
 def ext4(tree, image, work, epoch="0"):
-    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M", "scripts/make-disk-image.sh",
-        "--tree", tree, image, work)
+    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M",
+        ROOT / "scripts/make-disk-image.sh", "--tree", tree, image, work)
 
 
 def stage6(args):

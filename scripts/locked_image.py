@@ -10,6 +10,8 @@ locked_image.py write IMAGE LOCK REPOSITORY --name NAME --root-sha256 HEX [INPUT
 locked_image.py build IMAGE LOCK REPOSITORY --out DIR [INPUTS]
   Install the locked versions into an empty SPAM state, compare all inputs with LOCK and
   write the image to DIR. Any difference stops the build and leaves DIR as it was.
+locked_image.py check IMAGE LOCK
+  Compare LOCK with the tools and with the files of this repository as they are now.
 
 IMAGE       stage6, disk, installer or live
 REPOSITORY  its directory or URL. NAME and HEX say which repository it must be, HEX being
@@ -86,26 +88,29 @@ def read(path, image):
     except (OSError, UnicodeDecodeError) as error:
         refuse(f"cannot read the lock {path}: {error}")
     inputs = {}
-    for line in text.splitlines():
+    wrong = f"{path} is not a lock of the image {image} as this program writes it"
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.startswith("#"):
-            fields = line.split(" ")
+            fields = line.split()
+            if len(fields) != 4 or line != " ".join(fields):
+                refuse(f"{wrong}: line {number} is not KIND NAME VERSION SHA256: {line!r}")
             inputs[" ".join(fields[:2])] = " ".join(fields[2:])
-    if render(image, inputs) != text or any(value.count(" ") != 1 for value in inputs.values()):
-        refuse(f"{path} is not a lock of the image {image} as this program writes it")
+    if render(image, inputs) != text:
+        refuse(wrong)
     return inputs
 
 
-def compare(lock, locked, found):
+def compare(lock, locked, found, result="no image was built"):
     different = [f"  {key}: locked {locked.get(key, 'nothing')}, found {found.get(key, 'nothing')}"
                  for key in sorted(locked.keys() | found.keys())
                  if locked.get(key) != found.get(key)]
     if different:
-        refuse("\n".join([f"the inputs are not those of {lock}; no image was built", *different]))
+        refuse("\n".join([f"the inputs are not those of {lock}; {result}", *different]))
 
 
 # ---------------------------------------------------------------------------
 # The inputs. Files are copied first and the copies compared and used, so that a file
-# changed during the build cannot slip in. Those of the repository are compared again instead.
+# changed during the build cannot slip in.
 
 def digest(path):
     with open(path, "rb") as file:
@@ -121,6 +126,7 @@ def output(*command):
 
 
 def copy(source, destination, what):
+    """Copy a file and return the SHA-256 of the copy."""
     if source is None:
         refuse(f"this image needs {what}")
     try:
@@ -132,7 +138,8 @@ def copy(source, destination, what):
 
 def boot_files(options, stage):
     kernel = copy(options.kernel, stage / "vmlinuz", "--kernel")
-    version = output(sys.executable, "scripts/kernel-version.py", stage / "vmlinuz").split()[0]
+    version = output(sys.executable, ROOT / "scripts/kernel-version.py",
+                     stage / "vmlinuz").split()[0]
     return {"kernel vmlinuz": f"{version} {kernel}",
             "loader BOOTX64.EFI": f"- {copy(options.loader, stage / 'BOOTX64.EFI', '--loader')}"}
 
@@ -170,10 +177,17 @@ def tools(names):
                 refuse(f"{name} does not say its version: {result.stdout.strip()}")
             version = match[0]
         found[f"tool {name}"] = f"{version} -"
-    if "mke2fs" in names:  # the features of a new filesystem
-        config = Path(os.environ.get("MKE2FS_CONFIG", "/etc/mke2fs.conf"))
-        found["tool mke2fs.conf"] = f"- {digest(config) if config.is_file() else '-'}"
     return found
+
+
+def mke2fs_config(stage):
+    """The features of a new filesystem. mke2fs reads the copy from now on. Without a file it
+    takes defaults of its own, and so it does without a copy."""
+    config = Path(os.environ.get("MKE2FS_CONFIG") or "/etc/mke2fs.conf")
+    copied = stage / "mke2fs.conf"
+    found = copy(config, copied, "MKE2FS_CONFIG") if config.exists() else "-"
+    os.environ["MKE2FS_CONFIG"] = str(copied)
+    return {"tool mke2fs.conf": f"- {found}"}
 
 
 def scripts():
@@ -184,14 +198,18 @@ def scripts():
             *(path for path in loaded if path.parent == ROOT / "scripts")]
 
 
-def repository_files(image):
-    """The configuration and the scripts come from the checkout, where anybody may have changed
-    them. The scripts decide modes, links and accounts."""
-    try:
-        return {f"file {source.relative_to(ROOT)}": f"- {digest(source)}"
-                for source in [*stage10.configuration(IMAGES[image].root).values(), *scripts()]}
-    except OSError as error:
-        refuse(f"{error.strerror}: {error.filename}")
+def repository_files(image, checkout):
+    """The configuration and the scripts come from the checkout, where anybody may change them at
+    any time. The scripts decide modes, links and accounts. stage10.py uses the copies."""
+    found = {}
+    for source in [*stage10.configuration(IMAGES[image].root).values(), *scripts()]:
+        name = source.relative_to(ROOT)
+        copied = checkout / name
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        found[f"file {name}"] = f"- {copy(source, copied, 'a file of the image')}"
+        copied.chmod(0o755)  # make-disk-image.sh is run
+    stage10.ROOT = checkout
+    return found
 
 
 def places(image):
@@ -239,18 +257,29 @@ def install(image, options, stage, repository, versions):
     if more:
         refuse(f"{', '.join(sorted(more))}: installed as a dependency, but not a package of "
                f"the image {image} or a second version of one")
+    for place, package in places(image):
+        owners = json.loads(output(options.spam, "owns", place, "--json", "--root", state))
+        if owners != [package]:
+            refuse(f"{place} is from the package {' and '.join(owners)}, but packages/base.toml "
+                   f"has it in {package}")
     return {f"package {package['name']}": f"{package['version']} {package['archive']}"
             for package in installed} | {f"repository {name}": f"- {root}"}
 
 
+def here(image, stage):
+    """The inputs that no argument names: the tools and what comes from the checkout."""
+    names = IMAGES[image].tools.split()
+    return (tools(names) | (mke2fs_config(stage) if "mke2fs" in names else {})
+            | repository_files(image, stage.parent) | places_digest(image))
+
+
 def gather(image, options, stage, repository, versions=None):
-    found = tools(IMAGES[image].tools.split())
+    found = here(image, stage)
     if image != "stage6":  # which is only a root filesystem, without a kernel
         found |= boot_files(options, stage)
     if image == "live":
         found |= modules(options, stage)
-    return (found | repository_files(image) | places_digest(image)
-            | install(image, options, stage, repository, versions))
+    return found | install(image, options, stage, repository, versions)
 
 
 def finish(image, stage):
@@ -294,11 +323,18 @@ def build(options, stage):
     versions = {name: locked[f"package {name}"].split()[0] for name in packages(image)}
     compare(options.lock, locked, gather(image, options, stage, repositories[0], versions))
     finish(image, stage)
-    # These alone are not copied, so one may have changed since.
-    compare(options.lock, {key: value for key, value in locked.items() if key.startswith("file ")},
-            repository_files(image))
+    # The tools alone are not copied, so one may have been replaced since.
+    names = IMAGES[image].tools.split()
+    compare(options.lock, {f"tool {name}": locked[f"tool {name}"] for name in names}, tools(names))
     (stage / file).replace(options.out / file)
     print(f"locked_image: built {options.out / file} from {options.lock}")
+
+
+def check(options, stage):
+    locked = read(options.lock, options.image)
+    compare(options.lock, {key: value for key, value in locked.items()
+                           if key.split()[0] in ("tool", "file", "places")},
+            here(options.image, stage), "they changed after it was written")
 
 
 def end_on_signals():
@@ -321,10 +357,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "build"):
+    for name in ("write", "build", "check"):
         command = commands.add_parser(name)
         command.add_argument("image", choices=IMAGES)
         command.add_argument("lock", type=Path)
+        if name == "check":
+            continue
         command.add_argument("repository")
         command.add_argument("--spam", type=Path, required=True)
         for option in ("--ca", "--kernel", "--loader", "--modules"):
@@ -338,7 +376,7 @@ def main():
     for name, value in vars(options).items():
         if isinstance(value, Path):
             setattr(options, name, value.resolve())
-    if "://" not in options.repository:
+    if options.command != "check" and "://" not in options.repository:
         options.repository = str(Path(options.repository).resolve())
     end_on_signals()
     os.umask(0o022)
@@ -349,9 +387,13 @@ def main():
     if ROOT / "build" not in (parent, *parent.parents):
         refuse(f"--out must be below {ROOT / 'build'}")
     parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=parent, prefix="locked-") as stage:
-        os.environ["HOME"] = stage  # for spam
-        {"write": write, "build": build}[options.command](options, Path(stage))
+    # Laid out as a checkout: beside the copies of its files the work is in build/, because
+    # make-disk-image.sh writes nowhere else.
+    with tempfile.TemporaryDirectory(dir=parent, prefix="locked-") as checkout:
+        os.environ["HOME"] = checkout  # for spam
+        stage = Path(checkout, "build")
+        stage.mkdir()
+        {"write": write, "build": build, "check": check}[options.command](options, stage)
 
 
 if __name__ == "__main__":

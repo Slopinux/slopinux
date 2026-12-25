@@ -25,6 +25,18 @@ def run(command, home, *, fails=False, **options):
     return result.stderr if fails else result.stdout
 
 
+def move_passwd(directory, binaries, write):
+    """The trees of two valid packages, slopuser without passwd and sloplog with it, in version
+    2.0.0. write: that of base_packages.py."""
+    trees = [directory / name for name in ("slopuser", "sloplog")]
+    for tree in trees:
+        write(tree, tree.name, binaries, "2.0.0")
+    (trees[1] / "payload/libexec").mkdir()
+    (trees[0] / "payload/libexec/passwd").rename(trees[1] / "payload/libexec/passwd")
+    (trees[0] / "payload/libexec").rmdir()
+    return trees
+
+
 class Repository:
     """scratch/repository, with its keys and archives beside it in the empty scratch."""
 
@@ -52,7 +64,7 @@ class Repository:
                 os.chown(item, uid, 0, follow_symlinks=False)
 
     def publish(self, *trees):
-        """Sign the prepared trees as an ordinary user and publish them."""
+        """Sign the prepared trees as an ordinary user and publish them; returns the archives."""
         shutil.rmtree(self.packing / "trees", ignore_errors=True)
         copies = [shutil.copytree(tree, self.packing / "trees" / str(n))
                   for n, tree in enumerate(trees)]
@@ -69,3 +81,4 @@ class Repository:
         for role in ROLES[1:]:
             command += ["--expires", f"{role}={self.expires}", "--signing-key", self.keys / role]
         self.spam(*command)
+        return archives
