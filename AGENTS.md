@@ -223,7 +223,8 @@ Keep the doc set small. Update the right file instead of creating new ones; add 
 only when a topic outgrows its section, and link it from here. Project-wide docs live in
 `docs/`; a component's own docs live in `docs/<component>/` (reference in `README.md`,
 status in `STATUS.md`, tests in `TESTING.md`, decisions in `DECISIONS.md`), named after
-its top-level source directory.
+its top-level source directory. `docs/slopinit/` is also for `slopctl`, and `docs/sloplog/`
+also for `sloplogd`.
 
 | File | Contents |
 |---|---|

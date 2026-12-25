@@ -1,7 +1,8 @@
 # slopinit status
 
 Only verified facts, current state only: replace outdated text, do not add a log
-(AGENTS.md §2). Older evidence: [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
+(AGENTS.md §2). This is about two programs: PID 1 in `slopinit/` and its client `slopctl` in
+`slopctl/`. Older evidence: [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
 ## In progress
 

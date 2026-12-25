@@ -3,6 +3,10 @@
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
+`tests/sloplogd/` has the tests of the sources in `sloplogd/` and the messages of its protocol.
+`sloplog-test` and `sloplog-test-ubsan` need both `sloplogd` and `sloplog`, and also run the program
+`logfwd-test` of `slopinit`. `sloplog` has no test that runs without `sloplogd`'s programs or messages.
+
 - `make sloplog-test-ubsan` (part of `make check`) — the journal host suite of `make sloplog-test`
   against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
   the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
@@ -13,7 +17,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   exist and checks `/var`/`/var/log`-style parents are created 0755 and the journal
   directory 0700 despite the daemon's `umask(077)`, and that a pre-existing 0700
   parent keeps its mode.
-- Both also send every message of `tests/sloplog/messages.py` to the real `sloplogd`: managed
+- Both also send every message of `tests/sloplogd/messages.py` to the real `sloplogd`: managed
   records with and without `uid=`/`gid=`, `/dev/log` datagrams and each form of `QUERY`, and compare
   what is stored and returned. A socket of the test then gives the kept answers to the real
   `sloplog`, also with fewer and with more fields than today, and its output is compared. The file is

@@ -4513,7 +4513,7 @@ and two open design questions.
 | `libc-test`, `libc-test-debug` | `slopld -static -Map=P.map -o P OBJECTS start.o LIB`; the ELF audit with the map follows outside the restricted build |
 
 `OPTS` are the GCC build's `-I`, `-D` and `-U` options (`-Isloplibc/include
--Isloplibc/arch/x86_64 -Islopinit -Isloplog -U_FORTIFY_SOURCE`); slopcc refuses GCC's
+-Isloplibc/arch/x86_64 -Islopinit -Isloplogd -U_FORTIFY_SOURCE`); slopcc refuses GCC's
 other options, whose effects are its fixed behaviour or features it does not have
 (D-145 choice 3). Each C file is two commands; the build does not use `slopcc -c`
 (below; choice 2). An object depends on every header and on the tools (no `-MMD`).

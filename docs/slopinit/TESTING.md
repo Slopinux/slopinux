@@ -3,6 +3,10 @@
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
+`slopinit-test-run` and `logfwd-test-run` test only the sources in `slopinit/`. `slopctl` has no test of
+its own: `tests/slopinit/selftest.c`, the program of the QEMU suites below, runs it with `slopinit`,
+`sloplogd` and `sloplog`.
+
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
   `slopinit-test-run` (203 checks on 2026-12-25) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
