@@ -1,6 +1,10 @@
 """Read what a finished image really holds, and compare it with its report (D-251).
 
-Nothing of scripts/image_report.py is used, and no file but the image and the report.
+Nothing of scripts/image_report.py is used, and no file but the image, the report and, for
+the installer, the report of the disk in it.
+
+image_contents.py IMAGE...
+  Compare each IMAGE with IMAGE.report. Any difference is an error.
 """
 import gzip
 import hashlib
@@ -88,8 +92,9 @@ def directory(top, modes=True):
     return found
 
 
-def contents(image, name):
-    """{path in the report: (type, mode, content)} of the image, which is called `name`."""
+def contents(image, name, disk=None):
+    """{path in the report: (type, mode, content)} of the image, which is called `name`. The
+    disk in an installer is written to the file `disk`."""
     with tempfile.TemporaryDirectory(dir=image.parent) as directory_name:
         work = Path(directory_name)
         parts = {}
@@ -115,6 +120,9 @@ def contents(image, name):
             with gzip.open(work / "esp/initrd.gz") as packed:
                 (work / "initrd").write_bytes(packed.read())
             parts["initrd"] = cpio(work / "initrd")
+            if disk and "disk.img" in parts["initrd"]:
+                disk.write_bytes(next(entry[-1] for entry in mkcpio.iter_archive(
+                    str(work / "initrd")) if entry[0] == "disk.img"))
     return {part if path == "." else f"{part}/{path}": entry
             for part, entries in parts.items() for path, entry in entries.items()}
 
@@ -129,18 +137,36 @@ def read(report):
     return {row[0]: dict(zip(names[1:], row[1:], strict=True)) for row in rows}, "\n".join(head)
 
 
-def differences(image, report):
-    """What is wrong in the report of an image, as lines of text."""
-    image = Path(image)
+def differences(image, report, name=None):
+    """What is wrong in the report of an image, as lines of text. name: what the image is
+    called, if its report has another name."""
+    image, report = Path(image), Path(report)
+    name = name or report.name.removesuffix(".report")
     rows, head = read(report)
-    found = contents(image, Path(report).name.removesuffix(".report"))
-    wrong = [] if f"\n# image SHA-256: {digest(image)}\n" in head else ["the image's SHA-256"]
+    with tempfile.TemporaryDirectory(dir=image.parent) as work:
+        disk = Path(work, "disk.img")
+        found = contents(image, name, disk)
+        wrong = disk_differences(disk, rows, report.with_name(f"{name}.disk.report")) \
+            if disk.exists() else []
+    if f"\n# image SHA-256: {digest(image)}\n" not in head:
+        wrong.insert(0, "the image's SHA-256")
     for path in sorted(rows.keys() | found.keys()):
         row = rows.get(path)
         entry = row and (row["TYPE"], row["MODE"], row["CONTENT"])
         if entry != found.get(path):
             wrong.append(f"{path}: report {entry}, image {found.get(path)}")
     return wrong
+
+
+def disk_differences(disk, rows, report):
+    """The same for the disk in an installer, whose own report has these rows. They must name
+    the disk's report, which must be there and be right for exactly this disk."""
+    row = rows.get("initrd/disk.img")
+    if not row or not row["SOURCE"].endswith(f" {report.name}"):
+        return [f"initrd/disk.img: the report does not name {report.name}"]
+    if not report.is_file():
+        return [f"{report.name} is missing"]
+    return [f"{report.name}: {line}" for line in differences(disk, report, "slopinux.img")]
 
 
 if __name__ == "__main__":
