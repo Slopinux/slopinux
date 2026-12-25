@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 
+import iso_owner
+
 BUILD = Path(sys.argv[1]).resolve()
 BUILD.relative_to(Path(__file__).resolve().parents[2] / "build")
 LOGS = BUILD / "logs"
@@ -147,6 +149,7 @@ def test(disk):
 
 if __name__ == "__main__":
     LOGS.mkdir(exist_ok=True)
+    iso_owner.check(BUILD / "slopinux.iso")
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         test(Path(directory) / "target.img")
     print("Stage 10 installation PASS")

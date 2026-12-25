@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+import iso_owner
+
 
 def check_mounts(table):
     roots = []
@@ -178,6 +180,7 @@ if __name__ == "__main__":
     logs = build / "logs"
     logs.mkdir(exist_ok=True)
     iso = build / "slopinux-live.iso"
+    iso_owner.check(iso)
     accel = subprocess.check_output(["scripts/qemu-accel.sh"], text=True).split()[0]
     # Four times the slowest boot under TCG, 55 s, rounded up (D-081).
     timeout = float(os.getenv("TIMEOUT") or 240)

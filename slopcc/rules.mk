@@ -1062,11 +1062,7 @@ $(SLOPCC_SLOPNET_INITRAMFS): $(SLOPB_AUDITS) $(SLOPSH_SMOKE) $(SLOPINIT_IDENTITY
 	    scripts/make-slopinit-initramfs.sh $(SLOPB)/bin $(SLOPNET_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-slopnet
 
-$(SLOPCC_STAGE6_ROOT_IMAGE): $(SLOPB_AUDITS) scripts/stage10.py scripts/mkcpio.py \
-                             scripts/make-disk-image.sh \
-                             $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
-                             $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
-                             $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+$(SLOPCC_STAGE6_ROOT_IMAGE): $(SLOPB_AUDITS) $(STAGE6_ROOT_SOURCES)
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image-slopcc.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
@@ -1124,11 +1120,7 @@ $(SLOPCC_LOGIN_UBSAN_INITRAMFS): $(SLOPB_UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 	    scripts/make-slopinit-initramfs.sh $(SLOPB_UBSAN_BIN) $(LOGIN_CONFIG) $@ \
 	    $(BUILD)/rootfs-slopcc$(SLOPB_OPT)-login-ubsan
 
-$(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN): $(SLOPB_UBSAN_BIN_STAMP) scripts/stage10.py scripts/mkcpio.py \
-                                   scripts/make-disk-image.sh \
-                                   $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
-                                   $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
-                                   $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+$(SLOPCC_STAGE6_ROOT_IMAGE_UBSAN): $(SLOPB_UBSAN_BIN_STAMP) $(STAGE6_ROOT_SOURCES)
 	@$(SLOPB_VERIFY)
 	@$(BUILD_STEP) $(LOGS)/stage6-root-image-ubsan-slopcc.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \

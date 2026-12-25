@@ -253,7 +253,9 @@ the file of the component it tests.
   the test needs at least eleven slopcc suites. Since #403 it also requires each of the two
   suites of `spam-build-selftest` (`run-test-spam-build` and `run-test-slopcc-package`)
   to boot its own image variable and require its own final banner, and fails if either
-  is swapped between the two targets.
+  is swapped between the two targets. It also fails if
+  a configuration file of the Stage 6 image is not a prerequisite of every rule that builds
+  one (#492).
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers. `make analyze-test` also
