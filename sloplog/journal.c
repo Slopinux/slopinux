@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -443,27 +444,6 @@ void journal_close(struct journal_store *store)
     store->fd = -1;
 }
 
-static int write_all(int fd, const unsigned char *buffer, size_t length)
-{
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t n = write(fd, buffer + done, length - done);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (n == 0) {
-            errno = EIO;
-            return -1;
-        }
-        done += (size_t)n;
-    }
-    return 0;
-}
-
 static int journal_rotate(struct journal_store *store)
 {
     char active[JOURNAL_PATH_MAX];
@@ -554,7 +534,7 @@ int journal_append(struct journal_store *store, struct journal_record *record)
         goto fail;
     }
 #endif
-    if (write_all(store->fd, buffer, length) != 0)
+    if (slop_write_all(store->fd, buffer, length) != 0)
         goto fail;
 #ifdef SLOPLOG_TEST
     if (test_fsync_error != 0) {
