@@ -53,7 +53,7 @@ TIMEOUT = 300
 # probe.c with the production CFLAGS (Makefile toolchain-check), the audit fixtures
 # with the host compiler's defaults (scripts/tests/elf-audit-test.sh; they include
 # no headers).
-CFLAGS_PP = ["-Isloplibc/include", "-Isloplibc/arch/x86_64", "-Islopinit", "-Isloplog",
+CFLAGS_PP = ["-Isloplibc/include", "-Isloplibc/arch/x86_64", "-Islopinit", "-Isloplogd",
              "-U_FORTIFY_SOURCE"]
 NOT_BUILT_OPTIONS = {
     "tests/toolchain/probe.c": CFLAGS_PP,

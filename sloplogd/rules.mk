@@ -1,16 +1,15 @@
-# Rules of sloplog, read by the top Makefile after every vars.mk.
+# Rules of sloplogd, read by the top Makefile after every vars.mk.
 
-.PHONY: sloplogd sloplog journal-test ratelimit-test journal-fuzz journal-fuzz-run \
-    sloplogd-ubsan sloplog-test-ubsan sloplog-test
+.PHONY: sloplogd journal-test ratelimit-test journal-fuzz journal-fuzz-run sloplogd-ubsan
 
-ALL_TARGETS += $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
+ALL_TARGETS += $(SLOPLOGD_AUDIT) $(JOURNAL_TEST_AUDIT) \
     $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT)
-CHECK_TARGETS += sloplog-test sloplog-test-ubsan journal-fuzz-run
+CHECK_TARGETS += journal-fuzz-run
 
-$(OBJ)/sloplog/%.o: sloplog/%.c
+$(OBJ)/sloplogd/%.o: sloplogd/%.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-sloplog-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplog -Isloplog/include -c -o $@ $<
+	@$(BUILD_STEP) $(LOGS)/compile-sloplogd-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Isloplogd -Isloplogd/include -c -o $@ $<
 
 $(SLOPLOGD): $(SLOPLOGD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -24,27 +23,15 @@ $(SLOPLOGD_AUDIT): $(SLOPLOGD)
 	@touch $@
 	@echo "sloplogd: audited"
 
-$(SLOPLOG): $(SLOPLOG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-sloplog.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPLOG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPLOG_AUDIT): $(SLOPLOG)
-	@$(BUILD_STEP) $(LOGS)/audit-sloplog.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPLOG).map $(SLOPLOG)
-	@touch $@
-	@echo "sloplog: audited"
-
-$(OBJ)/tests/sloplog/%.o: tests/sloplog/%.c
+$(OBJ)/tests/sloplogd/%.o: tests/sloplogd/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-journal-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplogd -c -o $@ $<
 
-$(JOURNAL_TEST_IMPL): sloplog/journal.c
+$(JOURNAL_TEST_IMPL): sloplogd/journal.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-journal-test-impl.log \
-	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplogd -c -o $@ $<
 
 $(JOURNAL_TEST): $(JOURNAL_TEST_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPLIBC_START) \
                  $(SLOPLIBC_LIB)
@@ -82,16 +69,16 @@ $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT): $(BUILD)/.audit-%: $(BIN)
 ratelimit-test: $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT)
 
 # Stage 6 #7/#8: journal record parser fuzz harness in the default, debug and UBSan
-# builds. The corpus is generated deterministically by tests/sloplog/gen.
-$(OBJ)/tests-debug/sloplog/%.o: tests/sloplog/%.c
+# builds. The corpus is generated deterministically by tests/sloplogd/gen.
+$(OBJ)/tests-debug/sloplogd/%.o: tests/sloplogd/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-debug-journal-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplogd -c -o $@ $<
 
-$(OBJ)/tests-debug/sloplog/journal-test-impl.o: sloplog/journal.c
+$(OBJ)/tests-debug/sloplogd/journal-test-impl.o: sloplogd/journal.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-debug-journal-impl.log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplogd -c -o $@ $<
 
 $(JOURNAL_FUZZ): $(JOURNAL_FUZZ_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPLIBC_START) \
                  $(SLOPLIBC_LIB)
@@ -105,15 +92,15 @@ $(JOURNAL_FUZZ_DEBUG): $(JOURNAL_FUZZ_DEBUG_OBJ) $(JOURNAL_FUZZ_DEBUG_IMPL) \
 	@$(BUILD_STEP) $(LOGS)/link-journal-fuzz-debug.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
-$(OBJ)/ubsan/tests/sloplog/%.o: tests/sloplog/%.c
+$(OBJ)/ubsan/tests/sloplogd/%.o: tests/sloplogd/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-journal-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPLOG_TEST -Isloplogd -c -o $@ $<
 
-$(OBJ)/ubsan/tests/sloplog/journal-test-impl.o: sloplog/journal.c
+$(OBJ)/ubsan/tests/sloplogd/journal-test-impl.o: sloplogd/journal.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-journal-impl.log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPLOG_TEST -Isloplogd -c -o $@ $<
 
 $(JOURNAL_FUZZ_UBSAN): $(JOURNAL_FUZZ_UBSAN_OBJ) $(JOURNAL_FUZZ_UBSAN_IMPL) \
                        $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
@@ -147,10 +134,10 @@ journal-fuzz: $(JOURNAL_FUZZ_AUDIT) $(JOURNAL_FUZZ_DEBUG_AUDIT) \
 journal-fuzz-run: journal-fuzz
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/journal-fuzz-test.sh
 
-$(OBJ)/ubsan/sloplog/%.o: sloplog/%.c
+$(OBJ)/ubsan/sloplogd/%.o: sloplogd/%.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplog-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplog -Isloplog/include -c -o $@ $<
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplogd-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplogd -Isloplogd/include -c -o $@ $<
 
 $(SLOPLOGD_UBSAN): $(SLOPLOGD_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 	@mkdir -p $(dir $@)
@@ -159,21 +146,10 @@ $(SLOPLOGD_UBSAN): $(SLOPLOGD_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBS
 
 sloplogd-ubsan: $(SLOPLOGD_UBSAN_AUDIT)
 
-sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
-                    $(RATELIMIT_TEST_UBSAN_AUDIT) $(LOGFWD_TEST_AUDIT)
-	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" \
-	    SLOPLOG_RATELIMIT_TEST="$(RATELIMIT_TEST_UBSAN)" \
-	    $(PYTHON) scripts/tests/sloplog-test.py
-
 sloplogd: $(SLOPLOGD_AUDIT)
-sloplog: $(SLOPLOG_AUDIT)
-
-sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
-              $(RATELIMIT_TEST_AUDIT) $(LOGFWD_TEST_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
 # Header dependencies generated by -MMD.
--include $(SLOPLOGD_OBJ:.o=.d) $(SLOPLOG_OBJ:.o=.d) $(JOURNAL_TEST_OBJ:.o=.d) \
+-include $(SLOPLOGD_OBJ:.o=.d) $(JOURNAL_TEST_OBJ:.o=.d) \
     $(JOURNAL_TEST_IMPL:.o=.d) $(RATELIMIT_TEST_OBJS:.o=.d) $(RATELIMIT_TEST_UBSAN_OBJS:.o=.d) \
     $(SLOPLOGD_UBSAN_OBJS:.o=.d) $(JOURNAL_FUZZ_OBJ:.o=.d) $(JOURNAL_FUZZ_DEBUG_OBJ:.o=.d) \
     $(JOURNAL_FUZZ_DEBUG_IMPL:.o=.d) $(JOURNAL_FUZZ_UBSAN_OBJ:.o=.d) \

@@ -95,7 +95,7 @@ for src in $sources; do
     # CFLAGS is intentionally word-split.
     # shellcheck disable=SC2086
     if $CC $CFLAGS $PRIVATE -Islopbox -Islopuser -Islopauth/include -Islopauth/src -Islopnet \
-        -Islopinit/include -Isloplog/include -Islopgfx -Islopcc \
+        -Islopinit/include -Isloplogd/include -Islopgfx -Islopcc \
         -fanalyzer -c -o "$obj" "$src" >"$log" 2>&1; then
         echo "analyze: PASS $src"
     else

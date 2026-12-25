@@ -36,9 +36,9 @@ SLOPB_TOOLS_RECORD := $(SLOPB).tools
 SLOPB_CPPFLAGS := $(filter -I% -D% -U%,$(CFLAGS))
 # The directories the slopcc build reads (its sources, headers and makefile); the check
 # hashes them before and after the build and fails on a read anywhere else (D-145).
-SLOPB_SOURCE_DIRS := sloplibc slopinit sloplog tests/sloplibc scripts
+SLOPB_SOURCE_DIRS := sloplibc slopinit sloplogd tests/sloplibc scripts
 SLOPB_HEADERS  := $(sort $(wildcard sloplibc/include/*.h sloplibc/include/*/*.h \
-                    sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopinit/*.h sloplog/*.h \
+                    sloplibc/arch/x86_64/*.h sloplibc/src/*.h slopinit/*.h sloplogd/*.h \
                     tests/sloplibc/*.h))
 SLOPB_SRCS     := $(sort $(wildcard sloplibc/src/*.c sloplibc/arch/x86_64/*.S)) \
                   $(LIBC_TEST_SRCS)
@@ -66,19 +66,19 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser tests/slopuser \
                         tests/login slophello slopfetch tests/stage6 stage6-crash-writer stage6-journal-record \
-                        slopinit sloplog tests/sloplog tests/slopinit slopbox \
-                        tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
+                        slopinit slopctl sloplogd sloplog tests/sloplogd tests/slopinit \
+                        slopbox tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
 # 14j (D-149): the components' sources, the headers their -I options reach and their
 # test programs' sources (the directories the recorded commands read: every source's
 # directory and every -I directory, by top directory; slopcrypto, as slopauth, for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
-SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopauth slopuser slopbox slopgfx slopnet \
-                     slopsh stage6-crash-writer stage6-journal-record \
+SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopauth slopuser slopctl sloplog slopbox slopgfx \
+                     slopnet slopsh stage6-crash-writer stage6-journal-record \
                      tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
-                     tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
+                     tests/sloplogd tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include \
-                    slopauth/include slopinit/include sloplog/include,$(wildcard $(d)/*.h)))
+                    slopauth/include slopinit/include sloplogd/include,$(wildcard $(d)/*.h)))
 # rust-abi.c is the C half of a program in Rust, which slopcc does not build (nor sloplibc's).
 SLOPB_SRCS     += $(filter-out tests/slopcrypto/rust-abi.c,\
                       $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c)))) \

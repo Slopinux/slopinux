@@ -11,7 +11,7 @@
  * meaning, and a new field is optional and comes after the others or has a name (KEY=).
  * sloplogd is released first, because it refuses a RECORD with a field that it does not
  * know. Something incompatible gets a new first word in place of RECORD, QUERY, ENTRY
- * or END. tests/sloplog/messages.py keeps messages that every later version must
+ * or END. tests/sloplogd/messages.py keeps messages that every later version must
  * understand.
  *
  * Managed ingest record (root-only /run/slop/log.sock):

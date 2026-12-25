@@ -60,7 +60,7 @@ LIBC = root_path(os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib",
 TEST_OBJS = [root_path(p) for p in shlex.split(os.environ.get("LIBC_TEST_OBJS", ""))]
 WORK = os.path.join(BUILD, "test", "slopcc", "libc-math")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "slopinit",
-            "-I", "sloplog"]
+            "-I", "sloplogd"]
 TIMEOUT = 300
 MATH_SRCS = sorted(["sloplibc/src/" + f for f in os.listdir(os.path.join(ROOT, "sloplibc",
                                                                          "src"))

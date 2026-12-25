@@ -60,7 +60,7 @@ COMPONENTS = {
                                     "lib/libslopcrypto.rlib"]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
-    "stage6-journal-record": (["stage6-journal-record", "sloplog/include"],
+    "stage6-journal-record": (["stage6-journal-record", "sloplogd/include"],
                               ["bin/stage6-journal-record"]),
     "stage6-crash-writer": (["stage6-crash-writer"], ["bin/stage6-crash-writer"]),
     "stage10-firstboot": (["stage10-firstboot"], ["bin/stage10-firstboot"]),

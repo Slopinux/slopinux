@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/sloplog"))
+sys.path.insert(0, str(ROOT / "tests/sloplogd"))
 sys.dont_write_bytecode = True
 from messages import DATAGRAMS, QUERIES, RECORDS, REPLIES  # noqa: E402
 
@@ -253,7 +253,7 @@ def wait_until(condition, timeout=POLL_TIMEOUT):
 
 
 def kept_requests():
-    """sloplogd still accepts every message in tests/sloplog/messages.py (D-266)."""
+    """sloplogd still accepts every message in tests/sloplogd/messages.py (D-266)."""
     logd = start_logd(env(journal=WORK / "kept"))
     stored = []
     for data, (stamp, pid, uid, gid, service, stream, payload) in RECORDS:
@@ -298,7 +298,7 @@ def fields_of(entry):
 
 
 def kept_replies():
-    """sloplog still understands every answer in tests/sloplog/messages.py (D-266)."""
+    """sloplog still understands every answer in tests/sloplogd/messages.py (D-266)."""
     directory = WORK / "r"
     directory.mkdir()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:

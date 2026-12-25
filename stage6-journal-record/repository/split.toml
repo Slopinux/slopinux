@@ -7,7 +7,7 @@ moves = [
     "tests/stage6-journal-record",
 ]
 # The header is sloplogd's. It goes when that has a repository, from which it is pinned (D-269).
-copies = ["LICENSE", "sloplog/include/sloplogd.h"]
+copies = ["LICENSE", "sloplogd/include/sloplogd.h"]
 stays = []
 former = ["tests/stage6/journal-record.c"]
 suites = ["stage6-journal-record-test"]

@@ -63,7 +63,7 @@ TEST_SRCS = shlex.split(os.environ.get("LIBC_TEST_SRCS", ""))
 RUNNER = shlex.split(os.environ.get("RUNNER", ""))
 WORK = os.path.join(BUILD, "test", "slopcc", "ubsan-libc")
 INCLUDES = ["-I", "sloplibc/include", "-I", "sloplibc/arch/x86_64", "-I", "slopinit",
-            "-I", "sloplog"]
+            "-I", "sloplogd"]
 TIMEOUT = 900
 # One run of libc-test.sh, on both builds of a pair: D-081's rule (1,292 s on the D-070 host).
 SUITE_TIMEOUT = 5190
