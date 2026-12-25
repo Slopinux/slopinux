@@ -198,10 +198,10 @@ def report_root(report, tree, placed):
 def stage6(args):
     """BIN IMAGE TREE, or --installed SPAM STATE IMAGE TREE: the Stage 6 image from the
     programs in BIN, or from the default profile of the SPAM state directory STATE and
-    nowhere else (D-237). The report of the image is IMAGE.report (D-251). The previous two
-    stay as they are until both are complete. TREE, for tests, is what the image was made from,
-    if no other build replaced it since. Until then it is all in a private directory, because
-    two builds may have the same IMAGE and TREE."""
+    nowhere else (D-237). The report of the image is IMAGE.report (D-251), and TREE, for tests, is
+    what the image was made from. All three replace the previous ones as one set, or none does.
+    Until then they are in a private directory, because two builds may have the same IMAGE and
+    TREE."""
     installed = args[:1] == ["--installed"]
     if len(args) != (5 if installed else 3):
         sys.exit("usage: stage10.py stage6 BIN IMAGE TREE\n"
@@ -213,8 +213,13 @@ def stage6(args):
             sys.exit(f"stage10: the image and its tree must be under {ROOT / 'build'}: {path}")
         if path.is_symlink():
             sys.exit(f"stage10: {path} is a symbolic link; nothing was replaced")
-    if tree in image.parents:  # replacing the tree would remove the image
-        sys.exit(f"stage10: the image {image} must not be in its tree {tree}")
+    # Replacing the tree removes what is in it, so it must be apart from the inputs and the image.
+    report = image.with_name(f"{image.name}.report")
+    for path in (*(Path(name).resolve() for name in args[installed:-2]), image, report):
+        if tree == path or tree in path.parents or path in tree.parents:
+            sys.exit(f"stage10: {tree} is the place of the tree and overlaps {path}; "
+                     "nothing was replaced")
+    file_set.check(image.parent, [image.name, report.name], tree)
     binaries, profile = Path(args[0]).absolute(), None
     if installed:
         profile = Profile(args[1], args[2])
@@ -237,12 +242,7 @@ def stage6(args):
         report = Report(binaries.parent, profile)
         report_root(report, root, placed)
         ext4(root, made, work / "ext4-work", os.environ.get("SOURCE_DATE_EPOCH") or "0")
-        finish(made, image.parent, report)
-        with file_set.alone():
-            if tree.exists():
-                shutil.rmtree(tree)
-            tree.parent.mkdir(parents=True, exist_ok=True)
-            root.rename(tree)
+        finish(made, image.parent, report, tree=(root, tree))
 
 
 # The media. Each takes its inputs from `build` and writes its image there. The programs are
@@ -264,13 +264,15 @@ def rootfs(work, build, report):
     return image
 
 
-def finish(image, build, report, *more):
-    """Move the finished image, its report and the files `more` beside it into build: all of them
-    or none."""
+def finish(image, build, report, *more, tree=None):
+    """Move the finished image, its report and the files `more` beside it into build, and `tree`,
+    a new directory, to its place: all of them or none. Only one lock for all: after it, another
+    build may replace them."""
     report.write(image, image.name)
     names = image.name, f"{image.name}.report", *more
-    with file_set.alone():  # another build may replace the same files
-        file_set.publish([image.with_name(name) for name in names], build, image.with_name("old"))
+    with file_set.alone():
+        file_set.publish([image.with_name(name) for name in names], build,
+                         image.with_name(f"{image.name}.old"), tree)
 
 
 def esp(work, kernel, loader, report, initrd=None, *, live=False):
@@ -400,6 +402,7 @@ def live_iso(work, build, kernel, loader, profile=None):
 
 if __name__ == "__main__":
     os.umask(0o022)
+    file_set.end_on_signals()
     if sys.argv[1:2] == ["stage6"]:
         os.chdir(ROOT)
         stage6(sys.argv[2:])
