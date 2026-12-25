@@ -73,7 +73,8 @@ the file of the component it tests.
   `/dev/console`), `mkcpio-test` (the newc writer) and `initramfs-deps-test` (a `make -n`
   against an empty build directory proves every `$(BIN)` initramfs rule builds each
   binary `make-slopinit-initramfs.sh` packs; `gfx-initramfs` once missed `getty`,
-  `login` and `passwd`), and `object-deps-test` (make's database and a dry run prove the
+  `login` and `passwd`. The rule for the package of `sloplibc` must name every file in it, D-261),
+  and `object-deps-test` (make's database and a dry run prove the
   Makefile reads the `.d` file of every C and assembly object, so a header change
   rebuilds it; 11 objects were once missing). Stage 6 #5b extends
   `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
@@ -313,8 +314,9 @@ the file of the component it tests.
   pass with it, also if only `slopcrypto` changed and the package does not link it. The command
   without arguments must accept a first release that is made here. It must also refuse a missing
   or wrong record, repository, tag, commit, version or library, a `slopcc-bootstrap` recorded with
-  any commit but that of the lowest `slopcc` release with its version, and an SDK that is not
-  published, and say so if Git fails for another reason.
+  any commit but that of the lowest `slopcc` release with its version, an SDK that is not
+  published, and a release named with `--library` that has no tag, and say so if Git fails for
+  another reason.
 - `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
   line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
   the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.
