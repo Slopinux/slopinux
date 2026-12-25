@@ -301,9 +301,10 @@ the file of the component it tests.
   package of the image, a changed byte in each of its installed programs and in a stored archive, and an archive
   changed in the repository must stop the build with a message that names the file and
   leave the previous image untouched. So must two valid packages of which another one than
-  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. A
-  valid package with another program must reach the image, so the test fails if the build reads
-  `build/bin`.
+  `packages/base.toml` names has `passwd` (D-251); `locked-image-test` tries that for all images. So
+  must another version that is installed during the build, before or after SPAM is asked for the
+  versions, also if it is taken back at once. A valid package with another program must reach the
+  image, so the test fails if the build reads `build/bin`.
   As root it packs as user 65534, because `spam package` refuses root.
 - `make locked-image-test` (part of `check`) — publishes all packages with keys made for the
   run, writes a lock of the Stage 6 image and builds the image from it, which must equal the
@@ -327,15 +328,17 @@ the file of the component it tests.
   run that writes or reads the locks while another one has replaced only the first of them must
   wait, and all three must then be of one run, also if the first run is stopped. No lock may be
   written if a package does not have a program where `packages/base.toml` says, or if a file changes
-  while the three are written, so that they do not agree with each other or with the checkout. About
-  220 s.
+  while the three are written, so that they do not agree
+  with each other or with the checkout. `locked_image.py` alone must also replace an image and all
+  its reports or none. About 220 s.
 - `make image-report-test` (part of `check`) — reads every entry of the Stage 6 image with
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
   program of the host in place of `slopsh`, or a file that is no ELF file or is cut off in the
-  place of any program, must stop the build and leave the previous image and report alone.
-  With the Stage 6 image in the place of the disk in an installer, a report of that disk that is
+  place of any program, must stop the build and leave the previous image and report alone. With a
+  link or a directory in the place of the report, no other file may be written, and either both are
+  replaced or none. With the Stage 6 image in the place of the disk in an installer, a report of that disk that is
   missing, is about another disk, lacks a file or is not named by the installer's must be refused.
   `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
   check the package and version of each program.
