@@ -309,17 +309,6 @@ static const char *shadow_disabled(const struct shadow_state *state)
     return auth_account_disabled(&aging);
 }
 
-static const char *attempt_error_text(int error)
-{
-    if (error == EINVAL)
-        return "malformed state";
-    if (error == EPERM)
-        return "unsafe state file";
-    if (error == E2BIG)
-        return "state file too large";
-    return strerror(error);
-}
-
 /* A terminal can generate signals independently of kill(2) permissions.
  * Save dispositions only when we will return to an interactive prompt. */
 static const int protected_signals[] = {SIGTSTP, SIGTTIN, SIGTTOU, SIGINT, SIGQUIT};
@@ -409,7 +398,7 @@ static int verify_old_password(const char *root_dir, const char *hash, const cha
     }
     if (status < 0) {
         (void)fprintf(stderr, "%s: cannot use the attempt state: %s\n", program,
-                      attempt_error_text(state_error));
+                      auth_attempt_error_text(state_error));
         return -1;
     }
     if (!status) {
@@ -686,7 +675,7 @@ int main(int argc, char **argv)
     /* Reject malformed state now, but keep the cooldown until shadow commits. */
     if (auth_attempt_validate(root, names, allow_owner()) != 0) {
         (void)snprintf(diagnostic, sizeof diagnostic,
-                       "cannot reset the attempt state: %s", attempt_error_text(errno));
+                       "cannot reset the attempt state: %s", auth_attempt_error_text(errno));
         goto done;
     }
     if (db_set_shadow(root, names, hash) != 0) {
@@ -697,7 +686,7 @@ int main(int argc, char **argv)
     if (auth_attempt_reset(root, names, allow_owner()) != 0) {
         (void)snprintf(diagnostic, sizeof diagnostic,
                        "password updated, cannot reset the attempt state: %s",
-                       attempt_error_text(errno));
+                       auth_attempt_error_text(errno));
         goto done;
     }
     result = 0;

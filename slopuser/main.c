@@ -29,17 +29,6 @@ static int attempts_allow_owner(void)
 #endif
 }
 
-static const char *attempt_error_text(int error)
-{
-    if (error == EINVAL)
-        return "malformed state";
-    if (error == EPERM)
-        return "unsafe state file";
-    if (error == E2BIG)
-        return "state file too large";
-    return strerror(error);
-}
-
 static void usage(void)
 {
     fprintf(stderr,
@@ -159,26 +148,6 @@ static int command_check(const char *root, int argc)
     return 0;
 }
 
-static int parse_id(const char *text, unsigned long max, unsigned long *value)
-{
-    unsigned long result = 0;
-
-    if (*text == '\0')
-        return -1;
-    for (; *text != '\0'; text++) {
-        unsigned long digit;
-
-        if (*text < '0' || *text > '9')
-            return -1;
-        digit = (unsigned long)(*text - '0');
-        if (result > (max - digit) / 10)
-            return -1;
-        result = result * 10 + digit;
-    }
-    *value = result;
-    return 0;
-}
-
 static int command_add(const char *root, int argc, char **argv)
 {
     const char *name;
@@ -194,12 +163,12 @@ static int command_add(const char *root, int argc, char **argv)
     if (argc == 4) {
         unsigned long value;
 
-        if (parse_id(argv[2], 4294967294UL, &value) != 0) {
+        if (db_parse_uint(argv[2], 4294967294UL, &value) != 0) {
             fprintf(stderr, "%s: invalid uid: %s\n", program, argv[2]);
             return 2;
         }
         uid = (uid_t)value;
-        if (parse_id(argv[3], 4294967294UL, &value) != 0) {
+        if (db_parse_uint(argv[3], 4294967294UL, &value) != 0) {
             fprintf(stderr, "%s: invalid gid: %s\n", program, argv[3]);
             return 2;
         }
@@ -275,7 +244,7 @@ static int command_passwd(const char *root, int argc, char **argv)
         report_recovery(&recovery, stderr, "");
         if (auth_attempt_validate(root, argv[1], attempts_allow_owner()) != 0) {
             fprintf(stderr, "%s: cannot reset the attempt state: %s\n", program,
-                    attempt_error_text(errno));
+                    auth_attempt_error_text(errno));
             db_unlock();
             break;
         }
@@ -289,7 +258,7 @@ static int command_passwd(const char *root, int argc, char **argv)
             int saved = errno;
             db_unlock();
             fprintf(stderr, "%s: password updated, cannot reset the attempt state: %s\n",
-                    program, attempt_error_text(saved));
+                    program, auth_attempt_error_text(saved));
             break;
         }
         db_unlock();
@@ -337,7 +306,7 @@ static int command_groupadd(const char *root, int argc, char **argv)
     if (argc == 3) {
         unsigned long value;
 
-        if (parse_id(argv[2], 4294967294UL, &value) != 0) {
+        if (db_parse_uint(argv[2], 4294967294UL, &value) != 0) {
             fprintf(stderr, "%s: invalid gid: %s\n", program, argv[2]);
             return 2;
         }

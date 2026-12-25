@@ -50,7 +50,7 @@ static sigset_t lock_saved_mask;
 static char explanation[512];
 static int explained;
 
-static int parse_uint(const char *text, unsigned long max, unsigned long *value)
+int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
 {
     unsigned long result = 0;
 
@@ -320,7 +320,7 @@ static int stage_file(const char *path, const char *data, size_t length, mode_t 
             unsigned long number;
 
             injection_fail_at = 0;
-            if (value != NULL && parse_uint(value, 99, &number) == 0 && number > 0)
+            if (value != NULL && db_parse_uint(value, 99, &number) == 0 && number > 0)
                 injection_fail_at = (int)number;
         }
         if (injection_fail_at > 0) {
@@ -938,7 +938,7 @@ static unsigned long lock_wait_seconds(void)
     const char *value = getenv("SLOPUSER_TEST_LOCK_WAIT");
     unsigned long number;
 
-    if (value != NULL && parse_uint(value, 600, &number) == 0)
+    if (value != NULL && db_parse_uint(value, 600, &number) == 0)
         return number;
 #endif
     return DB_LOCK_WAIT_SECONDS;
@@ -1233,7 +1233,7 @@ static int field_is_uint(const char *line, size_t length, unsigned int index,
         return -1;
     memcpy(buffer, start, field_length);
     buffer[field_length] = '\0';
-    return parse_uint(buffer, 4294967294UL, value);
+    return db_parse_uint(buffer, 4294967294UL, value);
 }
 
 static int id_in_file(struct text_file *file, unsigned int index, unsigned long id)

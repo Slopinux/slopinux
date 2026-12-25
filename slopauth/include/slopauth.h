@@ -160,6 +160,9 @@ int auth_attempt_validate(const char *root, const char *name, int allow_nonroot_
  */
 int auth_attempt_reset(const char *root, const char *name, int allow_nonroot_owner);
 
+/* strerror(), except for the errors with which the attempt functions refuse a state. */
+const char *auth_attempt_error_text(int error);
+
 /* The writer of passwd, group and shadow (D-077, D-083). `root` is the directory of the files. */
 
 /* strerror(), except that the EINVAL of a refused (invalid) database write is
@@ -187,6 +190,10 @@ void db_unlock(void);
  * the number reported, or -1. */
 typedef void (*db_leftover_fn)(void *context, const char *path, const char *reason);
 long db_check_leftovers(const char *root, db_leftover_fn report, void *context);
+
+/* A decimal number of digits only, at most `max`. Returns 0 or -1. */
+int db_parse_uint(const char *text, unsigned long max, unsigned long *value);
+
 int db_etc_path(char *out, size_t size, const char *root, const char *name);
 
 int db_user_exists(const char *root, const char *name);

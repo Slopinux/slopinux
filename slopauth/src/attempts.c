@@ -1064,3 +1064,14 @@ int auth_attempt_reset(const char *root, const char *name, int allow_nonroot_own
 {
     return check_or_reset(root, name, allow_nonroot_owner, 1);
 }
+
+const char *auth_attempt_error_text(int error)
+{
+    if (error == EINVAL)
+        return "malformed state";
+    if (error == EPERM)
+        return "unsafe state file";
+    if (error == E2BIG)
+        return "state file too large";
+    return strerror(error);
+}
