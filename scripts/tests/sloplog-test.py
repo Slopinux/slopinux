@@ -10,10 +10,15 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/sloplog"))
+sys.dont_write_bytecode = True
+from messages import DATAGRAMS, QUERIES, RECORDS, REPLIES  # noqa: E402
+
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 WORK = None
 LOGD = Path(os.environ.get("SLOPLOG_LOGD", str(BUILD / "bin" / "sloplogd")))
@@ -151,7 +156,10 @@ class Entry:
 
 def raw_query(*args):
     """Run the query protocol directly and return (entries, END counters)."""
-    request = ("QUERY " + " ".join(args) + "\n").encode()
+    return raw_request(("QUERY " + " ".join(args) + "\n").encode())
+
+
+def raw_request(request):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     # A daemon that stops answering fails the check instead of hanging the suite.
     sock.settimeout(30)
@@ -242,6 +250,80 @@ def wait_until(condition, timeout=POLL_TIMEOUT):
         if value or time.monotonic() >= deadline:
             return value
         time.sleep(0.02)
+
+
+def kept_requests():
+    """sloplogd still accepts every message in tests/sloplog/messages.py (D-266)."""
+    logd = start_logd(env(journal=WORK / "kept"))
+    stored = []
+    for data, (stamp, pid, uid, gid, service, stream, payload) in RECORDS:
+        stored.append((stamp, pid, os.getuid() if uid is None else uid,
+                       os.getgid() if gid is None else gid, 0, service, "-", stream, payload))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.connect(str(WORK / "log.sock"))
+            sock.sendall(data)
+            wait_until(lambda: len(journal_state()[0]) >= len(stored))
+        check(f"sloplogd stores the kept record {data[:60]!r}",
+              [fields_of(entry) for entry in journal_state()[0]] == stored,
+              repr([fields_of(entry) for entry in journal_state()[0]][-1:]))
+    before = time.time_ns()
+    for data, (ident, payload) in DATAGRAMS:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect(str(WORK / "dev.log"))
+            sock.send(data)
+        stored.append((None, os.getpid(), os.getuid(), os.getgid(), 1, "-", ident, "out", payload))
+        wait_until(lambda: len(journal_state()[0]) >= len(stored))
+        entry = (journal_state()[0] or [None])[-1]
+        check(f"sloplogd stores the kept datagram {data!r}",
+              entry is not None and fields_of(entry)[1:] == stored[-1][1:] and
+              before <= entry.timestamp <= time.time_ns(),
+              repr(entry and fields_of(entry)))
+    for request, expected in QUERIES:
+        try:
+            entries, counters = raw_request(request)
+        except (OSError, RuntimeError) as error:
+            check(f"sloplogd answers the kept query {request!r}", False, repr(error))
+            continue
+        check(f"sloplogd answers the kept query {request!r}",
+              [entry.seq for entry in entries] == expected and
+              all(fields_of(entry)[1:] == stored[entry.seq - 1][1:] for entry in entries) and
+              counters["next_seq"] == len(stored) + 1,
+              f"{[entry.seq for entry in entries]} {counters}")
+    stop_logd(logd)
+
+
+def fields_of(entry):
+    return (entry.timestamp, entry.pid, entry.uid, entry.gid, entry.origin, entry.service,
+            entry.ident, entry.stream, entry.payload)
+
+
+def kept_replies():
+    """sloplog still understands every answer in tests/sloplog/messages.py (D-266)."""
+    directory = WORK / "r"
+    directory.mkdir()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(directory / "logq.sock"))
+        server.listen()
+        server.settimeout(QUERY_TIMEOUT)
+
+        def answer(reply):
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(QUERY_TIMEOUT)
+                with connection.makefile("rb") as stream:
+                    stream.readline()
+                connection.sendall(reply)
+
+        for name, reply, output, errors in REPLIES:
+            thread = threading.Thread(target=answer, args=(reply,), daemon=True)
+            thread.start()
+            result = subprocess.run([str(LOG)], env=env() | {"SLOPLOG_SOCKET_DIR": str(directory),
+                                                             "TZ": "UTC0"},
+                                    capture_output=True, timeout=QUERY_TIMEOUT)
+            thread.join()
+            check(f"sloplog understands a kept reply, {name}",
+                  (result.returncode, result.stdout, result.stderr) == (0, output, errors),
+                  repr((result.returncode, result.stdout, result.stderr)))
 
 
 def main():
@@ -341,6 +423,9 @@ def main():
             check(f"{mode}: no loss note", not notes, repr(notes))
         finally:
             stop_logd(logd)
+
+    kept_requests()
+    kept_replies()
 
     logd = start_logd()
     ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
