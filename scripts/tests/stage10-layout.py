@@ -38,7 +38,7 @@ class Layout(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=binaries) as tmp:
             work = Path(tmp)
             for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                         "passwd slopuser slopnet slopfetch spam slopgfx login-verify").split():
+                         "passwd slopuser slopnet spam slopgfx login-verify").split():
                 (work / "bin").mkdir(exist_ok=True)
                 (work / "bin" / name).write_text(name)
             (work / "kmods-gpu").mkdir()
@@ -89,7 +89,7 @@ class Layout(unittest.TestCase):
                     binaries = work / "bin"
                     binaries.mkdir()
                     for name in ("slopinit slopctl sloplogd sloplog slopbox slopsh getty login "
-                                 "passwd slopuser slopnet slopfetch spam stage10-firstboot").split():
+                                 "passwd slopuser slopnet spam stage10-firstboot").split():
                         (binaries / name).touch(mode=0o777)
                     conf = work / "config/slop"
                     units = conf / "services-stage6/available"

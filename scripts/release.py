@@ -73,7 +73,6 @@ BASE_COMMANDS = {command: package for package, commands in (
     ("slopsh", "slopsh"),
     ("slopuser", "getty login login-verify slopuser"),
     ("slopnet", "slopnet"),
-    ("slopfetch", "slopfetch"),
     ("spam", "spam"),
     ("slopgfx", "slopgfx"),
     (None, "passwd live-session load-gpu-modules"),

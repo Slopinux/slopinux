@@ -4,5 +4,5 @@ Slopinux Live  |  x86-64 UEFI
 You are root. This session runs in RAM. Changes disappear at shutdown.
 Disks are not mounted automatically. Manual disk writes are permanent.
 
-Try: slopfetch, uname -a, ls /bin
+Try: uname -a, df, ls /bin
 Shutdown: slopctl poweroff
