@@ -221,9 +221,10 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```
 
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
-   was made from. Add one also for each new release, made with the SDK in its own repository, of a
-   package that is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`). Then check
-   what the packages contain (D-259):
+   was made from; for `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
+   Add one also for each new release, made with the SDK in its own repository, of a package that
+   is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`). Then check what the
+   packages contain (D-259):
 
    ```sh
    python3 scripts/released_inputs.py

@@ -309,8 +309,9 @@ the file of the component it tests.
   SDK or the copy of a library here did not get. An SDK that changes nothing in a package must
   pass with it, also if only `slopcrypto` changed and the package does not link it. The command
   without arguments must accept a first release that is made here. It must also refuse a missing
-  or wrong record, repository, tag, commit, version or library, and an SDK that is not published,
-  and say so if Git fails for another reason.
+  or wrong record, repository, tag, commit, version or library, a `slopcc-bootstrap` recorded with
+  any commit but that of the lowest `slopcc` release with its version, and an SDK that is not
+  published, and say so if Git fails for another reason.
 - `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
   line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
   the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.

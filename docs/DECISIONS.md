@@ -3297,8 +3297,12 @@ one and mark the old one `Superseded by D-NNN`.
   2. `scripts/released_inputs.py` takes the archives from the image locks and the newest recorded
      release of each package. It reads `sdk.lock` and every other `NAME.lock` at the recorded
      commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
-     with its own lock must be the newest release. `spam` must have a `sloptls.lock`: without it
-     nobody could tell which `sloptls` is in the release.
+     with its own lock must be the newest release. `slopcc-bootstrap` has a version of its own, but
+     no tag: its commit must be that of the lowest release tag `vX.Y.Z` of `slopcc` with this
+     version in its manifest. A commit without a release does not count, nor does a later release
+     with the same version, because the starting package is signed only when its version is new.
+     `spam` must have a `sloptls.lock`: without it nobody could tell which `sloptls` is in the
+     release.
   3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
      `scripts/toolchain.mk` without comments and the kernel for QEMU, and `slopcrypto/` for the
      packages that link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and
@@ -3317,7 +3321,12 @@ one and mark the old one `Superseded by D-NNN`.
   not with the SDK, so the same field would mean two things.
 - **Limits:**
   - The record connects an archive and a commit, and an owner has to compare it. The archive
-    contains a signature, so nobody else can make it again from the commit.
+    contains a signature, so nobody else can make it again from the commit. A tag shows that the
+    commit was released, not that the archive was made from it.
+  - A package made in this repository has no tag. If its record names another commit here with the
+    same version in `packages/base.toml` and newer libraries, that is not noticed.
+  - If the starting package was not signed with the lowest release of `slopcc` that has its version,
+    but with a later one, it is refused and needs a new version.
   - A package in no image that was never recorded is not noticed. The `PASS` line lists what was
     checked.
   - Which program uses the faulty function is not known, so all of them are reported.
