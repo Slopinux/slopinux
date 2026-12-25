@@ -1,10 +1,11 @@
 # Rules of slopnet, read by the top Makefile after every vars.mk.
 
 .PHONY: slopnet slopnet-test slopnet-parser-test slopnet-unit slopnet-fuzz slopnet-initramfs \
-    slopnet-dhcp-initramfs run-test-slopnet run-test-slopnet-dhcp net-kernel-selection-force
+    slopnet-dhcp-initramfs slopnet-initramfs-test run-test-slopnet run-test-slopnet-dhcp \
+    net-kernel-selection-force
 
 ALL_TARGETS += $(SLOPNET_AUDIT)
-CHECK_TARGETS += slopnet-test slopnet-unit slopnet-fuzz
+CHECK_TARGETS += slopnet-test slopnet-unit slopnet-fuzz slopnet-initramfs-test
 QEMU_SUITES += run-test-slopnet run-test-slopnet-dhcp
 
 $(OBJ)/slopnet/%.o: slopnet/%.c
@@ -96,6 +97,11 @@ slopnet-test: $(SLOPNET_AUDIT) $(SLOPNET_PARSER_TEST_AUDIT)
 
 slopnet-unit: $(SLOPNET_PARSER_TEST_AUDIT)
 	@$(SLOPNET_PARSER_TEST) unit
+
+# The builder of the two network test images: what it packs and what it refuses.
+slopnet-initramfs-test:
+	@mkdir -p $(BUILD)
+	@$(PYTHON) tests/slopnet/test_initramfs.py $(BUILD) $(SCRIPTS)/mkcpio.py
 
 # At least 10,000 inputs per parser (Stage 9 criterion 3); a hang fails by timeout.
 slopnet-fuzz: $(SLOPNET_PARSER_TEST_AUDIT)

@@ -8,7 +8,8 @@ programs of the image, every missing package and every installed program with a 
 byte, and also a changed stored archive and a changed archive in the repository, must each
 stop the build, name the problem and leave the previous image alone, although build/bin has
 every program. A valid package with another program must end up in the image, which shows
-that the profile is what the build reads.
+that the profile is what the build reads. If the profile changes during the build, there is no
+image, because its report could name another version than the one in the image (D-251).
 
 Everything is below BUILD/test/stage6-packages.
 """
@@ -47,8 +48,8 @@ def check(ok, what):
         raise AssertionError(what)
 
 
-def build(state, output=image, fails=False):
-    return run([sys.executable, "scripts/stage10.py", "stage6", "--installed", SPAM, state,
+def build(state, output=image, fails=False, spam=SPAM):
+    return run([sys.executable, "scripts/stage10.py", "stage6", "--installed", spam, state,
                 output, scratch / "tree"], scratch, fails=fails)
 
 
@@ -65,10 +66,10 @@ def flip(path):
     return lambda: path.write_bytes(data)
 
 
-def refused(state, *expected):
+def refused(state, *expected, spam=SPAM):
     """The build stops, says why, and the previous image is the same untouched file."""
     before = os.stat(image)
-    error = build(state, fails=True)
+    error = build(state, fails=True, spam=spam)
     for text in expected:
         check(text in error, f"the error does not say {text!r}:\n{error}")
     after = os.stat(image)
@@ -107,7 +108,7 @@ def test():
         spam("remove", name, "--root", state)
         check(all((BIN / Path(p).name).is_file() for p in places),
               f"{BIN} lacks a program of {name}")
-        refused(state, f"missing binary: {active / places[0]}")
+        refused(state, f"missing binary: {active.resolve() / places[0]}")
         spam("install", name, "--root", state)
     for name in IN_IMAGE:
         for place in PACKAGES[name]:
@@ -128,7 +129,8 @@ def test():
     other = client("state-changed")
     for name in IN_IMAGE:
         spam("install", name, "--root", other, fails=name == "slopsh")
-    refused(other, f"missing binary: {other}/profiles/default/current/tree/bin/slopsh")
+    tree = (other / "profiles/default/current/tree").resolve()
+    refused(other, f"missing binary: {tree}/bin/slopsh")
     restore()
 
     # Another program in a valid package reaches the image.
@@ -144,6 +146,30 @@ def test():
         scratch)
     check(digest(scratch / "dumped") == digest(BIN / "slophello"),
           "the image does not hold the installed program")
+
+    # Another version of that package becomes the default one during the build: after `list` gave
+    # the versions, before it and back afterwards, or when the files are copied already.
+    spam("install", "stage6-tests@1.0.0", "--root", state)
+    spam("rollback", "--root", state)
+    spam("rollback", "--root", state)  # 1.0.0 again
+    wrapper = scratch / "spam"
+    for when, before, after in (("list", "", "install stage6-tests@2.0.0"),
+                                ("list", "install stage6-tests@2.0.0", "rollback"),
+                                ("owns", "", "install stage6-tests@2.0.0"),
+                                ("check", "install stage6-tests@2.0.0", "")):
+        old, new = (f"'{SPAM}' {command} --root '{state}' >/dev/null || exit 9" if command else ":"
+                    for command in (before, after))
+        wrapper.write_text(f"#!/bin/sh\n[ $1 = {when} ] || exec '{SPAM}' \"$@\"\n{old}\n"
+                           f"'{SPAM}' \"$@\" || exit\n{new}\n")
+        wrapper.chmod(0o755)
+        refused(state, f"the packages in {state} changed during the build", spam=wrapper)
+        if after != "rollback":
+            spam("rollback", "--root", state)
+        version, = (p["version"] for p in json.loads(spam("list", "--json", "--root", state))
+                    if p["name"] == "stage6-tests" and p["default"])
+        check(version == "1.0.0", f"the wrapper left {version}")
+    build(state)
+    check(digest(image) == normal, "the image differs after the changes of the profile")
 
     # Two valid packages, of which another one than packages/base.toml says has passwd, the program
     # that the image makes set-user-ID.

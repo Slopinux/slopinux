@@ -154,12 +154,15 @@ NAMES = {"write": sorted(f"{image}.lock" for image in MEDIA),
 # Python reads this file at its start. FAULT is "NUMBER KIND": what the move with this number
 # does in locked_set.py. "error" fails, "errors" too and all after it, and a signal comes
 # when the file has just been moved. "FILE" waits then until FILE, which it makes, is gone.
+# With FAULT_IN it is about locked_image.py and counts only what goes to that directory.
 FAULT = """import errno, os, signal, sys, time
 real, count = os.replace, 0
 number, _, kind = os.environ.get("FAULT", "0 ").partition(" ")
 def replace(*names, **options):
     global count
-    if not sys.argv[0].endswith("locked_set.py"):
+    place = os.environ.get("FAULT_IN")
+    program = "locked_image.py" if place else "locked_set.py"
+    if not sys.argv[0].endswith(program) or place and os.path.dirname(names[1]) != place:
         return real(*names, **options)
     count += 1
     if kind == "error" and count == int(number) or kind == "errors" and count >= int(number):
@@ -386,6 +389,43 @@ def host_sets(locks, checkout):
 
 # ---------------------------------------------------------------------------
 # The host suite
+
+def one_image(locks):
+    """locked_image.py alone replaces an image and its reports as one set too."""
+    build = locks.out.parent
+    for image, names in (("stage6", ["stage6-root.img", "stage6-root.img.report"]),
+                         ("installer", ["slopinux.iso", "slopinux.iso.report",
+                                        "slopinux.iso.disk.report"])):
+        place = build / f"one-{image}"
+        place.mkdir()
+
+        def failed(expected, value=""):
+            fault(value)
+            os.environ["FAULT_IN"] = str(place)
+            before = tree(place)
+            error = locks.run("build", image, "--out", place, fails=True)
+            del os.environ["FAULT_IN"]
+            check(expected in error, f"the error does not say {expected!r}:\n{error}")
+            check(tree(place) == before, f"something in {place} changed:\n{error}")
+
+        failed("made by the test", f"{len(names)} error")  # nothing is there yet
+        for name in names:
+            (place / name).write_text(f"old {name}")
+        failed("made by the test", f"{len(names)} error")
+        failed("stopped by SIGTERM", "1 SIGTERM")
+        for name in names:
+            (place / name).unlink()
+            (place / name).mkdir()
+            failed(f"{place / name} is not a regular file; nothing was replaced")
+            (place / name).rmdir()
+            (place / name).write_text(f"old {name}")
+        fault("")
+        locks.run("build", image, "--out", place)
+        check(sorted(path.name for path in place.iterdir()) == sorted(names)
+              and not any(path.read_bytes().startswith(b"old ") for path in place.iterdir()),
+              f"{image}: not exactly its files are new")
+        shutil.rmtree(place)
+
 
 def during_the_build(locks, checkout, tools, refused):
     """Files that change after they were compared with the lock: the image must have the bytes
@@ -676,6 +716,7 @@ def host():
         refused(name, f"file scripts/{path}: locked - ")
         file.write_text(content)
     during_the_build(locks, checkout, tools, refused)
+    one_image(locks)
     host_sets(locks, checkout)
 
     # The newest packages are valid, but another one than packages/base.toml says has passwd. That

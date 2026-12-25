@@ -4,7 +4,8 @@
 The report must be exactly what debugfs finds in the image. A copy of the image in which
 files are changed, added and removed must differ from the report in exactly these paths, so
 that the comparison is known to notice them. A program that fails the ELF audit, or is no
-ELF file, must stop the build and leave the previous image and report alone. The report of an
+ELF file, must stop the build and leave the previous image and report alone, and no build may
+write through a link in the place of either. The report of an
 installer must lead to a right report of the disk in it. The reports of the other images are
 compared by locked-image-test.py.
 
@@ -15,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from unittest.mock import patch
 
 import image_contents
@@ -84,6 +86,42 @@ def installer():
                   f"expected {expected}, found {wrong}")
 
 
+def links(binaries):
+    """Where a report should be is a link to another file, or a directory: that file must stay as
+    it is, whether the build replaces the link or refuses it."""
+    image, report = scratch / IMAGE.name, scratch / REPORT.name
+    with tempfile.TemporaryDirectory() as outside:
+        other = Path(outside, "other")
+        other.write_text("the bytes of another file\n")
+        other.chmod(0o640)
+
+        def state():
+            status = other.stat()
+            return other.read_bytes(), status.st_mode, status.st_ino, os.listdir(outside)
+
+        before = state()
+        report.unlink()
+        report.symlink_to(other)
+        old = image.stat()
+        message = "is not a regular file; nothing was replaced"
+        check(f"{report} {message}" in build(binaries, fails=True), "a symbolic link was accepted")
+        check(state() == before and image.stat() == old, "a file behind a symbolic link changed")
+        report.unlink()
+        report.mkdir()
+        check(f"{report} {message}" in build(binaries, fails=True), "a directory was accepted")
+        check(image.stat() == old, "the image was replaced, although its report could not be")
+        report.rmdir()
+        hard = scratch / "hard"  # build/ can be on another filesystem than the other file
+        hard.write_bytes(before[0])
+        hard.chmod(0o640)
+        report.hardlink_to(hard)
+        build(binaries)
+        check((hard.read_bytes(), hard.stat().st_mode & 0o777, hard.stat().st_nlink)
+              == (before[0], 0o640, 1), "another name of the old report was written")
+        check(report.read_bytes() == REPORT.read_bytes(), "the report beside it is wrong")
+    check(not any(path.is_dir() for path in scratch.glob("stage6-*")), "the build left a directory")
+
+
 def main():
     wrong = image_contents.differences(IMAGE, REPORT)
     check(not wrong, "\n".join(["the report is wrong:", *wrong]))
@@ -141,6 +179,7 @@ def main():
         shutil.copy(BUILD / "bin" / name, binaries)
     check(before == [path.stat() for path in (scratch / IMAGE.name, report)],
           "the previous image or report changed")
+    links(binaries)
     print(f"image-report-test: PASS ({len(rows)} entries)")
 
 
