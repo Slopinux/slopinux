@@ -65,8 +65,8 @@ STAGE6_CONFIG := config/slop/services-stage6
 STAGE6_OVERLAY := config/slop/stage6-overlay
 # What every rule that builds this image reads beside the programs.
 STAGE6_ROOT_SOURCES := scripts/stage10.py scripts/mkcpio.py scripts/make-disk-image.sh \
-    scripts/image_report.py scripts/elf-audit.py scripts/base_packages.py scripts/release.py \
-    packages/base.toml \
+    scripts/image_report.py scripts/file_set.py scripts/elf-audit.py scripts/base_packages.py \
+    scripts/release.py packages/base.toml \
     config/slop/sloplog.conf $(wildcard $(STAGE6_CONFIG)/*/*.conf) \
     $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
 STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
