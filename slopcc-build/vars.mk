@@ -65,8 +65,8 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
 slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
 SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src tests/slopauth getty \
-                        tests/getty login login-verify passwd tests/passwd slopuser slophello slopfetch \
-                        tests/stage6 stage6-crash-writer stage6-journal-record \
+                        tests/getty login login-verify tests/login-verify passwd tests/passwd slopuser \
+                        slophello slopfetch tests/stage6 stage6-crash-writer stage6-journal-record \
                         slopinit slopctl sloplogd sloplog tests/sloplogd tests/slopinit \
                         slopbox tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
@@ -76,7 +76,8 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src tests/slopa
 # include/). The driver copies them for its replay, so one left out fails the replay.
 SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopauth getty login login-verify passwd slopuser \
                      slopctl sloplog slopbox slopgfx slopnet slopsh stage6-crash-writer stage6-journal-record \
-                     tests/slopcrypto tests/slopauth tests/getty tests/passwd tests/stage6 tests/slopinit \
+                     tests/slopcrypto tests/slopauth tests/getty tests/login-verify tests/passwd tests/stage6 \
+                     tests/slopinit \
                      tests/sloplogd tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include \
                     slopauth/include slopinit/include sloplogd/include,$(wildcard $(d)/*.h)))
@@ -93,7 +94,8 @@ SLOPB_AUTH_LIB   := $(SLOPB)/lib/libslopauth.a
 # $(BUILD)/.audit-NAME; thread-fault has the twin without a stamp), and for each its link
 # inputs: the GCC build's in its order, mapped by slopb. Recursive
 # variables: some of the lists they name are defined later.
-SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty login login-verify \
+SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuser-test getty getty-test login \
+    login-verify login-verify-test \
     login-tty-survivor passwd passwd-test passwd-lock-probe slopuser-auth-test stage6-disk-test stage6-journal-record \
     stage6-crash-writer slopinit slopctl sloplogd sloplog journal-test ratelimit-test \
     journal-fuzz journal-fuzz-debug slopinit-test logfwd-test slopinit-selftest \
@@ -109,13 +111,15 @@ SLOPB_LINK_slopcrypto_test = $(SLOPCRYPTO_TEST_OBJ) $(SLOPB_CSL)
 SLOPB_LINK_slopuser = $(SLOPUSER_OBJS) $(SLOPB_ASL)
 SLOPB_LINK_slopuser_test = $(SLOPUSER_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_getty = $(GETTY_OBJS) $(SLOPB_ASL)
+SLOPB_LINK_getty_test = $(GETTY_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_ASL)
 SLOPB_LINK_login_verify = $(LOGIN_VERIFY_OBJS) $(SLOPB_ASL)
+SLOPB_LINK_login_verify_test = $(LOGIN_VERIFY_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPB_CSL)
 SLOPB_LINK_login_tty_survivor = $(LOGIN_SURVIVOR_OBJ) $(SLOPB_SL)
 SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_ASL)
 SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_lock_probe = $(PASSWD_LOCK_PROBE_OBJ) $(SLOPB_SL)
-SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPB_ASL)
+SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPB_ASL)
 SLOPB_LINK_stage6_disk_test = $(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_journal_record = $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_crash_writer = $(STAGE6_CRASH_WRITER_OBJ) $(SLOPB_SL)

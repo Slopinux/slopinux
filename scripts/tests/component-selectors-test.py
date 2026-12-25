@@ -76,6 +76,8 @@ if [ "${1:-}" = verify ]; then
 fi
 exit 0
 """)
+    for name in ("getty-test", "login-verify-test"):
+        write_exec(build / "bin" / name, "#!/bin/sh\nexit 0\n")
     for name in AUTH_BINARIES:
         # login-verify refuses to run without root.
         status = 2 if name.startswith("login-verify") else 0

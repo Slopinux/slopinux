@@ -52,6 +52,12 @@ else
         fail "the fixed alice vector accepted a wrong password"
     fi
 fi
+# The unit tests of two programs: getty's terminal reset and login-verify's request.
+for name in getty-test login-verify-test; do
+    if ! "$BUILD/bin/$name" >>"$log" 2>&1; then
+        fail "$name failed or is missing; see $log"
+    fi
+done
 
 # D-082: every function that holds a password, a derived key or its encoding must
 # still call slop_wipe in the linked binaries, regular and UBSan. A refactor that drops
@@ -295,7 +301,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), the login-verify request, no test-only hooks in login/login-verify/passwd/slopuser and libslopauth.a, and the hooks found in the test builds and their objects of the library, the test-hook check failing closed when grep, sort or tr is missing or fails"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, shared attempt-policy schedule/parallel/reset/expiry/tamper cases (D-194), slop_wipe calls in login/login-verify/passwd/slopuser (builds: $builds), getty's terminal reset (getty-test), the login-verify request (login-verify-test), no test-only hooks in login/login-verify/passwd/slopuser and libslopauth.a, and the hooks found in the test builds and their objects of the library, the test-hook check failing closed when grep, sort or tr is missing or fails"
     echo "result: $result"
     echo "skipped: $skips"
     echo "log: $log"

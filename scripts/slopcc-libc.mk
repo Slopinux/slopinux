@@ -111,10 +111,13 @@ $(O)/passwd-test/%.o: passwd/%.c
 	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopauth/include -Islopauth/src -Islopcrypto/include -Isloplibc/src)
 
 $(O)/tests/slopauth/%.o: tests/slopauth/%.c
-	$(call COMPILE,-S,-Igetty -Ilogin-verify -Islopauth/include -Islopauth/src)
+	$(call COMPILE,-S,-Islopauth/include -Islopauth/src)
 
 $(O)/tests/getty/%.o: tests/getty/%.c
-	$(call COMPILE,-S,)
+	$(call COMPILE,-S,-Igetty)
+
+$(O)/tests/login-verify/%.o: tests/login-verify/%.c
+	$(call COMPILE,-S,-Ilogin-verify -Islopauth/include)
 
 $(O)/tests/passwd/%.o: tests/passwd/%.c
 	$(call COMPILE,-S,)
