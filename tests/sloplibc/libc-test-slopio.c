@@ -18,9 +18,9 @@
 
 #include "libc-test.h"
 
-/* What a pipe holds, and four times that, so the writer blocks. */
-#define PIPE_SIZE 65536
-#define TOTAL (4 * PIPE_SIZE)
+/* Four times what a pipe holds, so the writer blocks. A new pipe holds less if this user has
+ * very many of them, so no case may expect that a certain number of bytes fits. */
+#define TOTAL (4 * 65536)
 #define CHUNK 4096
 
 static unsigned char data[TOTAL];
@@ -105,17 +105,34 @@ static void reader(int fd, pid_t parent, int early, int every, size_t close_at, 
     _exit(got == total ? 0 : 6);
 }
 
-/* A reader on a new pipe that already holds `filled` bytes. Returns the write end, or -1 if
- * the reader cannot be made. early < 0: it only sends signals until the write end is closed. */
-static int start_reader(size_t filled, int early, int every, size_t close_at, size_t total,
+/* Fills an empty pipe with the start of `data`. Returns how much that is, or 0. */
+static size_t fill(int fd)
+{
+    size_t filled = 0;
+    ssize_t n;
+
+    errno = 0;
+    if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0)
+        return 0;
+    while (filled <= TOTAL - 2 * CHUNK && (n = write(fd, data + filled, CHUNK)) > 0)
+        filled += (size_t)n;
+    /* Anything but a full pipe would let the next write() through. */
+    return errno == EAGAIN && fcntl(fd, F_SETFL, 0) == 0 ? filled : 0;
+}
+
+/* A reader on a new pipe, which is full at first if early != 0: *filled is what it holds.
+ * Returns the write end, or -1 if the reader cannot be made. early < 0: it only sends signals
+ * until the write end is closed. */
+static int start_reader(int early, int every, size_t close_at, size_t total, size_t *filled,
                         pid_t *pid)
 {
     pid_t parent = getpid();
     int fds[2];
 
+    *filled = 0;
     if (pipe2(fds, O_CLOEXEC) != 0)
         return -1;
-    if (filled != 0 && write(fds[1], data, filled) != (ssize_t)filled) {
+    if (early != 0 && (*filled = fill(fds[1])) == 0) {
         (void)close(fds[0]);
         (void)close(fds[1]);
         return -1;
@@ -125,7 +142,7 @@ static int start_reader(size_t filled, int early, int every, size_t close_at, si
         (void)close(fds[1]);
         if (early < 0)
             signal_until_closed(fds[0], parent);
-        reader(fds[0], parent, early, every, close_at, total);
+        reader(fds[0], parent, early, every, close_at, *filled + total);
     }
     (void)close(fds[0]);
     if (*pid < 0) {
@@ -153,15 +170,16 @@ struct outcome {
     int reader;
 };
 
-/* Writes `len` bytes from `buf` to such a reader, with slop_write_all or a single write().
- * If the reader cannot be made, the outcome is one that no case expects. */
-static struct outcome write_to_reader(int all, const unsigned char *buf, size_t len,
-                                      size_t filled, int early, int every, size_t close_at,
-                                      size_t total)
+/* Writes the next `len` bytes of `data` to such a reader, which then expects `total` of them,
+ * with slop_write_all or a single write(). If the reader cannot be made, the outcome is one
+ * that no case expects. */
+static struct outcome write_to_reader(int all, size_t len, int early, int every,
+                                      size_t close_at, size_t total)
 {
     struct outcome out = {.result = -1, .error = 0, .signals = 0, .reader = -1};
+    size_t filled;
     pid_t pid;
-    int fd = start_reader(filled, early, every, close_at, total, &pid);
+    int fd = start_reader(early, every, close_at, total, &filled, &pid);
 
     if (fd < 0) {
         /* EBADF, but without it -fanalyzer reports the write end as leaked here. */
@@ -170,7 +188,7 @@ static struct outcome write_to_reader(int all, const unsigned char *buf, size_t 
     }
     signals_seen = 0;
     errno = ENOTTY;    /* a stale errno, which must not be reported */
-    out.result = all ? slop_write_all(fd, buf, len) : write(fd, buf, len);
+    out.result = all ? slop_write_all(fd, data + filled, len) : write(fd, data + filled, len);
     out.error = errno;
     out.signals = signals_seen;
     (void)close(fd);
@@ -198,21 +216,21 @@ static void test_pipes(void)
     }
 
     /* The signals do make a single write() short; slop_write_all finishes the buffer. */
-    out = write_to_reader(0, data, TOTAL, 0, 0, 4, 0, 0);
+    out = write_to_reader(0, TOTAL, 0, 4, 0, 0);
     expect(out.result > 0 && out.result < TOTAL, "a signal makes a single write() short");
-    out = write_to_reader(1, data, TOTAL, 0, 0, 4, 0, TOTAL);
+    out = write_to_reader(1, TOTAL, 0, 4, 0, TOTAL);
     expect(out.result == 0 && out.signals > 0, "slop_write_all succeeds across short writes");
     expect(out.reader == 0, "slop_write_all delivers the whole buffer intact");
 
     /* The pipe is full: write() has written nothing when the signals come. */
-    out = write_to_reader(0, data, CHUNK, PIPE_SIZE, -1, 0, 0, 0);
+    out = write_to_reader(0, CHUNK, -1, 0, 0, 0);
     expect(out.result == -1 && out.error == EINTR, "a signal ends a blocked write() with EINTR");
-    out = write_to_reader(1, data + PIPE_SIZE, CHUNK, PIPE_SIZE, 3, 0, 0, PIPE_SIZE + CHUNK);
+    out = write_to_reader(1, CHUNK, 3, 0, 0, CHUNK);
     expect(out.result == 0 && out.signals > 0, "slop_write_all retries after EINTR");
     expect(out.reader == 0, "slop_write_all writes each byte once after EINTR");
 
     /* The reader goes away part way: the real EPIPE. */
-    out = write_to_reader(1, data, TOTAL, 0, 0, 0, 16 * CHUNK, 0);
+    out = write_to_reader(1, TOTAL, 0, 0, 16 * CHUNK, 0);
     expect(out.result == -1 && out.error == EPIPE,
            "slop_write_all reports EPIPE after a partial write");
     (void)sigaction(SIGPIPE, &old_pipe, NULL);
