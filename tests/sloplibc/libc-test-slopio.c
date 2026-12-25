@@ -105,16 +105,14 @@ static void reader(int fd, pid_t parent, int early, int every, size_t close_at, 
     _exit(got == total ? 0 : 6);
 }
 
-/* A reader on a new pipe that already holds `filled` bytes; -1 if it cannot be made.
- * early < 0: it only sends signals until the write end is closed. */
-static pid_t start_reader(size_t filled, int early, int every, size_t close_at, size_t total,
-                          int *write_fd)
+/* A reader on a new pipe that already holds `filled` bytes. Returns the write end, or -1 if
+ * the reader cannot be made. early < 0: it only sends signals until the write end is closed. */
+static int start_reader(size_t filled, int early, int every, size_t close_at, size_t total,
+                        pid_t *pid)
 {
     pid_t parent = getpid();
     int fds[2];
-    pid_t pid;
 
-    *write_fd = -1;
     if (pipe2(fds, O_CLOEXEC) != 0)
         return -1;
     if (filled != 0 && write(fds[1], data, filled) != (ssize_t)filled) {
@@ -122,20 +120,19 @@ static pid_t start_reader(size_t filled, int early, int every, size_t close_at, 
         (void)close(fds[1]);
         return -1;
     }
-    pid = fork();
-    if (pid == 0) {
+    *pid = fork();
+    if (*pid == 0) {
         (void)close(fds[1]);
         if (early < 0)
             signal_until_closed(fds[0], parent);
         reader(fds[0], parent, early, every, close_at, total);
     }
     (void)close(fds[0]);
-    if (pid < 0) {
+    if (*pid < 0) {
         (void)close(fds[1]);
         return -1;
     }
-    *write_fd = fds[1];
-    return pid;
+    return fds[1];
 }
 
 static int reap(pid_t pid)
@@ -148,14 +145,42 @@ static int reap(pid_t pid)
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+/* What the writer saw, and how its reader ended. */
+struct outcome {
+    ssize_t result;
+    int error;
+    int signals;
+    int reader;
+};
+
+/* Writes `len` bytes from `buf` to such a reader, with slop_write_all or a single write().
+ * If the reader cannot be made, the outcome is one that no case expects. */
+static struct outcome write_to_reader(int all, const unsigned char *buf, size_t len,
+                                      size_t filled, int early, int every, size_t close_at,
+                                      size_t total)
+{
+    struct outcome out = {.result = -1, .error = 0, .signals = 0, .reader = -1};
+    pid_t pid;
+    int fd = start_reader(filled, early, every, close_at, total, &pid);
+
+    if (fd < 0)
+        return out;
+    signals_seen = 0;
+    errno = ENOTTY;    /* a stale errno, which must not be reported */
+    out.result = all ? slop_write_all(fd, buf, len) : write(fd, buf, len);
+    out.error = errno;
+    out.signals = signals_seen;
+    (void)close(fd);
+    out.reader = reap(pid);
+    return out;
+}
+
 static void test_pipes(void)
 {
     struct sigaction catcher = {.sa_handler = on_signal};    /* no SA_RESTART */
     struct sigaction ignore = {.sa_handler = SIG_IGN};
     struct sigaction old_usr1, old_pipe;
-    ssize_t single;
-    pid_t pid;
-    int fd, ret, saved;
+    struct outcome out;
 
     for (size_t i = 0; i < TOTAL; i++)
         data[i] = byte_at(i);
@@ -170,56 +195,23 @@ static void test_pipes(void)
     }
 
     /* The signals do make a single write() short; slop_write_all finishes the buffer. */
-    pid = start_reader(0, 0, 4, 0, 0, &fd);
-    expect(pid > 0, "slopio: first reader starts");
-    if (pid > 0) {
-        single = write(fd, data, TOTAL);
-        (void)close(fd);
-        (void)reap(pid);
-        expect(single > 0 && single < TOTAL, "a signal makes a single write() short");
-    }
-    pid = start_reader(0, 0, 4, 0, TOTAL, &fd);
-    expect(pid > 0, "slopio: second reader starts");
-    if (pid > 0) {
-        signals_seen = 0;
-        ret = slop_write_all(fd, data, TOTAL);
-        (void)close(fd);
-        expect(ret == 0 && signals_seen > 0, "slop_write_all succeeds across short writes");
-        expect(reap(pid) == 0, "slop_write_all delivers the whole buffer intact");
-    }
+    out = write_to_reader(0, data, TOTAL, 0, 0, 4, 0, 0);
+    expect(out.result > 0 && out.result < TOTAL, "a signal makes a single write() short");
+    out = write_to_reader(1, data, TOTAL, 0, 0, 4, 0, TOTAL);
+    expect(out.result == 0 && out.signals > 0, "slop_write_all succeeds across short writes");
+    expect(out.reader == 0, "slop_write_all delivers the whole buffer intact");
 
     /* The pipe is full: write() has written nothing when the signals come. */
-    pid = start_reader(PIPE_SIZE, -1, 0, 0, 0, &fd);
-    expect(pid > 0, "slopio: third reader starts");
-    if (pid > 0) {
-        errno = 0;
-        single = write(fd, data, CHUNK);
-        saved = errno;
-        (void)close(fd);
-        (void)reap(pid);
-        expect(single == -1 && saved == EINTR, "a signal ends a blocked write() with EINTR");
-    }
-    pid = start_reader(PIPE_SIZE, 3, 0, 0, PIPE_SIZE + CHUNK, &fd);
-    expect(pid > 0, "slopio: fourth reader starts");
-    if (pid > 0) {
-        signals_seen = 0;
-        ret = slop_write_all(fd, data + PIPE_SIZE, CHUNK);
-        (void)close(fd);
-        expect(ret == 0 && signals_seen > 0, "slop_write_all retries after EINTR");
-        expect(reap(pid) == 0, "slop_write_all writes each byte once after EINTR");
-    }
+    out = write_to_reader(0, data, CHUNK, PIPE_SIZE, -1, 0, 0, 0);
+    expect(out.result == -1 && out.error == EINTR, "a signal ends a blocked write() with EINTR");
+    out = write_to_reader(1, data + PIPE_SIZE, CHUNK, PIPE_SIZE, 3, 0, 0, PIPE_SIZE + CHUNK);
+    expect(out.result == 0 && out.signals > 0, "slop_write_all retries after EINTR");
+    expect(out.reader == 0, "slop_write_all writes each byte once after EINTR");
 
-    /* The reader goes away part way: the real EPIPE, not a stale errno. */
-    pid = start_reader(0, 0, 0, 16 * CHUNK, 0, &fd);
-    expect(pid > 0, "slopio: fifth reader starts");
-    if (pid > 0) {
-        errno = ENOTTY;
-        ret = slop_write_all(fd, data, TOTAL);
-        saved = errno;
-        (void)close(fd);
-        (void)reap(pid);
-        expect(ret == -1 && saved == EPIPE, "slop_write_all reports EPIPE after a partial write");
-    }
+    /* The reader goes away part way: the real EPIPE. */
+    out = write_to_reader(1, data, TOTAL, 0, 0, 0, 16 * CHUNK, 0);
+    expect(out.result == -1 && out.error == EPIPE,
+           "slop_write_all reports EPIPE after a partial write");
     (void)sigaction(SIGPIPE, &old_pipe, NULL);
     (void)sigaction(SIGUSR1, &old_usr1, NULL);
 
