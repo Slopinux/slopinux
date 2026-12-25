@@ -9,7 +9,9 @@ builds the image from it, which must be byte for byte IMAGE. A newer package in 
 repository must change nothing until the lock is written again. Then every input that is
 missing, different or additional must stop the build with a message that names it, and only
 it, and the previous image must stay as it is, although build/bin has every program. The
-media are only refused here: their kernel, loader, modules and tools are stand-ins.
+kernel, loader, modules and tools of the media are stand-ins here. With them locked_set.py
+writes three locks and three images as one set: wherever that fails or is stopped, also
+between two files, every old file must stay, and nothing else may be touched.
 
 With OVMF (make run-test-locked-media, in the CI job with the media tools) it uses the two
 targets for the owners, `make image-locks` and `make locked-images`, requires the images of
@@ -24,8 +26,10 @@ import os
 from pathlib import Path
 import select
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from package_repository import Repository, run
@@ -91,6 +95,168 @@ class Locks:
     def build(self, image, **options):
         return self.run("build", image, "--out", self.out, **options)
 
+    def set_command(self, command, place):
+        """locked_set.py for the three media, whose locks are in packages/."""
+        root = self.program.parents[1]
+        arguments = [sys.executable, "-B", root / "scripts/locked_set.py", command]
+        if command == "build":
+            arguments += ["--locks", root / "packages"]
+        arguments += [place, *MEDIA, "--", self.repository.path, "--spam", BIN / "spam"]
+        for option, value in self.inputs.items():
+            arguments += [option, value]
+        if command == "write":
+            arguments += ["--name", "test", "--root-sha256", self.repository.fingerprint]
+        return arguments
+
+
+# ---------------------------------------------------------------------------
+# The three files as one set, for locks and images, directly and through make
+
+MEDIA = {"disk": "slopinux.img", "installer": "slopinux.iso", "live": "slopinux-live.iso"}
+NAMES = {"write": [f"{image}.lock" for image in MEDIA], "build": list(MEDIA.values())}
+# Python reads this file at its start. FAULT is "NUMBER KIND": what the move with this number
+# does in locked_set.py. "error" fails, "errors" too and all after it, and a signal comes
+# when the file has just been moved.
+FAULT = """import errno, os, signal, sys
+real, count = os.replace, 0
+number, _, kind = os.environ.get("FAULT", "0 ").partition(" ")
+def replace(*names, **options):
+    global count
+    if not sys.argv[0].endswith("locked_set.py"):
+        return real(*names, **options)
+    count += 1
+    if kind == "error" and count == int(number) or kind == "errors" and count >= int(number):
+        raise OSError(errno.ENOSPC, "made by the test", names[1])
+    real(*names, **options)
+    if kind.startswith("SIG") and count == int(number):
+        os.kill(os.getpid(), signal.Signals[kind])
+os.replace = replace
+"""
+
+
+def tree(place):
+    """Everything in a directory: which file it is, its mode, and its time and bytes."""
+    return {path: (path.lstat().st_ino, path.lstat().st_mode,
+                   (path.stat().st_mtime_ns, digest(path)) if path.is_file() else None)
+            for path in [place, *place.rglob("*")]} if place.exists() else {}
+
+
+def fault(value):
+    directory = scratch / "fault"
+    directory.mkdir(exist_ok=True)
+    (directory / "sitecustomize.py").write_text(FAULT)
+    os.environ.update(FAULT=value, PYTHONPATH=str(directory))
+
+
+def old_set(command, place):
+    place.mkdir(parents=True, exist_ok=True)
+    for name in NAMES[command]:
+        (place / name).write_text(f"old {name}")
+
+
+def unchanged(build, place, start, expected):
+    """`start` runs a command that must fail and leave `place` alone and nothing in `build`."""
+    before, others = tree(place), set(build.glob("locked-*"))
+    error = start()
+    check(expected in error, f"the error does not say {expected!r}:\n{error}")
+    check(tree(place) == before, f"something in {place} changed:\n{error}")
+    check(set(build.glob("locked-*")) == others, f"files were left in {build}:\n{error}")
+
+
+def host_sets(locks, checkout):
+    """In a copy of the checkout, so that packages/ and build/ are those of the test."""
+    build = checkout / "build"
+    marker = scratch / "hangs"
+    # What is in the images does not matter here, so their filesystems stay empty to save time.
+    filesystem = checkout / "scripts/make-disk-image.sh"
+    original = filesystem.read_text()
+    filesystem.write_text('#!/bin/sh\n: >"$3"\n')
+
+    def failed(command, place, expected, value=""):
+        fault(value)
+        unchanged(build, place, lambda: run(locks.set_command(command, place), scratch,
+                                            fails=True), expected)
+
+    # A place where nothing may be written: neither it nor its neighbour may change.
+    outside = scratch / "outside"
+    for name in ("images", "images.new"):
+        (outside / name).mkdir(parents=True)
+        (outside / name / "keep").write_text("keep")
+    (build / "link").symlink_to(outside)
+    for command, place in (("build", outside / "images"), ("build", outside / "missing"),
+                           ("build", build / "link/images"), ("build", build),
+                           ("build", checkout / "packages"), ("write", outside / "images"),
+                           ("write", outside / "missing"), ("write", checkout)):
+        before = tree(outside)
+        failed(command, place, "the files must go below ")
+        check(tree(outside) == before, f"{command} to {place} changed something beside it")
+    (build / "link").unlink()
+
+    # Each run takes seconds, and both commands replace files with the same function: so the
+    # locks get the longer list.
+    for command, place, first, faults, number in (
+            ("write", checkout / "packages", "2 SIGTERM", ("3 error", "1 SIGINT"),
+             signal.SIGTERM),
+            ("build", build / "images", "3 error", ("3 error", "2 SIGTERM"), signal.SIGINT)):
+        def expected(value):
+            return "made by the test" if "error" in value else f"stopped by {value.split()[1]}"
+
+        # Nothing is there yet, for the images not even the directory.
+        failed(command, place, expected(first), first)
+        # Failures of the replacement itself.
+        old_set(command, place)
+        for value in faults:
+            failed(command, place, expected(value), value)
+        # What cannot be replaced is found before the first file is.
+        last = place / NAMES[command][2]
+        for make, remove in ((Path.mkdir, Path.rmdir),
+                             (lambda path: path.symlink_to("nowhere"), Path.unlink)):
+            last.unlink()
+            make(last)
+            failed(command, place, f"{last} is not a regular file; nothing was replaced")
+            remove(last)
+            old_set(command, place)
+        # Stopped in the middle of the work, by a signal to this process alone.
+        marker.unlink(missing_ok=True)
+        fault("")
+
+        def stopped():
+            with subprocess.Popen(
+                    [str(part) for part in locks.set_command(command, place)], text=True,
+                    env=dict(os.environ, HANG=str(marker)), stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE) as process:
+                while not marker.exists() and process.poll() is None:
+                    time.sleep(0.05)
+                process.send_signal(number)
+                error = process.communicate(timeout=30)[1]
+            check(process.returncode == 1, f"exit {process.returncode}: {error}")
+            return error
+
+        unchanged(build, place, stopped, f"stopped by {number.name}")
+        if command == "write":
+            # One of the three is new: it must be gone again.
+            (place / NAMES[command][0]).unlink()
+            failed(command, place, "made by the test", "2 error")
+            # If the old files cannot be put back either, they must be kept.
+            old_set(command, place)
+            fault("2 errors")
+            error = run(locks.set_command(command, place), scratch, fails=True)
+            kept, = build.glob("locked-set-*/old")
+            check(f"could not be restored; the old files are in {kept}" in error, error)
+            for name in NAMES[command]:
+                check((kept / name).read_text() == f"old {name}", f"{name} is lost")
+            shutil.rmtree(kept.parent)
+        # And without a failure all three are new, and nothing else is.
+        fault("")
+        before = tree(place)
+        run(locks.set_command(command, place), scratch)
+        after = tree(place)
+        check(after.keys() == before.keys() and {path.name for path in after if path != place
+                                                 and after[path] != before[path]}
+              == set(NAMES[command]), f"{command} did not replace exactly its files")
+        check(not list(build.glob("locked-*")), f"{command} left files in {build}")
+    filesystem.write_text(original)
+
 
 # ---------------------------------------------------------------------------
 # The host suite
@@ -112,7 +278,12 @@ def stand_ins():
     tools = scratch / "tools"
     tools.mkdir()
     for name in ("mkfs.fat", "mcopy", "xorriso"):
-        (tools / name).write_text(f"#!/bin/sh\necho '{name} 1.2.3 (test)'\n")
+        # The image of xorriso is empty. With HANG it says where it is and waits.
+        (tools / name).write_text(f"""#!/bin/sh
+echo '{name} 1.2.3 (test)'
+[ {name} != xorriso ] || [ -z "$HANG" ] || {{ : >"$HANG"; exec sleep 60; }}
+while [ $# -gt 1 ]; do [ "$1" != -o ] || : >"$2"; shift; done
+""")
         (tools / name).chmod(0o755)
     os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
     return files, tools
@@ -230,6 +401,7 @@ def host():
                           ("a b.ko\n", "a module: 'a b.ko'"), (".ko\n", "a module: '.ko'")):
         (other / "modules/load-order").write_text(text)
         refused("live", message, modules=other / "modules")
+    xorriso = (tools / "xorriso").read_text()
     (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.4'\n")
     refused("live", "tool xorriso: locked 1.2.3 -, found 1.2.4 -")
 
@@ -242,7 +414,7 @@ def host():
     locks.out.mkdir(parents=True)
     locks.build("stage6")
     check(digest(locks.out / image.name) == normal, "a copy of the checkout gives another image")
-    (tools / "xorriso").write_text("#!/bin/sh\necho 'xorriso 1.2.3'\n")
+    (tools / "xorriso").write_text(xorriso)
     for names, path in ((("live",), "gfx/bin/load-gpu-modules"), (("live",), "live/motd"),
                         (("stage6",), "stage6-overlay/etc/shadow"),
                         (("stage6", "disk", "installer", "live"), "sloplog.conf")):
@@ -289,6 +461,7 @@ def host():
     (tools / "mke2fs").chmod(0o755)
     refused("stage6", f"file {config}: locked - ")
     (tools / "mke2fs").unlink()
+    host_sets(locks, checkout)
 
     # A package that brings one the image does not have.
     changed = scratch / "changed/slopnet"
@@ -361,6 +534,29 @@ def media():
         check("xorriso does not say its version" in error, error)
         check(state() == before, f"a failed {command[0]} left files of a new set")
     os.environ["PATH"] = path
+    # The targets pass every place on, and neither changes anything before it is checked nor
+    # leaves a mixed set when the last move fails.
+    locks = ["image-locks", "SPAM_REPO_NAME=test", f"SPAM_ROOT_SHA256={repository.fingerprint}"]
+    with tempfile.TemporaryDirectory() as outside:
+        outside = Path(outside)
+        for name in ("images", "images.new"):
+            (outside / name).mkdir()
+            (outside / name / "keep").write_text("keep")
+        for command in (["locked-images", f"LOCKED_OUT={outside / 'images'}"],
+                        ["locked-images", f"LOCKED_OUT={outside / 'missing'}"],
+                        [*locks, f"LOCKS={outside / 'images'}"]):
+            unchanged(ROOT / "build", outside,
+                      lambda: run([*make, *command], scratch, fails=True),
+                      "the files must go below ")
+    for command, kind, place in ((["locked-images"], "build", scratch / "old-images"),
+                                 (locks, "write", scratch / "old-locks")):
+        old_set(kind, place)
+        fault("3 error")
+        name = "LOCKED_OUT" if kind == "build" else "LOCKS"
+        unchanged(ROOT / "build", place,
+                  lambda: run([*make, *command, f"{name}={place}"], scratch, fails=True),
+                  "made by the test")
+        fault("")
     for file in ("slopinux.img", "slopinux.iso", "slopinux-live.iso"):
         check(digest(out / file) == digest(BUILD / file),
               f"{file} built from its lock is not the normal one")
@@ -370,6 +566,7 @@ def media():
 if scratch.exists():
     shutil.rmtree(scratch)
 os.umask(0o022)
+signal.signal(signal.SIGINT, signal.default_int_handler)  # not ignored, as in a background job
 out.mkdir(parents=True)
 media() if FIRMWARE else host()
 for leftover in out.iterdir():

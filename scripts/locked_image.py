@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -294,6 +295,22 @@ def build(options, stage):
     print(f"locked_image: built {options.out / file} from {options.lock}")
 
 
+def end_on_signals():
+    """Ctrl-C, SIGTERM and SIGHUP end the program like an error, so that it removes its
+    directory. Returns those of them that were not ignored already."""
+    signals = {number for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+               if signal.getsignal(number) != signal.SIG_IGN}
+
+    def end(number, _):
+        for other in signals:  # a second one must not stop the cleaning
+            signal.signal(other, signal.SIG_IGN)
+        refuse(f"stopped by {signal.Signals(number).name}")
+
+    for number in signals:
+        signal.signal(number, end)
+    return signals
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -317,6 +334,7 @@ def main():
             setattr(options, name, value.resolve())
     if "://" not in options.repository:
         options.repository = str(Path(options.repository).resolve())
+    end_on_signals()
     os.umask(0o022)
     os.chdir(ROOT)
     (ROOT / "build").mkdir(exist_ok=True)

@@ -892,7 +892,8 @@ network drivers are requested (D-100).
   in `STAGE6`, `DISK` and `LIVE` at the top of that part of the file; the slopbox links,
   directories and common modes are there once. A new program or unit has to be added there.
 - `scripts/locked_image.py` builds the same images for a release, from the packages, kernel,
-  loader and tools that a lock file names, and stops at any difference (D-250). All other
+  loader and tools that a lock file names, and stops at any difference (D-250).
+  `scripts/locked_set.py` runs it for all media and replaces the old files as one set. All other
   targets build images for development, from the programs of this tree.
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.

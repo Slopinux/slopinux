@@ -114,7 +114,7 @@ image is a development image, built from this tree. Only an owner signs, publish
    merge them in a pull request of their own.
 5. **Owner or agent:** build the images from the locks, on the merged commit and the same
    system. They are written to `build/locked/`. Any difference stops the build and is named. If
-   one image is refused, all three in `build/locked/` stay as they were.
+   one image is refused or cannot be replaced, all three in `build/locked/` stay as they were.
 
    ```sh
    make locked-images SPAM_REPO=https://spam.piwo.ovh/core SPAM_CA=FILE

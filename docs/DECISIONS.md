@@ -308,7 +308,16 @@ one and mark the old one `Superseded by D-NNN`.
      lock that is not exactly as this command writes it is refused.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
-     its disk again from its own lock.
+     its disk again from its own lock. Both run `scripts/locked_set.py`:
+     - It checks the place before it makes or removes anything. Images go below `build/`, locks
+       into this repository. Only a regular file is replaced, not a directory or a link.
+     - It works in a new directory below `build/` and removes only that one. All files that
+       `locked_image.py` leaves there are one set.
+     - The old files get a second link there before the first one is replaced. If a
+       replacement fails, or Ctrl-C, SIGTERM or SIGHUP comes in between, all old files are put
+       back and files that were not there before are removed. If that fails too, the directory
+       with the old files stays and the message names it.
+     - It writes no byte of an image, so it is not in the locks.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
 - **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
@@ -329,6 +338,13 @@ one and mark the old one `Superseded by D-NNN`.
   - The `spam` that installs the packages is the one built from this tree.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
+  - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,
+    which are three renames in a row. The old files are then in `build/locked-set-*/old`; after
+    a power failure nothing is certain, because nothing is synced to the disk. Running the
+    command again gives a whole set. Two runs into the same directory at the same time are not
+    kept apart.
+  - The files are renamed, so `build/` and the place of the locks must be on one filesystem.
+    Otherwise the command fails and changes nothing.
 
 ## D-249 — One way to write and test every component's repository (amends D-246)
 
