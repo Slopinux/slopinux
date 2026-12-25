@@ -1,6 +1,7 @@
 """The report of an image: what is in it and where each file comes from (D-251).
 
-stage10.py writes IMAGE.report beside every image. It is a text table, sorted, the same for
+stage10.py writes IMAGE.report beside every image, and beside the installer also
+slopinux.iso.disk.report about the disk in it. It is a text table, sorted, the same for
 the same image and inputs. The columns are explained at its top.
 """
 import hashlib
@@ -77,6 +78,14 @@ def audit(program):
         sys.exit("\n".join([f"image_report: {program} does not pass the ELF audit",
                             *(f"  {code}: {text}" for code, text in findings)]))
     return f"{checks}/{len(elf_audit.CHECKS)}"
+
+
+def renamed(report, image, name):
+    """The text of a report under another name. It must be about exactly the file `image`."""
+    first, rest = Path(report).read_text().split("\n", 1)
+    if not rest.startswith(f"# image SHA-256: {digest(image)}\n"):
+        sys.exit(f"image_report: {report} is not about {image}")
+    return f"{HEADER.splitlines()[0].format(name=name)}\n{rest}"
 
 
 class Report:

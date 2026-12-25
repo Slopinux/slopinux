@@ -454,9 +454,13 @@ one and mark the old one `Superseded by D-NNN`.
      unit. A file from no package names its file in this repository or in `build/`, or the
      script that made it. The package of a program is the one that SPAM says owns the file. If
      `packages/base.toml` has the program in another package, no image is built.
-  3. The report covers the FAT partition, the ISO files and the root filesystem. The disk
-     inside the installer is one line with its SHA-256, because it has a report of its own.
-     The SHA-256 of the whole image is at the top, so a report of another image is noticed.
+  3. The report covers the FAT partition, the ISO files and the root filesystem. The SHA-256
+     of the whole image is at the top, so a report of another image is noticed. The disk
+     inside the installer is one line with its SHA-256 and the name of its own report,
+     `slopinux.iso.disk.report`, which every build of the installer writes beside the ISO.
+     The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
+     valid and select different versions, and then it describes another disk than the one
+     that people install.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
@@ -466,11 +470,15 @@ one and mark the old one `Superseded by D-NNN`.
      before an image or a package is made from it.
   6. Tests read the finished images with `debugfs`, `mcopy` and `xorriso`, without the code
      that writes the report, and require the same entries. They show that a changed, an
-     additional and a missing entry are noticed.
-- **Alternatives:** running all seven checks when a map happens to be in `build/bin` would
-  make the report depend on more than the image. Putting maps into packages would allow the
-  full audit later, but a map names the paths of the build host and would have to be trusted
-  as well. JSON is harder to read and to compare.
+     additional and a missing entry are noticed. For the installer they also take the disk out
+     of the ISO and compare it with its report. If that report is missing, is about another
+     disk, has a wrong entry or is not named in the report of the ISO, the check fails.
+- **Alternatives:** refusing a set of images whose installer has another disk would need no
+  additional file, but the locks of the disk and the installer could then only change together, and an ISO alone
+  would still not come with the report of its disk. Running all seven checks when a map happens
+  to be in `build/bin` would make the report depend on more than the image. Putting maps into
+  packages would allow the full audit later, but a map names the paths of the build host and
+  would have to be trusted as well. JSON is harder to read and to compare.
 - **Limits:**
   - `4/7` alone does not prove that a program contains no foreign code. For that, the program
     has to be packed from an audited build, which only the publisher sees.
@@ -515,7 +523,16 @@ one and mark the old one `Superseded by D-NNN`.
      lock that is not exactly as this command writes it is refused.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
-     its disk again from its own lock.
+     its disk again from its own lock. Both run `scripts/locked_set.py`:
+     - It checks the place before it makes or removes anything. Images go below `build/`, locks
+       into this repository. Only a regular file is replaced, not a directory or a link.
+     - It works in a new directory below `build/` and removes only that one. All files that
+       `locked_image.py` leaves there are one set.
+     - The old files get a second link there before the first one is replaced. If a
+       replacement fails, or Ctrl-C, SIGTERM or SIGHUP comes in between, all old files are put
+       back and files that were not there before are removed. If that fails too, the directory
+       with the old files stays and the message names it.
+     - It writes no byte of an image, so it is not in the locks.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
 - **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
@@ -536,6 +553,13 @@ one and mark the old one `Superseded by D-NNN`.
   - The `spam` that installs the packages is the one built from this tree.
   - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
   - A base package that needs another package outside the image is refused.
+  - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,
+    which are three renames in a row. The old files are then in `build/locked-set-*/old`; after
+    a power failure nothing is certain, because nothing is synced to the disk. Running the
+    command again gives a whole set. Two runs into the same directory at the same time are not
+    kept apart.
+  - The files are renamed, so `build/` and the place of the locks must be on one filesystem.
+    Otherwise the command fails and changes nothing.
 
 ## D-249 — One way to write and test every component's repository (amends D-246)
 
@@ -640,7 +664,8 @@ one and mark the old one `Superseded by D-NNN`.
      accounts, extra files and modes. Slopbox links, directories and common modes are
      listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
-     report. Links, directories and FIFOs are not in that list.
+     report. Links, directories and FIFOs are not in that list. No mode comes from the
+     checkout, so its umask does not change an image.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
      installed SPAM profile. At first only the Stage 6 tree could be made from a profile, with
      the option `--installed`: the disk also needs `stage10-firstboot`, which its package has
@@ -661,8 +686,6 @@ one and mark the old one `Superseded by D-NNN`.
   save the second list, but `base-commands-test` compares the two to find a mistake in
   either.
 - **Limits:**
-  - The Stage 6 image still takes the modes of its two unit directories from the checkout,
-    so a checkout with another umask gives another image. The media set 0755.
   - The test images made by `make-slopinit-initramfs.sh` and `make-sdk-image.py` keep their
     own lists.
 
@@ -3301,8 +3324,12 @@ one and mark the old one `Superseded by D-NNN`.
   2. `scripts/released_inputs.py` takes the archives from the image locks and the newest recorded
      release of each package. It reads `sdk.lock` and every other `NAME.lock` at the recorded
      commit, not on `main`. The commit must be the one of the release's tag, and a library pinned
-     with its own lock must be the newest release. `spam` must have a `sloptls.lock`: without it
-     nobody could tell which `sloptls` is in the release.
+     with its own lock must be the newest release. `slopcc-bootstrap` has a version of its own, but
+     no tag: its commit must be that of the lowest release tag `vX.Y.Z` of `slopcc` with this
+     version in its manifest. A commit without a release does not count, nor does a later release
+     with the same version, because the starting package is signed only when its version is new.
+     `spam` must have a `sloptls.lock`: without it nobody could tell which `sloptls` is in the
+     release.
   3. Of the SDK it compares what gets into a program, not the number: `sloplibc/`,
      `scripts/toolchain.mk` without comments and the kernel for QEMU, and `slopcrypto/` for the
      packages that link it. They must be those of the SDK in `scripts/sdk-version` on `main`, and
@@ -3321,7 +3348,12 @@ one and mark the old one `Superseded by D-NNN`.
   not with the SDK, so the same field would mean two things.
 - **Limits:**
   - The record connects an archive and a commit, and an owner has to compare it. The archive
-    contains a signature, so nobody else can make it again from the commit.
+    contains a signature, so nobody else can make it again from the commit. A tag shows that the
+    commit was released, not that the archive was made from it.
+  - A package made in this repository has no tag. If its record names another commit here with the
+    same version in `packages/base.toml` and newer libraries, that is not noticed.
+  - If the starting package was not signed with the lowest release of `slopcc` that has its version,
+    but with a later one, it is refused and needs a new version.
   - A package in no image that was never recorded is not noticed. The `PASS` line lists what was
     checked.
   - Which program uses the faulty function is not known, so all of them are reported.
