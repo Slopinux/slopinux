@@ -4,7 +4,8 @@
 The report must be exactly what debugfs finds in the image. A copy of the image in which
 files are changed, added and removed must differ from the report in exactly these paths, so
 that the comparison is known to notice them. A program that fails the ELF audit, or is no
-ELF file, must stop the build and leave the previous image and report alone. The reports of the other images are
+ELF file, must stop the build and leave the previous image and report alone. The report of an
+installer must lead to a right report of the disk in it. The reports of the other images are
 compared by locked-image-test.py.
 
 Environment: BUILD, IMAGE.
@@ -14,9 +15,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from unittest.mock import patch
 
 import image_contents
 sys.path.insert(0, str(image_contents.ROOT / "scripts"))
+import image_report
 import stage10
 
 BUILD, IMAGE = (Path(os.environ[name]).resolve() for name in ("BUILD", "IMAGE"))
@@ -35,6 +38,50 @@ def build(binaries, fails=False):
                             cwd=image_contents.ROOT, capture_output=True, text=True)
     check((result.returncode != 0) == fails, f"exit {result.returncode}: {result.stderr}")
     return result.stderr
+
+
+def installer():
+    """The report of an installer must name the report of its disk, which must be there and be
+    right. The Stage 6 image is the disk here, so that this runs without the media tools."""
+    iso, name = scratch / "slopinux.iso", "slopinux.iso.disk.report"
+    iso.write_bytes(b"an installer")
+    entry = "file", "0400", image_contents.digest(IMAGE)
+    header = REPORT.read_text().split("\n# PATH")[0].replace(entry[2], image_contents.digest(iso))
+    own = (f"{header}\n#\nPATH\tTYPE\tMODE\tCONTENT\tSOURCE\n"
+           + "\t".join(("initrd/disk.img", *entry, f"slopinux.img, described in {name}")) + "\n")
+    real = image_contents.contents
+
+    def contents(image, kind, disk=None):
+        if kind != iso.name:
+            return real(image, IMAGE.name)
+        shutil.copyfile(IMAGE, disk)
+        return {"initrd/disk.img": entry}
+
+    good = image_report.renamed(REPORT, IMAGE, "initrd/disk.img of slopinux.iso")
+    check(good.split("\n", 1)[1] == REPORT.read_text().split("\n", 1)[1]
+          and "initrd/disk.img of slopinux.iso" in good.split("\n", 1)[0], "a wrong copy")
+    try:
+        image_report.renamed(REPORT, iso, "x")
+        check(False, "the report of another image was taken")
+    except SystemExit as error:
+        check("is not about" in str(error), error)
+    unnamed = [f"initrd/disk.img: the report does not name {name}"]
+    init = next(line for line in good.splitlines() if line.startswith("root/init\t"))
+    with patch.object(image_contents, "contents", contents):
+        for report, disk, expected in (
+                (own, good, []),
+                (own, None, [f"{name} is missing"]),
+                (own, good.replace(entry[2], "0" * 64), [f"{name}: the image's SHA-256"]),
+                (own, good.replace(f"{init}\n", ""), [f"{name}: root/init: report None"]),
+                (own.replace(name, "slopinux.img.report"), good, unnamed),
+                (own.replace(f", described in {name}", ""), good, unnamed)):
+            Path(f"{iso}.report").write_text(report)
+            (scratch / name).unlink(missing_ok=True)
+            if disk is not None:
+                (scratch / name).write_text(disk)
+            wrong = image_contents.differences(iso, f"{iso}.report")
+            check([line.split(", image (")[0] for line in wrong] == expected,
+                  f"expected {expected}, found {wrong}")
 
 
 def main():
@@ -65,6 +112,8 @@ def main():
     check([line.split(":")[0] for line in wrong]
           == ["the image's SHA-256", *sorted(f"root/{path}" for path in changes)],
           "\n".join(["the changes of the image are not what was found:", *wrong]))
+
+    installer()
 
     # The same inputs give the same report; a program of the host stops the build.
     binaries = scratch / "bin"
