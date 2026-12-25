@@ -88,7 +88,7 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
 | `slopnet` | program | `slopnet/` | here | nothing | images, SDK | prepared |
 | `slopinit` | program | `slopinit/` | here | nothing but two headers: its own `slopinit/include/slopinit.h`, which `slopctl` uses, and `sloplogd.h` | images, SDK | not prepared |
-| `slopctl` | program | `slopinit/` | here `slopinit`: `slopinit.h` | images, SDK | not prepared |
+| `slopctl` | program | `slopinit/` | here | `slopinit`: `slopinit.h` | images, SDK | not prepared |
 | `sloplogd` | program | `sloplog/` | here | nothing but its own header `sloplog/include/sloplogd.h`, which `slopinit`, `sloplog`, the account programs and `stage6-journal-record` use | images, SDK | not prepared |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `sloplogd.h` | images | not prepared |
 | `slopauth` | library: checking passwords and changing accounts (D-266) | `slopuser/`: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | here | `sloplogd`: `sloplogd.h` | the five account programs | not written |
@@ -635,7 +635,7 @@ where again only an owner merges, tags, signs and publishes:
 `make sdk-test` builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`,
 `slopgfx`, `slopcc`, `sloptls`, `spam`, `stage10-firstboot`, `stage10-install`,
 `stage6-journal-record` and `stage6-crash-writer` from their own directory and the SDK, `spam` with
-`sloptls` beside it, and gets the bytes of the ordinary build. It also builds test programs that way.
+`sloptls` and `stage6-journal-record` with `sloplog/include/` beside it, and gets the bytes of the ordinary build. It also builds test programs that way.
 In brackets: what removes the tie.
 
 All of them:
@@ -664,7 +664,7 @@ All of them:
 | `slopnet` | none | none; the rule for the network modules (`NET_KMODS`) is also used by `make run`'s image, `spam` and `slopcc-build/` here (step 9 moves it) | the network images are the SDK's test image with slopnet's units, here and there (slopnet-001) |
 | `stage10-firstboot` | starts `/bin/slopuser add NAME` and `/bin/passwd NAME` and moves `/bin/slopinit` to `/init` (stays so) | none | the whole setup needs a disk with the other programs (`run-test-stage10` stays here) |
 | `stage10-install` | the disk image is `/disk.img` and has exactly 321 MiB, as `scripts/stage10.py` makes it (stays so; a new size is a change in both) | none | the installation needs the medium and a virtual disk (`run-test-stage10` stays here) |
-| `stage6-journal-record` | has the path of `sloplogd`'s socket and the form of a record written out (until the header has an owner) | none | the suites of the Stage 6 image stay here; two of them wait for `sloplogd` by the exact text of the program's errors (`scripts/tests/stage6_journal.py`) |
+| `stage6-journal-record` | takes the protocol from `sloplogd`'s header `sloplog/include/sloplogd.h` (a copy goes along until it can be pinned, D-268) | none | the suites of the Stage 6 image stay here; two of them wait for `sloplogd` by the exact text of the program's errors (`scripts/tests/stage6_journal.py`) |
 | `stage6-crash-writer` | none | none | the power cuts need the Stage 6 image (`run-test-stage6-crash` stays here) and read the lines that the program prints |
 | `slopgfx` | starts `slopuser`'s `/bin/login-verify` (stays so, D-239; [the interface](slopuser/README.md#login-verify) and who may change it are written down) | none | none; the QEMU suites that show it on a screen boot images of other components and stay here |
 

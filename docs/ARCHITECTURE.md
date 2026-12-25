@@ -599,7 +599,7 @@ Common conventions every component follows. Expanded as components appear.
   timestamp, pid, service name and stream, and for a unit with a non-root resolved
   identity its uid and gid in optional `uid=`/`gid=` header fields (D-171).
   `sloplog/include/sloplogd.h` describes the protocol and is what every writer and reader
-  includes (D-268); `sloplogd`
+  includes (D-268). `sloplogd`
   attributes and, for a non-root uid, rate-limits those records through the same per-uid
   table as `/dev/log`, while root writers stay unlimited. `login` writes failed-attempt records to the
   same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts
@@ -658,8 +658,7 @@ Common conventions every component follows. Expanded as components appear.
   marks them failed; PID 1 keeps running (D-052). Per-service users are Stage 6 #4;
   socket activation, targets and cgroups remain deferred.
 - **Control protocol** (`slopinit/include/slopinit.h`): `/run/slop/control.sock`, Unix stream,
-  mode 0600. One line per
-  request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
+  mode 0600. One line per request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
   `RELOAD [NAME]`, `ENABLE NAME [NOW]`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the
   response is `OK`, for `LIST`, `STATUS` and `RELOAD` plus a body ending in `END`, or
   `ERR message`. `RELOAD` re-reads the
