@@ -31,7 +31,8 @@ def check(condition, name):
 
 
 def check_inputs():
-    """slopgfx moves to its own repository: only its own files and sloplibc."""
+    """slopgfx moves to its own repository: only its own files and sloplibc, here or from
+    the SDK (D-248)."""
     foreign = re.compile(r"slop(user|crypto)", re.I)
     for directory in ("slopgfx", "tests/slopgfx"):
         for path in sorted((ROOT / directory).iterdir()):
@@ -40,7 +41,8 @@ def check_inputs():
                          enumerate(path.read_text().splitlines(), 1) if foreign.search(line)]
                 check(not found, f"{path.relative_to(ROOT)}: " + "; ".join(found))
     objects = re.compile(r".*/(obj/(ubsan/)?(slopgfx|tests/slopgfx|sloplibc)/.*\.o"
-                         r"|lib/libsloplibc(-ubsan)?\.a)")
+                         r"|lib/libsloplibc(-ubsan)?\.a"
+                         r"|sdk/(start\.o|libsloplibc\.a|test/libsloplibc-ubsan\.a))")
     for name in ("slopgfx", "slopgfx-test"):
         text = (BUILD / "bin" / f"{name}{SUFFIX}.map").read_text()
         inputs = re.findall(r"^LOAD (.+)$", text, re.M)
@@ -49,7 +51,8 @@ def check_inputs():
             check(objects.fullmatch(item), f"{name}{SUFFIX} links {item}")
     if SLOPCC:
         return
-    source = re.compile(r"(slopgfx|tests/slopgfx|sloplibc/include)/.*")
+    source = re.compile(r"(slopgfx|tests/slopgfx|sloplibc/include|"
+                        rf"sdk/include(?!/{foreign.pattern}))/.*")
     base = BUILD / "obj" / ("ubsan" if SUFFIX else "")
     files = [*(base / "slopgfx").glob("*.d"), *(base / "tests/slopgfx").glob("*.d")]
     check(files, "dependency files")

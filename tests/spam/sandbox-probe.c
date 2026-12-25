@@ -31,7 +31,24 @@
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
-#include "slop_syscall.h"
+
+/* Any system call, also one that sloplibc has no function for; an error is returned as
+ * the negative errno. The registers are those of the kernel's x86_64 convention. */
+static long raw_syscall(long number, long a1, long a2, long a3, long a4, long a5, long a6)
+{
+    long result;
+
+    /* The last three from memory: slopcc has neither register variables nor so many
+     * free registers. */
+    __asm__ volatile("movq %5, %%r10\n\t"
+                     "movq %6, %%r8\n\t"
+                     "movq %7, %%r9\n\t"
+                     "syscall"
+                     : "=a"(result)
+                     : "a"(number), "D"(a1), "S"(a2), "d"(a3), "m"(a4), "m"(a5), "m"(a6)
+                     : "rcx", "r8", "r9", "r10", "r11", "memory");
+    return result;
+}
 
 /* A decimal number with an optional '-' (sloplibc has no atoi); 0 if malformed. */
 static long number(const char *s)
@@ -701,17 +718,17 @@ static int seccomp_probe(void)
     };
     if (prctl(21, 0, 0, 0, 0) != 2 || unshare(0) != -1 || errno != EPERM)
         return property("seccomp filter", 0);
-    if (slop_syscall2(435, 0, 0) != -ENOSYS)
+    if (raw_syscall(435, 0, 0, 0, 0, 0, 0) != -ENOSYS)
         return property("clone3 fallback", 0);
-    long result = slop_syscall6(56, CLONE_NEWUSER | SIGCHLD, 0, 0, 0, 0, 0);
+    long result = raw_syscall(56, CLONE_NEWUSER | SIGCHLD, 0, 0, 0, 0, 0);
     if (result == 0)
         _exit(1);
     if (result != -EPERM)
         return property("namespace clone denied", 0);
-    if (slop_syscall0(0x40000000L | 39) != -EPERM)
+    if (raw_syscall(0x40000000L | 39, 0, 0, 0, 0, 0, 0) != -EPERM)
         return property("x32 getpid denied", 0);
     for (size_t i = 0; i < sizeof blocked / sizeof blocked[0]; i++) {
-        long r = slop_syscall6(blocked[i], -1, -1, -1, -1, -1, -1);
+        long r = raw_syscall(blocked[i], -1, -1, -1, -1, -1, -1);
         if (r != -EPERM) {
             printf("sandbox-probe: syscall %ld returned %ld\n", blocked[i], r);
             return 1;

@@ -53,7 +53,7 @@ $(OBJ)/ubsan/tests/slopcrypto/%.o: tests/slopcrypto/%.c
 # D-110: the test-only RSA entry (1024-bit minimum, for RFC 8448's key) is rsa.c compiled
 # again with -DSLOPCRYPTO_RSA_TEST_ENTRY and linked only into the test binaries; the
 # archive never contains it (slopcrypto-test.sh checks).
-$(OBJ)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+$(SLOPCRYPTO_RSA_TEST_ENTRY): slopcrypto/src/rsa.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopcrypto-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \

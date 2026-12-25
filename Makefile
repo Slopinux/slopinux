@@ -92,6 +92,15 @@ RUN_OVERLAY         := config/slop/run
 # The SDK (D-238, D-240), its test image and its archive.
 SDK_IMAGE          := $(BUILD)/sdk-image.cpio
 SDK_IMAGE_PROGRAMS := slopinit slopctl sloplogd slopsh slopbox
+# Its test part (D-248): recursive, because the components' vars.mk are read below.
+SDK_TEST_FILES      = $(SLOPLIBC_UBSAN_LIB) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPCRYPTO_RSA_TEST_ENTRY)
+# The test programs that sdk-test.py compares.
+SDK_TEST_PROGRAMS  := slopbox-ubsan slopbox-guard-test slopbox-ps-race-test \
+    slopbox-find-race-test slopsh-ubsan slopsh-fault-test-ubsan slopsh-fault-test \
+    slopgfx-ubsan slopgfx-test-ubsan slopgfx-test slopcc-ubsan slopas-ubsan slopld-ubsan \
+    sloparc-ubsan cc-ubsan slopcc-pp-fuzz slopcc-parse-fuzz slopcc-sema-fuzz slopas-fuzz \
+    slopld-fuzz sloptls-test-ubsan sloptls-trace-ubsan sloptls-trace spam-https-test-ubsan \
+    sandbox-probe
 SDK_ARCHIVE        := $(BUILD)/slopinux-sdk-$(shell cat scripts/sdk-version).tar.gz
 
 include $(COMPONENTS:%=%/vars.mk)
@@ -409,9 +418,10 @@ toolchain-check: $(PROBE) $(PROBE_RUST)
 # The SDK (D-238): what a component needs to build and test without this repository. Always
 # written again, so that a header removed here does not stay in it.
 
-sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(BUILD)/.audit-spam $(SDK_IMAGE)
+sdk: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCRYPTO_LIB) $(BUILD)/.audit-spam $(SDK_IMAGE) \
+     $(SDK_TEST_FILES)
 	@$(PYTHON) scripts/make-sdk.py $(BUILD)/sdk $(SLOPLIBC_START) $(SLOPLIBC_LIB) \
-	    $(SLOPCRYPTO_LIB) $(BIN)/spam $(SDK_IMAGE)
+	    $(SLOPCRYPTO_LIB) $(BIN)/spam $(SDK_IMAGE) $(SDK_TEST_FILES)
 
 # The SDK as one versioned archive, which the components' repositories pin (D-240).
 sdk-archive: sdk
@@ -427,7 +437,8 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 # One component at a time built from its own directory and the SDK: the same bytes.
 sdk-test: sdk-archive $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPGFX_AUDIT) \
           $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas $(BUILD)/.audit-slopld \
-          $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam
+          $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPTLS_RLIB) $(BUILD)/.audit-spam \
+          $(SDK_TEST_PROGRAMS:%=$(BUILD)/.audit-%) $(SLOPCC2)-O0/.built
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) scripts/tests/sdk-test.py
 

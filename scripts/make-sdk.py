@@ -5,7 +5,11 @@ OUT/VERSION         the number of this SDK: raise scripts/sdk-version with the f
                     to the SDK after an archive with the current number was published
 OUT/include/        sloplibc's public headers and slopcrypto.h
 OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary build made them
+OUT/test/           only for test programs: the UBSan builds of both libraries and slopcrypto's
+                    rsa.c with its test-only entry (D-248)
 OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to both libraries
+OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, with the build rules, for
+                    slopcc, which compiles them itself (D-248)
 OUT/bin/spam        the package manager, which also runs on the build host
 OUT/image/base.cpio the test image (make-sdk-image.py)
 OUT/sdk.mk          the rules a component's Makefile includes
@@ -27,20 +31,27 @@ SCRIPTS = ("sdk.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
 
 
 def main():
-    if len(sys.argv) != 7:
-        sys.exit("usage: make-sdk.py OUT START_O LIBSLOPLIBC_A LIBSLOPCRYPTO_A SPAM IMAGE")
-    out, start, libc, crypto, spam, image = map(Path, sys.argv[1:])
+    if len(sys.argv) < 8:
+        sys.exit("usage: make-sdk.py OUT START_O LIBSLOPLIBC_A LIBSLOPCRYPTO_A SPAM IMAGE "
+                 "TEST_FILE...")
+    out, start, libc, crypto, spam, image, *test = map(Path, sys.argv[1:])
     out = out.resolve()
     if ROOT / "build" not in out.parents:
         sys.exit("make-sdk: the output directory must be below the repository's build/")
     files = {"VERSION": ROOT / "scripts/sdk-version", "bin/spam": spam, "image/base.cpio": image}
     for path in (start, libc, crypto):
         files[f"lib/{path.name}"] = path
+    for path in test:
+        files[f"test/{path.name}"] = path
     for include in (ROOT / "sloplibc/include", ROOT / "slopcrypto/include"):
         for path in include.rglob("*.h"):
             files[f"include/{path.relative_to(include)}"] = path
     for path in (ROOT / "sloplibc/rust").glob("*.rs"):
         files[f"sloplibc/rust/{path.name}"] = path
+    sources = [p for part in ("arch", "include", "src")
+               for p in (ROOT / "sloplibc" / part).rglob("*") if p.suffix in (".c", ".h", ".S")]
+    for path in (*sources, ROOT / "sloplibc/vars.mk", ROOT / "sloplibc/rules.mk"):
+        files[f"source/{path.relative_to(ROOT)}"] = path
     for name in SCRIPTS:
         files[name] = ROOT / "scripts" / name
 

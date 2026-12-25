@@ -6,10 +6,13 @@ bytes when it is made again. For each component, BUILD/test/sdk/NAME gets a copy
 directory and of the SDK, and nothing else. Its production programs are built there with the component's own vars.mk
 and rules.mk and must pass the ELF audit and equal the ordinary build's, byte for byte.
 No command and no source or header read may name a file of this repository outside that
-directory. The test then adds hidden dependencies and must notice each.
+directory, and no production build the test part of the SDK. The test programs in TESTS are
+then built in the same way, after the component's directory in tests/ is added (D-248), and
+slopcc's second stage from the source of sloplibc in the SDK. At last the test adds hidden
+dependencies and must notice each.
 
 spam links the library sloptls, which will have its own repository too, so its directory
-gets a copy of sloptls/ as well.
+gets a copy of sloptls/ as well, and its HTTPS test one of tests/sloptls/.
 
 sdk-boot-test.py uses repository() and make() of this file.
 
@@ -33,8 +36,11 @@ SDK_FILES = {
     **dict.fromkeys(("bin/spam", "build-step.sh", "elf-audit.py", "run-qemu.sh", "qemu-accel.sh",
                      "kernel-version.py", "mkcpio.py", "release.py"), 0o755),
     **dict.fromkeys(("VERSION", "SHA256SUMS", "sdk.mk", "toolchain.mk", "image/base.cpio",
-                     "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a"), 0o644),
+                     "lib/start.o", "lib/libsloplibc.a", "lib/libslopcrypto.a",
+                     "test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
+                     "test/rsa-test-entry.o"), 0o644),
 }
+SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 # Component: the components it is built from, and what is compared.
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
@@ -42,9 +48,25 @@ COMPONENTS = {
     "slopbox": (["slopbox"], ["bin/slopbox"]),
     "slopsh": (["slopsh"], ["bin/slopsh"]),
     "slopgfx": (["slopgfx"], ["bin/slopgfx"]),
-    "slopcc": (["slopcc"], [f"bin/{t}" for t in ("slopcc", "slopas", "slopld", "sloparc", "cc")]),
+    "slopcc": (["slopcc"], [f"bin/{t}" for t in SLOPCC_TOOLS]),
     "sloptls": (["sloptls"], ["lib/libsloptls.rlib"]),
     "spam": (["sloptls", "spam"], ["bin/spam"]),
+}
+# Component: the directories its tests are in, and the programs that are compared: all those
+# that link the SDK's test part, and the other test programs in C.
+TESTS = {
+    "slopbox": (["tests/slopbox"], ["slopbox-ubsan", "slopbox-guard-test",
+                                    "slopbox-ps-race-test", "slopbox-find-race-test"]),
+    "slopsh": (["tests/slopsh"], ["slopsh-ubsan", "slopsh-fault-test-ubsan",
+                                  "slopsh-fault-test"]),
+    "slopgfx": (["tests/slopgfx"], ["slopgfx-ubsan", "slopgfx-test-ubsan", "slopgfx-test"]),
+    "slopcc": (["tests/slopcc"], ["slopcc-ubsan", "slopas-ubsan", "slopld-ubsan",
+                                  "sloparc-ubsan", "cc-ubsan", "slopcc-pp-fuzz",
+                                  "slopcc-parse-fuzz", "slopcc-sema-fuzz", "slopas-fuzz",
+                                  "slopld-fuzz"]),
+    "sloptls": (["tests/sloptls"], ["sloptls-test-ubsan", "sloptls-trace-ubsan",
+                                    "sloptls-trace"]),
+    "spam": (["tests/spam", "tests/sloptls"], ["spam-https-test-ubsan", "sandbox-probe"]),
 }
 
 
@@ -89,21 +111,18 @@ def repository(directory, sources, rules=""):
         + rules)
 
 
-def build(name, sources, results, change=None):
-    """Build a component; the problems found. change(directory) edits the copy first."""
-    directory = WORK / name
-    repository(directory, sources)
-    if change:
-        change(directory)
+def build(directory, results):
+    """Build results in the repository made in directory; the commands, or None if a build
+    failed, and the problems found."""
     programs = [Path(r).name for r in results if r.startswith("bin/")]
     targets = [f"{directory}/build/.audit-{p}" for p in programs] or \
               [f"{directory}/build/{r}" for r in results]
     status, commands = make(directory, "-n", *targets)
     if status != 0:
-        return [commands]
+        return None, [commands]
     status, output = make(directory, "-j2", *targets)
     if status != 0:
-        return [output]
+        return None, [output]
     problems = [f"a command names {word}" for word in sorted(outside(directory, commands))]
     dependencies = list((directory / "build").rglob("*.d"))
     if not dependencies:
@@ -117,7 +136,48 @@ def build(name, sources, results, change=None):
     for result in results:
         if (directory / "build" / result).read_bytes() != (BUILD / result).read_bytes():
             problems.append(f"{result} differs from the ordinary build's")
+    return commands, problems
+
+
+def component(name, sources, results, tests=((), ()), change=None):
+    """Build a component's production programs and then its test programs; the problems
+    found. change(directory) edits the copy first."""
+    directory = WORK / name
+    repository(directory, sources)
+    if change:
+        change(directory)
+    commands, problems = build(directory, results)
+    if commands:
+        used = commands + "".join(path.read_text() for path in (directory / "build").rglob("*.d"))
+        for part in ("test", "source"):
+            if f"sdk/{part}/" in used:
+                problems.append(f"a production program uses the {part} part of the SDK")
+    if tests[1] and not problems:
+        for path in tests[0]:
+            shutil.copytree(ROOT / path, directory / path)
+        problems = build(directory, [f"bin/{program}" for program in tests[1]])[1]
     return problems
+
+
+def self_build(directory):
+    """slopcc compiled by itself with all of sloplibc (stage 2, D-152) in the directory in
+    which component() has built it; the problems found."""
+    shutil.copytree(directory / "sdk/source/sloplibc", directory / "sloplibc")
+    (directory / "scripts").mkdir()
+    for name in ("slopcc-build.py", "slopcc-record.sh", "slopcc-stage2.mk"):
+        shutil.copy(ROOT / "scripts" / name, directory / "scripts")
+    (directory / "Makefile").write_text("""include sdk/sdk.mk
+CFLAGS := $(subst $(INCLUDES),-Isloplibc/include -Isloplibc/arch/x86_64,$(CFLAGS))
+include sloplibc/vars.mk slopcc/vars.mk sloplibc/rules.mk slopcc/rules.mk
+SLOPCC2_SOURCE_DIRS := slopcc sloplibc scripts
+""")
+    tree = "slop-stage2-O0"
+    status, output = make(directory, "-j2", f"{directory}/build/{tree}/.built")
+    if status != 0:
+        return [output]
+    return [f"{tree}/bin/{tool} differs from the ordinary build's" for tool in SLOPCC_TOOLS
+            if (directory / "build" / tree / "bin" / tool).read_bytes()
+            != (BUILD / tree / "bin" / tool).read_bytes()]
 
 
 def check_archive():
@@ -158,6 +218,17 @@ def check_archive():
     return problems
 
 
+def without(name, tests):
+    """Take a file out of the SDK as if it had never been in it, and add the directory tests."""
+    def change(directory):
+        shutil.copytree(ROOT / tests, directory / tests)
+        (directory / "sdk" / name).unlink()
+        sums = directory / "sdk/SHA256SUMS"
+        lines = sums.read_text().splitlines(keepends=True)
+        sums.write_text("".join(line for line in lines if not line.endswith(f"  {name}\n")))
+    return change
+
+
 def append(name, text):
     def change(directory):
         with open(directory / name, "a", encoding="utf-8") as f:
@@ -187,6 +258,20 @@ HIDDEN = {
          "a command names"),
     "spam without sloptls":
         (["spam"], ["bin/spam"], None, "sloptls"),
+    "a production program that links a UBSan library":
+        (*FETCH, append("slopfetch/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n"),
+         "uses the test part"),
+    "a private header of sloplibc from the SDK's source part":
+        (*FETCH, append("slopfetch/vars.mk", "CFLAGS += -Isdk/source/sloplibc/arch/x86_64\n"),
+         "uses the source part"),
+    "a private header of sloplibc included by its path in the SDK's source part":
+        (*FETCH, append("slopfetch/main.c",
+                        '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n'),
+         "uses the source part"),
+    **{f"an SDK without {part}":
+        (["sloptls"], ["bin/sloptls-trace-ubsan"], without(part, "tests/sloptls"), f"{part}'")
+       for part in ("test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
+                    "test/rsa-test-entry.o")},
     "a changed file of the SDK":
         (*FETCH, append("sdk/include/stdio.h", "\n"), "does not match sdk/SHA256SUMS"),
     "a program that differs":
@@ -208,17 +293,24 @@ def main():
     WORK.mkdir(parents=True)
     report("the archive", check_archive())
     for name, (sources, results) in COMPONENTS.items():
-        problems = build(name, sources, results)
+        tests = TESTS.get(name, ((), ()))
+        problems = component(name, sources, results, tests)
+        if name == "slopcc" and not problems:
+            problems = self_build(WORK / name)
         report(name, problems)
         if not problems:
             print(f"sdk-test: {name}: {', '.join(results)} identical to the ordinary build's, "
                   f"from {' + '.join(sources)} and the SDK")
+            if tests[1]:
+                print(f"sdk-test: {name}: {', '.join(tests[1])} too, with {' + '.join(tests[0])}")
+            if name == "slopcc":
+                print("sdk-test: slopcc: stage 2 too, with the source of sloplibc in the SDK")
     for header in ("sloplibc/arch/x86_64/slop_syscall.h", "slopinit/logfwd.h",
                    "slopbox/proc.h"):
         if not (ROOT / header).is_file():
             report("hidden dependencies", [f"{header} does not exist"])
     for name, (sources, results, change, message) in HIDDEN.items():
-        problems = "\n".join(build("hidden", sources, results, change))
+        problems = "\n".join(component("hidden", sources, results, change=change))
         if message not in problems:
             report("not noticed", [f"{name}: {problems or 'the build passed'}"])
     if failed:
