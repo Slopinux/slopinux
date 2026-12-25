@@ -280,7 +280,7 @@ SLOPCC_PACKAGE_INITRAMFS := $(BUILD)/slopcc-package-initramfs.cpio
 # be the same. And slophello from the compiler in slopcc's package with that library, which is what a
 # recipe that uses both packages must give.
 SLOPLIBC_PACKAGE := $(BUILD)/sloplibc-package
-$(SLOPLIBC_PACKAGE)/slophello: $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(SLOPCC_PACKAGES)/SHA256SUMS \
+$(SLOPLIBC_PACKAGE)/slophello: $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPCC_PACKAGES)/SHA256SUMS \
         sloplibc/repository/settings.mk sloplibc/repository/recipe/package.toml.in \
         scripts/release.py $(shell find sloplibc/include -name '*.h') slophello/slophello.c
 	@rm -rf $(SLOPLIBC_PACKAGE)
