@@ -26,6 +26,7 @@ TIMEOUT. Everything is written below BUILD/test/locked-image*.
 import hashlib
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import signal
@@ -125,14 +126,15 @@ class Locks:
     def build(self, image, **options):
         return self.run("build", image, "--out", self.out, **options)
 
-    def set_command(self, command, place):
+    def set_command(self, command, place, **inputs):
         """locked_set.py for the three media, whose locks are in packages/."""
         root = self.program.parents[1]
         arguments = [sys.executable, "-B", root / "scripts/locked_set.py", command]
         if command == "build":
             arguments += ["--locks", root / "packages"]
         arguments += [place, *MEDIA, "--", self.repository.path, "--spam", BIN / "spam"]
-        for option, value in self.inputs.items():
+        changed = {f"--{name}": path for name, path in inputs.items()}
+        for option, value in (self.inputs | changed).items():
             arguments += [option, value]
         if command == "write":
             arguments += ["--name", "test", "--root-sha256", self.repository.fingerprint]
@@ -149,8 +151,8 @@ NAMES = {"write": sorted(f"{image}.lock" for image in MEDIA),
                           "slopinux.iso.disk.report"])}
 # Python reads this file at its start. FAULT is "NUMBER KIND": what the move with this number
 # does in locked_set.py. "error" fails, "errors" too and all after it, and a signal comes
-# when the file has just been moved.
-FAULT = """import errno, os, signal, sys
+# when the file has just been moved. "FILE" waits then until FILE, which it makes, is gone.
+FAULT = """import errno, os, signal, sys, time
 real, count = os.replace, 0
 number, _, kind = os.environ.get("FAULT", "0 ").partition(" ")
 def replace(*names, **options):
@@ -163,6 +165,10 @@ def replace(*names, **options):
     real(*names, **options)
     if kind.startswith("SIG") and count == int(number):
         os.kill(os.getpid(), signal.Signals[kind])
+    if kind.startswith("/") and count == int(number):
+        open(kind, "w").close()
+        while os.path.exists(kind):
+            time.sleep(0.02)
 os.replace = replace
 """
 
@@ -194,6 +200,44 @@ def unchanged(build, place, start, expected):
     check(expected in error, f"the error does not say {expected!r}:\n{error}")
     check(tree(place) == before, f"something in {place} changed:\n{error}")
     check(set(build.glob("locked-*")) == others, f"files were left in {build}:\n{error}")
+
+
+def two_at_once(locks, place, loader):
+    """While one run has replaced the first of three locks, another one that writes or reads
+    them must wait. `loader` is another loader, so that its digest tells the two sets apart."""
+    marker = scratch / "paused"
+    loaders = {"old": locks.inputs["--loader"], "new": loader}
+
+    def start(command, where, kind, value=""):
+        fault(value)
+        arguments = locks.set_command(command, where, loader=loaders[kind])
+        return subprocess.Popen([str(part) for part in arguments], text=True,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    # The second one writes, after a first one that finishes and one that is stopped; then it
+    # builds from the locks that the first one is writing.
+    images = place.parent / "build/images"
+    for command, where, stop, first, second in (("write", place, None, "old", "new"),
+                                                ("write", place, signal.SIGTERM, "old", "new"),
+                                                ("build", images, None, "old", "old")):
+        with start("write", place, first, f"1 {marker}") as one:
+            while not marker.exists() and one.poll() is None:
+                time.sleep(0.02)
+            check(one.poll() is None, "the first run did not wait in the middle")
+            with start(command, where, second) as two:
+                # It says that it waits, or it ends, which it must not.
+                line = two.stderr.readline()
+                if stop:
+                    one.send_signal(stop)
+                marker.unlink()
+                errors = one.communicate(timeout=180)[1], line + two.communicate(timeout=180)[1]
+        check("waiting for another run" in line, f"{command} did not wait: {errors}")
+        check((one.returncode, two.returncode) == (1 if stop else 0, 0),
+              f"exit {one.returncode} and {two.returncode}: {errors}")
+        for lock in NAMES["write"]:
+            check(f"loader BOOTX64.EFI - {digest(loaders[second])}\n"
+                  in (place / lock).read_text(), f"{lock} is not of the {second} set")
+    fault("")
 
 
 def host_sets(locks, checkout):
@@ -288,6 +332,18 @@ def host_sets(locks, checkout):
                                                  and after[path] != before[path]}
               == set(NAMES[command]), f"{command} did not replace exactly its files")
         check(not list(build.glob("locked-*")), f"{command} left files in {build}")
+    # A lock that is not there, and one that is not right: the message names the original.
+    lock = checkout / "packages/live.lock"
+    content = lock.read_text()
+    lock.unlink()
+    failed("build", build / "images", f"cannot read the lock {lock}: No such file")
+    lock.write_text(content.replace("live", "disk", 1))
+    failed("build", build / "images", f"for live failed; its lock is a copy of {lock}\n")
+    lock.write_text(content)
+    loader = scratch / "second-loader"
+    loader.write_bytes(b"a second loader")
+    two_at_once(locks, checkout / "packages", loader)
+    check(not list(build.glob("locked-*")), f"two runs left files in {build}")
     filesystem.write_text(original)
 
 
@@ -477,6 +533,13 @@ def host():
         else:
             locks.build("stage6")
             check(digest(locks.out / image.name) == normal, f"{new} changed the Stage 6 image")
+    # No lock without an image: the place names a program that the package does not have.
+    old, new = '"bin/slopnet"', '"libexec/slopnet"'
+    file.write_text(content.replace(old, new))
+    before = (scratch / "disk.lock").read_bytes()
+    error = locks.write("disk", fails=True)
+    check("no image was built" in error and "current/tree/libexec/slopnet" in error, error)
+    check((scratch / "disk.lock").read_bytes() == before, "a refused lock was written")
     # A program with two places: which one is used would depend on their order.
     one, two = '"bin/stage6-crash-writer"', '"libexec/stage6-crash-writer"'
     for both in (f"{one}, {two}", f"{two}, {one}"):
@@ -498,20 +561,34 @@ def host():
         file.write_text(content)
     # Also one that is made during the build.
     file = checkout / config
+    content = file.read_bytes()
     (tools / "mke2fs").write_text(f"#!/bin/sh\n[ \"$1\" = -V ] || echo >>'{file}'\n"
                                   f"exec '{shutil.which('mke2fs')}' \"$@\"\n")
     (tools / "mke2fs").chmod(0o755)
     refused("stage6", f"file {config}: locked - ")
     (tools / "mke2fs").unlink()
+    file.write_bytes(content)
     host_sets(locks, checkout)
 
-    # The newest packages are valid and give a lock, but another one than packages/base.toml says
-    # has passwd. The media get as far with the stand-ins.
-    locks.repository.publish(*move_passwd(scratch / "moved", BIN, base_packages.write))
+    # The newest packages are valid, but another one than packages/base.toml says has passwd. That
+    # gives no lock, and no image from a lock that names them. The media get as far with the
+    # stand-ins.
+    archives = locks.repository.publish(*move_passwd(scratch / "moved", BIN,
+                                                     base_packages.write))
+    message = ("libexec/passwd is from the package sloplog, but packages/base.toml has it "
+               "in slopuser")
     for name in ("stage6", "disk", "installer", "live"):
-        locks.write(name)
-        refused(name, "libexec/passwd is from the package sloplog, but packages/base.toml has it "
-                      "in slopuser")
+        file = scratch / f"{name}.lock"
+        content = moved = file.read_text()
+        error = locks.write(name, fails=True)
+        check(message in error, error)
+        check(file.read_text() == content, f"a refused {file.name} was written")
+        for package, archive in zip(("slopuser", "sloplog"), archives, strict=True):
+            moved = re.sub(f"^package {package} .*", f"package {package} 2.0.0 {digest(archive)}",
+                           moved, flags=re.M)
+        file.write_text(moved)
+        refused(name, message)
+        file.write_text(content)
 
     # A package that brings one the image does not have.
     changed = scratch / "changed/slopnet"
