@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -31,22 +32,6 @@ static int usage(const char *why, const char *what)
         as_say(stderr, "%s", why);
     (void)fputs(USAGE, stderr);
     return 2;
-}
-
-static int write_all(int fd, const unsigned char *data, size_t len)
-{
-    while (len != 0) {
-        ssize_t n = write(fd, data, len);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        data += n;
-        len -= (size_t)n;
-    }
-    return 0;
 }
 
 /* Reads a regular file of at most AS_MAX_INPUT bytes into the arena. */
@@ -162,7 +147,7 @@ static int write_output(const char *path, const unsigned char *data, size_t len)
                       strerror(errno));
         return -1;
     }
-    if (write_all(fd, data, len) < 0)
+    if (slop_write_all(fd, data, len) < 0)
         what = strerror(errno);
     if (close(fd) != 0 && what == NULL)
         what = strerror(errno);
