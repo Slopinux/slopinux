@@ -22,7 +22,7 @@
 #include "attempts.h"
 #include "auth.h"
 #include "getty-terminal.h"
-#include "login-policy.h"
+#include "login-request.h"
 #include <poll.h>
 
 static int failures;

@@ -11,8 +11,8 @@
 #include <termios.h>
 #include <unistd.h>
 
-#include "auth.h"
 #include "getty-terminal.h"
+#include "slopauth.h"
 
 static void usage(void)
 {

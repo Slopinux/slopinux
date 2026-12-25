@@ -20,7 +20,8 @@ $(ACCOUNT_TOOL_AUDITS): scripts/check-no-test-hooks.sh
 $(OBJ)/slopuser/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include -c -o $@ $<
+	    $(CC) $(CFLAGS) -Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include \
+	    -c -o $@ $<
 
 $(SLOPUSER): $(SLOPUSER_OBJS) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -38,13 +39,14 @@ $(SLOPUSER_AUDIT): $(SLOPUSER)
 $(OBJ)/slopuser-test/slopauth/%.o: slopauth/src/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-test-slopauth-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPUSER_TEST=1 -Islopcrypto/include -Isloplog/include \
+	    $(CC) $(CFLAGS) -DSLOPUSER_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include \
 	    -c -o $@ $<
 
 $(OBJ)/slopuser-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPUSER_TEST=1 -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include \
+	    $(CC) $(CFLAGS) -DSLOPUSER_TEST=1 -Islopuser -Islopauth/include -Islopcrypto/include \
+	    -Isloplog/include \
 	    -c -o $@ $<
 
 $(SLOPUSER_TEST): $(SLOPUSER_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
@@ -80,7 +82,8 @@ $(LOGIN): $(LOGIN_OBJS) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SL
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(LOGIN_OBJS) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
-$(LOGIN_VERIFY): $(LOGIN_VERIFY_OBJS) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(LOGIN_VERIFY): $(LOGIN_VERIFY_OBJS) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) \
+                 $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-login-verify.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
@@ -94,14 +97,14 @@ $(PASSWD): $(PASSWD_OBJS) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(
 $(OBJ)/passwd-test/slopauth/%.o: slopauth/src/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-passwd-test-slopauth-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopcrypto/include -Isloplog/include \
+	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include \
 	    -c -o $@ $<
 
 $(OBJ)/passwd-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-passwd-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include \
-	    -Isloplibc/src -c -o $@ $<
+	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include -Islopauth/src \
+	    -Islopcrypto/include -Isloplog/include -Isloplibc/src -c -o $@ $<
 
 $(PASSWD_TEST): $(PASSWD_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -112,7 +115,7 @@ $(PASSWD_TEST): $(PASSWD_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLI
 $(OBJ)/tests/slopuser/%.o: tests/slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopuser-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopuser -Islopauth/src -c -o $@ $<
+	    $(CC) $(CFLAGS) -Islopuser -Islopauth/include -Islopauth/src -c -o $@ $<
 
 $(OBJ)/tests/login/%.o: tests/login/%.c
 	@mkdir -p $(dir $@)
@@ -124,7 +127,8 @@ $(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPAUTH
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopuser-auth-test.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPUSER_AUTH_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	    $(SLOPUSER_AUTH_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPAUTH_LIB) $(SLOPCRYPTO_LIB) \
+	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
 $(LOGIN_SURVIVOR): $(LOGIN_SURVIVOR_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
@@ -172,30 +176,34 @@ passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT
 $(OBJ)/ubsan/slopuser/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopuser -Islopauth/include -Islopcrypto/include \
+	    -Isloplog/include -c -o $@ $<
 
 $(OBJ)/ubsan/slopuser-test/slopauth/%.o: slopauth/src/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-test-slopauth-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPUSER_TEST=1 -Islopcrypto/include -Isloplog/include \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPUSER_TEST=1 -Islopauth/include -Islopcrypto/include \
+	    -Isloplog/include \
 	    -c -o $@ $<
 
 $(OBJ)/ubsan/slopuser-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPUSER_TEST=1 -Islopuser -Islopauth/src \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPUSER_TEST=1 -Islopuser -Islopauth/include \
 	    -Islopcrypto/include -Isloplog/include -c -o $@ $<
 
 $(OBJ)/ubsan/passwd-test/slopauth/%.o: slopauth/src/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-passwd-test-slopauth-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopcrypto/include -Isloplog/include \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopauth/include -Islopcrypto/include \
+	    -Isloplog/include \
 	    -c -o $@ $<
 
 $(OBJ)/ubsan/passwd-test/%.o: slopuser/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-passwd-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/src \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include \
+	    -Islopauth/src \
 	    -Islopcrypto/include -Isloplog/include -Isloplibc/src -c -o $@ $<
 
 $(SLOPUSER_UBSAN): $(SLOPUSER_UBSAN_OBJS) $(SLOPAUTH_UBSAN_LIB) $(SLOPCRYPTO_UBSAN_LIB) \

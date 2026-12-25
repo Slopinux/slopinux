@@ -15,9 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "attempts.h"
-#include "auth.h"
-#include "db.h"
+#include "slopauth.h"
 #include "slopcrypto.h"
 
 static const char *program = "slopuser";

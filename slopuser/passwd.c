@@ -30,11 +30,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "attempts.h"
-#include "auth.h"
-#include "db.h"
+#include "slopauth.h"
 #include "slopcrypto.h"
 #ifdef SLOPPASSWD_TEST
+#include "auth.h"
 #include "userdb.h"
 #endif
 

@@ -8,7 +8,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "login-policy.h"
+#include "auth.h"
 #include "slopcrypto.h"
 
 #define PASSWD_FILE "/etc/passwd"

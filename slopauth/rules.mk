@@ -9,12 +9,12 @@ slopauth: $(SLOPAUTH_LIB) $(SLOPAUTH_UBSAN_LIB)
 $(OBJ)/slopauth/%.o: slopauth/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopauth-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopcrypto/include -Isloplog/include -c -o $@ $<
+	    $(CC) $(CFLAGS) -Islopauth/include -Islopcrypto/include -Isloplog/include -c -o $@ $<
 
 $(OBJ)/ubsan/slopauth/%.o: slopauth/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopauth-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopcrypto/include -Isloplog/include -c -o $@ $<
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopauth/include -Islopcrypto/include -Isloplog/include -c -o $@ $<
 
 # D-083: an archive with a test-only hook is removed again, so no program can link it.
 $(SLOPAUTH_LIB): $(SLOPAUTH_OBJS) scripts/check-no-test-hooks.sh

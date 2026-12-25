@@ -81,25 +81,25 @@ $(O)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
 	$(call COMPILE,-S,-DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include -Isloplibc/arch/x86_64)
 
 $(O)/slopauth/%.o: slopauth/%.c
-	$(call COMPILE,-S,-Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/slopuser/%.o: slopuser/%.c
-	$(call COMPILE,-S,-Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/slopuser-test/slopauth/%.o: slopauth/src/%.c
-	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/slopuser-test/%.o: slopuser/%.c
-	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-DSLOPUSER_TEST=1 -Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/passwd-test/slopauth/%.o: slopauth/src/%.c
-	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(O)/passwd-test/%.o: slopuser/%.c
-	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include -Isloplibc/src)
+	$(call COMPILE,-S,-DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include -Islopauth/src -Islopcrypto/include -Isloplog/include -Isloplibc/src)
 
 $(O)/tests/slopuser/%.o: tests/slopuser/%.c
-	$(call COMPILE,-S,-Islopuser -Islopauth/src)
+	$(call COMPILE,-S,-Islopuser -Islopauth/include -Islopauth/src)
 
 $(O)/tests/login/%.o: tests/login/%.c
 	$(call COMPILE,-S,)
@@ -250,22 +250,22 @@ $(UB)/slopbox/%.o: slopbox/%.c
 	$(call COMPILE,$(UBS),-Islopbox)
 
 $(UB)/slopauth/%.o: slopauth/%.c
-	$(call COMPILE,$(UBS),-Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/slopuser/%.o: slopuser/%.c
-	$(call COMPILE,$(UBS),-Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/slopuser-test/slopauth/%.o: slopauth/src/%.c
-	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/slopuser-test/%.o: slopuser/%.c
-	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-DSLOPUSER_TEST=1 -Islopuser -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/passwd-test/slopauth/%.o: slopauth/src/%.c
-	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopcrypto/include -Isloplog/include)
+	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopauth/include -Islopcrypto/include -Isloplog/include)
 
 $(UB)/passwd-test/%.o: slopuser/%.c
-	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/src -Islopcrypto/include -Isloplog/include -Isloplibc/src)
+	$(call COMPILE,$(UBS),-DSLOPPASSWD_TEST=1 -Islopuser -Islopauth/include -Islopauth/src -Islopcrypto/include -Isloplog/include -Isloplibc/src)
 
 $(SLOPB)/lib/libsloplibc-ubsan.a: $(SLOPB_LIBC_UBSAN_OBJS)
 	@mkdir -p $(@D)
