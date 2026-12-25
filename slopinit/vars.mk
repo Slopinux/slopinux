@@ -8,7 +8,7 @@ SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
 SLOPCTL        := $(BIN)/slopctl
-SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o $(OBJ)/slopinit/util.o
+SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o
 SLOPCTL_AUDIT  := $(BUILD)/.audit-slopctl
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
@@ -23,7 +23,7 @@ LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 SLOPINIT_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPINIT_OBJS))
 SLOPINIT_UBSAN := $(BIN)/slopinit-ubsan
 SLOPINIT_UBSAN_AUDIT := $(BUILD)/.audit-slopinit-ubsan
-SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o $(OBJ)/ubsan/slopinit/util.o
+SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o
 SLOPCTL_UBSAN := $(BIN)/slopctl-ubsan
 SLOPCTL_UBSAN_AUDIT := $(BUILD)/.audit-slopctl-ubsan
 

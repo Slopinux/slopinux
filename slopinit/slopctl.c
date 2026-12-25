@@ -3,6 +3,7 @@
  */
 
 #include <errno.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +12,6 @@
 #include <unistd.h>
 
 #include "control.h"
-#include "util.h"
 
 static void usage(void)
 {

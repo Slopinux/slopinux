@@ -5,6 +5,7 @@
  */
 
 #include <errno.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,6 @@
 #include "logfwd.h"
 #include "service.h"
 #include "supervise.h"
-#include "util.h"
 
 unsigned logfwd_test_connects(void);
 void logfwd_test_set_send_limit(size_t limit);

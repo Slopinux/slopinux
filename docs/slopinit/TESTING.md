@@ -4,7 +4,7 @@ Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md). Statemen
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
 
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (208 checks on 2026-12-17) parses `type = notify` and
+  `slopinit-test-run` (203 checks on 2026-12-25) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, parses the display workstream's `tty` key
   (`tty1`/`tty63`/`ttyS0` valid; `tty0`, `tty64`, `ttyS4`, `ttyS00`, empty, duplicate
@@ -30,11 +30,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   64 required units (the table limit) starts deepest first. A unit the depth limit
   fails takes its running dependents down, even when they sit after a loop in the
   table, and a failure cascade crosses a `requires` loop and still fails a diamond of
-  dependents once each (D-079). Since #60 it checks
-  `slop_write_all`, which slopctl and sloplog use to send requests: a reader child
-  stops and continues the writer mid-`write()` (a real short write, shown first with a
-  single `write()`), and the helper still delivers 1 MiB intact; a reader that exits
-  part way yields `EPIPE`, not a stale `errno`.
+  dependents once each (D-079). `slop_write_all`, which slopctl and sloplog use to send
+  requests (#60), is in sloplibc and tested there
+  ([its tests](../sloplibc/TESTING.md), D-266).
   `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
   `run-test-slopinit` and its four variants additionally check: a notify unit that sends
   `READY=1` reaches running; a notify unit that never sends is killed after
