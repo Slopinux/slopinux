@@ -456,9 +456,12 @@ one and mark the old one `Superseded by D-NNN`.
      `slopinux.iso.disk.report`, which every build of the installer writes beside the ISO.
      The report of `slopinux.img` is not enough: `disk.lock` and `installer.lock` can both be
      valid and select different versions, and then it describes another disk than the one
-     that people install. An image and its reports are made in a private directory and replace the
+     that people install. An image, its reports and the
+     tree it is made from are in a private directory, and the image and its reports replace the
      old ones as one set (D-250 item 7). A link or directory in the place of one is refused, and
-     nothing is written through it.
+     nothing is written through it. Of two builds at the same time, one replaces its files after
+     the other. The installer reads `slopinux.img` once, together with its report, while no other
+     build can replace them, so both reports are about the disk that is in it.
   4. A package has no linker map, and three of the seven checks of the ELF audit need it. The
      report's `4/7` says that the other four passed on exactly the bytes in the image: static
      x86-64 program, no dynamic sections, no undefined symbols, no host paths. If one fails,
