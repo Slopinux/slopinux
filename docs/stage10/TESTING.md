@@ -13,12 +13,21 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   automatic start and USB keyboard selection of verbose mode against
   `/proc/cmdline`. `run-test-stage10` checks SlopBoot output on every
   installer and installed-disk boot.
-- `make run-tests-media` runs `run-test-stage10` and `run-test-live`, which can run side
-  by side. It is a CI job of its own and not part of `run-tests`, which must not need the
-  media tools (D-244). Both suites write the serial output of every boot to
+- `make run-tests-media` runs `run-test-stage10`, `run-test-live` and
+  `run-test-locked-media`, which can run side by side. It is a CI job of its own and not part of `run-tests`, which must not need the
+  media tools (D-244). The first two write the serial output of every boot to
   `build/logs/stage10-*.log` and `build/logs/live-*.log`, and `run-test-live` its
   screenshots to `build/logs/live-*.ppm`; CI keeps them.
-- Both suites first check that the files in their ISO belong to user and group 0, so that
+- `make run-test-locked-media` publishes the base packages with keys made for the run and
+  uses the owners' targets `make image-locks` and `make locked-images` (D-250). The disk, the
+  installer and Live must be byte for byte those of `make iso live-iso`, which the other two
+  suites boot. When one of the three is refused, or the last of the three replacements fails,
+  the images and locks of before must all stay, and a place outside the allowed ones must be refused
+  before anything there is changed. It boots the disk built from its lock to the first question of the setup. What
+  must stop such a build is tested by `make locked-image-test` in `check`. `TIMEOUT` is 180 s
+  as in `run-test-stage10`; the boot takes 3 s with KVM and the whole suite 40 s. The console
+  is in `build/logs/locked-disk.log`.
+- The first two suites first check that the files in their ISO belong to user and group 0, so that
   the ISO does not depend on who builds it (#491).
 - `make run-test-live` boots the Live ISO six times through OVMF. Optical
   boots cover the timeout and `G`; a 1 GiB USB stick with xHCI keyboard
@@ -43,7 +52,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   `scripts/release.py`. For the Stage 6 image, the disk and Live, with programs
   from a `bin` directory and from an installed profile, the list of files that
   `prepare_tree` returns must match the tree in path, content and mode, and a
-  missing program must leave the old tree alone (D-247). It also checks that the
+  missing program must leave the old tree alone (D-247). A copy of `config/slop` with
+  other modes must give the same modes in all three trees. It also checks that the
   Stage 6 image has every unit of `config/slop/services-stage6` and refuses
   output outside `build/`.
   It also replays Live mount tables and tests detection of a USB tail write. With a fake

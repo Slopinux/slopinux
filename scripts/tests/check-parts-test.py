@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REST, OPT, MEDIA = "check-rest", "check-slopcc-opt", "run-tests-media"
 JOBS = ((REST, "slop"), (REST, "root"), (OPT, "slop"), (OPT, "root"), (MEDIA, "slop"))
-MEDIA_SUITES = {"run-test-stage10", "run-test-live"}
+MEDIA_SUITES = {"run-test-stage10", "run-test-live", "run-test-locked-media"}
 # How the step that runs a target makes KVM a must for the QEMU suites: the accelerator, for
 # which targets it applies, and how it reaches make.
 ACCEL = (
@@ -97,8 +97,9 @@ def self_test(rules, workflow):
         "a suite started by the other half": {rest[0]: rules.get(rest[0], []) + opt[:1]},
         "a missing .WAIT": {REST: [p for p in rest if p != ".WAIT"]},
         "a new suite in check only": {"check": ["new-test"] + rules["check"]},
-        "no Live boot": {MEDIA: ["run-test-stage10"]},
-        "no installer boot": {MEDIA: ["run-test-live"]},
+        "no Live boot": {MEDIA: ["run-test-stage10", "run-test-locked-media"]},
+        "no installer boot": {MEDIA: ["run-test-live", "run-test-locked-media"]},
+        "no media from locks": {MEDIA: ["run-test-stage10", "run-test-live"]},
     }
     missed = [name for name, change in broken.items() if not check({**rules, **change}, workflow)]
     for target, user in JOBS:

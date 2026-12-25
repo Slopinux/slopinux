@@ -8,3 +8,11 @@ OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
 STAGE10_BUILD = $(PYTHON) scripts/stage10.py "$(BUILD)" "$(KERNEL)" "$(EFI_BOOT)"
 STAGE10_BASE := slopboot slopinit slopctl sloplogd sloplog slopbox slopsh getty login \
                 passwd slopuser slopnet slopfetch $(BUILD)/.audit-spam
+
+# Images from locked packages (D-250).
+LOCKS         ?= packages
+LOCKED_OUT    ?= $(BUILD)/locked
+LOCKED_IMAGES := disk installer live
+locked_set = $(PYTHON) scripts/locked_set.py $(1) $(LOCKED_IMAGES) -- \
+    "$(or $(SPAM_REPO),$(error set SPAM_REPO))" --spam $(BIN)/spam --kernel "$(KERNEL)" \
+    --loader "$(EFI_BOOT)" --modules $(GPU_KMODS) $(if $(SPAM_CA),--ca "$(SPAM_CA)")

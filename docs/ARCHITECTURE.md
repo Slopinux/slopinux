@@ -831,6 +831,7 @@ Targets, created as the stages need them:
 | `make stage6-root-image-ubsan` | Build the same image with the UBSan trap builds, for `run-test-stage6-system-ubsan` | 6 |
 | `make stage6-packages-test` | Build that image from installed packages and require the same bytes (D-237) | 6 |
 | `make packages` | Write the packages of `packages/base.toml` to `build/packages/`, ready to be signed (D-245) | — |
+| `make locked-image-test` | Build that image from a lock file and require the same bytes; refuse every input that differs from the lock, for all images (D-250, run by `make check`) | — |
 | `make base-commands-test` | Compare the packages and the list of base commands, which no other package may have in `bin/`, with the images (D-243, D-245, run by `make check`) | — |
 | `make sdk` / `make sdk-archive` | Write the SDK to `build/sdk/` / and pack it as `build/slopinux-sdk-N.tar.gz` (D-238, D-240) | — |
 | `make sdk-test` | Build components and their test programs from the unpacked archive and require the same bytes (run by `make check`) | — |
@@ -845,7 +846,9 @@ Targets, created as the stages need them:
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make live-iso` | Bootable ISO that runs in RAM | 10 |
-| `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244) | 10 |
+| `make image-locks` / `make locked-images` | For a release: write `packages/IMAGE.lock` for the disk, the installer and Live from a SPAM repository / build them from these locks into `build/locked/`. Either all three are replaced or none (D-250) | 10 |
+| `make run-test-locked-media` | The same two targets with a repository and keys of the test: the same bytes as `make iso live-iso`, and one boot of the disk (D-250) | 10 |
+| `make run-tests-media` | Boot the disk, the installer (`run-test-stage10`) and Live (`run-test-live`) through UEFI and SlopBoot (D-244), and `run-test-locked-media` | 10 |
 | `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
@@ -888,6 +891,10 @@ network drivers are requested (D-100).
   image has that another has not (`/init`, programs, units, accounts, extra files, modes) is
   in `STAGE6`, `DISK` and `LIVE` at the top of that part of the file; the slopbox links,
   directories and common modes are there once. A new program or unit has to be added there.
+- `scripts/locked_image.py` builds the same images for a release, from the packages, kernel,
+  loader and tools that a lock file names, and stops at any difference (D-250).
+  `scripts/locked_set.py` runs it for all media and replaces the old files as one set. All other
+  targets build images for development, from the programs of this tree.
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
 - Every compile/link step goes through `scripts/build-step.sh`, which captures the step's

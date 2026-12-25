@@ -40,7 +40,7 @@ class Layout(unittest.TestCase):
                 path.write_bytes((stage10.ROOT / "config/slop" / name).read_bytes())
                 path.chmod(0o600)
             with patch.object(stage10, "ROOT", work):
-                tree = stage10.system_tree(work, work / "bin", live=True)
+                tree = stage10.system_tree(work, work, live=True)
             self.assertEqual((tree / "init").read_text(), "slopinit")
             enabled = tree / "etc/slop/services/enabled"
             self.assertEqual({p.name for p in enabled.iterdir()},
@@ -82,7 +82,7 @@ class Layout(unittest.TestCase):
                         path.touch()
                     os.umask(builder)
                     with patch.object(stage10, "ROOT", work), patch.object(stage10, "run"):
-                        stage10.rootfs(work, binaries)
+                        stage10.rootfs(work, work)
                 finally:
                     os.umask(previous)
                 tree = work / "root"
@@ -98,6 +98,28 @@ class Layout(unittest.TestCase):
                             "tmp": 0o1777, "etc/shadow": 0o600, "bin/passwd": 0o4755}.get(name, default)
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, name)
 
+    def test_checkout_modes(self):
+        """A checkout made with another umask gives the same trees (D-247)."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            work = Path(tmp)
+            for image in (stage10.STAGE6, stage10.DISK, stage10.LIVE):
+                for name in (image.init, *image.programs.split()):
+                    (work / name).touch()
+            (work / "load-order").touch()
+            shutil.copytree(stage10.ROOT / "config/slop", work / "config/slop")
+            for path in (work / "config").rglob("*"):
+                path.chmod(0o700 if path.is_dir() else 0o600)
+            for image in (stage10.STAGE6, stage10.DISK, stage10.LIVE):
+                modes = []
+                for root in (stage10.ROOT, work):
+                    with patch.object(stage10, "ROOT", root):
+                        stage10.prepare_tree(image, work / "root", work, modules=work)
+                    modes.append({path.relative_to(work / "root").as_posix():
+                                  oct(path.lstat().st_mode)
+                                  for path in (work / "root").rglob("*")})
+                self.assertEqual(*modes)
+                self.assertEqual(modes[0]["etc/slop/services/available"], oct(0o40755))
+
     def test_placed_files(self):
         """The returned list is what the tree holds, for every image and both places to take
         programs from (D-247)."""
@@ -110,7 +132,8 @@ class Layout(unittest.TestCase):
                 sources = {name: work / "programs" / name for name in programs}
                 if installed:
                     sources = {name: work / "programs/bin" / name for name in programs}
-                    sources["passwd"] = work / "programs/libexec/passwd"
+                    for name in programs & {"passwd", "stage10-firstboot"}:
+                        sources[name] = work / "programs/libexec" / name
                 for name, source in sources.items():
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text(name)

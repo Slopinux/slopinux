@@ -268,8 +268,99 @@ one and mark the old one `Superseded by D-NNN`.
 | D-247 | One function prepares the root tree of every image (amends D-237) | project (this file) |
 | D-248 | The SDK also has what components' tests link and sloplibc's source | project (this file) |
 | D-249 | One way to write and test every component's repository (amends D-246) | project (this file) |
+| D-250 | A released image is built from the inputs its lock file names | project (this file) |
 
 ---
+
+## D-250 — A released image is built from the inputs its lock file names
+
+- **Date:** 2026-12-23 · **Status:** the owner approved the step
+  ([DECENTRALIZATION.md](DECENTRALIZATION.md), phase 2 item 3); the details are proposed for
+  review.
+- **Problem:** an image must say exactly what it is made of, and a build must not take
+  whatever is newest or happens to be in `build/bin`.
+- **Choice:**
+  1. The profile of an image is what D-247 made: `STAGE6`, `DISK` and `LIVE` in
+     `scripts/stage10.py`. Its packages follow from its programs and `packages/base.toml`, so
+     there is no second list. `scripts/locked_image.py` adds only the tools of each image.
+  2. A lock is a text file, `packages/IMAGE.lock`, with one sorted line for each input:
+     `KIND NAME VERSION SHA256`. It names the packages, the SPAM repository with the SHA-256
+     of its root metadata, the kernel, each kernel module and their load order, the loader,
+     each file of `config/slop` that is in the image, the scripts that write it, which decide
+     modes, links and accounts, and the versions of the tools that write
+     it: `mke2fs` and its configuration file, `mkfs.fat`, `mcopy`, `xorriso`, Python and zlib. A
+     loader, a module and a file have no version of their own; their SHA-256 is enough. The line
+     `places` has a digest of where `packages/base.toml` says each program of the image is in which
+     package: another place could be another file of the same archives. A program with two places is
+     refused, and so is a place that is not a plain path inside a package, such as an absolute one:
+     the file there could change without the lock. The rest of that file, such as the version for
+     the next release, changes no lock.
+  3. `locked_image.py build` copies the kernel, loader, modules, `mke2fs.conf`, the files of
+     `config/slop` and the scripts, installs the locked versions into an empty SPAM state,
+     compares everything with the lock and only then builds, with the same functions as every
+     other image. Whatever is missing, different or additional is listed and stops the build. The
+     previous image stays. The copies are compared and used, so a file that changes during the
+     build cannot get into the image. Each program must be from the package that
+     `packages/base.toml` names. The tools cannot be copied, so their versions are compared again
+     after the build.
+  4. It works in a directory of its own that has no `bin`, so it cannot fall back to
+     `build/bin`.
+  5. A newer version in the repository does not stop the build and changes nothing: the
+     locked version is still taken. Otherwise every release of a package would make the
+     existing locks useless.
+  6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
+     lock that is not exactly as this command writes it is refused. Before it writes one, it
+     builds the image from these inputs once and throws it away. So there is no lock for an image
+     that cannot be built, for example because a package does not have a program at the place
+     that `packages/base.toml` names. `make image-locks` takes as long as `make locked-images`.
+  7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
+     installer and Live together. Each replaces all three files or none. The installer builds
+     its disk again from its own lock. Both run `scripts/locked_set.py`:
+     - It checks the place before it makes or removes anything. Images go below `build/`, locks
+       into this repository. Only a regular file is replaced, not a directory or a link.
+     - It works in a new directory below `build/` and removes only that one. All files that
+       `locked_image.py` leaves there are one set.
+     - The old files get a second link there before the first one is replaced. If a
+       replacement fails, or Ctrl-C, SIGTERM or SIGHUP comes in between, all old files are put
+       back and files that were not there before are removed. If that fails too, the directory
+       with the old files stays and the message names it.
+     - Runs in the same checkout replace their sets one after the other. A build copies all
+       locks before it uses the first, and not while another run replaces them. For both, a run
+       locks the directory of the checkout with `flock`. That lock ends with the program.
+     - The locks are written one after the other. Before they replace the old ones, what several
+       of them name must be the same in all, and the tools and the files of this repository must
+       still be as the locks say. Otherwise the old locks stay and the command has to run again.
+     - It writes no byte of an image, so it is not in the locks.
+  8. Images for development and CI are built from this tree as before. Every program is
+     static, so a change in sloplibc changes all packages, and no lock could follow that.
+- **Alternatives:** TOML would need a writer, which Python does not have. SPAM's own
+  `lock.json` (D-135) has the packages only, and all in one line. Stopping when a newer
+  version exists would find forgotten updates, but `make image-locks` and `git diff` show
+  them too.
+- **Limits:**
+  - There is no lock in the repository yet, because no base package is published. The tests
+    use a repository and keys of their own.
+  - The Stage 6 image contains test programs and public passwords and is never released. Its
+    lock is made in a test only, and names no kernel because the image contains none.
+  - Tools are compared by version, not by content, and only those that write the image. Other
+    settings of the host, for example `/etc/mtools.conf`, are not compared. So the lock and the
+    images belong on the same system, best with the package snapshot of CI.
+  - The configuration and the scripts come from the checkout, not from a package. After a change
+    in one of them the images need new locks, even if no byte of an image changes. So locks are
+    written and used on the same commit, or on one that changed none of these files.
+  - The `spam` that installs the packages is the one built from this tree.
+  - Python loads the scripts when the program starts, a moment before they are copied and
+    compared. A script that changes in that moment is not noticed.
+  - The kernel is the one of Arch Linux. A kernel of our own is a decision for the owner.
+  - A base package that needs another package outside the image is refused.
+  - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,
+    which are three renames in a row. The old files are then in `build/locked-set-*/old`; after
+    a power failure nothing is certain, because nothing is synced to the disk. Running the
+    command again gives a whole set.
+  - Only these two commands wait for each other. Whoever copies the locks or images with another
+    program has to do it when neither runs.
+  - The files are renamed, so `build/` and the place of the locks must be on one filesystem.
+    Otherwise the command fails and changes nothing.
 
 ## D-249 — One way to write and test every component's repository (amends D-246)
 
@@ -373,11 +464,13 @@ one and mark the old one `Superseded by D-NNN`.
      accounts, extra files and modes. Slopbox links, directories and common modes are
      listed once. A tree without `passwd`, `group` or `shadow` stops the build.
   3. It returns the regular files it placed, with path, source and mode, for the later
-     report. Links, directories and FIFOs are not in that list.
+     report. Links, directories and FIFOs are not in that list. No mode comes from the
+     checkout, so its umask does not change an image.
   4. One small function, `program`, says where a program is: in a `bin` directory or in an
-     installed SPAM profile. So far only the Stage 6 tree can be made from a profile, with
-     the option `--installed`: the disk also needs `stage10-firstboot`, which its package
-     has in `libexec/`, and the function looks only for `passwd` there. A later step changes that.
+     installed SPAM profile. At first only the Stage 6 tree could be made from a profile, with
+     the option `--installed`: the disk also needs `stage10-firstboot`, which its package has
+     in `libexec/`, where the function looked only for `passwd`. Since D-250 it takes the places
+     from `packages/base.toml` and works for all three trees.
   5. `make-stage6-root-image.sh` is gone; `stage10.py stage6` replaces it. As a wrapper it
      would only have passed its arguments on. The refused paths, the check for missing
      programs and `spam check` before the image is touched are the same.
@@ -393,8 +486,6 @@ one and mark the old one `Superseded by D-NNN`.
   save the second list, but `base-commands-test` compares the two to find a mistake in
   either.
 - **Limits:**
-  - The Stage 6 image still takes the modes of its two unit directories from the checkout,
-    so a checkout with another umask gives another image. The media set 0755.
   - The test images made by `make-slopinit-initramfs.sh` and `make-sdk-image.py` keep their
     own lists.
 

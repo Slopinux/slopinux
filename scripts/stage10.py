@@ -12,8 +12,10 @@ import tempfile
 import stat
 from typing import NamedTuple
 
+import base_packages
 import mkcpio
 
+# config/slop and make-disk-image.sh are read from here. locked_image.py puts its copies here.
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
 FAT_EPOCH = 315532800  # 1980-01-01 UTC
@@ -43,7 +45,6 @@ class Image(NamedTuple):
     fifos: tuple = ()
     modes: dict = {}   # path: mode, where it is not that of MODES or the default
     kernel_modules: bool = False
-    unit_directory_modes: bool = False  # those of the checkout instead of 0755
 
 
 class Placed(NamedTuple):
@@ -75,8 +76,7 @@ STAGE6 = Image(
            "services-stage6/available/userdemo.conf"),
     overlay="stage6-overlay",  # the accounts root and alice, with public passwords
     fifos=("home/alice/userdemo.fifo",),
-    modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600},
-    unit_directory_modes=True)
+    modes={"bin/passwd": 0o4755, "home/alice": 0o700, "home/alice/userdemo.fifo": 0o600})
 DISK = Image(
     init="stage10-firstboot",  # replaced by slopinit when the accounts are made
     programs="slopinit " + BASE_PROGRAMS + " slopnet slopfetch spam",
@@ -97,12 +97,26 @@ LIVE = Image(
     kernel_modules=True)
 
 
+# {program: its place in its package}, for example passwd: libexec/passwd (D-243).
+PLACES = {Path(place).name: place for package in base_packages.PACKAGES.values()
+          for place in package["programs"]}
+
+
 def program(name, binaries, installed):
-    """Where a program is: in a bin directory, or in the tree of an installed SPAM profile,
-    which has passwd in libexec/ so that it does not hide /bin/passwd (D-243)."""
-    if installed:
-        return binaries / ("libexec" if name == "passwd" else "bin") / name
-    return binaries / name
+    """Where a program is: in a bin directory, or in the tree of an installed SPAM profile."""
+    return binaries / (PLACES[name] if installed else name)
+
+
+def configuration(image):
+    """{path: its source} of an image's files that come from config/slop."""
+    conf = ROOT / "config/slop"
+    files = {"etc/slop/sloplog.conf": conf / "sloplog.conf"}
+    files |= {f"{UNITS}/available/{Path(unit).name}": conf / unit for unit in image.units}
+    if image.overlay:
+        overlay = conf / image.overlay
+        files |= {path.relative_to(overlay).as_posix(): path
+                  for path in sorted(overlay.rglob("*")) if path.is_file()}
+    return files | {path: conf / source for path, source in image.files.items()}
 
 
 def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
@@ -111,24 +125,16 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     A missing program or account file is a FileNotFoundError, before the old tree is
     touched. Links, directories and FIFOs are not in the result.
     """
-    conf = ROOT / "config/slop"
     files = {"init": program(image.init, binaries, installed)}
     for name in image.programs.split():
         files[f"bin/{name}"] = program(name, binaries, installed)
     for source in files.values():
         if not source.is_file():
             raise FileNotFoundError(errno.ENOENT, "missing binary", str(source))
-    files["etc/slop/sloplog.conf"] = conf / "sloplog.conf"
+    files |= configuration(image)
     links = {f"bin/{name}": "slopbox" for name in SLOPBOX_LINKS}
-    for unit in image.units:
-        name = Path(unit).name
-        files[f"{UNITS}/available/{name}"] = conf / unit
+    for name in (Path(unit).name for unit in image.units):
         links[f"{UNITS}/enabled/{name}"] = f"../available/{name}"
-    if image.overlay:
-        overlay = conf / image.overlay
-        files |= {path.relative_to(overlay).as_posix(): path
-                  for path in sorted(overlay.rglob("*")) if path.is_file()}
-    files |= {path: conf / source for path, source in image.files.items()}
     if image.kernel_modules:
         files["lib/modules/load-order"] = modules / "load-order"
         for name in (modules / "load-order").read_text().splitlines():
@@ -141,10 +147,6 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
             raise FileNotFoundError(errno.ENOENT, "missing account file", path)
 
     modes = MODES | image.modes
-    if image.unit_directory_modes:
-        for name in ("available", "enabled"):
-            source = conf / Path(image.units[0]).parents[1] / name
-            modes[f"{UNITS}/{name}"] = stat.S_IMODE(source.stat().st_mode)
     directories = {Path(path) for path in DIRECTORIES}
     for path in (*DIRECTORIES, *files, *image.fifos):
         directories.update(Path(path).parents)  # with "." for the tree itself
@@ -170,8 +172,8 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
 
 
 def ext4(tree, image, work, epoch="0"):
-    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M", "scripts/make-disk-image.sh",
-        "--tree", tree, image, work)
+    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M",
+        ROOT / "scripts/make-disk-image.sh", "--tree", tree, image, work)
 
 
 def stage6(args):
@@ -200,15 +202,20 @@ def stage6(args):
     shutil.rmtree(work)
 
 
-def system_tree(work, binaries, *, live=False):
+# The media. Each takes its inputs from `build` and writes its image there. The programs are
+# in build/bin, or in `profile`, the tree of an installed SPAM profile (D-250), and then
+# nowhere else.
+
+def system_tree(work, build, profile=None, *, live=False):
     tree = work / "root"
-    prepare_tree(LIVE if live else DISK, tree, binaries, modules=binaries.parent / "kmods-gpu")
+    prepare_tree(LIVE if live else DISK, tree, profile or build / "bin",
+                 installed=profile is not None, modules=build / "kmods-gpu")
     return tree
 
 
-def rootfs(work, binaries):
+def rootfs(work, build, profile=None):
     image = work / "root.ext4"
-    ext4(system_tree(work, binaries), image, work / "ext4-work")
+    ext4(system_tree(work, build, profile), image, work / "ext4-work")
     return image
 
 
@@ -245,9 +252,9 @@ def mbr():
     return sector
 
 
-def disk(work, build, kernel, loader):
+def disk(work, build, kernel, loader, profile=None):
     fat = esp(work, kernel, loader)
-    root = rootfs(work, build / "bin")
+    root = rootfs(work, build, profile)
     image = work / "slopinux.img"
     with image.open("xb") as out:
         out.write(mbr())
@@ -265,11 +272,12 @@ def write_iso(image, tree, label, *boot):
         "-uid", "0", "-gid", "0", "-o", image, tree)
 
 
-def iso(work, build, kernel, loader):
+def iso(work, build, kernel, loader, profile=None):
     tree = work / "installer"
     (tree / "dev").mkdir(parents=True)
     (tree / "dev").chmod(0o755)
-    copy_file(build / "bin/stage10-install", tree / "init", 0o755)
+    installer = program("stage10-install", profile or build / "bin", profile is not None)
+    copy_file(installer, tree / "init", 0o755)
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
@@ -287,8 +295,8 @@ def iso(work, build, kernel, loader):
     image.replace(build / image.name)
 
 
-def live_iso(work, build, kernel, loader):
-    tree = system_tree(work, build / "bin", live=True)
+def live_iso(work, build, kernel, loader, profile=None):
+    tree = system_tree(work, build, profile, live=True)
     archive = work / "live.cpio"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
     mkcpio.write_archive(entries, str(archive), 0)
