@@ -314,15 +314,22 @@ the file of the component it tests.
   or no module, another place of a program in `packages/base.toml` with the same packages, a changed
   file of `config/slop` or script that writes the image (in a copy of the checkout, before and during
   the build), a package that brings an additional one, and a lock changed by hand must each stop the build, with a message that names this input and
-  no other, and leave the previous image alone. The disk, the installer and Live are only
-  refused here, with stand-ins for the kernel, loader, modules and media tools;
-  `run-test-locked-media` builds them ([stage10](stage10/TESTING.md)). About 20 s.
+  no other, and leave the previous image alone. The kernel, loader, modules and media tools
+  are stand-ins here; `run-test-locked-media` builds the real media
+  ([stage10](stage10/TESTING.md)). With the stand-ins `scripts/locked_set.py` writes the three
+  locks into `packages/` and builds three images with their reports, in a copy of the checkout. A
+  place outside must be refused with nothing changed there or beside it. A replacement that fails or
+  gets a signal at the first, a middle or the last file, a directory or link in the place of a file,
+  and a signal during the work must leave every old file, and no file that was not there before. If
+  the old files cannot be put back, they must be kept. About 80 s.
 - `make image-report-test` (part of `check`) — reads every entry of the Stage 6 image with
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
   file and FIFO must each be found. The same programs must give the same report, and a
   program of the host in place of `slopsh`, or a file that is no ELF file or is cut off in the
   place of any program, must stop the build and leave the previous image and report alone.
+  With the Stage 6 image in the place of the disk in an installer, a report of that disk that is
+  missing, is about another disk, lacks a file or is not named by the installer's must be refused.
   `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
   check the package and version of each program.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
