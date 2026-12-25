@@ -253,7 +253,7 @@ git("slopfetch", "tag", "--delete", "v0.1.5")
 # users compile, and its starting package, which slopcc's repository releases too.
 manifest = "spam/recipes/slopcc-bootstrap/package.toml"
 cc_old = commit("slopcc", {**pins(OLD), manifest: '[package]\nversion = "0.1.1"\n'}, "v0.1.9")
-commit("slopcc", pins(NEW))
+cc_between = commit("slopcc", pins(NEW))
 CC_OLD = [record("slopcc-bootstrap", "0.1.1", cc_old, "slopcc"), record("slopcc", "0.1.9", cc_old)]
 CC_OLD.sort()
 refused(run(VERSIONS, sorted([*GOOD, *CC_OLD])), f"slopcc 0.1.9: {STALE_SDK}",
@@ -264,7 +264,32 @@ CC = sorted([*GOOD, *CC_OLD, record("slopcc", "0.1.10", cc_new),
 passed(run(VERSIONS, CC), "in no image: slopcc 0.1.10, slopcc-bootstrap 0.1.2)")
 refused(run(VERSIONS, [line.replace(f"slopcc {cc_new}", f"slopcc {cc_old}")
                        if line.startswith("slopcc-bootstrap 0.1.2") else line for line in CC]),
-        f"slopcc-bootstrap 0.1.2: slopcc does not have this version at {cc_old}")
+        f"slopcc-bootstrap 0.1.2: the record says commit {cc_old}, but the lowest release of slopcc "
+        f"with this version is v0.1.10, commit {cc_new}")
+# Only slopcc was released again. The starting package is the old one, and a record of the commit
+# between the releases, which has its version and the new SDK, must not hide that. Nor does
+# another kind of tag make that commit a release.
+def bootstrap(version, commit_id):
+    return run({"slopinit": "0.1.1"}, [record("slopcc", "0.1.10", cc_new), record(
+        "slopcc-bootstrap", version, commit_id, "slopcc"), INIT])
+
+
+refused(bootstrap("0.1.1", cc_old), f"slopcc-bootstrap 0.1.1: {STALE_SDK}")
+FIRST_CC = f"the lowest release of slopcc with this version is v0.1.9, commit {cc_old}: record that"
+refused(bootstrap("0.1.1", cc_between), f"commit {cc_between}, but {FIRST_CC}")
+git("slopcc", "tag", "v0.1.9-rc1", cc_between)
+refused(bootstrap("0.1.1", cc_between), f"commit {cc_between}, but {FIRST_CC}")
+# A release that did not raise the version: the starting package was signed before it.
+cc_same = commit("slopcc", {"README.md": "the same starting package\n"}, "v0.1.11")
+refused(bootstrap("0.1.2", cc_same), f"v0.1.10, commit {cc_new}: record that")
+# The right one, also with a second release tag, and one whose tag is not annotated.
+git("slopcc", "tag", "v0.1.12", cc_new)
+passed(bootstrap("0.1.2", cc_new), "in no image: slopcc 0.1.10, slopcc-bootstrap 0.1.2)")
+cc_next = commit("slopcc", {manifest: '[package]\nversion = "0.1.3"\n'})
+refused(bootstrap("0.1.3", cc_next),
+        "slopcc-bootstrap 0.1.3: no release of slopcc, a tag vX.Y.Z, has this version")
+git("slopcc", "tag", "v0.1.13")
+passed(bootstrap("0.1.3", cc_next), "slopcc-bootstrap 0.1.3)")
 
 # The package of sloplibc is older than the SDK that has it. It must be of the newest release, and
 # the SDK must have that release too, as long as it is made from the copy here.
