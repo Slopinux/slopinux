@@ -285,6 +285,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-264 | The first boot program and the installer get a repository each (amends D-245, D-246, D-249) | project (this file) |
 | D-265 | The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249) | project (this file) |
 | D-266 | Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261) | project (this file) |
+| D-267 | A package made in this repository has a tag of its own (amends D-259) | project (this file) |
 
 ---
 
@@ -3724,3 +3725,27 @@ one and mark the old one `Superseded by D-NNN`.
     again for the build that is published. It is no statement about timing.
   - A program is still two different files as a binary, made by GCC, and built from source, made by
     `slopcc`.
+
+## D-267 — A package made in this repository has a tag of its own (amends D-259)
+
+- **Date:** 2026-12-25 · **Status:** decided by the owners in D-266 item 12; the details are
+  proposed for review.
+- **Problem:** a package made here had no tag. If its record named another commit with the same
+  version, `scripts/released_inputs.py` did not notice it.
+- **Choice:**
+  1. A package of `packages/base.toml`, and `slopcc` as long as it is here, gets the tag
+     `NAME-vX.Y.Z` on the commit of `main` that it is built from. Only an owner sets it.
+  2. The record in `packages/released.txt` must name the commit of that tag. The commit must be in
+     the history of `main` and have this version, for `slopcc` in
+     `scripts/make-slopcc-packages.py`. So a `slopcc` made here can be recorded now.
+  3. The tag comes before the signature. `released_inputs.py --tag NAME-vX.Y.Z` checks it and the
+     libraries without a record, which exists only after signing. Until then a wrong tag can be
+     deleted; a published version cannot be used again.
+- **Alternatives:** a tag after signing would have the archive's SHA-256 beside it, but the first
+  check would come when the version may already be published.
+- **Limits:**
+  - Nobody can see whether the archive was really built from the tagged commit.
+  - GitHub does not protect these tags. A moved or deleted one is noticed at the next check.
+  - `slopcc-bootstrap` made here gets no tag and its record is refused, as before: it is no
+    package any more (D-266).
+  - `slopcc` 0.1.1, published in `dev` before this, has neither a tag nor a record.
