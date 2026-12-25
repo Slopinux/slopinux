@@ -55,7 +55,7 @@ TIMEOUT = 300
 # Directories whose C sources must all be compiled by some audited binary. The four
 # that Stage 8 #14 names (D-095) must each contribute runs.
 COMPONENTS = ["sloplibc", "slopbox", "slopsh", "slopcc", "slophello", "slopinit",
-              "sloplog", "slopcrypto", "slopuser", "slopnet", "tests"]
+              "sloplog", "slopcrypto", "slopauth", "slopuser", "slopnet", "tests"]
 REQUIRED = ["sloplibc/", "slopbox/", "slopsh/", "slopcc/"]
 NOT_BUILT = {
     "tests/toolchain/probe.c": "toolchain-check compiles it with its own flags to probe the compiler",

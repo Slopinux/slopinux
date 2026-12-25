@@ -25,8 +25,8 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog slopbox \
-              slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage6-crash-writer \
+COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopfetch slopinit sloplog \
+              slopbox slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage6-crash-writer \
               stage6-journal-record stage10-firstboot stage10-install stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
@@ -675,7 +675,7 @@ run-test-vga-shell: $(VGA_INITRAMFS)
 ubsan-trap-run: $(SLOPCRYPTO_TEST_UBSAN_AUDIT) $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) \
                 $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace-ubsan \
                 $(BUILD)/.audit-spam-https-test-ubsan $(SLOPNET_PARSER_TEST_AUDIT)
-UBSAN_TRAP_FILES := $(SLOPNET_PARSER_TEST) $(SLOPCRYPTO_UBSAN_LIB)
+UBSAN_TRAP_FILES := $(SLOPNET_PARSER_TEST) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPAUTH_UBSAN_LIB)
 
 # The programs of other components that slopsh's host suites run.
 slopsh-test-tools: $(SLOPBOX_AUDIT) $(BUILD)/.audit-spam

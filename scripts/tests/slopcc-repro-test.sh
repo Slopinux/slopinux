@@ -75,9 +75,9 @@ for f in slop/obj/sloplibc/arch/x86_64/start.o slop/lib/libsloplibc.a \
          slopcc-libc-test-initramfs.cpio slopcc-libc-test-debug-initramfs.cpio; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
-for f in slop/lib/libslopcrypto.a slop/obj/ubsan/sloplibc/arch/x86_64/start.o \
+for f in slop/lib/libslopcrypto.a slop/lib/libslopauth.a slop/obj/ubsan/sloplibc/arch/x86_64/start.o \
          slop/lib/libsloplibc-ubsan.a slop/lib/libsloplibc-ubsan-debug.a \
-         slop/lib/libslopcrypto-ubsan.a; do
+         slop/lib/libslopcrypto-ubsan.a slop/lib/libslopauth-ubsan.a; do
     compare_pair "$f" "$B1/$f" "$B2/$f"
 done
 # SLOPCC_REPRO_PROGRAMS (from the Makefile's SLOPB_ALL_PROGRAMS) names the programs of

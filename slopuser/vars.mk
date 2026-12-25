@@ -1,37 +1,35 @@
 # Variables of slopuser. The top Makefile reads every vars.mk before any rules.mk.
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
-SLOPUSER_AUTH_OBJ := $(OBJ)/slopuser/auth.o
-SLOPUSER_ATTEMPTS_OBJ := $(OBJ)/slopuser/attempts.o
-SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o \
-                 $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ)
+# All five programs link libslopauth.a (slopauth/). The test builds of slopuser and passwd do
+# not: each compiles the library's sources again with its own hooks.
+SLOPUSER_OBJS := $(OBJ)/slopuser/main.o
 SLOPUSER := $(BIN)/slopuser
 SLOPUSER_AUDIT := $(BUILD)/.audit-slopuser
 SLOPUSER_TEST := $(BIN)/slopuser-test
-SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/db.o \
-                      $(OBJ)/slopuser-test/auth.o $(OBJ)/slopuser-test/attempts.o
+SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/slopauth/db.o \
+                      $(OBJ)/slopuser-test/slopauth/auth.o \
+                      $(OBJ)/slopuser-test/slopauth/attempts.o
 SLOPUSER_TEST_AUDIT := $(BUILD)/.audit-slopuser-test
 GETTY := $(BIN)/getty
-GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
+GETTY_OBJS := $(OBJ)/slopuser/getty.o
 GETTY_AUDIT := $(BUILD)/.audit-getty
 LOGIN := $(BIN)/login
-LOGIN_OBJS := $(OBJ)/slopuser/login.o $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_OBJS := $(OBJ)/slopuser/login.o
 LOGIN_AUDIT := $(BUILD)/.audit-login
 LOGIN_REQUEST_OBJ := $(OBJ)/slopuser/login-request.o
 LOGIN_VERIFY := $(BIN)/login-verify
-LOGIN_VERIFY_OBJS := $(OBJ)/slopuser/login-verify.o $(LOGIN_REQUEST_OBJ) \
-                     $(OBJ)/slopuser/login-policy.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_VERIFY_OBJS := $(OBJ)/slopuser/login-verify.o $(LOGIN_REQUEST_OBJ)
 LOGIN_VERIFY_AUDIT := $(BUILD)/.audit-login-verify
 LOGIN_SURVIVOR := $(BIN)/login-tty-survivor
 LOGIN_SURVIVOR_OBJ := $(OBJ)/tests/login/tty-survivor.o
 LOGIN_SURVIVOR_AUDIT := $(BUILD)/.audit-login-tty-survivor
 PASSWD := $(BIN)/passwd
-PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o \
-               $(SLOPUSER_AUTH_OBJ) $(SLOPUSER_ATTEMPTS_OBJ)
+PASSWD_OBJS := $(OBJ)/slopuser/passwd.o
 PASSWD_AUDIT := $(BUILD)/.audit-passwd
 PASSWD_TEST := $(BIN)/passwd-test
-PASSWD_TEST_OBJS := $(OBJ)/passwd-test/passwd.o $(OBJ)/passwd-test/db.o \
-                    $(OBJ)/passwd-test/auth.o $(OBJ)/passwd-test/attempts.o
+PASSWD_TEST_OBJS := $(OBJ)/passwd-test/passwd.o $(OBJ)/passwd-test/slopauth/db.o \
+                    $(OBJ)/passwd-test/slopauth/auth.o $(OBJ)/passwd-test/slopauth/attempts.o
 PASSWD_TEST_AUDIT := $(BUILD)/.audit-passwd-test
 SLOPUSER_AUTH_TEST := $(BIN)/slopuser-auth-test
 SLOPUSER_AUTH_TEST_OBJ := $(OBJ)/tests/slopuser/auth-test.o

@@ -64,8 +64,8 @@ SLOPB_VERIFY   := $(PYTHON) scripts/slopcc-build.py verify $(SLOPB) --name slopc
 # $(SLOPB) for the inner make: expanding every prefix in this one shell argument
 # can exceed Linux's MAX_ARG_STRLEN. Single quotes below keep it out of the shell.
 slopb = $(patsubst $(LIBDIR)/%,$$(SLOPB)/lib/%,$(patsubst $(OBJ)/%,$$(SLOPB)/obj/%,$(1)))
-SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser tests/login \
-                        slophello slopfetch tests/stage6 stage6-crash-writer stage6-journal-record \
+SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser tests/slopuser \
+                        tests/login slophello slopfetch tests/stage6 stage6-crash-writer stage6-journal-record \
                         slopinit sloplog tests/sloplog tests/slopinit slopbox \
                         tests/slopbox slopgfx tests/slopgfx slopnet tests/slopnet slopsh \
                         tests/slopsh
@@ -73,8 +73,8 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopuser tests/slopuser 
 # test programs' sources (the directories the recorded commands read: every source's
 # directory and every -I directory, by top directory; slopcrypto for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
-SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopuser slopbox slopgfx slopnet slopsh \
-                     stage6-crash-writer stage6-journal-record \
+SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopauth slopuser slopbox slopgfx slopnet \
+                     slopsh stage6-crash-writer stage6-journal-record \
                      tests/slopcrypto tests/slopuser tests/login tests/stage6 tests/slopinit \
                      tests/sloplog tests/slopbox tests/slopgfx tests/slopnet tests/slopsh
 SLOPB_HEADERS  += $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS) slopcrypto/include \
@@ -84,6 +84,7 @@ SLOPB_SRCS     += $(filter-out tests/slopcrypto/rust-abi.c,\
                       $(sort $(foreach d,$(SLOPB_COMPONENT_DIRS),$(wildcard $(d)/*.c)))) \
                   tests/sloplibc/resolv-test.c tests/sloplibc/thread-fault.c
 SLOPB_CRYPTO_LIB := $(SLOPB)/lib/libslopcrypto.a
+SLOPB_AUTH_LIB   := $(SLOPB)/lib/libslopauth.a
 # The C test programs the GCC build builds only with UBSan traps (slopnet-parser-test,
 # resolv-test) were built here from plain objects of the same sources until 14k (D-149
 # choice 3); since 14k they are the GCC build's UBSan programs, as below (D-150).
@@ -100,20 +101,20 @@ SLOPB_COMPONENT_PROGRAMS := slophello slopfetch slopcrypto-test slopuser slopuse
     slopsh slopsh-fault-test thread-fault
 SLOPB_SL  = $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 SLOPB_CSL = $(SLOPCRYPTO_LIB) $(SLOPB_SL)
+SLOPB_ASL = $(SLOPAUTH_LIB) $(SLOPB_CSL)
 SLOPB_LINK_slophello = $(SLOPHELLO_OBJ) $(SLOPB_SL)
 SLOPB_LINK_slopfetch = $(SLOPFETCH_OBJS) $(SLOPB_SL)
 SLOPB_LINK_slopcrypto_test = $(SLOPCRYPTO_TEST_OBJ) $(SLOPB_CSL)
-SLOPB_LINK_slopuser = $(SLOPUSER_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_slopuser = $(SLOPUSER_OBJS) $(SLOPB_ASL)
 SLOPB_LINK_slopuser_test = $(SLOPUSER_TEST_OBJS) $(SLOPB_CSL)
-SLOPB_LINK_getty = $(GETTY_OBJS) $(SLOPB_CSL)
-SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_CSL)
-SLOPB_LINK_login_verify = $(LOGIN_VERIFY_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_getty = $(GETTY_OBJS) $(SLOPB_ASL)
+SLOPB_LINK_login = $(LOGIN_OBJS) $(SLOPB_ASL)
+SLOPB_LINK_login_verify = $(LOGIN_VERIFY_OBJS) $(SLOPB_ASL)
 SLOPB_LINK_login_tty_survivor = $(LOGIN_SURVIVOR_OBJ) $(SLOPB_SL)
-SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_CSL)
+SLOPB_LINK_passwd = $(PASSWD_OBJS) $(SLOPB_ASL)
 SLOPB_LINK_passwd_test = $(PASSWD_TEST_OBJS) $(SLOPB_CSL)
 SLOPB_LINK_passwd_lock_probe = $(PASSWD_LOCK_PROBE_OBJ) $(SLOPB_SL)
-SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
-                                $(SLOPUSER_ATTEMPTS_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPB_CSL)
+SLOPB_LINK_slopuser_auth_test = $(SLOPUSER_AUTH_TEST_OBJ) $(LOGIN_REQUEST_OBJ) $(SLOPB_ASL)
 SLOPB_LINK_stage6_disk_test = $(STAGE6_DISK_TEST_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_journal_record = $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPB_SL)
 SLOPB_LINK_stage6_crash_writer = $(STAGE6_CRASH_WRITER_OBJ) $(SLOPB_SL)
@@ -161,7 +162,7 @@ SLOPB_WRAP_thread_fault := slop_thread_clone free read
 SLOPB_SRCS     += tests/sloplibc/ubsan-trap.c tests/sloplibc/malloc-debug.c
 SLOPB_UBSAN_START     := $(SLOPB_OBJ)/ubsan/sloplibc/arch/x86_64/start.o
 SLOPB_UBSAN_LIBS      := $(SLOPB)/lib/libsloplibc-ubsan.a $(SLOPB)/lib/libsloplibc-ubsan-debug.a \
-                         $(SLOPB)/lib/libslopcrypto-ubsan.a
+                         $(SLOPB)/lib/libslopcrypto-ubsan.a $(SLOPB)/lib/libslopauth-ubsan.a
 SLOPB_UBSAN_PROGRAMS  := libc-test-ubsan libc-test-ubsan-debug malloc-debug-ubsan ubsan-trap \
     slopcrypto-test-ubsan ratelimit-test-ubsan journal-fuzz-ubsan slopgfx-ubsan \
     slopgfx-test-ubsan slopsh-ubsan slopsh-fault-test-ubsan slopinit-ubsan slopctl-ubsan \
@@ -170,6 +171,7 @@ SLOPB_UBSAN_PROGRAMS  := libc-test-ubsan libc-test-ubsan-debug malloc-debug-ubsa
 SLOPB_USL  = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
 SLOPB_UDSL = $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
 SLOPB_UCSL = $(SLOPCRYPTO_UBSAN_LIB) $(SLOPB_USL)
+SLOPB_UASL = $(SLOPAUTH_UBSAN_LIB) $(SLOPB_UCSL)
 SLOPB_LINK_libc_test_ubsan = $(LIBC_TEST_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_libc_test_ubsan_debug = $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPB_UDSL)
 SLOPB_LINK_malloc_debug_ubsan = $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPB_UDSL)
@@ -185,11 +187,11 @@ SLOPB_LINK_slopinit_ubsan = $(SLOPINIT_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopctl_ubsan = $(SLOPCTL_UBSAN_OBJ) $(SLOPB_USL)
 SLOPB_LINK_sloplogd_ubsan = $(SLOPLOGD_UBSAN_OBJS) $(SLOPB_USL)
 SLOPB_LINK_slopbox_ubsan = $(SLOPBOX_UBSAN_OBJS) $(SLOPB_USL)
-SLOPB_LINK_slopuser_ubsan = $(SLOPUSER_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_slopuser_ubsan = $(SLOPUSER_UBSAN_OBJS) $(SLOPB_UASL)
 SLOPB_LINK_slopuser_test_ubsan = $(SLOPUSER_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
-SLOPB_LINK_login_ubsan = $(LOGIN_UBSAN_OBJS) $(SLOPB_UCSL)
-SLOPB_LINK_login_verify_ubsan = $(LOGIN_VERIFY_UBSAN_OBJS) $(SLOPB_UCSL)
-SLOPB_LINK_passwd_ubsan = $(PASSWD_UBSAN_OBJS) $(SLOPB_UCSL)
+SLOPB_LINK_login_ubsan = $(LOGIN_UBSAN_OBJS) $(SLOPB_UASL)
+SLOPB_LINK_login_verify_ubsan = $(LOGIN_VERIFY_UBSAN_OBJS) $(SLOPB_UASL)
+SLOPB_LINK_passwd_ubsan = $(PASSWD_UBSAN_OBJS) $(SLOPB_UASL)
 SLOPB_LINK_passwd_test_ubsan = $(PASSWD_TEST_UBSAN_OBJS) $(SLOPB_UCSL)
 SLOPB_WRAP_slopsh_fault_test_ubsan := $(SLOPSH_FAULT_WRAPS)
 SLOPB_WRAP_libc_test_ubsan := free
@@ -197,15 +199,18 @@ SLOPB_WRAP_libc_test_ubsan_debug := free
 SLOPB_ALL_PROGRAMS = $(SLOPB_COMPONENT_PROGRAMS) $(SLOPB_UBSAN_PROGRAMS)
 slopb_var = SLOPB_LINK_$(subst -,_,$(1))
 # What slopcc-libc.mk gets for the components: the programs, each one's inputs, the
-# objects of libslopcrypto.a; for 14k the objects of the UBSan archives and UBSAN_FLAGS.
+# objects of libslopcrypto.a and libslopauth.a; for 14k the objects of the UBSan archives and
+# UBSAN_FLAGS.
 SLOPB_COMPONENT_VARS = SLOPB_PROGRAMS="$(SLOPB_ALL_PROGRAMS)" \
     SLOPB_CRYPTO_OBJS='$(call slopb,$(SLOPCRYPTO_OBJS))' \
+    SLOPB_AUTH_OBJS='$(call slopb,$(SLOPAUTH_OBJS))' \
     $(foreach p,$(SLOPB_ALL_PROGRAMS),$(call slopb_var,$(p))='$(call slopb,$($(call slopb_var,$(p))))') \
     $(foreach p,$(subst -,_,$(SLOPB_ALL_PROGRAMS)),$(if $(SLOPB_WRAP_$(p)),SLOPB_WRAP_$(p)="$(SLOPB_WRAP_$(p))")) \
     SLOPB_UBSAN_FLAGS="$(UBSAN_FLAGS)" \
     SLOPB_LIBC_UBSAN_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_OBJS))' \
     SLOPB_LIBC_UBSAN_DEBUG_OBJS='$(call slopb,$(SLOPLIBC_UBSAN_DEBUG_OBJS))' \
-    SLOPB_CRYPTO_UBSAN_OBJS='$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))'
+    SLOPB_CRYPTO_UBSAN_OBJS='$(call slopb,$(SLOPCRYPTO_UBSAN_OBJS))' \
+    SLOPB_AUTH_UBSAN_OBJS='$(call slopb,$(SLOPAUTH_UBSAN_OBJS))'
 SLOPB_AUDITS   += $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,$(SLOPB_ALL_PROGRAMS))
 SLOPB_ACCOUNT_AUDITS := $(addprefix $(BUILD)/.audit-slopb$(SLOPB_OPT)-,slopuser login passwd \
                           slopuser-ubsan login-ubsan passwd-ubsan login-verify login-verify-ubsan)

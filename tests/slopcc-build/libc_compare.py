@@ -155,8 +155,8 @@ DROPPED_REFS = {
     ("slopsh/tilde.o", "sh_options"): 1,
     ("slopsh/trace.o", "sh_options"): 1,
     ("slopsh/utilities.o", "sh_options"): 1,
-    ("passwd-test/db.o", "chown"): 1,
-    ("slopuser-test/db.o", "chown"): 1,
+    ("passwd-test/slopauth/db.o", "chown"): 1,
+    ("slopuser-test/slopauth/db.o", "chown"): 1,
 }
 # File-scope statics only in slopcc's object, with their (section kind, size) there:
 # `static const char *program` of the account tools (never written; GCC folds the pointer
@@ -213,7 +213,7 @@ STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
 NOT_IN_UBSAN = {("slopfetch/info.o", 16), ("slopcrypto/src/fe25519.o", 40),
                 ("slopuser/passwd.o", "standard_fd_guard"),
                 ("passwd-test/passwd.o", "standard_fd_guard"),
-                ("passwd-test/db.o", "chown"), ("slopuser-test/db.o", "chown"),
+                ("passwd-test/slopauth/db.o", "chown"), ("slopuser-test/slopauth/db.o", "chown"),
                 "tests/slopinit/service-test.o"}
 for _table in (FOLDED, DROPPED_REFS, FOLDED_GLOBAL):
     _table.update({("ubsan/" + k[0], k[1]): v for k, v in list(_table.items())
