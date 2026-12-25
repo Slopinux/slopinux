@@ -1,13 +1,16 @@
 #!/bin/sh
-# Fail if an account tool that goes into an image contains a test-only hook (D-083).
+# Fail if an account tool that goes into an image, or the library libslopauth.a that the
+# account tools link, contains a test-only hook (D-083).
 #
 # The test builds of slopuser and passwd (-DSLOPUSER_TEST, -DSLOPPASSWD_TEST) read
 # fault-injection variables (SLOPUSER_TEST_KILL_AT, _TERM_AT, _LOCK_WAIT, _FAIL_WRITE,
 # _FAIL_SYNC) and passwd-test accepts --euid and --fail-drop to simulate identities and
 # failed privilege drops. None of that may reach an installed binary. The Makefile runs
 # this on slopuser, passwd, login and login-verify (and their UBSan builds) as part of
-# their audit step, so a build that would ship a hook fails; the auth suite runs it on the
-# test builds and requires it to fail there.
+# their audit step, and on the library in the rule that makes it, so a build that would
+# ship a hook fails; the auth suite runs it on the test builds and on their objects of the
+# library's sources and requires it to fail there. The function auth_test_fail_drop has no
+# text of its own to find, so its name in an object's or archive's symbols is searched too.
 #
 # usage: check-no-test-hooks.sh BINARY...   exit 0 clean, 1 hook found, 2 usage/IO error
 # (an unreadable file, or grep, sort or tr missing or failing: the check fails closed)
@@ -34,7 +37,7 @@ for binary in "$@"; do
         *) operand=$binary ;;
     esac
     matches=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' -e '--interrupt-verify' \
-        -- "$operand")
+        -e 'auth_test_fail_drop' -- "$operand")
     searched=$?
     if [ "$searched" -gt 1 ]; then
         echo "check-no-test-hooks: $binary: grep failed (status $searched)" >&2
