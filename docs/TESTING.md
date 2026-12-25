@@ -331,8 +331,11 @@ the file of the component it tests.
   file and FIFO must each be found. The same programs must give the same report, and a
   program of the host in place of `slopsh`, or a file that is no ELF file or is cut off in the
   place of any program, must stop the build and leave the previous image and report alone. With a
-  link or a directory in the place of the report, no other file may be written, and either both are
-  replaced or none. With the Stage 6 image in the place of the disk in an installer, a report of that disk that is
+  link or a directory in the place of the report, or a link in that of the image or its tree, no
+  other file may be written, and either both are replaced or none. While one build stops before it
+  makes the filesystem, or between the image and the report, another one with another program runs:
+  the image, the report and the tree must all be from the build that ended last. With the Stage 6
+  image in the place of the disk in an installer, a report of that disk that is
   missing, is about another disk, lacks a file or is not named by the installer's must be refused.
   `locked-image-test` and `run-test-locked-media` compare the reports of the other images and
   check the package and version of each program.
