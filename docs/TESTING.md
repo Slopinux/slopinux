@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -213,9 +213,10 @@ the file of the component it tests.
   `slopuser-ubsan`, `login-ubsan`, `passwd-ubsan` and the UBSan `slopuser-test` and
   `passwd-test` builds. Every component object is compiled with the UBSan trap flags,
   and every binary links the original `_start`, `libsloplibc-ubsan.a` and, where it uses
-  crypto, `libslopcrypto-ubsan.a`. `ubsan-trap-run` scans every `build/bin/*-ubsan` for
-  trap instructions, sanitizer-runtime symbols and the UBSan libraries, and rejects a
-  link against a plain sloplibc/slopcrypto (D-056).
+  crypto, `libslopcrypto-ubsan.a`; the account tools also
+  `libslopauth-ubsan.a`. `ubsan-trap-run` scans every `build/bin/*-ubsan` for trap
+  instructions, sanitizer-runtime symbols and the UBSan libraries, and rejects a link
+  against a plain sloplibc/slopcrypto/slopauth (D-056).
 - `make checkout-path-test` (part of `make check`) — runs the real `make clean` in small copies
   of the make files, in paths such as `R&D/slopinux`, `slopinux[1]` and `my projects/slopinux`,
   each beside a directory that an unquoted path would hit, and in an ordinary checkout with

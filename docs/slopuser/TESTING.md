@@ -63,13 +63,17 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](../STATUS
   or string and over-long field is refused with the buffer wiped. Run without root,
   the program must answer nothing; that case is skipped when the suite runs as root,
   because the program would read the host's accounts. The suite also checks
-  `scripts/check-no-test-hooks.sh` on the eight regular and UBSan account tools, passing
-  on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  `scripts/check-no-test-hooks.sh` on the eight regular and UBSan account tools and both
+  builds of `libslopauth.a`, passing on them and failing on `slopuser-test`, `passwd-test`,
+  their UBSan builds and the objects of slopauth's sources in them (D-083, D-270).
+  The rule for an account name is tried with every byte as the first and as a later
+  character, and with the shortest and the longest name.
   The shared attempt-policy section (D-194) covers the cooldown
   schedule, failed/parallel pending-lock serialization with fork and poll, success
   reset, the 15-minute expiry boundary, future-timestamp liveness, stale temporary
   cleanup and malformed/mode/symlink/hard-link/oversize/lock tampering.
-  The check itself is tested on small crafted files: clean (status 0), with hooks (1),
+  The check itself is tested on small crafted files: clean (status 0), with hooks (1), with
+  only the name of the hook that fails a privilege drop (1),
   missing or unreadable (2), names that start with `-` and contain a space, and a file
   named exactly `-` (with hooks: 1; clean while standard input carries hooks: 0); and
   it must fail closed with status 2, never printing "no test-only hooks", when `grep`,

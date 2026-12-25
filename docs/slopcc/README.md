@@ -5433,7 +5433,7 @@ slopcc's assembly now also sees one written in a `.S` file (`sigreturn.S`,
 zero an array or structure, as in the plain object of the same source (`netdb.o`;
 slopsh's `complete`, `input`, `main`, `parse`, `script`; slopgfx's `desktop`, `peer`,
 `seat` and its test's `lifecycle`). Two entries went: GCC's UBSan objects of
-`slopuser/db.c` in the two test builds keep the function that calls `chown`.
+`slopauth/src/db.c` in the two test builds keep the function that calls `chown`.
 `slopcc-libc-compare-test`: 43 cases; its passing UBSan case includes `netdb.o`, which
 passes only through its entry.
 
@@ -5749,6 +5749,7 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | slopfetch | `bin/slopfetch` |
 | sloplibc | `bin/thread-fault` (the thread library's fault test, linked with `--wrap=slop_thread_clone --wrap=free --wrap=read`, as GCC's); the rest of sloplibc is §15's |
 | slopcrypto | `lib/libslopcrypto.a`, `bin/slopcrypto-test` |
+| slopauth | `lib/libslopauth.a` (checked by `scripts/check-no-test-hooks.sh` with each program that links it) |
 | slopuser | `bin/slopuser`, `login`, `login-verify`, `passwd` (each also checked by `scripts/check-no-test-hooks.sh`, outside the restricted build), `getty`, `slopuser-test`, `passwd-test`, `slopuser-auth-test`, `login-tty-survivor` |
 | stage 6 tests | `bin/stage6-disk-test`, `stage6-journal-record`, `stage6-crash-writer` |
 | slopinit | `bin/slopinit`, `slopctl`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test` |

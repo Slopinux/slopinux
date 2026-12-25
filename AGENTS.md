@@ -239,7 +239,7 @@ its top-level source directory.
 | `docs/<component>/STATUS.md` | Real state of one component, claims, known issues, next tasks |
 | `docs/STATUS-ARCHIVE.md` | Frozen evidence log up to 2026-12-22; read it only to look something up |
 | `docs/DECISIONS.md` | Project-wide decision records (date, problem, options, choice, why) and the index of every `D-NNN` |
-| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser, slopcrypto, slopnet, spam, slopfetch, slopcc) |
+| `docs/<component>/DECISIONS.md` | Decisions that apply to one component only (sloplibc, slopinit, sloplog, slopbox, slopsh, slopuser (also for slopauth), slopcrypto, slopnet, spam, slopfetch, slopcc) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/slopsh/README.md` | slopsh language reference and per-phase implementation reports |
 | `docs/slopnet/README.md` | slopnet commands, output formats, configuration files and limits |

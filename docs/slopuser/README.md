@@ -2,7 +2,8 @@
 
 `slopuser` has the account tool `slopuser` and the programs `getty`, `login`, `passwd` and
 `login-verify`. Their design is in [DECISIONS.md](DECISIONS.md) and their state in
-[STATUS.md](STATUS.md). This file describes what other packages rely on.
+[STATUS.md](STATUS.md). What they share is the library [slopauth](../slopauth/STATUS.md). This
+file describes what other packages rely on.
 
 ## login-verify
 
