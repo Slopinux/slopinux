@@ -2,12 +2,13 @@
 
 Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md).
 
-- `make stage6-crash-writer-test` (part of `make check`) — runs the program in `build/test/`. It
-  is killed while it writes: what it had called durable must be in its files, `verify` must accept
+- `make stage6-crash-writer-test` (part of `make check`) — runs the program in a
+  new directory below `build/`. It is killed while it writes: what it had called durable must be in its files, `verify` must accept
   them, and a second `write` with the same tag must change nothing. Files that the test makes itself, with the format
   written out again, must give the right numbers: whole ones, half a record at the end, a missing
   record, a changed byte, a record of another tag or place, zeros, and a missing or malformed state.
-  Wrong arguments must be refused before anything is made. The program that the recipe
+  Wrong arguments must be refused before anything is made. If `build/test` or an entry in it is a
+  link, the test must change nothing behind it. The program that the recipe
   builds with `slopcc` must pass the same test.
 - In its own repository `make run-tests` boots Slopinux in QEMU and runs
   `tests/stage6-crash-writer/boot.sl`, which kills the program while it writes and checks its files,

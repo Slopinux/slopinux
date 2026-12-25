@@ -5,7 +5,7 @@ The program always uses /run/slop/log.sock. PROGRAM is its source with another s
 on which this test listens. The expected bytes are those of a managed record in
 sloplog/protocol.h of Slopinux/slopinux.
 
-usage: test_record.py PROGRAM DIRECTORY, which is replaced
+usage: test_record.py PROGRAM BUILD; all files are in a new directory in BUILD
 """
 import os
 from pathlib import Path
@@ -14,6 +14,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 checks = 0
@@ -34,6 +35,33 @@ def start(*arguments):
 def end(process):
     output, errors = process.communicate(timeout=60)
     return process.returncode, output, errors.decode()
+
+
+def test_links():
+    """Another run of this test, with a link where its files used to be: `test` in the build
+    directory, or the entry in it. What the link leads to must stay as it is. That run ends at its
+    first check, because its program is `false`."""
+    for place in ("test", "test/stage6-journal-record"):
+        with tempfile.TemporaryDirectory(dir=BUILD, prefix="stage6-journal-record-test-") as work:
+            outside, build = Path(work, "outside"), Path(work, "build")
+            for path in (outside, outside / "stage6-journal-record"):
+                path.mkdir()
+                (path / "marker").write_text("of somebody else")
+            outside.chmod(0o750)
+            link = build / place
+            link.parent.mkdir(parents=True)
+            link.symlink_to(outside)
+
+            def state():
+                return [(path, path.lstat().st_mode, path.lstat().st_mtime_ns)
+                        for path in (outside, *sorted([*outside.rglob("*"), *build.rglob("*")]))]
+
+            before = state()
+            result = subprocess.run([sys.executable, __file__, shutil.which("false"), build],
+                                    capture_output=True, text=True, timeout=60)
+            check(result.returncode == 1 and "-test: FAIL: without a socket: 1" in result.stderr,
+                  f"{place}: {result.returncode} {result.stderr}")
+            check(state() == before, f"{place} is a link: something behind it changed, or is left")
 
 
 def main():
@@ -81,12 +109,13 @@ def main():
             check(False, f"arguments {arguments}: it connects")
         except BlockingIOError:
             pass
+    test_links()
     print(f"stage6-journal-record-test: PASS ({checks} checks)")
 
 
 if __name__ == "__main__":
-    PROGRAM, directory = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
-    shutil.rmtree(directory, ignore_errors=True)
-    directory.mkdir(parents=True)
-    os.chdir(directory)
-    main()
+    PROGRAM, BUILD = (Path(argument).resolve() for argument in sys.argv[1:])
+    # New, so that nothing which is there already, or behind a link, is written or removed.
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="stage6-journal-record-test-") as directory:
+        os.chdir(directory)
+        main()
