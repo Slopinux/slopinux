@@ -24,6 +24,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,22 +41,7 @@
 
 static int print_line(const char *line)
 {
-    size_t length = strlen(line);
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t n = write(1, line + done, length - done);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (n == 0)
-            return -1;
-        done += (size_t)n;
-    }
-    return 0;
+    return slop_write_all(1, line, strlen(line));
 }
 
 static int fail(const char *tag, const char *what, int error)
@@ -66,27 +52,6 @@ static int fail(const char *tag, const char *what, int error)
                    strerror(error));
     (void)print_line(line);
     return 1;
-}
-
-static int write_all(int fd, const char *bytes, size_t length)
-{
-    size_t done = 0;
-
-    while (done < length) {
-        ssize_t n = write(fd, bytes + done, length - done);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (n == 0) {
-            errno = EIO;
-            return -1;
-        }
-        done += (size_t)n;
-    }
-    return 0;
 }
 
 /* FNV-1a over the tag and the index, so a record from another tag or slot differs. */
@@ -152,7 +117,7 @@ static int write_state(int dirfd, const char *dir, const char *tag, unsigned lon
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0)
         return -1;
-    if (write_all(fd, text, (size_t)text_len) != 0 || fsync(fd) != 0) {
+    if (slop_write_all(fd, text, (size_t)text_len) != 0 || fsync(fd) != 0) {
         int saved = errno;
 
         (void)close(fd);
@@ -175,7 +140,7 @@ static int append_records(int logfd, int dirfd, const char *dir, const char *tag
         return 1;
     for (unsigned long i = 0; i < MAX_RECORDS; i++) {
         make_record(record, tag, i);
-        if (write_all(logfd, record, RECORD_SIZE) != 0)
+        if (slop_write_all(logfd, record, RECORD_SIZE) != 0)
             return fail(tag, "write record", errno);
         if ((i + 1) % BATCH != 0)
             continue;
