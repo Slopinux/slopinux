@@ -19,9 +19,10 @@
  *   <len raw bytes>
  * PID 1 adds the optional uid=/gid= fields only for a unit whose resolved identity
  * is not root; root units and the fixed login writer omit them (sloplogd then uses
- * its own uid/gid). SLOPLOG_RECORD and SLOPLOG_RECORD_ID below write the line. A managed record with an explicit non-root uid shares the
- * per-uid token bucket with /dev/log and a dropped record counts as rate_limited;
- * records without uid= and records with uid=0 are unlimited.
+ * its own uid/gid). SLOPLOG_RECORD and SLOPLOG_RECORD_ID below write the line. A
+ * managed record with an explicit non-root uid shares the per-uid token bucket with
+ * /dev/log and a dropped record counts as rate_limited; records without uid= and
+ * records with uid=0 are unlimited.
  *
  * /dev/log datagram:
  *   <ident>\n<message>

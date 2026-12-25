@@ -635,7 +635,8 @@ where again only an owner merges, tags, signs and publishes:
 `make sdk-test` builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`, `slopsh`, `slopnet`,
 `slopgfx`, `slopcc`, `sloptls`, `spam`, `stage10-firstboot`, `stage10-install`,
 `stage6-journal-record` and `stage6-crash-writer` from their own directory and the SDK, `spam` with
-`sloptls` and `stage6-journal-record` with `sloplog/include/` beside it, and gets the bytes of the ordinary build. It also builds test programs that way.
+`sloptls` and `stage6-journal-record` with `sloplog/include/` beside it, and gets the bytes of the
+ordinary build. It also builds test programs that way.
 In brackets: what removes the tie.
 
 All of them:
