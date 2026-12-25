@@ -19,7 +19,19 @@ import tomllib
 import release
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = tomllib.loads((ROOT / "packages/base.toml").read_text())
+
+
+def load():
+    """The definitions. A place is joined to the directory of a package or of a profile, so it
+    must not lead out of that: an absolute one would even replace the directory (D-250)."""
+    packages = tomllib.loads((ROOT / "packages/base.toml").read_text())
+    for package in packages.values():
+        for place in package["programs"]:
+            release.plain(place)
+    return packages
+
+
+PACKAGES = load()
 
 
 def manifest(name, version, description):
