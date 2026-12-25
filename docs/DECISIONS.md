@@ -3372,6 +3372,7 @@ one and mark the old one `Superseded by D-NNN`.
   - Any change in the library directories here counts, also one of a comment. One in `sloptls/`
     asks for a new `spam` made here.
   - A newer release of a library asks for new packages, unless `--library` names the older one.
+    The release that it names must have its tag, like every other one here.
   - The packages that do not link `slopcrypto` are a list in the program. A name that is missing
     there is compared. When `slopcrypto` gets a repository, its copy here has to be compared with
     its releases too.
