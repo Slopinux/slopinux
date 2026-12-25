@@ -103,11 +103,11 @@ def run(versions, records, *more, program=ROOT / "scripts/released_inputs.py", d
     return result.returncode, result.stdout
 
 
-def tagged(*tags):
+def tagged(*tags, more=()):
     """The check before signing."""
     result = subprocess.run(
         [sys.executable, "-B", ROOT / "scripts/released_inputs.py", "--repositories", WORK,
-         *(f"--tag={tag}" for tag in tags)],
+         *(f"--tag={tag}" for tag in tags), *more],
         env=ENV, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return result.returncode, result.stdout
 
@@ -405,6 +405,8 @@ passed(run({"slopbox": "0.1.0"}, [*BOX_HERE, CC_HERE]), f"in no image: slopcc {c
 passed(tagged(BOX, CC_TAG), f"  {BOX} {side}\n  {CC_TAG} {made}\n")
 git("slopinux", "tag", "slopcc-v9.0.0", made)
 refused(tagged("slopcc-v9.0.0"), f"slopcc 9.0.0: {MAKER} of slopinux does not have this version")
+# A library that none of these packages contains, as a misspelt name would be.
+refused(tagged(BOX, more=("--library", "slopssl=0.1.1")), "no package contains the library slopssl")
 # The libraries are compared before signing too.
 git("slopinux", "tag", "--force", "slopinit-v0.1.0", sdk_2)
 refused(tagged("slopinit-v0.1.0"), "slopinit 0.1.0: sloplibc is not that of sdk-5")

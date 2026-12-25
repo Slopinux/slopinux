@@ -361,6 +361,12 @@ def sdk_stale(wanted):
         f"sdk-{wanted.sdk}: sloplibc is not that of its release {wanted.version('sloplibc')}"]
 
 
+def unused(options, wanted):
+    """A misspelt name would otherwise look like a library that everybody has."""
+    return [f"no package contains the library {name}"
+            for name in sorted(options.library.keys() - wanted.used)]
+
+
 def check_tags(options):
     """The packages of these tags, before they are signed."""
     with tempfile.TemporaryDirectory(prefix="released-inputs-") as directory:
@@ -373,6 +379,7 @@ def check_tags(options):
         found = sdk_stale(wanted) + [
             f"{name} {version}: {problem}" for (name, version), commit in commits.items()
             for problem in own_problems(name, version, commit, wanted, sources)]
+    found = found or unused(options, wanted)
     if found:
         refuse("\n  ".join(["do not sign these:", *found]))
     print(f"released_inputs: PASS (tags, with the libraries of sdk-{wanted.sdk})")
@@ -402,9 +409,7 @@ def check(options):
         report(sdk_stale(wanted) + [
             f"{key[0]} {key[1]}: {problem}" for key in [*sorted(locked), *others]
             for problem in problems(*key[:2], records[key], wanted, sources)])
-    # A misspelt name would otherwise look like a library that everybody has.
-    report([f"no package contains the library {name}"
-            for name in sorted(options.library.keys() - wanted.used)])
+    report(unused(options, wanted))
     print(f"released_inputs: PASS ({len(locked)} packages in the images; newest records in no "
           f"image: {', '.join(f'{name} {version}' for name, version, _ in others) or 'none'})")
     print(f"  the libraries of sdk-{wanted.sdk}, commit {wanted.commit}")
