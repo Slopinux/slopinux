@@ -551,7 +551,7 @@ fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> 
     );
     Ok(())
 }
-/// The PATH `login` gives guest (D-093 decision 11, slopuser/auth.c).
+/// The PATH `login` gives guest (D-093 decision 11, slopauth/src/auth.c).
 const LOGIN_PATH: &str =
     "/home/guest/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin";
 const ROOT_ENV: [&str; 2] = ["HOME=/root-home-unused", "PATH=/bin"];

@@ -71,7 +71,7 @@ SLOPB_COMPONENT_DIRS := slopcrypto/src tests/slopcrypto slopauth/src slopuser te
                         tests/slopsh
 # 14j (D-149): the components' sources, the headers their -I options reach and their
 # test programs' sources (the directories the recorded commands read: every source's
-# directory and every -I directory, by top directory; slopcrypto for src/ and
+# directory and every -I directory, by top directory; slopcrypto, as slopauth, for src/ and
 # include/). The driver copies them for its replay, so one left out fails the replay.
 SLOPB_SOURCE_DIRS += slophello slopfetch slopcrypto slopauth slopuser slopbox slopgfx slopnet \
                      slopsh stage6-crash-writer stage6-journal-record \

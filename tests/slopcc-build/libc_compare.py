@@ -208,7 +208,7 @@ STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
 # objects of the same sources, each listed again under its own path, except those GCC's
 # instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
 # `standard_fd_guard` in both builds of passwd.c (found 2026-12-13), and it keeps the
-# function of slopuser/db.c that calls `chown` in the two test builds (2026-12-20). The
+# function of slopauth/src/db.c that calls `chown` in the two test builds (2026-12-20). The
 # slopuser auth test, slopinit's service test and slopfetch have no UBSan build.
 NOT_IN_UBSAN = {("slopfetch/info.o", 16), ("slopcrypto/src/fe25519.o", 40),
                 ("slopuser/passwd.o", "standard_fd_guard"),
