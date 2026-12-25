@@ -1,5 +1,4 @@
 """Boot firmware only: reject unsafe installs, install, provision, reboot."""
-import filecmp
 import json
 import os
 from pathlib import Path
@@ -10,6 +9,7 @@ import sys
 import tempfile
 import time
 
+import image_contents
 import iso_owner
 
 BUILD = Path(sys.argv[1]).resolve()
@@ -124,7 +124,9 @@ def test(disk):
     boot(disk, "cancel", [(confirm, b"no"), (b"Installation aborted", None)], True)
     boot(disk, "install", [(confirm, b"INSTALL vda"), (b"Installation verified", None)],
          cd=True, verify_reads=True)
-    if not filecmp.cmp(disk, BUILD / "slopinux.img", shallow=False):
+    # slopinux.img beside the ISO can be another disk, if their locks differ (D-251).
+    iso = image_contents.contents(BUILD / "slopinux.iso", "slopinux.iso")
+    if image_contents.digest(disk) != iso["initrd/disk.img"][2]:
         raise RuntimeError("installed disk differs from image")
     login = b"login (ttyS0): "
     shell = b"slopsh$ "
