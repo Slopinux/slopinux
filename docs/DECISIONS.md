@@ -320,6 +320,9 @@ one and mark the old one `Superseded by D-NNN`.
        replacement fails, or Ctrl-C, SIGTERM or SIGHUP comes in between, all old files are put
        back and files that were not there before are removed. If that fails too, the directory
        with the old files stays and the message names it.
+     - Runs in the same checkout replace their sets one after the other. A build copies all
+       locks before it uses the first, and not while another run replaces them. For both, a run
+       locks the directory of the checkout with `flock`. That lock ends with the program.
      - It writes no byte of an image, so it is not in the locks.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
@@ -344,8 +347,9 @@ one and mark the old one `Superseded by D-NNN`.
   - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,
     which are three renames in a row. The old files are then in `build/locked-set-*/old`; after
     a power failure nothing is certain, because nothing is synced to the disk. Running the
-    command again gives a whole set. Two runs into the same directory at the same time are not
-    kept apart.
+    command again gives a whole set.
+  - Only these two commands wait for each other. Whoever copies the locks or images with another
+    program has to do it when neither runs.
   - The files are renamed, so `build/` and the place of the locks must be on one filesystem.
     Otherwise the command fails and changes nothing.
 

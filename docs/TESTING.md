@@ -313,8 +313,10 @@ the file of the component it tests.
   be refused with nothing changed there or beside it. A replacement that fails or gets a signal at
   the first, second or third file, a directory or link in the place of a file, and a signal during
   the work must leave every old file, and no file that was not there before. If the old files
-  cannot be put back, they must be kept. No lock may be written if a package does not have a
-  program where `packages/base.toml` says. About 100 s.
+  cannot be put back, they must be kept. A run that writes or reads the locks while another one has
+  replaced only the first of them must wait, and all three must then be of one run, also if the
+  first run is stopped. No lock may be written if a package does not have a program where
+  `packages/base.toml` says. About 110 s.
 - `make base-commands-test` (part of `check`) — `BASE_COMMANDS` in `scripts/release.py` must
   be exactly the names in `/bin` of the Stage 6 image, the disk and Live (without the two
   test programs), and no set-user-ID program may belong to a package (D-243). Packages with

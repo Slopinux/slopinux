@@ -7,11 +7,15 @@ locked_set.py write DIR IMAGE... -- ARGUMENTS
 locked_set.py build --locks LOCKS DIR IMAGE... -- ARGUMENTS
   Build each image from LOCKS/IMAGE.lock into DIR, which must be below build/.
 
+Runs at the same time replace their sets one after the other, and none reads locks of which only
+some are replaced.
+
 ARGUMENTS are those of locked_image.py from REPOSITORY on, without --out. It runs once for each
 image and writes to a new directory below build/. Every file it leaves there belongs to the set.
 """
 import argparse
 import contextlib
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -27,6 +31,25 @@ ROOT = locked_image.ROOT
 
 def refuse(message):
     sys.exit(f"locked_set: {message}")
+
+
+@contextlib.contextmanager
+def alone():
+    """Only one run in this checkout at a time replaces files or reads locks. Files are replaced
+    only in the checkout, so its directory is what is locked: it is always there, whatever `make
+    clean` or another run removes, and it needs no file. The lock ends with the process at the
+    latest."""
+    directory = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("locked_set: waiting for another run that replaces or reads files",
+                  file=sys.stderr, flush=True)
+            fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
 
 
 def check(out, names):
@@ -56,9 +79,9 @@ def restore(new, old, out, names, made):
 
 
 def publish(stage, out, signals):
-    """Move all files of stage/new to `out`, or leave `out` as it was. The old files get a
-    second link in stage/old first, so each name always has its old or its new file. A signal
-    waits until a file is moved and then counts as a failure."""
+    """Move all files of stage/new to `out`, or leave `out` as it was; call it alone(). The old
+    files get a second link in stage/old first, so each name always has its old or its new file.
+    A signal waits until a file is moved and then counts as a failure."""
     new, old = stage / "new", stage / "old"
     names = sorted(path.name for path in new.iterdir())
     check(out, names)
@@ -87,7 +110,18 @@ def publish(stage, out, signals):
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
-def make(command, image, lock, arguments):
+def copy_locks(locks, images, copies):
+    """All locks as they are at one moment, so that the images are of one set too."""
+    copies.mkdir()
+    with alone():
+        for name in (f"{image}.lock" for image in images):
+            try:
+                shutil.copyfile(locks / name, copies / name)
+            except OSError as error:
+                refuse(f"cannot read the lock {locks / name}: {error.strerror or error}")
+
+
+def make(command, image, lock, arguments, note=""):
     program = [sys.executable, ROOT / "scripts/locked_image.py", command, image, lock, *arguments]
     with subprocess.Popen(program) as process:
         try:
@@ -96,7 +130,7 @@ def make(command, image, lock, arguments):
             process.terminate()  # it removes its own directory
             raise
     if status:
-        refuse(f"nothing was replaced, because the command for {image} failed")
+        refuse(f"nothing was replaced, because the command for {image} failed{note}")
 
 
 def main():
@@ -124,14 +158,19 @@ def main():
     (ROOT / "build").mkdir(exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=ROOT / "build", prefix="locked-set-"))
     try:
-        new = stage / "new"
+        new, copies = stage / "new", stage / "locks"
         new.mkdir()
+        locks = build and options.locks.resolve()
+        if build:
+            copy_locks(locks, options.images, copies)
         for image in options.images:
             if build:
-                make("build", image, options.locks / f"{image}.lock", [*arguments, "--out", new])
+                make("build", image, copies / f"{image}.lock", [*arguments, "--out", new],
+                     f"; its lock is a copy of {locks / image}.lock")
             else:
                 make("write", image, new / f"{image}.lock", arguments)
-        publish(stage, out, signals)
+        with alone():
+            publish(stage, out, signals)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
