@@ -174,27 +174,6 @@ static int make_path(char *out, size_t size, const char *name)
     return length >= 0 && (size_t)length < size ? 0 : -1;
 }
 
-static int valid_name(const char *name)
-{
-    size_t i;
-    size_t length = strlen(name);
-
-    if (length == 0 || length > AUTH_NAME_MAX)
-        return 0;
-    if (name[0] == '-' || name[0] == '.')
-        return 0;
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-        return 0;
-    for (i = 0; i < length; i++) {
-        unsigned char c = (unsigned char)name[i];
-
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
-            return 0;
-    }
-    return 1;
-}
-
 /* One transaction per invocation. Capture transient lookup/db details now;
  * caller-controlled stderr may block indefinitely, so emit only at done. */
 static char diagnostic[AUTH_NAME_MAX + 640];
@@ -602,7 +581,7 @@ int main(int argc, char **argv)
         lookup_failed(what, error);
         goto done;
     }
-    if (!valid_name(names)) {
+    if (!auth_valid_name(names)) {
         (void)fprintf(stderr, "%s: invalid user name\n", program);
         return 2;
     }

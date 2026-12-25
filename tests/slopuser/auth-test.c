@@ -1075,6 +1075,42 @@ static void test_login_request(void)
           "login request: refuse and wipe when reading fails");
 }
 
+/* The rule for an account name, for every byte as the first and as a later one. */
+static void test_valid_name(void)
+{
+    char name[AUTH_NAME_MAX + 2];
+    int wrong_first = 0;
+    int wrong_later = 0;
+    int c;
+
+    for (c = 1; c < 256; c++) {
+        int alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        char one[2] = {(char)c, '\0'};
+        char two[3] = {'a', (char)c, '\0'};
+
+        if (auth_valid_name(one) != (alnum || c == '_'))
+            wrong_first++;
+        if (auth_valid_name(two) != (alnum || c == '_' || c == '.' || c == '-'))
+            wrong_later++;
+    }
+    check(wrong_first == 0, "account name: the allowed first characters");
+    check(wrong_later == 0, "account name: the allowed later characters");
+    check(!auth_valid_name(NULL) && !auth_valid_name(""), "account name: refuse NULL and empty");
+    check(!auth_valid_name("..") && !auth_valid_name("a/b") && !auth_valid_name("a "),
+          "account name: refuse .., a slash and a space at the end");
+    check(auth_valid_name("a..") && auth_valid_name("0") && auth_valid_name("_-"),
+          "account name: accept dots and hyphens at the end, a digit and an underscore first");
+    memset(name, 'a', sizeof name);
+    name[AUTH_NAME_MAX] = '\0';
+    check(auth_valid_name(name), "account name: accept the longest");
+    name[AUTH_NAME_MAX] = 'a';
+    name[AUTH_NAME_MAX + 1] = '\0';
+    check(!auth_valid_name(name), "account name: refuse one byte more");
+    check(auth_valid_name_bytes("ab:c", 2) && !auth_valid_name_bytes("ab:c", 3) &&
+              !auth_valid_name_bytes("ab\0c", 4) && !auth_valid_name_bytes("ab", 0),
+          "account name: only the given bytes count");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
@@ -1089,6 +1125,7 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "usage: %s [verify HASH PASSWORD]\n", argv[0]);
         return 2;
     }
+    test_valid_name();
     test_fixed_vectors();
     test_malformed();
     test_locked();

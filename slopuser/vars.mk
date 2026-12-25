@@ -9,7 +9,8 @@ SLOPUSER_AUDIT := $(BUILD)/.audit-slopuser
 SLOPUSER_TEST := $(BIN)/slopuser-test
 SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/slopauth/db.o \
                       $(OBJ)/slopuser-test/slopauth/auth.o \
-                      $(OBJ)/slopuser-test/slopauth/attempts.o
+                      $(OBJ)/slopuser-test/slopauth/attempts.o \
+                      $(OBJ)/slopuser-test/slopauth/name.o
 SLOPUSER_TEST_AUDIT := $(BUILD)/.audit-slopuser-test
 GETTY := $(BIN)/getty
 GETTY_OBJS := $(OBJ)/slopuser/getty.o
@@ -29,7 +30,8 @@ PASSWD_OBJS := $(OBJ)/slopuser/passwd.o
 PASSWD_AUDIT := $(BUILD)/.audit-passwd
 PASSWD_TEST := $(BIN)/passwd-test
 PASSWD_TEST_OBJS := $(OBJ)/passwd-test/passwd.o $(OBJ)/passwd-test/slopauth/db.o \
-                    $(OBJ)/passwd-test/slopauth/auth.o $(OBJ)/passwd-test/slopauth/attempts.o
+                    $(OBJ)/passwd-test/slopauth/auth.o $(OBJ)/passwd-test/slopauth/attempts.o \
+                    $(OBJ)/passwd-test/slopauth/name.o
 PASSWD_TEST_AUDIT := $(BUILD)/.audit-passwd-test
 SLOPUSER_AUTH_TEST := $(BIN)/slopuser-auth-test
 SLOPUSER_AUTH_TEST_OBJ := $(OBJ)/tests/slopuser/auth-test.o

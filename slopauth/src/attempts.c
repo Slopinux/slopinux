@@ -53,29 +53,6 @@ struct parsed_line {
     size_t end;
 };
 
-static int valid_name(const char *name, size_t length)
-{
-    size_t i;
-
-    if (length == 0 || length > AUTH_NAME_MAX)
-        return 0;
-    if (name[0] == '-' || name[0] == '.')
-        return 0;
-    for (i = 0; i < length; i++) {
-        unsigned char c = (unsigned char)name[i];
-
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
-            return 0;
-    }
-    return 1;
-}
-
-static int valid_name_string(const char *name)
-{
-    return name != NULL && valid_name(name, strlen(name));
-}
-
 static int compare_names(const char *a, size_t a_len, const char *b, size_t b_len)
 {
     size_t common = a_len < b_len ? a_len : b_len;
@@ -145,7 +122,7 @@ static int parse_line(const char *data, size_t length, size_t start,
         return -1;
     }
     name_len = (size_t)(first_space - text);
-    if (!valid_name(text, name_len)) {
+    if (!auth_valid_name_bytes(text, name_len)) {
         errno = EINVAL;
         return -1;
     }
@@ -813,7 +790,7 @@ static int attempt_begin(const char *root, const char *name, int allow_nonroot_o
     if (attempt == NULL)
         return errno = EINVAL, -1;
     attempt->lock_fd = -1;
-    if (root == NULL || !valid_name_string(name) ||
+    if (root == NULL || !auth_valid_name(name) ||
         (!use_wall_clock && now < 0)) {
         errno = EINVAL;
         return -1;
@@ -943,7 +920,7 @@ static int attempt_finish(const char *root, const char *name,
     attempt->lock_fd = -1;
     if (!success)
         return close(fd); /* The charge is already durable. */
-    if (root == NULL || !valid_name_string(name) ||
+    if (root == NULL || !auth_valid_name(name) ||
         (!use_wall_clock && now < 0)) {
         (void)close(fd);
         errno = EINVAL;
@@ -1037,7 +1014,7 @@ static int check_or_reset(const char *root, const char *name, int allow_nonroot_
     int result = -1;
     int saved;
 
-    if (root == NULL || !valid_name_string(name)) {
+    if (root == NULL || !auth_valid_name(name)) {
         errno = EINVAL;
         return -1;
     }

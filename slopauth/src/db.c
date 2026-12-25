@@ -29,12 +29,12 @@
 #include <unistd.h>
 
 #include "aging.h"
+#include "auth.h"
 #include "db.h"
 #include "slopcrypto.h"
 
 #define DB_MAX_FILE (1024UL * 1024UL)
 #define DB_LINE_MAX 4096
-#define DB_NAME_MAX 256
 #define DB_LOCK_NAME ".slopuser.lock"
 #define DB_INTENT_NAME ".slopuser.intent"
 #define DB_INTENT_HEADER "slopuser-intent 1\n"
@@ -49,23 +49,6 @@ static sigset_t lock_saved_mask;
  * value `explained`. */
 static char explanation[512];
 static int explained;
-
-static int valid_name(const char *name)
-{
-    size_t i;
-    size_t length = strlen(name);
-
-    if (length == 0 || length > DB_NAME_MAX || name[0] == '-' || name[0] == '.')
-        return 0;
-    for (i = 0; i < length; i++) {
-        unsigned char c = (unsigned char)name[i];
-
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
-            return 0;
-    }
-    return 1;
-}
 
 static int parse_uint(const char *text, unsigned long max, unsigned long *value)
 {
@@ -1342,7 +1325,7 @@ int db_user_exists(const char *root, const char *name)
     size_t length;
     int result;
 
-    if (!valid_name(name))
+    if (!auth_valid_name(name))
         return 0;
     if (user_line(path, sizeof path, root) != 0)
         return 0;
@@ -1362,7 +1345,7 @@ int db_group_exists(const char *root, const char *name)
     size_t length;
     int result;
 
-    if (!valid_name(name))
+    if (!auth_valid_name(name))
         return 0;
     if (group_line(path, sizeof path, root) != 0)
         return 0;
@@ -1475,7 +1458,7 @@ int db_set_shadow(const char *root, const char *name, const char *hash)
     if (now < 0)
         return -1;
     long today = now / 86400;
-    if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
+    if (!auth_valid_name(name) || shadow_line(path, sizeof path, root) != 0)
         return -1;
     if (!db_user_exists(root, name)) {
         errno = ENOENT;
@@ -1527,7 +1510,7 @@ int db_lock_user(const char *root, const char *name)
     size_t field_length;
     char replacement[1024];
 
-    if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
+    if (!auth_valid_name(name) || shadow_line(path, sizeof path, root) != 0)
         return -1;
     if (!db_user_exists(root, name)) {
         errno = ENOENT;
@@ -1592,7 +1575,7 @@ int db_unlock_user(const char *root, const char *name)
     size_t field_length;
     char rebuilt[4096];
 
-    if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
+    if (!auth_valid_name(name) || shadow_line(path, sizeof path, root) != 0)
         return -1;
     if (!db_user_exists(root, name)) {
         errno = ENOENT;
@@ -1654,7 +1637,7 @@ int db_add_group(const char *root, const char *name, gid_t gid)
     char *old;
     size_t length;
 
-    if (!valid_name(name) || group_line(path, sizeof path, root) != 0) {
+    if (!auth_valid_name(name) || group_line(path, sizeof path, root) != 0) {
         errno = EINVAL;
         return -1;
     }
@@ -1723,7 +1706,7 @@ int db_del_group(const char *root, const char *name)
     unsigned long gid;
     int used;
 
-    if (!valid_name(name) || group_line(path, sizeof path, root) != 0)
+    if (!auth_valid_name(name) || group_line(path, sizeof path, root) != 0)
         return -1;
     if (strcmp(name, "root") == 0) {
         errno = EPERM;
@@ -1899,7 +1882,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
     int committed = 0;
     int result = -1;
 
-    if (!valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
+    if (!auth_valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
         shadow_line(shadow_path, sizeof shadow_path, root) != 0 ||
         group_line(group_path, sizeof group_path, root) != 0) {
         errno = EINVAL;
@@ -2003,7 +1986,7 @@ int db_del_user(const char *root, const char *name)
     int committed = 0;
     int result = -1;
 
-    if (!valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
+    if (!auth_valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
         shadow_line(shadow_path, sizeof shadow_path, root) != 0 ||
         group_line(group_path, sizeof group_path, root) != 0)
         return -1;

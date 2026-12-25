@@ -5,6 +5,9 @@
 
 #include "slopauth.h"
 
+/* auth_valid_name() for the `length` bytes at `name`, which need no terminator. */
+int auth_valid_name_bytes(const char *name, size_t length);
+
 /* Hash a password with a fresh 16-byte salt and 600,000 iterations. Returns 0 or -1
  * with errno set (E2BIG when the output does not fit, plus getrandom/PBKDF2 errors);
  * on failure all `size` bytes of `out` are wiped. */
