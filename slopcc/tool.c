@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopio.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -270,8 +271,6 @@ static void remove_partial(struct tool *t, const char *path)
 int tool_write_file(struct tool *t, const char *path, const void *data, size_t size,
                     unsigned mode, int replace)
 {
-    const unsigned char *p = data;
-    size_t done = 0;
     int fd;
 
     if (replace && unlink(path) != 0 && errno != ENOENT) {
@@ -286,24 +285,11 @@ int tool_write_file(struct tool *t, const char *path, const void *data, size_t s
             tool_error(t, "cannot write %s: %s", path, strerror(errno));
         return 0;
     }
-    while (done < size) {
-        ssize_t n = write(fd, p + done, size - done);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            tool_error(t, "cannot write %s: %s", path, strerror(errno));
-            (void)close(fd);
-            remove_partial(t, path);
-            return 0;
-        }
-        if (n == 0) {
-            tool_error(t, "cannot write %s: no progress", path);
-            (void)close(fd);
-            remove_partial(t, path);
-            return 0;
-        }
-        done += (size_t)n;
+    if (slop_write_all(fd, data, size) != 0) {
+        tool_error(t, "cannot write %s: %s", path, strerror(errno));
+        (void)close(fd);
+        remove_partial(t, path);
+        return 0;
     }
     if (close(fd) != 0) {
         tool_error(t, "cannot write %s: %s", path, strerror(errno));
