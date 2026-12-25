@@ -147,16 +147,18 @@ def test():
     check(digest(scratch / "dumped") == digest(BIN / "slophello"),
           "the image does not hold the installed program")
 
-    # Another version of that package becomes the default one during the build: after `list` gave
-    # the versions, before it and back afterwards, or when the files are copied already.
-    spam("install", "stage6-tests@1.0.0", "--root", state)
+    # Another version of the package with this program becomes the default one during the build:
+    # after `list` gave the versions, before it and back afterwards, or when the files are copied
+    # already.
+    name = next(name for name in PACKAGES if "bin/stage6-crash-writer" in PACKAGES[name])
+    spam("install", f"{name}@1.0.0", "--root", state)
     spam("rollback", "--root", state)
     spam("rollback", "--root", state)  # 1.0.0 again
     wrapper = scratch / "spam"
-    for when, before, after in (("list", "", "install stage6-tests@2.0.0"),
-                                ("list", "install stage6-tests@2.0.0", "rollback"),
-                                ("owns", "", "install stage6-tests@2.0.0"),
-                                ("check", "install stage6-tests@2.0.0", "")):
+    for when, before, after in (("list", "", f"install {name}@2.0.0"),
+                                ("list", f"install {name}@2.0.0", "rollback"),
+                                ("owns", "", f"install {name}@2.0.0"),
+                                ("check", f"install {name}@2.0.0", "")):
         old, new = (f"'{SPAM}' {command} --root '{state}' >/dev/null || exit 9" if command else ":"
                     for command in (before, after))
         wrapper.write_text(f"#!/bin/sh\n[ $1 = {when} ] || exec '{SPAM}' \"$@\"\n{old}\n"
@@ -166,7 +168,7 @@ def test():
         if after != "rollback":
             spam("rollback", "--root", state)
         version, = (p["version"] for p in json.loads(spam("list", "--json", "--root", state))
-                    if p["name"] == "stage6-tests" and p["default"])
+                    if p["name"] == name and p["default"])
         check(version == "1.0.0", f"the wrapper left {version}")
     build(state)
     check(digest(image) == normal, "the image differs after the changes of the profile")
