@@ -355,7 +355,10 @@ one and mark the old one `Superseded by D-NNN`.
      locked version is still taken. Otherwise every release of a package would make the
      existing locks useless.
   6. Only `locked_image.py write` writes a lock, and only it looks for the newest versions. A
-     lock that is not exactly as this command writes it is refused.
+     lock that is not exactly as this command writes it is refused. Before it writes one, it
+     builds the image from these inputs once and throws it away. So there is no lock for an image
+     that cannot be built, for example because a package does not have a program at the place
+     that `packages/base.toml` names. `make image-locks` takes as long as `make locked-images`.
   7. For the owners there are `make image-locks` and `make locked-images`, for the disk, the
      installer and Live together. Each replaces all three files or none. The installer builds
      its disk again from its own lock. Both run `scripts/locked_set.py`:
@@ -367,6 +370,9 @@ one and mark the old one `Superseded by D-NNN`.
        replacement fails, or Ctrl-C, SIGTERM or SIGHUP comes in between, all old files are put
        back and files that were not there before are removed. If that fails too, the directory
        with the old files stays and the message names it.
+     - Runs in the same checkout replace their sets one after the other. A build copies all
+       locks before it uses the first, and not while another run replaces them. For both, a run
+       locks the directory of the checkout with `flock`. That lock ends with the program.
      - It writes no byte of an image, so it is not in the locks.
   8. Images for development and CI are built from this tree as before. Every program is
      static, so a change in sloplibc changes all packages, and no lock could follow that.
@@ -391,8 +397,9 @@ one and mark the old one `Superseded by D-NNN`.
   - A set can be mixed after `kill -9`, a crash or a power failure between two replacements,
     which are three renames in a row. The old files are then in `build/locked-set-*/old`; after
     a power failure nothing is certain, because nothing is synced to the disk. Running the
-    command again gives a whole set. Two runs into the same directory at the same time are not
-    kept apart.
+    command again gives a whole set.
+  - Only these two commands wait for each other. Whoever copies the locks or images with another
+    program has to do it when neither runs.
   - The files are renamed, so `build/` and the place of the locks must be on one filesystem.
     Otherwise the command fails and changes nothing.
 
