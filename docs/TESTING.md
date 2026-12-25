@@ -316,7 +316,10 @@ the file of the component it tests.
   place outside must be refused with nothing changed there or beside it. A replacement that fails or
   gets a signal at the first, a middle or the last file, a directory or link in the place of a file,
   and a signal during the work must leave every old file, and no file that was not there before. If
-  the old files cannot be put back, they must be kept. About 80 s.
+  the old files cannot be put back, they must be kept. A run that writes or reads the locks while
+  another one has replaced only the first of them must wait, and all three must then be of one run,
+  also if the first run is stopped. No lock may be written if a package does not have a program
+  where `packages/base.toml` says. About 160 s.
 - `make image-report-test` (part of `check`) — reads every entry of the Stage 6 image with
   `debugfs` and requires exactly the entries of `stage6-root.img.report` (D-251). In a copy of
   the image a changed file, mode and link, an additional file and directory, and a missing
