@@ -41,17 +41,27 @@ _spec.loader.exec_module(elf_audit)
 
 
 class Profile:
-    """The default profile of a SPAM state directory."""
+    """The default profile of a SPAM state directory as it is now. Its files, their packages and
+    the versions are those of one generation. A generation never changes, and every change of the
+    profile makes a new one, also a rollback; SPAM answers about the current one."""
 
     def __init__(self, spam, state):
         self.spam, self.state = spam, state
-        self.tree = Path(state, "profiles/default/current/tree")
+        self.current = Path(state, "profiles/default/current")
+        self.generation = self.current.resolve()
+        self.tree = self.generation / "tree"
         self.versions = {package["name"]: package["version"]
                          for package in self.ask("list") if package["default"]}
+
+    def same(self):
+        if self.current.resolve() != self.generation:
+            sys.exit(f"image_report: the packages in {self.state} changed during the build; "
+                     "no image was built")
 
     def ask(self, *command):
         result = subprocess.run([self.spam, *command, "--json", "--root", self.state],
                                 stdout=subprocess.PIPE)
+        self.same()  # so the answer is about this generation
         if result.returncode:
             sys.exit(f"image_report: spam {' '.join(command)} failed")
         return json.loads(result.stdout)
@@ -134,7 +144,8 @@ class Report:
         return row
 
     def write(self, image, name):
-        """Write NAME.report beside `image`, the finished image, which will be called NAME."""
+        """Write NAME.report beside `image`, the finished image, which will be called NAME. Both
+        are in a private directory: this would write through a link."""
         text = HEADER.format(name=name, digest=digest(image)) + "".join(
             "\t".join((path, *row)) + "\n" for path, row in sorted(self.rows.items()))
         image.with_name(f"{name}.report").write_text(text)
