@@ -210,8 +210,9 @@ image is a development image, built from this tree. Only an owner signs, publish
    `packages/base.toml`. Neither is written yet, and without the first the locks would name
    Arch's kernel. **Owner:** merge it.
 2. **Owner:** publish the SDK of the merged commit if its number has no release yet ([step
-   2](#moving-a-component)), because step 4 compares with its libraries. On the same commit, sign
-   and publish in `core` the packages that `make packages` writes
+   2](#moving-a-component)), because the checks here and in step 4 compare with its libraries. Then
+   [tag each package](#the-tag-of-a-package-made-here) on the same commit and check the tags. Only
+   then sign the packages that `make packages` writes on it, and publish them in `core`
    ([LIVE-REPO.md](spam/LIVE-REPO.md#publishing)). Leave out a component that has moved: its
    package comes from its own release ([step 8](#moving-a-component)). A version never has two
    archives.
@@ -226,7 +227,8 @@ image is a development image, built from this tree. Only an owner signs, publish
    ```
 
 4. **Agent:** add a line to `packages/released.txt` for each new archive, with the commit that it
-   was made from; for `slopcc-bootstrap` that is the lowest release of `slopcc` with its version.
+   was made from, which is that of its tag; for `slopcc-bootstrap` that is the lowest release of
+   `slopcc` with its version.
    Add one also for each new release, made with the SDK in its own repository, of a package that
    is in no image (`slopcc`, `slopcc-bootstrap`, `slophello`, `sloplibc`, `slopcrypto`). Then
    check what the packages contain (D-259):
@@ -263,6 +265,32 @@ image is a development image, built from this tree. Only an owner signs, publish
 
 For an update, publish the new packages and repeat steps 3 to 7. A new kernel, loader or tool
 and a changed file of `config/slop` or of the scripts in the locks need them too.
+
+### The tag of a package made here
+
+A package that is released from this repository, one of `packages/base.toml` or `slopcc` as long as
+it is here, gets the tag `NAME-vX.Y.Z` (D-267). A component's own repository uses `vX.Y.Z`, and the
+SDK `sdk-N`. Only an owner sets the tag, never an agent. `COMMIT` is the merged commit of `main` that
+the package is built from, as its full ID, and `X.Y.Z` the version there. For several
+packages, repeat the lines with `git tag` and `git push`, and give `--tag` once for each:
+
+```sh
+git fetch origin
+git tag NAME-vX.Y.Z COMMIT
+git push origin NAME-vX.Y.Z
+python3 scripts/released_inputs.py --tag NAME-vX.Y.Z
+```
+
+Do this after the SDK is published and **before signing**. The last command needs only the tag, no
+archive and no record. It refuses a tag that is missing or not on `main`, another version than the
+one at that commit, and old libraries. Until the package is published, a wrong tag can be deleted
+(`git push origin --delete NAME-vX.Y.Z` and `git tag -d NAME-vX.Y.Z`) and set again. A published
+version can never be used again, so a mistake found later costs a new version. After publication
+never move or delete the tag: the record in `packages/released.txt` must name its commit. Build the
+package on exactly this commit, because no check can see what an archive was built from.
+
+The tag starts no workflow: `ci.yml` runs for branches and pull requests, and `sdk-release.yml` only
+for `sdk-*`.
 
 ## Phase 3 — tools for separate projects, and pilots
 
@@ -551,9 +579,10 @@ where again only an owner merges, tags, signs and publishes:
    code (after step 9 of its move the new pin instead); for `sloplibc` and `slopcrypto` a higher
    number in `scripts/sdk-version`; and higher versions of the affected packages of this
    repository.
-2. **Owner:** merge it, publish the SDK (the tag `sdk-N`) if its number is new, then, of the
-   packages that `make packages` and `make slopcc-packages` write on this commit, sign and publish
-   those with a new version.
+2. **Owner:** merge it and publish the SDK (the tag `sdk-N`) if its number is new. Then
+   [tag each package](#the-tag-of-a-package-made-here) of this repository with a new version on this
+   commit and check the tags. Only then sign and publish these packages, as `make packages` and
+   `make slopcc-packages` write them on this commit.
 3. **Agent:** in each affected component repository a pull request with a higher version and a
    new pin of what was fixed: `sdk.lock`, or for `sloptls` the `sloptls.lock` of `spam`. `slopcc`
    comes first, because the recipes of the others build with it; `slopcc-bootstrap` gets a higher
@@ -571,9 +600,8 @@ where again only an owner merges, tags, signs and publishes:
 
 5. **Owner or agent:** new locks and images ([above](#the-first-released-images), steps 3 to
    7). The check in step 4 there names every package that still contains the old library: those in
-   the locks, and the newest one of each name in `packages/released.txt`. It cannot check a `slopcc`
-   that was made here (D-259): compare its commit with the fix by hand. The fixed images have to
-   be out before the next two steps, which tell users to take them.
+   the locks, and the newest one of each name in `packages/released.txt`, also a `slopcc` that was
+   made here. The fixed images have to be out before the next two steps, which tell users to take them.
 6. **Owner:** when that check passes, withdraw the faulty versions in every channel that has them,
    so that `spam check` warns whoever installed one ([README](spam/README.md)). `admin.py` and
    `publisher.py` are those of [spam-tools](https://github.com/Slopinux/spam-tools), `PIN` is the

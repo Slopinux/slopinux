@@ -317,7 +317,8 @@ the file of the component it tests.
   or wrong record, repository, tag, commit, version or library, a `slopcc-bootstrap` recorded with
   any commit but that of the lowest `slopcc` release with its version, an SDK that is not
   published, and a release named with `--library` that has no tag, and say so if Git fails for
-  another reason.
+  another reason. A package made here needs the tag `NAME-vX.Y.Z` on the recorded commit of `main`
+  (D-267); `--tag`, the check before signing, must refuse the same mistakes.
 - `make released-records-check` (part of `check`) — every package in a `packages/*.lock` has a
   line in `packages/released.txt` (D-259). It needs no network and passes without a lock. What
   the packages contain is not checked there: somebody has to run `scripts/released_inputs.py`.

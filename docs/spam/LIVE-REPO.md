@@ -51,6 +51,8 @@ All four channels work the same way:
 The tools are in [spam-tools](https://github.com/Slopinux/spam-tools), whose README has the
 commands. An owner:
 
+0. for a package made in this repository, sets its tag `NAME-vX.Y.Z` and checks it
+   ([the commands](../DECENTRALIZATION.md#the-tag-of-a-package-made-here));
 1. fetches and verifies the channel's current metadata into a new directory;
 2. signs the package with a package key (`spam package`), or checks one already signed;
 3. signs the new `targets` metadata with `admin.py publish`, which writes one JSON file and
@@ -87,7 +89,7 @@ an owner adds to the tag's release page on GitHub (D-254, D-261). A directory wi
 an owner signs the `targets` metadata; the server no longer imports them by itself.
 
 For `slopcc`, `make slopcc-packages` writes the prepared trees to
-`build/slopcc-packages/packages/`. Run it on the commit to publish, with
+`build/slopcc-packages/packages/`. Run it on the commit of the tag `slopcc-vX.Y.Z`, with
 `make run-test-slopcc-package` passing, and give `slopcc` there to `spam package`. A package
 signed this way has the same files as one made by `spam build`, but is not marked as built
 locally (`[local-build]`, D-133).
@@ -97,9 +99,11 @@ packages, `release/slopcc` and `release/slopcc-bootstrap`; the second has no `re
 For the programs of the base system, `make packages` writes one tree for each package of
 `packages/base.toml` to `build/packages/` (D-245), without recipes. None is published yet, and
 the owners first decide who signs for `core`. On the commit to publish, with `make check`
-passing and the version in `packages/base.toml` never published before:
+passing and the version in `packages/base.toml` never published before, the tag is set and checked
+first, for example `slopnet-v0.1.0`. Then, on the commit of the tag:
 
 ```sh
+git switch --detach slopnet-v0.1.0
 make packages
 (cd build/packages && sha256sum -c SHA256SUMS)
 spam package build/packages/slopnet --sign-key KEY --output OUT

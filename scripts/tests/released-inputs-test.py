@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/released_inputs.py (D-259), with small repositories made here.
+"""Tests for scripts/released_inputs.py (D-259, D-267), with small repositories made here.
 
 usage: released-inputs-test.py
 
@@ -8,13 +8,14 @@ has the old program, and the SDK is new but the release pins an old sloptls. Eac
 reported although every sdk.lock on main is right. Then the packages that Slopinux/slopinux
 itself releases, those in no image, a fix that the SDK or the copy of a library here did not
 get, a new SDK that changes nothing for a package, the part that `make check` runs, and
-everything about the records and arguments that must not pass.
+everything about the records, tags and arguments that must not pass.
 
 Environment: BUILD. Everything is written below BUILD/test/released-inputs.
 """
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,15 @@ def run(versions, records, *more, program=ROOT / "scripts/released_inputs.py", d
     return result.returncode, result.stdout
 
 
+def tagged(*tags, more=()):
+    """The check before signing."""
+    result = subprocess.run(
+        [sys.executable, "-B", ROOT / "scripts/released_inputs.py", "--repositories", WORK,
+         *(f"--tag={tag}" for tag in tags), *more],
+        env=ENV, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return result.returncode, result.stdout
+
+
 def passed(result, *texts):
     status, output = result
     check(status == 0 and all(text in output for text in ("PASS", *texts)), output)
@@ -131,12 +141,16 @@ WORK.mkdir(parents=True)
 commit("slopinux", {"README.md": "before the first SDK\n"})
 stopped(run({"slopinit": "0.1.0"}, [record("slopinit", "0.1.0", "0" * 40, "slopinux")]),
         "the main branch of slopinux has no scripts/sdk-version")
+git("slopinux", "branch", "--move", "main", "other")
+stopped(run({"slopinit": "0.1.0"}, [record("slopinit", "0.1.0", "0" * 40, "slopinux")]),
+        "slopinux has no branch main")
+git("slopinux", "branch", "--move", "other", "main")
 
 # The first release: everything but slopfetch is made here, spam too (D-259).
 FAULTY = {"sloplibc/a.c": "faulty\n", "slopcrypto/b.c": "good\n", "sloptls/c.rs": "faulty\n",
           "scripts/toolchain.mk": "CFLAGS := -O2\n", "scripts/sdk-version": "2\n"}
 FIRST = {"slopinit": "0.1.0", "spam": "0.1.0"}
-sdk_2 = here(FAULTY, FIRST, "sdk-2")
+sdk_2 = here(FAULTY, FIRST, "sdk-2", "slopinit-v0.1.0", "spam-v0.1.0")
 for name in ("sloplibc", "sloptls"):
     commit(name, {"README.md": "no release yet\n"})
 fetch_old = commit("slopfetch", pins(OLD), "v0.1.3")
@@ -174,7 +188,7 @@ stopped(run(OLD_VERSIONS, OLD_RECORDS, "--repositories", WORK / "nowhere"),
 
 # A fix in sloptls, without a new SDK. The old spam must be released again.
 tls = here({"sloptls/c.rs": "fixed\n", "sloptls/repository/settings.mk": "only here\n"},
-           {"slopinit": "0.1.0", "spam": "0.1.1"})
+           {"slopinit": "0.1.0", "spam": "0.1.1"}, "spam-v0.1.1")
 refused(run(OLD_VERSIONS, OLD_RECORDS), "spam 0.1.0: sloptls is not that of the main branch")
 SPAM_HERE = record("spam", "0.1.1", tls, "slopinux")
 passed(run({"spam": "0.1.1"}, [SPAM_HERE]))
@@ -199,7 +213,7 @@ NEXT = {"slopinit": "0.1.1", "slopsh": "0.1.0"}
 here({"sloplibc/a.c": "fixed\n"}, NEXT)
 stopped(run(OLD_VERSIONS, OLD_RECORDS),
         "has a newer sloplibc than sdk-2: raise scripts/sdk-version")
-early = here({"scripts/sdk-version": "3\n"}, NEXT)
+early = here({"scripts/sdk-version": "3\n"}, NEXT, "slopinit-v0.1.1")
 stopped(run(OLD_VERSIONS, OLD_RECORDS), "slopinux has no tag sdk-3")
 passed(run(OLD_VERSIONS, OLD_RECORDS, "--sdk", "2"), f"the libraries of sdk-2, commit {sdk_2}")
 
@@ -299,6 +313,7 @@ passed(run(VERSIONS, sorted([*GOOD, LIBC])), "in no image: sloplibc 0.1.0)")
 commit("sloplibc", {"sloplibc/a.c": "fixed again\n"}, "v0.1.1")
 UNCOPIED = "sdk-3: sloplibc is not that of its release 0.1.1"
 refused(run(VERSIONS, GOOD), UNCOPIED)
+refused(tagged("slopinit-v0.1.1"), UNCOPIED)
 refused(run(VERSIONS, sorted([*GOOD, LIBC])), UNCOPIED,
         "sloplibc 0.1.0: 0.1.1 is released, but has no record")
 passed(run(VERSIONS, GOOD, "--library", "sloplibc=0.1.0"))
@@ -321,10 +336,12 @@ crypto = here({"slopcrypto/b.c": "fixed\n", "scripts/sdk-version": "5\n"},
               {**NEXT, "slopuser": "0.1.1"}, "sdk-5")
 USER = record("slopuser", "0.1.1", crypto, "slopinux")
 USER_OLD = record("slopuser", "0.1.1", early, "slopinux")
-refused(run({**VERSIONS, "slopuser": "0.1.1"}, sorted([*GOOD, USER])),
-        "spam 0.1.4: slopcrypto of its sdk-3 is not that of sdk-5")
+git("slopinux", "tag", "slopuser-v0.1.1", early)
 refused(run({"slopuser": "0.1.1"}, [USER_OLD]), "packages/base.toml of slopinux does not have",
         "slopuser 0.1.1: slopcrypto is not that of sdk-5")
+git("slopinux", "tag", "--force", "slopuser-v0.1.1", crypto)
+refused(run({**VERSIONS, "slopuser": "0.1.1"}, sorted([*GOOD, USER])),
+        "spam 0.1.4: slopcrypto of its sdk-3 is not that of sdk-5")
 SDK_5 = f"{digest('sdk 5')} {SITE}/slopinux/releases/download/sdk-5/slopinux-sdk-5.tar.gz"
 VERSIONS = {**VERSIONS, "spam": "0.1.5"}
 GOOD[2] = SPAM = record("spam", "0.1.5", commit("spam", pins(SDK_5, NEW_TLS), "v0.1.5"))
@@ -333,9 +350,104 @@ passed(run({**VERSIONS, "slopuser": "0.1.1"}, sorted([*GOOD, USER])), "the libra
 here({"scripts/toolchain.mk": QEMU + "LDFLAGS := -s\n"}, NEXT)
 stopped(run(VERSIONS, GOOD), "has a newer scripts/toolchain.mk than sdk-5")
 refused(run({"slopinit": "0.1.2"}, [record("slopinit", "0.1.2", here({}, {
-    **NEXT, "slopinit": "0.1.2"}), "slopinux")], "--sdk", "5"),
+    **NEXT, "slopinit": "0.1.2"}, "slopinit-v0.1.2"), "slopinux")], "--sdk", "5"),
         "slopinit 0.1.2: scripts/toolchain.mk is not that of sdk-5")
-here({"scripts/toolchain.mk": QEMU}, NEXT)
+
+# A package made here has the tag NAME-vX.Y.Z (D-267). Before it is signed, --tag checks the same
+# without a record; a run of it prints the commit, which is what the record has to name.
+MAKER = "scripts/make-slopcc-packages.py"
+maker = (ROOT / MAKER).read_text()
+cc_version = re.search(r'"slopcc": "([0-9.]+)"', maker)[1]
+BOX, CC_TAG = "slopbox-v0.1.0", f"slopcc-v{cc_version}"
+made = here({"scripts/toolchain.mk": QEMU, MAKER: maker}, {**NEXT, "slopbox": "0.1.0"})
+BOX_HERE = [record("slopbox", "0.1.0", made, "slopinux")]
+
+
+def both(message):
+    """The check of the record and the one before signing must refuse it with this alone."""
+    refused(run({"slopbox": "0.1.0"}, BOX_HERE), f"slopbox 0.1.0: {message}")
+    refused(tagged(BOX), f"slopbox 0.1.0: {message}")
+
+
+# No tag, those of another package, of another version and in the form of another repository.
+MISSING = f"slopbox 0.1.0: the record says commit {made}, but the tag {BOX} of slopinux is missing"
+refused(run({"slopbox": "0.1.0"}, BOX_HERE), MISSING)
+for name in ("slopsh-v0.1.0", "slopbox-v0.1.1", "v0.1.0", "slopbox-0.1.0"):
+    git("slopinux", "tag", name, made)
+    refused(run({"slopbox": "0.1.0"}, BOX_HERE), MISSING)
+stopped(tagged(BOX), f"slopinux has no tag {BOX}")
+# A light tag, then an annotated one.
+for kind in ([], ["--annotate", "--message", "test"]):
+    git("slopinux", "tag", "--force", *kind, BOX, made)
+    passed(run({"slopbox": "0.1.0"}, BOX_HERE))
+    passed(tagged(BOX), f"  {BOX} {made}\n", "the libraries of sdk-5")
+# The tag on another commit of main, which has the same version and libraries.
+later = here({"README.md": "a later commit\n"}, {**NEXT, "slopbox": "0.1.0"})
+git("slopinux", "tag", "--force", BOX, later)
+refused(run({"slopbox": "0.1.0"}, BOX_HERE),
+        f"says commit {made}, but the tag {BOX} of slopinux is {later}")
+# Another version at the commit than in the tag.
+refused(run({"slopbox": "0.1.1"}, [record("slopbox", "0.1.1", made, "slopinux")]),
+        f"slopbox 0.1.1: packages/base.toml of slopinux does not have this version at {made}")
+refused(tagged("slopbox-v0.1.1"), "slopbox 0.1.1: packages/base.toml of slopinux does not have")
+# A commit that was never merged, then the same one merged.
+git("slopinux", "checkout", "--quiet", "-b", "side")
+side = here({"README.md": "not merged\n"}, {**NEXT, "slopbox": "0.1.0"})
+git("slopinux", "checkout", "--quiet", "main")
+git("slopinux", "tag", "--force", BOX, side)
+BOX_HERE = [record("slopbox", "0.1.0", side, "slopinux")]
+both(f"commit {side} is not in the history of the main branch of slopinux")
+git("slopinux", "merge", "--quiet", "--no-ff", "--message", "test", "side")
+passed(run({"slopbox": "0.1.0"}, BOX_HERE))
+# Only `main` counts, whatever branch or commit is checked out in the repository. The other branch
+# has a tag that is not on main, lacks one that is, and has another SDK number.
+git("slopinux", "checkout", "--quiet", "-b", "candidate")
+ahead = here({"scripts/sdk-version": "6\n"}, {**NEXT, "slopbox": "0.1.2"}, "slopbox-v0.1.2")
+git("slopinux", "checkout", "--quiet", "main")
+behind = here({"README.md": "main goes on\n"}, {**NEXT, "slopbox": "0.1.3"}, "slopbox-v0.1.3")
+AHEAD = [record("slopbox", "0.1.2", ahead, "slopinux")]
+BEHIND = [record("slopbox", "0.1.3", behind, "slopinux")]
+NOT_MERGED = f"slopbox 0.1.2: commit {ahead} is not in the history of the main branch of slopinux"
+for checkout in (["main"], ["candidate"], ["--detach", "candidate"]):
+    git("slopinux", "checkout", "--quiet", *checkout)
+    refused(tagged("slopbox-v0.1.2"), NOT_MERGED)
+    refused(run({"slopbox": "0.1.2"}, AHEAD), NOT_MERGED)
+    passed(tagged("slopbox-v0.1.3"), f"  slopbox-v0.1.3 {behind}\n", "the libraries of sdk-5")
+    passed(run({"slopbox": "0.1.3"}, BEHIND), "the libraries of sdk-5")
+git("slopinux", "checkout", "--quiet", "main")
+git("slopinux", "tag", "--delete", "slopbox-v0.1.2", "slopbox-v0.1.3")
+git("slopinux", "branch", "--quiet", "--delete", "--force", "candidate")
+here({}, {**NEXT, "slopbox": "0.1.0"})
+# slopcc has its version in another file. Its package contains sloplibc.
+CC_HERE = record("slopcc", cc_version, made, "slopinux")
+refused(run({"slopbox": "0.1.0"}, [*BOX_HERE, CC_HERE]),
+        f"slopcc {cc_version}: the record says commit {made}, but the tag {CC_TAG} of slopinux is "
+        "missing")
+git("slopinux", "tag", CC_TAG, made)
+passed(run({"slopbox": "0.1.0"}, [*BOX_HERE, CC_HERE]), f"in no image: slopcc {cc_version})")
+passed(tagged(BOX, CC_TAG), f"  {BOX} {side}\n  {CC_TAG} {made}\n")
+git("slopinux", "tag", "slopcc-v9.0.0", made)
+refused(tagged("slopcc-v9.0.0"), f"slopcc 9.0.0: {MAKER} of slopinux does not have this version")
+# A library that none of these packages contains, as a misspelt name would be.
+refused(tagged(BOX, more=("--library", "slopssl=0.1.1")), "no package contains the library slopssl")
+# The libraries are compared before signing too.
+git("slopinux", "tag", "--force", "slopinit-v0.1.0", sdk_2)
+refused(tagged("slopinit-v0.1.0"), "slopinit 0.1.0: sloplibc is not that of sdk-5")
+# A repository of its own has vX.Y.Z, and the other form does not replace it.
+own = commit("slopfetch", {"VERSION": "0.1.6\n"}, "slopfetch-v0.1.6")
+OWN = [record("slopfetch", "0.1.6", own)]
+refused(run({"slopfetch": "0.1.6"}, OWN), "but the tag v0.1.6 of slopfetch is missing")
+git("slopfetch", "tag", "v0.1.6")
+passed(run({"slopfetch": "0.1.6"}, OWN))
+for more, message in ((["--tag", "slopbox"], "not NAME-vX.Y.Z: slopbox"),
+                      (["--tag", BOX, "--records-only"], "not allowed with"),
+                      (["--tag", BOX, WORK / "disk.lock"], "--tag takes no LOCK")):
+    result = subprocess.run([sys.executable, "-B", ROOT / "scripts/released_inputs.py", *more],
+                            env=ENV, text=True, capture_output=True)
+    check(result.returncode == 2 and message in result.stderr, result.stderr)
+git("slopinux", "tag", "--delete", BOX, "slopbox-v0.1.1")
+here({}, NEXT)
+
 # The packages that are not compared with slopcrypto: the build rules here do not link it to them.
 # Those of slopcc link it only to the programs of its tests.
 for name in released_inputs.WITHOUT_SLOPCRYPTO - {"slopcc", released_inputs.BOOTSTRAP}:
@@ -371,6 +483,8 @@ good = commit("slopsh", pins(NEW), "v0.1.0")
 commit("slopbox", pins(OLD), "v0.1.0")
 stopped(run({"slopbox": "0.1.0"}, [record("slopbox", "0.1.0", good, "slopsh")]),
         "slopbox 0.1.0 cannot be from slopsh, only from slopbox or slopinux")
+git("slopinux", "tag", "slopbox-v0.1.0", early)
+git("slopinux", "tag", "--force", "slopinit-v0.1.2", early)
 refused(run({"slopbox": "0.1.0"}, [record("slopbox", "0.1.0", early, "slopinux")]),
         "slopbox 0.1.0: packages/base.toml of slopinux does not have this version")
 refused(run({"slopinit": "0.1.2"}, [record("slopinit", "0.1.2", early, "slopinux")]),
