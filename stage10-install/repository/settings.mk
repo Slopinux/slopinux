@@ -1,7 +1,7 @@
 # What sdk/component.mk has to know about stage10-install.
 
 # The version of the next release, only here: stage10-install does not print one.
-RELEASE_VERSION   := 0.1.0
+RELEASE_VERSION   := 0.1.1
 RELEASE_PROGRAMS  := stage10-install
 RELEASE_DIRECTORY := libexec
 RELEASE_SOURCES   := LICENSE $(wildcard stage10-install/*.[ch])
