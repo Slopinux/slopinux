@@ -7,7 +7,7 @@ Run after `make slopcc-libc` (the objects under BUILD/slop) and the GCC build of
 files (BUILD/obj, BUILD/lib, BUILD/bin). For every object of the slopcc build:
 
   1. the assembler: its assembly (X.s, written by slopcc) assembled again by GNU as must
-     give an object equal to slopas's under tests/slopcc/as_elf.py's comparison (the
+     give an object equal to slopas's under as_elf.py's comparison (the
      same sections, contents, symbols and relocations; not byte identity);
   2. the GCC-compiled object of the same source with the same options must have
        - the same global and weak symbols defined, each with the same binding, type
@@ -100,7 +100,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, "tests", "slopcc"))
+sys.path.insert(0, HERE)
 import as_elf  # noqa: E402
 import elfread  # noqa: E402
 import linkmap  # noqa: E402

@@ -1,7 +1,7 @@
 # The Makefile of a component in its own repository, except for the rule that fetches the SDK
 # (D-249). That Makefile sets COMPONENT and includes this file, which reads sdk.mk, the
-# component's vars.mk and rules.mk as in the Slopinux repository, and settings.mk. The rules
-# add to ALL_TARGETS, CHECK_TARGETS and QEMU_SUITES here too. settings.mk sets:
+# component's vars.mk and rules.mk as in the Slopinux repository, and between them settings.mk.
+# The rules add to ALL_TARGETS, CHECK_TARGETS and QEMU_SUITES here too. settings.mk sets:
 #
 #   RELEASE_VERSION   the version, MAJOR.MINOR.PATCH
 #   RELEASE_PROGRAMS  the programs of build/bin that the package has in its bin/
@@ -15,7 +15,10 @@
 #                     from which a user builds the library with the component's vars.mk and
 #                     library.mk
 #
-# and adds the boot tests and what else the component needs only there.
+# or neither, if its release is of another kind: then settings.mk has the target `release`,
+# which writes build/release and tries it (D-255).
+#
+# It adds the boot tests and what else the component needs only there.
 #
 # A component that links a library with its own repository has a NAME.lock, which pins the
 # source of the library NAME as sdk.lock pins the SDK (D-254). The Makefile unpacks it to NAME/,
@@ -38,8 +41,12 @@ $(error make release works only with $(CURDIR)/build, not with BUILD=$(BUILD))
 endif
 endif
 include $(LIBRARIES:%=%/vars.mk) $(COMPONENT)/vars.mk
-include $(LIBRARIES:%=%/library.mk) $(COMPONENT)/rules.mk
+include $(LIBRARIES:%=%/library.mk)
+# Every file the build rules are read from, as the top Makefile there has it.
+BUILD_FILES := Makefile settings.mk $(SDK)/SHA256SUMS $(COMPONENT)/vars.mk $(COMPONENT)/rules.mk \
+               $(LIBRARIES:%=%/vars.mk) $(LIBRARIES:%=%/library.mk)
 include settings.mk
+include $(COMPONENT)/rules.mk
 
 all: $(ALL_TARGETS)
 
@@ -115,6 +122,7 @@ release: $(LIBDIR)/$(RELEASE_LIBRARY)
 	@cmp $(LIBDIR)/$(RELEASE_LIBRARY) $(TRIAL)/build/lib/$(RELEASE_LIBRARY)
 	@echo "release: the archive gives the same $(RELEASE_LIBRARY)"
 else
+ifdef RELEASE_PROGRAMS
 RELEASE_FILES = $(if $(RELEASE_SOURCES),--sources $(sort $(RELEASE_SOURCES))) \
                 --programs $(foreach program,$(RELEASE_PROGRAMS),bin/$(program)=build/bin/$(program))
 release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
@@ -122,4 +130,5 @@ release: $(RELEASE_PROGRAMS:%=$(BUILD)/.audit-%) sdk-parts-check
 	@$(PYTHON) $(SDK)/release.py prepare recipe 0.0.0 build/previous $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py prepare recipe $(VERSION) build/release $(RELEASE_FILES)
 	@$(PYTHON) $(SDK)/release.py try build/release $(SDK)/bin/spam --previous build/previous
+endif
 endif

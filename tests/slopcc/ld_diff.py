@@ -184,7 +184,7 @@ def run(cmd, **kw):
 
 
 def audit(binary, mapfile):
-    p = run([PYTHON, "scripts/elf-audit.py", "--map", mapfile, binary])
+    p = run([PYTHON, os.environ.get("ELF_AUDIT", "scripts/elf-audit.py"), "--map", mapfile, binary])
     if p.returncode != 0:
         return "ELF audit failed:\n" + p.stdout.decode("utf-8", "replace")
     return None

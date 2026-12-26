@@ -371,7 +371,7 @@ the file of the component it tests.
   Then the component's directory in `tests/` is added and 25 test programs are compared in
   the same way: every one that links the SDK's test part, UBSan builds above all, and the
   other C ones. `slopcc` also compiles itself with the SDK's source of `sloplibc` (stage 2,
-  `-O0`), and the five tools must equal those of `make slopcc-stage2` (D-248).
+  `-O0`) and the SDK's copy of the build driver, and the five tools must equal those of `make slopcc-stage2` (D-248).
   The test then requires a failure for: a private `sloplibc` header, a header
   and an object of another component, a header and a command that reach out of the
   directory, `spam` without `sloptls`, a production program that uses the SDK's test or
@@ -388,13 +388,17 @@ the file of the component it tests.
   new repository, with a stand-in for `curl` that serves the archive of `make sdk-archive`, the
   programs must equal the ordinary build's, and `make release` must make and try a release. The
   suites that `suites` in `split.toml` names must pass; `spam` builds only what these need.
-  The recipe's commands, run on this host with `slopsh` and `slopcc`, must give programs that
-  pass the suite `recipe-suite` there, also with a source file more.
+  The recipe's commands, run on this host with `slopsh` and `slopcc`, must install the files of
+  the package with their modes and no others, so that a recipe cannot hide a command of the
+  system either (D-243), and its programs must pass the suite `recipe-suite` there, also with a
+  source file more.
   A library has no recipe; its `make release` builds it from the released archive (D-254).
   `spam` has none either, and gets the source of `sloptls` as such an archive, made here. That
   archive must be refused when it is changed, and the unpacked source when its lock is newer or
   changed, or when a file in it was edited or added.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
+  slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
+  starting package, must give the `slopcc` package byte for byte (D-255).
   What is the same for every component is tested with `slopfetch` only: all of `make check`, a
   made-up history with merges and renames, one with the same change on two branches, and what
   must fail: each path left out of the list or in two, a UBSan program that `settings.mk` does not
@@ -402,7 +406,7 @@ the file of the component it tests.
   broken download, a changed archive, and a wrong SDK, version, commit or output directory. As root it
   runs make as user 65534, because `spam package` refuses root. CI checks out one commit, so
   there only the made-up history has more than one. A component takes about 4 s
-  to 12 s and `spam` 45 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
+  to 12 s, `spam` 45 s and `slopcc` 50 s, side by side with `make -j`. `slopsh` takes 40 s, mostly pauses of `slopsh-test`, and
   `make check` runs it alone after that suite, because it also builds. The whole `make check` of a new repository, with the static
   analysis, a second build and every UBSan suite, runs there and not here.
 - `make run-test-sdk` (part of `run-tests`) — boots components without this repository, in
@@ -426,7 +430,8 @@ the file of the component it tests.
   (#496); the test runs that function with a `pacman` that fails, and refuses any other `pacman`
   command except `pacman -Q`. The Rust of the SDK's
   `toolchain.mk` must be installed as in `ci.yml`, and only for a repository with Rust sources
-  (D-254). The test breaks each of these rules in copies of the three files and must notice it.
+  (D-254) or a job in a checkout of this one. slopcc must have a job for each `system-` target
+  (D-255). The test breaks each of these rules in copies of the three files and must notice it.
   The workflows themselves run only on GitHub.
 - `make release-test` (part of `check`) — `scripts/release.py` in copies of a repository of
   `slophello`, with the recipe files in `tests/release/slophello/` (D-241). The inputs made

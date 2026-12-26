@@ -17,21 +17,25 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
 A library has no recipe: `make release` builds it from the released archive alone (D-254).
 A component that links one gets its source as such an archive, made here from the library's
 files, and curl serves that too. spam's suites must refuse a sloptls without the files for tests.
+slopcc's release has two packages, which must be those of `make slopcc-packages`, and the
+recipe's result must be the package itself (D-255).
 
 What is the same for every component is tested with FULL only: all of `make check`, a made-up
-history with merges and renames, one with the same change on two branches, and what must fail: a
-file left out of the repository or of its list, a shallow clone, a broken download, a wrong
-archive, SDK, version or commit.
+history with merges and renames, one with the same change on two branches, that `make clean` spares
+the component's sources, and what must fail: a file left out of the repository or of its list, a
+shallow clone, a broken download, a wrong archive, SDK, version or commit.
 
 sdk-boot-test.py boots the programs in such repositories and uses write() of this file.
 
 Environment: that of sdk-test.py.
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -80,7 +84,8 @@ def check(ok, what):
 
 
 def git(directory, *args, **options):
-    return split.git(directory, *args, **options)
+    """git also works in a repository that serve() gave to make's user."""
+    return split.git(directory, "-c", "safe.directory=*", *args, **options)
 
 
 def snapshot(directory):
@@ -284,7 +289,7 @@ def test_written(work, component, lists):
     check(git(out, "rev-parse", f"{split.BRANCH}^") == git(out, "rev-parse", "main"),
           f"{split.BRANCH} is not one commit on top of main")
 
-    for name in ("sdk", *lists.get("libraries", [])):
+    for name in ("sdk", *lists.get("libraries", []), *lists.get("generated", [])):
         git(out, "check-ignore", f"{name}/file")  # fails if git would commit it
 
     # On top: every file is still there, with the shared ones, and only documents differ.
@@ -300,7 +305,11 @@ def test_written(work, component, lists):
           f"a file was lost or added: {sorted(new)}")
     changed = {name for name in moved if moved[name] != new[name]}
     check(all(name.startswith(f"docs/{component}/") and name.endswith(".md")
-              for name in changed), f"changed: {changed}")
+              for name in changed - {"slopinux.commit"}), f"changed: {changed}")
+    if "slopinux.commit" in new:
+        check((out / "slopinux.commit").read_text()
+              == f"{git(source, 'rev-parse', 'HEAD').strip()} {split.SLOPINUX}\n",
+              "slopinux.commit was not filled in")
     inside = {parent for name in new for parent in (out / name, *(out / name).parents)
               if parent.is_relative_to(out)}
     for name in new:
@@ -310,7 +319,7 @@ def test_written(work, component, lists):
             else ""
         check(text.count(str(ROOT)) == before.count(str(ROOT)),
               f"{name} names this repository's directory")
-        check(name not in shared or "@COMPONENT@" not in text and "@COMMIT" not in text,
+        check(name not in shared or not re.search("@(COMPONENT|GENERATED|COMMIT)", text),
               f"{name} was not filled in")
         for _, link in split.LINK.findall(text) if name.endswith(".md") else ():
             check("://" in link or (out / name).parent.joinpath(link).resolve() in inside,
@@ -422,6 +431,9 @@ def test_use(work, component, lists):
               and len(list((out / "build/release").glob(f"{component}-*.tar.gz"))) == 1, output)
         return
     check("updated from 0.0.0 and rolled back" in output, output)
+    if component == "slopcc":
+        test_slopcc_release(work)
+        return
     payload = out / "build/release/tree/payload"
     programs = [path.name for path in payload.glob("bin/*")]
     check(ordinary(payload / "bin", programs), f"the release has other programs: {programs}")
@@ -431,10 +443,90 @@ def test_use(work, component, lists):
         check("which has no recipe" in output and "without a recipe" in output, output)
 
 
+def contents(top):
+    return {path.relative_to(top).as_posix(): (path.stat().st_mode, path.read_bytes())
+            for path in top.rglob("*") if path.is_file()}
+
+
+def modes(top):
+    return {name: f"{stat.S_IMODE(mode):04o}" for name, (mode, _) in contents(top).items()}
+
+
+def test_slopcc_release(work):
+    release = work / "repository/build/release"
+    here = BUILD / "slopcc-packages"
+    for made, ordinary_one in (("slopcc/tree", "packages/slopcc"),
+                               ("slopcc/recipe", "recipes/slopcc"),
+                               ("slopcc-bootstrap/tree", "packages/slopcc-bootstrap")):
+        there = contents(here / ordinary_one)
+        check(there and contents(release / made) == there,
+              f"{made} is not what make slopcc-packages writes here")
+    tools = work / "recipe/deps/slopcc-bootstrap"
+    shutil.copytree(release / "slopcc-bootstrap/tree/payload", tools)
+    run_recipe(work, release / "slopcc/recipe")
+    check(contents(work / "recipe/build") == contents(release / "slopcc/tree/payload"),
+          "the recipe does not build the package")
+
+
+def test_slopcc_rules(work):
+    """A change of the build rules gives new programs of the release, here only asked with -q."""
+    out = work / "repository"
+    built = f"{out}/build/slop-stage2-O0/.built"
+    status, output = make(out, "-q", built)
+    check(status == 0, f"after make release stage 2 is old: {output}")
+    for name in ("Makefile", "settings.mk", "sdk/SHA256SUMS", "slopcc/vars.mk", "slopcc/rules.mk",
+                 "sloplibc/objects.mk"):
+        times = (out / name).stat()
+        os.utime(out / name)
+        status, output = make(out, "-q", built)
+        check(status == 1, f"a newer {name} does not make stage 2 again: {output}")
+        os.utime(out / name, ns=(times.st_atime_ns, times.st_mtime_ns))
+
+
+def test_slopcc_copy(work):
+    """slopcc's copy of sloplibc follows the SDK, and make clean deletes it."""
+    out = work / "repository"
+    listed = out / "sdk/source/sloplibc/objects.mk"
+    sums, old = out / "sdk/SHA256SUMS", digest(listed)
+    listed.write_text(listed.read_text() + "# a newer SDK\n")
+    sums.write_text(sums.read_text().replace(old, digest(listed)))
+    check(not (out / "sloplibc/objects.mk").read_text().endswith("# a newer SDK\n"),
+          "the copy is the SDK's own file")
+    status, output = make(out, "sloplibc-copy-test")
+    check(status == 0 and "sloplibc-copy-test: PASS" in output
+          and (out / "sloplibc/objects.mk").read_text().endswith("# a newer SDK\n"),
+          f"the copy of sloplibc is old: {output}")
+    check(git(out, "status", "--porcelain") == "", "git sees a generated file")
+    status, output = make(out, "clean")
+    check(status == 0 and not any((out / name).exists() for name in ("build", "sdk", "sloplibc")),
+          f"make clean left something: {output}")
+
+
+def run_recipe(work, source, added=None):
+    """slopsh runs the recipe with SPAM's directories replaced by work/recipe, where deps/ is.
+    The source has one more file, added, if that is given."""
+    recipe = work / "recipe"
+    for archive in (source / "sources").iterdir():
+        with tarfile.open(archive) as tar:
+            tar.extractall(recipe / "src", filter="data")
+    if added:
+        parent, = (recipe / "src").glob(f"*/{Path(added).parent}")
+        (parent / Path(added).name).write_text('const char added[] = "a file added later";\n')
+    script = (source / "build.sh").read_text()
+    for name in ("/deps/", "/build/src/", "/build/obj"):
+        script = script.replace(name, f"{recipe}/{name.removeprefix('/build/').strip('/')}"
+                                + "/" * name.endswith("/"))
+    (recipe / "build.sh").write_text(script)
+    result = subprocess.run(
+        [BUILD / "bin/slopsh", recipe / "build.sh"], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, env={**sdk_test.environment(), "DESTDIR": str(recipe / "build")})
+    check(result.returncode == 0, f"the recipe does not build: {result.stdout}")
+
+
 def test_recipe(work, programs, suite):
-    """slopsh builds the recipe with slopcc, with SPAM's directories replaced by work/recipe,
-    and its programs pass the suite in the place of the ordinary ones. The library is GCC's
-    build of it. A source file that the recipe does not name must be in the program too."""
+    """The recipe's programs, built with slopcc, pass the suite in the place of the ordinary
+    ones. The library is GCC's build of it. A source file that the recipe does not name must
+    be in the program too."""
     out, recipe = work / "repository", work / "recipe"
     tools = recipe / "deps/slopcc"
     (tools / "bin").mkdir(parents=True)
@@ -444,22 +536,12 @@ def test_recipe(work, programs, suite):
     for name in ("start.o", "libsloplibc.a"):
         (tools / "lib" / name).symlink_to(BUILD / "sdk/lib" / name)
     (tools / "include").symlink_to(BUILD / "sdk/include")
-    for archive in (out / "build/release/recipe/sources").iterdir():
-        with tarfile.open(archive) as tar:
-            tar.extractall(recipe / "src", filter="data")
-    added, = (recipe / "src").glob(f"*/{work.name}")
-    (added / "added.c").write_text('const char added[] = "a source file added later";\n')
-    script = (out / "build/release/recipe/build.sh").read_text()
-    script = script.replace("/deps/", f"{recipe}/deps/").replace("/build/src/", f"{recipe}/src/")
-    (recipe / "build.sh").write_text(script)
-    result = subprocess.run(
-        [BUILD / "bin/slopsh", recipe / "build.sh"], text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, env={**sdk_test.environment(), "DESTDIR": str(recipe / "build")})
-    check(result.returncode == 0, f"the recipe does not build: {result.stdout}")
-    check(sorted(path.name for path in (recipe / "build/bin").iterdir()) == sorted(programs),
-          f"the recipe and the package do not have the same programs, {programs}")
+    run_recipe(work, out / "build/release/recipe", f"{work.name}/added.c")
+    payload = modes(out / "build/release/tree/payload")
+    check(modes(recipe / "build") == payload,
+          f"the recipe installs {modes(recipe / 'build')}, the package has {payload}")
 
-    check(any(b"a source file added later" in path.read_bytes()
+    check(any(b"a file added later" in path.read_bytes()
               for path in (recipe / "build/bin").iterdir()),
           "the recipe does not compile every source file")
 
@@ -477,6 +559,14 @@ def test_recipe(work, programs, suite):
               f"the suite ran with another {name} than the recipe's")
         shutil.copyfile(recipe / name, built / name)
         shutil.copystat(recipe / name, built / name)
+
+    if work.name == FULL:  # a recipe that hides a command of the system (D-243)
+        hiding = shutil.copytree(out / "build/release/recipe", work / "hiding")
+        with open(hiding / "build.sh", "a") as script:
+            script.write(f'\ncp "$DESTDIR/bin/{programs[0]}" "$DESTDIR/bin/ls"\n')
+        run_recipe(work, hiding)
+        found = modes(recipe / "build")
+        check(found.pop("bin/ls", None) and found == payload, f"bin/ls is not noticed: {found}")
 
 
 def test_full(work):
@@ -581,6 +671,51 @@ def test_candidate(work, suite):
     shutil.rmtree(out / "sloptls")
     status, output = make(out, suite)
     check(status == 0, output)
+
+
+def test_clean(work):
+    """`make clean` and .gitignore spare the sources of a component that has the name of another
+    one's generated directory, as sloplibc has of slopcc's."""
+    source, out = work / "clean-source", work / "clean"
+    git(work / "source", "clone", "--quiet", ".", source)
+    added = source / "sloplibc/repository"
+    shutil.rmtree(added, ignore_errors=True)
+    added.mkdir()
+    (added / "README.md").write_text("# sloplibc\n")
+    (added / "settings.mk").touch()
+    others = [name for name in split.files(source, "HEAD") if "sloplibc" in name
+              and not name.startswith("sloplibc/")]
+
+    def written(directory, **more):
+        lists = {"moves": ["sloplibc"], "copies": ["LICENSE"], "stays": others, **more}
+        (added / "split.toml").write_text("".join(
+            f"{key} = {json.dumps(value)}\n" for key, value in lists.items()))
+        git(source, "add", "--all")
+        git(source, "commit", "--quiet", "--message", "a repository for sloplibc", env=IDENTITY)
+        return run_script(source, "sloplibc", directory)
+
+    status, output = written(out)
+    check(status == 0, output)
+    edited, new = "sloplibc/src/string.c", "sloplibc/src/new.c"
+    text = (out / edited).read_text() + "/* an edit */\n"
+    (out / edited).write_text(text)
+    (out / new).write_text("/* a new file */\n")
+    for name in ("build", "sdk"):
+        (out / name).mkdir()
+    result = subprocess.run([os.environ["MAKE"], "clean"], cwd=out, env=sdk_test.environment(),
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    check(result.returncode == 0 and not (out / "build").exists()
+          and not (out / "sdk").exists(), result.stdout)
+    check((out / edited).exists() and (out / edited).read_text() == text and (out / new).exists(),
+          "make clean deleted sources of sloplibc")
+    check(git(out, "status", "--porcelain") == f" M {edited}\n?? {new}\n",
+          f"git does not see the changes: {git(out, 'status', '--porcelain')}")
+
+    for name, message in (("sloplibc", "has files of the component"), ("..", "is not the name"),
+                          ("docs/x", "is not the name")):
+        status, output = written(work / "refused", generated=[name])
+        check(status == 1 and message in output and not (work / "refused").exists(),
+              f"generated = {name}: {output}")
 
 
 def test_other_build(out):
@@ -703,7 +838,11 @@ def main():
     test_library(work)
     if component == "spam":
         test_candidate(work, lists["suites"][0])
+    if component == "slopcc":
+        test_slopcc_rules(work)
+        test_slopcc_copy(work)
     if component == FULL:
+        test_clean(work)
         test_missed(work)
     print(f"split-test: {component}: PASS ({checks} checks)")
 

@@ -17,7 +17,8 @@ OUT is a new directory. It becomes a Git repository with two branches:
                        scripts/component-repository/, sdk.lock pins the SDK by --sdk-url and
                        --sdk-sha256, NAME.lock the source of a library that the component
                        links by --library, the CI calls component.yml at --workflow, and links to
-                       documents that stay here become web addresses
+                       documents that stay here become web addresses. A slopinux.commit among the
+                       component's files gets the same commit (D-255)
 
 COMPONENT/repository/split.toml lists files and directories of this repository:
 
@@ -27,6 +28,10 @@ COMPONENT/repository/split.toml lists files and directories of this repository:
 
 and, if it links any, the libraries with their own repository: libraries = ["NAME"]. Each needs
 one --library with the https address of NAME-VERSION.tar.gz, a release of it (D-254).
+
+and, if its settings.mk makes copies at the top of the repository, their directories:
+generated = ["NAME"]. Git ignores these there, and `make clean` deletes them. So none may hold a
+file of the component.
 
 The paths stay the same there. Every file with the component's name in its path must be in one
 of the lists, and no listed path may be, or be below, one of another list. So each is written in
@@ -56,6 +61,7 @@ SHARED = "scripts/component-repository"
 BRANCH = "build/slopinux-sdk"
 WORKFLOW = ".github/workflows/component.yml"
 WEB = "https://github.com/Slopinux/slopinux/blob/main/"
+SLOPINUX = "https://github.com/Slopinux/slopinux.git"
 SDK_URL = re.compile(r"https://\S+/slopinux-sdk-([1-9][0-9]*)\.tar\.gz")
 LIBRARY_URL = re.compile(r"https://\S+/([a-z][a-z0-9]*)-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz")
 LINK = re.compile(r"(\]\()([^)#\s]+)")
@@ -117,6 +123,17 @@ def paths_of(source, commit, component, lists):
     return paths
 
 
+def generated_of(source, commit, paths, lists):
+    """The directories that `make clean` deletes there. Refuse one with files of the component."""
+    names = lists.get("generated", [])
+    for name in names:
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+            refuse(f"generated: {name} is not the name of a directory at the top")
+        if any(path.split("/")[0] == name for path in files(source, commit, *paths)):
+            refuse(f"generated: {name}/ has files of the component, which make clean would delete")
+    return names
+
+
 def history(source, commit, paths, out):
     """Make out a repository whose branch main is the history of paths up to commit."""
     git(source, "init", "--quiet", "--initial-branch=main", out)
@@ -145,7 +162,7 @@ def edit(path, change):
         path.write_text(change(text), encoding="utf-8")
 
 
-def own_files(source, commit, component, out, locks, workflow):
+def own_files(source, commit, component, out, locks, generated, workflow):
     """Turn the files of main into those of a repository of its own, and commit them."""
     git(out, "checkout", "--quiet", "-b", BRANCH, "main")
     inside = out / component / "repository"
@@ -160,16 +177,19 @@ def own_files(source, commit, component, out, locks, workflow):
         if new.exists():
             refuse(f"{path} would replace a file of the component")
         new.parent.mkdir(parents=True, exist_ok=True)
-        new.write_text(git(source, "show", f"{commit}:{path}").replace("@COMPONENT@", component))
+        text = git(source, "show", f"{commit}:{path}").replace("@COMPONENT@", component)
+        new.write_text(text.replace("@GENERATED@", "".join(f" {name}" for name in generated)))
     for name, lock in locks.items():
         (out / f"{name}.lock").write_text(lock)
     # The Makefile unpacks a library beside the component, as it does the SDK.
     edit(out / ".gitignore", lambda text: text + "".join(
-        f"/{name}/\n" for name in locks if name != "sdk"))
+        f"/{name}/\n" for name in [*locks, *generated] if name != "sdk"))
     ci = out / ".github/workflows/ci.yml"
     if ci.read_text().count(f"{WORKFLOW}@COMMIT\n") != 1:
         refuse(f"ci.yml does not call {WORKFLOW}@COMMIT")
     edit(ci, lambda text: text.replace(f"{WORKFLOW}@COMMIT", f"{WORKFLOW}@{workflow}"))
+    if (out / "slopinux.commit").exists():
+        edit(out / "slopinux.commit", lambda text: f"{workflow} {SLOPINUX}\n")
 
     moved = {path.relative_to(out).as_posix() for path in out.rglob("*")}
     here = files(source, commit).keys()
@@ -227,6 +247,7 @@ def main():
         refuse(f"{out} exists already")
     lists = settings(source, commit, args.component)
     paths = paths_of(source, commit, args.component, lists)
+    generated = generated_of(source, commit, paths, lists)
     url = SDK_URL.fullmatch(args.sdk_url)
     version = git(source, "show", f"{commit}:scripts/sdk-version").strip()
     if not url or url[1] != version:
@@ -248,7 +269,7 @@ def main():
         refuse(f"--workflow is not the full ID of a commit with {WORKFLOW}")
 
     history(source, commit, paths, out)
-    own_files(source, commit, args.component, out, locks, args.workflow)
+    own_files(source, commit, args.component, out, locks, generated, args.workflow)
     count = git(out, "rev-list", "--count", "main").strip()
     print(f"split-component.py: {out} has the history of {args.component} ({count} commits) as\n"
           f"main {git(out, 'rev-parse', 'main').strip()}\n"

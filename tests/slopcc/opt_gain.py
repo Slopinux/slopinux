@@ -131,7 +131,7 @@ def main():
         print("slopcc-opt-gain: FAIL: LIBC_C_SRCS is empty (run through make)")
         return 1
     for level in LEVELS:
-        rc, o, e = run([sys.executable, "scripts/slopcc-build.py", "verify", SLOPCC2 + "-" + level,
+        rc, o, e = run([sys.executable, os.environ.get("SLOPCC_DRIVER", "scripts/slopcc-build.py"), "verify", SLOPCC2 + "-" + level,
                         "--name", "slopcc-stage2-" + level])
         if rc != 0:
             print("slopcc-opt-gain: FAIL: the stage-2 tree -%s is not the checked one\n%s%s" %

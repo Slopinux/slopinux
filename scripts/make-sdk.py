@@ -8,8 +8,8 @@ OUT/lib/            start.o, libsloplibc.a and libslopcrypto.a, as the ordinary 
 OUT/test/           only for test programs: the UBSan builds of both libraries and slopcrypto's
                     rsa.c with its test-only entry (D-248)
 OUT/sloplibc/rust/  the source of the crate `sloplibc`, the Rust interface to both libraries
-OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, with the build rules, for
-                    slopcc, which compiles them itself (D-248)
+OUT/source/sloplibc/  what libsloplibc.a and start.o are made from, and the list of the
+                    objects, for slopcc, which compiles them itself (D-248)
 OUT/bin/spam        the package manager SPAM (SDK_SPAM in the Makefile), which also runs on the build host
 OUT/image/base.cpio the test image (make-sdk-image.py)
 OUT/sdk.mk          the rules a component's Makefile includes
@@ -17,8 +17,9 @@ OUT/component.mk    the main targets of a component's own repository (D-249)
 OUT/toolchain.mk    the tools, the flags, the kernel to boot and the rule for Rust programs
 OUT/SHA256SUMS      the SHA-256 of every other file
 
-and the scripts in SCRIPTS. Every file is a copy, and the output depends only on the
-contents of the files and on which of them are executable.
+and the scripts in SCRIPTS; the last two build slopcc with itself (D-255). Every file is a
+copy, and the output depends only on the contents of the files and on which of them are
+executable.
 """
 import hashlib
 import os
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("sdk.mk", "component.mk", "toolchain.mk", "build-step.sh", "elf-audit.py",
            "analyze.sh", "ubsan-check.sh",
            "run-qemu.sh", "qemu-accel.sh", "kernel-version.py", "kernel-module.py",
-           "mkcpio.py", "release.py")
+           "mkcpio.py", "release.py", "slopcc-build.py", "slopcc-record.sh")
 
 
 def main():
@@ -53,7 +54,7 @@ def main():
         files[f"sloplibc/rust/{path.name}"] = path
     sources = [p for part in ("arch", "include", "src")
                for p in (ROOT / "sloplibc" / part).rglob("*") if p.suffix in (".c", ".h", ".S")]
-    for path in (*sources, ROOT / "sloplibc/vars.mk", ROOT / "sloplibc/rules.mk"):
+    for path in (*sources, ROOT / "sloplibc/objects.mk"):
         files[f"source/{path.relative_to(ROOT)}"] = path
     for name in SCRIPTS:
         files[name] = ROOT / "scripts" / name

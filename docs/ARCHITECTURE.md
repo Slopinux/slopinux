@@ -746,15 +746,18 @@ directory, with a Makefile that includes `sdk/sdk.mk` and the component's `vars.
 headers. Two macros in `sdk.mk` add boot tests: `BOOT_TEST` runs a script in the SDK's test
 image, `BOOT_INIT` boots a program as PID 1. The SDK's `test/` holds what only test programs
 may link: the UBSan builds of `sloplibc` and `slopcrypto` and one test object of `slopcrypto`.
-Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248).
+Its `source/` holds the source of `sloplibc`, which `slopcc` compiles itself (D-248), with the
+list of its objects, `sloplibc/objects.mk`. The driver of such builds is in the SDK too (D-255).
 `scripts/make-sdk.py` lists the SDK's contents,
 and [DECENTRALIZATION.md](DECENTRALIZATION.md#what-still-ties-the-components-to-this-repository)
 what the SDK does not cover.
 
 A component's own repository pins the archive in `sdk.lock` and calls the reusable workflow
 `.github/workflows/component.yml`, which runs `make check`, `make run-tests` and `make
-release` there (D-242). A `NAME.lock` pins the source of a library the same way (D-254). These targets are the same for all components, in the SDK's
-`component.mk`; the repository's `settings.mk` has what differs (D-249).
+release` there (D-242). A `NAME.lock` pins the source of a library the same way (D-254).
+These targets are the same for all components, in the SDK's
+`component.mk`; the repository's `settings.mk` has what differs (D-249), and for `slopcc` a
+`release` of its own and the suites that need a checkout of this repository (D-255).
 
 `scripts/split-component.py` writes such a repository from this one, with the history of the
 component's files (D-246). `<component>/repository/` has what only that repository needs, and

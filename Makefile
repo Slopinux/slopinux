@@ -28,7 +28,7 @@ COMPONENTS := sloplibc slopcrypto slopuser slophello slopfetch slopinit sloplog 
               slopgfx slopnet slopsh sloptls spam slopcc slopcc-build stage10 rust-port
 # Every file the build rules are read from; the slopcc builds depend on it.
 BUILD_FILES := Makefile scripts/toolchain.mk $(COMPONENTS:%=%/vars.mk) $(COMPONENTS:%=%/rules.mk) \
-               sloptls/library.mk
+               sloplibc/objects.mk sloptls/library.mk
 
 # What the main targets run. Each rules.mk adds its component's own: ALL_TARGETS for
 # all, CHECK_TARGETS for check, QEMU_SUITES and SLOPCC_QEMU_SUITES (the suites of the
@@ -505,6 +505,9 @@ release-test: $(SLOPHELLO_AUDIT) $(BUILD)/.audit-spam
 $(SPLIT_TESTS): split-test-%: sdk-archive $(SDK_TEST_COMPONENTS)
 	@BUILD="$(BUILD)" ARCHIVE="$(SDK_ARCHIVE)" MAKE="$(MAKE_COMMAND)" CC="$(CC)" LD="$(LD)" \
 	    PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" $(PYTHON) -B scripts/tests/split-test.py $*
+
+# Its release is compared with the packages that are made here (D-255).
+split-test-slopcc: $(SLOPCC_PACKAGES)/SHA256SUMS
 
 split-test: $(filter-out $(SPLIT_TESTS_LAST),$(SPLIT_TESTS)) .WAIT $(SPLIT_TESTS_LAST)
 	@echo "split-test: PASS ($(words $(SPLIT_TESTS)) components)"

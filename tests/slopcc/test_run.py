@@ -139,7 +139,7 @@ def slopcc_compile(src, out, tag):
 
 
 def gcc_compile(src, obj, tag, extra=()):
-    rc, so, se = run([CC] + CFLAGS + list(extra) + ["-x", "c", "-c", "-o", obj, src])
+    rc, so, se = run([CC] + CFLAGS + INCLUDES + list(extra) + ["-x", "c", "-c", "-o", obj, src])
     return check(rc == 0, "%s: %s -c %s" % (tag, CC, src), se.decode("utf-8", "replace"))
 
 
@@ -148,7 +148,7 @@ def link(objs, exe, tag):
                      [LIBC])
     if not check(rc == 0, "%s: link" % tag, se.decode("utf-8", "replace")):
         return False
-    rc, so, se = run([PYTHON, "scripts/elf-audit.py", "--map", exe + ".map", exe])
+    rc, so, se = run([PYTHON, os.environ.get("ELF_AUDIT", "scripts/elf-audit.py"), "--map", exe + ".map", exe])
     return check(rc == 0, "%s: ELF audit" % tag, (so + se).decode("utf-8", "replace"))
 
 
@@ -164,7 +164,7 @@ def callee_saved_check(name, gsrc, tag):
     if not funcs:
         return
     asm = os.path.join(SCRATCH, name + ".gcc.s")
-    rc, so, se = run([CC] + CFLAGS + ["-x", "c", "-S", "-o", asm, gsrc])
+    rc, so, se = run([CC] + CFLAGS + INCLUDES + ["-x", "c", "-S", "-o", asm, gsrc])
     if not check(rc == 0, "%s: %s -S %s" % (tag, CC, gsrc), se.decode("utf-8", "replace")):
         return
     text = read(asm).decode("utf-8", "replace")

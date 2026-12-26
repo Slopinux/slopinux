@@ -67,8 +67,9 @@ CFLAGS = ["-std=c17", "-O2", "-ffreestanding", "-fno-builtin", "-nostdinc",
           "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables",
           "-U_FORTIFY_SOURCE", "-Wall", "-Wextra", "-Werror"]
 # Build artifacts a case may name on its command line.
-SUBST = {"$LIBC_START": os.path.join(BUILD, "obj/sloplibc/arch/x86_64/start.o"),
-         "$LIBC": os.path.join(BUILD, "lib/libsloplibc.a")}
+SUBST = {"$LIBC_START": os.environ.get("SLOPLIBC_START", os.path.join(
+             BUILD, "obj/sloplibc/arch/x86_64/start.o")),
+         "$LIBC": os.environ.get("SLOPLIBC_LIB", os.path.join(BUILD, "lib/libsloplibc.a"))}
 USAGE = "usage: slopld [-static] [--wrap=SYMBOL]... [-Map=FILE] -o OUTPUT INPUT...\n"
 
 # SLOPLD_TEST_CASES="a b": run only these cases from the .cases files (and the
