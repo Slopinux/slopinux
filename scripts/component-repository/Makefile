@@ -74,15 +74,15 @@ $(if $(wildcard sdk/.),$(if $(shell cmp -s sdk.lock sdk/.unpacked && echo same),
     $(error sdk/ is not what sdk.lock pins: run make clean)))
 include sdk/component.mk
 # make compares only times, and a header that somebody put here may be older than the objects. So
-# if the pins are not those of the last build in $(BUILD), the headers get a new time.
+# if the pins are not those of the last build in $(BUILD), the headers get a new time. A header that
+# is not here yet is fetched after this, or not if that fails: then the next make has to do it again.
 ifneq ($(and $(OBJ),$(PROTOCOLS)),)
-ifeq ($(filter-out $(wildcard $(HEADERS)),$(HEADERS)),)
 $(if $(shell pins="$$(cat $(PROTOCOLS:%=%.header))"; \
     if [ "$$pins" != "$$(cat $(BUILD)/headers 2>&1)" ]; then \
-        { [ ! -e $(OBJ) ] || touch $(HEADERS); } && mkdir -p $(BUILD) && \
+        for header in $(HEADERS); do [ -e $$header ] || pins=unknown; done; \
+        { [ ! -e $(OBJ) ] || touch -c $(HEADERS); } && mkdir -p $(BUILD) && \
         echo "$$pins" >$(BUILD)/headers; \
     fi && echo done),,$(error cannot write $(BUILD)/headers or give $(HEADERS) a new time))
-endif
 endif
 endif
 
