@@ -563,10 +563,11 @@ def test_refusals(work, lists):
           f"the history has {listed}")
 
 
-def make(out, *args):
+def make(out, *args, **options):
     """A component without Rust sources must not need rustc."""
     rust = any((out / out.parent.name).rglob("*.rs"))
-    return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *args, **USER)
+    return sdk_test.make(out, *(() if rust else ("RUSTC=/no/rustc",)), *args, **USER,
+                         **options)
 
 
 def give(work):
@@ -679,6 +680,35 @@ def test_slopcc_release(work):
     run_recipe(work, release / "slopcc/recipe")
     check(contents(work / "recipe/build") == contents(release / "slopcc/tree/payload"),
           "the recipe does not build the package")
+    test_slopcc_version(work, release)
+
+
+def test_slopcc_version(work, release):
+    """Only make-slopcc-packages.py says which version a release has. SLOPCC_VERSION, by which
+    the trial gets its 0.0.0, changes nothing (#552)."""
+    out, good = work / "repository", contents(release)
+    version = split.tomllib.loads((release / "slopcc/tree/package.toml").read_text())[
+        "package"]["version"]
+
+    def again(*args, **variables):
+        for name in ("release", "previous", "slopcc-packages", "previous-packages"):
+            shutil.rmtree(out / "build" / name, ignore_errors=True)
+        return make(out, f"VERSION={version}", *args, variables=variables)
+
+    other = "SLOPCC_VERSION=0.1.99"
+    for args, variables in (((), {"SLOPCC_VERSION": "0.1.99"}), ((other,), {}),
+                            (("-e",), {"SLOPCC_VERSION": "0.1.99"})):
+        status, output = again("release", *args, **variables)
+        check(status == 0 and "updated from 0.0.0 and rolled back" in output
+              and contents(release) == good,
+              f"{args} and {variables} change the release {version}: {output}")
+    status, output = again("release", "VERSION=0.1.99", "RELEASE_VERSION=0.1.99")
+    check(status != 0 and f"but this is version {version}" in output and not release.exists(),
+          f"RELEASE_VERSION is not that of the script: {output}")
+    # Packages made before with another version are noticed in what is released.
+    status, output = again("slopcc-packages", "release", other)
+    check(status != 0 and f"slopcc/tree/package.toml does not have version {version}" in output,
+          f"a release of packages with another version: {output}")
 
 
 def test_slopcc_rules(work):

@@ -419,7 +419,9 @@ the file of the component it tests.
   changed, or when a file in it was edited or added.
   `spam`'s suite must also fail with an archive that lacks one of the files in `sloptls/testing/`.
   slopcc's release must have the files of `make slopcc-packages`, and its recipe, run with the
-  starting package, must give the `slopcc` package byte for byte (D-255).
+  starting package, must give the `slopcc` package byte for byte (D-255). `SLOPCC_VERSION` in the
+  environment or as an argument of make must not change a file of that release, and packages that
+  were made before with another version must be refused (#552).
   `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
   that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
   and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the
