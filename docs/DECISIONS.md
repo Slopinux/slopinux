@@ -284,6 +284,7 @@ one and mark the old one `Superseded by D-NNN`.
 | D-263 | slopcrypto declares its functions for Rust itself and builds in its own repository (amends D-065, D-260) | project (this file) |
 | D-264 | The first boot program and the installer get a repository each (amends D-245, D-246, D-249) | project (this file) |
 | D-265 | The two test programs of Stage 6 get a repository each (amends D-241, D-245, D-249) | project (this file) |
+| D-266 | Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261) | project (this file) |
 
 ---
 
@@ -3694,3 +3695,62 @@ one and mark the old one `Superseded by D-NNN`.
   - The tests here still take both programs from `build/bin`. How a pinned release gets here is
     proposed in [DECENTRALIZATION.md](DECENTRALIZATION.md#moving-a-component), not written.
   - The new repositories do not exist yet.
+
+## D-266 — Shared code has one place, packages come as source and binary, the compiler is one package (amends D-219, D-258, D-261)
+
+- **Date:** 2026-12-25 · **Status:** decided by the owners. What is marked *proposed* is the agent's
+  and is for review. Nothing of it is implemented yet.
+- **Problem:** D-258 left open who owns the code that several programs compile in, and D-261 which
+  compiler makes the package of a library and what the package of `sloptls` holds.
+- **Choice, shared code:**
+  1. The same code is never in two places, because every fix would have to be made in each of
+     them. This comes before every other rule of the split. It also counts for small functions
+     that are written out several times today: twelve private "write everything" functions, the
+     rule for a valid account name in four files, and the journal protocol in `slopuser/auth.c`
+     and `journal-record.c`.
+  2. "Write everything" (`slop_write_all`) goes into `sloplibc`, before `sdk-2` is published.
+  3. The program that listens owns a protocol and publishes it as one header: `slopinit` the
+     control of services, `sloplogd` the journal. The others pin it.
+  4. The protocols get no version number. They only grow, the listening program is released first,
+     and something incompatible gets a new first word. A test keeps messages of today that every
+     later version must understand.
+  5. The code that the five account programs share becomes a library, `slopauth`, with a
+     repository and a package of its own.
+- **Choice, the compiler:**
+  6. `slopcc`, `slopas`, `slopld`, `sloparc` and `cc` stay one repository and one package, `slopcc`.
+     What they share is a library inside it. This is the one exception from D-258.
+  7. `slopcc-bootstrap` is no package any more. It was never published, and its tools are those in
+     the package `slopcc`. It existed because SPAM refuses a recipe that names its own package.
+     *Proposed:* SPAM lets a recipe name it, and then shows the published binary in the
+     build. A compiler of the same version gives the same bytes again (D-219). The recipe of
+     `sloplibc` needs this too, because it builds with `slopcc`, which will need `sloplibc`
+     (D-261). Until SPAM can do it, the tests keep the starting package.
+- **Choice, packages:**
+  8. Every package is offered as a binary and as source: `spam install --binary` and `--build`
+     (D-139). So each gets a recipe beside its binary.
+  9. The binary of `sloplibc` and `slopcrypto` is compiled by `slopcc`, as SPAM does it on the user's
+     machine. *Proposed:* a test requires that both have the same bytes. The SDK and the binaries
+     of our programs stay compiled by GCC.
+  10. `sloptls` gets a package too, not only the source archive. Slopinux cannot compile Rust
+      without the optional Rust package (D-167), which is not published. *Proposed:* the packages
+      `sloptls` and `spam` get their recipes together with it, and the compiled library names
+      exactly the version of `rustc` that made it.
+  11. The publishing tools refuse a release with `TEST-ONLY` (D-265).
+  12. A package that is released from this repository gets the tag `NAME-vX.Y.Z`.
+  13. All packages are published at nearly the same time. Only dependencies decide the order.
+- **Open:** who publishes the images, how users check them and who signs for `core`. The owners
+  decide it when the time comes. `Slopinux/slopcrypto` is created after the first release of
+  `sloplibc`, the other repositories when it is their turn.
+- **Alternatives:** the account programs in one package would need one release after a fix in the
+  password check, not up to six, but the same rule would be broken for a second time. A repository
+  for the code that the compiler's programs share would add a release to every fix, for code that
+  nobody else uses. A library compiled by GCC is faster and is the file that the SDK has, but
+  nobody could make it again on Slopinux.
+- **Limits:**
+  - `slopcrypto` compiled by `slopcc` is slower: with `-O1` 2.8 MB/s for AES-128-GCM and 63.6 MB/s for
+    ChaCha20-Poly1305, with GCC 5.1 and 154.3 (docs/slopcc/README.md). The pull request with the
+    recipes decides whether they use `-O1`.
+  - The reviewed list of its conditional jumps is for one build by `slopcc`. It has to be reviewed
+    again for the build that is published. It is no statement about timing.
+  - A program is still two different files as a binary, made by GCC, and built from source, made by
+    `slopcc`.

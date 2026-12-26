@@ -39,7 +39,15 @@ decide whether a component moves (D-258).
 
 Decided by the owners (D-258, [#522](https://github.com/Slopinux/slopinux/issues/522)): **one
 program per repository, one package per repository, libraries included, `sloplibc` too.** No
-component stays here for good.
+component stays here for good. The one exception is the compiler: its five programs stay one
+repository and one package (D-266).
+
+**The same code is never in two places** (D-266). This comes first: code that several repositories
+need goes into `sloplibc`, into a library or into a public header with one owner, and the others
+pin it.
+
+**Every package is offered as a binary and as source** (D-266), so each gets a recipe beside its
+binary.
 
 **What this repository keeps:** building the images, the choice of packages and their locks,
 tests of several components together, the SDK with the shared build rules, the ELF audit, the
@@ -74,10 +82,8 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopsh` | program | `slopsh/` | here | nothing | images, SDK | prepared |
 | `slopgfx` | program; `slopui` is a link to it | `slopgfx/` | here | nothing; starts `login-verify` | images | prepared |
 | `spam` | program | `spam/` | here | nothing; links `sloptls` | images, SDK | prepared |
-| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; no package yet: a compiled Rust library works only with the `rustc` that made it, so the owners have to decide what it would hold (D-261) |
-| `slopcc` | the compiler | `slopcc/` | here | `slopas`, `slopld`, `sloparc`, `cc`: `arena.c`, and some of them `tool.c` and the ELF and archive code | recipes, users | prepared with all five programs and `sloplibc`'s files in one package; that is transitional |
-| `slopas`, `slopld`, `sloparc`, `cc` | one program each | `slopcc/` | here | see `slopcc` | recipes, users | not prepared |
-| `slopcc-bootstrap` | package that builds the first `slopcc`; no source of its own, only which release it is made from | `slopcc`'s release | here | `slopcc` | `slopcc`'s recipe | not prepared |
+| `sloptls` | library (Rust) | `sloptls/` | here | nothing | `spam` | prepared as source; its package follows together with the optional Rust package, because a compiled Rust library works only with the `rustc` that made it (D-266) |
+| `slopcc` | the compiler: `slopcc`, `slopas`, `slopld`, `sloparc`, `cc` and the library that they share (D-266) | `slopcc/` | here | nothing | recipes, users | prepared; `sloplibc`'s files in its package and the second package `slopcc-bootstrap` are transitional |
 | `sloplibc` | library, `start.o`, headers, Rust interface | `sloplibc/` | here | nothing | every program, SDK, `slopcc`'s package | prepared (D-260); [D-261](DECISIONS.md) has the order in which `slopcc` starts to use its package ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 | `slopcrypto` | library, header, Rust interface | `slopcrypto/` | here | nothing | `sloptls`, `spam`, the account programs, SDK | prepared (D-263) |
 | `slopnet` | program | `slopnet/` | here | nothing | images, SDK | prepared |
@@ -85,10 +91,11 @@ the one place where the source is changed, also if there is already a copy elsew
 | `slopctl` | program | `slopinit/` | here | see `slopinit` | images, SDK | not prepared |
 | `sloplogd` | program | `sloplog/` | here | `slopinit`, `sloplog`: `protocol.h` | images, SDK | not prepared |
 | `sloplog` | program | `sloplog/` | here | `sloplogd`: `protocol.h`; `slopinit`: `util.c` | images | not prepared |
-| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | images; `slopgfx` starts `login-verify` | not prepared |
+| `slopauth` | library: checking passwords and changing accounts (D-266) | `slopuser/`: `auth.c`, `db.c`, `attempts.c`, `login-policy.c` | here | nothing | the five account programs | not written |
+| `getty`, `login`, `login-verify`, `passwd`, `slopuser` | one program each | `slopuser/` | here | each other: the files that become `slopauth` | images; `slopgfx` starts `login-verify` | not prepared |
 | `stage10-firstboot` | program, `/init` of a fresh disk | `stage10-firstboot/` | here | nothing; starts `slopuser` and `passwd` | disk | prepared (D-264) |
 | `stage10-install` | program, `/init` of the installer | `stage10-install/` | here | nothing | installer | prepared (D-264) |
-| `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: it has the journal protocol written out a second time. That goes when the header has an owner, which is open | Stage 6 image, its tests | prepared (D-265) |
+| `stage6-journal-record` | test program; never published in an official channel | `stage6-journal-record/` | here | `sloplogd`: it has the journal protocol written out a second time. That goes when `sloplogd` publishes the header (D-266) | Stage 6 image, its tests | prepared (D-265) |
 | `stage6-crash-writer` | test program; never published in an official channel | `stage6-crash-writer/` | here | nothing | Stage 6 image, its tests | prepared (D-265) |
 | `kernel` | configuration and build scripts; no SPAM package | own repository | its own repository | nothing | images | exists (D-257), no release yet |
 | `slopboot` | the boot loader; no SPAM package | own repository | its own repository | nothing | images | exists |
@@ -107,20 +114,16 @@ gets its repository when it becomes a package.
    from files here. The work can be prepared side by side with item 1. Both are prepared, and
    neither needs a release of the other for a changed function of `slopcrypto` (D-263).
 3. **`slopnet`**, which shares no code. It is prepared.
-4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after their shared code and headers have one
-   owner.
-5. **The account programs**, after their shared code is a library. They check passwords, so each
-   step needs a review of its own.
+4. **`sloplogd`, `sloplog`, `slopinit`, `slopctl`**, after `slop_write_all` is in `sloplibc`, which
+   comes before the SDK of item 1 is published, and after `sloplogd` and `slopinit` have a header
+   each for their protocol (D-266).
+5. **`slopauth`, then the account programs**, after their shared code is that library. They check
+   passwords, so each step needs a review of its own.
 6. **`stage10-firstboot` and `stage10-install`, then `stage6-journal-record` and
    `stage6-crash-writer`.** None of the four compiles code of another program, so none has to wait
    for items 4 and 5. All four are prepared.
-7. **`slopas`, `slopld`, `sloparc`, `cc` and `slopcc-bootstrap`** out of `slopcc`'s package. The
-   compiler looks for its tools, headers and libraries beside itself, and recipes name
-   `/deps/slopcc/`, so lookup, recipes and packages change together. Their shared code has to
-   have one owner first.
-
-The libraries for the shared code of items 4, 5 and 7 have no name and no row in the table yet.
-That is open.
+7. **`slopcc-bootstrap`** is dropped when SPAM lets a recipe build with the published binary of its
+   own package (D-266, proposed). The five programs of the compiler are not split.
 
 An agent may change this order if a dependency asks for it, and says so in the pull request.
 
@@ -134,7 +137,7 @@ copy goes when its condition is met:
 | `tests/slopsh/posix.sl`, `config/slop/slopsh-root.conf` | `slopsh`; here for `slopinit`'s self-test, and as the example of a root configuration | the images take `slopsh` from its package, and both files come from the same release. It does not have them yet; how they get here is open |
 | `slophello/` here, which only follows its own repository | `slophello` | the Stage 1 image, the Rust package's test image and the tests here take it from a pinned release |
 | `slophello/slophello.c`, `spam/recipes/slophello` | `spam`, `slopcc` | `slophello` has a release made with the SDK: then they pin that |
-| the journal protocol, written out in `journal-record.c` | `stage6-journal-record` | the header of the protocol has an owner, from which it can be pinned; who that is, is open |
+| the journal protocol, written out in `journal-record.c` | `stage6-journal-record` | `sloplogd` publishes the header of the protocol, from which it can be pinned (D-266) |
 | the files of `sloplibc` in `slopcc`'s package | `slopcc` | `slopcc` depends on the package `sloplibc`: step 4 of D-261 ([#523](https://github.com/Slopinux/slopinux/issues/523)) |
 
 ## Phase 0 — shared files and measurements
@@ -438,8 +441,8 @@ build on its own.
 `sloptls` is a library. Programs are built with its source archive, which they pin (D-254). In
 step 6 an owner checks the archive in CI's artifact and adds it to the tag's release page on
 GitHub. `make release` builds the library from the archive. A library with `RELEASE_PACKAGE` in its
-`settings.mk` also gets a SPAM package (D-261). `sloptls` has none yet, because the compiled
-library works only with the `rustc` that made it, so steps 7 and 8 wait for a decision about it. Before `sloptls.lock` in
+`settings.mk` also gets a SPAM package (D-261). `sloptls` has none yet: it comes together with the
+optional Rust package (D-266), so steps 7 and 8 wait for that. Before `sloptls.lock` in
 `spam` advances, `spam`'s own suites have to pass with exactly that archive: they need the files
 in `sloptls/testing/`, which the build of the library does not. A candidate can be tried before its
 release: put the archive into `build/` there and its SHA-256 into `sloptls.lock`.
@@ -485,7 +488,8 @@ as [3C](#phase-3--tools-for-separate-projects-and-pilots) describes it for `slop
 written yet.
 
 `slopcc` has two packages, `slopcc` and `slopcc-bootstrap`, in two directories of the release
-(D-255). In step 6 sign the starting package only when its version is new. After step 3, a commit
+(D-255), until the second one is dropped (D-266). In step 6 sign the starting package only when its
+version is new. After step 3, a commit
 of `main` here must be in `slopinux.commit` too; the script puts `COMMIT` there.
 
 ## Phase 4 — the other components

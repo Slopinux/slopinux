@@ -203,7 +203,11 @@ Full model in `docs/ARCHITECTURE.md` §9. The rules every agent applies:
 
 Owner decision D-258; the plan, the order and the state are in `docs/DECENTRALIZATION.md`.
 
-- Every program, every library and every package gets its own Git repository, `sloplibc` too.
+- **The same code is never in two places** (D-266). Before you write a helper, look whether
+  `sloplibc` or a shared library has it. What a second program needs goes there, or into a public
+  header with one owner; it is not copied.
+- Every program, every library and every package gets its own Git repository, `sloplibc` too. Only
+  the five programs of the compiler stay together, in `slopcc`.
   This repository keeps the images, package locks, tests of several components, the SDK and the
   shared tools. Do not add a new program to an existing component or package.
 - Once a component has moved, change it only in its own repository. A copy in two places is
