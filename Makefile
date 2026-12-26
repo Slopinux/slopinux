@@ -25,7 +25,7 @@ ROOTFS  := $(BUILD)/rootfs
 # The default goal is all, whichever rule is read first.
 .DEFAULT_GOAL := all
 
-COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopfetch slopinit \
+COMPONENTS := sloplibc slopcrypto slopauth slopuser slophello slopinit \
               slopinit-selftest slopctl sloplogd sloplog slopbox slopgfx slopnet slopsh sloptls spam slopcc slopcc-build \
               stage6-crash-writer stage6-journal-record stage10-firstboot stage10-install stage10 \
               rust-port
@@ -453,7 +453,7 @@ $(SDK_IMAGE): $(SDK_IMAGE_PROGRAMS:%=$(BUILD)/.audit-%) scripts/make-sdk-image.p
 
 # The ordinary build of the components that build with the SDK.
 SDK_TEST_COMPONENTS := $(LIBDIR)/start.o $(SLOPLIBC_LIB) $(SLOPLIBC_UBSAN_LIB) $(SLOPLIBC_RLIB) \
-    $(SLOPHELLO_AUDIT) $(SLOPFETCH_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+    $(SLOPHELLO_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
     $(SLOPNET_AUDIT) $(SLOPGFX_AUDIT) $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopas \
     $(BUILD)/.audit-slopld \
     $(BUILD)/.audit-sloparc $(BUILD)/.audit-cc $(SLOPCRYPTO_LIB) $(SLOPCRYPTO_UBSAN_LIB) \

@@ -107,9 +107,6 @@ $(O)/tests/login/%.o: tests/login/%.c
 $(O)/slophello/%.o: slophello/%.c
 	$(call COMPILE,-S,)
 
-$(O)/slopfetch/%.o: slopfetch/%.c
-	$(call COMPILE,-S,)
-
 $(O)/tests/stage6/%.o: tests/stage6/%.c
 	$(call COMPILE,-S,)
 

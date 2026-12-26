@@ -46,7 +46,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopfetch](slopfetch/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
+Tests of one component are described in its own file (D-234): [sloplibc](sloplibc/TESTING.md), [slopinit](slopinit/TESTING.md), [slopctl](slopctl/TESTING.md), [sloplogd](sloplogd/TESTING.md), [sloplog](sloplog/TESTING.md), [slopbox](slopbox/TESTING.md), [slopsh](slopsh/TESTING.md), [slopuser and slopauth](slopuser/TESTING.md), [slopcrypto](slopcrypto/TESTING.md), [sloptls](sloptls/TESTING.md), [slopnet](slopnet/TESTING.md), [spam](spam/TESTING.md), [slopgfx](slopgfx/TESTING.md), [slopcc](slopcc/TESTING.md), [rust-port](rust-port/TESTING.md), [stage10](stage10/TESTING.md), [stage10-firstboot](stage10-firstboot/TESTING.md), [stage10-install](stage10-install/TESTING.md), [stage6-journal-record](stage6-journal-record/TESTING.md), [stage6-crash-writer](stage6-crash-writer/TESTING.md).
 This section keeps the tests of shared tools and of whole images. Describe a new test in
 the file of the component it tests.
 
@@ -378,7 +378,7 @@ the file of the component it tests.
   files that contain only their own name, without the tools that make filesystems. What `make
   packages` wrote must be the programs of `build/bin` byte for byte, with the right modes and
   `SHA256SUMS`, and pass the ELF audit.
-- `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopfetch`, `slopbox`,
+- `make sdk-test` (part of `check`) — builds `sloplibc`, `slopcrypto`, `slophello`, `slopbox`,
   `slopsh`, `slopgfx`, `slopcc` (with `slopas`, `slopld`, `sloparc` and `cc`), `sloptls`, `spam`,
   `stage10-firstboot`, `stage10-install`, `stage6-journal-record` and `stage6-crash-writer` one at a
   time in `build/test/sdk/`, from a copy of the component's directory and the unpacked archive of
@@ -430,7 +430,7 @@ the file of the component it tests.
   `sloplibc` is built there without the SDK's own `sloplibc` (D-260): when every file of the SDK
   that is or contains it is replaced by a line that no tool accepts, `libc-test`, `libc-test-ubsan`
   and `rust-test` still have the ordinary bytes, and `make analyze` must name all C sources of the
-  library and its tests. `slopfetch` with a `sloplibc.lock` must not pass `sdk-parts-check` with a test part, must equal the ordinary one with the same source,
+  library and its tests. `slopbox` with a `sloplibc.lock` must not pass `sdk-parts-check` with a test part, must equal the ordinary one with the same source,
   differ with a changed one, and fail for a header that only the SDK has, for a `sloplibc/` without
   its lock, without the lock when the SDK is spoiled as above, and when `build/` was made with the
   other one of the two libraries. `slopas` is built with such a lock too, from exactly the files of
@@ -439,7 +439,7 @@ the file of the component it tests.
   the SDK's own `slopcrypto` is spoiled, and `sloptls-trace` with a `slopcrypto.lock` must link that
   library and RSA test entry, differ with a changed source, and fail for a declaration that only the
   SDK's crate has, for a `slopcrypto/` without its lock and for a `build/` made with the other one.
-  What is the same for every component is tested with `slopfetch` only: all of `make check`, a
+  What is the same for every component is tested with `slopbox` only: all of `make check`, a
   made-up history with merges and renames, one whose files had other paths before (`former`), one with the same change on two branches, a repository
   written again with `--published` after a copied file left the list (#531: both branches must
   contain the published ones and keep changes made only there; a change in the published `main` and
@@ -499,7 +499,7 @@ the file of the component it tests.
   `run-test-slopcc-package` builds `slophello` with `slopcc` in the sandbox, from the recipe in
   `spam/recipes/`. The recipes of the components here must ask for exactly the packages they use,
   and step 3 of D-261 must name each one that takes the C library from `slopcc`'s package. The twelve that D-277 names must
-  ask for the versions of `slopcc` given there, `slopfetch` for any; `recipe-compiler-test`
+  ask for the versions of `slopcc` given there; `recipe-compiler-test`
   ([slopcc](slopcc/TESTING.md)) tries that.
 - `make stage6-journal-test` (part of `check`) replays a delayed logger and
   a failed write with stale console echo. Both Stage 6 suites retry missing

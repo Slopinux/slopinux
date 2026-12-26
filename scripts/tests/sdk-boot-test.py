@@ -41,10 +41,10 @@ exit 1
     "killed": "kill -9 $$\n",
     "hangs": "echo hanging\nsleep 1000\n",
 }
-SLOPFETCH = "".join(f"$(eval $(call BOOT_TEST,{name},{name}.sl,slopfetch))\n"
-                    for name in (*SCRIPTS, "absent")) + """
+SLOPBOX = "".join(f"$(eval $(call BOOT_TEST,{name},{name}.sl,slopbox))\n"
+                  for name in (*SCRIPTS, "absent")) + """
 define BASE_ONLY
-boot-test-base-only: $(BUILD)/.audit-slopfetch
+boot-test-base-only: $(BUILD)/.audit-slopbox
 	@mkdir -p $(BUILD)/boot
 $(call BOOT,base-only,[result] boot-test: PASS,$(SDK)/image/base.cpio)
 endef
@@ -73,15 +73,15 @@ SPLIT = [name for name in split_test.components()
 # Repository, target, more arguments for make, whether it passes, a whole line of the serial log
 # and a part of what make prints.
 BOOTS = [
-    ("slopfetch", "boot-test-hangs", ["TIMEOUT=30"], False,
+    ("slopbox", "boot-test-hangs", ["TIMEOUT=30"], False,
      "[test] hanging", "did not exit within 30s"),
     *((f"split/{name}/repository", target, [], True, line, message) for name in SPLIT
       for target, line, message in [RUN.get(name, ("run-tests", PASS, f"boot-test-{name}: PASS"))]),
-    ("slopfetch", "boot-test-imitates", [], False,
+    ("slopbox", "boot-test-imitates", [], False,
      "[result] boot-test: FAIL (exit status 1)", "FAIL"),
-    ("slopfetch", "boot-test-killed", [], False,
+    ("slopbox", "boot-test-killed", [], False,
      "[result] boot-test: FAIL (killed by signal 9)", "FAIL"),
-    ("slopfetch", "boot-test-base-only", [], False,
+    ("slopbox", "boot-test-base-only", [], False,
      "[test] slopsh: /test: No such file or directory", "FAIL"),
     ("slophello", "boot-test-slophello", [], True, "Slopinux slophello: boot ok", "PASS"),
     ("slophello-part", "boot-test-slophello", [], False, "Slopinux slophello: boot ok", "FAIL"),
@@ -125,7 +125,7 @@ def boot(repository, target, args, passes, line, message):
 
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
-    sdk_test.repository(WORK / "slopfetch", ["slopfetch"], SLOPFETCH)
+    sdk_test.repository(WORK / "slopbox", ["slopbox"], SLOPBOX)
     for name in SPLIT:
         (WORK / "split" / name).mkdir(parents=True)
         split = split_test.write(WORK / "split" / name, name)
@@ -137,7 +137,7 @@ def main():
             there.parent.mkdir(parents=True)
             shutil.copy(header, there)
     for name, text in SCRIPTS.items():
-        (WORK / "slopfetch" / f"{name}.sl").write_text(text)
+        (WORK / "slopbox" / f"{name}.sl").write_text(text)
     sdk_test.repository(WORK / "slophello", ["slophello"],
                         SLOPHELLO % "Slopinux slophello: boot ok")
     sdk_test.repository(WORK / "slophello-part", ["slophello"], SLOPHELLO % "slophello: boot ok")
@@ -155,15 +155,15 @@ def main():
         lines.append(f"{name}: {'NOT as expected' if problems else 'as expected'}")
 
     # Build before the boots, which then only read what they share.
-    for name in ("slopfetch", "slophello", "slophello-part"):
+    for name in ("slopbox", "slophello", "slophello-part"):
         status, output = make(name, f"{WORK / name}/build/.audit-{name.removesuffix('-part')}")
         if status != 0:
             report(name, [output])
-    spam = subprocess.run([WORK / "slopfetch/sdk/bin/spam", "--help"], text=True,
+    spam = subprocess.run([WORK / "slopbox/sdk/bin/spam", "--help"], text=True,
                           capture_output=True)
     report("the SDK's spam on this host",
            [] if spam.returncode == 0 and "spam" in spam.stdout else [spam.stdout + spam.stderr])
-    status, output = make("slopfetch", "boot-test-absent")
+    status, output = make("slopbox", "boot-test-absent")
     report("a script file that does not exist",
            [] if status != 0 and "No rule to make target 'absent.sl'" in output else [output])
     if not failed:

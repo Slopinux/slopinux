@@ -116,13 +116,11 @@ GNU_LD_OWN = {"__bss_start", "_edata", "_end"}
 # `static const char *const fmt` in libc-test-time.c (default and debug-allocator build).
 # Since 14j also: `static const char *const rwx` (slopbox/common.c), `static const unsigned
 # long four_p[5]` (fe25519.c), `static const char *const base_r` (slopcrypto's Ed25519
-# test), an 8-byte constant pointer of slopgfx's test and `static const char *const
-# default_paths[2]` (slopfetch/info.c).
+# test) and an 8-byte constant pointer of slopgfx's test.
 FOLDED = {("tests/sloplibc/libc-test-time.o", 8): 1,
           ("tests-debug/sloplibc/libc-test-time.o", 8): 1,
           ("slopbox/common.o", 8): 1,
           ("slopcrypto/src/fe25519.o", 40): 1,
-          ("slopfetch/info.o", 16): 1,
           ("tests/slopcrypto/slopcrypto-test-ed25519.o", 8): 1,
           ("tests/slopgfx/gfx-test.o", 8): 1}
 # GCC -O2 effects of the components (14j, D-149 choice 8), each by object; filled from
@@ -209,8 +207,8 @@ STATIC_DATA = ("data", "rodata", "tdata") + ZERO_FILLED
 # instrumented code does not have: it keeps fe25519.c's `four_p` and passwd's
 # `standard_fd_guard` in both builds of passwd.c (found 2026-12-13), and it keeps the
 # function of slopauth/src/db.c that calls `chown` in the two test builds (2026-12-20). The
-# slopuser auth test, slopinit's service test and slopfetch have no UBSan build.
-NOT_IN_UBSAN = {("slopfetch/info.o", 16), ("slopcrypto/src/fe25519.o", 40),
+# slopuser auth test and slopinit's service test have no UBSan build.
+NOT_IN_UBSAN = {("slopcrypto/src/fe25519.o", 40),
                 ("slopuser/passwd.o", "standard_fd_guard"),
                 ("passwd-test/passwd.o", "standard_fd_guard"),
                 ("passwd-test/slopauth/db.o", "chown"), ("slopuser-test/slopauth/db.o", "chown"),

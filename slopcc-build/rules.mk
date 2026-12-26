@@ -5,7 +5,7 @@
     slopcc-libc-repro slopcc-libc-initramfs run-test-libc-slopcc \
     run-test-libc-slopcc-debug slopcc-components slopcc-components-test \
     slopcc-components-images slopcc-libc-opt slopcc-slopsh-opt-test slophello-test-slopcc \
-    slopfetch-test-slopcc thread-fault-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
+    thread-fault-test-slopcc slopbox-test-slopcc slopsh-test-slopcc \
     sloplogd-test-slopcc sloplog-test-slopcc journal-chain-test-slopcc \
     slopctl-test-slopcc slopctl-test-ubsan-slopcc \
     slopinit-test-slopcc logfwd-test-slopcc journal-fuzz-slopcc \
@@ -345,7 +345,7 @@ slopcc-libc-stage2: $(SLOPB_STAMP) slopcc-selfhost slopcc-stage-ir
 # D-081's rule on the slow D-070 host's times, measured again when 14l brings -O1 (D-149
 # question C and D-150 have the numbers; component-limits-test pins them). NAME=N overrides
 # each.
-SLOPCC_HOST_SUITES := slophello-test-slopcc slopfetch-test-slopcc thread-fault-test-slopcc \
+SLOPCC_HOST_SUITES := slophello-test-slopcc thread-fault-test-slopcc \
                       slopbox-test-slopcc slopsh-test-slopcc \
                       sloplogd-test-slopcc sloplog-test-slopcc journal-chain-test-slopcc \
                       slopinit-test-slopcc logfwd-test-slopcc slopctl-test-slopcc \
@@ -418,10 +418,6 @@ slopcc-components-ubsan-test: \
 slophello-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)
 	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ scripts/tests/slophello-test.sh
-
-slopfetch-test-slopcc: $(SLOPB_AUDITS)
-	@$(SLOPB_RUN_SETUP)
-	@BUILD="$(SLOPB_RUN)" scripts/tests/suite-time.sh $@ $(PYTHON) scripts/tests/slopfetch-test.py
 
 thread-fault-test-slopcc: $(SLOPB_AUDITS)
 	@$(SLOPB_RUN_SETUP)

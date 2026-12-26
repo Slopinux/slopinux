@@ -48,7 +48,6 @@ SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 # Component: the components it is built from, and what is compared.
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
-    "slopfetch": (["slopfetch"], ["bin/slopfetch"]),
     "sloplibc": (["sloplibc"], ["lib/start.o", "lib/libsloplibc.a", "lib/libsloplibc-ubsan.a",
                                 "lib/libsloplibc.rlib"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),
@@ -268,44 +267,44 @@ def append(name, text):
 
 # What must be noticed: component, sources, the change, a part of the message. The private
 # headers are ones that the ordinary build's -I options find.
-FETCH = (["slopfetch"], ["bin/slopfetch"])
+BOX = (["slopbox"], ["bin/slopbox"])
 HIDDEN = {
     "a private header of sloplibc":
-        (*FETCH, append("slopfetch/main.c", '#include "slop_syscall.h"\n'),
+        (*BOX, append("slopbox/main.c", '#include "slop_syscall.h"\n'),
          "slop_syscall.h: No such file"),
     "a header of another component":
-        (*FETCH, append("slopfetch/main.c", '#include "logfwd.h"\n'),
+        (*BOX, append("slopbox/main.c", '#include "logfwd.h"\n'),
          "logfwd.h: No such file"),
     "an object of another component":
-        (*FETCH, append("slopfetch/vars.mk", "SLOPFETCH_OBJS += $(OBJ)/slopbox/common.o\n"),
+        (*BOX, append("slopbox/vars.mk", "SLOPBOX_OBJS += $(OBJ)/slopnet/util.o\n"),
          "No rule to make target"),
     "a header read through a path out of the directory":
-        (*FETCH, append("slopfetch/main.c", '#include "@ROOT@/slopbox/proc.h"\n'),
-         "slopbox/proc.h"),
+        (*BOX, append("slopbox/main.c", '#include "@ROOT@/slopnet/netlink.h"\n'),
+         "slopnet/netlink.h"),
     "a command that names a file outside the directory":
-        (*FETCH, append("slopfetch/rules.mk",
-                        f"$(SLOPFETCH): LDFLAGS += -L{ROOT}/slopbox\n"),
+        (*BOX, append("slopbox/rules.mk",
+                      f"$(SLOPBOX): LDFLAGS += -L{ROOT}/slopnet\n"),
          "a command names"),
     "spam without sloptls":
         (["spam"], ["bin/spam"], None, "sloptls"),
     "a production program that links a UBSan library":
-        (*FETCH, append("slopfetch/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n"),
+        (*BOX, append("slopbox/vars.mk", "SLOPLIBC_LIB := $(SLOPLIBC_UBSAN_LIB)\n"),
          "uses the test part"),
     "a private header of sloplibc from the SDK's source part":
-        (*FETCH, append("slopfetch/vars.mk", "CFLAGS += -Isdk/source/sloplibc/arch/x86_64\n"),
+        (*BOX, append("slopbox/vars.mk", "CFLAGS += -Isdk/source/sloplibc/arch/x86_64\n"),
          "uses the source part"),
     "a private header of sloplibc included by its path in the SDK's source part":
-        (*FETCH, append("slopfetch/main.c",
-                        '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n'),
+        (*BOX, append("slopbox/main.c",
+                      '#include "../sdk/source/sloplibc/arch/x86_64/slop_syscall.h"\n'),
          "uses the source part"),
     **{f"an SDK without {part}":
         (["sloptls"], ["bin/sloptls-trace-ubsan"], without(part, "tests/sloptls"), f"{part}'")
        for part in ("test/libsloplibc-ubsan.a", "test/libslopcrypto-ubsan.a",
                     "test/rsa-test-entry.o")},
     "a changed file of the SDK":
-        (*FETCH, append("sdk/include/stdio.h", "\n"), "does not match sdk/SHA256SUMS"),
+        (*BOX, append("sdk/include/stdio.h", "\n"), "does not match sdk/SHA256SUMS"),
     "a program that differs":
-        (*FETCH, append("slopfetch/main.c", "const int sdk_test = 1;\n"),
+        (*BOX, append("slopbox/main.c", "const int sdk_test = 1;\n"),
          "differs from the ordinary build's"),
 }
 
@@ -336,7 +335,7 @@ def main():
             if name == "slopcc":
                 print("sdk-test: slopcc: stage 2 too, with the source of sloplibc in the SDK")
     for header in ("sloplibc/arch/x86_64/slop_syscall.h", "slopinit/logfwd.h",
-                   "slopbox/proc.h"):
+                   "slopnet/netlink.h"):
         if not (ROOT / header).is_file():
             report("hidden dependencies", [f"{header} does not exist"])
     for name, (sources, results, change, message) in HIDDEN.items():

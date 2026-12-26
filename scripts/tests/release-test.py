@@ -64,9 +64,6 @@ LIBRARY_SCRIPT = "#!/bin/slopsh\n# slopsh-version: 1\nset -eu\ncd /build/src/slo
 USER = {"user": 65534, "group": 0, "extra_groups": []} if os.geteuid() == 0 else {}
 # What the components' recipes ask for while slopcc's package has the C library (D-277).
 SLOPCC = "slopcc@>=0.1.2,<0.2.0"
-# slopfetch's files change only in its own repository now. Its recipe builds with slopcc 0.1.1, and
-# its release comes before slopcc 0.1.2.
-ANY_SLOPCC = "slopfetch"
 checks = 0
 
 # What stands between release.py and SPAM. FAULT is code that may change the result.
@@ -404,7 +401,7 @@ def test_recipes():
         library = re.search(r"/deps/slopcc/(lib|include)\b", script.read_text())
         check(name in listed or not library,
               f"{path} takes the C library from slopcc, but step 3 of D-261 does not name {name}")
-        wanted = "slopcc" if path.parts[0] in ("spam", ANY_SLOPCC) else SLOPCC
+        wanted = "slopcc" if path.parts[0] == "spam" else SLOPCC
         check(not library or wanted in build,
               f"{path} takes the C library from slopcc, but asks for {build}, not {wanted}")
 

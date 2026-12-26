@@ -1,5 +1,9 @@
 # slopfetch decisions
 
+`slopfetch` has [its own repository](https://github.com/Slopinux/slopfetch) (D-268). New decisions
+about it are made there, in its `docs/slopfetch/DECISIONS.md`. This file stays because the
+[index](../DECISIONS.md) names D-148; the files that it mentions are in that repository.
+
 ## D-148 — slopfetch: an original system-information tool
 
 - **Date:** 2026-12-13 · **Status:** implemented on `slopfetch`; review

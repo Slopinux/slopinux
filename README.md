@@ -28,7 +28,7 @@ and documentation.
 users, console login and a persistent journal).** Stage 9 (networking) is implemented and tested. sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
-`long double`. `make` builds sloplibc, [slophello](https://github.com/Slopinux/slophello), slopfetch, slopinit, `slopctl`, the journal
+`long double`. `make` builds sloplibc, [slophello](https://github.com/Slopinux/slophello), slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
 QEMU and opens the slopsh prompt on the serial console; `make run-vga` shows the
 kernel's VGA text console (`tty1`) in a QEMU window, and `make run-vga-login` puts a
@@ -252,7 +252,7 @@ before `make clean`, which removes `build/`. `make image` builds just the pristi
 |---|---|
 | slopboot | Standalone UEFI bootloader, pinned submodule for Stage 10 |
 | sloplibc | Original C library and syscall layer |
-| slopfetch | System-information tool with an original slop-bowl logo; see [package availability](docs/slopfetch/README.md#package-availability) |
+| slopfetch | System-information tool with an original slop-bowl logo, only a SPAM package: `spam install slopfetch` from the channel `dev`. Its source is in [its own repository](https://github.com/Slopinux/slopfetch) |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text/data, system, process, disk and kernel-log commands) |

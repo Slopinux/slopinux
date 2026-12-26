@@ -5746,7 +5746,6 @@ Design decision: D-149 (docs/slopcc/DECISIONS.md), with the owners' decisions of
 | Component | Programs and archives in `build/slop/` |
 |---|---|
 | slophello | `bin/slophello` |
-| slopfetch | `bin/slopfetch` |
 | sloplibc | `bin/thread-fault` (the thread library's fault test, linked with `--wrap=slop_thread_clone --wrap=free --wrap=read`, as GCC's); the rest of sloplibc is §15's |
 | slopcrypto | `lib/libslopcrypto.a`, `bin/slopcrypto-test` |
 | slopauth | `lib/libslopauth.a` (checked by `scripts/check-no-test-hooks.sh` with each program that links it) |
@@ -5855,7 +5854,7 @@ Building them was not tried, so none is left out because a tool refused it. slop
 | `run-tests-order-test` | no slopcc QEMU suite runs before the last default-build suite of `run-tests` (all seven, 14i's two libc-test boots included) | `make check` |
 
 The host suites, one target each (`make slopcc-components-test` runs them all):
-`slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
+`slophello-test-slopcc`, `thread-fault-test-slopcc`,
 `slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplog-test-slopcc`, `slopinit-test-slopcc`, `logfwd-test-slopcc`,
 `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
 `slopuser-auth-test-slopcc`, `passwd-test-slopcc`, `slopnet-test-slopcc`,
@@ -6025,7 +6024,6 @@ limit:
 |---|---|---|---|
 | `slopnet-fuzz-slopcc`, `resolv-fuzz-slopcc` (whole run) | 10.1 s, 10.2 s | 41 | 600 s |
 | `thread-fault-test-slopcc` (whole run) | 0.2 s | 0.8 | 10 s |
-| `slopfetch-test-slopcc` | 0.13 s | 0.5 | 20 s |
 | `logfwd-test-slopcc` | 0.34 s; 0.13 s | 1.3; 0.5 | 10 s; 5 s |
 | `slopnet-test-slopcc` | 1.0 s | 4.1 | 20 s |
 | `resolv-host-test-slopcc` | 4.0 s | 16.2 | 30 s |
@@ -7204,8 +7202,8 @@ paths in the script, as `spam/recipes/slophello/build.sh.in` does:
 
 The lower limit is the first release whose C library has what the recipe needs. The upper one is there
 because 0.2.0 will not have the library any more (D-261). The twelve recipes that D-277 names ask for
-exactly this. `slopfetch` and `slophello` still ask for any `slopcc` and get the upper limit in step
-3 of D-261.
+exactly this. `slopfetch` and `slophello` still ask for any `slopcc`, until step 3 of D-261 changes
+them.
 
 ### `make slopcc-packages`
 

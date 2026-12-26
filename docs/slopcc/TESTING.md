@@ -32,7 +32,7 @@ have the rest.
   0.1.1, `spam build` must refuse it before anything is fetched or run. With the package of `make
   slopcc-packages` and a stand-in for 0.2.0 beside them SPAM must take that package, and `slopsh`
   must build the recipe with the files that SPAM unpacked. A recipe without the limit must get
-  0.1.1, so the test can fail. `slopfetch`'s recipe asks for any `slopcc` and is only built. `spam
+  0.1.1, so the test can fail. `spam
   build` runs without its sandbox here. About 5 s. As root only the build of the recipes is
   tested, because `spam build` refuses root.
 - `make slopcc-pinned-test` (part of `make check`; D-253,
@@ -500,7 +500,7 @@ have the rest.
   2026-12-19, D-149 choice 1) — every component's host suite run unchanged on the slopcc-built programs, with `BUILD=build/slop-run` (its `bin/`, `lib/`
   and `obj/` are links into `build/slop/`, so the suites' own files stay out of the
   checked tree), one target each:
-  `slophello-test-slopcc`, `slopfetch-test-slopcc`, `thread-fault-test-slopcc`,
+  `slophello-test-slopcc`, `thread-fault-test-slopcc`,
   `slopbox-test-slopcc`, `slopsh-test-slopcc`, `sloplogd-test-slopcc`,
   `sloplog-test-slopcc`, `journal-chain-test-slopcc`, `slopinit-test-slopcc`, `slopctl-test-slopcc`, `logfwd-test-slopcc`,
   `journal-fuzz-slopcc`, `slopcrypto-test-slopcc`, `slopuser-test-slopcc`,
