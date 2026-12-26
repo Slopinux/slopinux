@@ -179,14 +179,17 @@ static struct outcome write_to_reader(int all, size_t len, int early, int every,
     struct outcome out = {.result = -1, .error = 0, .signals = 0, .reader = -1};
     size_t filled;
     pid_t pid;
-    int fd = start_reader(early, every, close_at, total, &filled, &pid);
+    int fd;
 
+    /* Before the reader starts: on a busy machine all its early signals can come before the
+     * write() below. */
+    signals_seen = 0;
+    fd = start_reader(early, every, close_at, total, &filled, &pid);
     if (fd < 0) {
         /* EBADF, but without it -fanalyzer reports the write end as leaked here. */
         (void)close(fd);
         return out;
     }
-    signals_seen = 0;
     errno = ENOTTY;    /* a stale errno, which must not be reported */
     out.result = all ? slop_write_all(fd, data + filled, len) : write(fd, data + filled, len);
     out.error = errno;

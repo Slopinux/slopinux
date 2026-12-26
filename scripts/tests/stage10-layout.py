@@ -1,5 +1,6 @@
 """Verify the root trees of the images and the disk contract shared by firmware, Linux and
 the installer."""
+import contextlib
 import hashlib
 import itertools
 import os
@@ -13,7 +14,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import file_set
 import image_report
+import mkcpio
 import release
 import stage10
 
@@ -236,6 +239,54 @@ class Layout(unittest.TestCase):
             self.assertEqual((row[3], row[-1]), (hashlib.sha256().hexdigest(),
                              "slopinux.img, described in slopinux.iso.disk.report"))
 
+            # Other builds replace the disk and its report, before the installer's build gets the
+            # lock and after it read them: it has the disk that both reports are about.
+            def replace(text):
+                (build / "slopinux.img").write_text(text)
+                sha256 = hashlib.sha256(text.encode()).hexdigest()
+                (build / "slopinux.img.report").write_text(
+                    image_report.HEADER.format(name="slopinux.img", digest=sha256))
+                return sha256
+
+            alone, collect = file_set.alone, mkcpio.collect
+
+            @contextlib.contextmanager
+            def waited():
+                with alone():
+                    replace("before")
+                    yield
+
+            def later(*arguments):
+                replace("after")
+                return collect(*arguments)
+
+            sha256 = replace("before")
+            replace("first")
+            with patch.object(file_set, "alone", waited), patch.object(mkcpio, "collect", later):
+                iso("replaced")
+            entries = {name: data for name, *_, data in
+                       mkcpio.iter_archive(build / "replaced/initrd")}
+            self.assertEqual(entries["disk.img"], b"before")
+            self.assertIn(f"\n# image SHA-256: {sha256}\n",
+                          (build / "slopinux.iso.disk.report").read_text())
+            self.assertIn(f"\ninitrd/disk.img\tfile\t0400\t{sha256}\t",
+                          (build / "slopinux.iso.report").read_text())
+
+    def test_source_replaced(self):
+        """Another build may replace a program after it was copied. That adds no text to it."""
+        with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
+            build = Path(tmp)
+            (build / "program").write_text("of a later build")
+            (build / "tree").mkdir()
+            for name in ("copied", "longer"):
+                (build / "tree" / name).write_text(name)
+            report = image_report.Report(build)
+            report.tree("root", build / "tree",
+                        dict.fromkeys(("copied", "longer"), build / "program"), texts={"longer"})
+            self.assertEqual({path: row[-1] for path, row in report.rows.items() if path != "root"},
+                             {"root/copied": "program",
+                              "root/longer": f"program with text of {image_report.STAGE10}"})
+
     def test_missing_accounts(self):
         """Without one of the account files nobody could log in: no tree is written (D-247)."""
         with tempfile.TemporaryDirectory(dir=stage10.ROOT / "build") as tmp:
@@ -272,9 +323,14 @@ class Layout(unittest.TestCase):
         with patch.object(stage10, "prepare_tree") as prepare, patch.object(stage10, "ext4"):
             for image, tree in ((build / "x.img", "/"), (build / "x.img", ""),
                                 (build / "x.img", build), (build / "x.img", build / "../docs"),
-                                ("x.img", build / "x"), (build, build / "x")):
+                                ("x.img", build / "x"), (build, build / "x"),
+                                (build / "x/..", build / "x"), (build / "x.img", build / "x/..")):
                 with self.assertRaisesRegex(SystemExit, "must be under"):
                     stage10.stage6(["bin", str(image), str(tree)])
+            for tree in (build / "x", build / "x/../x"):
+                with self.assertRaisesRegex(
+                        SystemExit, "x is the place of the tree and overlaps .*/x/y/z.img"):
+                    stage10.stage6(["bin", str(build / "x/y/z.img"), str(tree)])
             prepare.assert_not_called()
 
     def test_partitions(self):

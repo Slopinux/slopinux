@@ -2,6 +2,7 @@
 as output."""
 import errno
 import gzip
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -13,9 +14,11 @@ import stat
 from typing import NamedTuple
 
 import base_packages
+import file_set
 import mkcpio
 from image_report import Profile, Report, digest, renamed
 
+# config/slop and make-disk-image.sh are read from here. locked_image.py puts its copies here.
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
 FAT_EPOCH = 315532800  # 1980-01-01 UTC
@@ -53,6 +56,7 @@ class Placed(NamedTuple):
     source: Path | None
     mode: int
     program: bool
+    text: bool  # there is some in Image.text
 
 
 UNITS = "etc/slop/services"
@@ -161,10 +165,10 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
     for path, source in files.items():
         executable = path == "init" or path.startswith("bin/")
         mode = modes.get(path, 0o755 if executable else 0o644)
-        content = source.read_bytes() if source else b""
-        (tree / path).write_bytes(content + image.text.get(path, "").encode())
+        content, text = source.read_bytes() if source else b"", image.text.get(path, "")
+        (tree / path).write_bytes(content + text.encode())
         (tree / path).chmod(mode)
-        placed.append(Placed(path, source, mode, path in programs))
+        placed.append(Placed(path, source, mode, path in programs, bool(text)))
     for path, target in links.items():
         (tree / path).symlink_to(target)
     for path in image.fifos:
@@ -174,13 +178,14 @@ def prepare_tree(image, tree, binaries, *, installed=False, modules=None):
 
 
 def ext4(tree, image, work, epoch="0"):
-    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M", "scripts/make-disk-image.sh",
-        "--tree", tree, image, work)
+    run("env", f"SOURCE_DATE_EPOCH={epoch}", "IMAGE_SIZE=256M",
+        ROOT / "scripts/make-disk-image.sh", "--tree", tree, image, work)
 
 
 def report_tree(report, prefix, tree, placed):
     report.tree(prefix, tree, {file.path: file.source for file in placed},
-                programs={file.path for file in placed if file.program})
+                programs={file.path for file in placed if file.program},
+                texts={file.path for file in placed if file.text})
 
 
 def report_root(report, tree, placed):
@@ -193,34 +198,51 @@ def report_root(report, tree, placed):
 def stage6(args):
     """BIN IMAGE TREE, or --installed SPAM STATE IMAGE TREE: the Stage 6 image from the
     programs in BIN, or from the default profile of the SPAM state directory STATE and
-    nowhere else (D-237). The previous image stays as it is until the tree is complete.
-    The report of the image is IMAGE.report (D-251)."""
+    nowhere else (D-237). The report of the image is IMAGE.report (D-251), and TREE, for tests, is
+    what the image was made from. All three replace the previous ones as one set, or none does.
+    Until then they are in a private directory, because two builds may have the same IMAGE and
+    TREE."""
     installed = args[:1] == ["--installed"]
     if len(args) != (5 if installed else 3):
         sys.exit("usage: stage10.py stage6 BIN IMAGE TREE\n"
                  "       stage10.py stage6 --installed SPAM STATE IMAGE TREE")
-    image, tree = (Path(path).resolve() for path in args[-2:])
+    # Not where the last name leads to, if it is a link: that is another file.
+    image, tree = (path.parent.resolve() / path.name for path in map(Path, args[-2:]))
     for path in (image, tree):
-        if (ROOT / "build").resolve() not in path.parents:
+        if (ROOT / "build").resolve() not in path.parents or path.name == "..":
             sys.exit(f"stage10: the image and its tree must be under {ROOT / 'build'}: {path}")
+        if path.is_symlink():
+            sys.exit(f"stage10: {path} is a symbolic link; nothing was replaced")
+    # Replacing the tree removes what is in it, so it must be apart from the inputs and the image.
+    report = image.with_name(f"{image.name}.report")
+    for path in (*(Path(name).resolve() for name in args[installed:-2]), image, report):
+        if tree == path or tree in path.parents or path in tree.parents:
+            sys.exit(f"stage10: {tree} is the place of the tree and overlaps {path}; "
+                     "nothing was replaced")
+    file_set.check(image.parent, [image.name, report.name], tree)
     binaries, profile = Path(args[0]).absolute(), None
     if installed:
         profile = Profile(args[1], args[2])
         binaries = profile.tree
-    try:
-        placed = prepare_tree(STAGE6, tree, binaries, installed=installed)
-    except FileNotFoundError as error:
-        sys.exit(f"stage10: {error.strerror}: {error.filename}")
-    # After the copies, so that a program changed before it was copied is noticed.
-    if installed and subprocess.run([args[1], "check", "--root", args[2]]).returncode:
-        sys.exit(f"stage10: the packages installed in {args[2]} are not intact; "
-                 "no image was built")
-    report = Report(binaries.parent, profile)
-    report_root(report, tree, placed)
-    work = Path(f"{tree}.image-work")
-    ext4(tree, image, work, os.environ.get("SOURCE_DATE_EPOCH") or "0")
-    shutil.rmtree(work)
-    report.write(image, image.name)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=image.parent, prefix="stage6-") as directory:
+        work = Path(directory)
+        root, made = work / "tree/root", work / "image" / image.name
+        made.parent.mkdir()
+        try:
+            placed = prepare_tree(STAGE6, root, binaries, installed=installed)
+        except FileNotFoundError as error:
+            sys.exit(f"stage10: {error.strerror}: {error.filename}")
+        # After the copies, so that a program changed before it was copied is noticed. The report
+        # asks SPAM for the package of each program, and that notices if this checked another
+        # generation.
+        if installed and subprocess.run([args[1], "check", "--root", args[2]]).returncode:
+            sys.exit(f"stage10: the packages installed in {args[2]} are not intact; "
+                     "no image was built")
+        report = Report(binaries.parent, profile)
+        report_root(report, root, placed)
+        ext4(root, made, work / "ext4-work", os.environ.get("SOURCE_DATE_EPOCH") or "0")
+        finish(made, image.parent, report, tree=(root, tree))
 
 
 # The media. Each takes its inputs from `build` and writes its image there. The programs are
@@ -242,12 +264,15 @@ def rootfs(work, build, report):
     return image
 
 
-def finish(image, build, report, *more):
-    """Move the finished image, its report and the files `more` beside it into build, the image
-    first: a report that does not belong to its image shows that by the SHA-256 at its top."""
+def finish(image, build, report, *more, tree=None):
+    """Move the finished image, its report and the files `more` beside it into build, and `tree`,
+    a new directory, to its place: all of them or none. Only one lock for all: after it, another
+    build may replace them."""
     report.write(image, image.name)
-    for name in (image.name, f"{image.name}.report", *more):
-        image.with_name(name).replace(build / name)
+    names = image.name, f"{image.name}.report", *more
+    with file_set.alone():
+        file_set.publish([image.with_name(name) for name in names], build,
+                         image.with_name(f"{image.name}.old"), tree)
 
 
 def esp(work, kernel, loader, report, initrd=None, *, live=False):
@@ -325,16 +350,19 @@ def iso(work, build, kernel, loader, profile=None):
     report = Report(build, profile)
     report.tree("initrd", tree, {"init": installer}, programs={"init"})
     report.add("initrd/dev/console", "device", 0o600, "5:1")
-    report.add("initrd/disk.img", "file", 0o400, digest(build / "slopinux.img"),
+    # Read once: another build may replace both files, but not while this has the lock.
+    with file_set.alone():
+        installed_disk = (build / "slopinux.img").read_bytes()
+        sha256 = hashlib.sha256(installed_disk).hexdigest()
+        (work / INSTALLED_REPORT).write_text(renamed(
+            build / "slopinux.img.report", sha256, "initrd/disk.img of slopinux.iso"))
+    report.add("initrd/disk.img", "file", 0o400, sha256,
                source=f"slopinux.img, described in {INSTALLED_REPORT}")
-    (work / INSTALLED_REPORT).write_text(renamed(
-        build / "slopinux.img.report", build / "slopinux.img", "initrd/disk.img of slopinux.iso"))
     archive = work / "initrd"
     entries = mkcpio.collect(tree, [("dev/console", 0o600, 5, 1)], 0)
-    mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400,
-                     (build / "slopinux.img").read_bytes())
+    mkcpio.add_entry(entries, "disk.img", stat.S_IFREG | 0o400, installed_disk)
     mkcpio.write_archive(entries, str(archive), 0)
-    del entries
+    del entries, installed_disk
     initrd = work / "initrd.gz"
     with archive.open("rb") as src, gzip.GzipFile(str(initrd), "wb", mtime=0) as out:
         shutil.copyfileobj(src, out, MIB)
@@ -374,6 +402,7 @@ def live_iso(work, build, kernel, loader, profile=None):
 
 if __name__ == "__main__":
     os.umask(0o022)
+    file_set.end_on_signals()
     if sys.argv[1:2] == ["stage6"]:
         os.chdir(ROOT)
         stage6(sys.argv[2:])
