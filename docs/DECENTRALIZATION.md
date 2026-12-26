@@ -695,7 +695,9 @@ change before they are removed (step 9):
   program links `$(SLOPLIBC_LIB)`. They need the source at a pinned version, unpacked as a
   `sloplibc.lock` does in a component's repository.
 - **The SDK:** `make-sdk.py` takes the headers, the Rust crate and `source/` from `sloplibc/`, and
-  the libraries from the ordinary build. It has to take them from the pinned release.
+  the libraries from the ordinary build. It has to take them from the pinned release. The rule of
+  `libsloplibc-debug.a`, which `sdk-3` has, is in `sloplibc/rules.mk` and so in no release: it moves
+  to `library.mk` first.
 - **The build by `slopcc`:** `slopcc-build/` and `scripts/slopcc-libc.mk` compile `sloplibc/`,
   `libc-test`, `resolv-test` and the allocator and trap probes from `sloplibc/` and
   `tests/sloplibc/`, and run the suites in `scripts/tests/` on them. The release has no tests, so

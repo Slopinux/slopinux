@@ -49,7 +49,7 @@ SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
     "sloplibc": (["sloplibc"], ["lib/start.o", "lib/libsloplibc.a", "lib/libsloplibc-ubsan.a",
-                                "lib/libsloplibc-debug.a", "lib/libsloplibc.rlib"]),
+                                "lib/libsloplibc.rlib"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),
     "slopsh": (["slopsh"], ["bin/slopsh"]),
     "slopnet": (["slopnet"], ["bin/slopnet"]),
