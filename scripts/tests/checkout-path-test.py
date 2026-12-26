@@ -8,6 +8,13 @@ files in such a path or with such a BUILD, with a neighbour that an unquoted pat
 runs the real `make clean` there. Everything is below $(BUILD)/test/checkout-path, and so is what a
 faulty rule would delete.
 
+`make clean` must also delete what it can when find may not open a directory in build/, as one
+that a test left as another user. A stand-in for find reports that, because the owner and root
+may open every directory. The Makefile of the components' repositories must do the same.
+
+Nor may `make clean` follow a symbolic link: build/link/ and build/link/. mean the link too, and
+a directory that is reached through a link keeps its mode, however BUILD is written.
+
 Usage: checkout-path-test.py MAKE
 """
 
@@ -35,6 +42,12 @@ REFUSED_BUILD = [("build/bench[1]", "build/bench1"), ("build/bench*", "build/ben
                  ("build/a&b", "build/a"), ("build/a\\b", "build/ab"), ("build/a ", "build/a"),
                  ("build/bench$1", "build/bench")]
 ACCEPTED_BUILD = ["build/custom/obj", "build/a_1.0,b@c~d-e"]
+# The link to a directory outside the checkout, BUILD, and what `make clean` must remove. The
+# component's Makefile has no BUILD: it always removes build/.
+LINKS = [("build/link", "build/link", "build/link"), ("build/link", "build/link/", "build/link"),
+         ("build/link", "build/link/.", "build/link"), ("build/link", "build/link/../own", "build/own"),
+         ("build/link", "build/", "build"), ("build/link", "build/.", "build"),
+         ("build", "build", "build"), ("build", "build/", "build"), ("build", "build/.", "build")]
 failures = 0
 
 
@@ -50,17 +63,20 @@ def files(directory):
     return {path.relative_to(directory) for path in directory.rglob("*") if path.is_file()}
 
 
-def run(make, name, path, *keep, arguments=("clean",), env=()):
-    """Run make in a copy at PATH with these files: its result, and which files are gone."""
+def run(make, name, path, *keep, arguments=("clean",), env=(), top=ROOT, prepare=None):
+    """Run make with these files in a copy at PATH of the make files in TOP, after PREPARE(tree):
+    its result, and which files are gone."""
     case = WORK / name
     tree = case / path
-    for source in [ROOT / "Makefile", *ROOT.glob("*/*.mk")]:
-        target = tree / source.relative_to(ROOT)
+    for source in [top / "Makefile", *top.glob("*/*.mk")]:
+        target = tree / source.relative_to(top)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(source, target)
     for file in keep:
         (case / file).parent.mkdir(parents=True, exist_ok=True)
         (case / file).write_text("data\n")
+    if prepare:
+        prepare(tree)
     before = files(case)
     clear = ("BUILD", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")
     result = subprocess.run([make, *arguments], cwd=tree, text=True, timeout=60, env={
@@ -105,6 +121,79 @@ def try_itself(make):
           f"status {result.returncode}: {result.stdout[-300:]}")
 
 
+def try_find(make):
+    """A directory that find may not open, here and in the repository of a component."""
+    tools = WORK / "tools"
+    tools.mkdir()
+    (tools / "find").write_text(f'#!/bin/sh\n{shutil.which("find")} "$@"\n'
+                                'case "$1" in *build) echo "find: Permission denied" >&2; exit 1 ;; esac\n')
+    (tools / "find").chmod(0o755)
+    for name, top in (("find", ROOT), ("find-component", ROOT / "scripts/component-repository")):
+        result, gone, tree = run(make, name, "slopinux", "slopinux/build/obj/file.o", top=top,
+                                 env={"PATH": f"{tools}:{os.environ['PATH']}"})
+        check(f"{top / 'Makefile'}: build/ is deleted although find fails",
+              "find: Permission denied" in result.stdout
+              and gone == {Path("slopinux/build/obj/file.o")} and not (tree / "build").exists(),
+              f"status {result.returncode}: {result.stdout[-300:]}")
+
+
+def try_links(make):
+    """A symbolic link in BUILD to a directory of mode 0500, here and in the repository of a
+    component. The mode shows a chmod to root too, whom it does not keep from deleting."""
+    count = 0
+
+    def link_to_outside(link):
+        def prepare(tree):
+            (tree / link).parent.mkdir(exist_ok=True)
+            (tree / link).symlink_to(tree.parent / "outside")
+            if link != "build":
+                (tree / "build/own/protected").mkdir(parents=True)
+                (tree / "build/own/protected/file.o").write_text("data\n")
+                (tree / "build/own/protected").chmod(0o500)
+            for directory in ("outside/sub", "outside"):
+                (tree.parent / directory).chmod(0o500)
+        return prepare
+
+    def try_link(top, link, build):
+        nonlocal count
+        count += 1
+        result, gone, tree = run(
+            make, f"link-{count}", "slopinux", "outside/keep", "outside/sub/keep", "own/keep",
+            arguments=("clean", f"BUILD={build}"), top=top, prepare=link_to_outside(link))
+        outside = tree.parent / "outside"
+        modes = [path.stat().st_mode & 0o777 for path in (outside, outside / "sub") if path.exists()]
+        what = f"{top / 'Makefile'}: {link} is a link, BUILD={build}"
+        detail = f"status {result.returncode}: {result.stdout[-300:]}"
+        check(f"{what}: the modes outside stay", set(modes) == {0o500},
+              f"{[oct(mode) for mode in modes]}, {detail}")
+        # Let the next run of this test delete them.
+        for path in (outside, outside / "sub", tree / "build/own/protected"):
+            if path.exists():
+                path.chmod(0o700)
+        return result, {path for path in gone if path.parts[0] != "slopinux"}, tree, what, detail
+
+    for top in (ROOT, ROOT / "scripts/component-repository"):
+        for link, build, removed in LINKS:
+            if top != ROOT:
+                removed = "build"
+            result, gone, tree, what, detail = try_link(top, link, build)
+            check(f"{what}: nothing outside is deleted", not gone, ", ".join(map(str, gone)))
+            check(f"{what}: {removed} is removed", result.returncode == 0
+                  and not os.path.lexists(tree / removed), detail)
+            check(f"{what}: the rest of build/ stays", removed == "build"
+                  or (tree / "build").is_dir() and len(list((tree / "build").iterdir())) == 1, detail)
+
+    # BUILD names a directory behind the link, as when build/ is on another disk. That is deleted
+    # as far as its modes allow: root may, its owner may not.
+    for link, build in (("build/link", "build/link/sub"), ("build", "build/sub/")):
+        result, gone, tree, what, detail = try_link(ROOT, link, build)
+        root = os.geteuid() == 0
+        check(f"{what}: only its owner's modes protect it",
+              gone == ({Path("outside/sub/keep")} if root else set())
+              and (result.returncode == 0) == root and (tree / link).is_symlink(), detail)
+    return count
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: checkout-path-test.py MAKE")
@@ -123,12 +212,15 @@ def main():
               f"status {result.returncode}: {result.stdout[-300:]}")
     try_builds(sys.argv[1])
     try_itself(sys.argv[1])
+    try_find(sys.argv[1])
+    links = try_links(sys.argv[1])
     if failures:
         print(f"checkout-path-test: FAIL ({failures} checks)", file=sys.stderr)
         return 1
     shutil.rmtree(WORK)
     print(f"checkout-path-test: PASS ({len(REFUSED)} paths and {len(REFUSED_BUILD)} values of BUILD "
-          f"refused, {len(ACCEPTED)} and {len(ACCEPTED_BUILD)} accepted)")
+          f"refused, {len(ACCEPTED)} and {len(ACCEPTED_BUILD)} accepted, 2 cleaned although find "
+          f"fails, {links} with a symbolic link)")
     return 0
 
 

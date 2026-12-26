@@ -221,7 +221,12 @@ the file of the component it tests.
   each beside a directory that an unquoted path would hit, and in an ordinary checkout with
   `build/bench$1`, which make expands to `build/bench`, and other values
   of `BUILD` such as `build/bench[1]`. make must refuse the path and delete nothing; with ordinary
-  paths it must delete `BUILD` and nothing else. `make -n` must not run this test.
+  paths it must delete `BUILD` and nothing else, also when `find` may not open a directory there.
+  A symbolic link in `BUILD` is not followed: `build/link/`, `build/link/.` and `build/` remove
+  the link, and what it points to keeps its mode and content. If `BUILD` is a directory behind a
+  link, such as `build/link/sub`, it is deleted, but no mode there is changed first. `make clean`
+  of the components' repositories, which always removes `build/`, is tried with the links and with
+  `find` too. `make -n` must not run this test.
 - `make run-tests-order-test` (part of `make check`; Stage 8 #14j) — reads the
   `run-tests` prerequisites from make's database and requires `.WAIT` between the last
   default suite and the first slopcc suite. No slopcc suite may precede a

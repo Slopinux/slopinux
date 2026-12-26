@@ -544,6 +544,18 @@ def test_library(work):
         check(status == 0 and (out / name / "library.mk").exists(), output)
 
 
+def leave_protected(build):
+    """Directories as spam's tests leave them: rm alone cannot empty them (#513)."""
+    for name, mode in (("read-only", 0o500), ("closed", 0)):
+        path = build / "test" / name
+        path.mkdir(parents=True)
+        (path / "file").touch()
+        if USER:
+            for made in (build, path.parent, path):
+                os.chown(made, 65534, 0)
+        path.chmod(mode)
+
+
 def test_candidate(work, suite):
     """The suite refuses a release of sloptls without a file that only spam's tests need, which
     sloptls's own `make release` cannot notice. It is tried as before a public release: the
@@ -641,8 +653,28 @@ def test_missed(work):
     (out / "sdk.lock").write_text(lock)
     status, output = make(out, "check")
     check(status != 0 and "run make clean" in output, f"an old SDK was used: {output}")
-    status, output = make(out, "clean")
-    check(status == 0 and not (out / "build").exists() and not (out / "sdk").exists(), output)
+    # Neither a link to a directory outside nor the ways to write it may lead make clean there.
+    outside = work / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("data\n")
+    if USER:
+        os.chown(outside, 65534, 0)
+    outside.chmod(0o500)
+    for value in ("build/link", "build/link/", "build/link/."):
+        leave_protected(out / "build")
+        (out / "build/link").symlink_to(outside)
+        status, output = make(out, "clean", f"BUILD={value}")
+        check(status == 0 and not (out / "build").exists() and not (out / "sdk").exists(), output)
+        check(outside.stat().st_mode & 0o777 == 0o500 and (outside / "keep").is_file(),
+              f"make clean BUILD={value} changed what a link in build/ points to: {output}")
+    # The same rule of this repository's Makefile, in a copy of the tree.
+    subprocess.run(["git", "-C", work / "source", "checkout-index", "--all"], env=split.ENV,
+                   check=True, **USER)
+    leave_protected(work / "source/build")
+    result = subprocess.run([os.environ["MAKE"], "clean"], cwd=work / "source",
+                            env=sdk_test.environment(), text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, **USER)
+    check(result.returncode == 0 and not (work / "source/build").exists(), result.stdout)
 
 
 def main():
