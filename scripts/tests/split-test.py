@@ -12,7 +12,8 @@ own: its Makefile fetches the SDK that sdk.lock pins from a curl that serves the
   - `make all`, unless split.toml says all = false, the targets that `suites` in it names, and
     `make release`
   - if the release has a recipe, the target `recipe-suite` with the program that the recipe
-    gives, built with slopcc on this host. Without that key the program is only built
+    gives, built with slopcc on this host. The suite must fail with a broken program in its
+    place. Without that key the program is only built
 
 After the first of these, git must find nothing to add in the repository.
 
@@ -1035,15 +1036,19 @@ def test_recipe(work, programs, suite):
     # makes again nor compares with anything.
     built = out / "build/bin"
     names = {Path(place).name: recipe / "build" / place for place in programs}
+    audited = [f"--old-file={out}/build/.audit-{name}" for name in names]
     for name, compiled in names.items():
         shutil.copy2(built / name, recipe / name)
         shutil.copyfile(compiled, built / name)
-    status, output = make(out, *(f"--old-file={out}/build/.audit-{name}" for name in names),
-                          suite)
+    status, output = make(out, *audited, suite)
     check(status == 0, f"the recipe's programs fail: {output}")
     for name, compiled in names.items():
         check((built / name).read_bytes() == compiled.read_bytes(),
               f"the suite ran with another {name} than the recipe's")
+        # A suite that runs something else, such as a test program with the same source, says
+        # nothing about the recipe's program (review of #556).
+        (built / name).write_text("#!/bin/sh\nexit 99\n")
+        check(make(out, *audited, suite)[0] != 0, f"{suite} passes without {name}")
         shutil.copyfile(recipe / name, built / name)
         shutil.copystat(recipe / name, built / name)
 

@@ -8,7 +8,8 @@ Shared rules, deadlines and quality gates: [TESTING.md](../TESTING.md).
   after the name; the longest request, and one that is a byte longer; answers of `slopinit` as they were
   sent when the test was written, which every later version must understand (D-266); an answer in single
   bytes, one of 400 lines, and names that look like its end; answers that begin wrongly; an output that
-  cannot be written; no `slopinit`. After wrong arguments nothing may be sent.
+  cannot be written; no `slopinit`. After wrong arguments nothing may be sent. So the program that the
+  recipe builds is only built by the tests of the repository, not run (D-274).
 - `make slopctl-test-ubsan` (part of `make check`) — the same with UBSan traps.
 - In its own repository `make run-tests` boots Slopinux in QEMU and runs `tests/slopctl/boot.sl`: root
   starts, restarts, enables, disables and stops a service, and each time `slopctl list` must show it. Here

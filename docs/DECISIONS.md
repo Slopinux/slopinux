@@ -3986,3 +3986,7 @@ one and mark the old one `Superseded by D-NNN`.
     only for a test.
 - **Limits:** `slopinit`'s repository tests less in a boot than the images here do: not the accounts of
   services, the terminals, the journal or the rescue shell. A release is pinned here only when those pass.
+  `split.toml` of `slopinit` and `slopctl` has no `recipe-suite`: their host suites run test programs with
+  the same source, so the program that the recipe builds with `slopcc` is only built, not run. Here
+  `run-test-slopinit-slopcc` boots both as `slopcc` compiles them, and an agent tries the recipe's
+  programs in QEMU in step 7 of the move.
