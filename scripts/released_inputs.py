@@ -13,8 +13,8 @@ LOCK          default packages/*.lock: the locks of the images (D-250), which na
               one that scripts/sdk-version has now on the main branch of Slopinux/slopinux. Then
               it must also have the libraries of the main branch: a fix without a higher number
               would not be noticed otherwise.
---library     the release that packages should contain of a library with its own repository.
-              Default: the newest one there
+--library     the release that packages should contain of a library with its own repository, which
+              must have its tag. Default: the newest one there
 FILE          default packages/released.txt: "NAME VERSION SHA256 REPOSITORY COMMIT" for each
               published archive, sorted. COMMIT of REPOSITORY is what it was made from.
 --tag         check only this package, made in slopinux at the commit of this tag there. It needs
@@ -145,9 +145,10 @@ class Sources:
     def on_main(self, commit):
         """Whether a commit of slopinux is in the history of its main branch."""
         if self.history is None:
-            # Of its own, because the history of the other one ends at each fetched commit.
-            self.remote(HERE, "clone", "--quiet", "--bare", "--single-branch", "--no-tags",
-                        "--filter=tree:0", into="history")
+            # Of its own, because the history of the other one ends at each fetched commit. Without
+            # --branch it would be that of whatever is checked out in a repository on this machine.
+            self.remote(HERE, "clone", "--quiet", "--bare", "--single-branch", "--branch=main",
+                        "--no-tags", "--filter=tree:0", into="history")
             commits = git(f"{self.directory}/history", "rev-list", "HEAD")
             if commits is None:
                 refuse(f"cannot read the history of {HERE}")
@@ -201,7 +202,9 @@ class Wanted:
     """The libraries that the packages should contain."""
     def __init__(self, options, sources):
         self.sources, self.versions, self.used = sources, dict(options.library), set()
-        self.main = sources.fetch(HERE, "HEAD")
+        self.main = sources.fetch(HERE, "refs/heads/main")
+        if self.main is None:
+            refuse(f"{HERE} has no branch main")
         self.sdk = options.sdk or sources.show(self.main, "scripts/sdk-version")
         if not self.sdk:
             refuse(f"the main branch of {HERE} has no scripts/sdk-version: say which with --sdk")
@@ -227,7 +230,12 @@ class Wanted:
         self.used.add(name)
         if name not in self.versions:
             self.versions[name] = self.sources.newest(name)
-        return self.versions[name]
+        version = self.versions[name]
+        # The newest one is from a tag. One that --library names can be anything.
+        if version and self.sources.fetch(name, f"refs/tags/v{version}") is None:
+            refuse(f"{name} has no tag v{version}: this version is not released. "
+                   "--library names another one")
+        return version
 
     def is_release(self, name, commit):
         """Whether NAME/ here at a commit is that of the wanted release, or None without one."""
