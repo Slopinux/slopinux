@@ -48,7 +48,6 @@ SLOPCC_TOOLS = ("slopcc", "slopas", "slopld", "sloparc", "cc")
 # Component: the components it is built from, and what is compared.
 COMPONENTS = {
     "slophello": (["slophello"], ["bin/slophello"]),
-    "slopfetch": (["slopfetch"], ["bin/slopfetch"]),
     "sloplibc": (["sloplibc"], ["lib/start.o", "lib/libsloplibc.a", "lib/libsloplibc-ubsan.a",
                                 "lib/libsloplibc.rlib"]),
     "slopbox": (["slopbox"], ["bin/slopbox"]),

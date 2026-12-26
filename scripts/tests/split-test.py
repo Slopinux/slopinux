@@ -650,8 +650,7 @@ def test_use(work, component, lists):
         return
     payload = out / "build/release/tree/payload"
     programs = sorted(contents(payload))  # each with its directory, such as bin/slopbox
-    package = split.tomllib.loads((ROOT / "packages/base.toml").read_text()).get(
-        component, {"programs": [f"bin/{component}"]})  # in no image
+    package = split.tomllib.loads((ROOT / "packages/base.toml").read_text())[component]
     check(ordinary(payload, programs) and programs == sorted(package["programs"]),
           f"the release has other programs than the package made here: {programs}")
     check((out / "build/release/TEST-ONLY").exists() == package.get("test-only", False),

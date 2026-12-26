@@ -8,7 +8,6 @@ them, and a 0.2.0 without the library as D-261 plans it, SPAM must take that pac
 recipe must build with the files that SPAM unpacked. The build command is spam-build-fixture, SPAM
 with a stand-in for the sandbox that runs no script; slopsh runs the script then, as in split-test.py.
 The packages 0.1.0, 0.1.1 and 0.2.0 are made here and have only a text in them.
-slopfetch's recipe asks for any slopcc (D-277), so SPAM is not asked about it; it is only built.
 
 As root only the last part runs, with the prepared package: `spam build` refuses root (D-112).
 
@@ -33,7 +32,6 @@ WORK = BUILD / "test/slopcc/recipe-compiler"
 PREPARED = BUILD / "slopcc-packages/packages/slopcc"
 ROLES = ("root", "targets", "snapshot", "timestamp")
 OLD, WITHOUT_LIBRARY = ("0.1.0", "0.1.1"), "0.2.0"
-ANY_SLOPCC = "slopfetch"
 checks = 0
 
 
@@ -144,7 +142,7 @@ def main():
 
     for name, (recipe, places) in recipes.items():
         compiler = PREPARED / "payload"
-        if not root and name != ANY_SLOPCC:
+        if not root:
             output, shown = build(recipe, before)
             check("the build dependencies cannot be resolved" in output and "slopcc@" in output
                   and not shown and not (before / "store").exists()
